@@ -3,27 +3,40 @@
 
 use super::*;
 
+/// A through-all surface extrusion without an earlier solid input.
+const SURFACE_CASE: ExtentCase = ExtentCase {
+    output: Output::Surface,
+    operation: 5,
+    extent: 5,
+    symmetric: false,
+    solid_input: SolidInput::None,
+    plane_side_assumed: false,
+    slot_count: 30,
+};
+
+/// The operation that the surface fixture `case` projects.
+fn surface_case(
+    case: ExtentCase,
+    slots: &[(usize, u32)],
+    extra: Vec<PmDcFeatureProperty>,
+) -> Option<Operation> {
+    build_extent_extrusion(case, slots, extra, IDENTITY_MATRIX, |_| {}, |_, _, _, _| {})
+}
+
 fn surface_extrusion(
     operation: u16,
     extent: u16,
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
 ) -> Option<Operation> {
-    build_extent_extrusion(
+    surface_case(
         ExtentCase {
-            output: Output::Surface,
             operation,
             extent,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
+            ..SURFACE_CASE
         },
         slots,
         extra,
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
     )
 }
 
@@ -43,21 +56,14 @@ fn surface_extrusion_with_input(
     slots: &[(usize, u32)],
     extra: Vec<PmDcFeatureProperty>,
 ) -> Option<Operation> {
-    build_extent_extrusion(
+    surface_case(
         ExtentCase {
-            output: Output::Surface,
-            operation: 5,
             extent,
-            symmetric: false,
             solid_input,
-            plane_side_assumed: false,
-            slot_count: 30,
+            ..SURFACE_CASE
         },
         slots,
         extra,
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
     )
 }
 
@@ -101,15 +107,7 @@ fn a_surface_extrusion_states_the_assumed_polarity_for_both_slot_3_values() {
 #[test]
 fn surface_extrusion_without_a_neutral_sketch_keeps_its_profile_native() {
     let feature = build_extent_extrusion(
-        ExtentCase {
-            output: Output::Surface,
-            operation: 5,
-            extent: 5,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
-        },
+        SURFACE_CASE,
         &[],
         Vec::new(),
         IDENTITY_MATRIX,
@@ -185,21 +183,14 @@ fn surface_extrusion_slots(
     extra: Vec<PmDcFeatureProperty>,
     slot_count: usize,
 ) -> Option<Operation> {
-    build_extent_extrusion(
+    surface_case(
         ExtentCase {
-            output: Output::Surface,
-            operation: 5,
             extent,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
             slot_count,
+            ..SURFACE_CASE
         },
         slots,
         extra,
-        IDENTITY_MATRIX,
-        |_| {},
-        |_, _, _, _| {},
     )
 }
 
@@ -1074,12 +1065,7 @@ fn the_solid_decoder_refuses_the_surface_operation() {
     let solid = build_extent_extrusion(
         ExtentCase {
             output: Output::Solid,
-            operation: 5,
-            extent: 5,
-            symmetric: false,
-            solid_input: SolidInput::None,
-            plane_side_assumed: false,
-            slot_count: 30,
+            ..SURFACE_CASE
         },
         &[],
         Vec::new(),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extent-7 targets that a face item names.
 
+use super::face_targets::assert_native_face_termination;
 use super::*;
 
 fn face_item(ordinal: u32, selector: u32) -> PmDcFeatureProperty {
@@ -30,21 +31,11 @@ fn a_face_item_target_is_a_native_face_termination() {
         ],
     )
     .expect("face item target");
-    let (extent, start) = extrude_definition(&feature);
-    assert!(matches!(start, ExtrudeOrigin::ProfilePlane));
-    let Extent::One(side) = extent else {
-        panic!("one-sided extrusion")
-    };
-    let Termination::ToFace { native, source } = &side.termination else {
-        panic!("native face termination")
-    };
-    assert_eq!(*native, item.id());
-    assert_eq!(*source, crate::feature::operation::FaceSelection::Item);
-    assert_eq!(
-        super::face_targets::native_selected_face_targets(&feature),
-        1
+    assert_native_face_termination(
+        &feature,
+        &item,
+        crate::feature::operation::FaceSelection::Item,
     );
-    assert_eq!(super::face_targets::native_face_targets(&feature), 0);
 }
 
 #[test]

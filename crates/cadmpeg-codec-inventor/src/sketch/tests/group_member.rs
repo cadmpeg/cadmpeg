@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Member group records of a planar sketch.
 
-use std::collections::HashSet;
-
 use super::closed_square_inventory;
 use super::text_member::list_member;
-use crate::container::InventorContainer;
-use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
-use crate::sketch::curve::member_loss_counts;
+use super::{assert_family_and_one_other_loss, generated_member_losses};
+use crate::rse::SegmentKind;
 use crate::sketch::group_member::{admit, is_group_member_type};
 use crate::sketch::text::TextMember;
 use crate::sketch::{inventory, project, SketchInventory};
+use crate::test_support::reference_list::push_list;
 use crate::test_support::test_fixtures::{content, content_at, primary_envelope_fixture};
+use crate::test_support::test_fixtures::{set_segment_version, with_first_record};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 
@@ -45,18 +44,9 @@ fn empty_map(bytes: &mut Vec<u8>) {
 }
 
 fn member_list(bytes: &mut Vec<u8>, indexes: &[u32], metadata: u32) {
-    push_u16(bytes, 2);
-    push_u16(bytes, 0x3000);
     let count = u32::try_from(indexes.len()).expect("list count fits u32");
-    push_u32(bytes, count);
-    if count == 0 {
-        return;
-    }
-    push_u32(bytes, count);
-    push_u32(bytes, metadata);
-    for index in indexes {
-        push_u32(bytes, qualified(*index));
-    }
+    let members: Vec<_> = indexes.iter().map(|index| qualified(*index)).collect();
+    push_list(bytes, 2, &[count, metadata], &members);
 }
 
 /// State −1, one reference, the maps a version above 16 stores, and a
@@ -82,31 +72,17 @@ fn admitted(bytes: &[u8], version: u8) -> bool {
 }
 
 fn inventory_with_record_at(payload: &[u8], version: u8) -> Result<SketchInventory, CodecError> {
-    let bytes = primary_envelope_fixture();
-    let payload = payload.to_vec();
-    let arena = DecodeArena::new();
-    let (setup_ctx, source) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("envelope view");
-    let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-    let segment = &mut container.rse.segments[0];
-    segment.kind = SegmentKind::PmDc;
-    segment
-        .registry
-        .as_mut()
-        .expect("registry join fixture")
-        .version_major = version;
-    let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-        panic!("framed bulk fixture");
-    };
-    let RecordFrameState::Framed(table) = &mut bulk.records else {
-        panic!("framed record fixture");
-    };
-    table.records[0].type_id = GROUP;
-    table.records[0].payload = View::over_retained(&payload);
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("input view");
-    inventory(&ctx, &container.rse)
+    with_first_record(
+        &primary_envelope_fixture(),
+        GROUP,
+        payload,
+        DecodePolicy::service(),
+        |segment| {
+            segment.kind = SegmentKind::PmDc;
+            set_segment_version(segment, version);
+        },
+        inventory,
+    )
 }
 
 #[test]
@@ -198,31 +174,6 @@ fn a_listed_group_member_does_not_keep_its_sketch_open() {
 
 #[test]
 fn admitted_group_members_report_a_pinned_loss_and_other_members_keep_theirs() {
-    let unresolved = HashSet::from([("generated", 0), ("generated", 1)]);
-    let admitted = HashSet::from([("generated", 0)]);
-    let losses = member_loss_counts(
-        &unresolved,
-        &admitted,
-        [GROUP, crate::sketch::LINE_TYPE]
-            .into_iter()
-            .enumerate()
-            .map(|(ordinal, id)| {
-                (
-                    "generated",
-                    u32::try_from(ordinal).expect("synthetic ordinal"),
-                    id,
-                )
-            }),
-    );
-    let group = losses
-        .iter()
-        .find(|loss| loss.code.local_code() == "sketch.group-member-native")
-        .expect("group loss");
-    assert!(group.message.contains("Retained 1"));
-    assert!(group.message.contains("stores no curve"));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "sketch.member-native"
-            && loss.message.contains("Retained 1")));
-    assert_eq!(losses.len(), 2);
+    let losses = generated_member_losses(2, 1, &[GROUP, crate::sketch::LINE_TYPE]);
+    assert_family_and_one_other_loss(&losses, "sketch.group-member-native", "Retained 1");
 }

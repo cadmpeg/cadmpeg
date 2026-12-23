@@ -1465,6 +1465,8 @@ mod tests {
     use crate::test_support::test_fixtures::push_u16;
     use crate::test_support::test_fixtures::push_u32;
     use crate::test_support::test_fixtures::push_utf16;
+    use crate::test_support::truncation::assert_displayed_truncations;
+    use crate::test_support::truncation::assert_located_truncations;
     use cadmpeg_container::compound::CompoundStreamId;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
@@ -2904,10 +2906,11 @@ mod tests {
         assert_eq!(table.end, 8);
     }
 
-    #[test]
-    fn an_empty_trailer_before_a_zero_reference_id_ends_the_record() {
+    /// A table of `count` records whose first record, of reference id 9, ends
+    /// with a no-section trailer that holds the `state` word and `text`.
+    fn trailer_record(count: u32, state: u32, text: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_u32(&mut bytes, 2);
+        push_u32(&mut bytes, count);
         push_u32(&mut bytes, 0);
         push_u32(&mut bytes, 4);
         push_u32(&mut bytes, 9);
@@ -2915,11 +2918,27 @@ mod tests {
         push_u32(&mut bytes, 1);
         push_u32(&mut bytes, 0);
         push_extended_header(&mut bytes, 3, [0, 0, 0]);
-        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, state);
         push_u16(&mut bytes, 0);
         push_u32(&mut bytes, u32::MAX);
-        push_utf16(&mut bytes, "");
+        push_utf16(&mut bytes, text);
         bytes.push(0);
+        bytes
+    }
+
+    /// Asserts that `table` holds one record without a name, ending at `end`.
+    #[track_caller]
+    fn assert_one_unnamed_record(table: &OccurrenceTableShape, end: usize) {
+        assert!(!table.stopped);
+        assert_eq!(table.end, end);
+        assert_eq!(table.ids, [9]);
+        assert_eq!(table.names, [None]);
+        assert_eq!(table.titles, [None]);
+    }
+
+    #[test]
+    fn an_empty_trailer_before_a_zero_reference_id_ends_the_record() {
+        let mut bytes = trailer_record(2, 0, "");
         // The next record has `reference_id` 0 and the words `1, 2, 2, 1`, so
         // the trailer and that record's first twenty bytes match a name block
         // through its state words.
@@ -2936,53 +2955,18 @@ mod tests {
 
     #[test]
     fn a_no_section_trailer_with_text_ends_the_record() {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 4);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_extended_header(&mut bytes, 3, [0, 0, 0]);
-        push_u32(&mut bytes, 7);
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, u32::MAX);
-        push_utf16(&mut bytes, "n");
-        bytes.push(0);
-        let end = bytes.len();
+        let bytes = trailer_record(1, 7, "n");
         let table = parse_table(&bytes, 2023).expect("the trailer record parses");
-        assert!(!table.stopped);
-        assert_eq!(table.end, end);
-        assert_eq!(table.ids, [9]);
-        assert_eq!(table.names, [None]);
-        assert_eq!(table.titles, [None]);
+        assert_one_unnamed_record(&table, bytes.len());
     }
 
     #[test]
     fn a_second_state_word_of_zero_without_a_name_block_ends_the_record() {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 4);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_extended_header(&mut bytes, 3, [0, 0, 0]);
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, u32::MAX);
-        push_utf16(&mut bytes, "");
-        bytes.push(0);
+        let mut bytes = trailer_record(1, 0, "");
         let end = bytes.len();
         bytes.push(0xff);
         let table = parse_table(&bytes, 2023).expect("the trailer record parses");
-        assert!(!table.stopped);
-        assert_eq!(table.end, end);
-        assert_eq!(table.ids, [9]);
-        assert_eq!(table.names, [None]);
-        assert_eq!(table.titles, [None]);
+        assert_one_unnamed_record(&table, end);
     }
 
     #[test]
@@ -3055,7 +3039,7 @@ mod tests {
     #[test]
     fn truncated_ufrxdoc_scalar_reads_name_the_field() {
         let empty = &[];
-        for (field, text) in [
+        assert_displayed_truncations([
             (
                 "header state 1",
                 displayed_truncation(Cursor::new(View::over_retained(empty)).u16("header state 1")),
@@ -3078,18 +3062,13 @@ mod tests {
                     Cursor::new(View::over_retained(empty)).u64("embedded-reference FILETIME"),
                 ),
             ),
-        ] {
-            assert_eq!(
-                text,
-                format!("truncated input during {field} at space 0 offset 0")
-            );
-        }
+        ]);
     }
 
     #[test]
     fn a_truncated_ufrxdoc_byte_read_is_located_and_names_its_field() {
         let empty: &[u8] = &[];
-        for (field, text) in [
+        assert_located_truncations([
             (
                 "reference kind",
                 located_truncation(Cursor::new(View::over_retained(empty)).u8("reference kind")),
@@ -3118,9 +3097,7 @@ mod tests {
                     Cursor::new(View::over_retained(empty)).peek_u32("reference version"),
                 ),
             ),
-        ] {
-            assert_eq!(text, format!("Truncated {field} at offset 0"));
-        }
+        ]);
     }
 
     #[test]

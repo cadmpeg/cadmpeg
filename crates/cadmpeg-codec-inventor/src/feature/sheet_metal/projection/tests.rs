@@ -570,6 +570,41 @@ fn selecting_fixture() -> Fixture {
     fixture
 }
 
+/// The attachment result of the plate of `fixture` when the edge collection 52
+/// holds `items` and the index 61 names one edge.
+fn refusal_with_edge_items(mut fixture: Fixture, items: &[u32]) -> Result<EdgeRead, PlateRefusal> {
+    use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
+    use crate::test_support::sheet_metal::{list, property};
+    fixture
+        .properties
+        .retain(|p| p.identity.record_ordinal + 1 != 52);
+    fixture.properties.push(property(
+        52,
+        &Kind::References {
+            family: Family::EdgeCollection,
+            items: list(items),
+        },
+    ));
+    let mut index = crate::feature::tests::test_projection_index(
+        &fixture.properties,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    );
+    index
+        .edge_names
+        .insert(("fixture".to_owned(), 61), Some(named_edge()));
+    refusal(attachment(
+        &fixture.plate,
+        &index,
+        &FeatureInventory::default(),
+    ))
+}
+
 /// The attachment result with its refusal; a decode error fails the test.
 fn refusal(result: Result<EdgeRead, PlateError>) -> Result<EdgeRead, PlateRefusal> {
     result.map_err(|error| match error {
@@ -717,38 +752,8 @@ fn the_attachment_requires_wrappers_over_edge_collections() {
 
 #[test]
 fn a_repeated_generated_edge_is_refused_as_an_edge_name() {
-    use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
-    use crate::test_support::sheet_metal::{list, property};
-    let mut fixture = selecting_fixture();
-    fixture
-        .properties
-        .retain(|p| p.identity.record_ordinal + 1 != 52);
-    fixture.properties.push(property(
-        52,
-        &Kind::References {
-            family: Family::EdgeCollection,
-            items: list(&[53, 53]),
-        },
-    ));
-    let mut index = crate::feature::tests::test_projection_index(
-        &fixture.properties,
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-    );
-    index
-        .edge_names
-        .insert(("fixture".to_owned(), 61), Some(named_edge()));
     assert_eq!(
-        refusal(attachment(
-            &fixture.plate,
-            &index,
-            &FeatureInventory::default()
-        )),
+        refusal_with_edge_items(selecting_fixture(), &[53, 53]),
         Err(PlateRefusal::EdgeName)
     );
 }
@@ -1305,39 +1310,9 @@ fn a_seventeen_property_plate_selects_its_joined_edge_through_slot_five() {
 
 #[test]
 fn the_joined_edge_collection_has_one_edge_item() {
-    use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
-    use crate::test_support::sheet_metal::{list, property};
     for items in [&[][..], &[53, 53][..]] {
-        let mut fixture = joined_edge_fixture();
-        fixture
-            .properties
-            .retain(|p| p.identity.record_ordinal + 1 != 52);
-        fixture.properties.push(property(
-            52,
-            &Kind::References {
-                family: Family::EdgeCollection,
-                items: list(items),
-            },
-        ));
-        let mut index = crate::feature::tests::test_projection_index(
-            &fixture.properties,
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-        );
-        index
-            .edge_names
-            .insert(("fixture".to_owned(), 61), Some(named_edge()));
         assert_eq!(
-            refusal(attachment(
-                &fixture.plate,
-                &index,
-                &FeatureInventory::default()
-            )),
+            refusal_with_edge_items(joined_edge_fixture(), items),
             Err(PlateRefusal::SelectionList),
             "{} items",
             items.len()
@@ -1634,6 +1609,26 @@ fn a_plate_and_bend_pair_does_not_require_a_corner_child_or_flange_parent() {
     assert!(bend_pairs(&inventory).is_empty());
 }
 
+fn relief_losses(fixture: &Fixture) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let plate = attached(fixture);
+    let bend = bend_of(fixture, &plate).expect("bend");
+    let node = Node::feature(&fixture.bend.identity, fixture.bend.id(), 0, None).expect("node");
+    let operations = Operations::from([(fixture.bend.id(), bend)]);
+    let inventory = FeatureInventory {
+        features: vec![fixture.bend.clone()],
+        properties: fixture.properties.clone(),
+        sheet_metal_styles: vec![fixture.style.clone()],
+        ..Default::default()
+    };
+    super::super::relief_form_losses(
+        &inventory,
+        Nodes {
+            nodes: &[node],
+            operations: &operations,
+        },
+    )
+}
+
 #[test]
 fn a_local_relief_override_names_the_style_assumption() {
     let mut fixture = Fixture::new();
@@ -1645,23 +1640,7 @@ fn a_local_relief_override_names_the_style_assumption() {
             *value = 0;
         }
     });
-    let plate = attached(&fixture);
-    let bend = bend_of(&fixture, &plate).expect("bend");
-    let node = Node::feature(&fixture.bend.identity, fixture.bend.id(), 0, None).expect("node");
-    let operations = Operations::from([(fixture.bend.id(), bend)]);
-    let inventory = FeatureInventory {
-        features: vec![fixture.bend.clone()],
-        properties: fixture.properties.clone(),
-        sheet_metal_styles: vec![fixture.style.clone()],
-        ..Default::default()
-    };
-    let losses = super::super::relief_form_losses(
-        &inventory,
-        Nodes {
-            nodes: &[node],
-            operations: &operations,
-        },
-    );
+    let losses = relief_losses(&fixture);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -1680,23 +1659,7 @@ fn an_attachment_that_names_the_seam_gap_charges_the_width_assumption() {
             *relief_width = crate::test_support::sheet_metal::reference(30);
         }
     });
-    let plate = attached(&fixture);
-    let bend = bend_of(&fixture, &plate).expect("bend");
-    let node = Node::feature(&fixture.bend.identity, fixture.bend.id(), 0, None).expect("node");
-    let operations = Operations::from([(fixture.bend.id(), bend)]);
-    let inventory = FeatureInventory {
-        features: vec![fixture.bend.clone()],
-        properties: fixture.properties.clone(),
-        sheet_metal_styles: vec![fixture.style.clone()],
-        ..Default::default()
-    };
-    let losses = super::super::relief_form_losses(
-        &inventory,
-        Nodes {
-            nodes: &[node],
-            operations: &operations,
-        },
-    );
+    let losses = relief_losses(&fixture);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

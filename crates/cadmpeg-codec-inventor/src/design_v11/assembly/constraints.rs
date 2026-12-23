@@ -1909,8 +1909,6 @@ mod tests {
         AssemblyParameter, ParameterHolder, SUPPRESSED_FLAG, TURNED_FIRST_FLAG, TURNED_SECOND_FLAG,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, View};
-    use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 
     #[test]
     fn an_explicit_angle_is_measured_across_its_reference_axis() {
@@ -1923,36 +1921,13 @@ mod tests {
         assert!(signed_angle([0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, 0.0, 1.0]).is_none());
     }
 
-    /// The root assembly with two placed occurrences of one embedded part.
     fn assembly_ir() -> CadIr {
-        let mut ir = crate::test_support::root_part_ir();
-        crate::test_support::hold_native_record(&mut ir, "inventor:assembly:constraint#t-13");
-        ir.model.product_definitions[0].kind = Some(ProductDefinitionKind::Assembly);
-        let prototype =
-            ProductDefinitionId::mint("inventor:product:definition#part").expect("prototype");
-        ir.model
-            .product_definitions
-            .push(ProductDefinition::new(prototype.clone(), Storage::Embedded));
-        for id in [1u32, 2] {
-            let occurrence = OccurrenceId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "assembly", "instance"),
-                id,
-            );
-            ir.model.product_definitions[0]
-                .occurrences
-                .push(occurrence.clone());
-            ir.model.occurrences.push(Occurrence::new(
-                occurrence,
-                prototype.clone(),
-                Some(Transform::identity()),
-            ));
-        }
-        ir
+        crate::test_support::assembly_ir("inventor:assembly:constraint#t-13")
     }
 
-    /// A side whose plane copy lies at the origin with the z normal, on the
-    /// occurrence `path`.
-    fn plane_side(path: u32) -> ConstraintSide<'static> {
+    /// A side on the occurrence `path` whose copy of the type `copy_type_id`
+    /// stores `geometry`.
+    fn side(path: u32, copy_type_id: [u8; 16], geometry: GeometryCopy) -> ConstraintSide<'static> {
         ConstraintSide {
             segment_token: "t".to_owned(),
             type_id: crate::assembly::constraints::CONSTRAINT_SIDE_TYPE,
@@ -1962,17 +1937,27 @@ mod tests {
             occurrence_ordinal: None,
             copy_reference: 0,
             copy_ordinal: 5,
-            copy_type_id: crate::assembly::constraints::COPY_PLANE_TYPE,
+            copy_type_id,
             copy_payload: View::over_retained(&[]),
             path: vec![path],
             levels: None,
-            geometry: GeometryCopy::Plane {
+            geometry,
+            suffix: View::over_retained(&[]),
+        }
+    }
+
+    /// A side whose plane copy lies at the origin with the z normal, on the
+    /// occurrence `path`.
+    fn plane_side(path: u32) -> ConstraintSide<'static> {
+        side(
+            path,
+            crate::assembly::constraints::COPY_PLANE_TYPE,
+            GeometryCopy::Plane {
                 origin: [0.0, 0.0, 0.0],
                 u: [1.0, 0.0, 0.0],
                 v: [0.0, 1.0, 0.0],
             },
-            suffix: View::over_retained(&[]),
-        }
+        )
     }
 
     /// A node of `kind` on two plane sides with a value parameter of `value`.
@@ -2010,46 +1995,24 @@ mod tests {
 
     /// A side whose line copy lies on the z axis, on the occurrence `path`.
     fn line_side(path: u32) -> ConstraintSide<'static> {
-        ConstraintSide {
-            segment_token: "t".to_owned(),
-            type_id: crate::assembly::constraints::CONSTRAINT_SIDE_TYPE,
-            header_value: 0,
-            header_id: 7,
-            occurrence_reference: 0,
-            occurrence_ordinal: None,
-            copy_reference: 0,
-            copy_ordinal: 5,
-            copy_type_id: crate::assembly::constraints::COPY_LINE_TYPE,
-            copy_payload: View::over_retained(&[]),
-            path: vec![path],
-            levels: None,
-            geometry: GeometryCopy::Line {
+        side(
+            path,
+            crate::assembly::constraints::COPY_LINE_TYPE,
+            GeometryCopy::Line {
                 point: [0.0, 0.0, 0.0],
                 direction: [0.0, 0.0, 1.0],
             },
-            suffix: View::over_retained(&[]),
-        }
+        )
     }
 
     /// A side whose direction copy stores `direction`, on the occurrence
     /// `path`.
     fn direction_side(path: u32, direction: [f64; 3]) -> ConstraintSide<'static> {
-        ConstraintSide {
-            segment_token: "t".to_owned(),
-            type_id: crate::assembly::constraints::CONSTRAINT_SIDE_TYPE,
-            header_value: 0,
-            header_id: 7,
-            occurrence_reference: 0,
-            occurrence_ordinal: None,
-            copy_reference: 0,
-            copy_ordinal: 5,
-            copy_type_id: crate::assembly::constraints::COPY_DIRECTION_TYPE,
-            copy_payload: View::over_retained(&[]),
-            path: vec![path],
-            levels: None,
-            geometry: GeometryCopy::Direction { direction },
-            suffix: View::over_retained(&[]),
-        }
+        side(
+            path,
+            crate::assembly::constraints::COPY_DIRECTION_TYPE,
+            GeometryCopy::Direction { direction },
+        )
     }
 
     /// A side whose plane copy stores the axes `u` and `v`, on the occurrence

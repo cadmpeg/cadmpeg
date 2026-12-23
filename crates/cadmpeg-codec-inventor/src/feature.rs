@@ -5732,19 +5732,21 @@ pub(crate) mod tests {
         FILLET_EDGE_SET_NO_CONTINUITY_MAJOR, MIRROR_FEATURE_TYPE, PLANE_SURFACE_FORM,
         RECTANGULAR_PATTERN_FEATURE_TYPE, SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
     };
-    fn read_fillet(
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        source: &PmDcFeature,
-        label: &PmDcFeatureLabel,
-        index: &ProjectionIndex<'_>,
-    ) -> Option<
+    type ReadResult = Option<
         Result<
             (super::operation::Operation, super::result::FeatureResult),
             cadmpeg_core::CodecError,
         >,
-    > {
-        let result = super::project_fillet(ctx, source, label, index)?;
-        Some(result.map(|result| {
+    >;
+
+    /// Pairs a projected feature result with the operation that the projection
+    /// recorded for `source`.
+    fn with_recorded_operation(
+        source: &PmDcFeature,
+        index: &ProjectionIndex<'_>,
+        result: Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>>,
+    ) -> ReadResult {
+        Some(result?.map(|result| {
             (
                 index
                     .operations
@@ -5755,6 +5757,16 @@ pub(crate) mod tests {
                 result,
             )
         }))
+    }
+
+    fn read_fillet(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        source: &PmDcFeature,
+        label: &PmDcFeatureLabel,
+        index: &ProjectionIndex<'_>,
+    ) -> ReadResult {
+        let result = super::project_fillet(ctx, source, label, index);
+        with_recorded_operation(source, index, result)
     }
 
     fn read_chamfer(
@@ -5762,35 +5774,23 @@ pub(crate) mod tests {
         source: &PmDcFeature,
         _: &PmDcFeatureLabel,
         index: &ProjectionIndex<'_>,
-    ) -> Option<
-        Result<
-            (super::operation::Operation, super::result::FeatureResult),
-            cadmpeg_core::CodecError,
-        >,
-    > {
-        let result = super::project_chamfer(ctx, source, index)?;
-        Some(result.map(|result| {
-            (
-                index
-                    .operations
-                    .borrow()
-                    .get(&source.id())
-                    .expect("operation")
-                    .clone(),
-                result,
-            )
-        }))
+    ) -> ReadResult {
+        let result = super::project_chamfer(ctx, source, index);
+        with_recorded_operation(source, index, result)
     }
 
-    use crate::container::InventorContainer;
     use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
     use crate::pmdc::{PmDcContentHeader, PmDcReferenceList, PmDcU32List};
     use crate::record_identity::Located;
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
+    use crate::test_support::reference_list::counted_list;
+    use crate::test_support::reference_list::reference_list_bytes;
+    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
+    use crate::test_support::test_fixtures::with_first_record;
     use crate::test_support::test_fixtures::{
         content, content_at, parse, primary_envelope_fixture,
     };
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, View};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::design::ids::SketchId;
@@ -5926,15 +5926,15 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn feature_result_refuses_entity_limit_before_creation() {
-        let source = test_feature(0, 1, &[(0, 1)]);
+    /// Builds a feature whose first result slot is an object collection of
+    /// `items`.
+    fn object_collection_result(items: &[u32]) -> (PmDcFeature, [PmDcFeatureProperty; 2]) {
         let properties = [
             test_property(
                 1,
                 PmDcFeaturePropertyKind::References {
                     family: PmDcFeatureReferenceFamily::ObjectCollection,
-                    items: reference_list(&[3]),
+                    items: reference_list(items),
                 },
             ),
             test_property(
@@ -5942,6 +5942,12 @@ pub(crate) mod tests {
                 PmDcFeaturePropertyKind::SurfaceBody { body: reference(0) },
             ),
         ];
+        (test_feature(0, 1, &[(0, 1)]), properties)
+    }
+
+    #[test]
+    fn feature_result_refuses_entity_limit_before_creation() {
+        let (source, properties) = object_collection_result(&[3]);
         let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
@@ -5964,20 +5970,7 @@ pub(crate) mod tests {
 
     #[test]
     fn duplicate_feature_result_members_skip_without_entity_charge() {
-        let source = test_feature(0, 1, &[(0, 1)]);
-        let properties = [
-            test_property(
-                1,
-                PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::ObjectCollection,
-                    items: reference_list(&[3, 3]),
-                },
-            ),
-            test_property(
-                2,
-                PmDcFeaturePropertyKind::SurfaceBody { body: reference(0) },
-            ),
-        ];
+        let (source, properties) = object_collection_result(&[3, 3]);
         let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
@@ -6006,25 +5999,14 @@ pub(crate) mod tests {
         policy: DecodePolicy,
         read: impl FnOnce(&DecodeContext<'_>, &crate::rse::RseInventory<'_>) -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
-        let bytes = primary_envelope_fixture();
-        let payload = payload.to_vec();
-        let arena = DecodeArena::new();
-        let (setup_ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("envelope view");
-        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-        let segment = &mut container.rse.segments[0];
-        segment.kind = SegmentKind::PmDc;
-        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-            panic!("framed bulk fixture");
-        };
-        let RecordFrameState::Framed(table) = &mut bulk.records else {
-            panic!("framed record fixture");
-        };
-        table.records[0].type_id = type_id;
-        table.records[0].payload = View::over_retained(&payload);
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-        read(&ctx, &container.rse)
+        with_first_record(
+            &primary_envelope_fixture(),
+            type_id,
+            payload,
+            policy,
+            |segment| segment.kind = SegmentKind::PmDc,
+            read,
+        )
     }
 
     #[test]
@@ -6082,44 +6064,13 @@ pub(crate) mod tests {
 
     #[test]
     fn feature_parse_issue_refuses_entity_limit_before_push() {
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        assert!(matches!(
-            inventory_with_record(END_OF_FEATURES_TYPE, &[], policy),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit Inventor PmDc feature issue"
-        ));
-        assert_eq!(
-            inventory_with_record(END_OF_FEATURES_TYPE, &[], DecodePolicy::service())
-                .expect("build the record inventory")
-                .issues
-                .len(),
-            1
-        );
+        assert_issue_refused_before_push("admit Inventor PmDc feature issue", |policy| {
+            inventory_with_record(END_OF_FEATURES_TYPE, &[], policy).map(|found| found.issues.len())
+        });
     }
 
     pub(crate) fn segment() -> cadmpeg_ir::ids::IdentityKey {
         cadmpeg_ir::identity_key!("generated")
-    }
-
-    fn references(values: &[u32]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&2u16.to_le_bytes());
-        bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-        bytes.extend_from_slice(
-            &(u32::try_from(values.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        if !values.is_empty() {
-            bytes.extend_from_slice(
-                &(u32::try_from(values.len()).expect("fixture value fits u32")).to_le_bytes(),
-            );
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-        }
-        for value in values {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes
     }
 
     fn utf16(value: &str) -> Vec<u8> {
@@ -6139,15 +6090,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn reference_list(values: &[u32]) -> PmDcReferenceList {
-        PmDcReferenceList::new(
-            2,
-            (!values.is_empty()).then_some(crate::pmdc::PmDcListMetadata::U32([
-                u32::try_from(values.len()).expect("fixture value fits u32"),
-                0,
-            ])),
-            values.iter().copied().map(reference).collect(),
-        )
-        .expect("test list metadata matches length")
+        counted_list(2, values.iter().copied().map(reference).collect())
     }
 
     pub(crate) fn test_header() -> PmDcContentHeader {
@@ -6310,6 +6253,87 @@ pub(crate) mod tests {
         assert_eq!(inventory.unnamed_optional_label_count(&fixed_owners), 1);
     }
 
+    /// The payload of a feature label owned by the record at `owner_ordinal`
+    /// that lists the records `participants`.
+    pub(super) fn label_payload(
+        save_version_major: u8,
+        owner_ordinal: u32,
+        index: u32,
+        participants: &[u32],
+        name: String,
+        class_id: ClassId,
+    ) -> PmDcFeatureLabelPayload {
+        PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
+            save_version_major,
+            header: PmDcLinkedHeader {
+                header_value: 0,
+                header_id: 0,
+                values: [0; 2],
+                flags_extension: None,
+                owner: reference(owner_ordinal + 1),
+                parent: reference(0),
+                next: reference(0),
+            },
+            index,
+            participants: reference_list(participants),
+            name,
+            name_units: None,
+            class_id: class_id.into(),
+        })
+        .expect("valid label fixture")
+    }
+
+    /// The version 18 kernel entity link at `ordinal` that joins body record 1
+    /// to the kernel entity `entity_id`.
+    pub(super) fn body_entity_link(
+        segment: cadmpeg_ir::ids::IdentityKey,
+        ordinal: u32,
+        entity_id: u32,
+    ) -> crate::feature::PmDcKernelEntityLink {
+        Located::new(
+            crate::feature::PmDcKernelEntityLinkPayload {
+                save_version_major: 18,
+                header_value: 0,
+                header_id: 77,
+                selection_source: 0,
+                state: 0,
+                body: reference(1),
+                entity_id,
+                entity_type: 42,
+            },
+            crate::record_identity::RecordTypeId::from_bytes(
+                crate::feature::KERNEL_ENTITY_LINK_TYPE,
+            ),
+            segment,
+            ordinal,
+        )
+    }
+
+    /// The work axis through `origin` along `span`.
+    pub(super) fn work_axis(ordinal: u32, origin: [f64; 3], span: [f64; 3]) -> PmDcFeatureProperty {
+        let finite = |values: [f64; 3]| {
+            values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite"))
+        };
+        Located::new(
+            crate::feature::PmDcFeaturePropertyPayload {
+                save_version_major: 19,
+                header: test_header(),
+                kind: PmDcFeaturePropertyKind::WorkAxis {
+                    entity_flags: 0,
+                    values: vec![0; 3],
+                    references: reference_list(&[]),
+                    marker: false,
+                    origin: finite(origin),
+                    span: finite(span),
+                    state: 0,
+                },
+            },
+            crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_AXIS_TYPE),
+            segment(),
+            ordinal,
+        )
+    }
+
     pub(crate) fn test_label(
         owner_ordinal: u32,
         index: u32,
@@ -6317,24 +6341,14 @@ pub(crate) mod tests {
         participants: &[u32],
     ) -> PmDcFeatureLabel {
         Located::new(
-            PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
-                save_version_major: 16,
-                header: PmDcLinkedHeader {
-                    header_value: 0,
-                    header_id: 0,
-                    values: [0; 2],
-                    flags_extension: None,
-                    owner: reference(owner_ordinal + 1),
-                    parent: reference(0),
-                    next: reference(0),
-                },
+            label_payload(
+                16,
+                owner_ordinal,
                 index,
-                participants: reference_list(participants),
-                name: format!("Feature {index}"),
-                name_units: None,
-                class_id: class_id.into(),
-            })
-            .expect("valid label fixture"),
+                participants,
+                format!("Feature {index}"),
+                class_id,
+            ),
             crate::record_identity::RecordTypeId::from_bytes(FEATURE_LABEL_TYPE),
             segment().clone(),
             owner_ordinal + 1000,
@@ -6414,22 +6428,14 @@ pub(crate) mod tests {
     }
 
     fn test_sketch(raw: &crate::sketch::PmDcSketch) -> crate::sketch::read::ReadSketch {
-        use crate::sketch::read::{frame_value, ReadSketch, SketchAxes};
-        let axes = SketchAxes::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("placement");
-        ReadSketch {
-            id: SketchId::mint(format!("inventor:design:sketch#{}-50", segment())).expect("id"),
-            owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
-                .expect("owner"),
-            name: None,
-            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
-            axes,
-            profiles: Vec::new(),
+        crate::sketch::read::ReadSketch {
             native_ref: Some(raw.id()),
+            ..crate::test_support::origin_plane_sketch(
+                SketchId::mint(format!("inventor:design:sketch#{}-50", segment())).expect("id"),
+                "inventor:design:feature#sketch-owner",
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
         }
     }
 
@@ -6586,9 +6592,9 @@ pub(crate) mod tests {
         };
         bytes.extend_from_slice(&69u32.to_le_bytes());
         bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(&references(&[]));
+        bytes.extend_from_slice(&reference_list_bytes(&[]));
         bytes.extend_from_slice(&7u32.to_le_bytes());
-        bytes.extend_from_slice(&references(&[0x8000_0010, 0x8000_0011]));
+        bytes.extend_from_slice(&reference_list_bytes(&[0x8000_0010, 0x8000_0011]));
         for index in 0..6 {
             bytes.extend_from_slice(&(0x8000_0020u32 + index).to_le_bytes());
         }
@@ -6641,7 +6647,7 @@ pub(crate) mod tests {
         label.extend_from_slice(&18u16.to_le_bytes());
         label.extend_from_slice(&[0; 20]);
         label.extend_from_slice(&0u32.to_le_bytes());
-        label.extend(references(&[]));
+        label.extend(reference_list_bytes(&[]));
         label.extend(utf16("a"));
         label.extend_from_slice(&[0xab; 16]);
         label
@@ -6667,7 +6673,7 @@ pub(crate) mod tests {
     fn feature_record_forms_are_admitted() {
         let mut feature = content(0);
         feature.extend_from_slice(&[0; 8]);
-        feature.extend(references(&[]));
+        feature.extend(reference_list_bytes(&[]));
         feature.extend_from_slice(&0u32.to_le_bytes());
         let mut property = content(0);
         property.extend(utf16("a"));
@@ -7086,7 +7092,7 @@ pub(crate) mod tests {
         ));
 
         let mut collection = content(12);
-        collection.extend_from_slice(&references(&[0x8000_0004, 0x8000_0005]));
+        collection.extend_from_slice(&reference_list_bytes(&[0x8000_0004, 0x8000_0005]));
         let parsed = parse(&collection, |ctx, source| {
             parse_boundary_patch(ctx, source, 16).expect("boundary patch")
         });
@@ -7220,7 +7226,7 @@ pub(crate) mod tests {
         label.extend_from_slice(&0u32.to_le_bytes());
         label.extend_from_slice(&0u32.to_le_bytes());
         label.extend_from_slice(&4u32.to_le_bytes());
-        label.extend_from_slice(&references(&[0x8000_0013]));
+        label.extend_from_slice(&reference_list_bytes(&[0x8000_0013]));
         label.extend_from_slice(&utf16("Extrude1"));
         label.extend_from_slice(&[0xabu8; 16]);
         let parsed = parse(&label, |ctx, source| {
@@ -7243,7 +7249,7 @@ pub(crate) mod tests {
         for value in [0u32, 0, 0x8000_000d, 0, 0, 4] {
             label.extend_from_slice(&value.to_le_bytes());
         }
-        label.extend_from_slice(&references(&[0x8000_0013]));
+        label.extend_from_slice(&reference_list_bytes(&[0x8000_0013]));
         label.extend_from_slice(&3u32.to_le_bytes());
         for unit in stored {
             label.extend_from_slice(&unit.to_le_bytes());
@@ -7277,7 +7283,7 @@ pub(crate) mod tests {
         let mut feature = content_at(7, 29, &[]);
         feature.extend_from_slice(&2908i32.to_le_bytes());
         feature.extend_from_slice(&0u32.to_le_bytes());
-        feature.extend_from_slice(&references(&[0x8000_0004]));
+        feature.extend_from_slice(&reference_list_bytes(&[0x8000_0004]));
         feature.extend_from_slice(&9u32.to_le_bytes());
         let parsed = parse(&feature, |_, source| {
             parse_feature(source, 29).expect("feature")

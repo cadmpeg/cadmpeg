@@ -182,7 +182,7 @@ fn located(payload: PmDcFeaturePropertyPayload, type_id: [u8; 16]) -> PmDcFeatur
     )
 }
 
-fn edited<T: Clone>(record: &Located<T>, edit: impl FnOnce(&mut T)) -> Located<T> {
+pub(super) fn edited<T: Clone>(record: &Located<T>, edit: impl FnOnce(&mut T)) -> Located<T> {
     let mut payload = (**record).clone();
     edit(&mut payload);
     Located::new(

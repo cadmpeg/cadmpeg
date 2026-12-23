@@ -2343,13 +2343,15 @@ mod tests {
     use crate::loss::InventorLossCode;
     use crate::pmdc::{PmDcContentHeader, PmDcPairedReferenceList, PmDcReference};
     use crate::record_identity::Located;
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
+    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
+    use crate::test_support::test_fixtures::with_first_record;
     use crate::test_support::test_fixtures::{
         acis_sphere_kernel_stream, primary_envelope_fixture_with,
         primary_envelope_fixture_with_design_version, EnvelopeDeclarations,
     };
+    use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
-    use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::ParameterId;
@@ -2395,25 +2397,14 @@ mod tests {
         policy: DecodePolicy,
         declarations: EnvelopeDeclarations,
     ) -> Result<DesignInventory, CodecError> {
-        let bytes = primary_envelope_fixture_with(declarations);
-        let payload = payload.to_vec();
-        let arena = DecodeArena::new();
-        let (setup_ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("envelope view");
-        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-        let segment = &mut container.rse.segments[0];
-        segment.kind = kind;
-        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-            panic!("framed bulk fixture");
-        };
-        let RecordFrameState::Framed(table) = &mut bulk.records else {
-            panic!("framed record fixture");
-        };
-        table.records[0].type_id = type_id;
-        table.records[0].payload = View::over_retained(&payload);
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-        inventory(&ctx, &container.rse)
+        with_first_record(
+            &primary_envelope_fixture_with(declarations),
+            type_id,
+            payload,
+            policy,
+            |segment| segment.kind = kind,
+            inventory,
+        )
     }
 
     #[test]
@@ -2591,21 +2582,10 @@ mod tests {
 
     #[test]
     fn pmdc_design_issue_refuses_entity_limit_before_push() {
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        assert!(matches!(
-            inventory_with_record(EXPRESSION_REFERENCE_TYPE, &[], policy),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit Inventor PmDc design issue"
-        ));
-        assert_eq!(
-            inventory_with_record(EXPRESSION_REFERENCE_TYPE, &[], DecodePolicy::service())
-                .expect("build the record inventory")
-                .issues
-                .len(),
-            1
-        );
+        assert_issue_refused_before_push("admit Inventor PmDc design issue", |policy| {
+            inventory_with_record(EXPRESSION_REFERENCE_TYPE, &[], policy)
+                .map(|found| found.issues.len())
+        });
     }
 
     #[test]
@@ -3253,6 +3233,13 @@ mod tests {
     }
 
     fn project_inventory(inventory: &DesignInventory) -> super::ParameterProjection {
+        project_inventory_display(inventory, &DocumentDisplayUnits::default())
+    }
+
+    pub(super) fn project_inventory_display(
+        inventory: &DesignInventory,
+        display: &DocumentDisplayUnits,
+    ) -> super::ParameterProjection {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("empty fixture view");
@@ -3261,7 +3248,7 @@ mod tests {
             &ctx,
             inventory,
             &document_scopes(&[("ratio", 3)]),
-            &DocumentDisplayUnits::default(),
+            display,
             &mut admitted_entities,
         )
         .expect("fixture projects")

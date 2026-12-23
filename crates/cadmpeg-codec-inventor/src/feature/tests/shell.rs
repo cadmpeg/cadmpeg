@@ -8,6 +8,7 @@ use crate::feature::{
     feature_property_parser, native_kind, FeatureFamily, FACE_COLLECTION_TYPE, SELECTION_LIST_TYPE,
     SHELL_CLASS_ID,
 };
+use crate::test_support::reference_list::reference_list_bytes;
 
 #[test]
 fn shell_selection_lists_require_complete_versioned_frames() {
@@ -33,7 +34,7 @@ fn shell_selection_lists_require_complete_versioned_frames() {
                 ),
             ] {
                 let mut bytes = content_at(1, version, &stamps);
-                bytes.extend_from_slice(&references(values));
+                bytes.extend_from_slice(&reference_list_bytes(values));
                 let parser = feature_property_parser(type_id).expect("selection parser");
                 let parsed = parse(&bytes, |ctx, view| {
                     parser(ctx, view, version).expect("selection property")

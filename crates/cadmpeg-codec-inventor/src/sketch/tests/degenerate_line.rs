@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lines whose endpoints share one position.
 
-use super::{block_inventory, closed_square_inventory, hinted_relation, real};
-use crate::pmdc::{PmDcReference, PmDcReferenceList};
-use crate::record_identity::Located;
-use crate::sketch::{
-    degenerate_line, degenerate_line_loss, PmDcSketchEntityKind, SketchInventory, SKETCH_TYPE,
-};
+use super::add_relation;
+use super::{block_inventory, closed_square_inventory, real};
+use crate::pmdc::PmDcReferenceList;
+use crate::sketch::{degenerate_line, degenerate_line_loss, PmDcSketchEntityKind, SketchInventory};
 use crate::sketch::{project, SketchProjection as Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -25,7 +23,7 @@ fn first_side(inventory: &SketchInventory) -> usize {
 /// Makes the first square side end at its own start point.
 fn collapse_first_side(inventory: &mut SketchInventory) {
     let index = first_side(inventory);
-    crate::test_support::sketch_curves::edit_entity(&mut inventory.entities[index], |payload| {
+    inventory.entities[index].edit(|payload| {
         let PmDcSketchEntityKind::Line { points, .. } = &mut payload.kind else {
             panic!("square side")
         };
@@ -34,24 +32,6 @@ fn collapse_first_side(inventory: &mut SketchInventory) {
         *points =
             PmDcReferenceList::new(marker, metadata, references).expect("collapsed point list");
     });
-}
-
-/// Lists the relation at ordinal 11, a coincidence of the first side with a
-/// corner point, in the sketch.
-fn add_relation(inventory: &mut SketchInventory) {
-    inventory.constraints.push(hinted_relation(0));
-    let sketch = &inventory.sketches[0];
-    let (marker, metadata, mut references) = sketch.entities.clone().into_parts();
-    references.push(PmDcReference::new(12, false).expect("test reference index fits 31 bits"));
-    let mut payload = (**sketch).clone();
-    payload.entities =
-        PmDcReferenceList::new(marker, metadata, references).expect("extended entity list");
-    inventory.sketches[0] = Located::new(
-        payload,
-        crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        2,
-    );
 }
 
 fn projection(inventory: &SketchInventory) -> Projected {
@@ -185,7 +165,7 @@ fn a_block_line_whose_endpoints_differ_by_rounding_stays_native() {
         .iter_mut()
         .find(|entity| entity.identity.record_ordinal == 23)
         .expect("line end point");
-    crate::test_support::sketch_curves::edit_entity(end, |payload| {
+    end.edit(|payload| {
         let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
             panic!("generated point")
         };

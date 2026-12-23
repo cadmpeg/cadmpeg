@@ -7,6 +7,7 @@ use crate::feature::{
     parse_face_collection, parse_face_item, thread_face_collection, FeatureInventory,
     ProjectedSketches, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, THREAD_CLASS_ID,
 };
+use crate::test_support::reference_list::reference_list_bytes;
 use cadmpeg_core::serde_erase::json;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -20,9 +21,9 @@ fn face_selection_records_require_indices_and_exact_termination() -> TestResult 
             _ => &[],
         };
         let mut collection = content_at(1, version, stamps);
-        collection.extend_from_slice(&references(&[0x8000_0003]));
+        collection.extend_from_slice(&reference_list_bytes(&[0x8000_0003]));
         let mut item = content_at(2, version, stamps);
-        item.extend_from_slice(&references(&[0x8000_0001]));
+        item.extend_from_slice(&reference_list_bytes(&[0x8000_0001]));
         item.extend_from_slice(&(-1i32).to_le_bytes());
         parse(&collection, |ctx, source| -> TestResult {
             let value = parse_face_collection(ctx, source, version)?;
@@ -49,7 +50,7 @@ fn face_selection_records_require_indices_and_exact_termination() -> TestResult 
         let mut extra = item.clone();
         extra.push(0);
         let mut empty = content_at(2, version, stamps);
-        empty.extend_from_slice(&references(&[]));
+        empty.extend_from_slice(&reference_list_bytes(&[]));
         empty.extend_from_slice(&(-1i32).to_le_bytes());
         for bytes in [&invalid[..], &extra[..], &empty[..], &item[..terminal]] {
             parse(bytes, |ctx, source| {
@@ -91,7 +92,7 @@ fn face_item_admits_empty_indices_without_a_trailer() -> TestResult {
             _ => &[],
         };
         let mut item = content_at(2, version, stamps);
-        item.extend_from_slice(&references(&[]));
+        item.extend_from_slice(&reference_list_bytes(&[]));
         parse(&item, |ctx, source| -> TestResult {
             let value = parse_face_item(ctx, source, version)?;
             assert!(matches!(value.kind,

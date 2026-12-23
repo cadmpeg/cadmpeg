@@ -2,12 +2,9 @@
 
 use super::{has_record_form, node_kind, CLASS_ID, KIND, NULL_SLOTS, PROPERTY_COUNT};
 use crate::feature::node::NodeKind;
-use crate::feature::tests::{reference, reference_list, segment};
+use crate::feature::tests::{label_payload, segment};
 use crate::feature::PmDcFeature;
-use crate::feature::{
-    ClassId, PmDcFeatureLabel, PmDcFeatureLabelPayload, PmDcFeatureLabelPayloadWire,
-    PmDcLinkedHeader, FEATURE_LABEL_TYPE,
-};
+use crate::feature::{ClassId, PmDcFeatureLabel, FEATURE_LABEL_TYPE};
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
 use cadmpeg_core::serde_erase::json;
@@ -107,24 +104,7 @@ fn the_face_draft_record_form_is_exact() {
 /// A feature label named `name` of class `class_id`.
 fn label(name: &str, class_id: ClassId) -> PmDcFeatureLabel {
     Located::new(
-        PmDcFeatureLabelPayload::try_from(PmDcFeatureLabelPayloadWire {
-            save_version_major: 19,
-            header: PmDcLinkedHeader {
-                header_value: 0,
-                header_id: 0,
-                values: [0; 2],
-                flags_extension: None,
-                owner: reference(1),
-                parent: reference(0),
-                next: reference(0),
-            },
-            index: 0,
-            participants: reference_list(&[]),
-            name: name.to_owned(),
-            name_units: None,
-            class_id: class_id.into(),
-        })
-        .expect("valid label fixture"),
+        label_payload(19, 0, 0, &[], name.to_owned(), class_id),
         RecordTypeId::from_bytes(FEATURE_LABEL_TYPE),
         segment(),
         1,

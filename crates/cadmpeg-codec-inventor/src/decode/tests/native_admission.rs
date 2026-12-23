@@ -705,13 +705,7 @@ fn empty_external_identity_does_not_fail_file_decode() {
 fn rejected_model_state_does_not_fail_decode() {
     let decoded = decode_ufrx(|document| document.model_states[0].name.clear());
     assert_ufrx_issue(&decoded.ir, "ufrx-model-state-0", "name");
-    let namespace = decoded
-        .ir
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace");
-    let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
-        .expect("admitted UFRx arenas agree");
+    let ufrx = admitted_ufrx(&decoded.ir);
     assert!(ufrx.model_states().is_empty());
     assert_eq!(ufrx.external_references().len(), 1);
 }
@@ -727,13 +721,8 @@ fn rejected_representation_does_not_fail_decode() {
             .clear();
     });
     assert_ufrx_issue(&decoded.ir, "ufrx-representation", "active_design_view");
-    let namespace = decoded
-        .ir
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace");
     assert!(matches!(
-        UfrxRecord::read(&crate::native::test_ctx(), namespace).expect("admitted UFRx arenas agree"),
+        admitted_ufrx(&decoded.ir),
         UfrxRecord::ParsedPrefix(payload) if payload.representation.is_none()
     ));
 }
@@ -744,13 +733,7 @@ fn rejected_embedded_reference_does_not_fail_decode() {
         document.embedded_references[0].source = document.unparsed_tail;
     });
     assert_ufrx_issue(&decoded.ir, "ufrx-embedded-reference-0", "record_len");
-    let namespace = decoded
-        .ir
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace");
-    let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
-        .expect("admitted UFRx arenas agree");
+    let ufrx = admitted_ufrx(&decoded.ir);
     assert!(ufrx.embedded_references().is_empty());
     assert_eq!(ufrx.external_references().len(), 1);
 }
@@ -759,13 +742,7 @@ fn rejected_embedded_reference_does_not_fail_decode() {
 fn rejected_occurrence_does_not_fail_decode() {
     let decoded = decode_ufrx(|document| document.occurrences[0].header_padding_words = 9);
     assert_ufrx_issue(&decoded.ir, "ufrx-occurrence-0", "header_padding_words");
-    let namespace = decoded
-        .ir
-        .native
-        .namespace_any("inventor")
-        .expect("native namespace");
-    let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
-        .expect("admitted UFRx arenas agree");
+    let ufrx = admitted_ufrx(&decoded.ir);
     assert!(ufrx.occurrences().is_empty());
     assert_eq!(ufrx.external_references().len(), 1);
 }
@@ -892,6 +869,15 @@ fn uppercase_placement_digest_becomes_an_issue() {
     );
     assert_eq!(issues.len(), 1);
     assert!(issues[0].detail.contains("suffix_sha256"));
+}
+
+/// The `UFRx` record that the native arenas of `ir` admit.
+fn admitted_ufrx(ir: &cadmpeg_ir::document::CadIr) -> UfrxRecord {
+    let namespace = ir
+        .native
+        .namespace_any("inventor")
+        .expect("native namespace");
+    UfrxRecord::read(&crate::native::test_ctx(), namespace).expect("admitted UFRx arenas agree")
 }
 
 fn assert_ufrx_issue(ir: &cadmpeg_ir::document::CadIr, scope: &str, field: &str) {
