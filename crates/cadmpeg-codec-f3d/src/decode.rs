@@ -2114,13 +2114,13 @@ impl<'a> F3dDecodeSession<'a> {
     }
 
     /// Note design content held in typed native envelopes whose payload the
-    /// decoder did not interpret.
+    /// decoder did not interpret completely.
     fn note_uninterpreted_design(&mut self) {
         if self
             .native
             .design_parameter_scopes
             .iter()
-            .any(|scope| scope.payload().is_uninterpreted())
+            .any(|scope| scope.payload().retains_untyped_fields())
             || self
                 .native
                 .sketch_curve_identities

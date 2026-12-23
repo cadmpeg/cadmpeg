@@ -378,6 +378,9 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
             .count(),
         1
     );
+    assert!(report.losses.iter().any(|loss| loss.code
+        == F3dLossCode::FeatureScopePayloadUninterpreted.kind()
+        && loss.message.starts_with("1 native feature scope(s)")));
     scope
         .try_edit(|draft| {
             draft.frame_length = 430;
@@ -417,7 +420,8 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
     assert!(!report
         .losses
         .iter()
-        .any(|loss| loss.code == F3dLossCode::EmbossPrefixUnparsed.kind()));
+        .any(|loss| loss.code == F3dLossCode::EmbossPrefixUnparsed.kind()
+            || loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind()));
     let retained = report
         .losses
         .iter()
