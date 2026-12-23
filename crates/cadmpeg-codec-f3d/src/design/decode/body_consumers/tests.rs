@@ -104,3 +104,116 @@ fn a_consumed_node_names_its_body_and_creating_scope() {
         })
     );
 }
+
+/// A `RemoveBody` scope belongs to the `Combine`, Boundary Fill, paste, or
+/// body-to-component item whose record names it in either reference spelling,
+/// and a paste or body-to-component object lists the `Base Feature` scope that
+/// it owns.
+#[test]
+fn the_item_that_names_a_removal_scope_consumes_its_bodies() {
+    const TIMELINE_GROUP: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
+    const REMOVAL: u64 = 40;
+    const ITEM: u32 = 70;
+    const BASE_FEATURE: u64 = 80;
+    let moves = [REMOVAL, u64::from(ITEM), BASE_FEATURE];
+    for (item, consumers) in [
+        (PASTE_BODIES_TYPE_GUID, &moves[..]),
+        (BODY_TO_COMPONENT_TYPE_GUID, &moves[..]),
+        (COMBINE_TYPE_GUID, &moves[..2]),
+        (BOUNDARY_FILL_TYPE_GUID, &moves[..2]),
+        (TIMELINE_GROUP, &moves[..1]),
+    ] {
+        for typed in [false, true] {
+            for names_removal in [false, true] {
+                let (mut bytes, mut meta) = source(REMOVE_BODY_TYPE_GUID, true, false, false);
+                let item_start = bytes.len();
+                indexed_header(&mut bytes, *b"259", ITEM);
+                bytes.extend_from_slice(&[0; 10]);
+                let removal = names_removal.then_some((REMOVAL, REMOVE_BODY_TYPE_GUID));
+                for (target, guid) in [(BASE_FEATURE, BASE_FEATURE_TYPE_GUID)]
+                    .into_iter()
+                    .chain(removal)
+                {
+                    if typed {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&target.to_le_bytes());
+                        crate::test_support::lp_ascii(&mut bytes, guid);
+                        bytes.extend_from_slice(&[0, 0]);
+                    } else {
+                        local(&mut bytes, target);
+                    }
+                }
+                let base_feature_start = bytes.len();
+                indexed_header(&mut bytes, *b"260", 80);
+                meta.types.extend([
+                    design_type(item, None, 0, "Fusion", vec![u64::from(ITEM)]),
+                    design_type(
+                        BASE_FEATURE_TYPE_GUID,
+                        None,
+                        0,
+                        "Fusion",
+                        vec![BASE_FEATURE],
+                    ),
+                ]);
+                meta.records.extend([
+                    primary_record(u64::from(ITEM), item_start),
+                    primary_record(BASE_FEATURE, base_feature_start),
+                ]);
+                let consumed =
+                    consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
+                let expected = if names_removal {
+                    consumers
+                } else {
+                    &moves[..1]
+                };
+                assert_eq!(
+                    consumed,
+                    HashMap::from([(50, expected.iter().copied().collect())]),
+                    "{item} typed {typed}"
+                );
+            }
+        }
+    }
+}
+
+/// A `RemoveBody` scope that a timeline record lists is an item of its own,
+/// and a scope that two items name belongs to neither.
+#[test]
+fn a_listed_removal_scope_and_one_with_two_owners_belong_to_no_other_item() {
+    const REMOVAL: u64 = 40;
+    let combine = (COMBINE_TYPE_GUID, 70_u32);
+    let paste = (PASTE_BODIES_TYPE_GUID, 71);
+    let timeline = (FEATURE_TIMELINE_TYPE_GUID, 72);
+    for (named_by, consumers) in [
+        (&[combine][..], &[REMOVAL, 70][..]),
+        (&[combine, timeline][..], &[REMOVAL][..]),
+        (&[combine, paste][..], &[REMOVAL][..]),
+        (
+            &[(COMBINE_TYPE_GUID, 70), (COMBINE_TYPE_GUID, 71)][..],
+            &[REMOVAL][..],
+        ),
+    ] {
+        let (mut bytes, mut meta) = source(REMOVE_BODY_TYPE_GUID, true, false, false);
+        for (guid, record) in named_by {
+            let start = bytes.len();
+            indexed_header(&mut bytes, *b"259", *record);
+            bytes.extend_from_slice(&[0; 10]);
+            local(&mut bytes, REMOVAL);
+            meta.types.push(design_type(
+                guid,
+                None,
+                2,
+                "Fusion",
+                vec![u64::from(*record)],
+            ));
+            meta.records.push(primary_record(u64::from(*record), start));
+        }
+        let consumed =
+            consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
+        assert_eq!(
+            consumed,
+            HashMap::from([(50, consumers.iter().copied().collect())]),
+            "{named_by:?}"
+        );
+    }
+}

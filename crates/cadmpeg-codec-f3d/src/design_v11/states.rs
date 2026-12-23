@@ -1222,6 +1222,8 @@ struct Consumed {
     pairs: BTreeMap<u64, BTreeSet<String>>,
     /// The keys are zero-based body ordinals of the history's blob.
     ordinal_keys: bool,
+    /// A scope that is no timeline item selects one of the bodies.
+    unlisted_scope: bool,
 }
 
 /// The one owner of the current bodies of each history in `held`, if any.
@@ -2269,6 +2271,10 @@ impl<'r> Reader<'r, '_> {
                 .iter()
                 .filter_map(|consumer| positions.get(&(stream, *consumer)).copied())
                 .min();
+            out[at].unlisted_scope |= binding
+                .consumers
+                .iter()
+                .any(|consumer| !positions.contains_key(&(stream, *consumer)));
             let first = out[at].placed.entry(key).or_insert(consumer);
             *first = match (*first, consumer) {
                 (Some(first), Some(consumer)) => Some(first.min(consumer)),
@@ -2377,7 +2383,10 @@ impl<'r> Reader<'r, '_> {
                 ordinal_keys: consumed[index].ordinal_keys,
             };
             let projected = bodies.projected();
-            if !projected && wants.iter().all(|wants| wants[index] == head) {
+            if !projected
+                && !consumed[index].unlisted_scope
+                && wants.iter().all(|wants| wants[index] == head)
+            {
                 return Ok(Attempt {
                     walk: Err("its states are not read".to_owned()),
                     items: Vec::new(),
