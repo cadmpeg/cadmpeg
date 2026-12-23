@@ -339,7 +339,8 @@ pub(crate) struct BrowserNodeGuids {
     /// that store one in the byte after the hidden flag.
     pub(crate) named: HashMap<String, u64>,
     /// The entity suffix of each GUID, from the nodes of both forms, and none
-    /// for a GUID that several entities have or whose reference is not read.
+    /// for a GUID that several entities have, whose reference is not read, or
+    /// that a node stores at an unread place.
     pub(crate) every: HashMap<String, Option<u64>>,
 }
 
@@ -377,6 +378,9 @@ pub(crate) fn browser_node_guids(
         }
         let record = &bytes[frame.start..frame.end];
         let Some((guid, after)) = browser_node_guid(record) else {
+            let stored = (0..record.len())
+                .filter_map(|at| lp_utf16_bounded(record, at, GUID_LEN..=GUID_LEN));
+            every.extend(stored.map(|(guid, _)| (guid.to_ascii_lowercase(), None)));
             continue;
         };
         let guid = guid.to_ascii_lowercase();
@@ -1239,11 +1243,17 @@ mod tests {
         const GUID: &str = "AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE";
         const OTHER_TYPE: &str = "B1E5B971-C007-48C9-8FF5-F4CCD91F87A4";
         let current = BROWSER_NODE_TYPE_VERSION;
-        let guids = |type_guid: &'static str, version, tail: [u8; 3], record_index| {
+        let guids = |type_guid: &'static str, version, lead, tail: &[u8], record_index: u32| {
             let mut bytes = Vec::new();
             push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1]);
             let second = primary_record(u64::from(record_index), bytes.len());
-            push_browser_node(&mut bytes, "257", record_index, GUID, tail);
+            lp_ascii(&mut bytes, "257");
+            bytes.extend_from_slice(&record_index.to_le_bytes());
+            bytes.resize(bytes.len() + lead, 0);
+            lp_utf16(&mut bytes, GUID);
+            bytes.extend_from_slice(tail);
+            let next = primary_record(60, bytes.len());
+            bytes.extend_from_slice(&[1; 16]);
             let node_type = |guid, version, entity| {
                 let base = Some(BROWSER_NODE_BASE_TYPE_GUID);
                 design_type(guid, base, version, DESIGN_MODULE_FUSION, vec![entity])
@@ -1253,7 +1263,7 @@ mod tests {
                     node_type(BROWSER_NODE_TYPE_GUID, current, 43),
                     node_type(type_guid, version, u64::from(record_index)),
                 ],
-                records: vec![primary_record(43, 0), second],
+                records: vec![primary_record(43, 0), second, next],
                 secondary_records: Vec::new(),
             };
             let nodes = super::browser_node_guids(&bytes, &meta).unwrap();
@@ -1261,21 +1271,38 @@ mod tests {
             (nodes.named.get(&guid).copied(), nodes.every[&guid])
         };
         let node = BROWSER_NODE_TYPE_GUID;
-        assert_eq!(guids(node, current, [1, 1, 1], 50), (None, None));
-        assert_eq!(guids(node, current + 1, [0, 1, 1], 50), (None, None));
-        for tail in [[0, 0, 1], [2, 1, 1], [0, 2, 1], [0, 1, 2]] {
-            let read = guids(node, current, tail, 50);
-            assert_eq!(read, (Some(42), None), "{tail:?}");
+        let tail = |form: [u8; 3], suffix: u64| [&form[..], &suffix.to_le_bytes()].concat();
+        let (same, other) = (tail([0, 1, 1], 42), tail([0, 1, 1], 49));
+        assert_eq!(
+            guids(node, current, 10, &tail([1, 1, 1], 49), 50),
+            (None, None)
+        );
+        assert_eq!(guids(node, current + 1, 10, &other, 50), (None, None));
+        for (lead, unread) in [
+            (10, tail([0, 0, 1], 49)),
+            (10, tail([2, 1, 1], 42)),
+            (10, tail([2, 1, 0], 42)),
+            (10, tail([0, 2, 1], 42)),
+            (10, tail([0, 1, 2], 42)),
+            (10, vec![]),
+            (10, vec![0, 1]),
+            (10, vec![0, 1, 1]),
+            (10, same[..10].to_vec()),
+            (14, same.clone()),
+        ] {
+            let read = guids(node, current + 1, lead, &unread, 50);
+            assert_eq!(read, (Some(42), None), "{lead} {unread:?}");
         }
-        for (type_guid, version, tail, record_index) in [
-            (OTHER_TYPE, current, [0, 1, 1], 50),
-            (node, current, [0, 1, 0], 50),
-            (node, current, [0, 1, 1], 1),
+        for (type_guid, tail) in [
+            (OTHER_TYPE, other),
+            (node, tail([0, 1, 0], 49)),
+            (node, tail([0, 1, 1], 0)),
+            (node, same),
         ] {
             assert_eq!(
-                guids(type_guid, version, tail, record_index),
+                guids(type_guid, current, 10, &tail, 50),
                 (Some(42), Some(42)),
-                "{type_guid} {version} {tail:?} {record_index}"
+                "{type_guid} {tail:?}"
             );
         }
     }
