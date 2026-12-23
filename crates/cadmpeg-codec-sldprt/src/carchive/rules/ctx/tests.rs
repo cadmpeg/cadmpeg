@@ -592,3 +592,36 @@ fn a_context_component_gives_the_place_of_its_entity_or_of_the_part() {
         ]
     );
 }
+
+#[test]
+fn a_component_path_takes_a_level_that_an_earlier_path_wrote() {
+    let mut document = declare("moCStringHandle_c");
+    put_cstring(&mut document, "C:\\work\\Rig.SLDASM");
+    let mut bytes = context_component(&reference_chain(&document, "Frame-1", "Default"), true);
+    // The external feature is the object of the fourth declaration, the document of the fifth.
+    let (upper, shared) = (7_u16, 9_u16);
+    let mut chain = reference_chain(&shared.to_le_bytes(), "Plate-2", "Default");
+    let count = declare("moReferenceChain_c").len() + 2 + declare("moExtFeatureList_c").len();
+    chain[count] = 2;
+    chain.splice(count + 4..count + 4, upper.to_le_bytes());
+    bytes.extend(context_component(&chain, false));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(17000));
+    for _ in 0..2 {
+        reader
+            .ptr(Some(&["moContextChainComponent_c"]))
+            .expect("a component");
+    }
+    let place = reader.contexts.last().expect("a place");
+    assert!(!place.own);
+    assert_eq!(
+        *place.path,
+        ComponentPath {
+            assembly: "C:\\work\\Rig.SLDASM".into(),
+            instances: vec!["Frame-1".into(), "Plate-2".into()],
+            configuration: Some("Default".into()),
+        }
+    );
+}

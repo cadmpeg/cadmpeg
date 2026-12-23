@@ -757,13 +757,16 @@ pub(crate) fn refchain(r: &mut Reader<'_>) -> Res<V> {
 /// `moExtFeatureList_c`.
 pub(crate) fn extfeatlist(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u32()?;
-    let mut fs = Vec::new();
+    let (mut fs, mut names) = (Vec::new(), Vec::new());
     for _ in 0..n {
-        fs.push(r.ptr(Some(&["moExtFeature_c"]))?);
+        let at = r.p;
+        let feature = r.ptr(Some(&["moExtFeature_c"]))?;
+        names.push(r.pointed_external_feature(at, &feature).cloned());
+        fs.push(feature);
     }
     r.u32()?;
     let cfg = r.cstring()?;
-    if let Some(path) = component_path(r, &fs, &cfg) {
+    if let Some(path) = component_path(&names, &cfg) {
         r.note_component_path(Arc::new(path));
     }
     r.u32()?;
@@ -775,26 +778,16 @@ pub(crate) fn extfeatlist(r: &mut Reader<'_>) -> Res<V> {
 
 /// The component path of a list of external features: the document of the first is the assembly,
 /// and each names one instance, from the assembly down. None where a name is unread.
-fn component_path(r: &Reader<'_>, features: &[Ptr], configuration: &str) -> Option<ComponentPath> {
-    let field = |feature: &Ptr, name: &str| {
-        let Ptr::Obj {
-            value: V::Map(fields),
-            ..
-        } = feature
-        else {
-            return None;
-        };
-        let V::Ptr(pointer) = fields.get(name)? else {
-            return None;
-        };
-        r.pointed_string(pointer)
-            .filter(|text| !text.trim().is_empty())
-    };
+fn component_path(
+    features: &[Option<[Option<String>; 2]>],
+    configuration: &str,
+) -> Option<ComponentPath> {
+    let [assembly, _] = features.first()?.as_ref()?;
     Some(ComponentPath {
-        assembly: field(features.first()?, "path")?,
+        assembly: assembly.clone()?,
         instances: features
             .iter()
-            .map(|feature| field(feature, "inst"))
+            .map(|feature| feature.as_ref()?[1].clone())
             .collect::<Option<_>>()?,
         configuration: (!configuration.trim().is_empty()).then(|| configuration.to_owned()),
     })
@@ -805,6 +798,20 @@ const SECOND_STRING_VERSION: u32 = 9000;
 
 /// `moExtFeature_c`.
 pub(crate) fn extfeature(r: &mut Reader<'_>) -> Res<V> {
+    let value = extfeature_body(r)?;
+    if let V::Map(fields) = &value {
+        let names = ["path", "inst"].map(|field| match fields.get(field)? {
+            V::Ptr(pointer) => r
+                .pointed_string(pointer)
+                .filter(|text| !text.trim().is_empty()),
+            _ => None,
+        });
+        r.note_external_feature(names);
+    }
+    Ok(value)
+}
+
+fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
     let path = r.ptr(None)?;
     let title = r.ptr(None)?;
     r.skip(3);

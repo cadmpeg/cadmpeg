@@ -933,6 +933,8 @@ pub(crate) struct Reader<'b> {
     strings: SharedMap<HashMap<usize, String>>,
     /// The component path of each reference chain and of its feature list, by tag position.
     component_paths: SharedMap<HashMap<usize, Arc<ComponentPath>>>,
+    /// The document path and the instance name of each external feature read, by its tag position.
+    external_features: SharedMap<HashMap<usize, [Option<String>; 2]>>,
     /// The `moContextChainComponent_c` objects whose component path was read, in stream order.
     pub(crate) contexts: Vec<WalkedContext>,
     /// The name each named object's header gave, by the object's tag position.
@@ -1117,6 +1119,7 @@ pub(crate) struct Snapshot {
     scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
     strings: SharedMap<HashMap<usize, String>>,
     component_paths: SharedMap<HashMap<usize, Arc<ComponentPath>>>,
+    external_features: SharedMap<HashMap<usize, [Option<String>; 2]>>,
     contexts: usize,
     id_reps: SharedMap<HashMap<usize, WalkedFaceHop>>,
     fr_ids: SharedMap<HashMap<usize, (u32, u32)>>,
@@ -1190,6 +1193,7 @@ impl<'b> Reader<'b> {
             id_reps: SharedMap::default(),
             strings: SharedMap::default(),
             component_paths: SharedMap::default(),
+            external_features: SharedMap::default(),
             contexts: Vec::new(),
             fr_ids: SharedMap::default(),
             active_face_refs: Vec::new(),
@@ -1311,6 +1315,7 @@ impl<'b> Reader<'b> {
             id_reps: self.id_reps.clone(),
             strings: self.strings.clone(),
             component_paths: self.component_paths.clone(),
+            external_features: self.external_features.clone(),
             contexts: self.contexts.len(),
             fr_ids: self.fr_ids.clone(),
             active_face_refs: self.active_face_refs.clone(),
@@ -1372,6 +1377,7 @@ impl<'b> Reader<'b> {
         self.id_reps = snapshot.id_reps;
         self.strings = snapshot.strings;
         self.component_paths = snapshot.component_paths;
+        self.external_features = snapshot.external_features;
         self.contexts.truncate(snapshot.contexts);
         self.fr_ids = snapshot.fr_ids;
         self.active_face_refs = snapshot.active_face_refs;
@@ -2459,6 +2465,23 @@ impl<'b> Reader<'b> {
         if let Some(&(_, at)) = self.open.last() {
             self.component_paths.insert(at, path);
         }
+    }
+
+    /// Keep the document path and the instance name of the external feature being read.
+    pub(crate) fn note_external_feature(&mut self, names: [Option<String>; 2]) {
+        if let Some(&(_, at)) = self.open.last() {
+            self.external_features.insert(at, names);
+        }
+    }
+
+    /// The document path and the instance name of the external feature that `pointer`, read at
+    /// `at`, points to.
+    pub(crate) fn pointed_external_feature(
+        &self,
+        at: usize,
+        pointer: &Ptr,
+    ) -> Option<&[Option<String>; 2]> {
+        self.external_features.get(&self.pointed_at(at, pointer)?)
     }
 
     /// The component path of the chain or list that `pointer`, read at `at`, points to.
