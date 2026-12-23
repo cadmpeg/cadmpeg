@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{base_form, parse, Form, Parsed, BODY_TYPE, HEADER_LEN, KIND, ROOT_TYPE, SKETCH_TYPE};
+use super::{
+    base_form, parse, Form, Parsed, BODY_TYPE, CONTEXT_TYPE, HEADER_LEN, KIND, ROOT_TYPE,
+    SKETCH_TYPE,
+};
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::design::test_support::design_type;
 use crate::records::feature::derived_context::{
-    DesignDerivedContextScope, DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
+    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSource, DesignDerivedSourceKind,
+    ZERO_GUID,
 };
+use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
+use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
 
 const RECORD: u32 = 470;
-const ASSET: &str = "11111111-2222-4333-8444-555555555555";
-const OTHER_ASSET: &str = "99999999-2222-4333-8444-555555555555";
+const ASSET: &str = "1111abcd-2222-4333-8444-555555555555";
+const OTHER_ASSET: &str = "9999abcd-2222-4333-8444-555555555555";
 const URN: &str = "urn:adsk.wipprod:fs.file:vf.abc?version=3";
+const OTHER_URN: &str = "urn:adsk.wipprod:fs.file:vf.xyz?version=3";
+const TAG: [u8; 3] = *b"256";
+const KEY: u64 = 7;
 
 /// A source element of a scope: its record, and whether its document is the
 /// source document. A record of `SKETCH` or more is a sketch.
@@ -50,7 +59,7 @@ impl Frame {
             self.fixed(&[0; 4]);
             self.text(if in_source { ASSET } else { OTHER_ASSET });
         } else {
-            let key = if in_source { 7u64 } else { 8 };
+            let key = if in_source { KEY } else { KEY + 1 };
             self.bytes.extend_from_slice(&key.to_le_bytes());
         }
         self.fixed(&[0]);
@@ -59,7 +68,7 @@ impl Frame {
             self.text(OTHER_ASSET);
             self.fixed(&[1]);
             self.text(OTHER_ASSET);
-            self.text(URN);
+            self.text(if in_source { URN } else { OTHER_URN });
         } else {
             self.fixed(&[0]);
         }
@@ -71,7 +80,7 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
         bytes: Vec::new(),
         fixed: Vec::new(),
     };
-    indexed_header(&mut frame.bytes, *b"357", RECORD);
+    indexed_header(&mut frame.bytes, TAG, RECORD);
     assert_eq!(frame.bytes.len(), HEADER_LEN);
     frame.fixed(&[0; 10]);
     frame.text(OTHER_ASSET);
@@ -164,7 +173,7 @@ fn scope(scope_record_index: u32, sources: &[Option<Body>]) -> DesignDerivedCont
             DesignDerivedSourceKind::Sketch
         },
         record_index,
-        in_source_document,
+        in_source_document: Some(in_source_document),
     };
     DesignDerivedContextScope {
         scope_record_index,
@@ -207,8 +216,118 @@ fn a_record_states_its_source_document_and_the_scopes_of_both_runs() {
 #[test]
 fn a_body_of_a_record_without_a_source_element_is_in_no_stated_document() {
     let frame = frame(Form::Name, ASSET, &[], &[(490, &[Some((855, true))])]);
-    let parsed = parse(&frame.bytes, RECORD, Form::Name).expect("a record");
-    assert_eq!(parsed.scopes, [scope(490, &[Some((855, false))])]);
+    assert_eq!(in_source_document(&frame.bytes, Form::Name), None);
+}
+
+/// Whether the one body of the record `bytes` is in its source document.
+fn in_source_document(bytes: &[u8], form: Form) -> Option<bool> {
+    let parsed = parse(bytes, RECORD, form).expect("a record");
+    let [scope] = parsed.scopes.as_slice() else {
+        panic!("one scope: {parsed:?}");
+    };
+    let [Some(body)] = scope.sources.as_slice() else {
+        panic!("one body: {scope:?}");
+    };
+    assert_eq!(body.record_index, 855);
+    body.in_source_document
+}
+
+/// `bytes` with the runs `from` of the ordinals `which` replaced by `to`.
+fn replaced(bytes: &[u8], from: &[u8], to: &[u8], which: &[usize]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let runs = bytes
+        .windows(from.len())
+        .enumerate()
+        .filter(|(_, window)| *window == from)
+        .map(|(at, _)| at)
+        .collect::<Vec<_>>();
+    let mut out = bytes.to_vec();
+    for run in which {
+        let at = runs[*run];
+        out[at..at + to.len()].copy_from_slice(to);
+    }
+    out
+}
+
+fn text(value: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    lp_utf16(&mut out, value);
+    out
+}
+
+#[test]
+fn a_zero_identity_names_no_source_document() {
+    let entries: [(u32, &[Option<Body>]); 1] = [(490, &[Some((855, true))])];
+    let key = frame(Form::Key, ASSET, &[], &entries).bytes;
+    assert_eq!(in_source_document(&key, Form::Key), Some(true));
+    let element = |record: u64, key: u64| {
+        [&[1], &record.to_le_bytes()[..], &[1], &key.to_le_bytes()].concat()
+    };
+    for records in [&[3, 855][..], &[3], &[855]] {
+        let changed = records.iter().fold(key.clone(), |bytes, record| {
+            replaced(&bytes, &element(*record, KEY), &element(*record, 0), &[0])
+        });
+        assert_eq!(in_source_document(&changed, Form::Key), None, "{records:?}");
+    }
+
+    let file = frame(Form::Urn, ASSET, &[], &entries).bytes;
+    assert_eq!(in_source_document(&file, Form::Urn), Some(true));
+    for assets in [&[0, 1, 2][..], &[0, 1], &[2]] {
+        let changed = replaced(&file, &text(ASSET), &text(ZERO_GUID), assets);
+        assert_eq!(in_source_document(&changed, Form::Urn), None, "{assets:?}");
+        let changed = replaced(&changed, &text(URN), &text(OTHER_URN), &[1]);
+        assert_eq!(in_source_document(&changed, Form::Urn), None, "{assets:?}");
+    }
+}
+
+#[test]
+fn a_cloud_file_element_states_its_document_where_both_its_identities_agree() {
+    let body = |asset: &str, urn: &str| {
+        let bytes = frame(Form::Urn, ASSET, &[], &[(490, &[Some((855, true))])]).bytes;
+        let bytes = replaced(&bytes, &text(ASSET), &text(asset), &[2]);
+        let bytes = replaced(&bytes, &text(URN), &text(urn), &[1]);
+        in_source_document(&bytes, Form::Urn)
+    };
+    assert_eq!(body(ASSET, URN), Some(true));
+    assert_eq!(body(&ASSET.to_ascii_uppercase(), URN), Some(true));
+    assert_eq!(body(OTHER_ASSET, OTHER_URN), Some(false));
+    assert_eq!(body(ASSET, OTHER_URN), None);
+    assert_eq!(body(OTHER_ASSET, URN), None);
+}
+
+#[test]
+fn a_root_element_with_another_asset_than_its_record_leaves_it_unread() {
+    let bytes = frame(Form::Urn, ASSET, &[486], &[]).bytes;
+    let root = |asset: &str| {
+        let bytes = replaced(&bytes, &text(ASSET), &text(asset), &[1]);
+        parse(&bytes, RECORD, Form::Urn).is_some()
+    };
+    assert!(root(ASSET) && root(&ASSET.to_ascii_uppercase()));
+    assert!(!root(OTHER_ASSET));
+}
+
+#[test]
+fn a_record_with_a_guid_after_its_scopes_stays_unread() {
+    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    assert!(parse(&bytes, RECORD, Form::Key).is_some());
+    let changed = replaced(&bytes, &text(ZERO_GUID), &text(OTHER_ASSET), &[0]);
+    assert_eq!(parse(&changed, RECORD, Form::Key), None);
+}
+
+#[test]
+fn a_record_whose_two_words_differ_stays_unread() {
+    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let words = |second: u32| {
+        [
+            &177u32.to_le_bytes()[..],
+            &0.0254f64.to_le_bytes(),
+            &second.to_le_bytes(),
+        ]
+        .concat()
+    };
+    let with = |second| replaced(&bytes, &words(177), &words(second), &[0]);
+    assert!(parse(&with(177), RECORD, Form::Key).is_some());
+    assert_eq!(parse(&with(178), RECORD, Form::Key), None);
 }
 
 #[test]
@@ -364,4 +483,106 @@ fn the_version_of_the_base_type_selects_the_form() {
         Some(Form::Key)
     );
     assert_eq!(base_form(&[row(2, "Fusion"), row(3, "Fusion")]), None);
+}
+
+const DESIGN: &str = "FusionAssetName[Active]/Design1";
+const SECOND_DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType2";
+
+/// A type table row: type, base type, version, add-in, and records.
+type Row = (
+    &'static str,
+    &'static str,
+    u32,
+    &'static str,
+    &'static [u64],
+);
+const CONTEXT_ROW: Row = (
+    CONTEXT_TYPE,
+    EXTERNAL_DERIVE_TYPE,
+    2,
+    "Fusion",
+    &[RECORD as u64],
+);
+
+fn base_row(version: u32) -> Row {
+    (EXTERNAL_DERIVE_TYPE, "", version, "Fusion", &[])
+}
+
+/// The records of a design whose segments `Design1` and, when stated, a
+/// second one hold the type rows and the record `RECORD` given for each.
+fn decoded(first: (&[Row], &[u8]), second: Option<(&[Row], &[u8])>) -> Vec<DesignDerivedContext> {
+    let meta = |rows: &[Row]| design_metastream_with_records(rows, &[(u64::from(RECORD), 0)]);
+    let second = second.map(|(rows, bulk)| (meta(rows), bulk));
+    let names = [
+        format!("{SECOND_DESIGN}/BulkStream.dat"),
+        format!("{SECOND_DESIGN}/MetaStream.dat"),
+    ];
+    let assets = second
+        .iter()
+        .flat_map(|(meta, bulk)| [(names[0].as_str(), *bulk), (names[1].as_str(), meta)])
+        .collect::<Vec<_>>();
+    let archive = f3d_with_breps_design_and_assets(&[], first.1, &meta(first.0), &assets);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, root) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&archive, &arena, &policy).unwrap();
+    let scan = crate::container::scan(&ctx, root).unwrap();
+    super::decode(&ctx, &scan).unwrap()
+}
+
+#[test]
+fn a_record_reads_from_the_streams_of_its_own_segment() {
+    let key = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let file = frame(Form::Urn, OTHER_ASSET, &[488], &[]).bytes;
+    let file = replaced(&file, &text(ASSET), &text(OTHER_ASSET), &[0]);
+    let read = decoded(
+        (&[CONTEXT_ROW, base_row(2)], &key),
+        Some((&[CONTEXT_ROW, base_row(1)], &file)),
+    );
+    let stated = |segment: &str| {
+        let id = format!("f3d:{segment}/BulkStream.dat:design-derived-context#0");
+        let context = read.iter().find(|context| context.id == id);
+        context.map(|context| (context.source_asset.clone(), context.scopes.clone()))
+    };
+    assert_eq!(read.len(), 2);
+    assert_eq!(
+        stated(DESIGN),
+        Some((Some(ASSET.to_owned()), vec![scope(486, &[])]))
+    );
+    assert_eq!(
+        stated(SECOND_DESIGN),
+        Some((Some(OTHER_ASSET.to_owned()), vec![scope(488, &[])]))
+    );
+}
+
+#[test]
+fn a_record_of_another_registration_stays_unread() {
+    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let read = |row: Row| decoded((&[row, base_row(2)], &bytes), None).len();
+    let (type_guid, base, version, add_in, records) = CONTEXT_ROW;
+    assert_eq!(read(CONTEXT_ROW), 1);
+    assert_eq!(read((BODY_TYPE, base, version, add_in, records)), 0);
+    assert_eq!(read((type_guid, BODY_TYPE, version, add_in, records)), 0);
+    assert_eq!(read((type_guid, "", version, add_in, records)), 0);
+    assert_eq!(read((type_guid, base, 1, add_in, records)), 0);
+    assert_eq!(read((type_guid, base, 3, add_in, records)), 0);
+    assert_eq!(read((type_guid, base, version, "Geometry", records)), 0);
+}
+
+#[test]
+fn a_record_whose_header_names_another_type_or_record_stays_unread() {
+    let bytes = frame(Form::Key, ASSET, &[], &[]).bytes;
+    let read = |bytes: &[u8]| decoded((&[CONTEXT_ROW, base_row(2)], bytes), None).len();
+    assert_eq!(read(&bytes), 1);
+    let header = |tag, record| {
+        let mut header = Vec::new();
+        indexed_header(&mut header, tag, record);
+        header
+    };
+    for other in [header(*b"257", RECORD), header(TAG, RECORD + 1)] {
+        assert_eq!(
+            read(&replaced(&bytes, &header(TAG, RECORD), &other, &[0])),
+            0
+        );
+    }
 }

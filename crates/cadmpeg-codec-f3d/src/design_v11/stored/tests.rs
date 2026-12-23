@@ -254,10 +254,12 @@ fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
 fn a_derived_base_without_a_readable_source_keeps_its_base_origin_and_loss() {
     let outside =
         cadmpeg_core::json!({ "kind": "body", "record_index": 855, "in_source_document": false });
+    let unproven = cadmpeg_core::json!({ "kind": "body", "record_index": 855 });
     let null = serde_json::Value::Null;
     for context in [
         None,
         Some(vec![(SCOPE, outside)]),
+        Some(vec![(SCOPE, unproven)]),
         Some(vec![(SCOPE + 1, null.clone())]),
         Some(vec![(SCOPE, null.clone()), (SCOPE + 1, null.clone())]),
         Some(Vec::new()),

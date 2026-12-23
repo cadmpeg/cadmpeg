@@ -20,6 +20,7 @@ fn record() -> serde_json::Value {
                 "sources": [
                     { "kind": "body", "record_index": 855, "in_source_document": true },
                     { "kind": "sketch", "record_index": 860, "in_source_document": false },
+                    { "kind": "body", "record_index": 861 },
                     null
                 ]
             }

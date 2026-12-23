@@ -61,17 +61,36 @@ impl Form {
 }
 
 /// The document that a source element names.
-#[derive(Clone, PartialEq, Eq)]
 enum Document {
     Key(u64),
-    Asset(String),
+    File { asset: String, urn: String },
+}
+
+impl Document {
+    /// Whether this document is `root`. `None` where a zero identity names no
+    /// document, and where the asset GUID and the cloud file disagree.
+    fn is(&self, root: &Self) -> Option<bool> {
+        match (self, root) {
+            (Self::Key(key), Self::Key(root)) => (*key != 0 && *root != 0).then_some(key == root),
+            (
+                Self::File { asset, urn },
+                Self::File {
+                    asset: root_asset,
+                    urn: root_urn,
+                },
+            ) if asset != ZERO_GUID && root_asset != ZERO_GUID => {
+                let same = asset.eq_ignore_ascii_case(root_asset);
+                (same == (urn == root_urn)).then_some(same)
+            }
+            _ => None,
+        }
+    }
 }
 
 struct Element {
     record: u64,
     type_guid: String,
     document: Document,
-    urn: Option<String>,
 }
 
 /// A reader of one frame that fails at the first byte off the grammar.
@@ -150,28 +169,27 @@ impl Fields<'_> {
         self.literal(&[1])?;
         let record = self.long().filter(|record| *record != 0)?;
         self.literal(&[1])?;
-        let document = if form == Form::Urn {
+        let (type_guid, document) = if form == Form::Urn {
             self.zeros(4)?;
-            Document::Asset(self.guid()?)
-        } else {
-            Document::Key(self.long()?)
-        };
-        self.zeros(1)?;
-        let type_guid = self.type_guid()?;
-        let urn = if form == Form::Urn {
+            let asset = self.guid()?;
+            self.zeros(1)?;
+            let type_guid = self.type_guid()?;
             self.guid()?;
             self.literal(&[1])?;
             self.guid()?;
-            Some(self.text()?)
+            let urn = self.text()?;
+            (type_guid, Document::File { asset, urn })
         } else {
+            let key = self.long()?;
             self.zeros(1)?;
-            None
+            let type_guid = self.type_guid()?;
+            self.zeros(1)?;
+            (type_guid, Document::Key(key))
         };
         Some(Element {
             record,
             type_guid,
             document,
-            urn,
         })
     }
 }
@@ -223,9 +241,16 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
                 .filter(|root| root.type_guid.eq_ignore_ascii_case(ROOT_TYPE))?,
         )
     };
-    if let Some(Document::Asset(document)) = root.as_ref().map(|root| &root.document) {
-        document.eq_ignore_ascii_case(&asset).then_some(())?;
-    }
+    let source_version_urn = match root.as_ref().map(|root| &root.document) {
+        Some(Document::File {
+            asset: document,
+            urn,
+        }) => {
+            document.eq_ignore_ascii_case(&asset).then_some(())?;
+            Some(urn.clone())
+        }
+        Some(Document::Key(_)) | None => None,
+    };
     let source_name = fields.text()?;
     if form == Form::Name {
         fields.skip_optional_reference()?;
@@ -259,7 +284,7 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
                 record_index: element.record,
                 in_source_document: root
                     .as_ref()
-                    .is_some_and(|root| root.document == element.document),
+                    .and_then(|root| element.document.is(&root.document)),
             }));
         }
         fields.reference()?;
@@ -307,7 +332,7 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
         ordinal,
         source_name,
         source_asset: Some(asset).filter(|asset| asset != ZERO_GUID),
-        source_version_urn: root.and_then(|root| root.urn),
+        source_version_urn,
         scopes,
     })
 }

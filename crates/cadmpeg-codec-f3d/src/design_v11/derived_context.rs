@@ -16,6 +16,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::ids::{Identity, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::CadIr;
 
 use super::timeline::Projected;
@@ -32,32 +33,43 @@ pub(super) fn index(contexts: &[DesignDerivedContext]) -> Contexts<'_> {
         .collect()
 }
 
-/// The definition of the source document of `context`: one for each asset and
-/// name, so that the derives of one document at one version share it.
+/// The definition of the source document of `context`: one for each asset,
+/// cloud file version, and name, so that the derives of one document at one
+/// version share it.
 fn definition_id(context: &DesignDerivedContext) -> ProductDefinitionId {
     let asset = context.source_asset.as_deref().unwrap_or("-");
+    let version = context.source_version_urn.as_deref().unwrap_or("-");
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("f3d", "derive", "document"),
-        IdentityKey::encode_segment(&format!("{asset} {}", context.source_name)),
+        IdentityKey::encode_segment(&format!("{asset} {version} {}", context.source_name)),
     )
 }
 
+/// The lineage URN of the cloud file at the version URN `version`, which has
+/// the same key (f3d.md, "**`RedirectionsStream.dat`**").
+fn lineage(version: &str) -> Option<NonBlankString> {
+    let (key, number) = version
+        .strip_prefix("urn:adsk.wipprod:fs.file:vf.")?
+        .split_once("?version=")?;
+    let numbered = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    (!key.is_empty() && numbered)
+        .then(|| NonBlankString::new(format!("urn:adsk.wipprod:dm.lineage:{key}")))?
+}
+
 fn definition(context: &DesignDerivedContext) -> ProductDefinition {
+    let version = context.source_version_urn.as_deref();
+    let document_id = version.and_then(lineage);
+    let unstated = document_id.is_none().then_some(Unstated::Members);
     let mut definition = ProductDefinition::new(
         definition_id(context),
         Storage::External(ExternalDocument {
-            document_id: context
-                .source_asset
-                .as_deref()
-                .and_then(NonBlankString::new),
-            version: context
-                .source_version_urn
-                .as_deref()
-                .and_then(NonBlankString::new),
+            document_id,
+            version: version.and_then(NonBlankString::new),
             ..ExternalDocument::default()
         }),
     );
     definition.source_name = Some(context.source_name.clone());
+    definition.unstated = unstated;
     definition
 }
 
@@ -107,12 +119,11 @@ pub(crate) fn source_selection(
         }))
     };
     let mut picks = Vec::with_capacity(bodies.len() + sketches.len());
-    let mut seen_bodies = Vec::new();
+    let mut seen_bodies = BTreeSet::new();
     for target in bodies {
-        if seen_bodies.contains(target) {
+        if !seen_bodies.insert(target) {
             continue;
         }
-        seen_bodies.push(*target);
         picks.push(Picked {
             target: PickTarget::Native { within: None },
             context: context(),
@@ -126,12 +137,11 @@ pub(crate) fn source_selection(
             resolution: None,
         });
     }
-    let mut seen_sketches = Vec::new();
+    let mut seen_sketches = BTreeSet::new();
     for sketch in sketches {
-        if seen_sketches.contains(&sketch) {
+        if !seen_sketches.insert(sketch) {
             continue;
         }
-        seen_sketches.push(sketch);
         picks.push(Picked {
             target: PickTarget::Sketch(sketch.clone()),
             context: context(),
@@ -169,7 +179,8 @@ fn named(context: &DesignDerivedContext) -> Option<LinkSource> {
         }
         for source in &scope.sources {
             let body = source.filter(|source| {
-                source.in_source_document && source.kind == DesignDerivedSourceKind::Body
+                source.in_source_document == Some(true)
+                    && source.kind == DesignDerivedSourceKind::Body
             })?;
             bodies.push(body.record_index);
         }
@@ -249,20 +260,19 @@ pub(super) fn define(
         .iter()
         .filter_map(linked)
         .collect::<BTreeSet<_>>();
-    let added = contexts
+    let mut known = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| definition.id.clone())
+        .collect::<BTreeSet<_>>();
+    for context in contexts
         .iter()
         .filter(|context| named.contains(context.id.as_str()))
-        .map(definition)
-        .collect::<Vec<_>>();
-    for definition in added {
-        if ir
-            .model
-            .product_definitions
-            .iter()
-            .all(|known| known.id != definition.id)
-        {
+    {
+        if known.insert(definition_id(context)) {
             ctx.charge_entities(1, "F3D derive source definition")?;
-            ir.model.product_definitions.push(definition);
+            ir.model.product_definitions.push(definition(context));
         }
     }
     Ok(())

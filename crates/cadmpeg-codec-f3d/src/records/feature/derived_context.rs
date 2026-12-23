@@ -7,6 +7,7 @@ use crate::records::identity::NativeRecordId;
 
 cadmpeg_core::named_optional_field!(deserialize_source_asset, String, "source_asset");
 cadmpeg_core::named_optional_field!(deserialize_source_version_urn, String, "source_version_urn");
+cadmpeg_core::named_optional_field!(deserialize_in_source_document, bool, "in_source_document");
 
 /// The kind of a source element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,9 +24,14 @@ pub(crate) struct DesignDerivedSource {
     pub(crate) kind: DesignDerivedSourceKind,
     /// The record of the element in its document.
     pub(crate) record_index: u64,
-    /// Whether that document is the source document of the operation. An
-    /// element can belong to another document.
-    pub(crate) in_source_document: bool,
+    /// Whether that document is the source document of the operation. Absent
+    /// where the identities that the record stores do not settle it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_in_source_document"
+    )]
+    pub(crate) in_source_document: Option<bool>,
 }
 
 /// One derived base scope of a derive operation.
