@@ -22,7 +22,7 @@ use super::super::sweep::extent::{
 };
 use super::super::sweep::planes::{
     feature_outline_planes, feature_plane_equations, generated_arc_cylinder_extent,
-    generated_cap_plane_extent,
+    generated_cap_plane_extent, start_cap_lies_on_section,
 };
 use super::super::uniqueness::{
     exactly_one, unique_feature_datum_plane, unique_feature_definition_for_transform,
@@ -223,7 +223,12 @@ pub(super) fn linear_extrusion_extent_and_direction(
     }
     let cap = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
     let mut extent = cap.and_then(|(extent, direction)| extent.map(|extent| (extent, direction)));
-    let mut measured_from_section = false;
+    let mut measured_from_section = match (extent, unique_transform) {
+        (Some((_, direction)), Some(Some(transform))) => {
+            start_cap_lies_on_section(scan, feature_id, transform, direction)
+        }
+        _ => false,
+    };
     if extent.is_none() {
         if let Some(transform) = unique_transform {
             extent = generated_bounded_cylinder_extent(
@@ -341,8 +346,10 @@ pub(in super::super) fn schema_operation(
             crate::feature::dimensions::shell_thickness(&scan.features.dimensions, feature_id)
                 .and_then(|value| PositiveLength::new(value.get()));
         let side = super::shell::wall_side(scan, feature_id, ir, source_carriers, thickness);
+        let (removed, removed_from_reference) = super::shell::removed_faces(scan, feature_id)?;
         return Ok(Operation::Shell {
-            removed: super::selections::feature_face_selection(scan, feature_id)?,
+            removed,
+            removed_from_reference,
             thickness,
             side,
         });

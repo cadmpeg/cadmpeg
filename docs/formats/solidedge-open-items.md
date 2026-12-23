@@ -73,11 +73,11 @@ parameters fixed.
 
 ### DR-1097. Body role values and the position of body records
 
-**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose byte 3 is not `0x84`, and does the feature list of a body record name the target bodies of a Boolean feature in a part with two design bodies?
+**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose byte 3 is not `0x84`, does the feature list of a body record name the target bodies of a Boolean feature in a part with two design bodies, what do the two words of value 1 in an older design body record state, and does an older owner state the number of its body records?
 
-**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`. In documents with one design body, the record lists the Boolean features of the body. No document read with two design bodies relates a cutout or a hole to one record.
+**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`. In documents with one design body, the record lists the Boolean features of the body. No document read with two design bodies relates a cutout or a hole to one record. §12.3 states the older record form. An older owner without body records states no features of its body; the decoder then assumes that each protrusion and pattern joined the one design body (§12.2).
 
-**Need.** A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm deep circular cutout of 20 mm diameter in the first body; the same cutout in the second body; one cutout through both bodies; a 10 mm hole in the second body. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
+**Need.** An older part with two separate protrusions that a third protrusion joins, saved after each of the three steps, once as a part and once as a sheet-metal part. A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm deep circular cutout of 20 mm diameter in the first body; the same cutout in the second body; one cutout through both bodies; a 10 mm hole in the second body. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
 
@@ -132,11 +132,11 @@ of that slot requires an independent check before the decoder can read it.
 
 ### DR-1281. Side value 6
 
-**Question.** How does the side value `6` differ from the side value `3`?
+**Question.** How does the side value `6` differ from the side value `3`? How does the finite depth of a hole with side `3` divide between the two sides?
 
-**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`.
+**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`. Holes can store value `3`, which the decoder reads as both sides with `feature.hole-side-assumed` (§7.2). A hole of finite depth with side `3` keeps its stored depth on the side against the profile normal.
 
-**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
+**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives. One hole of finite depth to both sides, with its profile plane inside the material, and a copy with only the depth changed.
 
 ### DR-1027. Tapped hole with counterbore
 
@@ -150,11 +150,11 @@ of that slot requires an independent check before the decoder can read it.
 
 ### DR-1028. Lofted feature operands
 
-**Question.** Where does a lofted feature store its centreline and its ruled option?
+**Question.** Where does a lofted feature store its centreline and its ruled option, and which operand list of the older form (§5.3) holds the guide curves?
 
-**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft.
+**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft. In the older form without a guide list, the operands hold two empty lists. The decoder reads each operand list whose entries are all profiles as guide curves with `feature.loft-guides-assumed`.
 
-**Need.** A loft with a centreline, and a ruled loft, each with a copy that changes the option.
+**Need.** An older loft without a guide curve and a copy with one guide curve. A loft with a centreline, and a ruled loft, each with a copy that changes the option.
 
 **Note.** The Solid Edge automation interface has no argument or member for a ruled loft or a centreline, so a copy cannot be saved from it.
 
@@ -419,15 +419,15 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part with a blend that overlaps a prior fillet on two planar/cylindrical faces, then a copy with a variable-radius blend and a copy with `blend_type` `'E'`. Compare the `BLEND_SURF` `blend_type`, `range`, `thumb_weight`, `surface`, and `spine` fields and the referencing `BLEND_BOUND` nodes.
 
-### DR-4065A. Unsupported feature navigator entry form
+### DR-4065A. Synchronous navigator section and further entry forms
 
-**Question.** Which navigator entry layout fails the fixed `features.rs` parser and drops the entire feature order?
+**Question.** Does a body entry count of `0` in the owner of the synchronous section prove that the section has no body? Which navigator entry layouts are not one of the forms of §4.1?
 
-**Known.** `solidedge.md` §4.1 states the navigator entry-pair layout and the optional 0-, 4-, or 32-byte tail. Saved parts carry a navigator object whose entry region fails `entries()` at the counted entry boundary, leaving the entire feature timeline undecoded with `feature.storage-unread` ("unsupported entry form").
+**Known.** `solidedge.md` §4.1 states the solver record, the counted sections and their kinds, the link word, and the optional 0-, 4-, or 32-byte tail. The decoder reads a synchronous section whose owner has the body entry count `0` as empty and charges `feature.synchronous-empty-assumed`. Another entry form leaves the feature timeline undecoded with `feature.storage-unread` ("unsupported entry form"). The operands of `SEDirectEditFeatureAssocFunc` and the content of the flat-pattern section are unread.
 
 **Note.** Section 4.2 defines a predecessor chain for documents without a readable navigator. The decoder rejects branches, cycles, missing targets and multiple roots. Older operand classes use the corresponding layouts under `feature.legacy-operands-assumed`. The same code covers the suppressed-state bit of older objects.
 
-**Need.** Save a part with a minimal feature tree, then add one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy. Compare the bytes at the navigator entry boundary to locate the alternate entry record size or tag.
+**Need.** Save an empty synchronous part. Save a copy with one synchronous protrusion, and a copy with one ordered protrusion after it. Compare the owner entry count, the section entries and the link words. Then save a part with one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy, and compare the bytes at the navigator entry boundary.
 
 ### DR-4065B. Intersection-curve chart reduction and tolerant-edge carrier widening
 
@@ -441,9 +441,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are body colours stored?
 
-**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry).
+**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read.
 
-**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding.
+**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed.
 
 ### DR-4065D. Unread sheet-metal rule, bend, flange, hem, contour-flange, and corner fields
 

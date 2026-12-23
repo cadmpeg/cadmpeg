@@ -872,12 +872,36 @@ pub(crate) mod shell_compact_slot_scope_prefix {
 
 /// Byte offsets for the `shell_marked_slot_scope_prefix` record.
 ///
+/// Spec §3.1. Record length 26 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 26.
+/// ```
+pub(crate) mod shell_marked_slot_scope_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 26;
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `feature_form` (`u8`). Spec §3.1.
+    pub(crate) const FEATURE_FORM: usize = 20;
+    /// Stated value of `feature_form` (`u8`). Spec §3.1.
+    pub(crate) const FEATURE_FORM_VALUE: u8 = 1;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 21;
+    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_3: usize = 22;
+    /// Offset of `slot_marker` (`u8`). Spec §3.1.
+    pub(crate) const SLOT_MARKER: usize = 25;
+}
+
+/// Byte offsets for the `shell_counted_slot_scope_prefix` record.
+///
 /// Spec §3.1. Record length 27 B.
 ///
 /// ```text
-/// Offsets are relative to the primary indexed scope header. The marked prefix starts its wall slots at offset 26. The counted prefix stores its prefix byte at offset 26 and starts its wall slots at offset 27.
+/// Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27.
 /// ```
-pub(crate) mod shell_marked_slot_scope_prefix {
+pub(crate) mod shell_counted_slot_scope_prefix {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 27;
     /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
@@ -892,8 +916,8 @@ pub(crate) mod shell_marked_slot_scope_prefix {
     pub(crate) const ZERO_RUN_3: usize = 22;
     /// Offset of `slot_marker` (`u8`). Spec §3.1.
     pub(crate) const SLOT_MARKER: usize = 25;
-    /// Offset of `marked_slots` (`u8`). Spec §3.1.
-    pub(crate) const MARKED_SLOTS: usize = 26;
+    /// Offset of `prefix_byte` (`u8`). Spec §3.1.
+    pub(crate) const PREFIX_BYTE: usize = 26;
 }
 
 /// Byte offsets for the `copy_paste_bodies_scope_prefix` record.
@@ -7344,29 +7368,13 @@ pub(crate) mod hem_common_controls {
 /// Spec §3.1. Record length 14 B.
 ///
 /// ```text
-/// Offsets are relative to the end of the variable-length primary indexed header. Versioned optional references follow this prefix.
+/// Offsets are relative to the end of the variable-length primary indexed header. In versions 1 and 2 the optional references follow this prefix. Version 3 stores its optional references between the zero bytes and the mask.
 /// ```
 pub(crate) mod sheet_metal_settings_prefix {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 14;
     /// Offset of `override_mask` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OVERRIDE_MASK: usize = 10;
-}
-
-/// Byte offsets for the `sheet_metal_settings_leading_prefix` record.
-///
-/// Spec §3.1. Record length 33 B.
-///
-/// ```text
-/// Offsets are relative to the end of the variable-length primary indexed header. The rule reference follows this prefix.
-/// ```
-pub(crate) mod sheet_metal_settings_leading_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 33;
-    /// Offset of `leading_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const LEADING_REFERENCE: usize = 10;
-    /// Offset of `zero_run_12` (`bytes[12]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_12: usize = 21;
 }
 
 /// Byte offsets for the `component_aggregate_head` record.
@@ -7927,6 +7935,34 @@ pub(crate) mod body_reference_tail_prefix {
     pub(crate) const ZERO_PREFIX: usize = 11;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const REFERENCE_COUNT: usize = 21;
+}
+
+/// Byte offsets for the `recipe_selection_v2_prefix` record.
+///
+/// Spec §3.1. Record length 33 B.
+///
+/// ```text
+/// The typed form of the reference is 51 bytes.
+/// ```
+pub(crate) mod recipe_selection_v2_prefix {
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `flag_byte` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_BYTE: usize = 21;
+}
+
+/// Byte offsets for the `recipe_selection_v3_prefix` record.
+///
+/// Spec §3.1. Record length 34 B.
+///
+/// ```text
+/// The typed form of the reference is 51 bytes.
+/// ```
+pub(crate) mod recipe_selection_v3_prefix {
+    /// Offset of `zero_run` (`bytes[11]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `flag_byte` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_BYTE: usize = 22;
 }
 
 /// Byte offsets for the `body_consumer_browser_node_prefix` record.
