@@ -2751,11 +2751,14 @@ pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> 
         .or_else(|| secondary_side_neighbor_edge(operand))
 }
 
-/// Bind `edge`, which the two-clause tail of `operand` selects, unless another
-/// rule selects another edge. Returns whether `edge` is bound.
+/// Bind `edge`, which the two-clause tail of `operand` selects, when the
+/// standard rules select no edge. Returns whether `edge` is bound.
 pub(crate) fn bind_two_clause_edge(operand: &mut DesignEdgeOperand, edge: i64) -> bool {
-    let other = resolved_edge_operand(operand).or(operand.resolved_edge_slot);
-    if other.is_some_and(|other| other != edge) {
+    if resolved_edge_operand(operand).is_some()
+        || operand
+            .resolved_edge_slot
+            .is_some_and(|stored| stored != edge)
+    {
         return false;
     }
     operand.resolved_edge_slot = Some(edge);

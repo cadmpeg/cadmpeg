@@ -487,7 +487,8 @@ pub(crate) struct DesignEdgeOperand {
     /// of the recipe bind, for a treatment operand. Decode-only, omitted from
     /// the wire representation.
     pub(crate) clause_edge_slots: Vec<i64>,
-    /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects.
+    /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
+    /// when the reading of the operand assumes the rule of the tail.
     pub(crate) two_clause_edge_slot: DecodeOnly<Option<i64>>,
     /// Alternate two-clause structure decoded from a `SurfacePatch` or
     /// `SurfaceExtend` edge recipe program.

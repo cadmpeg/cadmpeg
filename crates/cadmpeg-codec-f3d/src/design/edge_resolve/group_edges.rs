@@ -682,9 +682,10 @@ pub(crate) fn bind(
     }
 }
 
-/// The edges of the members whose edge only the two-clause tail of a recipe
-/// selects, when they are of one history state. The other members keep the
-/// edges and the assumptions of their operands.
+/// The edges of the members whose reading assumes the two-clause tail of a
+/// recipe. The members whose words match the tail alone set the history state,
+/// and with two such states there is no selection. A member of another state
+/// and a member without such an edge keep the edges of their operands.
 fn two_clause_selection(
     group: &DesignConstructionOperandGroup,
     operands: &OperandIndex<'_>,
@@ -692,24 +693,31 @@ fn two_clause_selection(
 ) -> Option<DesignGroupSelection> {
     let tail = |member: u32| {
         let operand = find_group_operand(group, member, operands)?;
-        let slot = operand.two_clause_edge_slot.0?;
-        resolved_edge_operand(operand)
-            .is_none()
-            .then_some((operand.recipe_state_id?, slot))
+        Some((
+            operand.recipe_state_id?,
+            operand.two_clause_edge_slot.0?,
+            resolved_edge_operand(operand).is_none(),
+        ))
     };
     let members = group
         .members()
         .iter()
         .map(|member| tail(member.value))
         .collect::<Vec<_>>();
-    let mut states = members.iter().flatten().map(|(state, _)| *state);
-    let state_id = states.next()?;
+    let mut states = members
+        .iter()
+        .flatten()
+        .filter_map(|(state, _, tail_alone)| tail_alone.then_some(*state));
+    let state_id = match states.next() {
+        Some(state_id) => state_id,
+        None => members.iter().flatten().next()?.0,
+    };
     if states.any(|state| state != state_id) {
         return None;
     }
     let member_slots = members
         .iter()
-        .map(|member| member.map(|(_, slot)| slot))
+        .map(|member| member.and_then(|(state, slot, _)| (state == state_id).then_some(slot)))
         .collect::<Vec<_>>();
     let mut slots = Vec::new();
     if member_slots.iter().all(Option::is_some) {
@@ -728,7 +736,7 @@ fn two_clause_selection(
         state_id,
         member_slots,
         slots,
-        inferred: false,
+        inferred: true,
         member_evidence,
     })
 }

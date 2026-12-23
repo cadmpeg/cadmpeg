@@ -134,20 +134,25 @@ fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
     let mut proven = member(601);
     proven.resolved_edge_slot = Some(11);
     let assumed = member(701);
+    let mut both = member(801);
+    both.resolved_edge_slot = Some(12);
+    both.two_clause_edge_slot.0 = Some(12);
+    both.recipe_state_id = Some(2);
     let mut group = source.group;
-    let listed = [601, 701, tail.record_index()]
+    let listed = [601, 701, tail.record_index(), 801]
         .into_iter()
-        .zip([1026, 1037, 1048])
+        .zip([1026, 1037, 1048, 1059])
         .map(|(value, offset)| Located { value, offset })
         .collect();
     group.try_set_members(listed).unwrap();
     let expected = [
         (601, 11, false),
         (701, 10, true),
-        (tail.record_index(), 31, false),
+        (tail.record_index(), 31, true),
+        (801, 12, true),
     ];
     let mut groups = [group];
-    let operands = vec![proven, assumed, tail];
+    let operands = vec![proven, assumed, tail, both];
     bind(
         &mut groups,
         &BindInputs {
@@ -163,7 +168,7 @@ fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
     );
     assert_eq!(
         groups[0].selected.as_ref().unwrap().member_slots,
-        [None, None, Some(31)]
+        [None, None, Some(31), None]
     );
     let mut records = Records::default();
     records.design_construction_operand_groups.extend(groups);

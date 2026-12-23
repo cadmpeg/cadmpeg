@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Binding of an edge operand through the two-clause recipe tail.
 
-use crate::history::edge_operand_history::bind_edge_operand_history_candidates;
+use crate::history::edge_operand_history::{
+    bind_active_edge_operand_for_scope, bind_edge_operand_history_candidates_with_notes,
+    two_clause_tail_note, EdgeReading,
+};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation,
     AsmHistoricalTopology,
@@ -80,6 +83,21 @@ fn topology(edges: [i64; 4]) -> AsmHistoricalTopology {
     }
 }
 
+fn state_of(
+    history: &str,
+    state_id: i64,
+    next_ref: Option<i64>,
+    topology: &AsmHistoricalTopology,
+) -> crate::test_support::history::State {
+    let id = format!("{history}:state#{state_id}");
+    let state = crate::test_support::history::delta_state(id, history, state_id);
+    (
+        AsmDeltaState { next_ref, ..state },
+        Some(topology.clone()),
+        Vec::new(),
+    )
+}
+
 fn bound(kind: DesignFeatureKind, executed: bool, edges: [i64; 4]) -> DesignEdgeOperand {
     let mut records = decoded(kind);
     if !executed {
@@ -95,36 +113,25 @@ fn bound(kind: DesignFeatureKind, executed: bool, edges: [i64; 4]) -> DesignEdge
 }
 
 fn bound_records(
-    mut records: Decoded,
+    records: Decoded,
     executed: bool,
     topology: &AsmHistoricalTopology,
 ) -> DesignEdgeOperand {
-    let state = |state_id, next_ref| {
-        (
-            AsmDeltaState {
-                id: format!("f3d:history:state#{state_id}"),
-                parent: "f3d:history".into(),
-                byte_offset: 0,
-                state_id,
-                version_flag: 1,
-                state_flag: 0,
-                previous_ref: None,
-                next_ref,
-                node_index: state_id,
-                partner_ref: None,
-                owner_ref: 0,
-                bulletin_boards: Vec::new(),
-                records: Vec::new(),
-                transition: None,
-            },
-            Some(topology.clone()),
-            Vec::new(),
-        )
-    };
+    bound_with_notes(records, executed, topology).0
+}
+
+fn bound_with_notes(
+    mut records: Decoded,
+    executed: bool,
+    topology: &AsmHistoricalTopology,
+) -> (DesignEdgeOperand, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let states = if executed {
-        vec![state(2, Some(1)), state(1, None)]
+        vec![
+            state_of("f3d:history", 2, Some(1), topology),
+            state_of("f3d:history", 1, None, topology),
+        ]
     } else {
-        vec![state(1, None)]
+        vec![state_of("f3d:history", 1, None, topology)]
     };
     let history =
         crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
@@ -139,7 +146,7 @@ fn bound_records(
             .unwrap();
     }
     let scope_histories = HashMap::from([(records.scope.id.clone(), history.id.clone())]);
-    bind_edge_operand_history_candidates(
+    let (_, notes) = bind_edge_operand_history_candidates_with_notes(
         std::slice::from_mut(&mut records.operand),
         std::slice::from_ref(&records.scope),
         &[],
@@ -147,7 +154,7 @@ fn bound_records(
         &scope_histories,
     )
     .unwrap();
-    records.operand
+    (records.operand, notes)
 }
 
 #[test]
@@ -171,9 +178,10 @@ fn an_extension_binds_an_edge_that_the_standard_grammar_does_not_read() {
             vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
         references[1].candidate_faces =
             vec![FaceId::mint(format!("f3d:brep:entity#{FACE}")).unwrap()];
-        let operand = bound_records(records, executed, &topology([21, TARGET, 23, 24]));
+        let (operand, notes) = bound_with_notes(records, executed, &topology([21, TARGET, 23, 24]));
         assert_eq!(operand.resolved_edge_slot, Some(TARGET), "{executed}");
         assert_eq!(operand.two_clause_edge_slot.0, Some(TARGET), "{executed}");
+        assert_eq!(notes, [two_clause_tail_note(&operand.id, 1, TARGET, false)]);
     }
 }
 
@@ -268,7 +276,7 @@ fn an_extension_without_a_common_edge_takes_the_standard_reading() {
 /// the target edge, or both select the target edge. A `SurfaceExtend` operand
 /// keeps what the standard rules give.
 #[test]
-fn an_extension_keeps_the_standard_edge_where_the_two_rules_differ() {
+fn an_extension_keeps_the_standard_edge_and_its_losses() {
     let mut program = TWO_FACE_PROGRAM.to_vec();
     // The second clause names faces 1 and 3, so face 1 alone is common.
     program[28] = 3;
@@ -305,19 +313,16 @@ fn an_extension_keeps_the_standard_edge_where_the_two_rules_differ() {
             if tail {
                 records.operand.surface_patch_recipe_structure = structure;
             }
-            bound_records(records, executed, &topology)
+            bound_with_notes(records, executed, &topology)
         };
-        let patch = bind(&DesignFeatureKind::SurfacePatch, true);
+        let (patch, _) = bind(&DesignFeatureKind::SurfacePatch, true);
         assert_eq!(patch.resolved_edge_slot, Some(tail_edge), "{executed}");
-        let standard = bind(&DesignFeatureKind::SurfaceExtend, false);
+        let (standard, standard_notes) = bind(&DesignFeatureKind::SurfaceExtend, false);
         assert_eq!(standard.resolved_edge_slot, Some(TARGET), "{executed}");
         assert!(!standard.recipe_selectors.is_empty(), "{executed}");
-        let mut extend = bind(&DesignFeatureKind::SurfaceExtend, true);
-        assert_eq!(
-            extend.two_clause_edge_slot.0,
-            (tail_edge == TARGET).then_some(TARGET),
-            "{executed}"
-        );
+        let (mut extend, notes) = bind(&DesignFeatureKind::SurfaceExtend, true);
+        assert_eq!(notes, standard_notes, "{tail_edge} {executed}");
+        assert_eq!(extend.two_clause_edge_slot.0, None, "{executed}");
         extend.surface_patch_recipe_structure = None;
         assert_eq!(extend, standard, "{tail_edge} {executed}");
     }
@@ -499,7 +504,7 @@ fn an_edge_in_each_of_two_terminal_states_binds_nothing() {
                 vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
             references[1].candidate_faces =
                 vec![FaceId::mint(format!("f3d:brep:entity#{FACE}")).unwrap()];
-            crate::history::edge_operand_history::bind_active_edge_operand_for_scope(
+            bind_active_edge_operand_for_scope(
                 &mut records.operand,
                 &records.scope,
                 states,
@@ -546,31 +551,34 @@ fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
         references[0].candidate_edges =
             vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
         references[1].candidate_faces = vec![face(FACE)];
-        crate::history::edge_operand_history::bind_active_edge_operand_for_scope(
+        let reading = bind_active_edge_operand_for_scope(
             &mut records.operand,
             &records.scope,
             states,
             &mut crate::history::topology_cache::TopologyQueryCache::default(),
         )
         .unwrap();
-        records.operand
+        (records.operand, reading)
     };
-    let bound = bind(FACE, &[(1, &first), (4, &second)]);
+    let (bound, reading) = bind(FACE, &[(1, &first), (4, &second)]);
+    assert_eq!(reading, EdgeReading::TwoClauseTailOfOneHistory);
     assert_eq!(bound.recipe_state_id, Some(4));
     assert_eq!(bound.resolved_edge_slot, Some(TARGET));
     assert_eq!(bound.terminal_candidate_faces, [face(FACE)]);
     assert_eq!(bound.terminal_boundary_edge_slots, [21, TARGET, 23, 24]);
 
     // State numbers are local to a history, so two histories can share one.
-    let shared = bind(FACE, &[(1, &first), (1, &second)]);
+    let (shared, reading) = bind(FACE, &[(1, &first), (1, &second)]);
+    assert_eq!(reading, EdgeReading::Plain);
     assert_eq!(shared.recipe_state_id, None);
     assert_eq!(shared.resolved_edge_slot, None);
-    let alone = bind(12, &[(1, &other_face)]);
+    let (alone, _) = bind(12, &[(1, &other_face)]);
     assert_eq!(alone.recipe_state_id, Some(1));
     assert_eq!(alone.terminal_candidate_faces, [face(12)]);
     for other_state in [4, 1] {
-        let kept = bind(12, &[(1, &other_face), (other_state, &second)]);
+        let (kept, reading) = bind(12, &[(1, &other_face), (other_state, &second)]);
         assert_eq!(kept, alone);
+        assert_eq!(reading, EdgeReading::Plain);
         assert_eq!(kept.two_clause_edge_slot.0, None);
     }
 }
@@ -643,4 +651,92 @@ fn a_second_bind_drops_an_edge_of_the_tail() {
     let operand = bound_records(records, true, &topology([21, 25, 23, 24]));
     assert_eq!(operand.resolved_edge_slot, None);
     assert_eq!(operand.two_clause_edge_slot.0, None);
+}
+
+/// `count` operands of one design with two histories. The tail selects its
+/// edge in the terminal state of the second history alone.
+#[test]
+fn an_edge_of_one_of_several_histories_charges_the_history_assumption() {
+    let histories = [
+        ("f3d:history#1", 1, topology([21, 25, 23, 24])),
+        ("f3d:history#2", 4, topology([21, TARGET, 23, 24])),
+    ]
+    .map(|(id, state_id, topology)| {
+        let state = state_of(id, state_id, None, &topology);
+        crate::test_support::history::history(id.into(), 0, None, false, vec![state])
+    });
+    for count in [1_u32, 20] {
+        let mut records = decoded_with_the_tail_alone(DesignFeatureKind::SurfaceExtend);
+        let references = &mut records.operand.recipe_references;
+        references[0].candidate_edges =
+            vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
+        references[1].candidate_faces =
+            vec![FaceId::mint(format!("f3d:brep:entity#{FACE}")).unwrap()];
+        let mut operands = vec![records.operand; usize::try_from(count).unwrap()];
+        let (_, notes) = bind_edge_operand_history_candidates_with_notes(
+            &mut operands,
+            std::slice::from_ref(&records.scope),
+            &[],
+            crate::history::binding_histories::BindingHistories::Shared(&histories),
+            &HashMap::new(),
+        )
+        .unwrap();
+        let expected = operands
+            .iter()
+            .map(|operand| {
+                assert_eq!(operand.recipe_state_id, Some(4));
+                assert_eq!(operand.resolved_edge_slot, Some(TARGET));
+                two_clause_tail_note(&operand.id, 4, TARGET, true)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(notes, expected, "{count}");
+        assert_eq!(
+            notes[0].code,
+            crate::loss::F3dLossCode::HistoricalEdgeSelectionTwoClauseTailAssumed.kind()
+        );
+    }
+}
+
+/// Two terminal states hold the candidate face, so the standard rules select
+/// no edge in the design. In the one state in which the tail selects an edge,
+/// they select the same edge or another one.
+#[test]
+fn a_history_that_the_tail_selects_charges_its_assumption_beside_the_standard_rules() {
+    let mut program = TWO_FACE_PROGRAM.to_vec();
+    program[28] = 3;
+    program.splice(23..24, [1, 0, 4, 2, 1, 2, 3, 2, 3]);
+    program[0] = 3;
+    let names = ["8", "6", "-3", "3", "4", "5"].map(|name| (name, &[DESIGN_REFERENCE][..]));
+    let first = topology([21, 28, 23, 24]);
+    let second = two_face_topology();
+    for (tail_edge, expected) in [(TARGET, Some(TARGET)), (25, None)] {
+        let bind = |states: &[(i64, &AsmHistoricalTopology)]| {
+            let mut records = decoded_with(DesignFeatureKind::SurfaceExtend, &names, &program);
+            let face = |slot: i64| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
+            records.operand.candidate_faces = vec![face(FACE)];
+            let references = &mut records.operand.recipe_references;
+            references[0].candidate_faces = vec![face(FACE)];
+            references[1].candidate_faces = vec![face(12)];
+            references[3].candidate_edges =
+                vec![EdgeId::mint(format!("f3d:brep:entity#{tail_edge}")).unwrap()];
+            let reading = bind_active_edge_operand_for_scope(
+                &mut records.operand,
+                &records.scope,
+                states,
+                &mut crate::history::topology_cache::TopologyQueryCache::default(),
+            )
+            .unwrap();
+            (records.operand, reading)
+        };
+        let (alone, reading) = bind(&[(4, &second)]);
+        assert_eq!(alone.resolved_edge_slot, Some(TARGET), "{tail_edge}");
+        assert_eq!(reading, EdgeReading::Plain, "{tail_edge}");
+        let (chosen, reading) = bind(&[(1, &first), (4, &second)]);
+        assert_eq!(chosen.resolved_edge_slot, expected, "{tail_edge}");
+        assert_eq!(chosen.two_clause_edge_slot.0, expected, "{tail_edge}");
+        let assumed = expected.map_or(EdgeReading::Plain, |_| {
+            EdgeReading::TwoClauseTailOfOneHistory
+        });
+        assert_eq!(reading, assumed, "{tail_edge}");
+    }
 }

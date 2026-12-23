@@ -47,7 +47,11 @@ fn group_of(
             operand.resolved_edge_slot = Some(*edge);
         }
         if let Some(edge) = tail {
-            assert!(bind_two_clause_edge(&mut operand, *edge));
+            if other.is_some() {
+                operand.two_clause_edge_slot.0 = Some(*edge);
+            } else {
+                assert!(bind_two_clause_edge(&mut operand, *edge));
+            }
         }
         operands.push(operand);
         listed.push(crate::records::identity::Located {
@@ -85,7 +89,7 @@ fn a_group_stores_the_edges_that_only_the_tail_selects() {
     assert_eq!(whole.state_id, 4);
     assert_eq!(whole.member_slots, [Some(17), Some(20)]);
     assert_eq!(whole.slots, [17, 20]);
-    assert!(!whole.inferred);
+    assert!(whole.inferred);
     assert!(whole.member_evidence.is_empty());
 
     let repeated = selection_of(&[(Some(17), None, 4), (Some(17), None, 4)]).unwrap();
@@ -114,7 +118,7 @@ fn a_group_selection_of_the_tail_leaves_the_other_members_out() {
         assert_eq!(partial.state_id, 4);
         assert_eq!(partial.member_slots, [Some(17), None], "{other:?}");
         assert!(partial.slots.is_empty());
-        assert!(!partial.inferred);
+        assert!(partial.inferred);
         assert!(partial.member_evidence.is_empty());
     }
 }
@@ -122,11 +126,27 @@ fn a_group_selection_of_the_tail_leaves_the_other_members_out() {
 #[test]
 fn a_group_without_an_edge_of_the_tail_alone_or_with_two_states_stores_none() {
     assert_eq!(selection_of(&[(None, Some(17), 4), (None, None, 4)]), None);
-    assert_eq!(selection_of(&[(Some(17), Some(17), 4)]), None);
     assert_eq!(
         selection_of(&[(Some(17), None, 4), (Some(20), None, 5)]),
         None
     );
+}
+
+/// A member whose words match both grammars has the edge as its own edge.
+#[test]
+fn a_group_selection_marks_a_member_of_both_grammars() {
+    let both = (Some(20), Some(20), 5);
+    let own = selection_of(&[both]).unwrap();
+    assert_eq!((own.state_id, own.inferred), (5, true));
+    assert_eq!(own.member_slots, [Some(20)]);
+    let same_state = selection_of(&[(Some(17), None, 5), both]).unwrap();
+    assert_eq!(same_state.member_slots, [Some(17), Some(20)]);
+    for members in [[both, (Some(17), None, 4)], [(Some(17), None, 4), both]] {
+        let selected = selection_of(&members).unwrap();
+        assert_eq!((selected.state_id, selected.inferred), (4, true));
+        let expected = members.map(|(edge, other, _)| edge.filter(|_| other.is_none()));
+        assert_eq!(selected.member_slots, expected);
+    }
 }
 
 #[test]
@@ -138,4 +158,10 @@ fn an_edge_that_another_rule_selects_stays() {
     assert!(!bind_two_clause_edge(&mut operand, 17));
     assert_eq!(operand, kept);
     assert_eq!(resolved_edge_operand(&operand), None);
+    operand.recipe_program.clear();
+    for edge in [17, 20] {
+        assert!(!bind_two_clause_edge(&mut operand, edge));
+        assert_eq!(operand.resolved_edge_slot, Some(20));
+        assert_eq!(operand.two_clause_edge_slot.0, None);
+    }
 }

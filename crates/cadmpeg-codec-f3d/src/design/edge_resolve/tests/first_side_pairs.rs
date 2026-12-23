@@ -393,8 +393,10 @@ fn partial_side_payload_marks_complete_and_partial_neighbor_selections_assumed()
         let mut tail = operand.clone();
         assert!(!super::super::bind_two_clause_edge(&mut tail, 11));
         assert_eq!(tail, operand);
-        assert!(super::super::bind_two_clause_edge(&mut tail, 10));
-        assert!(!super::super::side_neighbor_assumed(&tail));
+        assert!(!super::super::bind_two_clause_edge(&mut tail, 10));
+        assert_eq!(tail, operand);
+        assert_eq!(tail.two_clause_edge_slot.0, None);
+        assert!(super::super::side_neighbor_assumed(&tail));
         let selection_group = group(2, 10);
         let mut losses = Vec::new();
         let selection = crate::test_support::with_decode_context(|ctx| {
