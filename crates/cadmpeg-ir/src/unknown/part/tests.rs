@@ -407,6 +407,60 @@ fn a_part_already_given_up_is_not_committed_twice() {
 }
 
 #[test]
+fn committing_several_parts_matches_committing_each_part() {
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(SOURCE, &arena, &DecodePolicy::default()).expect("root");
+    let give_up = |start, len| {
+        ctx.give_up_part(
+            Part::new(
+                "synthetic",
+                "record",
+                root.child(start, len).expect("extent"),
+                [ArenaClass::Model],
+            ),
+            Cause::Unreadable,
+            CodecError::malformed("damaged"),
+        )
+        .expect("given up")
+    };
+    let mut sequential_ir = CadIr::empty();
+    let mut sequential_fidelity = SourceFidelity::for_root(root);
+    let sequential_losses = vec![
+        give_up(0, 4)
+            .commit(&ctx, &mut sequential_ir, &mut sequential_fidelity)
+            .expect("first"),
+        give_up(5, 6)
+            .commit(&ctx, &mut sequential_ir, &mut sequential_fidelity)
+            .expect("second"),
+    ];
+    let mut batched_ir = CadIr::empty();
+    let mut batched_fidelity = SourceFidelity::for_root(root);
+    let batched_losses = GivenUpPart::commit_all(
+        vec![give_up(0, 4), give_up(5, 6)],
+        &ctx,
+        &mut batched_ir,
+        &mut batched_fidelity,
+    )
+    .expect("batch");
+    assert_eq!(batched_losses, sequential_losses);
+    assert_eq!(batched_ir, sequential_ir);
+    assert_eq!(batched_fidelity, sequential_fidelity);
+
+    let mut refused = CadIr::empty();
+    let mut refused_fidelity = SourceFidelity::for_root(root);
+    let before = (refused.clone(), refused_fidelity.clone());
+    assert!(GivenUpPart::commit_all(
+        vec![give_up(0, 4), give_up(0, 4)],
+        &ctx,
+        &mut refused,
+        &mut refused_fidelity,
+    )
+    .is_err());
+    assert_eq!((refused, refused_fidelity), before);
+}
+
+#[test]
 fn a_given_up_part_survives_the_wire() {
     let arena = DecodeArena::new();
     let (ctx, root) = open_source(&arena);
