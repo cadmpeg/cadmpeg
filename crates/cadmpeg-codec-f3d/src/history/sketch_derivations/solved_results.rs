@@ -429,7 +429,7 @@ impl ResultCurve {
                 let (start, end) = (start.get(), end.get());
                 Some(Self::Arc {
                     ends: [at(start), at(end)],
-                    middle: at((start + end) / 2.0),
+                    middle: at(f64::midpoint(start, end)),
                     center,
                 })
             }

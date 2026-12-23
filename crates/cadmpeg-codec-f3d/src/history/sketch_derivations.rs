@@ -812,8 +812,9 @@ struct ResultRecords<'a> {
     placements: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     foot_origin: &'a BTreeSet<String>,
     linear_tolerance: f64,
-    /// The owner of each point record.
-    points: HashMap<(&'a str, u32), Option<Option<u32>>>,
+    /// The owner of each point record; `None` where it states none, and where
+    /// two records share the key.
+    points: HashMap<(&'a str, u32), Option<u32>>,
     curves: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
 }
 
@@ -833,7 +834,10 @@ impl<'a> ResultRecords<'a> {
                     (native_stream(&point.id)?, point.record_index),
                     point.owner_reference,
                 ))
-            })),
+            }))
+            .into_iter()
+            .map(|(key, owner)| (key, owner.flatten()))
+            .collect(),
             curves: unique(inputs.sketch_curves.iter().filter_map(|curve| {
                 Some(((native_stream(&curve.id)?, curve.record_index), curve))
             })),
@@ -869,7 +873,7 @@ impl<'a> ResultRecords<'a> {
         let mut curves = Vec::new();
         for record_index in derivation.results.iter().flatten() {
             if let Some(owner) = self.points.get(&(stream, *record_index)) {
-                if owner.flatten() != Some(sketch) {
+                if *owner != Some(sketch) {
                     return Ok(None);
                 }
                 continue;
@@ -2496,8 +2500,8 @@ mod tests {
             foot_origin: &foot_origin,
             linear_tolerance: 1.0e-6,
         });
-        records.points.insert((STREAM, 40), Some(Some(42)));
-        records.points.insert((STREAM, 41), Some(Some(43)));
+        records.points.insert((STREAM, 40), Some(42));
+        records.points.insert((STREAM, 41), Some(43));
         records.of(STREAM, derivation).unwrap().is_some()
     }
 
