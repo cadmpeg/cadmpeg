@@ -35,7 +35,6 @@ fn extended_fixture(
     let (mut bytes, mut scope, mut owners, mut types) =
         fixture(typed, expanded, identity, first_owner);
     let grammar = parse(&bytes, &scope, &types).unwrap();
-    let width = if typed { 51 } else { 11 };
     if additional != 0 {
         let count_at = usize::try_from(grammar.additional_owner_count.offset).unwrap();
         bytes[count_at..count_at + 4].copy_from_slice(&additional.to_le_bytes());
@@ -72,6 +71,19 @@ fn extended_fixture(
             .unwrap();
         owners.truncate(usize::try_from(4 + additional).unwrap());
     }
+    add_tail_reference(&mut bytes, &mut scope, &mut types, typed);
+    (bytes, scope, owners, types)
+}
+
+/// Replace the short version-3 tail with the one that stores an added
+/// reference.
+pub(super) fn add_tail_reference(
+    bytes: &mut Vec<u8>,
+    scope: &mut DesignParameterScope,
+    types: &mut StreamTypes<'static>,
+    typed: bool,
+) {
+    let width = if typed { 51 } else { 11 };
     let at = usize::try_from(scope.feature_ordinal_offset()).unwrap() + 19 + width;
     if !typed {
         bytes.remove(at);
@@ -90,7 +102,6 @@ fn extended_fixture(
         })
         .unwrap();
     types.insert(63, (ADDITIONAL_TAIL_TYPE_GUID, 1));
-    (bytes, scope, owners, types)
 }
 
 #[test]

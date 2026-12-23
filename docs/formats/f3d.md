@@ -2805,6 +2805,19 @@ The typed-reference extended tail has four 51-byte references with inline
 type GUIDs. Its previous-history word follows the added reference. Its fixed
 fields are in [the typed layout table](../layouts/f3d.md#assembly_version_three_typed_extended_tail).
 
+The registered type and version select the version-3 grammar at every span and
+class pair. A version-3 scope whose span or class pair also selects a fixed
+`Assemble` layout of this section stores its facing byte, owner references,
+joint reference and tail as this grammar gives them. Two forms of such a scope
+keep their occurrence paths by assumption. In one, the joint reference names a
+record other than the one before the scope; the motion binding is open (DR-250),
+and the decoder reports `assembly.motion-binding-assumed`. In the other, the
+flag bytes are neither `00 00` nor, in a suppressed scope, `01 00`; the state is
+open (DR-249), and the decoder reports `assembly.no-result-paths-assumed`. When
+the version-3 grammar gives a version-3 scope no alignment and a fixed layout
+gives one, the decoder keeps the fixed layout without a facing and reports
+`assembly.scope-grammar-unread`.
+
 Version 5 uses the same type GUID and field order with these extensions.
 Its joint reference selects type version 6.
 Nine zero bytes follow the facing byte's two zero bytes. Each connector

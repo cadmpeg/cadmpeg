@@ -10,7 +10,7 @@ pub(crate) fn scan_kind(guid: &str) -> Option<crate::records::feature::scope::De
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::decode::u64_from_index;
 
-use super::assembly_alignment::exact_assembly_alignment_with_types;
+use super::assembly_alignment::assembly_alignment;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
 use super::axial_assembly::bind_joint_origin_frames_from_assemblies;
 use super::base_feature::{
@@ -1254,13 +1254,14 @@ fn decode_header_chunk(
             }
         }
         {
-            let mut construction = exact_assembly_alignment_with_types(
+            let mut construction = assembly_alignment(
                 ctx,
                 bytes,
                 records,
                 &scope,
                 parameter_owners,
                 stream_types,
+                losses,
             )?;
             if let Some(alignment) = construction
                 .as_mut()

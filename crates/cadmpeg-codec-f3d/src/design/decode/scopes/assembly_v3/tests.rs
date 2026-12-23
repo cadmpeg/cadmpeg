@@ -6,6 +6,7 @@ use crate::records::parameters::DesignParameterOwnerWire;
 use crate::test_support::indexed_header;
 
 mod extended_tails;
+mod fixed_spans;
 mod owner_runs;
 mod short_closing;
 

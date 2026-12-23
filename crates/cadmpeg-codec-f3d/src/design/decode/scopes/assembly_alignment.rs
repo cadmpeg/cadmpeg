@@ -124,8 +124,8 @@ fn placement_ordered_owner_run(
             == 1
 }
 
-/// The alignment of an assembly scope. `stream_types` names the stream's
-/// record types, which admit typed operand-path records.
+/// [`assembly_alignment`] without its losses.
+#[cfg(test)]
 pub(super) fn exact_assembly_alignment_with_types(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -134,27 +134,86 @@ pub(super) fn exact_assembly_alignment_with_types(
     parameter_owners: &[DesignParameterOwner],
     stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
-    if stream_types
+    assembly_alignment(
+        ctx,
+        bytes,
+        records,
+        scope,
+        parameter_owners,
+        stream_types,
+        &mut Vec::new(),
+    )
+}
+
+/// The alignment of an assembly scope. `stream_types` names the stream's
+/// record types, which admit typed operand-path records and select the
+/// grammar of a registered `Assemble` scope. `losses` receives the values of a
+/// version-3 scope that its grammar does not confirm.
+pub(super) fn assembly_alignment(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    parameter_owners: &[DesignParameterOwner],
+    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
+    let version = stream_types
         .get(&u64::from(scope.record_index))
-        .is_some_and(|(guid, version)| {
-            *version == 5 && guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID)
-        })
-    {
-        return super::assembly_v3::alignment(
-            ctx,
-            bytes,
-            records,
-            scope,
-            parameter_owners,
-            stream_types,
-        );
+        .filter(|(guid, _)| guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID))
+        .map(|(_, version)| *version);
+    let by_version = || {
+        super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)
+    };
+    let by_span =
+        || legacy_assembly_alignment(bytes, records, scope, parameter_owners, stream_types);
+    match version {
+        Some(5) => by_version(),
+        Some(3) if scope.kind() == scope::DesignFeatureKind::Assemble => {
+            let stated = by_version()?;
+            if stated.as_ref().is_some_and(is_qualified) {
+                return Ok(stated);
+            }
+            let Some(fixed) = by_span()? else {
+                return Ok(stated);
+            };
+            if let Some(mut stated) = stated {
+                if !is_qualified(&fixed) {
+                    return Ok(Some(stated));
+                }
+                stated.form.clone_from(&fixed.form);
+                if super::assembly_v3::valid_alignment(
+                    scope,
+                    &stated,
+                    stream_types,
+                    parameter_owners,
+                ) {
+                    losses.extend(super::assembly_v3::assumed_operand_paths(
+                        bytes,
+                        scope,
+                        stream_types,
+                    ));
+                    return Ok(Some(stated));
+                }
+            }
+            losses.push(super::assembly_v3::unread_scope_grammar(scope));
+            Ok(Some(fixed))
+        }
+        _ => {
+            let existing = by_span()?;
+            if existing.is_some() {
+                return Ok(existing);
+            }
+            by_version()
+        }
     }
-    let existing =
-        legacy_assembly_alignment(bytes, records, scope, parameter_owners, stream_types)?;
-    if existing.is_some() {
-        return Ok(existing);
-    }
-    super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)
+}
+
+fn is_qualified(alignment: &DesignAssemblyAlignment) -> bool {
+    matches!(
+        alignment.form,
+        Some(assembly::DesignAssemblyAlignmentForm::Qualified(_))
+    )
 }
 
 fn legacy_assembly_alignment(

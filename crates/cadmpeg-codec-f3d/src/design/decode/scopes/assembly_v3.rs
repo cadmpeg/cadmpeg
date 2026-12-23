@@ -118,6 +118,90 @@ pub(crate) fn assumed_tail_state(
     suppression.into_iter().chain(marker).chain(paths).collect()
 }
 
+/// The losses for the occurrence paths that the fixed layout of a version-3
+/// scope gives where the version-three grammar withholds them: the scope names
+/// a joint record that is not the record before it, or its flags state no
+/// current result.
+pub(super) fn assumed_operand_paths(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use crate::loss::F3dLossCode;
+    let Some(grammar) = parse(bytes, scope, types) else {
+        return Vec::new();
+    };
+    let subject = format!(
+        "Design Assemble scope {} at {}",
+        scope.record_index,
+        scope.byte_offset()
+    );
+    let motion = (!grammar.names_adjacent_joint(scope)).then(|| {
+        F3dLossCode::AssemblyMotionBindingAssumed.note(format!(
+            "{subject} names joint record {}, which is not the record before it; its joint uses adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
+            grammar.joint
+        ))
+    });
+    let paths = (!grammar.states_current_result(version_five(scope, types))).then(|| {
+        F3dLossCode::AssemblyNoResultPathsAssumed.note(format!(
+            "{subject} stores the no-result and rolled-back flags {:?}; its occurrence paths are assumed to name the operands of its connectors.",
+            grammar.tail_state
+        ))
+    });
+    motion.into_iter().chain(paths).collect()
+}
+
+/// The loss for a version-3 scope whose connectors come from the fixed layout
+/// of its span because the version-three grammar gives no alignment.
+pub(super) fn unread_scope_grammar(
+    scope: &DesignParameterScope,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::AssemblyScopeGrammarUnread.note(format!(
+        "Design Assemble scope {} at {} has type version 3, and the version-three grammar gives it no alignment; it keeps what the fixed layout of its span gives, without the facing byte, the joint reference and the tail flags.",
+        scope.record_index,
+        scope.byte_offset()
+    ))
+}
+
+/// Whether the span or the class pair of a scope selects a fixed layout whose
+/// alignment owners are where its reference table lists them. The first
+/// occurrence key of each operand path of such a scope places its occurrence.
+fn fixed_layout_places_occurrences(
+    scope: &DesignParameterScope,
+    alignment: &DesignAssemblyAlignment,
+) -> bool {
+    use crate::design::assembly::{
+        variable_reference_assembly_generation, AssemblyOperandFrameVariant,
+        AssemblyScopeGeneration,
+    };
+    if !matches!(
+        AssemblyScopeGeneration::for_scope(scope).operand_frame_variant(),
+        Some(AssemblyOperandFrameVariant::Standard | AssemblyOperandFrameVariant::Compact)
+    ) {
+        return false;
+    }
+    let table = scope.reference_members();
+    let lanes = alignment.owners.len();
+    let Some(last) = table.len().checked_sub(lanes).filter(|_| lanes == 4) else {
+        return false;
+    };
+    let owners_at = |start: usize| {
+        table
+            .values_in(start..start + lanes)
+            .is_some_and(|mut values| {
+                values.all(|index| alignment.owners.iter().any(|owner| owner.value == *index))
+            })
+    };
+    if variable_reference_assembly_generation(
+        scope.class_tag.as_str(),
+        scope.paired_class_tag.as_str(),
+    ) {
+        table.len() >= 12 && (0..=last).any(owners_at)
+    } else {
+        owners_at(last)
+    }
+}
+
 pub(crate) fn relation_only(
     scope: &DesignParameterScope,
     alignment: &DesignAssemblyAlignment,
@@ -139,11 +223,15 @@ pub(crate) fn relation_only(
                             == Some(u64_from_index(matrix))
                 })
         });
-    registered(scope, types)
-        && (types
-            .get(&u64::from(scope.record_index))
-            .is_some_and(|(_, version)| *version == 3)
-            || !legacy_five)
+    let version_three = types
+        .get(&u64::from(scope.record_index))
+        .is_some_and(|(_, version)| *version == 3);
+    let places_occurrences = if version_three {
+        fixed_layout_places_occurrences(scope, alignment)
+    } else {
+        legacy_five
+    };
+    registered(scope, types) && !places_occurrences
 }
 
 #[derive(Clone, Copy)]
@@ -270,6 +358,18 @@ impl ScopeGrammar {
     /// Whether state byte 0 or 1 marks the feature suppressed.
     fn suppressed(&self) -> bool {
         self.state[..2].contains(&1)
+    }
+
+    /// Whether the joint record of the scope is the record before it.
+    fn names_adjacent_joint(&self, scope: &DesignParameterScope) -> bool {
+        self.joint.checked_add(1) == Some(scope.record_index)
+    }
+
+    /// Whether the flags state a current result, or the scope is that of a
+    /// suppressed feature, which has none.
+    fn states_current_result(&self, version_five: bool) -> bool {
+        self.tail_state == [0, 0]
+            || self.tail_state == [1, 0] && (self.suppressed() || version_five)
     }
 
     /// Whether the state bytes and the no-result flag are a stored form of
@@ -706,11 +806,9 @@ pub(super) fn alignment(
         lanes.push(owner);
     }
     let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
-    // A suppressed feature has no current result.
-    let plain_state = grammar.tail_state == [0, 0]
-        || grammar.tail_state == [1, 0] && (grammar.suppressed() || version_five(scope, types));
+    let plain_state = grammar.states_current_result(version_five(scope, types));
     let form = match paths {
-        Some(paths) if grammar.joint.checked_add(1) == Some(scope.record_index) && plain_state => {
+        Some(paths) if grammar.names_adjacent_joint(scope) && plain_state => {
             DesignAssemblyAlignmentForm::qualified(
                 grammar.frames,
                 paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path }),
