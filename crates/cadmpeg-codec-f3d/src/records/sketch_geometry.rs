@@ -1122,6 +1122,7 @@ impl SketchPoint {
 
 impl SketchPoint {
     pub(crate) fn validate_for_write(&self, curves: &[SketchCurveIdentity]) -> Result<(), String> {
+        const CENTER_RELATIVE_TOLERANCE: f64 = 1e-7;
         let flags = self.flags();
         if self.record_form.class_version() == 0 {
             return Ok(());
@@ -1158,25 +1159,14 @@ impl SketchPoint {
             return Err("sketch point flag lane 7 requires an incident circular curve".into());
         };
         let center = center.as_raw();
-        if !self.lies_at([center.x, center.y, center.z]) {
+        let expected = [center.x, center.y, center.z];
+        if position.iter().zip(expected).any(|(actual, expected)| {
+            (actual - expected).abs()
+                > CENTER_RELATIVE_TOLERANCE * (1.0 + actual.abs().max(expected.abs()))
+        }) {
             return Err("sketch point flag lane 7 requires the incident circular center".into());
         }
         Ok(())
-    }
-
-    /// Whether the point lies at `center`, the centre of a circular curve of
-    /// its sketch.
-    pub(crate) fn lies_at(&self, center: [f64; 3]) -> bool {
-        const CENTER_RELATIVE_TOLERANCE: f64 = 1e-7;
-
-        let coordinates = self.coordinates();
-        [coordinates.u, coordinates.v, self.depth()]
-            .into_iter()
-            .zip(center)
-            .all(|(actual, expected)| {
-                (actual - expected).abs()
-                    <= CENTER_RELATIVE_TOLERANCE * (1.0 + actual.abs().max(expected.abs()))
-            })
     }
 
     pub(crate) fn coordinates(&self) -> Point2 {
@@ -1623,8 +1613,6 @@ pub(crate) struct SketchCurveIdentity {
     pub(crate) construction: Option<bool>,
     /// Whether the third pad byte after two point references of a planar
     /// line that stores a unit auxiliary normal marks the line as fixed.
-    /// `true` for a circular curve whose last pad byte after one or three
-    /// point references is `1`; absent for any other circular curve.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
