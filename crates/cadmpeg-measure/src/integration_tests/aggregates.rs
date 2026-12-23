@@ -53,30 +53,9 @@ fn candidate<T: Copy>(measured: &Measured<T>, reading: Reading) -> T {
 /// region is the lower hemisphere `5 ≤ z ≤ 10` and the tangent rim
 /// contradicts it.
 fn open_capsule(dome: Sense) -> CadIr {
-    let mut builder = Builder::new();
-    let low = builder.vertex([5.0, 0.0, 0.0]);
-    let high = builder.vertex([5.0, 0.0, 10.0]);
-    let bottom = builder.circle([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0, &low);
-    let rim = builder.circle(
-        [0.0, 0.0, 10.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        5.0,
-        &high,
-    );
-    let cylinder = builder.cylinder(Frame::z_up([0.0; 3]), 5.0);
-    builder.face(
-        &cylinder,
-        Sense::Forward,
-        &[
-            vec![(bottom, Sense::Forward)],
-            vec![(rim.clone(), Sense::Reversed)],
-        ],
-        false,
-    );
-    let upper = builder.sphere(Frame::z_up([0.0, 0.0, 10.0]), 5.0);
-    builder.face(&upper, dome, &[vec![(rim, Sense::Forward)]], true);
-    builder.finish(BodyKind::Sheet)
+    super::witnesses::domed_cylinder(dome)
+        .0
+        .finish(BodyKind::Sheet)
 }
 
 /// The side, area `100π` with its centroid at `z = 5`, and the upper

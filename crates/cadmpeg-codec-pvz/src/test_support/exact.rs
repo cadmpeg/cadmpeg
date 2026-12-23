@@ -126,6 +126,19 @@ impl Stream {
         self.record(token::EXACT_COEDGE, &payload)
     }
 
+    /// A record of `head` bytes, the scalars of `values`, and no range pairs.
+    fn analytic(&mut self, tag: u8, head: &[u8], values: &[&[f64]]) -> &mut Self {
+        let payload = head
+            .iter()
+            .fold(self.payload(), |payload, &byte| payload.u8(byte));
+        let payload = values
+            .iter()
+            .fold(payload, |payload, scalars| payload.scalars(scalars))
+            .u8(0)
+            .bytes();
+        self.record(tag, &payload)
+    }
+
     /// A plane record `O + u·U + v·V` with normal `N` and no range pairs.
     pub(crate) fn plane(
         &mut self,
@@ -134,44 +147,21 @@ impl Stream {
         v: [f64; 3],
         normal: [f64; 3],
     ) -> &mut Self {
-        let payload = self
-            .payload()
-            .u8(5)
-            .u8(0)
-            .u8(0)
-            .scalars(&origin)
-            .scalars(&u)
-            .scalars(&v)
-            .scalars(&normal)
-            .u8(0)
-            .bytes();
-        self.record(token::EXACT_SURFACE, &payload)
+        self.analytic(
+            token::EXACT_SURFACE,
+            &[5, 0, 0],
+            &[&origin, &u, &v, &normal],
+        )
     }
 
     /// A line edge curve `O + t·D`.
     pub(crate) fn line_edge(&mut self, origin: [f64; 3], direction: [f64; 3]) -> &mut Self {
-        let payload = self
-            .payload()
-            .u8(5)
-            .u8(0)
-            .scalars(&origin)
-            .scalars(&direction)
-            .u8(0)
-            .bytes();
-        self.record(token::EXACT_EDGE_CURVE, &payload)
+        self.analytic(token::EXACT_EDGE_CURVE, &[5, 0], &[&origin, &direction])
     }
 
     /// A line pcurve `O + t·D`.
     pub(crate) fn line_pcurve(&mut self, origin: [f64; 2], direction: [f64; 2]) -> &mut Self {
-        let payload = self
-            .payload()
-            .u8(5)
-            .u8(0)
-            .scalars(&origin)
-            .scalars(&direction)
-            .u8(0)
-            .bytes();
-        self.record(token::EXACT_PCURVE, &payload)
+        self.analytic(token::EXACT_PCURVE, &[5, 0], &[&origin, &direction])
     }
 
     /// A cylinder record `O + cos(u)·X + sin(u)·Y + v·A` (§8.5) with no
@@ -183,18 +173,7 @@ impl Stream {
         y: [f64; 3],
         axis: [f64; 3],
     ) -> &mut Self {
-        let payload = self
-            .payload()
-            .u8(2)
-            .u8(0)
-            .u8(0)
-            .scalars(&origin)
-            .scalars(&x)
-            .scalars(&y)
-            .scalars(&axis)
-            .u8(0)
-            .bytes();
-        self.record(token::EXACT_SURFACE, &payload)
+        self.analytic(token::EXACT_SURFACE, &[2, 0, 0], &[&origin, &x, &y, &axis])
     }
 
     /// A cone record `O + v·A + (a + b·v)·(cos(u)·X + sin(u)·Y)` (§8.6)
@@ -207,19 +186,11 @@ impl Stream {
         axis: [f64; 3],
         [a, b]: [f64; 2],
     ) -> &mut Self {
-        let payload = self
-            .payload()
-            .u8(1)
-            .u8(0)
-            .u8(0)
-            .scalars(&origin)
-            .scalars(&x)
-            .scalars(&y)
-            .scalars(&axis)
-            .scalars(&[a, b])
-            .u8(0)
-            .bytes();
-        self.record(token::EXACT_SURFACE, &payload)
+        self.analytic(
+            token::EXACT_SURFACE,
+            &[1, 0, 0],
+            &[&origin, &x, &y, &axis, &[a, b]],
+        )
     }
 
     /// A B-spline surface record (§8.9) with no periodic direction and no
@@ -266,22 +237,12 @@ impl Stream {
 
     /// A full circle edge curve `C + cos(t)·X + sin(t)·Y`, `t` in `[0, 2π]`.
     pub(crate) fn circle_edge(&mut self, center: [f64; 3], x: [f64; 3], y: [f64; 3]) -> &mut Self {
-        let payload = self
-            .payload()
-            .u8(1)
-            .u8(0)
-            .scalars(&center)
-            .scalars(&x)
-            .scalars(&y)
-            .u8(0)
-            .bytes();
-        self.record(token::EXACT_EDGE_CURVE, &payload)
+        self.analytic(token::EXACT_EDGE_CURVE, &[1, 0], &[&center, &x, &y])
     }
 
     /// A point edge curve.
     pub(crate) fn point_edge(&mut self, point: [f64; 3]) -> &mut Self {
-        let payload = self.payload().u8(3).u8(0).scalars(&point).u8(0).bytes();
-        self.record(token::EXACT_EDGE_CURVE, &payload)
+        self.analytic(token::EXACT_EDGE_CURVE, &[3, 0], &[&point])
     }
 
     /// A full ellipse pcurve `C + cos(t)·X + sin(t)·Y`, `t` in `[0, 2π]`.
@@ -291,16 +252,7 @@ impl Stream {
         x: [f64; 2],
         y: [f64; 2],
     ) -> &mut Self {
-        let payload = self
-            .payload()
-            .u8(4)
-            .u8(0)
-            .scalars(&center)
-            .scalars(&x)
-            .scalars(&y)
-            .u8(0)
-            .bytes();
-        self.record(token::EXACT_PCURVE, &payload)
+        self.analytic(token::EXACT_PCURVE, &[4, 0], &[&center, &x, &y])
     }
 
     /// The stream payload with its closing stream terminator.

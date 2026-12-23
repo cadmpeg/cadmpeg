@@ -11,31 +11,18 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
 use crate::select::Selection;
-use crate::test_support::builders::{assert_measured, measure, Builder, Circle, Frame};
+use crate::test_support::builders::{add_curve, assert_measured, measure, Builder, Circle, Frame};
 
 const BALL: f64 = 3.0;
 const LENGTH: f64 = 20.0;
 const RADIUS: f64 = 10.0;
-
-fn add_curve(ir: &mut CadIr, name: &str, geometry: SolvedCurveGeometry) -> CurveId {
-    let id = CurveId::mint(format!("test:model:curve#{name}")).unwrap();
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(geometry),
-        parameter_range: None,
-        source_object: None,
-    });
-    id
-}
 
 /// Replace the geometry of `surface` by the blend of radius `BALL` between
 /// `supports`, each with its reversal, along `spine`.

@@ -2,9 +2,8 @@
 #![allow(clippy::unwrap_used)]
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4};
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::dressup::ShellFeature;
@@ -18,8 +17,8 @@ use cadmpeg_ir::design::options::{Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::math::Vector3;
 
+use crate::test_support::decode;
 use crate::test_support::{dressup_document, Dress, HoleProps, Member2d, ProfileFrame, Slot};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
 /// one.
@@ -36,12 +35,6 @@ const XY: ProfileFrame = ProfileFrame {
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
-
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
 
 fn codes(result: &DecodeResult) -> Vec<String> {
     result

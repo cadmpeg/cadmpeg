@@ -17,7 +17,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::golden::{snapshot_text, Branch, Harness};
 use cadmpeg_test_support::EditableDecodeResult;
 
-use crate::test_support::hsf::{box_shells, matrix, BodySpec, Item, ModelSpec, NodeSpec};
+use crate::test_support::hsf::{box_shells, matrix, Item, ModelSpec};
 use crate::test_support::models::{
     annotation_stream, assembly, assembly_fixture, cube_fixture, cube_part, solidworks_assembly,
     solidworks_fixture,
@@ -74,22 +74,7 @@ fn decode_snapshot(bytes: &[u8]) -> String {
 
 fn single(items: Vec<Item>, placement: Option<[f32; 12]>) -> Vec<u8> {
     part_package(
-        &ModelSpec {
-            document: "single.sldprt".into(),
-            bodies: vec![BodySpec {
-                colour: None,
-                subs: vec![items],
-            }],
-            tree: vec![NodeSpec::Part {
-                segment: "instance0".into(),
-                name: "single".into(),
-                body: 0,
-                matrix: placement,
-                user_name: false,
-            }],
-            state: None,
-        }
-        .stream(),
+        &ModelSpec::one_part("single.sldprt", "instance0", "single", items, placement).stream(),
     )
 }
 

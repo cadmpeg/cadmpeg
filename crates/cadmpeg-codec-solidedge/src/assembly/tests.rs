@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
 use super::link_path;
 use crate::layout::file_moniker;
+use crate::test_support::decode;
 use crate::test_support::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_structure,
     assembly_document_with_table, assembly_document_with_visibility, break_stream, family_document,
@@ -16,19 +15,12 @@ use crate::test_support::{
     structure_items, structure_node, structure_stream, visibility_stream, MemberSpec, MirrorSpec,
     OccurrenceSpec, RecordSpec, SiteSpec,
 };
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const ABSOLUTE: &str = "C:\\x\\a.par";
 const RELATIVE: &str = "a.par";
-
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
 
 fn codes(result: &DecodeResult) -> Vec<String> {
     result

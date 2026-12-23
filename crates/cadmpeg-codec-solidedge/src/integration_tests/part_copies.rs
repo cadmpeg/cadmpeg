@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{test_support, SolidEdgeCodec};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use std::io::Cursor;
+use crate::test_support;
 
 #[test]
 fn part_copy_linked_stored_and_wrong_class() {
@@ -19,9 +17,7 @@ fn part_copy_linked_stored_and_wrong_class() {
             linked,
             suppressed: false,
         }]);
-        let result = SolidEdgeCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = test_support::decode(bytes);
         let feature = &result.ir().design.features[0];
         if valid_source {
             let FeatureOperation::Stored {
@@ -114,9 +110,7 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
             })
             .collect::<Vec<_>>();
         let bytes = test_support::feature_document_streams(&features, last, &[], &streams);
-        let result = SolidEdgeCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = test_support::decode(bytes);
         let ir = result.ir();
         let stated = ir
             .design

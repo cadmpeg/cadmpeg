@@ -83,21 +83,7 @@ fn near(a: f64, b: f64) -> bool {
 }
 
 fn model_of(items: Vec<Item>, matrix: Option<[f32; 12]>) -> ModelSpec {
-    ModelSpec {
-        document: "d".into(),
-        bodies: vec![BodySpec {
-            colour: None,
-            subs: vec![items],
-        }],
-        tree: vec![NodeSpec::Part {
-            segment: "instance0".into(),
-            name: "p".into(),
-            body: 0,
-            matrix,
-            user_name: false,
-        }],
-        state: None,
-    }
+    ModelSpec::one_part("d", "instance0", "p", items, matrix)
 }
 
 #[test]

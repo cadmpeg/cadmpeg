@@ -14,6 +14,7 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_parasolid::records::node_type;
 
 use crate::{test_support, SolidEdgeCodec};
 
@@ -86,9 +87,7 @@ fn entry_names_compare_without_regard_to_case_through_decode_and_inspect() {
         .inspect(&mut Cursor::new(bytes.clone()), &InspectOptions::default())
         .unwrap();
     assert_eq!(summary.entries.len(), 2);
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    test_support::decode(bytes);
 }
 
 #[test]
@@ -98,9 +97,7 @@ fn family_documents_decode_and_inspect() {
         .inspect(&mut Cursor::new(bytes.clone()), &InspectOptions::default())
         .unwrap();
     assert_eq!(summary.entries.len(), 2);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     assert!(result.ir().geometry.bodies.is_empty());
 }
 
@@ -142,9 +139,7 @@ fn inspection_lists_compound_streams() {
 #[test]
 fn full_decode_reports_pending_bodies() {
     let bytes = test_support::compound();
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     assert!(result.ir().geometry.bodies.is_empty());
     for code in [
         crate::loss::SolidEdgeLossCode::BodiesPending,
@@ -161,9 +156,7 @@ fn full_decode_reports_pending_bodies() {
 #[test]
 fn primary_partition_projects_an_exact_sphere_in_millimetres() {
     let bytes = test_support::with_partitions(&[test_support::sphere_partition()]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     assert!(result.report().geometry_transferred());
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
@@ -190,9 +183,7 @@ fn the_document_root_lists_the_bodies_of_every_partition() {
         test_support::sphere_partition(),
         test_support::two_solid_regions_partition(),
     ]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 2);
     let [root] = ir.model.product_definitions.as_slice() else {
@@ -214,9 +205,7 @@ fn the_document_root_lists_the_bodies_of_every_partition() {
 #[test]
 fn one_body_with_two_solid_regions_stays_one_body() {
     let bytes = test_support::with_partitions(&[test_support::two_solid_regions_partition()]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.regions.len(), 2);
@@ -230,11 +219,47 @@ fn one_body_with_two_solid_regions_stays_one_body() {
     assert_geometry_valid(ir);
 }
 
+/// The stored span of `field` in the first `kind` node of `partition`.
+fn first_field_range(partition: &[u8], kind: u16, field: &str) -> std::ops::Range<usize> {
+    cadmpeg_parasolid::records::PrimaryRecords::read(partition)
+        .unwrap()
+        .unwrap()
+        .nodes()
+        .find(|node| node.kind() == kind)
+        .unwrap()
+        .field_range(field)
+        .unwrap()
+}
+
+/// The cavity solid whose face 7 states no orientation.
+fn cavity_with_unoriented_face() -> Vec<u8> {
+    let mut partition = test_support::solid_with_cavity_partition();
+    let range = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
+        .unwrap()
+        .unwrap()
+        .nodes()
+        .find(|node| node.kind() == node_type::FACE && node.index() == 7)
+        .unwrap()
+        .field_range("sense")
+        .unwrap();
+    partition[range].copy_from_slice(b"?");
+    partition
+}
+
+/// The sphere partition that names schema version `version`.
+fn sphere_partition_of_schema(version: [u8; 5]) -> Vec<u8> {
+    let mut partition = test_support::sphere_partition();
+    let schema = partition
+        .windows(13)
+        .position(|window| window == b"SCH_999_13006")
+        .unwrap();
+    partition[schema + 8..schema + 13].copy_from_slice(&version);
+    partition
+}
+
 fn decode_partition(partition: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     let bytes = test_support::with_partitions(&[partition]);
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
+    test_support::decode(bytes)
 }
 
 fn charged(result: &cadmpeg_ir::codec::DecodeResult, code: crate::loss::SolidEdgeLossCode) -> bool {
@@ -297,19 +322,7 @@ fn exterior_void_region_with_a_faceless_shell_transfers_no_region() {
 
 #[test]
 fn region_whose_faces_cannot_be_transferred_charges_a_loss() {
-    let mut partition = test_support::solid_with_cavity_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let range = records
-        .nodes()
-        .find(|node| {
-            node.kind() == cadmpeg_parasolid::records::node_type::FACE && node.index() == 7
-        })
-        .unwrap()
-        .field_range("sense")
-        .unwrap();
-    partition[range].copy_from_slice(b"?");
+    let partition = cavity_with_unoriented_face();
     let result = decode_partition(partition);
     let ir = result.ir();
     assert_eq!(ir.geometry.faces.len(), 1);
@@ -327,24 +340,10 @@ fn region_whose_faces_cannot_be_transferred_charges_a_loss() {
 
 #[test]
 fn a_pinned_decode_refuses_a_face_that_states_no_orientation() {
-    let mut partition = test_support::solid_with_cavity_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let range = records
-        .nodes()
-        .find(|node| {
-            node.kind() == cadmpeg_parasolid::records::node_type::FACE && node.index() == 7
-        })
-        .unwrap()
-        .field_range("sense")
-        .unwrap();
-    partition[range].copy_from_slice(b"?");
+    let partition = cavity_with_unoriented_face();
     let bytes = test_support::with_partitions(&[partition]);
 
-    let admitted = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let admitted = test_support::decode(bytes.clone());
     let given_up = admitted
         .report()
         .losses
@@ -398,9 +397,7 @@ fn a_face_that_states_no_orientation_drops_its_loops_and_coedges() {
     let range = face.field_range("sense").unwrap();
     partition[range].copy_from_slice(b"?");
     let bytes = test_support::with_partitions(&[partition]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let charges: Vec<&str> = result
         .report()
         .losses
@@ -444,15 +441,8 @@ fn a_face_that_states_no_orientation_drops_its_loops_and_coedges() {
 
 fn surfaceless_face(sense: u8) -> cadmpeg_ir::codec::DecodeResult {
     let mut partition = test_support::sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let face = records
-        .nodes()
-        .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::FACE)
-        .unwrap();
-    let surface = face.field_range("surface").unwrap();
-    let sense_range = face.field_range("sense").unwrap();
+    let surface = first_field_range(&partition, node_type::FACE, "surface");
+    let sense_range = first_field_range(&partition, node_type::FACE, "sense");
     partition[surface].copy_from_slice(&1u16.to_be_bytes());
     partition[sense_range].copy_from_slice(&[sense]);
     decode_partition(partition)
@@ -485,15 +475,7 @@ fn body_that_names_an_instance_keeps_its_coordinates_with_a_loss() {
     ));
     assert!(plain.ir().geometry.bodies[0].transform.is_none());
     let mut partition = test_support::sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let range = records
-        .nodes()
-        .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::BODY)
-        .unwrap()
-        .field_range("ref_instance")
-        .unwrap();
+    let range = first_field_range(&partition, node_type::BODY, "ref_instance");
     partition[range].copy_from_slice(&9u16.to_be_bytes());
     let result = decode_partition(partition);
     assert!(charged(
@@ -548,7 +530,7 @@ fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
         if !entries.is_empty() {
             streams.push(("PartsLiteData", entries.to_vec()));
         }
-        let result = decode(test_support::document(&streams));
+        let result = test_support::decode(test_support::document(&streams));
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         result.ir().geometry.bodies[0].visible
     };
@@ -565,9 +547,7 @@ fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
 fn unreadable_partition_preserves_another_partition() {
     let bytes =
         test_support::with_partitions(&[b"broken".to_vec(), test_support::sphere_partition()]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     let header: Vec<_> = result
         .report()
@@ -605,16 +585,9 @@ fn unreadable_partition_preserves_another_partition() {
 
 #[test]
 fn a_partition_of_a_direct_schema_without_field_lists_frames_with_assumed_lists() {
-    let mut partition = test_support::sphere_partition();
-    let schema = partition
-        .windows(13)
-        .position(|window| window == b"SCH_999_13006")
-        .unwrap();
-    partition[schema + 8..schema + 13].copy_from_slice(b"12006");
+    let partition = sphere_partition_of_schema(*b"12006");
     let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes.clone());
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_geometry_valid(result.ir());
     let losses = &result.report().losses;
@@ -647,16 +620,9 @@ fn a_partition_of_a_direct_schema_without_field_lists_frames_with_assumed_lists(
 
 #[test]
 fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
-    let mut partition = test_support::sphere_partition();
-    let schema = partition
-        .windows(13)
-        .position(|window| window == b"SCH_999_13006")
-        .unwrap();
-    partition[schema + 8..schema + 13].copy_from_slice(b"14006");
+    let partition = sphere_partition_of_schema(*b"14006");
     let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes.clone());
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     let header: Vec<_> = result
         .report()
@@ -686,9 +652,7 @@ fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
 fn partition_indices_have_separate_identity_spaces() {
     let partition = test_support::sphere_partition();
     let bytes = test_support::with_partitions(&[partition.clone(), partition]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 2);
     assert_ne!(ir.geometry.bodies[0].id, ir.geometry.bodies[1].id);
@@ -700,9 +664,7 @@ fn missing_terminator_keeps_framed_body_nodes() {
     let mut partition = test_support::sphere_partition();
     partition.truncate(partition.len() - 4);
     let bytes = test_support::with_partitions(&[partition]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::SolidEdgeLossCode::PartitionIncomplete
@@ -713,20 +675,10 @@ fn missing_terminator_keeps_framed_body_nodes() {
 #[test]
 fn invalid_tolerance_keeps_body_geometry_with_a_loss() {
     let mut partition = test_support::cube_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let range = records
-        .nodes()
-        .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::FACE)
-        .unwrap()
-        .field_range("tolerance")
-        .unwrap();
+    let range = first_field_range(&partition, node_type::FACE, "tolerance");
     partition[range].copy_from_slice(&(-1.0f64).to_be_bytes());
     let bytes = test_support::with_partitions(&[partition]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     assert_eq!(result.ir().geometry.faces.len(), 6);
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::SolidEdgeLossCode::TopologyToleranceInvalid
@@ -738,20 +690,10 @@ fn invalid_tolerance_keeps_body_geometry_with_a_loss() {
 #[test]
 fn dangling_face_surface_keeps_the_other_faces() {
     let mut partition = test_support::cube_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let range = records
-        .nodes()
-        .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::FACE)
-        .unwrap()
-        .field_range("surface")
-        .unwrap();
+    let range = first_field_range(&partition, node_type::FACE, "surface");
     partition[range].copy_from_slice(&4000u16.to_be_bytes());
     let bytes = test_support::with_partitions(&[partition]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.faces.len(), 6);
@@ -786,15 +728,7 @@ fn dangling_face_surface_keeps_the_other_faces() {
 #[test]
 fn face_with_no_loop_on_a_plane_is_stated_partial() {
     let mut partition = test_support::disc_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let range = records
-        .nodes()
-        .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::FACE)
-        .unwrap()
-        .field_range("loop")
-        .unwrap();
+    let range = first_field_range(&partition, node_type::FACE, "loop");
     partition[range].copy_from_slice(&1u16.to_be_bytes());
     let result = decode_partition(partition);
     let ir = result.ir();
@@ -822,27 +756,9 @@ fn assert_geometry_valid(ir: &cadmpeg_ir::CadIr) {
 fn body_resolution_sets_document_linear_tolerance_in_millimetres() {
     let partitions: Vec<_> = [2.0e-8_f64, 4.0e-8]
         .into_iter()
-        .map(|resolution| {
-            let mut partition = test_support::sphere_partition();
-            let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-                .unwrap()
-                .unwrap();
-            let range = records
-                .nodes()
-                .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::BODY)
-                .unwrap()
-                .field_range("res_linear")
-                .unwrap();
-            partition[range].copy_from_slice(&resolution.to_be_bytes());
-            partition
-        })
+        .map(sphere_partition_with_resolution)
         .collect();
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(test_support::with_partitions(&partitions)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = test_support::decode(test_support::with_partitions(&partitions));
     let expected_mm = 4.0e-5;
     assert!((result.ir().tolerances.linear.get() - expected_mm).abs() < EPS_RESOLUTION_MM);
     assert_eq!(
@@ -855,14 +771,7 @@ fn body_resolution_sets_document_linear_tolerance_in_millimetres() {
 /// A sphere partition whose BODY stores `resolution` metres as `res_linear`.
 fn sphere_partition_with_resolution(resolution: f64) -> Vec<u8> {
     let mut partition = test_support::sphere_partition();
-    let range = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap()
-        .nodes()
-        .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::BODY)
-        .unwrap()
-        .field_range("res_linear")
-        .unwrap();
+    let range = first_field_range(&partition, node_type::BODY, "res_linear");
     partition[range].copy_from_slice(&resolution.to_be_bytes());
     partition
 }
@@ -873,12 +782,7 @@ fn an_invalid_body_resolution_leaves_the_largest_stored_resolution() {
         sphere_partition_with_resolution(1.0e-12),
         sphere_partition_with_resolution(0.0),
     ];
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(test_support::with_partitions(&partitions)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = test_support::decode(test_support::with_partitions(&partitions));
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert!((result.ir().tolerances.linear.get() - 1.0e-9).abs() < EPS_RESOLUTION_MM);
     assert_geometry_valid(result.ir());
@@ -910,23 +814,8 @@ fn a_container_decode_states_the_modeller_precision() {
 
 #[test]
 fn invalid_body_resolution_keeps_geometry_and_reports_a_loss() {
-    let mut partition = test_support::sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let range = records
-        .nodes()
-        .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::BODY)
-        .unwrap()
-        .field_range("res_linear")
-        .unwrap();
-    partition[range].copy_from_slice(&0.0f64.to_be_bytes());
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(test_support::with_partitions(&[partition])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let partition = sphere_partition_with_resolution(0.0);
+    let result = test_support::decode(test_support::with_partitions(&[partition]));
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().tolerances.linear.get(),
@@ -989,14 +878,9 @@ fn sphere_partition_without_resolution() -> Vec<u8> {
 
 #[test]
 fn a_body_without_a_stored_resolution_keeps_geometry_and_reports_a_loss() {
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(test_support::with_partitions(&[
-                sphere_partition_without_resolution(),
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = test_support::decode(test_support::with_partitions(&[
+        sphere_partition_without_resolution(),
+    ]));
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().tolerances.linear.get(),
@@ -1035,12 +919,7 @@ fn empty_partition_preserves_stated_body_resolution() {
     empty.extend_from_slice(&[0, 1, 0, 1]);
     partition[resolution].copy_from_slice(&1.0e-12_f64.to_be_bytes());
     for partitions in [[partition.clone(), empty.clone()], [empty, partition]] {
-        let result = SolidEdgeCodec
-            .decode(
-                &mut Cursor::new(test_support::with_partitions(&partitions)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = test_support::decode(test_support::with_partitions(&partitions));
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         assert!((result.ir().tolerances.linear.get() - 1.0e-9).abs() < EPS_RESOLUTION_MM);
         assert_geometry_valid(result.ir());
@@ -1077,9 +956,7 @@ fn a_dropped_swept_face_names_the_construction_of_its_surface() {
 
 fn swept_ring_direction(scale: f64) -> f64 {
     let bytes = test_support::with_partitions(&[test_support::swept_ring_partition(scale)]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let geometry = &result.ir().geometry;
     let surface = geometry
         .surfaces
@@ -1247,12 +1124,7 @@ fn full_decode_states_the_document_unit_system() {
             ("DefaultAnglePrimary", RecordValue::Word(2, 357)),
         ],
     );
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(test_support::with_cluster(&cluster)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = test_support::decode(test_support::with_cluster(&cluster));
     let definitions = &result.ir().model.product_definitions;
     assert_eq!(definitions.len(), 1);
     let units = definitions[0].units.as_ref().unwrap();
@@ -1264,24 +1136,13 @@ fn full_decode_states_the_document_unit_system() {
 
 #[test]
 fn full_decode_without_cluster_reports_unread_units() {
-    let result = SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(test_support::compound()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = test_support::decode(test_support::compound());
     assert!(result.ir().model.product_definitions[0].units.is_none());
     assert!(result
         .report()
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "units.unread"));
-}
-
-fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
 }
 
 #[test]
@@ -1307,7 +1168,7 @@ fn unknown_body_roles_keep_design_geometry_and_name_the_assumption() {
 
 #[test]
 fn empty_display_stream_reports_unread_state() {
-    let result = decode(test_support::document(&[
+    let result = test_support::decode(test_support::document(&[
         ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
         ("PartsLiteData", Vec::new()),
     ]));
@@ -1407,9 +1268,7 @@ fn broken_shell_edge_chain_keeps_read_members_and_marks_partial() {
 #[test]
 fn a_part_without_body_storage_decodes_with_an_explicit_absence_message() {
     let bytes = test_support::document(&[]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(result
         .report()
