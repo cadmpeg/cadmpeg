@@ -1385,6 +1385,62 @@ pub(crate) mod fast_mirror_slots {
     pub(crate) const PLANE: usize = 68;
 }
 
+/// Byte offsets for the `construction_extrude_slots` record.
+///
+/// Spec §12.1. Record length 160 B.
+///
+/// ```text
+/// Offsets start after the function name, including its zero byte.
+/// ```
+pub(crate) mod construction_extrude_slots {
+    /// Offset of `profile` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const PROFILE: usize = 72;
+    /// Offset of `kind` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const KIND: usize = 100;
+    /// Offset of `side` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const SIDE: usize = 128;
+    /// Offset of `depth` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const DEPTH: usize = 156;
+}
+
+/// Byte offsets for the `construction_intersection_slots` record.
+///
+/// Spec §12.1. Record length 100 B.
+///
+/// ```text
+/// Offsets start after the function name, including its zero byte.
+/// ```
+pub(crate) mod construction_intersection_slots {
+    /// Offset of `first` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const FIRST: usize = 68;
+    /// Offset of `second` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const SECOND: usize = 96;
+}
+
+/// Byte offsets for the `all_faces_proxy` record.
+///
+/// Spec §12.1. Record length 26 B.
+///
+/// ```text
+/// Offsets start after the counted name `JMGetAllFacesOfFeature`, including its zero byte.
+/// ```
+pub(crate) mod all_faces_proxy {
+    /// Offset of `feature` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const FEATURE: usize = 22;
+}
+
+/// Byte offsets for the `smooth_edge_proxy` record.
+///
+/// Spec §5.3. Record length 10 B.
+///
+/// ```text
+/// Offsets start after the counted name `JMGetSmoothEdgeSeq`, including its zero byte.
+/// ```
+pub(crate) mod smooth_edge_proxy {
+    /// Offset of `feature` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const FEATURE: usize = 6;
+}
+
 /// Byte offsets for the `construction_offset_slots` record.
 ///
 /// Spec §12.1. Record length 128 B.
