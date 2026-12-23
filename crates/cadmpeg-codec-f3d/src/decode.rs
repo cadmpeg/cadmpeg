@@ -3777,6 +3777,7 @@ fn project_mesh_bodies(
     };
     crate::report::record_body_inventory(report, decoded.body_count, None);
     native.design_mesh_features = decoded.features;
+    report.losses.extend(decoded.losses);
     report
         .losses
         .extend(crate::design::decode::mesh::mesh_guid_byte_losses(
@@ -3879,9 +3880,11 @@ fn project_mesh_bodies(
         given_up.extend(scan.give_up_entry(ctx, &entry_name, cause, error)?);
     }
     let mut unresolved = std::collections::BTreeMap::new();
+    // A container that no body names can hold the mesh of a listed body whose
+    // records do not join, so it then counts as untransferred.
     let projection = MeshProjection {
         count: bodies.len() + inline,
-        unjoined,
+        unjoined: if decoded.joined { unjoined } else { 0 },
     };
     for mut body in bodies {
         let texture_table = texture_tables.remove(&body.id).ok_or_else(|| {
