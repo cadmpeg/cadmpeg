@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::decode;
 use crate::test_support::test_archive::{archive_entries, rewrite_entry, CORE_OPERATIONS};
 
+mod build_order;
 mod tool_payload;
 
 /// A document of objects `(name, type, properties)`, decoded.

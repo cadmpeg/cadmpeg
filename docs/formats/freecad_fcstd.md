@@ -1162,7 +1162,15 @@ Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.
-Every object in the Body membership list has a feature in list order. An unread class, including
+Every object in the Body membership list has a feature. The features are in list order, except a
+sketch or a datum (`PartDesign::Plane`, `Line`, `Point`, or `CoordinateSystem`) that the list puts
+after a member that depends on it. FreeCAD recomputes objects in dependency order, not in list
+order: a pad that ends at a datum plane is built after that plane, also where the list puts the
+plane last. Such a sketch or datum is before the first member that depends on it, together with each
+later sketch and datum that it depends on. It keeps its list position where it is the `Tip`, and
+where it depends on the result of the Body or on a solid member that is not built before that
+place; a selection of it by an earlier member is then unread. Solid members keep their list order.
+An unread class, including
 `PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
 The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
 The Python Proxy `class` and `module` attributes, when present, are native options
