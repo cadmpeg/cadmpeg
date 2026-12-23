@@ -183,6 +183,85 @@ fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement()
 }
 
 #[test]
+fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
+    let components = two_component_stream(Some(276));
+    let bodies = BTreeSet::new();
+    let sources = super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &[],
+        paths: &[],
+        components: &components,
+        body_bindings: &[],
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    };
+    let rows = |x: f64| {
+        let mut rows = crate::xref::IDENTITY_ROWS;
+        rows[0][3] = x;
+        rows
+    };
+    let chain = |owner: u64, x: f64| {
+        crate::test_support::own_path_fixture::own_pose(
+            99,
+            "external-role",
+            500,
+            &[owner, 500],
+            rows(x),
+        )
+    };
+    let unresolved = || crate::loss::F3dLossCode::XrefOwnerUnresolved.kind();
+    let current = || crate::loss::F3dLossCode::XrefPlacementCurrentPose.kind();
+    let ambiguous = || crate::loss::F3dLossCode::XrefCurrentPoseAmbiguous.kind();
+    let native = || crate::loss::F3dLossCode::XrefCurrentPoseNative.kind();
+    // The stored placement is at 20 mm, a chain of the placement alone at 60 mm.
+    for (owner, chains, alone, x, losses) in [
+        (Some(999), 1, false, 40.0, vec![unresolved(), current()]),
+        (Some(999), 0, true, 60.0, vec![unresolved(), current()]),
+        // The stated owner excludes the chain of the placement alone.
+        (
+            Some(999),
+            1,
+            true,
+            40.0,
+            vec![unresolved(), current(), native()],
+        ),
+        (Some(999), 2, false, 20.0, vec![ambiguous(), unresolved()]),
+        (Some(999), 2, true, 20.0, vec![ambiguous(), unresolved()]),
+        (None, 1, false, 40.0, vec![current()]),
+        (None, 0, true, 60.0, vec![current()]),
+        (None, 1, true, 20.0, vec![ambiguous()]),
+        (None, 2, false, 20.0, vec![ambiguous()]),
+        // The root component holds the occurrence: a chain with owners is
+        // superseded.
+        (Some(DOCUMENT_ROOT), 1, false, 20.0, Vec::new()),
+        (Some(DOCUMENT_ROOT), 1, true, 60.0, vec![current()]),
+    ] {
+        let mut table = external_owner_table(owner.unwrap_or(DOCUMENT_ROOT));
+        let reference = &mut table.references[0];
+        reference.owned_poses = [chain(700, 4.0), chain(701, 5.0)][..chains].to_vec();
+        reference.current_pose = alone.then(|| crate::records::xref::XrefCurrentPose {
+            carrier_record_index: 98,
+            frame_bytes: Vec::new().into(),
+            transform: Some(rows(6.0).try_into().unwrap()),
+            superseded: false,
+        });
+        if owner.is_none() {
+            reference.placement_source.as_mut().unwrap().owner = None;
+        }
+        let projection = crate::xref_compose::project_occurrences(&table, &sources, &[]).unwrap();
+        let case = format!("{owner:?} {chains} {alone}");
+        assert_eq!(
+            projection.occurrences[0].transform.unwrap().rows()[0][3],
+            x,
+            "{case}"
+        );
+        let codes = projection.losses.into_iter().map(|loss| loss.code);
+        assert_eq!(codes.collect::<Vec<_>>(), losses, "{case}");
+    }
+}
+
+#[test]
 fn an_unbound_fallback_body_has_a_stored_frame_definition() {
     let components = std::collections::BTreeMap::from([(
         super::STREAM.to_owned(),

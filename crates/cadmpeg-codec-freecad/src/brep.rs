@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded framing for text and binary exact-shape side entries.
 
+pub(crate) mod copies;
 pub(crate) mod location_identity;
 pub(crate) mod triangulation;
 
@@ -2251,6 +2252,23 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
         }
         jobs
     }
+}
+
+/// The payload of shape property `property`, and `None` where it names no
+/// stored entry.
+fn stored_payload(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+    entries: &[EntryRecord],
+) -> Result<Option<ShapePayload>, CodecError> {
+    let jobs = PayloadJobs::of(ctx, std::slice::from_ref(property), entries, |_| true);
+    if let Some(error) = jobs
+        .stop
+        .or_else(|| jobs.refused.into_iter().next().map(|(_, error)| error))
+    {
+        return Err(error);
+    }
+    jobs.jobs.first().map(PayloadJob::parse).transpose()
 }
 
 pub(crate) fn direct_shape_entry(

@@ -311,7 +311,7 @@ fn charged_sole_body_case(
     .unwrap();
     (
         operands[0].resolved_body_slot,
-        losses.into_iter().map(|loss| loss.code).collect(),
+        losses.into_iter().map(|(_, loss)| loss.code).collect(),
     )
 }
 
@@ -460,10 +460,12 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
 /// state whose body 7 has the design link that the recipe stores. The second
 /// enters a state whose body 7 has another link, in the same history or in
 /// another one. The scope of the third has no history state, or with
-/// `shared_pair` a state pair that both histories hold. Also gives the losses.
+/// `shared_pair` a state pair that both histories hold. With `linked_twice`,
+/// a further history links the recipe to its body 9. Also gives the losses.
 fn identity_slots(
     same_history: bool,
     shared_pair: bool,
+    linked_twice: bool,
 ) -> ([Option<i64>; 3], Vec<cadmpeg_ir::report::loss::LossNote>) {
     use crate::records::feature::scope::DesignFeatureKind;
 
@@ -553,7 +555,7 @@ fn identity_slots(
             states.insert(0, recipe_state(6, bodies("2023"), Some(5)));
         }
     }
-    let histories = if same_history {
+    let mut histories = if same_history {
         second.extend(first);
         vec![history("history", second)]
     } else {
@@ -566,6 +568,17 @@ fn identity_slots(
         }
         vec![history("history", first), history("other", second)]
     };
+    if linked_twice {
+        let mut bodies = bodies("2036");
+        bodies.body_design_links = vec![crate::history_records::AsmHistoricalBodyDesignLink {
+            body: 9,
+            design_id: "2036".into(),
+            design_reference: 8,
+            length_assumed: false,
+        }]
+        .into();
+        histories.push(history("further", vec![recipe_state(20, bodies, None)]));
+    }
     let losses = bind_body_recipe_operand_history_candidates(
         &mut operands,
         std::slice::from_ref(&recipe),
@@ -573,19 +586,38 @@ fn identity_slots(
         BindingHistories::Shared(&histories),
     )
     .unwrap();
-    (operands.map(|operand| operand.resolved_body_slot), losses)
+    (
+        operands.map(|operand| operand.resolved_body_slot),
+        losses.into_iter().map(|(_, loss)| loss).collect(),
+    )
 }
 
 #[test]
 fn an_operand_takes_the_slot_of_its_recipe_identity_only_in_the_same_history() {
-    assert_eq!(identity_slots(true, false).0, [Some(7), Some(7), Some(7)]);
-    assert_eq!(identity_slots(false, false).0, [Some(7), None, Some(7)]);
+    assert_eq!(
+        identity_slots(true, false, true).0,
+        [Some(7), Some(7), Some(7)]
+    );
+    assert_eq!(
+        identity_slots(false, false, true).0,
+        [Some(7), None, Some(7)]
+    );
+}
+
+#[test]
+fn a_body_slot_that_alone_has_the_last_link_of_a_recipe_is_the_body_of_an_operand_without_a_state()
+{
+    for (same_history, shared_pair) in [(true, false), (false, false), (false, true)] {
+        let (slots, losses) = identity_slots(same_history, shared_pair, false);
+        assert_eq!(slots[2], Some(7));
+        assert!(losses.is_empty(), "{losses:?}");
+    }
 }
 
 #[test]
 fn an_operand_without_a_state_of_one_history_is_charged_for_the_slot_of_its_recipe_identity() {
     for (same_history, shared_pair) in [(true, false), (false, false), (false, true)] {
-        let (slots, losses) = identity_slots(same_history, shared_pair);
+        let (slots, losses) = identity_slots(same_history, shared_pair, true);
         assert_eq!(slots[2], Some(7));
         let [loss] = losses.as_slice() else {
             panic!("one loss, got {losses:?}");
@@ -808,7 +840,7 @@ fn charged_case(
     (
         operands[0].resolved_body_slot,
         operands[0].disputed_body_slot,
-        losses.into_iter().map(|loss| loss.code).collect(),
+        losses.into_iter().map(|(_, loss)| loss.code).collect(),
     )
 }
 
