@@ -1243,7 +1243,7 @@ pub(super) fn exact_timeline_owned_base_feature(
         Some(span) => {
             moved_bodies::read(stream.window(), owner, span).unwrap_or_else(|| {
                 source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
-                    "{} moves its bodies out of their component; the source bodies and the placement of timeline object {} are unreadable.",
+                    "{} belongs to a paste object that keeps no source bodies; the moved bodies and their placement in timeline object {} are unreadable.",
                     scope.id, owner.record
                 )));
                 Vec::new()
