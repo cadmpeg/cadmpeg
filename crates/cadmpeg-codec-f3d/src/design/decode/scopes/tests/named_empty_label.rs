@@ -27,22 +27,13 @@ fn empty_label_scope(previous: u32, epoch: u32) -> (Vec<u8>, usize) {
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 7]);
 
-    bytes.push(1);
-    bytes.push(0x0f);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&previous.to_le_bytes());
-    bytes.extend_from_slice(&epoch.to_le_bytes());
-    bytes.extend_from_slice(&0.25f64.to_le_bytes());
-    bytes.extend_from_slice(&epoch.to_le_bytes());
-    bytes.push(1);
-    bytes.push(0x0e);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0, 1, 0, 0]);
-    bytes.push(1);
-    bytes.push(0x0d);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 3]);
+    crate::design::test_support::push_named_tail_lanes(
+        &mut bytes,
+        [0x0f, 0x0e, 0x0d],
+        1,
+        previous,
+        epoch,
+    );
 
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"261");
@@ -107,18 +98,7 @@ fn parameter_scope_keeps_nonempty_label_and_excludes_it_from_payload_length() {
     let label_offset = bytes.len() + 4;
     lp_utf16(&mut bytes, "A😀");
     bytes.extend_from_slice(&[0; 7]);
-    bytes.extend_from_slice(&[1, 15]);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&9u32.to_le_bytes());
-    bytes.extend_from_slice(&252u32.to_le_bytes());
-    bytes.extend_from_slice(&0.25f64.to_le_bytes());
-    bytes.extend_from_slice(&252u32.to_le_bytes());
-    bytes.extend_from_slice(&[1, 14]);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0, 1, 0, 0, 1, 13]);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 3]);
+    crate::design::test_support::push_named_tail_lanes(&mut bytes, [15, 14, 13], 1, 9, 252);
     crate::test_support::indexed_header(&mut bytes, *b"261", 12);
     let scope = parse_parameter_scope(
         &bytes,

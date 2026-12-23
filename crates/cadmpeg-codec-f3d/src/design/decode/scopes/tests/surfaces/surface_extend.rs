@@ -92,10 +92,7 @@ fn surface_extend_scope() -> DesignParameterScope {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![OWNER, CARRIER, EDGE]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     scope
@@ -266,8 +263,9 @@ fn fixture_after_distance(mut bytes: Vec<u8>, distance: f64) -> Vec<u8> {
     bytes
 }
 
-#[test]
-fn fixed_prologue_gives_the_extension_method_code() {
+/// Each method code of `prologue` reads at `code_offset`.
+#[track_caller]
+fn assert_prologue_gives_the_method_code(prologue: fn(u32) -> Vec<u8>, code_offset: u64) {
     use crate::records::feature::surface_ops::SurfaceExtension;
     for (code, extension) in [
         (0, SurfaceExtension::Perpendicular),
@@ -277,9 +275,14 @@ fn fixed_prologue_gives_the_extension_method_code() {
     ] {
         let operation = decode(&fixture_after(prologue(code))).unwrap();
         assert_eq!(operation.method_code, Some(code));
-        assert_eq!(operation.method_code_offset, Some(29));
+        assert_eq!(operation.method_code_offset, Some(code_offset));
         assert_eq!(operation.extension(), extension);
     }
+}
+
+#[test]
+fn fixed_prologue_gives_the_extension_method_code() {
+    assert_prologue_gives_the_method_code(prologue, 29);
 }
 
 #[test]
@@ -310,18 +313,7 @@ fn a_violated_prologue_leaves_the_extension_method_unread() {
 
 #[test]
 fn short_prologue_gives_the_extension_method_code() {
-    use crate::records::feature::surface_ops::SurfaceExtension;
-    for (code, extension) in [
-        (0, SurfaceExtension::Perpendicular),
-        (1, SurfaceExtension::Natural),
-        (2, SurfaceExtension::Linear),
-        (3, SurfaceExtension::Unresolved),
-    ] {
-        let operation = decode(&fixture_after(short_prologue(code))).unwrap();
-        assert_eq!(operation.method_code, Some(code));
-        assert_eq!(operation.method_code_offset, Some(25));
-        assert_eq!(operation.extension(), extension);
-    }
+    assert_prologue_gives_the_method_code(short_prologue, 25);
 }
 
 #[test]

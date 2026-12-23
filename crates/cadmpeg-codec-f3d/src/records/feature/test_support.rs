@@ -7,10 +7,25 @@ use crate::records::identity::{Located, ReferenceRun};
 
 impl DesignParameterScopeDraft {
     pub(crate) fn with_fixture_layout(mut self) -> Self {
+        self.layout_fixture_in_frame();
+        self
+    }
+
+    /// Places the paired header at the end of the frame, then lays out the
+    /// reference table and the fixed tail.
+    pub(crate) fn layout_fixture_in_frame(&mut self) {
         self.paired_byte_offset = self.byte_offset + self.frame_length;
         self.layout_fixture_references();
         self.layout_fixture_tail();
-        self
+    }
+
+    /// Lays out the reference table and the fixed tail, extending the frame to
+    /// hold both.
+    pub(crate) fn layout_fixture_frame(&mut self) {
+        self.layout_fixture_references();
+        self.paired_byte_offset = self.paired_byte_offset.max(self.kind_offset + 96);
+        self.frame_length = self.paired_byte_offset - self.byte_offset;
+        self.layout_fixture_tail();
     }
 
     pub(crate) fn layout_fixture_references(&mut self) {

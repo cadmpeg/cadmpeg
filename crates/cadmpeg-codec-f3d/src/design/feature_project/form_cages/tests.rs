@@ -56,6 +56,20 @@ fn indexed_frame(class: &[u8; 3], record_index: u32, length: usize) -> Vec<u8> {
     frame
 }
 
+/// A 132-byte serializer record that names the entry `entry_name` for
+/// `surface`.
+fn serializer_frame(class: &[u8; 3], record: u32, entry_name: &str, surface: u64) -> Vec<u8> {
+    let mut serializer = indexed_frame(class, record, 132);
+    serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
+    for (ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
+        let at = 25 + ordinal * 2;
+        serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
+    }
+    serializer[121] = 1;
+    serializer[122..130].copy_from_slice(&surface.to_le_bytes());
+    serializer
+}
+
 #[test]
 fn reads_owned_cage_objects() {
     let mut bytes = Vec::new();
@@ -176,14 +190,7 @@ fn resolves_cage_surface_through_owned_object_chain() {
 fn serializer_joins_surface_to_exact_cage_entry_name() {
     let entry_name = "TSpline.00000000-0000-0000-0000-000000000000.tsm";
     for class in [b"315", b"349", b"360", b"431", b"446"] {
-        let mut serializer = indexed_frame(class, 8305, 132);
-        serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-        for (ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
-            let at = 25 + ordinal * 2;
-            serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-        }
-        serializer[121] = 1;
-        serializer[122..130].copy_from_slice(&8304u64.to_le_bytes());
+        let serializer = serializer_frame(class, 8305, entry_name, 8304);
         let following = indexed_frame(b"457", 8306, 15);
         let bytes = [serializer, following].concat();
         assert_eq!(
@@ -201,14 +208,7 @@ fn serializer_joins_surface_to_exact_cage_entry_name() {
 fn form_serializer_unicode_name_round_trips() {
     let entry_name = format!("TSpline.{}😀.tsm", "é".repeat(34));
     assert_eq!(entry_name.encode_utf16().count(), 48);
-    let mut serializer = indexed_frame(b"315", 8305, 132);
-    serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-    for (ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
-        let at = 25 + ordinal * 2;
-        serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-    }
-    serializer[121] = 1;
-    serializer[122..130].copy_from_slice(&8304u64.to_le_bytes());
+    let serializer = serializer_frame(b"315", 8305, &entry_name, 8304);
     let following = indexed_frame(b"457", 8306, 15);
     let bytes = [serializer, following].concat();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -221,14 +221,7 @@ fn form_serializer_unicode_name_round_trips() {
 #[test]
 fn serializer_joins_class_335_surface_with_class_331_pair() {
     let entry_name = "TSpline.00000000-0000-0000-0000-000000000000.tsm";
-    let mut serializer = indexed_frame(b"335", 8305, 132);
-    serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-    for (ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
-        let at = 25 + ordinal * 2;
-        serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-    }
-    serializer[121] = 1;
-    serializer[122..130].copy_from_slice(&8304u64.to_le_bytes());
+    let serializer = serializer_frame(b"335", 8305, entry_name, 8304);
     let following = indexed_frame(b"331", 8306, 15);
     let surface = indexed_frame(b"358", 8304, 15);
     let bytes = [serializer, following, surface].concat();
@@ -269,14 +262,7 @@ fn serializers_preserve_primary_frame_order() {
     let mut chunks = Vec::new();
     for (ordinal, (name, surface)) in names.iter().zip([8304u64, 8307]).enumerate() {
         let record = 8305 + u32::try_from(ordinal).expect("fixture value fits u32") * 2;
-        let mut serializer = indexed_frame(b"315", record, 132);
-        serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-        for (name_ordinal, code_unit) in name.encode_utf16().enumerate() {
-            let at = 25 + name_ordinal * 2;
-            serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-        }
-        serializer[121] = 1;
-        serializer[122..130].copy_from_slice(&surface.to_le_bytes());
+        let serializer = serializer_frame(b"315", record, name, surface);
         chunks.push(serializer);
         chunks.push(indexed_frame(b"457", record + 1, 15));
     }
@@ -426,10 +412,7 @@ fn class_328_form_fixture() -> (
                 group_record,
                 metadata_record,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     (bytes, records, scope)
@@ -758,14 +741,7 @@ fn duplicate_surface_serializers_stay_ambiguous() {
     let mut chunks = Vec::new();
     for (ordinal, surface) in [8304u64, 8307, 8304, 8304].into_iter().enumerate() {
         let record = 8400 + u32::try_from(ordinal).expect("fixture value fits u32") * 2;
-        let mut serializer = indexed_frame(b"315", record, 132);
-        serializer[21..25].copy_from_slice(&48u32.to_le_bytes());
-        for (name_ordinal, code_unit) in entry_name.encode_utf16().enumerate() {
-            let at = 25 + name_ordinal * 2;
-            serializer[at..at + 2].copy_from_slice(&code_unit.to_le_bytes());
-        }
-        serializer[121] = 1;
-        serializer[122..130].copy_from_slice(&surface.to_le_bytes());
+        let serializer = serializer_frame(b"315", record, entry_name, surface);
         chunks.push(serializer);
         chunks.push(indexed_frame(b"457", record + 1, 15));
     }
@@ -960,10 +936,7 @@ fn form_scope(
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(references);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     scope

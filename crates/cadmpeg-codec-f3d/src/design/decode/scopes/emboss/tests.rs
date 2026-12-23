@@ -21,12 +21,41 @@ fn reference(bytes: &mut Vec<u8>, index: u32) {
     bytes.extend_from_slice(&[0; 2]);
 }
 
-fn fixture(start: usize) -> (Vec<u8>, DesignParameterScope) {
+/// The indexed header and prologue zeros of Emboss scope record 40 at `start`.
+fn emboss_record_head(start: usize) -> Vec<u8> {
     let mut bytes = vec![0; start];
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"900");
-    bytes.extend_from_slice(&40u32.to_le_bytes());
+    crate::test_support::indexed_header(&mut bytes, *b"900", 40);
     bytes.extend_from_slice(&[0; 9]);
+    bytes
+}
+
+fn emboss_scope(
+    start: usize,
+    frame_length: u64,
+    reference_count_offset: usize,
+    references: Vec<u32>,
+) -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+        DesignFeatureKind::Emboss,
+        40,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = u64::try_from(start).unwrap();
+            draft.class_tag = "900".to_owned().try_into().unwrap();
+            draft.paired_class_tag = "901".to_owned().try_into().unwrap();
+            draft.frame_length = frame_length;
+            draft.reference_count_offset = u64::try_from(reference_count_offset).unwrap();
+            draft.reference_members = ReferenceRun::unlocated(references);
+            draft.layout_fixture_in_frame();
+        })
+        .unwrap();
+    scope
+}
+
+fn fixture(start: usize) -> (Vec<u8>, DesignParameterScope) {
+    let mut bytes = emboss_record_head(start);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     for index in [60, 72, 63] {
@@ -47,25 +76,8 @@ fn fixture(start: usize) -> (Vec<u8>, DesignParameterScope) {
     bytes.extend_from_slice(&[0; 3]);
     assert_eq!(bytes.len() - start, 235);
     bytes.resize(start + 430, 0);
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
-        DesignFeatureKind::Emboss,
-        40,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.byte_offset = u64::try_from(start).unwrap();
-            draft.class_tag = "900".to_owned().try_into().unwrap();
-            draft.paired_class_tag = "901".to_owned().try_into().unwrap();
-            draft.frame_length = 430;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.reference_count_offset = draft.byte_offset + 235;
-            draft.reference_members =
-                ReferenceRun::unlocated(vec![41, 44, 48, 51, 60, 63, 66, 69, 72]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let ids = vec![41, 44, 48, 51, 60, 63, 66, 69, 72];
+    let scope = emboss_scope(start, 430, start + 235, ids);
     (bytes, scope)
 }
 
@@ -145,11 +157,7 @@ fn counted_fixture(
         .map(|index| 100_001 + 7 * u32::try_from(index).unwrap())
         .collect::<Vec<_>>();
     let fields = [ids[0], ids[2], ids[4], ids[6], ids[8], ids[10], ids[12]];
-    let mut bytes = vec![0; start];
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"900");
-    bytes.extend_from_slice(&40u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
+    let mut bytes = emboss_record_head(start);
     if !one_word {
         bytes.extend_from_slice(&7u32.to_le_bytes());
     }
@@ -174,24 +182,7 @@ fn counted_fixture(
     bytes.extend_from_slice(&[0; 3]);
     let count_offset = bytes.len();
     bytes.resize(start + 2048, 0);
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
-        DesignFeatureKind::Emboss,
-        40,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.byte_offset = u64::try_from(start).unwrap();
-            draft.class_tag = "900".to_owned().try_into().unwrap();
-            draft.paired_class_tag = "901".to_owned().try_into().unwrap();
-            draft.frame_length = 2048;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.reference_count_offset = u64::try_from(count_offset).unwrap();
-            draft.reference_members = ReferenceRun::unlocated(ids);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = emboss_scope(start, 2048, count_offset, ids);
     (bytes, scope)
 }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::relation_classes::relation_frame;
 use crate::design::decode::sketch::decode_pattern_definition;
 use crate::design::decode::sketch::parse_classed_sketch_relation;
 use crate::design::decode::sketch::parse_genesis_entity_header;
@@ -511,28 +512,10 @@ fn genesis_relation_record(
     mask: u64,
     returns: &[u32],
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"298");
-    out.extend_from_slice(&7u32.to_le_bytes());
-    out.extend_from_slice(&[0u8; 8]);
-    out.push(1);
-    out.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
-    for (reference, relation_ordinal) in members {
-        push_reference(&mut out, *reference);
-        out.extend_from_slice(&[0u8; 6]);
-        out.extend_from_slice(&relation_ordinal.to_le_bytes());
-    }
-    push_genesis_block(&mut out, genesis);
-    out.extend_from_slice(auxiliary);
-    push_reference(&mut out, owner);
-    out.extend_from_slice(&[0u8; 6]);
-    out.extend_from_slice(&mask.to_le_bytes());
-    out.extend_from_slice(&u32::try_from(returns.len()).unwrap().to_le_bytes());
-    for reference in returns {
-        push_reference(&mut out, *reference);
-        out.extend_from_slice(&[0u8; 6]);
-    }
+    let mut body = Vec::new();
+    push_genesis_block(&mut body, genesis);
+    body.extend_from_slice(auxiliary);
+    let mut out = relation_frame(members, &body, owner, mask, returns);
     out.extend_from_slice(&[0u8; 4]);
     out
 }

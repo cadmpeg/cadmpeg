@@ -93,9 +93,7 @@ fn thread_scope(record_len: usize, references: &[u32]) -> DesignParameterScope {
             draft.frame_length = cadmpeg_core::decode::u64_from_index(record_len + 200);
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(references.to_vec());
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     scope
@@ -335,9 +333,7 @@ fn standard_owners_leading_typed_trailer_decodes_nonzero_offset_and_multiple_gro
                 draft.frame_length = u64_from_index(bytes.len() + 200);
                 draft.reference_members =
                     crate::records::identity::ReferenceRun::unlocated(references.to_vec());
-                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-                draft.layout_fixture_references();
-                draft.layout_fixture_tail();
+                draft.layout_fixture_in_frame();
             })
             .unwrap();
         exact_thread_construction(bytes, &scope, owners)

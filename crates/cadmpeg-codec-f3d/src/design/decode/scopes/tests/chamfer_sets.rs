@@ -146,10 +146,7 @@ fn stream_with(
                 FIRST_OWNER,
                 SECOND_OWNER,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let frame_length = usize::try_from(scope.frame_length()).unwrap();
@@ -508,9 +505,11 @@ fn recognized_sets_keep_references_whose_definitions_or_generic_members_are_miss
     );
 }
 
-#[test]
-fn two_distances_reversal_is_independent_of_tangent_chain_and_keeps_its_owners() {
-    let (bytes, scope) = stream(Form::TwoDistances, false);
+/// The chamfer set of `form` reads its two flag bytes independently and keeps
+/// `spec`.
+#[track_caller]
+fn assert_reversal_is_independent_of_tangent_chain(form: Form, spec: DesignChamferSetSpec) {
+    let (bytes, scope) = stream(form, false);
     let set_start =
         crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
     for tangent in [0, 1] {
@@ -520,18 +519,12 @@ fn two_distances_reversal_is_independent_of_tangent_chain_and_keeps_its_owners()
             changed[set_start + 22] = reversed;
             let list = decode_bytes(&changed, &scope).unwrap();
             let [set] = list.sets.as_slice() else {
-                panic!("one two-distances set");
+                panic!("one set");
             };
             assert_eq!(set.tangent_chain, tangent == 1);
             assert_eq!(set.distance_reversed, reversed == 1);
             assert_eq!(set.group_record_index, GROUP);
-            assert_eq!(
-                set.spec,
-                DesignChamferSetSpec::TwoDistances {
-                    first_owner_record_index: FIRST_OWNER,
-                    second_owner_record_index: SECOND_OWNER,
-                }
-            );
+            assert_eq!(set.spec, spec);
         }
     }
     for invalid in 2..=u8::MAX {
@@ -542,36 +535,25 @@ fn two_distances_reversal_is_independent_of_tangent_chain_and_keeps_its_owners()
 }
 
 #[test]
+fn two_distances_reversal_is_independent_of_tangent_chain_and_keeps_its_owners() {
+    assert_reversal_is_independent_of_tangent_chain(
+        Form::TwoDistances,
+        DesignChamferSetSpec::TwoDistances {
+            first_owner_record_index: FIRST_OWNER,
+            second_owner_record_index: SECOND_OWNER,
+        },
+    );
+}
+
+#[test]
 fn distance_angle_reversal_is_independent_of_tangent_chain_and_keeps_its_owners() {
-    let (bytes, scope) = stream(Form::DistanceAngle, false);
-    let set_start =
-        crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-    for tangent in [0, 1] {
-        for reversed in [0, 1] {
-            let mut changed = bytes.clone();
-            changed[set_start + 21] = tangent;
-            changed[set_start + 22] = reversed;
-            let list = decode_bytes(&changed, &scope).unwrap();
-            let [set] = list.sets.as_slice() else {
-                panic!("one distance-angle set");
-            };
-            assert_eq!(set.tangent_chain, tangent == 1);
-            assert_eq!(set.distance_reversed, reversed == 1);
-            assert_eq!(set.group_record_index, GROUP);
-            assert_eq!(
-                set.spec,
-                DesignChamferSetSpec::DistanceAngle {
-                    distance_owner_record_index: FIRST_OWNER,
-                    angle_owner_record_index: SECOND_OWNER,
-                }
-            );
-        }
-    }
-    for invalid in 2..=u8::MAX {
-        let mut changed = bytes.clone();
-        changed[set_start + 22] = invalid;
-        assert!(decode_bytes(&changed, &scope).is_none());
-    }
+    assert_reversal_is_independent_of_tangent_chain(
+        Form::DistanceAngle,
+        DesignChamferSetSpec::DistanceAngle {
+            distance_owner_record_index: FIRST_OWNER,
+            angle_owner_record_index: SECOND_OWNER,
+        },
+    );
 }
 
 #[test]

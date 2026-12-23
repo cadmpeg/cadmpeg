@@ -2,6 +2,7 @@ use crate::design::decode::scopes::direct_face::{
     exact_move_operation, move_operation_links_hold, move_transform_prefix_losses,
     move_transform_references_loss,
 };
+use crate::design::test_support::fusion_segment_type;
 use crate::records::feature::direct_face::DesignMoveReference;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -97,7 +98,7 @@ fn fixture(
 
 #[test]
 fn nullable_transform_slots_preserve_references_codes_matrix_and_source_links() {
-    let row = super::move_transform_type(TYPE, 2);
+    let row = fusion_segment_type(TYPE, 2);
     let types = super::move_transform_types(&row, &[500]);
     for (typed, references, codes, form, marker) in [
         (true, [false; 4], [0, 0], 5, false),

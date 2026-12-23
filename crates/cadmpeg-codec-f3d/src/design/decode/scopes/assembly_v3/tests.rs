@@ -26,6 +26,19 @@ fn reference(bytes: &mut Vec<u8>, index: u32, typed: bool) {
     bytes.extend([0; 2]);
 }
 
+fn decode_alignment(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    owners: &[DesignParameterOwner],
+    types: &StreamTypes<'_>,
+) -> Option<DesignAssemblyAlignment> {
+    crate::test_support::with_decode_context(|ctx| {
+        let records = IndexedRecordOffsets::build(bytes);
+        alignment(ctx, bytes, &records, scope, owners, types)
+    })
+    .unwrap()
+}
+
 fn versioned_fixture(
     version: u32,
     reference_count: u32,
@@ -320,18 +333,7 @@ fn version_five_grammar_refuses_wrong_version_truncation_and_unproved_extensions
     ))
     .unwrap()
     .is_none());
-    let decoded = crate::test_support::with_decode_context(|ctx| {
-        alignment(
-            ctx,
-            &bytes,
-            &IndexedRecordOffsets::build(&bytes),
-            &scope,
-            &owners,
-            &types,
-        )
-    })
-    .unwrap()
-    .unwrap();
+    let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
     assert!(!valid_alignment(&scope, &decoded, &types, &extra_owners));
     let mut extended = bytes.clone();
     let end = usize::try_from(scope.paired_byte_offset()).unwrap();
@@ -705,18 +707,7 @@ fn a_nonzero_path_pair_word_projects_the_joint_and_charges_the_assumption() {
         for at in words {
             bytes[at] = word;
         }
-        let decoded = crate::test_support::with_decode_context(|ctx| {
-            alignment(
-                ctx,
-                &bytes,
-                &IndexedRecordOffsets::build(&bytes),
-                &scope,
-                &owners,
-                &types,
-            )
-        })
-        .unwrap()
-        .unwrap();
+        let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
         let words = decoded
             .operand_path_refs()
             .unwrap()
@@ -760,18 +751,7 @@ fn a_nonzero_path_pair_word_projects_the_joint_and_charges_the_assumption() {
 fn version_five_compact_identity_at_legacy_length_remains_a_relation() {
     let (bytes, scope, owners, types) = versioned_fixture(5, 28, false, false, true, 0);
     assert_eq!(scope.frame_length(), u64_from_index(five::LEN));
-    let decoded = crate::test_support::with_decode_context(|ctx| {
-        alignment(
-            ctx,
-            &bytes,
-            &IndexedRecordOffsets::build(&bytes),
-            &scope,
-            &owners,
-            &types,
-        )
-    })
-    .unwrap()
-    .unwrap();
+    let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
     assert!(valid_alignment(&scope, &decoded, &types, &owners));
     assert!(relation_only(&scope, &decoded, &types));
 }
@@ -782,18 +762,7 @@ fn version_five_locator_matrix_forms_qualify_validate_and_project() {
         let (mut bytes, mut scope, owners, mut types) =
             versioned_fixture(5, 7, false, false, false, 0);
         append_locator_paths(&mut bytes, &mut types, Some((null, word)));
-        let decoded = crate::test_support::with_decode_context(|ctx| {
-            alignment(
-                ctx,
-                &bytes,
-                &IndexedRecordOffsets::build(&bytes),
-                &scope,
-                &owners,
-                &types,
-            )
-        })
-        .unwrap()
-        .unwrap();
+        let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
         assert!(matches!(
             decoded.form,
             Some(DesignAssemblyAlignmentForm::Qualified(_))
@@ -830,18 +799,7 @@ fn version_five_locator_wrong_word_and_span_project_with_assumed_operand_context
         if wrong_span {
             bytes.insert(locator_at + 215, 0);
         }
-        let decoded = crate::test_support::with_decode_context(|ctx| {
-            alignment(
-                ctx,
-                &bytes,
-                &IndexedRecordOffsets::build(&bytes),
-                &scope,
-                &owners,
-                &types,
-            )
-        })
-        .unwrap()
-        .unwrap();
+        let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
         assert!(matches!(
             decoded.form,
             Some(DesignAssemblyAlignmentForm::Frames { .. })
@@ -873,18 +831,8 @@ fn version_five_locator_wrong_word_and_span_project_with_assumed_operand_context
 fn version_three_span_counts_each_unit_of_the_stored_family_name() {
     let span = |name: &str| {
         let (bytes, scope, owners, types) = named_fixture(3, 12, false, false, false, 8, name);
-        let decoded = crate::test_support::with_decode_context(|ctx| {
-            alignment(
-                ctx,
-                &bytes,
-                &IndexedRecordOffsets::build(&bytes),
-                &scope,
-                &owners,
-                &types,
-            )
-        })
-        .unwrap()
-        .unwrap_or_else(|| panic!("the alignment of a scope named {name}"));
+        let decoded = decode_alignment(&bytes, &scope, &owners, &types)
+            .unwrap_or_else(|| panic!("the alignment of a scope named {name}"));
         assert!(valid_alignment(&scope, &decoded, &types, &owners), "{name}");
         scope.frame_length()
     };
@@ -907,18 +855,8 @@ fn version_four_grammar_reads_the_compact_extended_prologue_and_tail_marker() {
             assert_eq!(grammar.owners, [100, 109, 103, 106]);
             assert_eq!(grammar.tail_state, [0, 0]);
             assert_eq!(grammar.joint, 29);
-            let decoded = crate::test_support::with_decode_context(|ctx| {
-                alignment(
-                    ctx,
-                    &bytes,
-                    &IndexedRecordOffsets::build(&bytes),
-                    &scope,
-                    &owners,
-                    &types,
-                )
-            })
-            .unwrap()
-            .expect("version-4 alignment");
+            let decoded =
+                decode_alignment(&bytes, &scope, &owners, &types).expect("version-4 alignment");
             assert!(valid_alignment(&scope, &decoded, &types, &owners));
             assert_eq!(decoded.offset(), [2.0, -3.0, 4.0]);
         }
@@ -929,18 +867,7 @@ fn version_four_grammar_reads_the_compact_extended_prologue_and_tail_marker() {
 fn version_four_joint_with_a_zero_tail_projects_as_assumed_active() {
     let (mut bytes, mut scope, owners, mut types) = versioned_fixture(4, 7, false, false, false, 0);
     append_locator_paths(&mut bytes, &mut types, Some((false, 2)));
-    let decoded = crate::test_support::with_decode_context(|ctx| {
-        alignment(
-            ctx,
-            &bytes,
-            &IndexedRecordOffsets::build(&bytes),
-            &scope,
-            &owners,
-            &types,
-        )
-    })
-    .unwrap()
-    .unwrap();
+    let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
     assert!(matches!(
         decoded.form,
         Some(DesignAssemblyAlignmentForm::Qualified(_))
@@ -1003,18 +930,7 @@ fn version_four_connectors_cover_identity_expansion_and_plain_references() {
             let grammar = parse(&bytes, &scope, &types).unwrap();
             assert_eq!(grammar.frames[0].reference_record_index, 10);
             assert_eq!(grammar.frames[1].reference_record_index, 20);
-            let decoded = crate::test_support::with_decode_context(|ctx| {
-                alignment(
-                    ctx,
-                    &bytes,
-                    &IndexedRecordOffsets::build(&bytes),
-                    &scope,
-                    &owners,
-                    &types,
-                )
-            })
-            .unwrap()
-            .unwrap();
+            let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
             assert!(valid_alignment(&scope, &decoded, &types, &owners));
             for end in 0..bytes.len() {
                 assert!(parse(&bytes[..end], &scope, &types).is_none());
@@ -1088,18 +1004,7 @@ fn version_four_connectors_accept_five_zero_bytes_with_complete_scope_links() {
             let grammar = parse(&bytes, &scope, &types).expect("five-zero connector prefix");
             assert_eq!(grammar.frames[0].reference_record_index, 10);
             assert_eq!(grammar.frames[1].reference_record_index, 20);
-            let decoded = crate::test_support::with_decode_context(|ctx| {
-                alignment(
-                    ctx,
-                    &bytes,
-                    &IndexedRecordOffsets::build(&bytes),
-                    &scope,
-                    &owners,
-                    &types,
-                )
-            })
-            .unwrap()
-            .unwrap();
+            let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
             assert!(valid_alignment(&scope, &decoded, &types, &owners));
             let zero = usize::try_from(grammar.frames[0].reference_offset - 1).unwrap() + 11;
             bytes[zero] = 1;

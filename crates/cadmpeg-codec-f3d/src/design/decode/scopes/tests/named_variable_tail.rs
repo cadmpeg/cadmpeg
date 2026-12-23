@@ -26,22 +26,7 @@ fn parameter_scope_parses_named_variable_tail() {
     lp_utf16(&mut bytes, "draft-name");
     bytes.extend_from_slice(&[0; 7]);
 
-    bytes.push(1);
-    bytes.push(0x4e);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&9u32.to_le_bytes());
-    bytes.extend_from_slice(&0xfcu32.to_le_bytes());
-    bytes.extend_from_slice(&0.25f64.to_le_bytes());
-    bytes.extend_from_slice(&0xfcu32.to_le_bytes());
-    bytes.push(1);
-    bytes.push(0x4d);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0, 1, 0, 0]);
-    bytes.push(1);
-    bytes.push(0x4c);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 3]);
+    crate::design::test_support::push_named_tail_lanes(&mut bytes, [0x4e, 0x4d, 0x4c], 1, 9, 0xfc);
 
     let paired_at = bytes.len();
     bytes.extend_from_slice(&3u32.to_le_bytes());

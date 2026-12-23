@@ -22,13 +22,11 @@ fn header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
 }
 
 fn legacy_target(bytes: &mut Vec<u8>) {
-    bytes.push(1);
-    bytes.extend_from_slice(&159_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&0x0102_0304_0506_0708_u64.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(b"E03784ED-5E19-4E14-B9F2-3B07017018CD");
+    bytes.extend(crate::test_support::occurrence_reference(
+        159,
+        0x0102_0304_0506_0708,
+        "E03784ED-5E19-4E14-B9F2-3B07017018CD",
+    ));
     bytes.push(0);
 }
 

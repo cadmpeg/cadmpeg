@@ -177,10 +177,7 @@ pub(in crate::design_v11) fn referring(
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(records.to_vec());
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     scope

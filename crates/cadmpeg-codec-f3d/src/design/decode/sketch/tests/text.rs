@@ -58,6 +58,21 @@ use crate::design::decode::sketch::decode_sketch_texts_from_stream;
 
 use crate::design::decode::sketch::decode_sketch_curve_identities_from_stream;
 
+/// The first and second path references of a text record; only the textex-tag
+/// layout stores them.
+fn path_references(text: &crate::records::sketch_geometry::SketchText) -> [Option<u32>; 2] {
+    use crate::records::sketch_geometry::SketchTextLayout;
+
+    match text.layout {
+        SketchTextLayout::TextexTag {
+            first_reference,
+            second_reference,
+            ..
+        } => [first_reference, second_reference],
+        SketchTextLayout::TxtTag { .. } => [None, None],
+    }
+}
+
 #[test]
 fn text_fixture_records_preserve_styles_and_refuse_unrepresented_orientation() {
     let cases = crate::test_support::sketch_text::text_fixture_records();
@@ -179,26 +194,7 @@ fn indexed_textex_tag_sketch_text_record_decodes_frame_and_path_types() {
             text.placement().map(|placement| placement.rotation.get()),
             None
         );
-        assert_eq!(
-            (match text.layout {
-                crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                    first_reference,
-                    ..
-                } => first_reference,
-                crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-            }),
-            Some(319)
-        );
-        assert_eq!(
-            (match text.layout {
-                crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                    second_reference,
-                    ..
-                } => second_reference,
-                crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-            }),
-            Some(322)
-        );
+        assert_eq!(path_references(&text), [Some(319), Some(322)]);
         assert_eq!(text.raw_bytes, bytes);
     }
 }
@@ -724,26 +720,7 @@ fn sketch_text_record_decodes_typed_content_and_metrics() {
         text.color,
         cadmpeg_ir::topology::Color::new(0.25, 0.5, 0.75, 1.0).expect("valid color")
     );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                first_reference,
-                ..
-            } => first_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        Some(307)
-    );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                second_reference,
-                ..
-            } => second_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        Some(310)
-    );
+    assert_eq!(path_references(&text), [Some(307), Some(310)]);
 }
 
 #[test]
@@ -772,26 +749,7 @@ fn sketch_text_record_decodes_without_the_optional_property_keys() {
     assert_eq!(text.entity_genesis, None);
     assert_eq!(text.base_id, None);
     assert_eq!(text.persistent_id, Some(109));
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                first_reference,
-                ..
-            } => first_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        None
-    );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                second_reference,
-                ..
-            } => second_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        None
-    );
+    assert_eq!(path_references(&text), [None, None]);
     assert_eq!(text.height.get(), 10.0);
     assert_eq!(
         text.width_factor()
@@ -975,26 +933,7 @@ fn txt_tag_sketch_text_record_decodes_its_anchor_and_metrics() {
         text.color,
         cadmpeg_ir::topology::Color::new(0.0, f64::from(0.3_f32), 1.0, 1.0).expect("valid color")
     );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                first_reference,
-                ..
-            } => first_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        None
-    );
-    assert_eq!(
-        (match text.layout {
-            crate::records::sketch_geometry::SketchTextLayout::TextexTag {
-                second_reference,
-                ..
-            } => second_reference,
-            crate::records::sketch_geometry::SketchTextLayout::TxtTag { .. } => None,
-        }),
-        None
-    );
+    assert_eq!(path_references(&text), [None, None]);
 }
 
 #[test]

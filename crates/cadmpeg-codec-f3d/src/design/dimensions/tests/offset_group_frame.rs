@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A one-operand annotation frame beside the locus group of its parameter.
 
+use super::millimetre_parameter;
 use super::project_dimension_constraints;
 use crate::design::sketches::{
-    SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchOffsetPair,
+    SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchOffsetPair,
 };
 use crate::record_ids::neutral_sketch_id;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
     DesignDimensionAnnotationOperand, DesignDimensionLocus, DesignDimensionLocusGroup,
 };
-use crate::records::identity::{DesignEntityId, Located, RecordedValue};
+use crate::records::identity::{DesignEntityId, Located};
 use crate::records::parameters::{
-    DesignCompanionPayload, DesignParameter, DesignParameterCompanion,
-    DesignParameterDiscriminator, DesignParameterDraft, DesignParameterOwner,
-    DesignParameterOwnerWire, DesignParameterSource,
+    DesignCompanionPayload, DesignParameter, DesignParameterCompanion, DesignParameterOwner,
+    DesignParameterOwnerWire,
 };
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_geometry::SketchCurveIdentity;
@@ -46,34 +46,7 @@ fn placement() -> DesignSketchPlacement {
 }
 
 fn parameter() -> DesignParameter {
-    DesignParameter::try_from(DesignParameterDraft {
-        id: format!("{STREAM}:design-parameter#20"),
-        byte_offset: 0,
-        class_tag: tag("305"),
-        record_index: 20,
-        source_ordinal: 4,
-        source: DesignParameterSource::new(
-            "Linear Dimension-4".into(),
-            Some(21),
-            Some(Located {
-                value: DesignParameterDiscriminator::Code0,
-                offset: 22,
-            }),
-        )
-        .unwrap(),
-        expression: "2 mm".into(),
-        expression_offset: 40,
-        source_kind_offset: 60,
-        unit: Some(RecordedValue {
-            value: "mm".into(),
-            offset: 70,
-        }),
-        name: "d4".into(),
-        name_offset: 80,
-        evaluated_value: 0.2,
-        evaluated_value_offset: 90,
-    })
-    .unwrap()
+    millimetre_parameter(4, "Linear Dimension-4", "2 mm", "d4", 0.2)
 }
 
 fn owner() -> DesignParameterOwner {
@@ -191,12 +164,12 @@ fn curve(record_index: u32, secondary_id: u64) -> SketchCurveIdentity {
     )
 }
 
-/// The native reference and pairs of each offset that the frame and `groups`
-/// project. The result of source `42` lies at `second_result`.
-fn offsets(
+/// The constraints that the frame and `groups` project. The result of source
+/// `42` lies at `second_result`.
+fn projected_constraints(
     groups: &[DesignDimensionLocusGroup],
     second_result: f64,
-) -> Vec<(Option<String>, Vec<SketchOffsetPair>)> {
+) -> Vec<SketchConstraint> {
     let placement = placement();
     let sketch = neutral_sketch_id(&placement);
     let curves = [curve(40, 0), curve(41, 7), curve(42, 0), curve(43, 8)];
@@ -229,16 +202,25 @@ fn offsets(
         },
         &[],
     )
-    .into_iter()
-    .filter_map(|constraint| match constraint.definition {
-        SketchConstraintDefinition::Offset {
-            pairs,
-            parameter: Some(_),
-            ..
-        } => Some((constraint.native_ref, pairs)),
-        _ => None,
-    })
-    .collect()
+}
+
+/// The native reference and pairs of each offset among the projected
+/// constraints.
+fn offsets(
+    groups: &[DesignDimensionLocusGroup],
+    second_result: f64,
+) -> Vec<(Option<String>, Vec<SketchOffsetPair>)> {
+    projected_constraints(groups, second_result)
+        .into_iter()
+        .filter_map(|constraint| match constraint.definition {
+            SketchConstraintDefinition::Offset {
+                pairs,
+                parameter: Some(_),
+                ..
+            } => Some((constraint.native_ref, pairs)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn entity_id(record_index: u32) -> SketchEntityId {
@@ -276,38 +258,7 @@ fn a_one_operand_frame_does_not_repeat_the_offset_of_its_locus_group() {
 
 #[test]
 fn a_covered_annotation_frame_does_not_emit_a_redundant_native_constraint() {
-    let placement = placement();
-    let sketch = neutral_sketch_id(&placement);
-    let curves = [curve(40, 0), curve(41, 7), curve(42, 0), curve(43, 8)];
-    let entities = curves
-        .iter()
-        .zip([0.0, 2.0, 10.0, 12.0])
-        .map(|(curve, v)| {
-            SketchEntity::new(
-                entity_id(curve.record_index),
-                sketch.clone(),
-                SketchGeometry::line(Point2::new(0.0, v), Point2::new(10.0, v)).unwrap(),
-            )
-            .with_native_ref(Some(curve.id.clone()))
-        })
-        .collect::<Vec<_>>();
-    let constraints = project_dimension_constraints(
-        &crate::design::dimensions::DimensionConstraintInputs {
-            placements: &[placement],
-            parameters: &[parameter()],
-            owners: &[owner()],
-            pairs: &[],
-            groups: &[group()],
-            annotation_frames: &[frame()],
-            null_pairs: &[],
-            companions: &[companion()],
-            recipe_records: &[],
-            points: &[],
-            curves: &curves,
-            entities: &entities,
-        },
-        &[],
-    );
+    let constraints = projected_constraints(&[group()], 12.0);
     assert!(constraints.iter().any(|constraint| matches!(
         constraint.definition,
         SketchConstraintDefinition::Offset {

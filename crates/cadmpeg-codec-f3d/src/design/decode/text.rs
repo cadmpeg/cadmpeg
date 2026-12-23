@@ -139,13 +139,8 @@ mod tests {
             "00000000-0000-0000-0000-000000000000ABC",
             "00000000-0000-0000-0000-00000000000!",
         ] {
-            let mut bytes = u32::try_from(value.encode_utf16().count())
-                .unwrap()
-                .to_le_bytes()
-                .to_vec();
-            for unit in value.encode_utf16() {
-                bytes.extend_from_slice(&unit.to_le_bytes());
-            }
+            let mut bytes = Vec::new();
+            crate::test_support::lp_utf16(&mut bytes, value);
             let owned = crate::bytes::lp_utf16_bounded(&bytes, 0, 1..=256)
                 .and_then(|(value, end)| crate::bytes::is_guid_relaxed(&value).then_some(end));
             assert_eq!(relaxed_guid_end(&bytes, 0), owned);
@@ -160,13 +155,8 @@ mod tests {
             "00000000-0000-0000-0000-00000000000!",
             "é0000000-0000-0000-0000-000000000000",
         ] {
-            let mut bytes = u32::try_from(value.encode_utf16().count())
-                .unwrap()
-                .to_le_bytes()
-                .to_vec();
-            for unit in value.encode_utf16() {
-                bytes.extend_from_slice(&unit.to_le_bytes());
-            }
+            let mut bytes = Vec::new();
+            crate::test_support::lp_utf16(&mut bytes, value);
             let prior = crate::bytes::lp_utf16_bounded(&bytes, 0, 36..=36)
                 .filter(|(text, _)| crate::bytes::is_guid_relaxed(text));
             let current = fixed_guid_ascii(&bytes, 0)
@@ -183,13 +173,8 @@ mod tests {
             ("Shell", "Shell"),
             ("Thickén", "Thicken"),
         ] {
-            let mut bytes = u32::try_from(value.encode_utf16().count())
-                .unwrap()
-                .to_le_bytes()
-                .to_vec();
-            for unit in value.encode_utf16() {
-                bytes.extend_from_slice(&unit.to_le_bytes());
-            }
+            let mut bytes = Vec::new();
+            crate::test_support::lp_utf16(&mut bytes, value);
             let decoded =
                 { crate::bytes::lp_utf16_bounded(&bytes, 0, expected.len()..=expected.len()) }
                     .and_then(|(text, end)| (text == expected).then_some(end));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::test_support::fusion_segment_type;
 use crate::test_support::align::align_prefix_fixture;
 
 #[test]
@@ -73,14 +74,6 @@ fn align_native_paths_have_distinct_exact_losses() {
     );
 }
 
-fn motion_type(guid: &str, version: u32) -> crate::records::entity_header::SegmentType {
-    crate::records::entity_header::SegmentType::try_new(
-        "f3d:Design/MetaStream.dat:design-type#0".into(),
-        crate::design::test_support::design_type(guid, None, version, "Fusion", vec![]),
-    )
-    .unwrap()
-}
-
 #[test]
 fn align_rigid_constructor_decodes_nullable_typed_and_omitted_matrix_forms() {
     use crate::design::decode::scopes::direct_face::{
@@ -90,7 +83,7 @@ fn align_rigid_constructor_decodes_nullable_typed_and_omitted_matrix_forms() {
     use crate::records::feature::scope::DesignScopePayloadMut;
     use crate::test_support::align::{align_motion_fixture, ALIGN_MOTION_MATRIX};
 
-    let row = motion_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let types = std::collections::HashMap::from([(500, &row)]);
     for form in [DesignAlignForm::Compact, DesignAlignForm::Extended] {
         for (leading, remaining, scalar, codes, omitted, typed, relative_form) in [
@@ -212,7 +205,7 @@ fn align_rigid_constructor_rejects_malformed_fields_types_and_truncation() {
         false,
     );
     let envelope = decode_align_envelope(&fixture.bytes, &fixture.scope).unwrap();
-    let row = motion_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let types = std::collections::HashMap::from([(500, &row)]);
     for violation in 0..10 {
         let mut bytes = fixture.bytes.clone();
@@ -245,7 +238,7 @@ fn align_rigid_constructor_rejects_malformed_fields_types_and_truncation() {
         ("11111111-2222-3333-4444-555555555555", 2),
         ("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 1),
     ] {
-        let wrong = motion_type(guid, version);
+        let wrong = fusion_segment_type(guid, version);
         assert!(exact_align_operation(
             &fixture.bytes,
             &records,
@@ -276,7 +269,7 @@ fn align_omitted_matrix_rejects_hidden_payload_and_changed_tail_length() {
     use crate::design::decode::scopes::direct_face::exact_align_operation;
     use crate::test_support::align::align_motion_fixture;
 
-    let row = motion_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let types = std::collections::HashMap::from([(500, &row)]);
     for omitted in [false, true] {
         let mut fixture = align_motion_fixture(
@@ -318,7 +311,7 @@ fn align_version_three_retains_operands_options_and_matrix() {
     fixture.bytes.splice(paired..paired, [0; 3]);
     let envelope = decode_align_envelope(&fixture.bytes, &fixture.scope).unwrap();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&fixture.bytes);
-    let row = motion_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 3);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 3);
     let types = std::collections::HashMap::from([(500, &row)]);
     let operation = exact_align_operation(&fixture.bytes, &records, &envelope, &types).unwrap();
     assert_eq!(operation.transform.rows(), ALIGN_MOTION_MATRIX);

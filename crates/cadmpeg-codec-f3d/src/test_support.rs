@@ -344,16 +344,23 @@ pub(crate) fn local_reference(target: u64) -> Vec<u8> {
     bytes
 }
 
-/// One legacy target reference to `target` with source occurrence identity
-/// `identity`.
-pub(crate) fn legacy_occurrence_reference(target: u64, identity: u64) -> Vec<u8> {
+/// One reference to `target` with occurrence identity `identity` and the
+/// 36-byte `guid`.
+pub(crate) fn occurrence_reference(target: u64, identity: u64, guid: &str) -> Vec<u8> {
     let mut bytes = vec![1];
     bytes.extend_from_slice(&target.to_le_bytes());
     bytes.push(1);
     bytes.extend_from_slice(&identity.to_le_bytes());
     bytes.push(0);
     bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    bytes.extend_from_slice(guid.as_bytes());
+    bytes
+}
+
+/// One legacy target reference to `target` with source occurrence identity
+/// `identity`.
+pub(crate) fn legacy_occurrence_reference(target: u64, identity: u64) -> Vec<u8> {
+    let mut bytes = occurrence_reference(target, identity, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
     bytes.push(0);
     bytes
 }
@@ -529,7 +536,7 @@ pub(crate) fn put_reference(bytes: &mut [u8], at: usize, record_index: u32) {
 }
 
 /// Write an indexed record header over the first eleven bytes of `bytes`.
-fn write_indexed_header(bytes: &mut [u8], class_tag: [u8; 3], record_index: u32) {
+pub(crate) fn write_indexed_header(bytes: &mut [u8], class_tag: [u8; 3], record_index: u32) {
     bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
     bytes[4..7].copy_from_slice(&class_tag);
     bytes[7..11].copy_from_slice(&record_index.to_le_bytes());

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::scopes::base_feature::exact_base_feature_construction;
+use crate::design::test_support::base_feature_scope;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::u64_from_index;
@@ -77,27 +78,14 @@ fn frame(
         cursor += 11;
     }
     assert!(cursor <= kind_offset - 102);
-    let mut scope = DesignParameterScope::empty(
+    let scope = base_feature_scope(
         "f3d:scope#base-feature-unclassed",
-        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
         70,
+        (classes.0, classes.1),
+        kind_offset,
+        frame_length,
+        301,
     );
-    scope.class_tag =
-        crate::records::references::DesignClassTag::try_from(classes.0.to_owned()).unwrap();
-    scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from(classes.1.to_owned()).unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = u64_from_index(frame_length);
-            draft.kind_offset = u64_from_index(kind_offset);
-            draft.paired_byte_offset = u64_from_index(frame_length);
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![301]);
-            draft.reference_count_offset =
-                draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
     (bytes, scope)
 }
 
