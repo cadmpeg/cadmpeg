@@ -7,7 +7,7 @@ use crate::design_v11::body::tests::{
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
-    DesignFeatureKind, DesignScopePayload, DesignScopePayloadMut,
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use crate::records::feature::silhouette_split::DesignSilhouetteDirection;
 use crate::records::feature::surface_ops::{
@@ -990,10 +990,13 @@ fn a_reverse_normal_of_a_member_that_names_a_datum_stays_native() {
         let Picks::Named(picks) = &native_reversal(&stated).picks else {
             panic!("expected named members")
         };
-        assert!(matches!(
-            picks.as_slice()[0].target,
-            PickTarget::Datum { .. } | PickTarget::Principal { .. }
-        ));
+        let datums = picks.as_slice().iter().filter(|pick| {
+            matches!(
+                pick.target,
+                PickTarget::Datum { .. } | PickTarget::Principal { .. }
+            )
+        });
+        assert_eq!(datums.count(), 1);
         assert_eq!(picks.as_slice().len(), 2);
         assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
     }

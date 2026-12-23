@@ -624,7 +624,7 @@ pub(super) fn reverse_normal(
                 source.assume(
                     F3dLossCode::FeatureReverseNormalBodyUnverified,
                     format_args!(
-                        "the body group {} gives no member, and the later references {references:?} of the scope are read as its bodies",
+                        "the body group {} gives no member, and the later references {references:?} of the scope are taken as its members",
                         stored.body_group.value
                     ),
                 );
@@ -645,7 +645,8 @@ pub(super) fn reverse_normal(
         source.assume(
             F3dLossCode::FeatureReverseNormalBodyUnverified,
             format_args!(
-                "the group members {unverified:?} are read as whole bodies, and the type table registers no whole-body record for them"
+                "the type table registers no whole-body record for the group members {unverified:?}{}",
+                if foreign { "" } else { ", which are read as whole bodies" }
             ),
         );
     }

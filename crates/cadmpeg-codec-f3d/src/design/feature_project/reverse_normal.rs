@@ -22,8 +22,8 @@ pub(crate) fn unverified_bodies(
         .collect()
 }
 
-/// The members of `group` that the type table registers under a type other
-/// than the whole-body record.
+/// The members of `group` that the type table registers under a type or a
+/// version other than those of the whole-body record.
 pub(crate) fn foreign_bodies(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -32,8 +32,8 @@ pub(crate) fn foreign_bodies(
     foreign_records(scope, group_members(group), design_types)
 }
 
-/// The records of `members` that the type table registers under a type other
-/// than the whole-body record.
+/// The records of `members` that the type table registers under a type or a
+/// version other than those of the whole-body record.
 pub(crate) fn foreign_records(
     scope: &DesignParameterScope,
     members: impl IntoIterator<Item = u32>,
