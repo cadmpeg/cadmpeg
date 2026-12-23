@@ -20,8 +20,12 @@ type Solved<'a> = BTreeMap<&'a str, &'a Value>;
 /// Writes the solved geometry of `response` over the geometry of the sketches
 /// in `history`. Everything that the solved sketch does not state stays.
 pub(crate) fn apply(history: &mut Value, response: &Value, report: &mut Report) {
-    let Ok(sketches) = rows(response, "sketches") else {
-        return;
+    let (sketches, missing) = match rows(response, "sketches") {
+        Ok(sketches) => (
+            sketches,
+            "the solved sketch is missing, repeated, or lists no entities".to_owned(),
+        ),
+        Err(reason) => (&[][..], format!("no solved sketch is read: {reason}")),
     };
     let mut solved = BTreeMap::<&str, Option<Solved<'_>>>::new();
     for sketch in sketches {
@@ -39,9 +43,6 @@ pub(crate) fn apply(history: &mut Value, response: &Value, report: &mut Report) 
             .entry(native)
             .and_modify(|repeated| *repeated = None)
             .or_insert(Some(entities));
-    }
-    if solved.is_empty() {
-        return;
     }
     let Some(features) = history.get_mut("features").and_then(Value::as_array_mut) else {
         return;
@@ -74,7 +75,7 @@ pub(crate) fn apply(history: &mut Value, response: &Value, report: &mut Report) 
                 .unwrap_or("without entityId")
                 .to_owned();
             let result = solution
-                .ok_or_else(|| "the solved sketch is missing or repeated".to_owned())
+                .ok_or_else(|| missing.clone())
                 .and_then(|solution| {
                     let row = solution
                         .get(id.as_str())

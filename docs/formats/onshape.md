@@ -555,8 +555,10 @@ the decoder takes its angles from the solved points that `startPointId` and
 `skSplineSegment` states no control points. The decoder keeps the listed radii
 or control points when the solved end points agree with them. A solved entity
 that is missing, has another form, or does not agree keeps the geometry of
-`features.json` and charges `sketch.solution-unread`. A suppressed sketch
-without a solved row charges no loss.
+`features.json` and charges `sketch.solution-unread`. A `sketches.json` whose
+`sketches` table is empty or unreadable, or whose row lists no `entities`,
+charges the same loss for each sketch that it leaves unsolved. A suppressed
+sketch without a solved row charges no loss.
 
 The top-level `sketches` array in `sketches.json` contains sketch rows.
 Each row identifies its sketch through `featureId`.

@@ -232,3 +232,26 @@ fn a_missing_solved_entity_charges_a_loss_unless_the_sketch_is_suppressed() {
         assert_eq!(charged(&report), usize::from(!suppressed));
     }
 }
+
+#[test]
+fn a_response_without_a_solution_charges_each_active_sketch() {
+    let entity = json!({"btType":"BTMSketchPoint-158","entityId":"point","x":0.001,"y":0.0});
+    for response in [
+        json!({"sketches":[]}),
+        json!({"sketches":[{"featureId":"first"},{"featureId":"second"}]}),
+        json!({"sketches":{}}),
+        json!({}),
+    ] {
+        let sketch = |native: &str, suppressed: bool| {
+            json!({"btType":"BTMSketch-151","featureId":native,"suppressed":suppressed,
+                "entities":[entity]})
+        };
+        let mut history = json!({"features":[sketch("first", false),sketch("second", false),
+            sketch("suppressed", true),{"btType":"BTMSketch-151","featureId":"empty","entities":[]}]});
+        let listed = history.clone();
+        let mut report = Report::default();
+        apply(&mut history, &response, &mut report);
+        assert_eq!(history, listed, "{response}");
+        assert_eq!(charged(&report), 2, "{response}");
+    }
+}
