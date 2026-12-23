@@ -954,19 +954,57 @@ pub(crate) fn limit_plane_document(
     limit_extent_document(function, frame, members, planes, EndLimits::PLANE, 1)
 }
 
-/// The side and the end operands of [`limit_extent_document`].
+/// The side and the end operands of [`limit_extent_document`]. `face` holds the
+/// end-face topology proxy object, frame included.
 #[derive(Clone, Copy)]
-pub(crate) struct EndLimits {
-    pub(crate) side: f64,
+pub(crate) struct EndLimits<'a> {
+    /// The side value, or `None` for an empty side slot.
+    pub(crate) side: Option<f64>,
     pub(crate) plane: bool,
-    pub(crate) face: bool,
+    pub(crate) face: Option<&'a [u8]>,
 }
 
-impl EndLimits {
+/// A topology proxy object of `entity_kind`, frame included. It states the body
+/// identifier `key`, the geometry record count `count`, and the concatenated
+/// `records`, each a geometry class identifier and its record (§7.6).
+pub(crate) fn topology_proxy(entity_kind: u8, key: u32, count: u32, records: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0_u8; 34];
+    bytes[16] = 0xc8;
+    bytes[17] = entity_kind;
+    bytes[21..25].copy_from_slice(&key.to_le_bytes());
+    bytes.extend(count.to_le_bytes());
+    bytes.extend([0_u8; 5]);
+    bytes.extend(records);
+    bytes
+}
+
+/// A planar (`14`) or cylindrical (`23`) face record with its geometry class
+/// identifier. Its point is `origin` in metres, its axis is +Z and its radius
+/// vector is `radius` along +X.
+pub(crate) fn face_record(kind: u8, origin: [f64; 3], radius: f64) -> Vec<u8> {
+    let class: [u8; 6] = if kind == 14 {
+        [0x76, 0xe3, 0xfe, 0x7c, 0x16, 0x3a]
+    } else {
+        [0xbe, 0xda, 0xbe, 0x91, 0x16, 0x3a]
+    };
+    let mut bytes = class.to_vec();
+    bytes.extend([0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
+    bytes.push(kind);
+    for value in origin
+        .into_iter()
+        .chain([0.0, 0.0, 1.0])
+        .chain([radius, 0.0, 0.0])
+    {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes
+}
+
+impl EndLimits<'_> {
     pub(crate) const PLANE: Self = Self {
-        side: 2.0,
+        side: Some(2.0),
         plane: true,
-        face: false,
+        face: None,
     };
 }
 
@@ -975,7 +1013,7 @@ pub(crate) fn limit_extent_document(
     frame: &ProfileFrame,
     members: &[Member2d],
     planes: [([f64; 3], [f64; 3]); 2],
-    limits: EndLimits,
+    limits: EndLimits<'_>,
     count: usize,
 ) -> Vec<u8> {
     let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
@@ -989,10 +1027,13 @@ pub(crate) fn limit_extent_document(
         body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
         extra.extend(profile_group(set, frame, 1, set + 100, members));
     }
+    let mut classes = EXTENT_CLASSES.to_vec();
+    number_profile_classes(&mut extra, &mut classes);
     for (after, id, value) in [
-        (100, SLOT_OBJECT, 15.0),
+        (100, SLOT_OBJECT, Some(15.0)),
         (128, SLOT_OBJECT + 3, limits.side),
     ] {
+        let Some(value) = value else { continue };
         body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
         extra.extend(slot_object(id, Slot::Double(value)));
     }
@@ -1014,17 +1055,17 @@ pub(crate) fn limit_extent_document(
             body: plane,
         });
     }
-    if limits.face {
+    if let Some(face) = limits.face {
         let id = SLOT_OBJECT + 4;
         body[end + 240..end + 244].copy_from_slice(&id.to_le_bytes());
         extra.push(Object {
             id,
             form: 18,
             flags: 0,
-            body: vec![],
+            body: face.get(8..).unwrap_or_default().to_vec(),
         });
     }
-    feature_with_groups(body, extra, &EXTENT_CLASSES)
+    feature_with_groups(body, extra, &classes)
 }
 
 /// A document with one feature of `function` whose profile is a group of
@@ -1048,6 +1089,22 @@ pub(crate) fn extent_document_with_streams(
     streams: &[(&str, Vec<u8>)],
 ) -> Vec<u8> {
     extent_document_with_profile_side(function, frame, 200, members, slots, Slot::Empty, streams)
+}
+
+/// Adds to `classes` the classes that a profile group numbers by another class
+/// list than [`EXTENT_CLASSES`], and renumbers their `objects`.
+fn number_profile_classes(objects: &mut [Object], classes: &mut Vec<&str>) {
+    for (code, class) in [(14, "CLSID_JBspCurve2d"), (17, "CLSID_JHole2d")] {
+        let index = classes.len();
+        let mut used = false;
+        for object in objects.iter_mut().filter(|object| object.form == code) {
+            object.form = index.try_into().unwrap();
+            used = true;
+        }
+        if used {
+            classes.push(class);
+        }
+    }
 }
 
 /// How [`extent_document_in_form`] stores its profile and its classes.
@@ -1107,18 +1164,7 @@ fn extent_document_in_form(
     body.resize(end + 216 + 4, 0);
     let mut classes = form.classes.to_vec();
     let mut extra = profile_group(EXTENT_SET, frame, 1, form.first_member, members);
-    // The profile group numbers these two classes by another class list.
-    for (code, class) in [(14, "CLSID_JBspCurve2d"), (17, "CLSID_JHole2d")] {
-        let index = classes.len();
-        let mut used = false;
-        for object in extra.iter_mut().filter(|object| object.form == code) {
-            object.form = index.try_into().unwrap();
-            used = true;
-        }
-        if used {
-            classes.push(class);
-        }
-    }
+    number_profile_classes(&mut extra, &mut classes);
     if !matches!(form.profile, legacy::ProfileForm::Current) {
         let profile = extra
             .iter_mut()
