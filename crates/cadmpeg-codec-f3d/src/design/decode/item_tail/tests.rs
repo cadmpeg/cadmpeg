@@ -6,6 +6,15 @@ const ITEM: u64 = 40;
 const RESULTS: u64 = 41;
 const COMPANION: u64 = 42;
 const TIMESTAMPS: u64 = 43;
+const OWNER: u64 = 44;
+
+/// The slot of the tail after its results reference.
+#[derive(Clone, Copy, Debug)]
+enum Slot {
+    Null,
+    Names(u64),
+    Omitted,
+}
 
 fn local(bytes: &mut Vec<u8>, target: u64) {
     bytes.push(1);
@@ -16,10 +25,18 @@ fn local(bytes: &mut Vec<u8>, target: u64) {
 /// The tail of f3d.md §3.1 from its state bytes on, after 30 bytes of the
 /// record.
 fn record(state: [u8; 3], one: bool, lanes: [u8; 2], own: Option<u64>) -> Vec<u8> {
+    record_with(Slot::Null, state, one, lanes, own)
+}
+
+fn record_with(slot: Slot, state: [u8; 3], one: bool, lanes: [u8; 2], own: Option<u64>) -> Vec<u8> {
     let mut bytes = vec![0; 30];
     bytes.extend_from_slice(&state);
     local(&mut bytes, RESULTS);
-    bytes.push(0);
+    match slot {
+        Slot::Null => bytes.push(0),
+        Slot::Names(target) => local(&mut bytes, target),
+        Slot::Omitted => {}
+    }
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
     bytes.extend_from_slice(&260_u32.to_le_bytes());
     bytes.extend_from_slice(&0.5_f64.to_le_bytes());
@@ -43,6 +60,7 @@ fn read(bytes: &[u8]) -> Option<DesignScopeTailFlags> {
         (RESULTS, vec![RESULTS_TYPE_GUID]),
         (COMPANION, vec![COMPANION_TYPE_GUID]),
         (TIMESTAMPS, vec![TIMESTAMPS_TYPE_GUID]),
+        (OWNER, vec![OWNER_GUID]),
     ]);
     ItemTails {
         bytes,
@@ -65,6 +83,22 @@ fn both_tail_lengths_and_both_last_slots_state_the_flags() {
             assert!(suppressed.suppressed() && suppressed.no_result && !suppressed.rolled_back);
         }
     }
+}
+
+#[test]
+fn the_slot_after_the_results_is_null_names_an_owner_record_or_is_omitted() {
+    for slot in [Slot::Null, Slot::Names(OWNER), Slot::Omitted] {
+        for one in [true, false] {
+            for own in [None, Some(ITEM)] {
+                let tail = read(&record_with(slot, [0, 1, 0], one, [1, 1], own))
+                    .unwrap_or_else(|| panic!("{slot:?}, {one}, {own:?}"));
+                assert!(tail.suppressed() && tail.no_result && tail.rolled_back);
+                assert_eq!(tail.state_offset, 30);
+            }
+        }
+    }
+    let other = record_with(Slot::Names(RESULTS), [0; 3], true, [0, 0], Some(ITEM));
+    assert_eq!(read(&other), None);
 }
 
 #[test]

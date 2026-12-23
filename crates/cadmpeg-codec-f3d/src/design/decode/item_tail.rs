@@ -8,6 +8,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use crate::bytes::{take_reference, Reference};
 use crate::metastream::{primary_record_frames, MetaStream};
+use crate::records::body_ownership::roster::OWNER_GUID;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
 use crate::records::feature::scope::DesignScopeTailFlags;
 
@@ -15,9 +16,8 @@ const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
 const COMPANION_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
 const TIMESTAMPS_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const LOCAL_REFERENCE_LEN: usize = 11;
-/// The state bytes, the results reference, the null slot, the preceding
-/// history state, the two epochs and the duration between them.
-const STATE_TO_COMPANION: usize = 3 + LOCAL_REFERENCE_LEN + 1 + 4 + 4 + 8 + 4;
+/// The preceding history state, the two epochs and the duration between them.
+const PRECEDING_TO_COMPANION: usize = 4 + 4 + 8 + 4;
 
 /// The item records of one Design stream.
 pub(super) struct ItemTails<'a> {
@@ -87,10 +87,21 @@ impl<'a> ItemTails<'a> {
             self.names(companion, COMPANION_TYPE_GUID)?;
             Some(companion)
         })?;
-        let state = companion
-            .checked_sub(STATE_TO_COMPANION)
-            .filter(|state| *state > start)?;
-        self.names(state + 3, RESULTS_TYPE_GUID)?;
+        let preceding = companion.checked_sub(PRECEDING_TO_COMPANION)?;
+        // The slot after the results is null, names an owner record, or is
+        // omitted.
+        let results = [1, LOCAL_REFERENCE_LEN, 0].into_iter().find_map(|slot| {
+            let at = preceding.checked_sub(slot)?;
+            match slot {
+                0 => {}
+                1 => (self.bytes.get(at) == Some(&0)).then_some(())?,
+                _ => self.names(at, OWNER_GUID)?,
+            }
+            let results = at.checked_sub(LOCAL_REFERENCE_LEN)?;
+            self.names(results, RESULTS_TYPE_GUID)?;
+            Some(results)
+        })?;
+        let state = results.checked_sub(3).filter(|state| *state > start)?;
         let stored: [u8; 3] = self.bytes.get(state..state + 3)?.try_into().ok()?;
         let bit = |at: usize| match self.bytes.get(at)? {
             0 => Some(false),
