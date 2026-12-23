@@ -179,3 +179,57 @@ fn stored_spline_payload_refuses_a_gate_beyond_one() {
         assert!(parse(ctx, source, 29).is_err());
     });
 }
+
+#[test]
+fn a_closed_point_order_proves_the_stored_spline_periodic() {
+    let entities = crate::test_support::sketch_curves::closed_stored_spline_entities();
+    let curve = resolved_curve(&entities[2], &index(&entities)).expect("closed stored spline");
+    assert!(curve.periodic());
+    assert_eq!(
+        curve.control_points().first(),
+        curve.control_points().last()
+    );
+    assert!(crate::sketch::curve::native_losses(&entities).is_empty());
+}
+
+#[test]
+fn closed_stored_spline_requires_matching_order_poles_and_endpoint_position() {
+    for change in 0..3 {
+        let mut entities = crate::test_support::sketch_curves::closed_stored_spline_entities();
+        match change {
+            0 => mutate_spline(&mut entities, |data| {
+                data.primary.poles[3][0] = FiniteReal::ONE;
+                data.secondary = data.primary.clone();
+            }),
+            1 => mutate_spline(&mut entities, |data| {
+                data.point_values = order_list(vec![0, 1]);
+            }),
+            _ => edit_entity(&mut entities[0], |payload| {
+                let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
+                    panic!("point");
+                };
+                position[0] = FiniteReal::ONE;
+            }),
+        }
+        assert!(resolved_curve(&entities[2], &index(&entities)).is_none());
+    }
+}
+
+#[test]
+fn two_points_at_the_common_pole_keep_the_stored_spline_periodic() {
+    let mut entities = crate::test_support::sketch_curves::closed_stored_spline_entities();
+    mutate_spline(&mut entities, |data| {
+        data.point_values = order_list(vec![0, 1]);
+    });
+    let PmDcSketchEntityKind::Point { position: seam, .. } = entities[0].kind.clone() else {
+        panic!("first point");
+    };
+    edit_entity(&mut entities[1], |payload| {
+        let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
+            panic!("second point");
+        };
+        *position = seam;
+    });
+    let curve = resolved_curve(&entities[2], &index(&entities)).expect("closed stored spline");
+    assert!(curve.periodic());
+}
