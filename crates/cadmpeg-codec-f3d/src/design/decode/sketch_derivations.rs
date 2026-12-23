@@ -203,8 +203,7 @@ fn decode_stream(
             let parsed = parse_derivation(payload, frame.design_type.version)?;
             let mut results =
                 parse_result_map(by_index.members(bytes, parsed.result_map, RESULT_MAP_TYPE)?)?;
-            // An entry can keep the index of a record that the stream no
-            // longer holds.
+            // An index that no indexed header carries names no result.
             for result in &mut results {
                 *result = result.filter(|index| headers.contains_index(*index));
             }
