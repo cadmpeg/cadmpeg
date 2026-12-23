@@ -17,7 +17,7 @@ use cadmpeg_ir::{
 use crate::design::components::HistoryPairOwner;
 use crate::design::decode::{
     components::{decode_local_components, StreamComponents},
-    meta::registers_other_component,
+    meta::{registers_other_component, registers_several_components},
     scopes::component_context,
     sketch_owners,
 };
@@ -29,6 +29,7 @@ use crate::history::face_resolution::historical_brep_source;
 use crate::history::scope_graph::{ComponentHistoryNamespace, ScopeHistoryGraph};
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::recipes::DesignComponentNamingSpace;
 use crate::{
     ids::{native_scope_matches, native_stream},
     loss::F3dLossCode,
@@ -253,6 +254,7 @@ pub(crate) fn attach(
             &native.design_types,
         )?,
         &components,
+        &native.design_component_naming_spaces,
     );
     let changed = changed_histories(native, &ir.model.product_definitions, inputs);
     let sources = Sources {
@@ -671,10 +673,12 @@ fn follow_consumed_inputs(
 /// The component that each component definition record of `owners` defines, by
 /// scope id. A naming space, and the records before it, name their component by
 /// its root entity. A record without a naming space is told apart only where the
-/// definition record of every naming space of the stream is known.
+/// definition record of every naming space of the stream is known, or where the
+/// stream has no naming space.
 fn stored_owners(
     owners: HashMap<String, Option<u32>>,
     streams: &BTreeMap<String, StreamComponents>,
+    spaces: &[DesignComponentNamingSpace],
 ) -> HashMap<String, StoredOwner> {
     owners
         .into_iter()
@@ -694,6 +698,13 @@ fn stored_owners(
                     } else {
                         StoredOwner::Unnamed
                     }
+                }
+                (Some(definition), None)
+                    if !spaces
+                        .iter()
+                        .any(|space| native_stream(&space.id) == native_stream(&id)) =>
+                {
+                    StoredOwner::Unbound(definition)
                 }
                 _ => StoredOwner::Unnamed,
             };
@@ -755,16 +766,17 @@ fn resolve(
         record_index,
         &native.design_component_naming_spaces,
     );
-    let namespace = match (sources.joints.get(id), namespace) {
-        (
-            Some(StoredOwner::Component(component)),
-            Some(ComponentHistoryNamespace::Component(_)) | None,
-        ) => Some(ComponentHistoryNamespace::Component(*component)),
-        (
-            Some(StoredOwner::Unbound(record)),
-            Some(ComponentHistoryNamespace::Component(_)) | None,
-        ) => return unbound_owner(sources, losses, id, *record),
-        (Some(StoredOwner::Unnamed), Some(ComponentHistoryNamespace::Component(_)) | None) => {
+    let stored = sources.joints.get(id).filter(|_| {
+        namespace != Some(ComponentHistoryNamespace::Aggregate)
+            || native_stream(id)
+                .is_some_and(|stream| registers_several_components(&native.design_types, stream))
+    });
+    let namespace = match stored {
+        Some(StoredOwner::Component(component)) => {
+            Some(ComponentHistoryNamespace::Component(*component))
+        }
+        Some(StoredOwner::Unbound(record)) => return unbound_owner(sources, losses, id, *record),
+        Some(StoredOwner::Unnamed) => {
             if let Some(component) = sole_component(native, id) {
                 Some(ComponentHistoryNamespace::Component(component))
             } else {
@@ -774,7 +786,7 @@ fn resolve(
                 return None;
             }
         }
-        (_, namespace) => namespace,
+        None => namespace,
     };
     let mut candidates = BTreeSet::new();
     match namespace {

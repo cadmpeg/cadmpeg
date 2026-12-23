@@ -353,6 +353,61 @@ fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
     }
 }
 
+/// In a stream that binds no naming space, a joint takes the definition of the
+/// record that it names, or none, where the stream registers two components, and
+/// that of the document where it registers at most one.
+#[test]
+fn a_joint_of_a_stream_without_a_bound_naming_space_takes_the_document_of_a_sole_component() {
+    let archive = crate::ids::archive_product_definition_id();
+    let stream = "f3d:Design/BulkStream.dat";
+    let record = crate::ids::neutral_component_record_id(stream, 31);
+    let unresolved = F3dLossCode::ScopeOwnerUnresolved;
+    let unread = F3dLossCode::AssemblyJointOwnerUnread;
+    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+        for (registered, named, defined, owner, code) in [
+            (vec![10, 30], Some(31), true, Some(&record), None),
+            (vec![10, 30], Some(31), false, None, Some(unresolved)),
+            (vec![10, 30], None, false, None, Some(unread)),
+            (vec![10], Some(31), false, Some(&archive), None),
+            (vec![10], None, false, Some(&archive), None),
+            (Vec::new(), None, false, Some(&archive), None),
+        ] {
+            let mut document = Document::new([(20, kind.clone())]);
+            document.native.design_component_naming_spaces.clear();
+            document.native.design_types = vec![crate::test_support::origin_types::component_row(
+                "f3d:Design/MetaStream.dat",
+                registered.iter().copied(),
+            )];
+            document.definitions.truncate(usize::from(defined));
+            if let Some(definition) = document.definitions.first_mut() {
+                definition.id = record.clone();
+            }
+            let id = document.scope(20).id.clone();
+            document.joints = super::stored_owners([(id, named)].into(), &BTreeMap::new(), &[]);
+            let (owned, losses) = document.read();
+            assert_eq!(owned[0].owner.as_ref(), owner, "{registered:?} {named:?}");
+            assert_eq!(
+                losses
+                    .iter()
+                    .map(|loss| loss.code.clone())
+                    .collect::<Vec<_>>(),
+                code.map(F3dLossCode::kind).into_iter().collect::<Vec<_>>(),
+                "{registered:?} {named:?}"
+            );
+        }
+    }
+}
+
+/// A stream whose naming spaces are bound but whose components do not read
+/// tells no definition record apart.
+#[test]
+fn a_definition_record_of_an_unread_stream_with_a_naming_space_is_not_named() {
+    let id = scope(20, DesignFeatureKind::Assemble).id;
+    let bound = component_naming_space(10, "11111111-1111-1111-1111-111111111111");
+    let owners = super::stored_owners([(id.clone(), Some(31))].into(), &BTreeMap::new(), &[bound]);
+    assert_eq!(owners[&id], StoredOwner::Unnamed);
+}
+
 /// A definition record without a naming space is told apart from an owner
 /// collection that names no component, unless a naming space of the stream has no
 /// known definition record.
@@ -368,7 +423,7 @@ fn a_definition_record_without_a_naming_space_is_told_apart() {
         11,
         crate::design::decode::components::ComponentDefinition {
             root_entity: 10,
-            context_uuid: bound.context_uuid,
+            context_uuid: bound.context_uuid.clone(),
             name: None,
         },
     );
@@ -381,6 +436,7 @@ fn a_definition_record_without_a_naming_space_is_told_apart() {
         let owners = super::stored_owners(
             [(id(20), Some(11)), (id(40), Some(31)), (id(50), None)].into(),
             &BTreeMap::from([(stream.to_owned(), components.clone())]),
+            std::slice::from_ref(&bound),
         );
         assert_eq!(owners[&id(20)], StoredOwner::Component(10));
         assert_eq!(owners[&id(40)], stored);
