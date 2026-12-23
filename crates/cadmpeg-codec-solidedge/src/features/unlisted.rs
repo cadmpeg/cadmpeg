@@ -11,11 +11,17 @@ use super::{
     carrier_candidates, function_name, function_span, Kind, Listed, GROUP_CLASS, OWNER_CLASS,
     PART_CLASS,
 };
-use crate::layout::{
-    feature_predecessor, mirror_group, part_owner_body_entry, result_group, section_view_owner,
-};
+use crate::layout::{feature_predecessor, mirror_group, part_owner_body_entry, section_view_owner};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+
+/// Offsets in a mirror group with no seed. Each seed adds [`SEED_LEN`] (§8.3).
+const RESULT_GROUP_BASE: usize = 106;
+const FUNCTION_LENGTH_BASE: usize = 232;
+const SEED_LEN: usize = 4;
+
+/// The function name that a mirror group stores, with its zero byte.
+const MIRROR_FUNCTION: &[u8] = b"JMMirrorCopyFunction\0";
 
 /// The entries that one byte of the block before the entry table covers (§4.1).
 const ENTRIES_PER_BLOCK_BYTE: usize = 8;
@@ -26,30 +32,38 @@ fn predecessor(part: &Object<'_>) -> Option<u32> {
     View::u32_le_at(part.bytes, end.checked_add(feature_predecessor::PREVIOUS)?)
 }
 
-/// The objects that hold the results of the listed group `group` (§8.3): its
-/// result group, and each part that the result group names and that follows a
-/// seed or another result in the predecessor chain.
+/// The seed identifiers of the mirror group `group` and the identifier of its
+/// result group. `None` for a group of another form (§8.3).
+fn mirror_operands(group: &Object<'_>) -> Option<(BTreeSet<u32>, u32)> {
+    let count = usize::try_from(View::u32_le_at(group.bytes, mirror_group::SEED_COUNT)?).ok()?;
+    let seeds_size = count.checked_mul(SEED_LEN)?;
+    let length_at = FUNCTION_LENGTH_BASE.checked_add(seeds_size)?;
+    let name_at = length_at.checked_add(4)?;
+    let length = usize::try_from(View::u32_le_at(group.bytes, length_at)?).ok()?;
+    if group.bytes.get(name_at..name_at.checked_add(length)?)? != MIRROR_FUNCTION {
+        return None;
+    }
+    let seeds = group
+        .bytes
+        .get(mirror_group::FIRST_SEED..mirror_group::FIRST_SEED.checked_add(seeds_size)?)?
+        .chunks_exact(SEED_LEN)
+        .filter_map(|seed| View::u32_le_at(seed, 0))
+        .collect();
+    let result = View::u32_le_at(group.bytes, RESULT_GROUP_BASE.checked_add(seeds_size)?)?;
+    Some((seeds, result))
+}
+
+/// The objects that hold the results of the listed mirror group `group`
+/// (§8.3): its result group, and each part that the result group names and
+/// that follows a seed or another result in the predecessor chain.
 fn results(cluster: &Cluster<'_>, types: &TypeTable, group: &Object<'_>) -> Option<BTreeSet<u32>> {
     let of_class = |id: u32, class: &str| {
         cluster
             .object(id)
             .filter(|object| types.class_name(object.form, object.flags) == Some(class))
     };
-    let count = usize::try_from(View::u32_le_at(group.bytes, mirror_group::SEED_COUNT)?).ok()?;
-    let seeds_size = count.checked_mul(4)?;
-    let seeds = group
-        .bytes
-        .get(mirror_group::FIRST_SEED..mirror_group::FIRST_SEED.checked_add(seeds_size)?)?;
-    let mut chain: BTreeSet<u32> = (0..count)
-        .filter_map(|index| View::u32_le_at(seeds, index * 4))
-        .collect();
-    let result = of_class(
-        View::u32_le_at(
-            group.bytes,
-            result_group::IDENTIFIER.checked_add(seeds_size)?,
-        )?,
-        GROUP_CLASS,
-    )?;
+    let (mut chain, result) = mirror_operands(group)?;
+    let result = of_class(result, GROUP_CLASS)?;
     let mut named: BTreeMap<u32, u32> = (0..result.bytes.len())
         .filter_map(|at| {
             let part = of_class(View::u32_le_at(result.bytes, at)?, PART_CLASS)?;

@@ -549,7 +549,7 @@ Parsed by:
 Unstated regions:
 
 - `0..92` (92 B): §8.2 states no field before the seed count.
-- `100..329` (229 B): §8.2 states the mirror plane identifier at 325 + 4·c, after the seed list, and no other field.
+- `100..329` (229 B): Offsets after the seed list move with the seed count c. §8.2 states the mirror plane identifier at 325 + 4·c. §8.3 states the result group identifier at 106 + 4·c and the function name length at 232 + 4·c.
 
 ## `reference_plane`
 
@@ -2800,21 +2800,6 @@ Parsed by:
 Unstated regions:
 
 - `0..40` (40 B): Offsets start after the counted function name.
-
-## `result_group`
-
-Spec §8.3 · layout: byte offsets · size: 110 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 106 | 4 | `identifier` | `u32` | little | spec | its result group at object offset 106 + 4·`c`. |
-
-Unstated regions:
-
-- `0..106` (106 B): §8.2 states the seed count and the seed list; each seed moves the identifier by four bytes.
 
 ## `section_view_owner`
 

@@ -1311,14 +1311,25 @@ the same placement reader.
 
 ### 8.3 Results of a group
 
-A pattern or mirror group with `c` seeds (§8.2) stores the `u32` identifier of
-its result group at object offset 106 + 4·`c`. The result group is a
-`CLSID_JMGroup` object that no navigator section lists. It names one
-`CLSID_JMPart` object for each result of a seed. The offsets of these
-identifiers are not fixed. A result part has the function of its seed. Its
-predecessor slot (§4.2) names the last seed or another result. The next listed
-feature names the last result as its predecessor. The results are not
-feature-tree items.
+A mirror group (§8.2) stores its function name in its own object. With `c`
+seeds, it stores:
+
+| Offset | Field |
+| ---: | --- |
+| 106 + 4·`c` | `u32` identifier of the result group |
+| 232 + 4·`c` | `u32` `21`, the byte count of the function name with its zero byte |
+| 236 + 4·`c` | the function name `JMMirrorCopyFunction` |
+
+A pattern group (§8.1) and a fast-mirror group (§8.2) do not store this name.
+They store other fields at these offsets and at offset 92, so the decoder reads
+no result group from them.
+
+The result group of a mirror is a `CLSID_JMGroup` object that no navigator
+section lists. It names one `CLSID_JMPart` object for each result of a seed.
+The offsets of these identifiers are not fixed. A result part has the function
+of its seed. Its predecessor slot (§4.2) names the last seed or another result.
+The next listed feature names the last result as its predecessor. The results
+are not feature-tree items.
 
 ## 9. Assembly occurrences
 

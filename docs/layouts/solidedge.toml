@@ -1261,7 +1261,7 @@ anchor = "| 96 | `c` `u32` seed feature identifiers |"
 [[record.gap]]
 offset = 100
 size = 229
-note = "§8.2 states the mirror plane identifier at 325 + 4·c, after the seed list, and no other field."
+note = "Offsets after the seed list move with the seed count c. §8.2 states the mirror plane identifier at 325 + 4·c. §8.3 states the result group identifier at 106 + 4·c and the function name length at 232 + 4·c."
 
 [[record]]
 name = "reference_plane"
@@ -6747,26 +6747,6 @@ offset = 40
 type = "u32"
 source = "spec"
 anchor = "function-name end + 40"
-
-[[record]]
-name = "result_group"
-kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/features/unlisted.rs"
-section = "8.3"
-anchor = "its result group at object offset 106 + 4·`c`."
-size = 110
-
-[[record.gap]]
-offset = 0
-size = 106
-note = "§8.2 states the seed count and the seed list; each seed moves the identifier by four bytes."
-
-[[record.field]]
-name = "identifier"
-offset = 106
-type = "u32"
-source = "spec"
-anchor = "its result group at object offset 106 + 4·`c`."
 
 [[record]]
 name = "section_view_owner"

@@ -2131,14 +2131,6 @@ pub(crate) mod feature_predecessor {
     pub(crate) const PREVIOUS: usize = 40;
 }
 
-/// Byte offsets for the `result_group` record.
-///
-/// Spec §8.3. Record length 110 B.
-pub(crate) mod result_group {
-    /// Offset of `identifier` (`u32`, little-endian). Spec §8.3.
-    pub(crate) const IDENTIFIER: usize = 106;
-}
-
 /// Byte offsets for the `section_view_owner` record.
 ///
 /// Spec §4.1. Record length 48 B.

@@ -77,10 +77,21 @@ fn chained(function: &str, previous: u32) -> Vec<u8> {
     body
 }
 
-/// A document whose listed group of `seeds` cutouts names a result group. The
-/// result group names one part for each entry of `results`: the object offset
-/// of the identifier and the predecessor of the part.
+/// A document whose listed mirror group of `seeds` cutouts names a result
+/// group. The result group names one part for each entry of `results`: the
+/// object offset of the identifier and the predecessor of the part.
 fn group_results(seeds: u32, results: &[(usize, u32)]) -> Vec<u8> {
+    named_group_results(b"JMMirrorCopyFunction\0", seeds, seeds, results)
+}
+
+/// [`group_results`] for a group that stores the function name `function` and
+/// the word `count` at offset 92.
+fn named_group_results(
+    function: &[u8],
+    count: u32,
+    seeds: u32,
+    results: &[(usize, u32)],
+) -> Vec<u8> {
     let object = |id, form, body| Object {
         id,
         form,
@@ -93,14 +104,21 @@ fn group_results(seeds: u32, results: &[(usize, u32)]) -> Vec<u8> {
     };
     let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
     let mut listed: Vec<u32> = (10..10 + seeds).collect();
-    let mut group = vec![0; 200];
-    put(&mut group, 92, seeds);
+    let mut group = vec![0; 300];
+    put(&mut group, 92, count);
     for (index, &id) in listed.iter().enumerate() {
         let previous = if index == 0 { 0 } else { id - 1 };
         objects.push(object(id, 1, chained("JMCutoutFunction", previous)));
         put(&mut group, 96 + 4 * index, id);
     }
-    put(&mut group, 106 + 4 * listed.len(), 40);
+    let shift = 4 * usize::try_from(count).unwrap();
+    put(&mut group, 106 + shift, 40);
+    put(
+        &mut group,
+        232 + shift,
+        u32::try_from(function.len()).unwrap(),
+    );
+    group[228 + shift..228 + shift + function.len()].copy_from_slice(function);
     objects.push(object(20, 2, group));
     listed.push(20);
     let mut named = vec![0; 260];
@@ -147,6 +165,23 @@ fn the_results_of_a_listed_group_are_not_omitted_features() {
     let found = messages(&result, "feature.unlisted");
     assert_eq!(found.len(), 1);
     assert!(found[0].contains("(1 JMCutoutFunction)"));
+}
+
+#[test]
+fn a_group_of_another_form_states_no_result_group() {
+    let results = [(80, 10)];
+    for count in [0, 1] {
+        for function in [
+            &b"JMFastPatternFunction\0"[..],
+            b"JMFastMirrorFunction\0",
+            b"",
+        ] {
+            let result = decode(named_group_results(function, count, 1, &results));
+            let found = messages(&result, "feature.unlisted");
+            assert_eq!(found.len(), 1, "word {count} at offset 92");
+            assert!(found[0].contains("1 CLSID_JMGroup, 1 JMCutoutFunction"));
+        }
+    }
 }
 
 /// A document with one listed feature and a part owner of the name `name` that
