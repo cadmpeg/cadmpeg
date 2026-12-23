@@ -2259,7 +2259,16 @@ The common Hem controls start at `C = 85 + S`. The u32 at `C+0` is the bend posi
 
 The common sheet-metal settings carrier occurs in Design segments and in `FlatPatternAssetSubType/Design1`. Its type GUID is `E75C86D6-76D8-4F1F-BC16-AB8CB74958B0`. The primary frame starts with an indexed header and ten zero bytes. Version 2 then stores the u32 override mask and seven optional local references. Version 3 stores nine optional local references and then the u32 override mask. Each absent reference is one zero byte. Each present reference is byte `01`, a u64 entity ID, and two zero bytes. Present references resolve in the same primary record index. After the optional run and the mask, a present reference names a rule of type `B42ED662-8999-4C1B-A744-759D1D446D55`. Version 2 then stores four zero bytes; version 3 stores either `00 00` or `01 00 00`. The version-3 suffix byte form is retained in the native settings record. A present reference names a presentation record of type `6CCF41D5-40BE-48ED-A834-18F3EAED6C57`, followed by a zero byte and a present reference to the owning feature scope. The primary class tag resolves to the settings type in the segment-local type table. The same-index paired header begins exactly at the secondary index offset; its class tag resolves to type GUID `CB844AB6-240D-4FC9-9C9F-3679DC896D6F`. Eight zero bytes and a present context reference close the primary-index extent. The context and owner references can name different records.
 
-In versions 2 and 3, a present optional slot 0 names the `ConvertToSheetMetal` scope of type `ACE707B5-1490-4837-A69A-724A92CEB69F`. It sets no mask bit. Optional slot 8 of version 3 names a record of type `26B67EF0-ACDA-4DCD-A34C-F7E2BEBE1B76` under mask `1792`.
+In versions 2 and 3, each optional slot of the table names a record of one type when it is present, and the mask is the union of the bits of the present slots:
+
+| Slot | Version | Record type GUID | Mask bits | Record |
+| --- | --- | --- | --- | --- |
+| 0 | 2, 3 | `ACE707B5-1490-4837-A69A-724A92CEB69F` | none | `ConvertToSheetMetal` scope |
+| 1 | 2, 3 | `9C4242C5-68AE-4C93-B839-AA1989258D06` | `4` | bend radius of the feature |
+| 2 | 2, 3 | `7C03CB51-CA81-4670-9B00-1A7C08692A8D` | `240` | bend relief of the feature |
+| 8 | 3 | `26B67EF0-ACDA-4DCD-A34C-F7E2BEBE1B76` | `1792` | corner shape of the feature |
+
+The roles of the other slots and mask bits are open (DR-09A). A record that differs from the table keeps its slots and its mask, and the decoder reports `feature.sheet-metal-settings-slot-role-assumed`. A version-3 frame that closes only with its mask before its optional references is read in that order under `feature.sheet-metal-settings-mask-order-assumed` (DR-09A).
 
 Mask `4` can accompany a `9C4242C5-68AE-4C93-B839-AA1989258D06` BendRadius override bundle in optional slot 1 (zero-based). Its indexed header and ten zero bytes precede a reference to the parameter owner. Mask `240` can accompany a `7C03CB51-CA81-4670-9B00-1A7C08692A8D` relief override bundle in optional slot 2. Its indexed header and ten zero bytes precede u32 count `2`, owner references for BendDepth and BendRemnant in that order, then an owner reference for BendWidth. Each owner has type `D91D429C-1BB5-4640-B49F-69AF14F463E9` and links to a parameter of type `7A6A3D31-BE74-4E19-9115-20642944C2E4`. The owner scope equals the settings owner, and the owner and parameter evaluated scalars agree. Length scalars use centimetres; parameter expressions retain their authored units.
 

@@ -10,6 +10,48 @@ pub(crate) const RULE_GUID: &str = "B42ED662-8999-4C1B-A744-759D1D446D55";
 pub(crate) const PRESENTATION_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 pub(crate) const PAIRED_GUID: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 
+/// A `ConvertToSheetMetal` scope.
+pub(crate) const CONVERT_GUID: &str = "ACE707B5-1490-4837-A69A-724A92CEB69F";
+/// A feature's own bend radius.
+pub(crate) const BEND_RADIUS_GUID: &str = "9C4242C5-68AE-4C93-B839-AA1989258D06";
+/// A feature's own bend relief.
+pub(crate) const RELIEF_GUID: &str = "7C03CB51-CA81-4670-9B00-1A7C08692A8D";
+/// A feature's own corner shape.
+pub(crate) const CORNER_GUID: &str = "26B67EF0-ACDA-4DCD-A34C-F7E2BEBE1B76";
+
+const BEND_RADIUS_SLOT: usize = 1;
+const BEND_RADIUS_MASK: u32 = 4;
+/// Each optional slot of a known role, the type of the record it names, and
+/// the mask bits that a present slot sets.
+const SLOT_ROLES: [(usize, &str, u32); 4] = [
+    (0, CONVERT_GUID, 0),
+    (BEND_RADIUS_SLOT, BEND_RADIUS_GUID, BEND_RADIUS_MASK),
+    (2, RELIEF_GUID, 0xf0),
+    (8, CORNER_GUID, 0x700),
+];
+
+/// Whether only slots of a known role are present, each names a record of its
+/// type, and `mask` is the union of their mask bits.
+pub(crate) fn slot_roles_hold(
+    mask: u32,
+    slots: &[Option<u64>],
+    is_type: impl Fn(u64, &str) -> bool,
+) -> bool {
+    let mut expected = 0;
+    for (slot, record) in slots.iter().enumerate() {
+        let Some(record) = *record else { continue };
+        let role = SLOT_ROLES.iter().find(|(known, ..)| *known == slot);
+        let Some((_, guid, bits)) = role else {
+            return false;
+        };
+        if !is_type(record, guid) {
+            return false;
+        }
+        expected |= bits;
+    }
+    mask == expected
+}
+
 /// The version fixes the number of optional input references.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "version", rename_all = "snake_case", deny_unknown_fields)]
@@ -93,6 +135,12 @@ pub(crate) struct DesignSheetMetalSettings {
     /// Whether the rule's bend radius and K factor come from a version-0 rule,
     /// or its thickness from a rule of a version above 1.
     pub(crate) rule_values_assumed: bool,
+    /// Whether the version-3 frame closes only with its mask before its
+    /// optional references.
+    pub(crate) mask_order_assumed: bool,
+    /// Whether the slots, their record types and the mask do not agree with
+    /// the known slot roles.
+    pub(crate) slot_roles_assumed: bool,
 }
 
 cadmpeg_core::named_optional_field!(
@@ -156,11 +204,11 @@ pub(crate) struct DesignSheetMetalSettingsWire {
     pub(crate) rule_k_factor: Option<Located<FiniteReal>>,
     #[serde(default)]
     pub(crate) rule_values_assumed: bool,
+    #[serde(default)]
+    pub(crate) mask_order_assumed: bool,
+    #[serde(default)]
+    pub(crate) slot_roles_assumed: bool,
 }
-
-/// The mask bit and the optional slot of a feature's own bend radius.
-const BEND_RADIUS_MASK: u32 = 4;
-const BEND_RADIUS_SLOT: usize = 1;
 
 impl DesignSheetMetalSettings {
     /// Whether the feature overrides the bend radius of its rule.
@@ -189,6 +237,9 @@ impl TryFrom<DesignSheetMetalSettingsWire> for DesignSheetMetalSettings {
         if wire.paired_byte_offset <= wire.byte_offset {
             return Err("settings paired header must follow the primary header".into());
         }
+        if wire.mask_order_assumed && wire.inputs.version() != 3 {
+            return Err("only version-3 settings have an assumed mask order".into());
+        }
         let id =
             NativeRecordId::try_f3d_new(wire.id, "design-sheet-metal-settings", wire.byte_offset)?;
         if !id.stream().ends_with("/BulkStream.dat") {
@@ -210,6 +261,8 @@ impl TryFrom<DesignSheetMetalSettingsWire> for DesignSheetMetalSettings {
             rule_bend_radius: wire.rule_bend_radius,
             rule_k_factor: wire.rule_k_factor,
             rule_values_assumed: wire.rule_values_assumed,
+            mask_order_assumed: wire.mask_order_assumed,
+            slot_roles_assumed: wire.slot_roles_assumed,
         })
     }
 }
@@ -235,6 +288,10 @@ struct DesignSheetMetalSettingsWireRef<'a> {
     rule_k_factor: Option<Located<FiniteReal>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     rule_values_assumed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    mask_order_assumed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    slot_roles_assumed: bool,
 }
 impl Serialize for DesignSheetMetalSettings {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -254,11 +311,13 @@ impl Serialize for DesignSheetMetalSettings {
             rule_bend_radius: self.rule_bend_radius,
             rule_k_factor: self.rule_k_factor,
             rule_values_assumed: self.rule_values_assumed,
+            mask_order_assumed: self.mask_order_assumed,
+            slot_roles_assumed: self.slot_roles_assumed,
         }
         .serialize(serializer)
     }
 }
-rewrite_native_record!(DesignSheetMetalSettings, []; {id, record_index, byte_offset, paired_byte_offset, mask, inputs, rule_record_index, presentation_record_index, owner_record_index, context_record_index, rule_thickness, rule_thickness_offset, rule_bend_radius, rule_k_factor, rule_values_assumed});
+rewrite_native_record!(DesignSheetMetalSettings, []; {id, record_index, byte_offset, paired_byte_offset, mask, inputs, rule_record_index, presentation_record_index, owner_record_index, context_record_index, rule_thickness, rule_thickness_offset, rule_bend_radius, rule_k_factor, rule_values_assumed, mask_order_assumed, slot_roles_assumed});
 rewrite_native_scalar!(DesignSheetMetalSettingsInputs);
 
 #[cfg(test)]

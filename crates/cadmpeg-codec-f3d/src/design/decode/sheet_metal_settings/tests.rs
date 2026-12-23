@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::records::sheet_metal_settings::{
+    BEND_RADIUS_GUID, CONVERT_GUID, CORNER_GUID, RELIEF_GUID,
+};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -249,10 +252,22 @@ fn each_version_stores_its_mask_on_its_side_of_the_optional_references() {
                     );
                 }
                 assert!(parse(own_order, 4, &present, &last_primary).is_none());
-                assert!(parse(!own_order, MASK, &present, &primary).is_none());
+                assert!(parse(!own_order, MASK, &present, &last_primary).is_none());
+                let other = parse(!own_order, MASK, &present, &primary);
+                assert_eq!(other.is_some(), version == 3);
+                if let Some(other) = other {
+                    let own = parse(own_order, MASK, &present, &primary).unwrap();
+                    assert!(other.mask_order_assumed && !own.mask_order_assumed);
+                    assert_eq!((other.mask, other.inputs), (own.mask, own.inputs));
+                    assert_eq!((other.rule, other.owner), (own.rule, own.owner));
+                }
             }
         }
-        assert!(parse(!own_order, 4, &[], &primary).is_none());
+        let other = parse(!own_order, 4, &[], &primary);
+        assert_eq!(
+            other.map(|fields| (fields.mask, fields.mask_order_assumed)),
+            (version == 3).then_some((4, true))
+        );
     }
 }
 
@@ -344,12 +359,13 @@ fn rule_thickness_is_the_first_entry_named_thickness() {
 }
 
 /// Decode an archive whose Design segment holds `first` (record 50) and an
-/// ordinary frame for record 150; `extra` lists further primary records.
+/// ordinary frame for record 150; `extra` lists further primary records and
+/// their types.
 fn decode_two_frames(
     version: u32,
     tail: &[u8],
     first: (Vec<u8>, PrimaryRecordFrame),
-    extra: &[u64],
+    extra: &[(u64, &str)],
 ) -> (
     Vec<crate::records::sheet_metal_settings::DesignSheetMetalSettings>,
     Vec<crate::design::decode::record::GivenUpFrame>,
@@ -363,21 +379,28 @@ fn decode_two_frames(
     let second_start = first.len();
     first.extend_from_slice(&second);
     let mut primary = vec![(50, 0), (150, u64_from_index(second_start))];
-    for entity in [51u64, 52, 53, 54].into_iter().chain(extra.iter().copied()) {
+    for entity in [51u64, 52, 53, 54]
+        .into_iter()
+        .chain(extra.iter().map(|(entity, _)| *entity))
+    {
         primary.push((entity, u64_from_index(first.len())));
         first.extend_from_slice(&3u32.to_le_bytes());
         first.extend_from_slice(b"258");
         first.extend_from_slice(&u32::try_from(entity).unwrap().to_le_bytes());
     }
-    let mut meta = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[
-            (SETTINGS_GUID, "", version, "Fusion", &[50, 150]),
-            (PAIRED_GUID, "", 0, "Fusion", &[]),
-            (RULE_GUID, "", 0, "Fusion", &[51]),
-            (PRESENTATION_GUID, "", 0, "Fusion", &[52]),
-        ],
-        &primary,
+    let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
+        (SETTINGS_GUID, "", version, "Fusion", &[50, 150]),
+        (PAIRED_GUID, "", 0, "Fusion", &[]),
+        (RULE_GUID, "", 0, "Fusion", &[51]),
+        (PRESENTATION_GUID, "", 0, "Fusion", &[52]),
+    ];
+    types.extend(
+        extra
+            .iter()
+            .map(|(entity, guid)| (*guid, "", 0, "Fusion", std::slice::from_ref(entity))),
     );
+    let mut meta =
+        crate::test_support::streams_fixture::design_metastream_with_records(&types, &primary);
     let secondary_at = meta.len() - 20;
     let mut secondary = 2u32.to_le_bytes().to_vec();
     for (entity, offset) in [
@@ -405,27 +428,78 @@ fn decode_two_frames(
     })
 }
 
+/// The codes of the losses that `settings` are charged with.
+fn charged(settings: &[DesignSheetMetalSettings]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    super::assumptions(settings)
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect()
+}
+
+#[test]
+fn a_version_three_frame_with_its_mask_first_decodes_under_an_assumed_order() {
+    let extra = [(55, CONVERT_GUID), (56, BEND_RADIUS_GUID)];
+    let present = [(0, 55), (1, 56)];
+    let order = F3dLossCode::SheetMetalSettingsMaskOrderAssumed.kind();
+    for (mask_first, expected) in [(false, vec![]), (true, vec![order])] {
+        let first = fixture_with(mask_first, 3, &[0, 0], 4, &present);
+        let (settings, given_up) = decode_two_frames(3, &[0, 0], first, &extra);
+        assert!(given_up.is_empty());
+        let first = &settings[0];
+        assert_eq!((first.record_index, first.mask), (50, 4));
+        assert_eq!(first.inputs.slots()[..2], [Some(55), Some(56)]);
+        assert_eq!(first.rule_record_index, 51);
+        assert_eq!(charged(&settings[..1]), expected);
+    }
+}
+
+#[test]
+fn settings_that_differ_from_the_slot_roles_decode_under_a_loss() {
+    let role = F3dLossCode::SheetMetalSettingsSlotRoleAssumed.kind();
+    for (slot, mask, guid) in [
+        (0, 0, BEND_RADIUS_GUID),
+        (0, 4, CONVERT_GUID),
+        (1, 4, CONVERT_GUID),
+        (1, 0, BEND_RADIUS_GUID),
+        (2, 0x10, RELIEF_GUID),
+        (3, 0, CONVERT_GUID),
+        (8, 0x700, RELIEF_GUID),
+        (8, 0, CORNER_GUID),
+    ] {
+        let first = fixture_with(false, 3, &[0, 0], mask, &[(slot, 55)]);
+        let (settings, given_up) = decode_two_frames(3, &[0, 0], first, &[(55, guid)]);
+        assert!(given_up.is_empty());
+        assert_eq!((settings[0].record_index, settings[0].mask), (50, mask));
+        assert_eq!(settings[0].inputs.slots()[slot], Some(55));
+        assert_eq!(charged(&settings[..1]), [role.clone()], "{slot} {mask}");
+    }
+}
+
 #[test]
 fn version_three_overrides_decode_without_loss() {
     for (tail, mask, overridden) in [
         (&[0, 0][..], 0, None),
-        (&[1, 0, 0][..], 4, Some((1, 56))),
-        (&[1, 0, 0][..], 0x700, Some((8, 56))),
+        (&[1, 0, 0][..], 4, Some((1, BEND_RADIUS_GUID))),
+        (&[1, 0, 0][..], 0xf0, Some((2, RELIEF_GUID))),
+        (&[1, 0, 0][..], 0x700, Some((8, CORNER_GUID))),
     ] {
         let present = std::iter::once((0, 55))
-            .chain(overridden)
+            .chain(overridden.map(|(slot, _)| (slot, 56)))
             .collect::<Vec<_>>();
         let first = fixture_with(false, 3, tail, mask, &present);
-        let (settings, given_up) = decode_two_frames(3, tail, first, &[55, 56]);
+        let guid = overridden.map_or(BEND_RADIUS_GUID, |(_, guid)| guid);
+        let extra = [(55, CONVERT_GUID), (56, guid)];
+        let (settings, given_up) = decode_two_frames(3, tail, first, &extra);
         assert!(given_up.is_empty());
+        assert!(charged(&settings[..1]).is_empty());
         let records: Vec<_> = settings
             .iter()
             .map(|record| (record.record_index, record.mask))
             .collect();
         assert_eq!(records, [(50, mask), (150, 4)]);
         assert_eq!(settings[0].inputs.slots()[0], Some(55));
-        if let Some((slot, index)) = overridden {
-            assert_eq!(settings[0].inputs.slots()[slot], Some(index));
+        if let Some((slot, _)) = overridden {
+            assert_eq!(settings[0].inputs.slots()[slot], Some(56));
         }
         assert_eq!(
             (
@@ -460,7 +534,11 @@ fn unreadable_settings_keep_the_sibling_settings() {
         } else {
             first[11] = 2;
         }
-        let extra: &[u64] = if reference_prefix { &[55] } else { &[] };
+        let extra: &[_] = if reference_prefix {
+            &[(55, CONVERT_GUID)]
+        } else {
+            &[]
+        };
         let first_span = first_frame.start..first_frame.end;
         let (settings, given_up) = decode_two_frames(version, tail, (first, first_frame), extra);
         assert_eq!(settings.len(), 1);

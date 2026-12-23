@@ -3,7 +3,9 @@
 
 use super::{design_stream, Ctx};
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
-use crate::records::sheet_metal_settings::{PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID};
+use crate::records::sheet_metal_settings::{
+    slot_roles_hold, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
+};
 use cadmpeg_ir::report::check::{Check, Finding};
 
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
@@ -73,6 +75,9 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                 .ok()
                 .is_some_and(|index| ctx.records_by_index.contains_key(&(stream, index)))
         });
+        let slot_roles = slot_roles_hold(settings.mask, settings.inputs.slots(), |index, guid| {
+            typed(index, guid, None)
+        });
         let valid = unique
             && class_matches
             && expected_pair == Some(settings.paired_byte_offset)
@@ -84,6 +89,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             )
             && typed(settings.rule_record_index, RULE_GUID, None)
             && typed(settings.presentation_record_index, PRESENTATION_GUID, None)
+            && settings.slot_roles_assumed != slot_roles
             && references_resolve;
         if !valid {
             super::push_constant_finding(

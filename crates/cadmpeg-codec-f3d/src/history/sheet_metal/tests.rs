@@ -30,6 +30,8 @@ fn only_settings_without_an_override_lend_the_rule_thickness() {
         (0, [None; 9], Some(2.5)),
         (0, converted, Some(2.5)),
         (4, radius, None),
+        (0, radius, None),
+        (4, [None; 9], None),
     ] {
         assert_eq!(
             inherited_thickness(&scope, 30, &[settings(mask, slots)]),

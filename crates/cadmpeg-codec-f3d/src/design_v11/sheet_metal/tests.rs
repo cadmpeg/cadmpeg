@@ -867,14 +867,18 @@ fn a_flange_without_its_own_bend_radius_takes_that_of_its_rule() {
 fn a_flange_whose_own_bend_radius_is_unread_leaves_it_unstated() {
     let bundle = [None, Some(170), None, None, None, None, None];
     for (mask, slots) in [(4, bundle), (0xf4, [None; 7]), (0, bundle)] {
-        for rule_radius in [true, false] {
+        for (rule_radius, resolved) in [(true, false), (false, false), (true, true)] {
             let mut settings = settings_with_rule_values();
             if !rule_radius {
                 settings.rule_bend_radius = None;
             }
             settings.mask = mask;
             settings.inputs = DesignSheetMetalSettingsInputs::V2 { slots };
-            let mut document = flange_document(flange_scope(flange_operation("full_edge", 1, &[])));
+            let mut operation = flange_operation("full_edge", 1, &[]);
+            if resolved {
+                operation["resolved_bend_radius"] = cadmpeg_core::json!(1.75);
+            }
+            let mut document = flange_document(flange_scope(operation));
             document.records.design_sheet_metal_settings = vec![settings];
             let stated = document.stated();
             assert!(!stated.complete());
