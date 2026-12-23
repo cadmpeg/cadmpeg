@@ -413,6 +413,75 @@ fn a_rejected_preceding_target_charges_a_dispute_without_a_sketch() {
     }
 }
 
+/// Run a reversed extrusion from the sketch plane to the recipe whose nodes
+/// share the first operand, which names `named`. The other operands name
+/// lateral planes. Face 3465, the sole preceding candidate, lies in a plane
+/// at 20 that the step changes; a further cap lies at `cap`.
+fn run_named(named: &[(i64, f64)], cap: f64) -> (Target, Vec<i64>, Vec<LossNote>) {
+    run_configured(false, 20.0, Some(cap), |extrusion, operand, before| {
+        extrusion.travel.start = TravelStart::ProfilePlane;
+        extrusion.travel.reversed = Some(true);
+        extrusion.travel.sides = to_face(0.0);
+        let recipe = crate::test_support::history::four_face_bounded_operand();
+        operand.recipe_references = recipe.recipe_references;
+        operand.recipe_program = recipe.recipe_program;
+        operand.recipe_nodes = recipe.recipe_nodes;
+        operand.recipe_references[0].candidate_faces = named
+            .iter()
+            .map(|(face, _)| crate::ids::brep_face_id(*face))
+            .collect();
+        *before = AsmHistoricalTopology::default();
+        add_plane(before, 3465, 20.0);
+        for &(face, z) in named {
+            add_plane(before, face, z);
+        }
+        for face in 101..=103 {
+            add_plane(before, face, 0.0);
+            before
+                .surface_planes
+                .iter_mut()
+                .find(|plane| plane.surface == face + 10000)
+                .unwrap()
+                .normal = Vector3::new(1.0, 0.0, 0.0);
+        }
+    })
+}
+
+#[test]
+fn the_name_that_every_node_shares_wins_over_a_cap_of_another_face() {
+    let (face, slots, losses) = run_named(&[(100, -8.0)], 30.0);
+    assert_eq!(face.face, Some((6, 100)));
+    assert_eq!(slots, [100]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.extrude-target-recipe-name-assumed"
+    );
+}
+
+#[test]
+fn a_stored_cap_confirms_the_face_that_every_node_names() {
+    let (face, slots, losses) = run_named(&[(99, -5.0), (100, -8.0)], -8.0);
+    assert_eq!(face.face, Some((6, 100)));
+    assert_eq!(slots, [100]);
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn equally_named_faces_select_a_target_in_one_plane() {
+    let (face, slots, losses) = run_named(&[(99, -8.0), (100, -8.0)], 30.0);
+    assert_eq!(face.face, Some((6, 99)));
+    assert_eq!(slots, [99]);
+    assert_eq!(losses.len(), 1);
+
+    let (face, slots, losses) = run_named(&[(99, -5.0), (100, -8.0)], 30.0);
+    assert_unresolved_target(&face, &slots, &losses);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.extrude-target-disputed"
+    );
+}
+
 #[test]
 fn an_unselected_target_without_a_preceding_candidate_has_no_withdrawal_loss() {
     let (face, slots, losses) = run_configured(false, 17.0, None, |_, operand, _| {

@@ -139,11 +139,18 @@ fn reconciled(
     if referenced.is_empty() {
         return Ok(None);
     }
+    let named = super::face_recipe::named_faces(operand, &before);
+    let targets = if named.is_empty() {
+        &referenced
+    } else {
+        &named
+    };
     let retained = selection_slots(&face).unwrap_or_default();
-    if !retained.is_empty() && retained.iter().all(|slot| referenced.contains(slot)) {
+    if !retained.is_empty() && retained.iter().all(|slot| targets.contains(slot)) {
         return Ok(None);
     }
-    let retained: BTreeSet<_> = retained.into_iter().collect();
+    let admitted = |slot: &i64| named.is_empty() || named.contains(slot);
+    let retained: BTreeSet<_> = retained.into_iter().filter(admitted).collect();
     let preceding = &operand.preceding_candidate_faces;
     let candidate = match preceding.as_slice() {
         [face] => Some(face),
@@ -152,10 +159,13 @@ fn reconciled(
             _ => None,
         },
     };
+    let had_candidate = !matches!(face, FaceSelection::Native(_)) || candidate.is_some();
     let preceding: BTreeSet<_> = candidate
         .and_then(|face| super::body_closures::stable_ref(face.as_str()))
+        .filter(admitted)
         .into_iter()
         .collect();
+    let tolerances = (input.linear_tolerance, input.angular_tolerance);
     let sketch = profile
         .planar()
         .and_then(|planar| planar.sketch())
@@ -198,20 +208,21 @@ fn reconciled(
             terminal_caps.as_slice()
         };
         let cap_match = |candidates, start, caps: &[&AsmHistoricalPlane]| {
-            select_target(
-                candidates,
-                &before,
-                caps,
-                start,
-                sweep,
-                *offset,
-                (input.linear_tolerance, input.angular_tolerance),
-            )
+            select_target(candidates, &before, caps, start, sweep, *offset, tolerances)
         };
         start
-            .and_then(|start| cap_match(&referenced, Some(start), &caps))
+            .and_then(|start| cap_match(targets, Some(start), &caps))
             .or_else(|| cap_match(&retained, None, retained_caps))
             .or_else(|| cap_match(&preceding, None, retained_caps))
+    });
+    let selected = selected.or_else(|| {
+        let slot = named_target(operand, &before, &named, tolerances)?;
+        losses.push(
+            crate::loss::F3dLossCode::FeatureExtrudeTargetRecipeNameAssumed.note(format!(
+                "Extrude termination {} selects preceding face {slot} by the persistent name that every node of its recipe shares; neither a complete face boundary nor a stored cap confirms the face.", operand.id
+            )),
+        );
+        Some(slot)
     });
     if let Some(slot) = selected {
         operand.resolved_face_slots = vec![slot];
@@ -221,7 +232,6 @@ fn reconciled(
             face: Some((state.previous_state_id, slot)),
         }));
     }
-    let had_candidate = !matches!(face, FaceSelection::Native(_)) || !preceding.is_empty();
     operand.resolved_face_slots.clear();
     operand.resolved_active_face = None;
     if had_candidate {
@@ -233,6 +243,40 @@ fn reconciled(
         group: native.clone(),
         face: None,
     }))
+}
+
+/// The face of `named` whose neighbors the recipe of `operand` names best, or
+/// the first of several such faces in one plane.
+fn named_target(
+    operand: &DesignFaceOperand,
+    before: &AsmHistoricalTopology,
+    named: &BTreeSet<i64>,
+    tolerances: (f64, f64),
+) -> Option<i64> {
+    if named.len() < 2 {
+        return named.first().copied();
+    }
+    let closest = super::face_recipe::FaceRecipeIndex::new(before).closest_faces(operand, named);
+    let (&first, others) = closest.split_first()?;
+    if others.is_empty() {
+        return Some(first);
+    }
+    let (linear, angular) = tolerances;
+    let plane = exact_plane(before, first)?;
+    others
+        .iter()
+        .all(|slot| {
+            exact_plane(before, *slot).is_some_and(|other| {
+                (other.normal.dot(plane.normal).abs() - 1.0).abs() <= angular
+                    && other
+                        .origin
+                        .vector_from(plane.origin)
+                        .dot(plane.normal)
+                        .abs()
+                        <= linear
+            })
+        })
+        .then_some(first)
 }
 
 fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {

@@ -2447,15 +2447,15 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 ### DR-125. Counted face-target recipe without a unique historical face
 
-**Question.** Which counted bounded-face recipe clauses select a termination face when persistent references retain several preceding support faces?
+**Question.** Which face does a counted bounded-face recipe of a termination select when the prefix operand that names the recipe's face names several faces of the preceding state, or when no complete boundary of the named face binds the nodes?
 
-**Known.** A termination group identifies the face operand. The operand retains its counted recipe nodes, ordered prefix references, and state-local support contexts. A unique preceding face or convergent support context supplies a historical selection.
+**Known.** A termination group identifies the face operand. The operand retains its counted recipe nodes, ordered prefix references, and state-local support contexts. A unique preceding face or convergent support context supplies a historical selection. `f3d.md` §3.1 "Every node of a counted bounded-face recipe describes one boundary edge" gives the operand that names the face. A split of the target gives its fragments one name, and the nodes can name faces around the target that the preceding state does not hold.
 
-**Need.** Controlled face-target selections that vary the selected planar face while the body topology and other prefix references remain fixed.
+**Need.** Controlled face-target selections of one fragment of a face that an earlier feature splits, for each fragment, and of a face whose boundary changes after the selection. The body topology and the other prefix references remain fixed.
 
 **Conflict.** None.
 
-**Note.** Candidate membership, planar support, and absence of changed faces do not by themselves identify a selected face.
+**Note.** Candidate membership, planar support, and absence of changed faces do not by themselves identify a selected face. A one-sided planar termination without a stored cap in agreement takes the named face whose neighbors match the most nodes and reports `feature.extrude-target-recipe-name-assumed`. A two-sided termination does not use the operand that names the face.
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 

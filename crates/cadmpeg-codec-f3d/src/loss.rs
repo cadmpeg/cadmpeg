@@ -1332,6 +1332,9 @@ pub(crate) enum F3dLossCode {
     /// An Extrude to-face termination keeps its native group: its recipe face and
     /// the derived preceding-face set disagree and no stored cap decides.
     FeatureExtrudeTargetDisputed,
+    /// An Extrude to-face termination selects a face by the persistent name of
+    /// its recipe's face, which no complete boundary and no stored cap confirms (DR-125).
+    FeatureExtrudeTargetRecipeNameAssumed,
     /// A rectangular-pattern instance search stopped at a local cap.
     FeaturePatternInstanceSearchCapped,
     /// Design-referenced BREP blobs could not be decoded.
@@ -2551,6 +2554,9 @@ impl F3dLossCode {
             Self::FeatureShellPrefixFlagAssumed => "feature.shell-prefix-flag-assumed",
             Self::FeatureTrimMemberTypeAssumed => "feature.trim-member-type-assumed",
             Self::FeatureExtrudeTargetDisputed => "feature.extrude-target-disputed",
+            Self::FeatureExtrudeTargetRecipeNameAssumed => {
+                "feature.extrude-target-recipe-name-assumed"
+            }
             Self::FeatureFaceOperandFallbackReplacedByRecipeEdge => {
                 "feature.face-operand-fallback-replaced-by-recipe-edge"
             }
@@ -3402,6 +3408,7 @@ impl F3dLossCode {
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
             | Self::FeatureFaceOperandFallbackContradicted
             | Self::FeatureExtrudeTargetDisputed
+            | Self::FeatureExtrudeTargetRecipeNameAssumed
             | Self::FeaturePatternInstanceSearchCapped
             | Self::BrepBlobUndecoded
             | Self::MeshContainerUnjoined
@@ -4091,6 +4098,7 @@ impl F3dLossCode {
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
             | Self::FeatureFaceOperandFallbackContradicted
             | Self::FeatureExtrudeTargetDisputed
+            | Self::FeatureExtrudeTargetRecipeNameAssumed
             | Self::FeatureOccurrencePathUnresolved
             | Self::FeaturePatternInstanceSearchCapped
             | Self::AssemblyAlignmentPartial
@@ -4988,6 +4996,7 @@ mod tests {
                 "feature.face-operand-fallback-contradicted",
                 "feature.face-operand-fallback-replaced-by-recipe-edge",
                 "feature.extrude-target-disputed",
+                "feature.extrude-target-recipe-name-assumed",
                 "feature.pattern-instance-search-capped",
                 "geometry.brep-blob-undecoded",
                 "mesh.container-unjoined",
