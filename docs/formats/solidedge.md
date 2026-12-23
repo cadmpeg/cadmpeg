@@ -913,7 +913,7 @@ before the cut. In all other cases the decoder assumes a cut along the profile
 normal. A cut option value that the decoder does not state as a sheet cut stays
 as the real native option `solidedge:sheet-cutout-option`. Each sheet-metal
 cutout that the decoder reads charges `feature.sheet-cutout-assumed`, and the
-loss text names the assumption (DR-4065F).
+loss text names the assumption (DR-4532).
 
 A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first

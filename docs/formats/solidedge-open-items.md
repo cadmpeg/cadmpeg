@@ -487,7 +487,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part template and change only one of the six settings per copy. Save the template again in an earlier program version. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
 
-### DR-4065F. Cut option of a sheet-metal cutout
+### DR-4532. Cut option of a sheet-metal cutout
 
 **Question.** Which cut option values does a sheet-metal cutout store, and what does each one select? On which face of the sheet does the outline of the profile lie?
 
