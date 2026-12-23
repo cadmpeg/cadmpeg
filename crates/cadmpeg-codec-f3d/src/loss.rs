@@ -603,6 +603,10 @@ pub(crate) enum F3dLossCode {
     SheetMetalRuleControlsNative,
     /// The bend radius and K factor of a version-0 sheet-metal rule, or the thickness of a rule of a version above 1, are read from the version-1 places.
     SheetMetalRuleValuesAssumed,
+    /// A version-3 sheet-metal settings record closes only with its mask before its optional references.
+    SheetMetalSettingsMaskOrderAssumed,
+    /// The optional slots, their record types and the mask of a sheet-metal settings record do not agree with the known slot roles.
+    SheetMetalSettingsSlotRoleAssumed,
     /// The scalar of a flange or hem scope differs from the thickness of its sheet-metal rule.
     SheetMetalScopeScalarNotThickness,
     /// The operation frame of a Hem that is no version-7 record, or that does not close in the grammar of its version, is read in the layout of an `EdgeFlange`.
@@ -1989,6 +1993,12 @@ impl F3dLossCode {
             Self::SheetThicknessUnruled => "feature.sheet-thickness-unruled",
             Self::SheetMetalRuleControlsNative => "feature.sheet-metal-rule-controls-native",
             Self::SheetMetalRuleValuesAssumed => "feature.sheet-metal-rule-values-assumed",
+            Self::SheetMetalSettingsMaskOrderAssumed => {
+                "feature.sheet-metal-settings-mask-order-assumed"
+            }
+            Self::SheetMetalSettingsSlotRoleAssumed => {
+                "feature.sheet-metal-settings-slot-role-assumed"
+            }
             Self::SheetMetalScopeScalarNotThickness => {
                 "feature.sheet-metal-scope-scalar-not-thickness"
             }
@@ -2700,6 +2710,8 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalSettingsMaskOrderAssumed
+            | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
             | Self::HemEarlierFrameAssumed
             | Self::HemFormAssumed
@@ -3456,6 +3468,8 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalSettingsMaskOrderAssumed
+            | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
             | Self::HemEarlierFrameAssumed
             | Self::HemFormAssumed
@@ -4531,6 +4545,8 @@ mod tests {
                 "feature.sheet-thickness-unruled",
                 "feature.sheet-metal-rule-controls-native",
                 "feature.sheet-metal-rule-values-assumed",
+                "feature.sheet-metal-settings-mask-order-assumed",
+                "feature.sheet-metal-settings-slot-role-assumed",
                 "feature.sheet-metal-scope-scalar-not-thickness",
                 "feature.hem-earlier-frame-assumed",
                 "feature.hem-form-assumed",
