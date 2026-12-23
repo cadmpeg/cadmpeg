@@ -394,3 +394,142 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         assert_eq!(groups[1][0].half_edges()[0].curve_id, 20);
     }
 }
+
+#[test]
+fn periodic_cylinder_regions_compare_unwrapped_u_bounds_modulo_one_turn() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use std::num::NonZeroU32;
+
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("valid CylinderSurface fixture"),
+    ));
+    let tau = std::f64::consts::TAU;
+    let point = |angle: f64, z: f64| [2.0 * angle.cos(), 2.0 * angle.sin(), z];
+    let arc = |id: u32, z: f64, range: [f64; 2]| Curve {
+        id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("circle"),
+        )),
+        parameter_range: IncreasingParameterInterval::new(range),
+        source_object: None,
+    };
+    let line = |id: u32, start: [f64; 3], end: [f64; 3]| {
+        let direction = Vector3::new(end[0] - start[0], end[1] - start[1], end[2] - start[2])
+            .unit()
+            .expect("direction");
+        Curve {
+            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::from(start), direction).expect("line"),
+            )),
+            parameter_range: None,
+            source_object: None,
+        }
+    };
+    let seam_start = 6.2_f64;
+    let seam_end = 0.1_f64 + tau;
+    let first_vertices = [
+        point(seam_start, 0.0),
+        point(seam_end, 0.0),
+        point(seam_end, 1.0),
+        point(seam_start, 1.0),
+    ];
+    let second_vertices = [
+        point(0.05, 0.5),
+        point(0.25, 0.5),
+        point(0.25, 1.5),
+        point(0.05, 1.5),
+    ];
+    let curves = vec![
+        arc(10, 0.0, [seam_start, seam_end]),
+        line(11, first_vertices[1], first_vertices[2]),
+        arc(12, 1.0, [seam_start, seam_end]),
+        line(13, first_vertices[3], first_vertices[0]),
+        arc(20, 0.5, [0.05, 0.25]),
+        line(21, second_vertices[1], second_vertices[2]),
+        arc(22, 1.5, [0.05, 0.25]),
+        line(23, second_vertices[3], second_vertices[0]),
+    ];
+    let mut vertices = BTreeMap::new();
+    for (index, point) in first_vertices.into_iter().enumerate() {
+        vertices.insert(u32::try_from(index + 1).expect("vertex"), point);
+    }
+    for (index, point) in second_vertices.into_iter().enumerate() {
+        vertices.insert(u32::try_from(index + 5).expect("vertex"), point);
+    }
+    let bindings: Vec<_> = [
+        (10, 1, 2),
+        (11, 2, 3),
+        (12, 3, 4),
+        (13, 4, 1),
+        (20, 5, 6),
+        (21, 6, 7),
+        (22, 7, 8),
+        (23, 8, 5),
+    ]
+    .into_iter()
+    .map(
+        |(curve_id, start, end)| crate::topology::HalfEdgeVertexIncidence {
+            half_edge: crate::topology::HalfEdgeId {
+                curve_id,
+                side: crate::topology::Side::Zero,
+            },
+            start_vertex_id: NonZeroU32::new(start).expect("vertex"),
+            end_vertex_id: NonZeroU32::new(end),
+        },
+    )
+    .collect();
+    let incidence = bindings
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect::<BTreeMap<_, _>>();
+    let half_edge = |curve_id| crate::topology::HalfEdgeId {
+        curve_id,
+        side: crate::topology::Side::Zero,
+    };
+    let first = crate::test_support::closed_loop(
+        NonZeroU32::new(5),
+        [10, 11, 12, 13].into_iter().map(half_edge).collect(),
+    );
+    let second = crate::test_support::closed_loop(
+        NonZeroU32::new(5),
+        [20, 21, 22, 23].into_iter().map(half_edge).collect(),
+    );
+    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+        curves.iter().map(|curve| curve.id.as_str()),
+        "creo:visibgeom:curve#",
+    );
+    let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let nonlinear = BTreeSet::new();
+    let curve_evidence = NativeCurveEvidence {
+        typed_nonlinear_curve_ids: &nonlinear,
+        model_curves: &curves,
+        curve_positions: &curve_positions,
+        source_carriers: &source_carriers,
+    };
+    let regions = disjoint_native_parameter_regions_service(
+        &[&first, &second],
+        5,
+        &surface,
+        &incidence,
+        &vertices,
+        &NativePcurveCandidates::new(),
+        curve_evidence,
+    );
+    assert!(regions.is_none());
+}

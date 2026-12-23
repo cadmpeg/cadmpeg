@@ -2073,13 +2073,11 @@ fn geometry_sampled_chart_loop_polygon(
         else {
             return Ok(None);
         };
-        let Some(start_chart) = geometry_chart_point(ctx, surface, start)? else {
-            return Ok(None);
-        };
         if polygon.is_empty() {
+            let Some(start_chart) = geometry_chart_point(ctx, surface, start)? else {
+                return Ok(None);
+            };
             polygon.push(start_chart);
-        } else {
-            push_unwrapped_chart_point(surface, &mut polygon, start_chart);
         }
         let sample_count = if matches!(
             oriented,
@@ -2089,22 +2087,62 @@ fn geometry_sampled_chart_loop_polygon(
         } else {
             GEOMETRY_CHART_SAMPLE_COUNT
         };
-        for index in 1..sample_count {
-            let fraction = f64::from(index) / f64::from(sample_count);
-            let parameter = range[0] + fraction * (range[1] - range[0]);
-            let Some(point) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &oriented, parameter),
-                )?)?
-            else {
-                return Ok(None);
+        for index in 1..=sample_count {
+            let point = if index == sample_count {
+                end
+            } else {
+                let fraction = f64::from(index) / f64::from(sample_count);
+                let parameter = range[0] + fraction * (range[1] - range[0]);
+                let Some(point) =
+                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                        cadmpeg_ir::eval::decode::curve_point(ctx, &oriented, parameter),
+                    )?)?
+                else {
+                    return Ok(None);
+                };
+                let point = point.get();
+                [point.x, point.y, point.z]
             };
-            let point = point.get();
-            let Some(chart) = geometry_chart_point(ctx, surface, [point.x, point.y, point.z])?
-            else {
+            let Some(chart) = geometry_chart_point(ctx, surface, point)? else {
                 return Ok(None);
             };
             push_unwrapped_chart_point(surface, &mut polygon, chart);
+        }
+    }
+    let periodic = surface_has_periodic_u(surface);
+    let tolerance = EPS_GEOMETRY_CHART_AGREE;
+    if polygon.len() > 1 {
+        if let (Some(&first), Some(&last)) = (polygon.first(), polygon.last()) {
+            let v_agree = (last[1] - first[1]).abs()
+                <= tolerance * first[1].abs().max(last[1].abs()).max(1.0);
+            let mut u_delta = (last[0] - first[0]).abs();
+            if periodic {
+                u_delta = u_delta.rem_euclid(std::f64::consts::TAU);
+                u_delta = u_delta.min(std::f64::consts::TAU - u_delta);
+            }
+            let u_agree = u_delta <= tolerance * first[0].abs().max(last[0].abs()).max(1.0);
+            if v_agree && u_agree && (last[0] - first[0]).abs() <= tolerance {
+                polygon.pop();
+            }
+        }
+    }
+    if periodic && !polygon.is_empty() {
+        let min_u = polygon
+            .iter()
+            .map(|point| point[0])
+            .fold(f64::INFINITY, f64::min);
+        let max_u = polygon
+            .iter()
+            .map(|point| point[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        if max_u - min_u > std::f64::consts::TAU + tolerance {
+            return Ok(None);
+        }
+        let shift = -(min_u / std::f64::consts::TAU).floor() * std::f64::consts::TAU;
+        if shift != 0.0 {
+            for point in &mut polygon {
+                point[0] += shift;
+            }
         }
     }
     Ok(valid_parameter_polygon(&polygon).then_some(polygon))
@@ -2836,6 +2874,7 @@ fn disjoint_native_parameter_regions<'a>(
                 .flatten()
                 .map(|value| value.abs())
                 .fold(1.0_f64, f64::max);
+            let periodic_u = surface_has_periodic_u(face.1);
             let separated = (0..2).any(|axis| {
                 let first_min = first.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
                 let first_max = first
@@ -2847,8 +2886,17 @@ fn disjoint_native_parameter_regions<'a>(
                     .iter()
                     .map(|p| p[axis])
                     .fold(f64::NEG_INFINITY, f64::max);
-                first_max + EPS_GEOMETRY_AGREE * scale < second_min
-                    || second_max + EPS_GEOMETRY_AGREE * scale < first_min
+                let margin = EPS_GEOMETRY_AGREE * scale;
+                if axis == 0 && periodic_u {
+                    [-(std::f64::consts::TAU), 0.0, std::f64::consts::TAU]
+                        .into_iter()
+                        .all(|shift| {
+                            first_max + margin < second_min + shift
+                                || second_max + shift + margin < first_min
+                        })
+                } else {
+                    first_max + margin < second_min || second_max + margin < first_min
+                }
             });
             if !separated {
                 return Ok(None);
