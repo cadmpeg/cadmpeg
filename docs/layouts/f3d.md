@@ -1160,7 +1160,7 @@ Parsed by:
 
 ## `mirror_settings_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 44 B
+Spec §Assembly operands · layout: byte offsets · size: 44 B
 
 Offsets are relative to the record's indexed header. Further fields follow the prefix.
 

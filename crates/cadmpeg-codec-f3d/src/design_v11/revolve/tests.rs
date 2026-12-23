@@ -189,7 +189,8 @@ fn a_work_plane_target_is_a_plane() {
 /// selects the origin Y axis, or a body edge that runs along +y.
 fn turned_about(direction: UnitVector3, edge: bool) -> Stated {
     let mut scope = revolution(&turn());
-    scope.swept_selection.as_mut().unwrap().axis = Some(AxisValue {
+    let mut selected = scope.swept_selection.take().unwrap();
+    selected.axis = Some(AxisValue {
         origin: FinitePoint3::ZERO,
         direction,
     });
@@ -207,6 +208,7 @@ fn turned_about(direction: UnitVector3, edge: bool) -> Stated {
         ]);
         scope.input_states = vec![state(4, vec![side])];
     }
+    scope.swept_selection = Some(selected);
     let (identity, slot) = if edge { (900, Some(7)) } else { (41, None) };
     let mut document = Document::new([scope])
         .groups(groups())
