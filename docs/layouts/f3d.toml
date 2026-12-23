@@ -2917,11 +2917,11 @@ source = "spec"
 anchor = "Every byte that the form does not name is zero"
 
 [[record.field]]
-name = "flag"
+name = "tangent_chain"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "`+21: u8 flag`"
+anchor = "`+21: u8 tangent chain`"
 
 [[record.field]]
 name = "zero_run_2_at_22"
@@ -34264,6 +34264,44 @@ offset = 21
 type = "u32"
 source = "spec"
 anchor = "A u32 entry count, that many sixteen-byte entries, a u32 instance count equal to the pattern count"
+
+[[record]]
+name = "circular_pattern_older_payload_distribution"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
+size = 13
+note = "Offsets are relative to the byte after the counted reference run."
+
+[[record.field]]
+name = "compute_option"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
+
+[[record.field]]
+name = "seed_kind"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
+
+[[record.field]]
+name = "fixed_one"
+offset = 8
+type = "u8"
+value = 1
+source = "spec"
+anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
+
+[[record.field]]
+name = "entry_count"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel"
 
 [[record]]
 name = "rectangular_pattern_payload_prefix"
