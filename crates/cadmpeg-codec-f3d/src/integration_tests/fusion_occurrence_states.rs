@@ -16,6 +16,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
+use crate::test_support::zip_fixture::with_edited_member;
 use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-6;
@@ -324,38 +325,26 @@ fn a_capture_position_has_an_evaluation_that_a_following_sketch_reads() {
 /// The save `bytes` with the offsets of the first two entries of the ACT
 /// secondary record index exchanged, so that they do not increase.
 fn with_unordered_act_index(bytes: &[u8]) -> Vec<u8> {
-    use std::io::{Read, Write};
     const ACT_META: &str = "FusionAssetName[Active]/FusionACTSegmentType1/MetaStream.dat";
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
-    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    for ordinal in 0..archive.len() {
-        let mut entry = archive.by_index(ordinal).unwrap();
-        let name = entry.name().unwrap().to_string();
-        let mut payload = Vec::new();
-        entry.read_to_end(&mut payload).unwrap();
-        if name == ACT_META {
-            let meta = crate::metastream::parse(&payload, &name).unwrap();
-            let [first, second, ..] = meta.secondary_records.as_slice() else {
-                panic!("two secondary records");
-            };
-            let index = |offsets: [u64; 2]| {
-                [first.entity_id, offsets[0], second.entity_id, offsets[1]]
-                    .map(u64::to_le_bytes)
-                    .concat()
-            };
-            let stored = index([first.bulk_offset, second.bulk_offset]);
-            let at = payload
-                .windows(stored.len())
-                .position(|window| window == stored)
-                .expect("the secondary index");
-            payload[at..at + stored.len()]
-                .copy_from_slice(&index([second.bulk_offset, first.bulk_offset]));
-        }
-        out.start_file(name.as_str(), options).unwrap();
-        out.write_all(&payload).unwrap();
-    }
-    out.finish().unwrap().into_inner()
+    with_edited_member(bytes, ACT_META, |mut payload| {
+        let meta = crate::metastream::parse(&payload, ACT_META).unwrap();
+        let [first, second, ..] = meta.secondary_records.as_slice() else {
+            panic!("two secondary records");
+        };
+        let index = |offsets: [u64; 2]| {
+            [first.entity_id, offsets[0], second.entity_id, offsets[1]]
+                .map(u64::to_le_bytes)
+                .concat()
+        };
+        let stored = index([first.bulk_offset, second.bulk_offset]);
+        let at = payload
+            .windows(stored.len())
+            .position(|window| window == stored)
+            .expect("the secondary index");
+        payload[at..at + stored.len()]
+            .copy_from_slice(&index([second.bulk_offset, first.bulk_offset]));
+        payload
+    })
 }
 
 #[test]

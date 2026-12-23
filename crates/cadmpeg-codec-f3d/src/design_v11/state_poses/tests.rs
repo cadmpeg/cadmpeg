@@ -93,3 +93,49 @@ fn a_placement_that_differs_from_the_cursor_entry_drops_the_instance_and_those_i
     assert_eq!(poses.tracks.keys().collect::<Vec<_>>(), [&instance(&["c"])]);
     assert_at(&poses, 5, &[(&["c"], 1.0)]);
 }
+
+#[test]
+fn a_table_names_an_instance_by_the_complete_containing_chain_alone() {
+    let ids = instance(&["module", "leaf", "top"]);
+    let model = Model {
+        scope: "root",
+        owners: BTreeMap::from([
+            (ids[0].as_str(), "root"),
+            (ids[1].as_str(), "module-definition"),
+            (ids[2].as_str(), "root"),
+        ]),
+        natives: BTreeMap::from([
+            ("n10", (&ids[0], "module-definition", shifted(5.0))),
+            ("n11", (&ids[1], "leaf-definition", shifted(1.0))),
+            ("n12", (&ids[2], "leaf-definition", shifted(2.0))),
+        ]),
+        moves: BTreeSet::new(),
+        creates: BTreeSet::new(),
+        created: BTreeMap::new(),
+    };
+    let tables = StreamPoseHistories {
+        numbers: BTreeMap::from([(1, 10), (2, 11), (3, 12)]),
+        occurrences: [10, 11, 12]
+            .map(|record| (record, format!("n{record}")))
+            .into(),
+        ..StreamPoseHistories::default()
+    };
+    let named = |path: &[u64], numbers: &[u32]| {
+        let history = PoseHistory {
+            path_record_indices: path.to_vec(),
+            path_numbers: numbers.to_vec(),
+            cursor: Some(0),
+            entries: Vec::new(),
+        };
+        model.instance(&tables, &history)
+    };
+    // The leaf sits in the module: a chain that omits the module is older.
+    assert_eq!(named(&[], &[1, 2]), Some(ids[..2].to_vec()));
+    assert_eq!(named(&[], &[2]), None);
+    assert_eq!(named(&[11], &[]), None);
+    assert_eq!(named(&[11], &[2]), None);
+    assert_eq!(named(&[], &[3, 2]), None);
+    // An occurrence of the root component has a chain of one.
+    assert_eq!(named(&[], &[3]), Some(ids[2..].to_vec()));
+    assert_eq!(named(&[12], &[]), Some(ids[2..].to_vec()));
+}

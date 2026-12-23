@@ -2,11 +2,12 @@
 //! CC0 Fusion saves of component occurrences whose placements are set when the
 //! occurrence is created or moved after it.
 
-use std::io::{Cursor, Read, Write};
+use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
+use crate::test_support::zip_fixture::with_edited_member;
 use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-9;
@@ -185,15 +186,10 @@ fn renumbered(archive: &[u8], target: u64, (from, to): (u32, u32)) -> Vec<u8> {
         run
     };
     let (from, to) = (run(from), run(to));
-    let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
-    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Deflated);
-    for index in 0..source.len() {
-        let mut entry = source.by_index(index).unwrap();
-        let name = entry.name().unwrap().into_owned();
-        let mut payload = Vec::new();
-        entry.read_to_end(&mut payload).unwrap();
-        if name.ends_with("FusionACTSegmentType1/BulkStream.dat") {
+    with_edited_member(
+        archive,
+        "FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
+        |mut payload| {
             let found = payload
                 .windows(from.len())
                 .enumerate()
@@ -204,11 +200,9 @@ fn renumbered(archive: &[u8], target: u64, (from, to): (u32, u32)) -> Vec<u8> {
                 panic!("{} ACT records have the number", found.len());
             };
             payload[at..at + to.len()].copy_from_slice(&to);
-        }
-        out.start_file(name, options).unwrap();
-        out.write_all(&payload).unwrap();
-    }
-    out.finish().unwrap().into_inner()
+            payload
+        },
+    )
 }
 
 /// Two ACT instance records have the number of `B:1`, so the number names
