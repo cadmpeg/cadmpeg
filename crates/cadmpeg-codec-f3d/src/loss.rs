@@ -342,6 +342,15 @@ pub(crate) enum F3dLossCode {
     /// or holds a refused flag or value. The feature states no range for that
     /// freedom.
     AssemblyJointLimitsUnread,
+    /// Joint features whose motion record stores another maximum of a rotation
+    /// than the joint record. The feature states the range of the joint record.
+    AssemblyJointLimitsAssumed,
+    /// Joint features with a freedom that is driven to a stored value. The
+    /// value is a native option and the expression stays in the native record.
+    AssemblyJointDriveNative,
+    /// Joint motion records whose members do not follow the member grammar.
+    /// Their freedom entries are found by their bytes.
+    AssemblyJointMotionRecordAssumed,
     /// Projected Design assembly joints whose operand paths carry occurrence
     /// identity pairs of unknown effect on the joint, retained natively.
     AssemblyOperandPathPairsNative,
@@ -1734,6 +1743,9 @@ impl F3dLossCode {
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
             Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
+            Self::AssemblyJointLimitsAssumed => "assembly.joint-limits-assumed",
+            Self::AssemblyJointDriveNative => "assembly.joint-drive-native",
+            Self::AssemblyJointMotionRecordAssumed => "assembly.joint-motion-record-assumed",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
             Self::AssemblyOperandDescentAmbiguous => "assembly.operand-descent-ambiguous",
@@ -2785,6 +2797,9 @@ impl F3dLossCode {
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointLimitsUnread
+            | Self::AssemblyJointLimitsAssumed
+            | Self::AssemblyJointDriveNative
+            | Self::AssemblyJointMotionRecordAssumed
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -3866,6 +3881,9 @@ impl F3dLossCode {
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointLimitsUnread
+            | Self::AssemblyJointLimitsAssumed
+            | Self::AssemblyJointDriveNative
+            | Self::AssemblyJointMotionRecordAssumed
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -4260,6 +4278,9 @@ mod tests {
                 "assembly.joint-motion-assumed-rigid",
                 "assembly.joint-angular-limits-native",
                 "assembly.joint-limits-unread",
+                "assembly.joint-limits-assumed",
+                "assembly.joint-drive-native",
+                "assembly.joint-motion-record-assumed",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
                 "assembly.operand-descent-ambiguous",

@@ -625,6 +625,106 @@ fn a_flange_up_to_an_object_states_its_target_and_offset() {
     };
     assert_eq!(names(target), [121]);
     assert_eq!(*offset, mm(1.0, Length::new));
+    assert_eq!(flange(&stated).height_datum, None);
+    assert_eq!(
+        sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:height_datum")],
+        NativeOption::Integer(Dimension::Literal(1))
+    );
+}
+
+#[test]
+fn a_reference_framed_flange_up_to_an_object_states_no_distance() {
+    let located = |value| Some(Located { value, offset: 0 });
+    let stored = DesignReferenceEdgeFlange {
+        height_owner: located(20),
+        height_offset_owner: located(40),
+        height_target_group: located(120),
+        flipped: Some(Located {
+            value: true,
+            offset: 0,
+        }),
+        ..DesignReferenceEdgeFlange::default()
+    };
+    let stated = flange_document(DesignScopePayload::EdgeFlange(
+        DesignEdgeFlangeScope::ReferenceFramed(stored),
+    ))
+    .groups([group(2, 120, &[121], DesignOperandRole::ROLE_0X21)])
+    .stated();
+    let Some(FlangeHeight::UpTo { target, offset }) = &flange(&stated).height else {
+        panic!("expected a target")
+    };
+    assert_eq!(names(target), [121]);
+    assert_eq!(*offset, mm(1.0, Length::new));
+    assert!(stated.lost("the flipped side of the wall"));
+    assert_eq!(
+        sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:flange_flipped")],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+}
+
+#[test]
+fn an_unnamed_height_datum_beside_an_object_is_charged() {
+    let located = |value| Some(Located { value, offset: 0 });
+    for (code, charged) in [(1, false), (2, false), (3, false), (4, true)] {
+        let stored = DesignReferenceEdgeFlange {
+            height_owner: located(20),
+            height_offset_owner: located(40),
+            height_target_group: located(120),
+            height_datum: located(code),
+            ..DesignReferenceEdgeFlange::default()
+        };
+        let stated = flange_document(DesignScopePayload::EdgeFlange(
+            DesignEdgeFlangeScope::ReferenceFramed(stored),
+        ))
+        .groups([group(2, 120, &[121], DesignOperandRole::ROLE_0X21)])
+        .stated();
+        assert_eq!(stated.lost("the height datum"), charged, "{code}");
+        assert_eq!(
+            sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:height_datum")],
+            NativeOption::Integer(Dimension::Literal(i64::from(code)))
+        );
+    }
+}
+
+#[test]
+fn a_height_target_in_a_group_of_another_role_states_no_height() {
+    let located = |value| Some(Located { value, offset: 0 });
+    let stored = DesignReferenceEdgeFlange {
+        height_owner: located(20),
+        height_offset_owner: located(40),
+        height_target_group: located(110),
+        ..DesignReferenceEdgeFlange::default()
+    };
+    let stated = flange_document(DesignScopePayload::EdgeFlange(
+        DesignEdgeFlangeScope::ReferenceFramed(stored),
+    ))
+    .stated();
+    assert!(stated.lost("the height"));
+    assert_eq!(flange(&stated).height, None);
+}
+
+#[test]
+fn an_unread_flange_with_an_object_offset_states_no_height() {
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let document = |role: &str| {
+        flange_document(DesignScopePayload::EdgeFlange(
+            DesignEdgeFlangeScope::Unresolved,
+        ))
+        .parameter(
+            "FlangeHeight",
+            length.clone(),
+            ParameterValue::Number(real(5.0)),
+        )
+        .parameter(role, length.clone(), ParameterValue::Number(real(3.0)))
+        .stated()
+    };
+    let bounded = document("ToObjectOffset");
+    assert!(bounded.lost("the height"));
+    assert_eq!(flange(&bounded).height, None);
+    assert!(matches!(
+        flange(&document("BendRadius")).height,
+        Some(FlangeHeight::Distance(_))
+    ));
 }
 
 #[test]
