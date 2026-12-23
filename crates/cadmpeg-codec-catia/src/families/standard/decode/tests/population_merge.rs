@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Give-up charges a later standard population carries into the merged report.
+//! Losses a later standard population carries into the merged report.
 
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{dropped_with, needs, record_undecoded_kind, Cause, GivenUpRecord};
 
-use crate::families::standard::decode::merge_population_give_ups;
-use crate::test_support::test_topology::{push_vertex_table, FBB_ROW};
+use crate::families::standard::decode::merge_population_losses;
 
 fn id(text: &str) -> Identity {
     Identity::new(text).expect("a typed id")
@@ -22,7 +21,7 @@ fn a_population_merge_keeps_and_rescopes_its_give_ups_and_dropped_records() {
     let dropped = dropped_with(id("catia:standard:loop#7"), id("catia:standard:face#3"));
     let summary = crate::loss::CatiaLossCode::GeometryCarrierSummary.note("population summary");
     let mut merged = Vec::new();
-    merge_population_give_ups(&mut merged, vec![charge, summary, dropped], "population-1")
+    merge_population_losses(&mut merged, vec![charge, summary, dropped], "population-1")
         .expect("rescope the population give-ups");
 
     let [charge, dropped] = merged.as_slice() else {
@@ -49,6 +48,21 @@ fn a_population_merge_keeps_and_rescopes_its_give_ups_and_dropped_records() {
 }
 
 #[test]
+fn a_later_population_keeps_a_counted_loss_under_its_name() {
+    let counted = crate::loss::CatiaLossCode::GeometryFaceLocalFreeformNotTransferred
+        .note("3 faces have no surface.");
+    let file =
+        crate::loss::CatiaLossCode::GeometryCarrierSummary.note("The file states its carriers.");
+    let mut merged = Vec::new();
+    merge_population_losses(&mut merged, vec![counted, file], "population-2")
+        .expect("keep the counted loss");
+    let [kept] = merged.as_slice() else {
+        panic!("the counted loss: {merged:?}");
+    };
+    assert_eq!(kept.message, "population-2: 3 faces have no surface.");
+}
+
+#[test]
 fn multi_population_selections_pair_vertex_rosters_in_logical_stream_order() {
     use crate::container::{DIR_MAGIC, OUTER_MAGIC};
 
@@ -61,16 +75,19 @@ fn multi_population_selections_pair_vertex_rosters_in_logical_stream_order() {
     }
     pop_main.extend_from_slice(&[0, 0, 0, 1, 0, 2]);
     for _ in 0..2 {
-        pop_main.extend_from_slice(&FBB_ROW);
+        pop_main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
     }
     pop_main.extend_from_slice(&[0x01, 0x01, 1, 0x02, 2, 0, 0, 0, 1]);
     pop_main.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0, 0, 0]);
     pop_main.extend_from_slice(&[0x01, 0x02, 0]);
     pop_main.extend_from_slice(&[0x10, 0x24, 0x04, 0xff, 0xff, 0, 0, 0]);
-    push_vertex_table(
-        &mut pop_main,
-        &[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
-    );
+    pop_main.extend_from_slice(&[0x01, 0x06, 3]);
+    for xyz in [[0.0f32, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]] {
+        pop_main.extend_from_slice(&[0x05, 0x08, 0x01]);
+        for v in xyz {
+            pop_main.extend_from_slice(&v.to_le_bytes());
+        }
+    }
 
     let mut main = pop_main.clone();
     main.push(0x00);
