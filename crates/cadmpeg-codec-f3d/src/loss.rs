@@ -721,10 +721,12 @@ pub(crate) enum F3dLossCode {
     ParameterUnitUntyped,
     /// Material Distance properties retain unit tags without a length conversion.
     MaterialDistanceUnitUntyped,
-    /// A face material GUID names distinct visual tokens without a selection rule.
+    /// The entries of a face material GUID differ, or none is known to belong to the body of the face.
     FaceAppearanceAmbiguous,
-    /// Face assignments name visual tokens that no decoded appearance has, or that several have that differ.
+    /// Face assignments select no single decoded appearance or face.
     FaceAppearanceUnresolved,
+    /// Faces have an appearance entry that is not read.
+    FaceAppearanceUnread,
     /// Bodies do not state an appearance whose visual token their records store.
     BodyAppearanceUnread,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
@@ -2085,6 +2087,7 @@ impl F3dLossCode {
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
+            Self::FaceAppearanceUnread => "material.face-appearance-unread",
             Self::BodyAppearanceUnread => "material.body-appearance-unread",
             Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
             Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
@@ -3083,6 +3086,7 @@ impl F3dLossCode {
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
             | Self::FaceAppearanceUnresolved
+            | Self::FaceAppearanceUnread
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
@@ -4096,6 +4100,7 @@ impl F3dLossCode {
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
             | Self::FaceAppearanceUnresolved
+            | Self::FaceAppearanceUnread
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
@@ -4647,6 +4652,7 @@ mod tests {
                 "material.distance-unit-untyped",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
+                "material.face-appearance-unread",
                 "material.body-appearance-unread",
                 "material.body-presentation-version-assumed",
                 "material.body-appearance-owner-assumed",
