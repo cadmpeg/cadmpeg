@@ -1299,7 +1299,7 @@ Spacing uses each explicit per-gap value, then a repeating multi-value `SpacingP
 the `Offset` fallback. The suffixed properties provide the same rules for the second linear
 direction. A PolarPattern in Extent mode whose `Angle` is 360 degrees divides the turn into
 `Occurrences` gaps, so no instance repeats the first; it projects as a fit of the count into
-the whole turn. Below 360 degrees the angle is the span from the first instance to the last,
+the whole turn, and the native option `fcstd:Angle` holds the angle. Below 360 degrees the angle is the span from the first instance to the last,
 divided into `Occurrences` minus one gaps. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
 greater than one; a persisted Mode2 has no effect when that occurrence count is one. Linear and
 polar `Occurrences` use an `App::PropertyIntegerConstraint` carrier with direct `Integer` values

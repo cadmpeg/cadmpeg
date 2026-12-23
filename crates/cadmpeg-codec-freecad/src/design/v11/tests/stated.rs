@@ -1071,8 +1071,13 @@ fn a_face_maker_kept_as_an_option_does_not_mark_the_feature() {
     }
 }
 
-/// The run of a polar pattern in a Body, and its `Spacings`.
+/// The spacing of the run of a polar pattern in a Body.
 fn polar(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
+    polar_pattern(mode, occurrences, spacings)["layout"]["value"]["angular"]["spacing"].clone()
+}
+
+/// A polar pattern in a Body with an `Angle` of 360 degrees and `Spacings`.
+fn polar_pattern(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
     let stored = [
         linked_list("Originals", &["Seed"]),
         vector("Axis", [0.0, 0.0, 1.0]),
@@ -1093,7 +1098,7 @@ fn polar(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
             &list_entry(u32::try_from(spacings.len()).unwrap(), spacings),
         )],
     );
-    operation(&ir, "Pattern")["value"]["layout"]["value"]["angular"]["spacing"].clone()
+    operation(&ir, "Pattern")["value"].clone()
 }
 
 #[test]
@@ -1104,6 +1109,20 @@ fn a_whole_turn_fits_its_instances_into_the_turn() {
         spacing["value"]["count"]["value"],
         json!("fcstd:design:parameter#Pattern:Occurrences")
     );
+}
+
+#[test]
+fn a_whole_turn_keeps_its_angle_bound_to_the_pattern() {
+    let pattern = polar_pattern(0, 6, &[-1.0; 5]);
+    let angle = &pattern["native_options"]["fcstd:Angle"];
+    assert_eq!(angle["kind"], json!("angle"));
+    assert_eq!(
+        angle["value"]["value"],
+        json!("fcstd:design:parameter#Pattern:Angle")
+    );
+    // One instance has no gap, so the angle stays its span.
+    let single = polar_pattern(0, 1, &[]);
+    assert!(single["native_options"].get("fcstd:Angle").is_none());
 }
 
 #[test]
