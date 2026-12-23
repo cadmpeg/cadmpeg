@@ -1493,6 +1493,18 @@ enum BinaryUnitSelection {
     Conflicting,
 }
 
+fn unit_length_name_mm(name: &str) -> Option<f64> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "mm" => 1.0,
+        "cm" => 10.0,
+        "m" => 1000.0,
+        "in" | "inch" => 25.4,
+        "ft" | "foot" => 304.8,
+        "um" | "micron" => 0.001,
+        _ => return None,
+    })
+}
+
 fn unit_system_from_length_scale_mm(
     scale: cadmpeg_ir::scalar::PositiveReal,
 ) -> legacy::PrincipalUnitSystem {
@@ -3024,13 +3036,20 @@ pub(crate) fn scan_bytes<'a>(
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
     let census = geom_census(sections)?;
-    let unit_heap_scale = primitives
-        .double_xar_tables
+    let unit_heap_scale = expanded_sections
         .iter()
-        .find(|table| table.section_name.contains("UnitSystemDef_L03"))
-        .and_then(|table| table.entries.first())
-        .and_then(crate::double_xar::DoubleXarSlot::value)
-        .map(|metres| metres * 1000.0)
+        .find(|section| section.name.contains("UnitSystemDef_L03"))
+        .and_then(|section| crate::double_xar::unit_length_name(&section.data))
+        .and_then(|name| unit_length_name_mm(&name))
+        .or_else(|| {
+            primitives
+                .double_xar_tables
+                .iter()
+                .find(|table| table.section_name.contains("UnitSystemDef_L03"))
+                .and_then(|table| table.entries.first())
+                .and_then(crate::double_xar::DoubleXarSlot::value)
+                .map(|metres| metres * 1000.0)
+        })
         .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
         .and_then(cadmpeg_ir::scalar::PositiveReal::new);
     let principal_unit = match binary_principal_unit(&data) {
