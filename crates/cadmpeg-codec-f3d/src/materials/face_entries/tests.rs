@@ -55,9 +55,32 @@ fn an_entry_references_the_protein_asset_manager() {
         type_guid: Some("702B9CD2-537C-429E-8CC4-22BEEEB98C37"),
         ..TYPED
     };
-    for entry in [other_type, FaceEntry { target: 2, ..TYPED }] {
+    for entry in [other_type, FaceEntry { target: 0, ..TYPED }] {
         assert_eq!(counts(&entry.bytes()), (0, 0, 0));
     }
+    for type_guid in [None, TYPED.type_guid] {
+        let entry = FaceEntry {
+            target: 5,
+            type_guid,
+            ..TYPED
+        };
+        assert_eq!(counts(&entry.bytes()), (1, 0, 0), "{type_guid:?}");
+    }
+}
+
+/// A face GUID, bytes that are no colour, and a reference to any record can
+/// stand in another structure.
+#[test]
+fn a_reference_without_a_type_or_a_colour_is_no_entry() {
+    let entry = FaceEntry {
+        type_guid: None,
+        color: [2.0, 0.0, 0.0],
+        target: 5,
+        ..TYPED
+    };
+    let bytes = entry.bytes();
+    assert_eq!(counts(&bytes), (0, 0, 1));
+    assert_eq!(counts(&bytes[..bytes.len() - 1]), (0, 0, 0));
 }
 
 /// The face GUID, the colour, and the reference identify an entry.

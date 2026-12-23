@@ -11,12 +11,10 @@ use super::{
     FaceAppearanceAssignment,
 };
 use crate::bytes::{lp_utf16_bounded, take_reference};
-use crate::records::presentation::{APPEARANCE_LIBRARY_ID, GUID_LEN};
+use crate::records::presentation::{
+    APPEARANCE_LIBRARY_ID, GUID_LEN, PROTEIN_ASSET_MANAGER_TYPE_GUID,
+};
 use crate::records::references::DesignVisualToken;
-
-/// The Protein asset manager record, which each face entry references.
-const PROTEIN_ASSET_MANAGER: u64 = 1;
-const PROTEIN_ASSET_MANAGER_TYPE_GUID: &str = "2C54F6D6-5C2B-4C4A-89A2-2AB486EF152D";
 
 /// The type versions of a body-presentation record in which a face entry can
 /// have an inline type GUID.
@@ -69,17 +67,19 @@ impl FaceEntry {
         let color = normalized_color(bytes, color_at);
         let mut cursor = color_at + 4 * size_of::<f32>();
         let (target, type_guid) = take_reference(bytes, &mut cursor)?.into_local()?;
-        if target != PROTEIN_ASSET_MANAGER
+        if !u32::try_from(target).is_ok_and(|target| target != 0)
             || type_guid
                 .is_some_and(|guid| !guid.eq_ignore_ascii_case(PROTEIN_ASSET_MANAGER_TYPE_GUID))
         {
             return None;
         }
-        Some(Self {
+        let has_type_guid = type_guid.is_some();
+        let named = NamedAppearance::at(bytes, cursor);
+        (has_type_guid || color.is_some() || named.is_some()).then_some(Self {
             face_guid,
             color,
-            has_type_guid: type_guid.is_some(),
-            named: NamedAppearance::at(bytes, cursor),
+            has_type_guid,
+            named,
         })
     }
 

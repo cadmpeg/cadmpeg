@@ -153,7 +153,7 @@ fn legacy_face_appearance_assignment_rejects_partial_and_malformed_envelopes() {
         .expect("fixture UTF-16 code-unit count fits u32")
         .len()
         + 4 * size_of::<f32>();
-    malformed[carrier_at + 2] = 1;
+    malformed[carrier_at + 5] = 1;
     assert!(crate::materials::face_appearance_assignments(&malformed).is_empty());
 }
 

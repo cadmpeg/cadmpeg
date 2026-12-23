@@ -1096,7 +1096,7 @@ The 21-slot record form of feature-label class `0009faf4d1110b2e60008eb801f31bb0
 
 The extrusion construction rules above describe feature-label class `3111a90cd0118b83000819b00524dc09`. Feature-label class `f0a497e5d411d8841000faa5bba647b5` identifies a surface extrusion. Its form stores 30 property slots, or 31 slots whose slot 30 is null. It stores a part-operation enumeration with type value 5 and value 5 in slot 0. Slots 1 and 23 select the same boundary patch. Slot 16 selects a surface-body record of type `474d8790d011f8d10008cabc0663dc09`; slot 26 is null. The boundary patch selects a kernel profile body through its profile-selection and kernel-entity-link records. The selected body contains an open or closed wire.
 
-The surface extrusion uses the direction, extent, termination-target, and dimension slots of the extrusion form above. Boolean slot 3 has the solid-extrusion polarity: true reverses the stored direction and false keeps it. Extent value 2 with a true symmetric Boolean is a symmetric distance about the profile plane. Every other extent is one-sided from the profile plane: a fixed distance (value 1) that runs the slot-4 length along the travel direction from the profile plane, through-all (value 5), or to a plane face (value 7, with the termination flag and plane surface of the extrusion face target). A fixed-distance form whose slot-5 taper angle is nonzero stays native. The stored sheet body of a fixed-distance form spans the slot-4 length along the travel direction from the profile plane. The face-to-face from-to extent (value 6) starts at the face that the termination flag in slot 10 and the plane surface in slot 17 record, and ends at the face that the termination flag in slot 13 and the plane surface in slot 18 record; both flags have value 1. The face planes need not be perpendicular to the travel direction. The travel direction crosses both planes. The travel line through every profile point meets the start plane before the end plane, and the sheet spans from the start plane to the end plane along the travel direction. The reader states each form-25 plane of that span as the extent and does not charge `feature.extrusion-target-face-native` for it. Slots 8, 9, 12, and 26 are null, and slots 10 and 17 are null in every other extent. Slot 14 is null, or it selects the surface-body wrapper that an earlier new-body solid extrusion stores in its result collection; that wrapper differs from the slot-16 wrapper. The form with a non-null slot 14 has the through-all extent. With a null slot 14, the feature has no input body. With a non-null slot 14, the through-all extent ends at the far side of the selected solid body, measured from the profile plane along the travel direction, with the solid body as it stands at the history position of the feature. In both forms the surface body in slot 16 is a new sheet body, and it is the result of the feature. Each profile selection of the boundary patch has value 0. The profile is the selection of the boundary patch in the consumed sketch; it does not state whether a closed ring is filled. The reader states that selection when the consumed sketch has a neutral graph. It reports `feature.extrusion-profile-native` when the sketch has no neutral graph.
+The surface extrusion uses the direction, extent, termination-target, and dimension slots of the extrusion form above. Boolean slot 3 has the solid-extrusion polarity: true reverses the stored direction and false keeps it. Extent value 2 with a true symmetric Boolean is a symmetric distance about the profile plane. Every other extent is one-sided from the profile plane: a fixed distance (value 1) that runs the slot-4 length along the travel direction from the profile plane, through-all (value 5), or to a plane face (value 7, with the termination flag and plane surface of the extrusion face target). A fixed-distance form whose slot-5 taper angle is nonzero stays native. The stored sheet body of a fixed-distance form spans the slot-4 length along the travel direction from the profile plane. The face-to-face from-to extent (value 6) starts at the face that the termination flag in slot 10 and the plane surface in slot 17 record, and ends at the face that the termination flag in slot 13 and the plane surface in slot 18 record; both flags have value 1. The face planes need not be perpendicular to the travel direction. The travel direction crosses both planes. The travel line through every profile point meets the start plane before the end plane, and the sheet spans from the start plane to the end plane along the travel direction. The reader states each form-25 plane of that span as the extent and does not charge `feature.extrusion-target-face-native` for it. Slots 8, 9, 12, and 26 are null, and slots 10 and 17 are null in every other extent. Slot 14 is null, or it selects the surface-body wrapper that an earlier new-body solid extrusion stores in its result collection; that wrapper differs from the slot-16 wrapper. The form with a non-null slot 14 has the through-all extent. With a null slot 14, the feature has no input body. With a non-null slot 14, the through-all extent ends at the far side of the selected solid body, measured from the profile plane along the travel direction, with the solid body as it stands at the history position of the feature. In both forms the surface body in slot 16 is a new sheet body, and it is the result of the feature. Each profile selection of the boundary patch has value 0. The profile is the selection of the boundary patch in the consumed sketch; it does not state whether a closed ring is filled. A boundary patch with one profile selection can select a kernel wire that is an open path. When each edge of that path covers one whole curve of the consumed sketch, those curves are the profile, in path order. The reader states them. In every other case it states the selection when the consumed sketch has a neutral graph. It reports `feature.extrusion-profile-native` when the sketch has no neutral graph.
 
 A rectangular pattern of a surface extrusion stores one generated instance for each copy that is not the seed. The instance is a generic feature record. Its label has the surface-extrusion class and an empty participant list, and the rectangular-pattern label lists the instance. The record has value 0, outline value 3, 4, or 9, and content-header flags `0x6200` or `0x6604`. Its property list has marker 2 and metadata `[4, 0]` or `[4, 16]`, and four qualified references. Slots 0, 1, and 2 are integer variables of type `dfd51dbbd1116e72000817bd0663dc09` with `name_value` 0 and equal nominal and model words. Slot 1 equals the content-header source index of one seed that the pattern record's participant list names. Slot 2 equals the content-header source index of the pattern. Slot 3 selects a surface-body wrapper of type `474d8790d011f8d10008cabc0663dc09` whose body reference is nonzero and unqualified. An instance with no browser history placement is not a separate history feature: the pattern states the operation. Slot 0, the extra bits of flag word `0x6604`, and the geometry of the copy have no further reading. An instance listed by a mirror, and an instance that the browser places as its own feature, stay native.
 
@@ -1359,6 +1359,42 @@ A browser work axis with a nonzero span has an exact datum-axis value: the line 
 The participants of a pattern-feature record are its seed features.
 
 Content-header flag bit 2 (`0x4`) marks a suppressed feature, pattern-feature, or sketch record. Flag bit 19 (`0x80000`) marks a feature, pattern-feature, or sketch record below the end-of-part marker.
+
+Variable edge fillets use slot 1 instead of slot 0. Slot 1 names a
+`50a87acad211522d00083eab1b14dc09` type-2 reference collection. Each member
+is a `b2e999b7d211522d00083eab1b14dc09` set. After the content header, the
+set stores three references in order: edge collection, station list, and
+Boolean control. The decoder admits a false set control with the
+constant edge-fillet continuity reading. The property vector has at least
+16 slots, or 15 where the constant edge fillet stores 15; slots 0 and 10 are
+null. Slot 11 has Fillet enumeration type 2, value 0. Slots 2, 3, 4, 5, and 8
+use the explicit-selection Boolean reading of the constant edge fillet. Other
+Boolean meanings and interpolation are charged as
+`feature.variable-fillet-controls-assumed`; the stored Boolean values remain
+in source options.
+
+The station list has type `12316ebad211de2c00083eab1b14dc09`. Its content
+header precedes two type-2 reference lists. The first has at least two
+members and metadata `[count, 16]`, where count equals its member count.
+The second is empty. Each `2c9ab991d211de2c00083eab1b14dc09` station stores
+three references after its content header: work point, radius parameter,
+and edge item. The work point uses internal centimetres. The radius is zero
+or a positive length, at least one station of a set has a positive radius, and
+each radius keeps its parameter binding. The set edge collection has one edge
+item, which lists one selector, and the station edge item must equal it. A set
+with several edges is refused because chain order is not proved. One station,
+an invalid list count, and unresolved operands also retain the feature
+natively with the operand refusal reason.
+
+The edge selector joins its stored edge revision in the input state, as the
+selector of a constant edge fillet does. A generated edge name alone does not
+state the edge ends, so it does not replace this join. Each station is a CADIR
+point. A point that is at an end of the joined input edge, within 1e-5 mm,
+agrees with the edge. For another point, and for an edge that does not join,
+the most likely reading is that the work point is on the edge of the station
+record; the reader charges `feature.variable-fillet-station-assumed`. An edge
+that does not join keeps its native selection. CADIR stations leave
+interpolation and chain start unspecified.
 
 ### 13.2 Loft and sweep operands
 

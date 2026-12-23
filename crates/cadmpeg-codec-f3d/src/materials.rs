@@ -37,7 +37,9 @@ use cadmpeg_protein::{
 };
 
 use crate::bytes::zero_fill_to;
-use crate::bytes::{is_guid_prefix, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_utf8};
+use crate::bytes::{
+    is_guid_prefix, local_reference_target, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_utf8,
+};
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
 use crate::records::presentation::{
@@ -2065,8 +2067,8 @@ fn is_face_to_visual_gap(gap: Option<&[u8]>) -> bool {
         gap.len() == 28
             && gap.get(0..12) == Some(&[0; 12])
             && gap.get(12..16) == Some(&1_f32.to_le_bytes())
-            && gap.get(16..18) == Some(&[1, 1])
-            && gap.get(18..28) == Some(&[0; 10])
+            && local_reference_target(gap, 16, false).is_some_and(|target| target != 0)
+            && gap.get(27) == Some(&0)
     })
 }
 

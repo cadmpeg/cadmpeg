@@ -819,7 +819,7 @@ fn edge_flange_rows_preserve_wire_and_reject_parallel_mismatch() {
             invalid.thickness_copy = radius;
             let error =
                 crate::records::feature::sheet_metal::DesignEdgeFlangeOperation::try_from(invalid)
-                    .expect_err("invalid bend radius");
+                    .expect_err("invalid thickness");
             assert!(error.contains("thickness_copy"));
         }
         for mode in [
@@ -1698,23 +1698,24 @@ fn scope_history_state_offset_is_derived_and_wire_mismatches_are_rejected() {
 }
 
 #[test]
-fn bend_radius_requires_a_positive_finite_value() {
+fn thickness_copy_requires_a_positive_finite_value() {
     for value in [0.0, -0.0, -1.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         assert!(cadmpeg_ir::scalar::PositiveReal::new(value).is_none());
     }
     for radius in [f64::MIN_POSITIVE, 0.25, f64::MAX] {
-        let value = cadmpeg_ir::scalar::PositiveReal::new(radius).expect("positive finite radius");
+        let value =
+            cadmpeg_ir::scalar::PositiveReal::new(radius).expect("positive finite thickness");
         assert_eq!(value.get(), radius);
         let wire = cadmpeg_core::json!({
             "edge_wrapper_record_index": 1, "edge_group_record_index": 2,
             "edge_operand_record_index": 5, "aggregate_group_record_index": 6,
             "aggregate_operand_record_index": 9,
-            "parameter_owners": {"kind": "gap_length", "gap_owner_record_index": 10, "length_owner_record_index": 11},
+            "parameter_owners": {"gap": 10, "length": 11}, "form": "flat", "frame": "version_seven",
             "settings_record_index": 12, "thickness_copy": radius, "thickness_copy_offset": 100,
             "bend_position": "adjacent", "flipped": false
         });
         let operation: crate::records::feature::sheet_metal::DesignHemOperation =
-            json_wire::from_value(wire.clone()).expect("valid radius");
+            json_wire::from_value(wire.clone()).expect("valid thickness");
         assert_eq!(operation.thickness_copy.get(), radius);
         assert_eq!(json_wire::to_value(operation).expect("serialize hem"), wire);
         for invalid in [0.0, -1.0] {
@@ -1723,7 +1724,7 @@ fn bend_radius_requires_a_positive_finite_value() {
             let error = json_wire::from_value::<
                 crate::records::feature::sheet_metal::DesignHemOperation,
             >(bad)
-            .expect_err("invalid bend radius");
+            .expect_err("invalid thickness");
             assert!(error.to_string().contains("thickness_copy"));
         }
     }

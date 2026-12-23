@@ -18,6 +18,7 @@ fn part_copy_linked_stored_and_wrong_class() {
             valid_source,
             linked,
             suppressed: false,
+            older_classes: false,
         }]);
         let result = SolidEdgeCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -76,6 +77,7 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
         valid_source: true,
         linked: false,
         suppressed,
+        older_classes: false,
     };
     let copy = || copy_state(false);
     let change = || test_support::Feature::Part("JMProtrusionFunction");
@@ -136,5 +138,93 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
                     && loss.message.contains("result body")
             }));
         }
+    }
+}
+
+#[test]
+fn part_copy_document_reads_under_both_class_names_and_needs_a_whole_link() {
+    use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+    let whole = test_support::link_stream(["source.par", "source.par"], [None, None]);
+    let header = crate::layout::link_stream_header::LEN;
+    for older_classes in [false, true] {
+        for (stream, stated) in [
+            (whole.clone(), true),
+            (whole[..header + 4].to_vec(), false),
+            (Vec::new(), false),
+        ] {
+            let features = [test_support::Feature::PartCopy {
+                plane: false,
+                valid_source: true,
+                linked: true,
+                suppressed: false,
+                older_classes,
+            }];
+            let bytes = test_support::feature_document_streams(
+                &features,
+                None,
+                &[],
+                &[("JSite4000/\u{1}Ole", stream)],
+            );
+            let result = SolidEdgeCodec
+                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+                .unwrap();
+            let FeatureOperation::Stored {
+                origin: StoredOrigin::Linked(link),
+                ..
+            } = &result.ir().design.features[0].definition.operation
+            else {
+                panic!("expected linked stored body")
+            };
+            assert_eq!(link.document.is_some(), stated, "{older_classes}");
+            assert_eq!(
+                result.report().losses.iter().any(|loss| {
+                    loss.code.local_code() == "feature.part-copy-unread"
+                        && loss.message.contains("external document")
+                }),
+                !stated
+            );
+        }
+    }
+}
+
+#[test]
+fn part_copy_result_body_reads_the_design_role_of_an_older_entry() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    for (kind, resolved) in [(1, true), (2, false)] {
+        let bytes = test_support::feature_document_streams(
+            &[test_support::Feature::PartCopy {
+                plane: false,
+                valid_source: true,
+                linked: false,
+                suppressed: false,
+                older_classes: true,
+            }],
+            None,
+            &[],
+            &[
+                (
+                    "PARASOLID/STREAM0.P_B",
+                    test_support::role_partition_with_identifier(
+                        "MONIKER/BODY_ID_ATTRIB",
+                        "SE 7.0.0.1",
+                        Some(7.0),
+                    ),
+                ),
+                (
+                    "PartsLiteData",
+                    test_support::older_body_entry(0x0800, kind, 7),
+                ),
+            ],
+        );
+        let result = SolidEdgeCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        let ir = result.ir();
+        let FeatureOperation::Stored { bodies, .. } = &ir.design.features[0].definition.operation
+        else {
+            panic!("expected linked stored body")
+        };
+        let expected = resolved.then(|| vec![ir.geometry.bodies[0].id.clone()]);
+        assert_eq!(*bodies, expected, "{kind}");
     }
 }

@@ -40,6 +40,20 @@ use super::{
     RECORD_MARKER, STREAM_HEADER_LEN,
 };
 
+#[test]
+fn a_paired_envelope_accepts_any_non_null_asset_manager_reference() {
+    let mut gap = [0; 28];
+    gap[12..16].copy_from_slice(&1.0f32.to_le_bytes());
+    gap[16] = 1;
+    gap[17] = 5;
+    assert!(super::is_face_to_visual_gap(Some(&gap)));
+    gap[17] = 0;
+    assert!(!super::is_face_to_visual_gap(Some(&gap)));
+    gap[17] = 5;
+    gap[21] = 1;
+    assert!(!super::is_face_to_visual_gap(Some(&gap)));
+}
+
 pub(super) fn raw_body_map_pair(
     asm_key_offset: usize,
     entity_suffix: u64,

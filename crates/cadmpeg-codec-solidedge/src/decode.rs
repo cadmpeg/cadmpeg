@@ -122,14 +122,18 @@ pub(crate) fn decode(
         let mut kernels = Vec::new();
         let mut given_up = Vec::new();
         let mut all_design_bodies_read = true;
+        let mut other_partitions = Vec::new();
         for (ordinal, entry) in snapshot.entries().iter().enumerate() {
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
             };
-            if !member
-                .relative(entry.path())
-                .is_some_and(partition::is_primary)
-            {
+            let Some(path) = member.relative(entry.path()) else {
+                continue;
+            };
+            if !partition::is_primary(path) {
+                if partition::is_other(path) {
+                    other_partitions.push(path);
+                }
                 continue;
             }
             found = true;
@@ -248,9 +252,10 @@ pub(crate) fn decode(
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
                 stored_bodies.keys.extend(brep::body_keys(&records, stream));
-                all_design_bodies_read &=
-                    records.is_terminated() && !brep::has_construction_body(&records);
-                design_bodies.extend(brep::design_bodies(&records, stream));
+                let (design, construction) = brep::body_roles(&records, &displays);
+                stored_bodies.design += design;
+                all_design_bodies_read &= records.is_terminated() && construction == 0;
+                design_bodies.extend(brep::design_bodies(&records, stream, &displays));
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
@@ -269,6 +274,15 @@ pub(crate) fn decode(
                     given_up.push(ctx.give_up_part(part, cause, error)?);
                 }
             }
+        }
+        if !other_partitions.is_empty() {
+            body.losses
+                .push(SolidEdgeLossCode::PartitionOtherUnread.note(format!(
+                    "{} partition stream(s) are not primary partitions and their geometry is not \
+                     transferred: {}",
+                    other_partitions.len(),
+                    other_partitions.join(", ")
+                )));
         }
         if !found {
             body.losses.push(
