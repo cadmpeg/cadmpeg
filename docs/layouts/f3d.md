@@ -3611,7 +3611,8 @@ Offsets are relative to the primary indexed header. The Loft scope body starts a
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | after its indexed header |
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | has ten zero bytes after its indexed header |
-| 21 | 4 | `one_run_4` | `bytes[4]` | little | spec | four flag bytes of value `0` or `1` |
+| 21 | 3 | `flags` | `bytes[3]` | little | spec | four flag bytes of value `0` or `1` |
+| 24 | 1 | `merge_tangent_edges` | `u8` | little | spec | The flag byte immediately before the result operation is the tangent-edge merge flag |
 | 25 | 4 | `operation` | `u32` | little | spec | the result-operation u32 at primary-header offset 25 |
 | 29 | 1 | `zero_flag` | `u8` | little | spec | Byte 29 is zero |
 | 30 | 4 | `all_ones` | `bytes[4]` | little | spec | offsets 30 through 33 are `ff ff ff ff` |
@@ -3643,7 +3644,8 @@ Spec §3.1 · layout: byte offsets · size: 34 B
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
 | 20 | 1 | `presence` | `u8` | little | spec | byte `01` at offset 20 |
 | 21 | 4 | `zero_run_4` | `bytes[4]` | little | spec | four zero bytes at offsets 21 through 24 |
-| 25 | 4 | `flags` | `bytes[4]` | little | spec | four flag bytes at offsets 25 through 28 |
+| 25 | 3 | `flags` | `bytes[3]` | little | spec | four flag bytes at offsets 25 through 28 |
+| 28 | 1 | `merge_tangent_edges` | `u8` | little | spec | The flag byte immediately before the result operation is the tangent-edge merge flag |
 | 29 | 4 | `operation` | `u32` | little | spec | the result-operation u32 at offset 29 |
 | 33 | 1 | `marked_reference` | `u8` | little | spec | Byte 33 opens a same-segment marked reference |
 
@@ -3670,13 +3672,13 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 12 B
 
-Offsets are relative to the first byte of the Loft scope body. A reference follows the head at offset 12.
+Offsets are relative to the first byte of an end condition of the Loft scope body. A reference follows the head at offset 12.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `first_word` | `i32` | little | spec | an i32 at body offset 0 |
-| 4 | 4 | `second_word` | `u32` | little | spec | u32 values at body offsets 4 and 8 |
-| 8 | 4 | `third_word` | `u32` | little | spec | u32 values at body offsets 4 and 8 |
+| 0 | 4 | `first_word` | `i32` | little | spec | an i32 at head offset 0 |
+| 4 | 4 | `second_word` | `u32` | little | spec | u32 values at head offsets 4 and 8 |
+| 8 | 4 | `third_word` | `u32` | little | spec | u32 values at head offsets 4 and 8 |
 
 ## `three_flag_standard_loft_operation_prefix`
 
@@ -8316,6 +8318,39 @@ Class members follow this 21-byte prefix. Version 4 admits marked and unmarked m
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is |
 | 11 | 10 | `zero_prefix` | `bytes[10]` | little | spec | The bytes from indexed-header offset 11 through 20 are zero |
 
+## `surface_ruled_scope_header`
+
+Spec §Assembly operands · layout: byte offsets · size: 21 B
+
+Offsets are relative to the primary indexed header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | nine zero bytes at offsets 11 through 19 after its indexed header |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 after its indexed header |
+| 20 | 1 | `property_flag` | `u8` | little | spec | a property-block presence byte at offset 20 |
+
+## `surface_ruled_controls`
+
+Spec §Assembly operands · layout: byte offsets · size: 29 B
+
+Offsets are relative to the end of the SurfaceRuled scope header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `alternate_face` | `u8` | little | spec | The alternate-face byte at control offset 0 |
+| 1 | 1 | `mitered_corner` | `u8` | little | spec | The mitered-corner byte at control offset 1 |
+| 2 | 1 | `zero_byte` | `u8` | little | spec | Control offset 2 stores a zero byte |
+| 3 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners |
+| 14 | 11 | `distance_owner_reference` | `bytes[11]` | little | spec | Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners |
+| 25 | 4 | `ruled_type` | `u32` | little | spec | The ruled-type u32 at control offset 25 |
+
 ## `surface_extend_scope_prologue`
 
 Spec §3.1 · layout: byte offsets · size: 44 B
@@ -12852,9 +12887,9 @@ Parsed by:
 | 906 | 8 | `tail_scalar` | `f64` | little | spec | Version 5 uses the same type GUID and field order |
 | 914 | 4 | `tail_word_b` | `u32` | little | spec | Version 5 uses the same type GUID and field order |
 | 918 | 11 | `second_tail_reference` | `bytes[11]` | little | spec | Version 5 uses the same type GUID and field order |
-| 929 | 1 | `first_boolean` | `u8` | little | spec | Version 5 uses the same type GUID and field order |
-| 930 | 1 | `second_boolean` | `u8` | little | spec | Version 5 uses the same type GUID and field order |
-| 931 | 1 | `tail_separator` | `bytes[1]` | little | spec | Version 5 uses the same type GUID and field order · value `[0]` |
+| 929 | 1 | `tail_marker` | `u8` | little | spec | Version 5 uses the same type GUID and field order · value `1` |
+| 930 | 1 | `no_result` | `u8` | little | spec | Version 5 uses the same type GUID and field order |
+| 931 | 1 | `second_flag` | `u8` | little | spec | Version 5 uses the same type GUID and field order |
 | 932 | 11 | `last_tail_reference` | `bytes[11]` | little | spec | Version 5 uses the same type GUID and field order |
 | 943 | 2 | `tail_zeros` | `bytes[2]` | little | spec | Version 5 uses the same type GUID and field order · value `[0, 0]` |
 
@@ -14118,8 +14153,8 @@ Parsed by:
 | 49 | 8 | `scalar` | `f64` | little | spec | The extended version-three tail adds a nonnull reference |
 | 57 | 4 | `word_b` | `u32` | little | spec | The extended version-three tail adds a nonnull reference |
 | 61 | 11 | `middle_reference` | `bytes[11]` | little | spec | The extended version-three tail adds a nonnull reference |
-| 72 | 1 | `first_boolean` | `u8` | little | spec | The extended version-three tail adds a nonnull reference |
-| 73 | 1 | `second_boolean` | `u8` | little | spec | The extended version-three tail adds a nonnull reference |
+| 72 | 1 | `no_result` | `u8` | little | spec | The extended version-three tail adds a nonnull reference |
+| 73 | 1 | `rolled_back` | `u8` | little | spec | The extended version-three tail adds a nonnull reference |
 | 74 | 11 | `last_reference` | `bytes[11]` | little | spec | The extended version-three tail adds a nonnull reference |
 | 85 | 2 | `tail_zeros` | `bytes[2]` | little | spec | The extended version-three tail adds a nonnull reference · value `[0, 0]` |
 
@@ -14143,8 +14178,8 @@ Parsed by:
 | 129 | 8 | `scalar` | `f64` | little | spec | The typed-reference extended tail has four 51-byte references |
 | 137 | 4 | `word_b` | `u32` | little | spec | The typed-reference extended tail has four 51-byte references |
 | 141 | 51 | `middle_reference` | `bytes[51]` | little | spec | The typed-reference extended tail has four 51-byte references |
-| 192 | 1 | `first_boolean` | `u8` | little | spec | The typed-reference extended tail has four 51-byte references |
-| 193 | 1 | `second_boolean` | `u8` | little | spec | The typed-reference extended tail has four 51-byte references |
+| 192 | 1 | `no_result` | `u8` | little | spec | The typed-reference extended tail has four 51-byte references |
+| 193 | 1 | `rolled_back` | `u8` | little | spec | The typed-reference extended tail has four 51-byte references |
 | 194 | 51 | `last_reference` | `bytes[51]` | little | spec | The typed-reference extended tail has four 51-byte references |
 | 245 | 2 | `tail_zeros` | `bytes[2]` | little | spec | The typed-reference extended tail has four 51-byte references · value `[0, 0]` |
 
