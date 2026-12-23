@@ -238,9 +238,14 @@ fn resolve_inner(
     let slots = OperandSlots::new(records, scope_histories, losses);
     let prefix = history_prefix(scope_definition.as_str());
     let tails = TailBodies::new(records, scope_histories, &prefix, body_tails, head_consumed);
-    let identities = body_identity::collect(records, body_tails);
-    let identity_creators =
-        body_identity::creators(records, body_tails, &identities, scope_histories);
+    let identities = body_identity::collect(records, body_tails, head_consumed);
+    let identity_creators = body_identity::creators(
+        records,
+        body_tails,
+        &identities,
+        scope_histories,
+        head_consumed,
+    );
     let scopes_by_id: FastMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -333,7 +338,7 @@ fn resolve_inner(
         }
         if walker.assumed_identity.get() {
             losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-                "feature {}: its stored Design link or body browser node is assumed to select the unique current body of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
+                "feature {}: its stored Design link or body browser node is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
                 feature.id
             )));
         }

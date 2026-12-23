@@ -16,8 +16,16 @@ use super::{EntityPool, LiveState};
 
 pub(super) type Bodies = BTreeMap<(String, u32), Option<BodyId>>;
 
-pub(super) fn collect(records: &Records, tails: &[TailBodyNodes]) -> Bodies {
-    let current = CurrentBodies::new(records);
+/// The bodies of a history head that the current model omits, by blob name and
+/// body key.
+pub(super) type HeadConsumed = BTreeMap<(String, u64), BodyId>;
+
+pub(super) fn collect(
+    records: &Records,
+    tails: &[TailBodyNodes],
+    head_consumed: &HeadConsumed,
+) -> Bodies {
+    let current = StoredBodies::new(records, head_consumed);
     let mut recipes = BTreeMap::new();
     for recipe in &records.construction_recipes {
         recipes
@@ -105,6 +113,7 @@ pub(super) fn creators(
     tails: &[TailBodyNodes],
     bodies: &Bodies,
     scope_histories: &HashMap<String, String>,
+    head_consumed: &HeadConsumed,
 ) -> Creators {
     let fallback;
     let slots = if records.body_slots.is_populated() {
@@ -118,7 +127,7 @@ pub(super) fn creators(
         );
         &fallback
     };
-    let current = CurrentBodies::new(records);
+    let current = StoredBodies::new(records, head_consumed);
     let mut scopes = BTreeMap::new();
     for scope in &records.design_parameter_scopes {
         if let Some(stream) = native_stream(&scope.id) {
@@ -185,8 +194,9 @@ pub(super) fn creators(
     result
 }
 
-/// The current model bodies by the stored identities that name them.
-struct CurrentBodies<'a> {
+/// The current model bodies, and the bodies that a later item consumes, by the
+/// stored identities that name them.
+struct StoredBodies<'a> {
     /// Bodies by Design stream and body-map entity.
     by_entity: BTreeMap<(&'a str, u64), BTreeSet<&'a BodyId>>,
     /// Bodies by the Design id and reference of their highest-ordinal link.
@@ -194,15 +204,17 @@ struct CurrentBodies<'a> {
     in_stream: BTreeSet<(&'a str, &'a BodyId)>,
 }
 
-impl<'a> CurrentBodies<'a> {
-    fn new(records: &'a Records) -> Self {
+impl<'a> StoredBodies<'a> {
+    fn new(records: &'a Records, head_consumed: &'a HeadConsumed) -> Self {
         let mut by_entity = BTreeMap::<_, BTreeSet<_>>::new();
         let mut in_stream = BTreeSet::new();
         for pair in &records.design_body_bindings {
-            if pair.history_only {
-                continue;
-            }
-            if let (Some(stream), Some(body)) = (native_stream(pair.id()), pair.body.as_ref()) {
+            let body = if pair.history_only {
+                head_consumed.get(&(pair.blob_name().to_owned(), pair.asm_body_key))
+            } else {
+                pair.body.as_ref()
+            };
+            if let (Some(stream), Some(body)) = (native_stream(pair.id()), body) {
                 by_entity
                     .entry((stream, pair.entity_suffix))
                     .or_default()

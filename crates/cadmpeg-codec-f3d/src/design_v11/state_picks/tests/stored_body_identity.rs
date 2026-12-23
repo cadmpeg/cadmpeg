@@ -4,7 +4,8 @@ use super::*;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::records::feature::combine::DesignCombineBodyNode;
 
-fn fixture(ambiguous: bool, bound: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
+/// `consumed`: the body-map pair of the target is history-only.
+fn fixture(ambiguous: bool, bound: bool, consumed: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
     let creator = tail_bodies::with_states(
         scope_at(DesignFeatureKind::Extrude, tail_bodies::CREATOR),
         1,
@@ -53,7 +54,12 @@ fn fixture(ambiguous: bool, bound: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
     let (mut ir, definition) = base_ir(features, Some((&consumer_id, topology)));
     let mut records = Records {
         design_parameter_scopes: vec![creator, consumer],
-        design_body_bindings: vec![tail_bodies::pair(0, 7, Some(target), false)],
+        design_body_bindings: vec![tail_bodies::pair(
+            0,
+            7,
+            (!consumed).then_some(target),
+            consumed,
+        )],
         histories: vec![tail_bodies::history(&[9], &[6, 9])],
         ..Records::default()
     };
@@ -78,8 +84,12 @@ fn fixture(ambiguous: bool, bound: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
             tail_bodies::HISTORY.into(),
         );
     }
+    let mut head_consumed = BTreeMap::new();
+    if consumed {
+        head_consumed.insert(("BREP.a.smbh".to_owned(), 9), BodyId::mint(target).unwrap());
+    }
     let mut losses = Vec::new();
-    resolve(
+    resolve_with_head_consumed(
         &mut ir,
         &records,
         &definition,
@@ -88,6 +98,7 @@ fn fixture(ambiguous: bool, bound: bool) -> (CadIr, Vec<LossNote>, FeatureId) {
             body_tails: &tails,
             bound_move_faces: &BTreeSet::new(),
         },
+        &head_consumed,
         &mut Vec::new(),
         &mut losses,
     )
@@ -114,31 +125,33 @@ fn target(ir: &CadIr) -> &cadmpeg_ir::design::selection::Picked {
 
 #[test]
 fn an_uncached_body_target_names_its_single_body_creator() {
-    let (ir, losses, creator_id) = fixture(false, false);
-    let pick = target(&ir);
-    assert_eq!(
-        pick.target,
-        cadmpeg_ir::design::selection::PickTarget::Entity(
-            cadmpeg_ir::design::names::TopoName::Generated {
-                kind: cadmpeg_ir::design::names::NameKind::Body,
-                feature: creator_id,
-                role: None,
-                generator: None,
-                index: None,
-            }
-        )
-    );
-    assert!(pick.resolved.is_none());
-    assert!(pick.native.is_some());
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
-    assert!(unstored::pick_errors(&ir).is_empty());
+    for consumed in [false, true] {
+        let (ir, losses, creator_id) = fixture(false, false, consumed);
+        let pick = target(&ir);
+        assert_eq!(
+            pick.target,
+            cadmpeg_ir::design::selection::PickTarget::Entity(
+                cadmpeg_ir::design::names::TopoName::Generated {
+                    kind: cadmpeg_ir::design::names::NameKind::Body,
+                    feature: creator_id,
+                    role: None,
+                    generator: None,
+                    index: None,
+                }
+            )
+        );
+        assert!(pick.resolved.is_none());
+        assert!(pick.native.is_some());
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
+        assert!(unstored::pick_errors(&ir).is_empty());
+    }
 }
 
 #[test]
 fn shared_numeric_states_without_a_bound_history_keep_the_target_native() {
-    let (ir, losses, _) = fixture(true, false);
+    let (ir, losses, _) = fixture(true, false, false);
     let pick = target(&ir);
     assert_eq!(
         pick.target,
@@ -154,7 +167,7 @@ fn shared_numeric_states_without_a_bound_history_keep_the_target_native() {
 
 #[test]
 fn a_bound_creator_history_disambiguates_shared_numeric_states() {
-    let (ir, _, creator) = fixture(true, true);
+    let (ir, _, creator) = fixture(true, true, false);
     assert!(matches!(&target(&ir).target,
         cadmpeg_ir::design::selection::PickTarget::Entity(cadmpeg_ir::design::names::TopoName::Generated { feature, .. }) if *feature == creator));
     assert!(target(&ir).resolved.is_none());

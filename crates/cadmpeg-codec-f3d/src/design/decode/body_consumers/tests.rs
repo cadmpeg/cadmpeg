@@ -193,6 +193,88 @@ fn consumed_by_extrude(
     consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap()
 }
 
+/// Append one whole-body selection record for each `(record, node, scope)`.
+fn select(bytes: &mut Vec<u8>, meta: &mut MetaStream, selections: &[(u32, u64, u64)]) {
+    let (named, named_meta) = source(EXTRUDE_TYPE_GUID, true, true, false);
+    let selection = &named[..usize::try_from(named_meta.records[1].bulk_offset).unwrap()];
+    let scope_at = selection.len() - LOCAL_REFERENCE_LEN;
+    let node_at = scope_at - size_of::<u32>() - LOCAL_REFERENCE_LEN;
+    for (record, node, scope) in selections {
+        let mut selection = selection.to_vec();
+        selection[7..11].copy_from_slice(&record.to_le_bytes());
+        selection[node_at + 1..node_at + 9].copy_from_slice(&node.to_le_bytes());
+        selection[scope_at + 1..scope_at + 9].copy_from_slice(&scope.to_le_bytes());
+        meta.records
+            .push(primary_record(u64::from(*record), bytes.len()));
+        bytes.extend_from_slice(&selection);
+    }
+    let records = selections.iter().map(|(record, ..)| u64::from(*record));
+    meta.types.insert(
+        0,
+        design_type(
+            SELECTION,
+            Some(SELECTION_BASE),
+            1,
+            "Fusion",
+            records.collect(),
+        ),
+    );
+}
+
+#[test]
+fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() {
+    const PLAIN: &[u8] = PROLOGUE;
+    /// Nine zero bytes and a local reference to record 41.
+    const NAMES_41: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    // The Combine, record 40, selects its target, node 31, and its tool,
+    // node 30. Its consumed run names the tool alone.
+    let consumed = |prologue: &'static [u8], later: Option<&str>, run_reads: bool| {
+        let runs = Runs {
+            prologue,
+            created: &[],
+            consumed: &[30],
+            typed: false,
+        };
+        let (mut bytes, mut meta) = extrude_source(1, &runs, true);
+        meta.types[1] = design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![40]);
+        if !run_reads {
+            let scope = usize::try_from(meta.records[2].bulk_offset).unwrap();
+            let count_at = scope + 11 + prologue.len() + size_of::<u32>();
+            assert_eq!(View::u32_le_at(&bytes, count_at), Some(1));
+            bytes[count_at] = 2;
+        }
+        let mut selections = vec![(17, 30, 40), (16, 31, 40)];
+        if later.is_some() {
+            selections.push((15, 31, 41));
+        }
+        select(&mut bytes, &mut meta, &selections);
+        if let Some(later) = later {
+            meta.records.push(primary_record(41, bytes.len()));
+            indexed_header(&mut bytes, *b"260", 41);
+            meta.types
+                .push(design_type(later, None, 1, "Fusion", vec![41]));
+        }
+        consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap()
+    };
+    let expected = |target: &[u64]| {
+        HashMap::from([
+            (50, BTreeSet::from([40])),
+            (51, target.iter().copied().collect()),
+        ])
+    };
+    for later in [COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID] {
+        assert_eq!(consumed(PLAIN, Some(later), true), expected(&[41]));
+        assert_eq!(consumed(PLAIN, Some(later), false), expected(&[40, 41]));
+    }
+    // No other scope consumes the target.
+    assert_eq!(consumed(PLAIN, None, true), expected(&[40]));
+    // The RemoveBody scope is a part of the Combine that names it.
+    assert_eq!(
+        consumed(NAMES_41, Some(REMOVE_BODY_TYPE_GUID), true),
+        expected(&[40, 41])
+    );
+}
+
 #[test]
 fn an_extrude_consumes_the_hidden_bodies_of_its_consumed_run() {
     for version in [1, 5, 6, 7, 8] {
@@ -261,21 +343,7 @@ fn an_empty_consumed_run_overrules_the_participants_of_a_join() {
     let (mut bytes, mut meta) = extrude_source(8, &runs, false);
     let scope = usize::try_from(meta.records[2].bulk_offset).unwrap();
     let group_count_at = scope + 11 + JOIN_PROLOGUE.len() + 2 * size_of::<u32>();
-    let (named, named_meta) = source(EXTRUDE_TYPE_GUID, true, true, false);
-    let selection = &named[..usize::try_from(named_meta.records[1].bulk_offset).unwrap()];
-    let node_at = selection.len() - LOCAL_REFERENCE_LEN - size_of::<u32>() - LOCAL_REFERENCE_LEN;
-    for (record, node) in [(17_u32, 30_u64), (16, 31)] {
-        let mut selection = selection.to_vec();
-        selection[7..11].copy_from_slice(&record.to_le_bytes());
-        selection[node_at + 1..node_at + 9].copy_from_slice(&node.to_le_bytes());
-        meta.records
-            .push(primary_record(u64::from(record), bytes.len()));
-        bytes.extend_from_slice(&selection);
-    }
-    meta.types.insert(
-        0,
-        design_type(SELECTION, Some(SELECTION_BASE), 1, "Fusion", vec![17, 16]),
-    );
+    select(&mut bytes, &mut meta, &[(17, 30, 40), (16, 31, 40)]);
     let consumed = |bytes: &[u8]| {
         consumed_body_entities(View::over_retained(bytes), &meta, |_| false).unwrap()
     };

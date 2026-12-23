@@ -113,6 +113,8 @@ struct ConsumedNode {
     scope: u64,
     /// Whether the consuming scope is an `Extrude`.
     extrude: bool,
+    /// Record of the browser node.
+    record: u64,
     /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
@@ -121,7 +123,10 @@ struct ConsumedNode {
 /// The hidden browser nodes that consuming scopes name. An `Extrude` names
 /// them in its consumed-node run. A join `Extrude` whose runs do not read
 /// consumes its hidden participants only when another participant that it
-/// names stores hidden flag `0` or is `listed` in a Body container.
+/// names stores hidden flag `0` or is `listed` in a Body container. A
+/// `Combine` whose runs read ends a selected body that its consumed-node run
+/// omits only where no other scope consumes the body; a `RemoveBody` scope that
+/// the `Combine` names is a part of the `Combine`.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -158,14 +163,15 @@ fn consumed_nodes(
     });
     let mut consumed = Vec::new();
     let mut joins = HashSet::new();
+    let run_of = |scope: &u64| {
+        let frame = frames.get(scope)?;
+        consumed_node_run(bytes.get(frame.start..frame.member_end)?, &nodes, &groups)
+    };
     for (scope, version) in extrudes {
         let Some(frame) = frames.get(&scope) else {
             continue;
         };
-        let run = bytes
-            .get(frame.start..frame.member_end)
-            .and_then(|record| consumed_node_run(record, &nodes, &groups));
-        let Some(run) = run else {
+        let Some(run) = run_of(&scope) else {
             if version == EXTRUDE_TYPE_VERSION && is_join_extrude(bytes, *frame) {
                 joins.insert(scope);
             }
@@ -182,6 +188,7 @@ fn consumed_nodes(
             consumed.push(ConsumedNode {
                 scope,
                 extrude: true,
+                record: node,
                 entity: references.entity,
                 node: browser_node(node, references.entity, references.creating_scope),
             });
@@ -209,6 +216,7 @@ fn consumed_nodes(
                     ConsumedNode {
                         scope,
                         extrude: joins.contains(&scope),
+                        record: *node,
                         entity: references.entity,
                         node: browser_node(*node, references.entity, references.creating_scope),
                     },
@@ -228,22 +236,52 @@ fn consumed_nodes(
             })
         })
         .collect();
-    consumed.extend(
-        named
-            .into_iter()
-            .filter(|(hidden, named)| {
-                *hidden && (!named.extrude || merging_joins.contains(&named.scope))
+    let combines = entities_of(meta, |guid| COMBINE_TYPE_GUID.eq_ignore_ascii_case(guid));
+    let runs: HashMap<u64, Vec<u64>> = combines
+        .iter()
+        .filter_map(|combine| Some((*combine, run_of(combine)?)))
+        .collect();
+    let (kept, ended): (Vec<_>, Vec<_>) = named
+        .into_iter()
+        .filter(|(hidden, named)| {
+            *hidden && (!named.extrude || merging_joins.contains(&named.scope))
+        })
+        .map(|(_, named)| named)
+        .partition(|named| {
+            runs.get(&named.scope)
+                .is_some_and(|run| !run.contains(&named.record))
+        });
+    consumed.extend(ended);
+    let kept: Vec<_> = kept
+        .into_iter()
+        .filter(|kept| {
+            !consumed.iter().any(|other| {
+                other.entity == kept.entity
+                    && other.scope != kept.scope
+                    && !frames
+                        .get(&kept.scope)
+                        .is_some_and(|combine| names_record(bytes, *combine, other.scope))
             })
-            .map(|(_, named)| named),
-    );
+        })
+        .collect();
+    consumed.extend(kept);
     Ok(consumed)
 }
 
-/// The browser nodes of the bodies that an `Extrude` scope consumes. Three
-/// counted runs end where the counted GUID of the scope starts: the created
-/// browser `nodes`, the consumed browser `nodes`, and the body-operand
-/// `groups`. `None` unless exactly one counted GUID of the scope follows
-/// three such runs.
+/// Whether the record at `frame` stores a local reference to `target`.
+fn names_record(bytes: &[u8], frame: PrimaryRecordFrame, target: u64) -> bool {
+    (frame.start..frame.member_end).any(|mut at| {
+        take_reference(bytes, &mut at)
+            .and_then(crate::bytes::Reference::into_local)
+            .is_some_and(|(named, _)| named == target)
+    })
+}
+
+/// The browser nodes of the bodies that an `Extrude` or `Combine` scope
+/// consumes. Three counted runs end where the counted GUID of the scope
+/// starts: the created browser `nodes`, the consumed browser `nodes`, and the
+/// body-operand `groups`. `None` unless exactly one counted GUID of the scope
+/// follows three such runs.
 fn consumed_node_run(
     record: &[u8],
     nodes: &HashSet<u64>,
