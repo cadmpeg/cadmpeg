@@ -83,6 +83,8 @@ pub(crate) enum FreecadLossCode {
     FeatureOperandNotTransferred,
     /// A `Draft` array does not state its copies as occurrences of its base.
     FeatureArrayCopiesUnstated,
+    /// The numbers of a `Draft` array do not state the layout of its copies.
+    FeatureArrayLayoutUnstated,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// The design has no state that identifies a feature's stored output bodies.
@@ -265,6 +267,7 @@ impl FreecadLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
+            Self::FeatureArrayLayoutUnstated => "feature.array-layout-unstated",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
@@ -376,6 +379,7 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
+            | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
@@ -449,6 +453,7 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
+            | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchConicNormalAssumed
@@ -573,6 +578,7 @@ mod tests {
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
                 "feature.array-copies-unstated",
+                "feature.array-layout-unstated",
                 "feature.native-value-omitted",
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
