@@ -674,7 +674,7 @@ pub(crate) fn bind(
                 }
             }
             _ => {
-                if let Some(selection) = two_clause_selection(group, operands) {
+                if let Some(selection) = two_clause_selection(group, operands, identities) {
                     group.selected = Some(selection);
                 }
             }
@@ -688,6 +688,7 @@ pub(crate) fn bind(
 fn two_clause_selection(
     group: &DesignConstructionOperandGroup,
     operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> Option<DesignGroupSelection> {
     let tail = |member: u32| {
         let operand = find_group_operand(group, member, operands)?;
@@ -710,22 +711,16 @@ fn two_clause_selection(
         .iter()
         .map(|member| member.map(|(_, slot)| slot))
         .collect::<Vec<_>>();
-    let mut seen = BTreeSet::new();
     let mut slots = Vec::new();
-    let mut member_evidence = Vec::with_capacity(member_slots.len());
-    for slot in &member_slots {
-        let repeated = slot.is_some_and(|slot| !seen.insert(slot));
-        member_evidence.push(repeated.then_some(DesignMemberEvidence::Alias));
-        if !repeated {
-            slots.extend(*slot);
+    if member_slots.iter().all(Option::is_some) {
+        for slot in member_slots.iter().flatten() {
+            if !slots.contains(slot) {
+                slots.push(*slot);
+            }
         }
     }
-    if member_slots.iter().any(Option::is_none) {
-        slots.clear();
-    }
-    if member_evidence.iter().all(Option::is_none) {
-        member_evidence.clear();
-    }
+    let member_evidence =
+        member_evidence(group, state_id, &member_slots, true, operands, identities);
     Some(DesignGroupSelection {
         entity: DesignGroupEntity::Edge,
         state_id,

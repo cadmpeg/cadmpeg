@@ -562,6 +562,9 @@ fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
     assert_eq!(bound.terminal_boundary_edge_slots, [21, TARGET, 23, 24]);
 
     // State numbers are local to a history, so two histories can share one.
+    let shared = bind(FACE, &[(1, &first), (1, &second)]);
+    assert_eq!(shared.recipe_state_id, None);
+    assert_eq!(shared.resolved_edge_slot, None);
     let alone = bind(12, &[(1, &other_face)]);
     assert_eq!(alone.recipe_state_id, Some(1));
     assert_eq!(alone.terminal_candidate_faces, [face(12)]);

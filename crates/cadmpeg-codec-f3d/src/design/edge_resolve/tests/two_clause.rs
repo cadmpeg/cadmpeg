@@ -95,6 +95,14 @@ fn a_group_stores_the_edges_that_only_the_tail_selects() {
         repeated.member_evidence,
         [None, Some(DesignMemberEvidence::Alias)]
     );
+
+    let apart = selection_of(&[(Some(17), None, 4), (None, None, 4), (Some(17), None, 4)]).unwrap();
+    assert_eq!(apart.member_slots, [Some(17), None, Some(17)]);
+    assert!(apart.slots.is_empty());
+    assert_eq!(
+        apart.member_evidence,
+        [None, None, Some(DesignMemberEvidence::Alias)]
+    );
 }
 
 /// A member with an edge of another rule, in this or another state, and a

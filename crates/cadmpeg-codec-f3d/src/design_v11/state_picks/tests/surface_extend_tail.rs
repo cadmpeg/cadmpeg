@@ -161,6 +161,10 @@ fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
         },
         &mut Vec::new(),
     );
+    assert_eq!(
+        groups[0].selected.as_ref().unwrap().member_slots,
+        [None, None, Some(31)]
+    );
     let mut records = Records::default();
     records.design_construction_operand_groups.extend(groups);
     records.design_edge_operands = operands;
@@ -180,4 +184,5 @@ fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
         losses[0].code,
         F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.kind()
     );
+    assert!(losses[0].message.contains("design-edge-operand#701 "));
 }

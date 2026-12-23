@@ -1122,11 +1122,20 @@ fn bind_terminal_surface_extend_edge<'a>(
     let Some((state_id, topology, edge)) = matched else {
         return Ok(());
     };
-    let mut bound = operand.clone();
-    bind_active_edge_operand_candidates(&mut bound, &[(state_id, topology)], topology_queries)?;
-    if operand.recipe_state_id.is_some() && bound != *operand {
+    // The operand stores the state number alone, which is local to a history.
+    if terminal_topologies
+        .iter()
+        .filter(|(other, _)| *other == state_id)
+        .count()
+        != 1
+        || operand
+            .recipe_state_id
+            .is_some_and(|other| other != state_id)
+    {
         return Ok(());
     }
+    let mut bound = operand.clone();
+    bind_active_edge_operand_candidates(&mut bound, &[(state_id, topology)], topology_queries)?;
     if crate::design::edge_resolve::bind_two_clause_edge(&mut bound, edge) {
         *operand = bound;
     }
