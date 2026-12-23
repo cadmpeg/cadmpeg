@@ -394,6 +394,16 @@ impl Read<'_> {
         exact.edges_in(&lane.id, &span)
     }
 
+    /// What the object lists of the fillet `record` name, member by member.
+    pub(in crate::design_v11) fn fillet_lists(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&[Option<crate::carchive::reader::WalkedEntity>]>> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.fillet_lists(&lane.id, &(start..end))
+    }
+
     /// The `FACE_ID_2001` list of the one face of this part that the object
     /// of `record` refers to.
     pub(in crate::design_v11) fn object_face(&self, record: &records::Feature) -> Option<Vec<u32>> {

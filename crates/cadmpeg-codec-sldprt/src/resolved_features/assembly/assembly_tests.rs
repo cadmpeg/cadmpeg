@@ -77,6 +77,7 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         end_specs: Vec::new(),
         edge_refs: Vec::new(),
         entities: Vec::new(),
+        fillet_lists: Vec::new(),
         contexts: Vec::new(),
         threads: Vec::new(),
         flat_faces: Vec::new(),

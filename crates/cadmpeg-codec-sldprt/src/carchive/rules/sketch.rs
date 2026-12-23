@@ -6360,8 +6360,14 @@ pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     let trailers = r.st.sk.body_list();
     r.st.sk.set_body_list(false);
     let mut out = r.object_list_storage(n)?;
+    let fillet = r.starts_fillet_list();
     for item in &mut out {
-        *item = V::from(r.ptr(None)?);
+        let at = r.p;
+        let member = r.ptr(None)?;
+        if fillet {
+            r.note_fillet_member(at, &member);
+        }
+        *item = V::from(member);
         if trailers && body_selector_at(r, r.p) {
             // The body's selector: a u32 count, that many identifiers, i32
             // `-1` and two u32.
