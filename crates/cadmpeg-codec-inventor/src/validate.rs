@@ -1088,10 +1088,8 @@ fn validate_features_with_raw(
                     .map(|reference| reference.index()),
             )
             .chain(
-                feature
-                    .property_slots
-                    .iter()
-                    .map(|reference| reference.index()),
+                crate::feature::circpat::record_words(feature)
+                    .map(super::pmdc::PmDcReference::index),
             );
         if raw.get(&(
             feature.identity.segment_token.as_str(),

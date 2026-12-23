@@ -217,6 +217,8 @@ pub(crate) enum InventorLossCode {
     FeatureRectangularPatternComputationAssumed,
     /// Circular patterns retain construction operands outside the fixed-angle feature form.
     FeatureCircularPatternOperandsNative,
+    /// Unqualified tail words are read as redundant instance counts.
+    FeatureCircularPatternCountCopyAssumed,
     /// A circular pattern states that its angle is the step between its instances.
     FeatureCircularPatternAngleStepAssumed,
     /// The mode enumeration of a circular pattern has no construction meaning.
@@ -747,6 +749,9 @@ impl InventorLossCode {
             Self::FeatureCircularPatternAngleStepAssumed => {
                 "feature.circular-pattern-angle-step-assumed"
             }
+            Self::FeatureCircularPatternCountCopyAssumed => {
+                "feature.circular-pattern-count-copy-assumed"
+            }
             Self::FeatureCircularPatternModeUnread => "feature.circular-pattern-mode-unread",
             Self::FeatureCircularPatternOmissionsAssumed => {
                 "feature.circular-pattern-omissions-assumed"
@@ -1096,6 +1101,7 @@ impl InventorLossCode {
             | Self::FeatureExtrusionPlaneSideAssumed
             | Self::FeatureRectangularPatternOperandsNative
             | Self::FeatureRectangularPatternComputationAssumed
+            | Self::FeatureCircularPatternCountCopyAssumed
             | Self::FeatureCircularPatternOperandsNative
             | Self::FeatureCircularPatternAngleStepAssumed
             | Self::FeatureCircularPatternModeUnread
@@ -1412,6 +1418,7 @@ mod tests {
                 "feature.rectangular-pattern-operands-native",
                 "feature.rectangular-pattern-computation-assumed",
                 "feature.circular-pattern-operands-native",
+                "feature.circular-pattern-count-copy-assumed",
                 "feature.circular-pattern-angle-step-assumed",
                 "feature.circular-pattern-mode-unread",
                 "feature.circular-pattern-omissions-assumed",
