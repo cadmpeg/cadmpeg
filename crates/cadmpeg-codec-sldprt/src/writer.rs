@@ -675,44 +675,39 @@ pub(crate) fn write_semantic_with_records(
                 members.push(&mut sections, &mut unwritten, section, payload);
             }
         } else {
-            let (payload, omitted) = match tessellation_payload(ir, length_scale) {
-                Ok(written) => written,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    let ids = ir
-                        .model
-                        .tessellations
-                        .iter()
-                        .map(|tessellation| tessellation.id.as_str());
-                    let stored = retained_records.iter().any(|record| {
-                        annotations
-                            .provenance
-                            .get(record.id.as_str())
-                            .is_some_and(|provenance| provenance.stream() == DISPLAY_LISTS)
-                    });
-                    if stored {
-                        losses.push(edit_dropped_note(
-                            EntityKind::Tessellation,
-                            format!(
-                                "SLDPRT member {DISPLAY_LISTS} keeps its stored tessellations: \
-                                 the display-list table cannot hold the tessellations {} \
-                                 ({error}).",
-                                ids.collect::<Vec<_>>().join(", ")
-                            ),
-                        ));
-                    } else {
-                        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-                            "SLDPRT",
-                            &format!(
-                                "writes no display-list table, which cannot hold these \
-                                 tessellations ({error})"
-                            ),
-                            ids,
-                        ));
-                    }
-                    (Vec::new(), Vec::new())
+            let DisplayLists {
+                payload,
+                omitted,
+                unwritable,
+            } = tessellation_payload(ir, length_scale)?;
+            let stored = payload.is_empty()
+                && retained_records.iter().any(|record| {
+                    annotations
+                        .provenance
+                        .get(record.id.as_str())
+                        .is_some_and(|provenance| provenance.stream() == DISPLAY_LISTS)
+                });
+            for (error, ids) in unwritable {
+                if stored {
+                    losses.push(edit_dropped_note(
+                        EntityKind::Tessellation,
+                        format!(
+                            "SLDPRT member {DISPLAY_LISTS} keeps its stored tessellations: the \
+                             display-list table cannot hold the tessellations {} ({error}).",
+                            ids.join(", ")
+                        ),
+                    ));
+                } else {
+                    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+                        "SLDPRT",
+                        &format!(
+                            "leaves these tessellations out of the display-list table, which \
+                             cannot hold them ({error})"
+                        ),
+                        ids,
+                    ));
                 }
-            };
+            }
             if !omitted.is_empty() {
                 losses.push(
                     crate::loss::SldprtLossCode::WriterTessellationMetadataOmitted.note(format!(
@@ -3332,141 +3327,176 @@ pub(crate) fn validate_feature_graph(
     Ok(())
 }
 
-/// The display-list member, and the meshes whose auxiliary channels it does
-/// not hold.
-fn tessellation_payload(
-    ir: &CadIr,
-    length_scale: f64,
-) -> Result<(Vec<u8>, Vec<String>), CodecError> {
-    type AuxiliaryWriter = fn(&mut Vec<u8>, &[u32]) -> Result<(), CodecError>;
-    let meshes = ir
+/// The display-list member of a document.
+struct DisplayLists {
+    /// The member, empty when it holds no mesh.
+    payload: Vec<u8>,
+    /// The written meshes whose auxiliary channels the member does not hold.
+    omitted: Vec<String>,
+    /// The meshes the member cannot hold, by the reason.
+    unwritable: BTreeMap<String, Vec<String>>,
+}
+
+/// The display-list member of the meshes that it can hold.
+fn tessellation_payload(ir: &CadIr, length_scale: f64) -> Result<DisplayLists, CodecError> {
+    let mut lists = DisplayLists {
+        payload: Vec::new(),
+        omitted: Vec::new(),
+        unwritable: BTreeMap::new(),
+    };
+    for mesh in ir
         .model
         .tessellations
         .iter()
-        .filter(|mesh| {
-            !matches!(
-                mesh.of,
-                cadmpeg_ir::tessellation::Meshed::Presentation { .. }
-            )
-        })
-        .map(sequential_tessellation)
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut omitted = Vec::new();
-    let mut out = b"uoTempBodyTessData_c".to_vec();
-    out.extend_from_slice(&[0; 8]);
-    out.extend_from_slice(b"uoTempFaceTessData_c");
-    let (triangle_count, strip_count) = match meshes.first() {
-        Some(mesh) => (
-            u32::try_from(mesh.triangle_count()).map_err(|_| {
-                CodecError::NotImplemented("tessellation triangle count overflow".into())
-            })?,
-            u32::try_from(mesh.strip_lengths().len()).map_err(|_| {
-                CodecError::NotImplemented("tessellation strip count overflow".into())
-            })?,
-        ),
-        None => (0, 0),
-    };
-    out.extend_from_slice(&triangle_count.to_le_bytes());
-    out.extend_from_slice(&strip_count.to_le_bytes());
-    for mesh in &meshes {
-        let strips = mesh
-            .strip_lengths()
-            .iter()
-            .flat_map(|run| run.to_le_bytes())
-            .collect::<Vec<_>>();
-        descriptor(&mut out, 4, 8, 2, mesh.strip_lengths().len(), &strips)?;
-        let mut positions = Vec::with_capacity(mesh.vertex_count() * 12);
-        for point in mesh.vertices() {
-            for value in [point.x, point.y, point.z] {
-                positions.extend_from_slice(
-                    &tessellation_f32(value * length_scale, "position")?.to_le_bytes(),
-                );
+        .filter(|mesh| !matches!(mesh.of, Meshed::Presentation { .. }))
+    {
+        let written = lists.payload.len();
+        let channels_written = sequential_tessellation(mesh).and_then(|mesh| {
+            if written == 0 {
+                display_list_header(&mut lists.payload, &mesh)?;
             }
-        }
-        descriptor(&mut out, 12, 100, 2, mesh.vertex_count(), &positions)?;
-        let mut normals = Vec::with_capacity(mesh.vertex_normals().len() * 12);
-        for normal in mesh.vertex_normals() {
-            for value in [normal.x, normal.y, normal.z] {
-                normals.extend_from_slice(&tessellation_f32(value, "normal")?.to_le_bytes());
+            display_list_table(&mut lists.payload, &mesh, length_scale)
+        });
+        match channels_written {
+            Ok(true) => {}
+            Ok(false) => lists.omitted.push(mesh.id.as_str().to_owned()),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => {
+                lists.payload.truncate(written);
+                lists
+                    .unwritable
+                    .entry(error.to_string())
+                    .or_default()
+                    .push(mesh.id.as_str().to_owned());
             }
-        }
-        descriptor(&mut out, 12, 100, 2, mesh.vertex_normals().len(), &normals)?;
-        // `has_core_tessellation_channels` matches at least three channels, so
-        // the remainder after the core three is the complete auxiliary run.
-        // The display-list table carries exactly three auxiliary channels; a
-        // run of another shape is left out whole and the table's defaults are
-        // written.
-        let auxiliary_start = usize::from(has_core_tessellation_channels(mesh.channels())) * 3;
-        let auxiliary = &mesh.channels()[auxiliary_start..];
-        let strip_lengths = mesh
-            .strip_lengths()
-            .iter()
-            .map(|run| usize::try_from(*run))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| CodecError::Malformed("tessellation strip length overflow".into()))?;
-        let auxiliary = if auxiliary.is_empty()
-            || crate::tessellation::auxiliary_channels_are_consistent(&strip_lengths, auxiliary)
-        {
-            auxiliary
-        } else {
-            omitted.push(mesh.id.as_str().to_owned());
-            &[]
-        };
-        for channel in auxiliary {
-            let Some(kind) = channel
-                .kind()
-                .strip_prefix("sldprt:")
-                .and_then(|text| text.parse().ok())
-            else {
-                return Err(CodecError::Malformed(
-                    "auxiliary tessellation channel kind is not this codec's".into(),
-                ));
-            };
-            let Some(flags) = channel.flags() else {
-                return Err(CodecError::Malformed(
-                    "auxiliary tessellation channel states no flag word".into(),
-                ));
-            };
-            descriptor(
-                &mut out,
-                channel.item_size(),
-                kind,
-                flags,
-                index_from_u32(channel.count()),
-                channel.data(),
-            )?;
-        }
-        let list_c = mesh
-            .strip_lengths()
-            .iter()
-            .map(|run| {
-                run.checked_mul(2)
-                    .and_then(|value| value.checked_sub(2))
-                    .ok_or_else(|| {
-                        CodecError::NotImplemented(
-                            "tessellation strip is too short or too large".into(),
-                        )
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let append: [AuxiliaryWriter; 3] = [
-            |out, _| descriptor(out, 4, 8, 2, 0, &[]),
-            |out, list_c| {
-                let data = list_c
-                    .iter()
-                    .flat_map(|value| value.to_le_bytes())
-                    .collect::<Vec<_>>();
-                descriptor(out, 4, 8, 2, list_c.len(), &data)
-            },
-            |out, _| descriptor(out, 1, 8, 2, 0, &[]),
-        ];
-        // The run is empty or the exact three the table carries, so the
-        // synthesized defaults fill in only for a mesh that states none.
-        for append in append.iter().skip(auxiliary.len()) {
-            append(&mut out, &list_c)?;
         }
     }
-    Ok((out, omitted))
+    Ok(lists)
+}
+
+/// Append the member header, which states the counts of its first `mesh`.
+fn display_list_header(
+    out: &mut Vec<u8>,
+    mesh: &cadmpeg_ir::tessellation::Tessellation,
+) -> Result<(), CodecError> {
+    let triangle_count = u32::try_from(mesh.triangle_count())
+        .map_err(|_| CodecError::NotImplemented("tessellation triangle count overflow".into()))?;
+    let strip_count = u32::try_from(mesh.strip_lengths().len())
+        .map_err(|_| CodecError::NotImplemented("tessellation strip count overflow".into()))?;
+    out.extend_from_slice(b"uoTempBodyTessData_c");
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(b"uoTempFaceTessData_c");
+    out.extend_from_slice(&triangle_count.to_le_bytes());
+    out.extend_from_slice(&strip_count.to_le_bytes());
+    Ok(())
+}
+
+/// Append the table of `mesh`. Return whether it holds the auxiliary channels
+/// of `mesh`.
+fn display_list_table(
+    out: &mut Vec<u8>,
+    mesh: &cadmpeg_ir::tessellation::Tessellation,
+    length_scale: f64,
+) -> Result<bool, CodecError> {
+    type AuxiliaryWriter = fn(&mut Vec<u8>, &[u32]) -> Result<(), CodecError>;
+    let strips = mesh
+        .strip_lengths()
+        .iter()
+        .flat_map(|run| run.to_le_bytes())
+        .collect::<Vec<_>>();
+    descriptor(out, 4, 8, 2, mesh.strip_lengths().len(), &strips)?;
+    let mut positions = Vec::with_capacity(mesh.vertex_count() * 12);
+    for point in mesh.vertices() {
+        for value in [point.x, point.y, point.z] {
+            positions.extend_from_slice(
+                &tessellation_f32(value * length_scale, "position")?.to_le_bytes(),
+            );
+        }
+    }
+    descriptor(out, 12, 100, 2, mesh.vertex_count(), &positions)?;
+    let mut normals = Vec::with_capacity(mesh.vertex_normals().len() * 12);
+    for normal in mesh.vertex_normals() {
+        for value in [normal.x, normal.y, normal.z] {
+            normals.extend_from_slice(&tessellation_f32(value, "normal")?.to_le_bytes());
+        }
+    }
+    descriptor(out, 12, 100, 2, mesh.vertex_normals().len(), &normals)?;
+    // `has_core_tessellation_channels` matches at least three channels, so
+    // the remainder after the core three is the complete auxiliary run.
+    // The display-list table carries exactly three auxiliary channels; a
+    // run of another shape is left out whole and the table's defaults are
+    // written.
+    let auxiliary_start = usize::from(has_core_tessellation_channels(mesh.channels())) * 3;
+    let auxiliary = &mesh.channels()[auxiliary_start..];
+    let strip_lengths = mesh
+        .strip_lengths()
+        .iter()
+        .map(|run| usize::try_from(*run))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| CodecError::Malformed("tessellation strip length overflow".into()))?;
+    let mut channels_written = true;
+    let auxiliary = if auxiliary.is_empty()
+        || crate::tessellation::auxiliary_channels_are_consistent(&strip_lengths, auxiliary)
+    {
+        auxiliary
+    } else {
+        channels_written = false;
+        &[]
+    };
+    for channel in auxiliary {
+        let Some(kind) = channel
+            .kind()
+            .strip_prefix("sldprt:")
+            .and_then(|text| text.parse().ok())
+        else {
+            return Err(CodecError::Malformed(
+                "auxiliary tessellation channel kind is not this codec's".into(),
+            ));
+        };
+        let Some(flags) = channel.flags() else {
+            return Err(CodecError::Malformed(
+                "auxiliary tessellation channel states no flag word".into(),
+            ));
+        };
+        descriptor(
+            out,
+            channel.item_size(),
+            kind,
+            flags,
+            index_from_u32(channel.count()),
+            channel.data(),
+        )?;
+    }
+    let list_c = mesh
+        .strip_lengths()
+        .iter()
+        .map(|run| {
+            run.checked_mul(2)
+                .and_then(|value| value.checked_sub(2))
+                .ok_or_else(|| {
+                    CodecError::NotImplemented(
+                        "tessellation strip is too short or too large".into(),
+                    )
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let append: [AuxiliaryWriter; 3] = [
+        |out, _| descriptor(out, 4, 8, 2, 0, &[]),
+        |out, list_c| {
+            let data = list_c
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect::<Vec<_>>();
+            descriptor(out, 4, 8, 2, list_c.len(), &data)
+        },
+        |out, _| descriptor(out, 1, 8, 2, 0, &[]),
+    ];
+    // The run is empty or the exact three the table carries, so the
+    // synthesized defaults fill in only for a mesh that states none.
+    for append in append.iter().skip(auxiliary.len()) {
+        append(out, &list_c)?;
+    }
+    Ok(channels_written)
 }
 
 fn has_core_tessellation_channels(
@@ -3570,13 +3600,14 @@ fn sequential_tessellation(
             |strips| cadmpeg_ir::tessellation::TessellationMesh::ShadedStrips { strips },
         )
     };
-    // The display list holds no face grouping, texture or feature-edge
-    // record; the export accounting charges each.
+    // The display list holds no face grouping, texture, colour or
+    // feature-edge record; the export accounting charges each.
     mesh.clone()
         .with_triangle_groups(Vec::new())
         .and_then(|mesh| mesh.with_texture_assignments(Vec::new()))
         .and_then(|mesh| mesh.with_texture_coordinates(Vec::new()))
         .and_then(|mesh| mesh.with_feature_edges(Vec::new()))
+        .and_then(|mesh| mesh.with_colors(None))
         .and_then(|mesh| mesh.with_mesh(rows, channels))
         .map_err(|err| CodecError::Malformed(err.to_string()))
 }

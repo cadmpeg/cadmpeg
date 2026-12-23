@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A body the target cannot hold costs no other body.
+//! A body or a mesh the target cannot hold costs no other body or mesh.
 
 use super::{loss, plan_losses};
 use crate::test_support::container::sldprt_with_body;
@@ -10,9 +10,13 @@ use cadmpeg_ir::geometry::analytic::ParabolaCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{BodyKind, CoedgeUseCurve, ParameterInterval};
+use cadmpeg_ir::tessellation::{ColorAddressing, MeshColors, Tessellation, TessellationMesh};
+use cadmpeg_ir::topology::{BodyKind, CoedgeUseCurve, Color, ParameterInterval};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::source_less_cube;
+
+const FIRST_MESH: &str = "other:model:tessellation#first";
+const SECOND_MESH: &str = "other:model:tessellation#second";
 
 /// Gives the first coedge of `ir` a local curve in place of parameter-space
 /// curves: a copy of its edge curve, with `geometry` where stated.
@@ -43,6 +47,24 @@ fn state_use_curve(ir: &mut CadIr, geometry: Option<CurveGeometry>) -> CurveId {
     let id = curve.id.clone();
     ir.geometry.curves.push(curve);
     id
+}
+
+fn cube_with_two_meshes() -> CadIr {
+    let mut ir = source_less_cube();
+    for id in [FIRST_MESH, SECOND_MESH] {
+        let mesh = TessellationMesh::List {
+            vertices: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        };
+        ir.model
+            .tessellations
+            .push(Tessellation::new(id.try_into().unwrap(), mesh, Vec::new()).unwrap());
+    }
+    ir
 }
 
 #[test]
@@ -108,4 +130,47 @@ fn a_local_curve_the_encoder_cannot_write_leaves_out_only_its_body() {
         bodies.message
     );
     assert_eq!(encode_decode(&ir).geometry.bodies.len(), 1);
+}
+
+#[test]
+fn a_mesh_with_stored_colours_is_written_without_them_and_they_are_named() {
+    let mut ir = cube_with_two_meshes();
+    let colors = MeshColors {
+        addressing: ColorAddressing::Triangle,
+        values: vec![Color::new(1.0, 0.0, 0.0, 1.0).unwrap()],
+    };
+    let mesh = ir.model.tessellations.remove(0);
+    ir.model
+        .tessellations
+        .push(mesh.with_colors(Some(colors)).unwrap());
+    let losses = plan_losses(&ir);
+    assert!(
+        losses.iter().any(
+            |loss| loss.code.local_code() == "writer.tessellation-metadata-omitted"
+                && loss
+                    .message
+                    .starts_with("1 tessellation colour set record(s)")
+        ),
+        "{losses:#?}"
+    );
+    assert_eq!(encode_decode(&ir).model.tessellations.len(), 2);
+}
+
+#[test]
+fn a_mesh_the_display_list_cannot_hold_is_left_out_and_the_others_are_written() {
+    let mut ir = cube_with_two_meshes();
+    ir.model.tessellations[0]
+        .edit_vertices(|vertex| {
+            vertex.x = f64::MAX;
+            Ok(())
+        })
+        .unwrap();
+    let losses = plan_losses(&ir);
+    let left_out = loss(&losses, "value.unwritable").unwrap();
+    assert!(
+        left_out.message.contains(FIRST_MESH) && !left_out.message.contains(SECOND_MESH),
+        "{}",
+        left_out.message
+    );
+    assert_eq!(encode_decode(&ir).model.tessellations.len(), 1);
 }
