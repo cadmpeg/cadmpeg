@@ -79,10 +79,10 @@ pub(super) fn assumptions(
     let mut assumed = Vec::new();
     match (&positions.prefix, positions.class_version) {
         (None, _) => assumed.push(
-            "the one row is read at its fixed place after a prefix that is not read".to_owned(),
+            "the one row is read at its fixed place, with its path locator, after a prefix that is not read".to_owned(),
         ),
         (Some(_), DesignPositionVersion::V4 | DesignPositionVersion::V5) => assumed.push(format!(
-            "the prefix, the rows, the suffix and the path locators have the layout of class version {}",
+            "the prefix, the rows, the suffix and each path locator that is read have the layout of class version {}",
             u32::from(positions.class_version)
         )),
         (Some(prefix), DesignPositionVersion::V6) => {
