@@ -500,12 +500,12 @@ fn decode_stream(
         })
         .map(|(_, _, index)| index)
         .collect();
-    // A joint record with no motion record states its freedoms in lanes.
+    // A joint record with no motion record states its freedoms in lanes. A
+    // scope whose stated joint record is withheld takes the record before it.
     let covered: HashSet<u32> = out.iter().map(|motion| motion.joint_record_index).collect();
-    let separate_scopes: HashSet<u32> = as_built.separate.values().copied().collect();
     let mut joints: Vec<u32> = assemble_scopes
         .iter()
-        .filter(|&(scope, &assemble)| assemble && !separate_scopes.contains(scope))
+        .filter(|&(_, &assemble)| assemble)
         .filter_map(|(&scope, _)| scope.checked_sub(1))
         .chain(as_built.separate.keys().copied())
         .filter(|joint| !covered.contains(joint) && !as_built.joints.contains(joint))

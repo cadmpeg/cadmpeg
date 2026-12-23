@@ -64,6 +64,8 @@ struct Stored {
     /// Another scope record: its index, its type, and whether its body
     /// references the joint record.
     claim: Option<(u32, &'static str, bool)>,
+    /// The freedom code of a joint record at the index before the scope.
+    adjacent: Option<u32>,
 }
 
 fn stored() -> Stored {
@@ -79,6 +81,7 @@ fn stored() -> Stored {
         connector_count: 2,
         identity_frame: false,
         claim: None,
+        adjacent: None,
     }
 }
 
@@ -166,8 +169,8 @@ fn append_parents(bytes: &mut Vec<u8>, parents: &[u32]) {
     }
 }
 
-fn append_joint(bytes: &mut Vec<u8>, stored: &Stored) {
-    indexed_header(bytes, *b"331", JOINT);
+fn append_joint(bytes: &mut Vec<u8>, joint: u32, stored: &Stored) {
+    indexed_header(bytes, *b"331", joint);
     append_parents(bytes, &stored.parents);
     bytes.push(u8::from(stored.properties.is_some()));
     if let Some(count) = stored.properties {
@@ -176,7 +179,7 @@ fn append_joint(bytes: &mut Vec<u8>, stored: &Stored) {
     bytes.extend([0; 20]);
     bytes.extend(u32::from(stored.freedom.is_some()).to_le_bytes());
     if let Some(code) = stored.freedom {
-        reference(bytes, JOINT, false);
+        reference(bytes, joint, false);
         bytes.extend([1, 1, 0]);
         bytes.extend([0; 9]);
         for value in [MAXIMUM, 0.0, 0.0] {
@@ -298,8 +301,16 @@ fn decode(stored: &Stored, carriers: Vec<DesignComponentOccurrence>) -> Design {
     types.insert(29, (OTHER_GUID, 0));
     append_path(&mut bytes, &mut types, 40, &stored.paths[0]);
     append_path(&mut bytes, &mut types, 50, &stored.paths[1]);
-    append_joint(&mut bytes, stored);
+    append_joint(&mut bytes, JOINT, stored);
     types.insert(u64::from(JOINT), (JOINT_TYPE_GUID, stored.joint_version));
+    if stored.adjacent.is_some() {
+        let adjacent = Stored {
+            freedom: stored.adjacent,
+            ..stored.clone()
+        };
+        append_joint(&mut bytes, SCOPE - 1, &adjacent);
+        types.insert(u64::from(SCOPE - 1), (JOINT_TYPE_GUID, 5));
+    }
     if stored.motion_record {
         append_motion(&mut bytes, stored.freedom);
         types.insert(u64::from(MOTION), (MOTION_TYPE_GUID, 3));
@@ -733,5 +744,38 @@ fn a_path_with_an_unknown_occurrence_does_not_bind() {
     for projected in [&[300, 302][..], &[300, 301], &[302]] {
         let (projection, scope) = project(&design, projected);
         assert_unbound(&projection, &scope, "no projected occurrence");
+    }
+}
+
+#[test]
+fn a_withheld_scope_keeps_the_freedom_of_the_joint_record_before_it() {
+    let design = decode(
+        &Stored {
+            freedom: None,
+            adjacent: Some(TRANSLATE_Z),
+            ..stored()
+        },
+        carriers(),
+    );
+    // The bound scope takes the fixed joint of the record that it states.
+    let (projection, scope) = project(&design, &ALL);
+    assert_eq!(joint_reference(&scope), Some(JOINT));
+    assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
+    assert!(matches!(
+        one_joint(&projection).form,
+        JointForm::Fixed { .. }
+    ));
+
+    let (projection, scope) = project(&design, &[300, 302]);
+    assert_eq!(joint_reference(&scope), None);
+    assert!(matches!(
+        one_joint(&projection).form,
+        JointForm::Slider { .. }
+    ));
+    for code in [
+        F3dLossCode::AssemblyConnectorOperandsAssumed,
+        F3dLossCode::AssemblyMotionBindingAssumed,
+    ] {
+        assert!(charges(&projection, code), "{code:?}");
     }
 }
