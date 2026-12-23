@@ -3709,17 +3709,20 @@ mod tests {
         assert!((s - angle).abs() < EPS_PARAMETER_E6, "{s}");
         assert!(foot.distance(circle(angle).unwrap()) <= super::SPINE_CACHE_TOLERANCE_MM);
 
-        // Near the circle the steps converge before they run out, and the
-        // steps allowed after them change no bit of the answer.
+        // Near the circle the steps reach the accuracy of the curve before they
+        // run out, and no secant step follows. Each step evaluates the curve
+        // at its parameter and on both sides of it.
         let near = Point3::new(50.0 + 19.0 * angle.cos(), 50.0 + 19.0 * angle.sin(), 0.0);
-        let answer = |steps: usize| {
-            let (s, foot, _) = geometry.nearest_on_from(0.79, steps, near, circle).unwrap();
-            [s, foot.x, foot.y].map(f64::to_bits)
+        let evaluations = std::cell::Cell::new(0);
+        let counted = |s: f64| {
+            evaluations.set(evaluations.get() + 1);
+            circle(s)
         };
-        assert_eq!(
-            answer(super::MAX_NEAREST_STEPS),
-            answer(2 * super::MAX_NEAREST_STEPS)
-        );
+        let (s, _, _) = geometry
+            .nearest_on_from(0.79, super::MAX_NEAREST_STEPS, near, counted)
+            .unwrap();
+        assert!((s - angle).abs() < EPS_PARAMETER_E6, "{s}");
+        assert!(evaluations.get() <= 3 * super::MAX_NEAREST_STEPS);
     }
 
     #[test]
