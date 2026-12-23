@@ -10,7 +10,8 @@ use cadmpeg_core::CodecError;
 
 use crate::bytes::{lp_ascii_strict, lp_utf16_bounded};
 use crate::container::ContainerScan;
-use crate::records::entity_header::DESIGN_MODULE_FUSION;
+use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
+use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSource, DesignDerivedSourceKind,
     Wire, ZERO_GUID,
@@ -36,15 +37,27 @@ const SOURCE_TYPES: [(&str, DesignDerivedSourceKind); 2] = [
 ];
 
 /// How a record spells its source document.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
-    /// No source element: the asset GUID and the name.
-    Name,
-    /// A source element with a source occurrence identity.
-    Key,
     /// A source element with the asset GUID of its document and the URN of a
     /// cloud file.
     Urn,
+    /// A source element with a source occurrence identity.
+    Key,
+    /// No source element: the asset GUID and the name.
+    Name,
+}
+
+impl Form {
+    /// The form of the base type `ExternalDerived` at `version`.
+    fn of(version: u32) -> Option<Self> {
+        match version {
+            1 => Some(Form::Urn),
+            2 => Some(Form::Key),
+            3 => Some(Form::Name),
+            _ => None,
+        }
+    }
 }
 
 /// The document that a source element names.
@@ -181,14 +194,9 @@ struct Parsed {
     scopes: Vec<DesignDerivedContextScope>,
 }
 
-/// Read the record `record_index` whose primary frame is exactly `frame`.
-fn parse(frame: &[u8], record_index: u32) -> Option<Parsed> {
-    [Form::Name, Form::Key, Form::Urn]
-        .into_iter()
-        .find_map(|form| parse_form(frame, record_index, form))
-}
-
-fn parse_form(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
+/// Read the record `record_index` of the form `form` whose primary frame is
+/// exactly `frame`.
+fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
     let mut fields = Fields {
         frame,
         at: HEADER_LEN,
@@ -304,6 +312,23 @@ fn parse_form(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
     })
 }
 
+/// The form that the one version of the base type in `types` selects.
+fn base_form(types: &[SegmentTypeData]) -> Option<Form> {
+    let mut versions = types
+        .iter()
+        .filter(|row| {
+            row.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
+                && row.module == DESIGN_MODULE_FUSION
+        })
+        .map(|row| row.version);
+    let version = versions.next()?;
+    versions
+        .all(|other| other == version)
+        .then(|| Form::of(version))?
+}
+
 /// Read every `DerivedContext` record of every Design stream. A record off
 /// the grammar stays unread, and its scopes keep their omitted source.
 pub(crate) fn decode(
@@ -328,11 +353,17 @@ pub(crate) fn decode(
                 row.type_guid.as_str().eq_ignore_ascii_case(CONTEXT_TYPE)
                     && row.version == CONTEXT_VERSION
                     && row.module == DESIGN_MODULE_FUSION
+                    && row.base_type_guid.value().is_some_and(|base| {
+                        base.as_str().eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
+                    })
             })
             .collect::<Vec<_>>();
         if rows.is_empty() {
             continue;
         }
+        let Some(form) = base_form(&meta.types) else {
+            continue;
+        };
         let Some(bulk_entry) = scan
             .entries
             .iter()
@@ -358,7 +389,7 @@ pub(crate) fn decode(
                         return None;
                     }
                     let record_index = u32::try_from(entity).ok()?;
-                    let parsed = parse(record, record_index)?;
+                    let parsed = parse(record, record_index, form)?;
                     let byte_offset = u64::try_from(frame.start).ok()?;
                     DesignDerivedContext::try_from(Wire {
                         id: super::text::design_record_id(

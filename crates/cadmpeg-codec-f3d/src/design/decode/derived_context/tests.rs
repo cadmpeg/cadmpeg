@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{parse, Parsed, BODY_TYPE, HEADER_LEN, KIND, ROOT_TYPE, SKETCH_TYPE};
+use super::{base_form, parse, Form, Parsed, BODY_TYPE, HEADER_LEN, KIND, ROOT_TYPE, SKETCH_TYPE};
+use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
+use crate::design::test_support::design_type;
 use crate::records::feature::derived_context::{
     DesignDerivedContextScope, DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
 };
@@ -10,13 +12,6 @@ const RECORD: u32 = 470;
 const ASSET: &str = "11111111-2222-4333-8444-555555555555";
 const OTHER_ASSET: &str = "99999999-2222-4333-8444-555555555555";
 const URN: &str = "urn:adsk.wipprod:fs.file:vf.abc?version=3";
-
-#[derive(Clone, Copy, PartialEq)]
-enum Form {
-    Name,
-    Key,
-    Urn,
-}
 
 /// A source element of a scope: its record, and whether its document is the
 /// source document. A record of `SKETCH` or more is a sketch.
@@ -188,7 +183,7 @@ fn a_record_states_its_source_document_and_the_scopes_of_both_runs() {
         ];
         let frame = frame(form, ASSET, &[486, 488], &entries);
         assert_eq!(
-            parse(&frame.bytes, RECORD),
+            parse(&frame.bytes, RECORD, form),
             Some(Parsed {
                 ordinal: 2,
                 source_name: "Source v17".to_owned(),
@@ -212,14 +207,14 @@ fn a_record_states_its_source_document_and_the_scopes_of_both_runs() {
 #[test]
 fn a_body_of_a_record_without_a_source_element_is_in_no_stated_document() {
     let frame = frame(Form::Name, ASSET, &[], &[(490, &[Some((855, true))])]);
-    let parsed = parse(&frame.bytes, RECORD).expect("a record");
+    let parsed = parse(&frame.bytes, RECORD, Form::Name).expect("a record");
     assert_eq!(parsed.scopes, [scope(490, &[Some((855, false))])]);
 }
 
 #[test]
 fn the_zero_asset_states_no_asset() {
     let frame = frame(Form::Name, ZERO_GUID, &[490], &[]);
-    let parsed = parse(&frame.bytes, RECORD).expect("a record");
+    let parsed = parse(&frame.bytes, RECORD, Form::Name).expect("a record");
     assert_eq!(parsed.source_asset, None);
     assert_eq!(parsed.source_name, "Source v17");
 }
@@ -228,7 +223,7 @@ fn the_zero_asset_states_no_asset() {
 fn a_record_without_a_scope_lists_none() {
     for form in [Form::Name, Form::Key, Form::Urn] {
         let frame = frame(form, ASSET, &[], &[]);
-        assert!(parse(&frame.bytes, RECORD).is_some_and(|parsed| parsed.scopes.is_empty()));
+        assert!(parse(&frame.bytes, RECORD, form).is_some_and(|parsed| parsed.scopes.is_empty()));
     }
 }
 
@@ -246,7 +241,7 @@ fn the_name_form_can_store_a_reference_after_the_name() {
     let mut reference = Vec::new();
     push_reference_u64(&mut reference, 20_362);
     frame.bytes.splice(at..=at, reference);
-    assert!(parse(&frame.bytes, RECORD).is_some());
+    assert!(parse(&frame.bytes, RECORD, Form::Name).is_some());
 }
 
 #[test]
@@ -258,11 +253,11 @@ fn a_changed_fixed_byte_leaves_the_record_unread() {
             &[486],
             &[(490, &[Some((855, true))]), (494, &[None])],
         );
-        assert!(parse(&frame.bytes, RECORD).is_some());
+        assert!(parse(&frame.bytes, RECORD, form).is_some());
         for at in &frame.fixed {
             let mut changed = frame.bytes.clone();
             changed[*at] ^= 2;
-            assert_eq!(parse(&changed, RECORD), None, "byte {at}");
+            assert_eq!(parse(&changed, RECORD, form), None, "byte {at}");
         }
     }
 }
@@ -271,17 +266,21 @@ fn a_changed_fixed_byte_leaves_the_record_unread() {
 fn a_record_that_ends_early_or_late_stays_unread() {
     let frame = frame(Form::Key, ASSET, &[486], &[(490, &[Some((855, true))])]);
     for end in HEADER_LEN..frame.bytes.len() {
-        assert_eq!(parse(&frame.bytes[..end], RECORD), None, "end {end}");
+        assert_eq!(
+            parse(&frame.bytes[..end], RECORD, Form::Key),
+            None,
+            "end {end}"
+        );
     }
     let mut longer = frame.bytes;
     longer.push(0);
-    assert_eq!(parse(&longer, RECORD), None);
+    assert_eq!(parse(&longer, RECORD, Form::Key), None);
 }
 
 #[test]
 fn a_record_whose_reference_run_names_other_scopes_stays_unread() {
     let frame = frame(Form::Key, ASSET, &[486], &[]);
-    assert_eq!(parse(&frame.bytes, RECORD + 1), None);
+    assert_eq!(parse(&frame.bytes, RECORD + 1, Form::Key), None);
     let mut kind = Vec::new();
     lp_utf16(&mut kind, KIND);
     let run = frame
@@ -293,7 +292,7 @@ fn a_record_whose_reference_run_names_other_scopes_stays_unread() {
         + 16;
     let mut changed = frame.bytes;
     changed[run + 11 + 1] ^= 1;
-    assert_eq!(parse(&changed, RECORD), None);
+    assert_eq!(parse(&changed, RECORD, Form::Key), None);
 }
 
 #[test]
@@ -306,14 +305,18 @@ fn a_source_element_of_another_type_leaves_the_record_unread() {
             .position(|window| window == guid.as_bytes())
             .unwrap();
         frame.bytes[at] = if frame.bytes[at] == b'0' { b'1' } else { b'0' };
-        assert_eq!(parse(&frame.bytes, RECORD), None, "source {sources}");
+        assert_eq!(
+            parse(&frame.bytes, RECORD, Form::Key),
+            None,
+            "source {sources}"
+        );
     }
 }
 
 #[test]
 fn an_entry_without_a_source_count_leaves_the_record_unread() {
     let frame = frame(Form::Key, ASSET, &[], &[(490, &[])]);
-    assert_eq!(parse(&frame.bytes, RECORD), None);
+    assert_eq!(parse(&frame.bytes, RECORD, Form::Key), None);
 }
 
 #[test]
@@ -322,5 +325,43 @@ fn a_record_that_ends_with_a_reference_to_another_record_stays_unread() {
     let at = frame.bytes.len() - 11;
     assert_eq!(frame.bytes[at..at + 4], RECORD.to_le_bytes());
     frame.bytes[at] ^= 1;
-    assert_eq!(parse(&frame.bytes, RECORD), None);
+    assert_eq!(parse(&frame.bytes, RECORD, Form::Key), None);
+}
+
+#[test]
+fn a_record_reads_only_in_the_form_of_its_base_type_version() {
+    let forms = [Form::Urn, Form::Key, Form::Name];
+    for form in forms {
+        let frame = frame(form, ASSET, &[486], &[(490, &[None])]);
+        for other in forms {
+            assert_eq!(
+                parse(&frame.bytes, RECORD, other).is_some(),
+                other == form,
+                "{form:?} as {other:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_version_of_the_base_type_selects_the_form() {
+    let row = |version, module: &str| {
+        design_type(EXTERNAL_DERIVE_TYPE, None, version, module, Vec::new())
+    };
+    for (version, form) in [
+        (0, None),
+        (1, Some(Form::Urn)),
+        (2, Some(Form::Key)),
+        (3, Some(Form::Name)),
+        (4, None),
+    ] {
+        assert_eq!(base_form(&[row(version, "Fusion")]), form, "{version}");
+    }
+    assert_eq!(base_form(&[]), None);
+    assert_eq!(base_form(&[row(1, "Geometry")]), None);
+    assert_eq!(
+        base_form(&[row(2, "Fusion"), row(2, "Fusion")]),
+        Some(Form::Key)
+    );
+    assert_eq!(base_form(&[row(2, "Fusion"), row(3, "Fusion")]), None);
 }
