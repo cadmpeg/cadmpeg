@@ -615,7 +615,7 @@ The inline-typed reference form places an LP-ASCII 36 target type GUID between t
 
 **Native names of operand picks.** A pick that a decoder states from an operand record of a feature scope is named by that record: the integer name `[record index]`, in the Design stream of the scope. A feature, construction plane, or sketch point that a pick names by its scope or point record has that record's index as its name. A member of a seed group of role `0x0000000400000000` in a path pattern, whose compact identity is read as a feature on an assumption, and the historical edge of a circular-pattern axis are named by their stored identity, as the integer name `[identity]`.
 
-**Native options of feature operations.** The design operation keeps a stored value that has no typed home under these names: `f3d:chain_selection`, the chain-selection flag of an UnStitch extended prologue; `f3d:compute_option`, the Compute option of a rectangular pattern whose seeds are faces, or whose seeds are features and whose option is not Optimized, Identical, or Adjust; `f3d:extend_distance`, the signed distance of a `SurfaceExtend` whose distance is not positive; `f3d:freedom_N_driven_value`, the coordinate that an expression drives the joint freedom of code `N` to; `f3d:hole_axis`, the carrier normal of a Hole without its direction control, which states the drilling axis and not its side; `f3d:hole_tap_type`, the stored tap type of a Hole, except a simple or clearance Hole whose thread the decoder does not state and a tapped Hole whose thread the decoder states; `f3d:external`, the stored side of a thread, except the internal side of a thread that the decoder states as the thread of a Hole; `f3d:flank_angle`, the stored angle between the flanks of a thread, in radians, also on the Hole that states the thread; `f3d:path_total_extent`, `f3d:path_flipped`, `f3d:path_oriented`, `f3d:path_count`, and `f3d:path_distance`, the settings of a path pattern whose spacing is native; `f3d:path_start`, the start parameter of a path pattern; and `f3d:reference:N`, the record index at place `N` of the reference table of a JointOrigin or a CoordinateSystem whose solved frame the decoder reads.
+**Native options of feature operations.** The design operation keeps a stored value that has no typed home under these names: `f3d:chain_selection`, the chain-selection flag of an UnStitch extended prologue; `f3d:compute_option`, the Compute option of a rectangular pattern whose seeds are faces, or whose seeds are features and whose option is not Optimized, Identical, or Adjust; `f3d:entity_guid`, the GUID of a `SurfaceRuled` scope that is not the null GUID; `f3d:extend_distance`, the signed distance of a `SurfaceExtend` whose distance is not positive; `f3d:freedom_N_driven_value`, the coordinate that an expression drives the joint freedom of code `N` to; `f3d:hole_axis`, the carrier normal of a Hole without its direction control, which states the drilling axis and not its side; `f3d:hole_tap_type`, the stored tap type of a Hole, except a simple or clearance Hole whose thread the decoder does not state and a tapped Hole whose thread the decoder states; `f3d:external`, the stored side of a thread, except the internal side of a thread that the decoder states as the thread of a Hole; `f3d:flank_angle`, the stored angle between the flanks of a thread, in radians, also on the Hole that states the thread; `f3d:path_total_extent`, `f3d:path_flipped`, `f3d:path_oriented`, `f3d:path_count`, and `f3d:path_distance`, the settings of a path pattern whose spacing is native; `f3d:path_start`, the start parameter of a path pattern; and `f3d:reference:N`, the record index at place `N` of the reference table of a JointOrigin or a CoordinateSystem whose solved frame the decoder reads.
 
 Within the payload, members are written one class level at a time, most-derived level first, and within a level in **case-sensitive lexicographic order of the member name**, so an uppercase initial sorts before a lowercase one. Declaration order does not reach the stream. A member added at a later record version takes its place in that ordering rather than at the end, so a version gate moves a member into the middle of a level, not onto its tail.
 
@@ -2715,11 +2715,20 @@ scopes. A length-prefixed UTF-16 GUID with 36 code units and three zero bytes
 precede the counted scope-reference table. The table contains `R` nonnull
 references. The four alignment-owner targets occur in this table. The current history word, the length-prefixed UTF-16 stored feature-family name, and
 feature ordinal follow the table. The tail contains eight zero bytes, a u32
-associated-reference count `A`, `A` nonnull references, three zero bytes, a
+associated-reference count `A`, `A` nonnull references, the three state bytes of
+the feature item tail, each `0` or `1`, a
 nonnull reference, an optional zero separator of length `S` (`0` or `1`), the
 previous history word, a u32 word, a finite f64, an independent u32 word, a
-nonnull reference, two boolean bytes, a nonnull reference, and either two zero
+nonnull reference, two flag bytes, a nonnull reference, and either two zero
 bytes or a closing reference to the scope itself and one zero byte (`C = 1`).
+The first flag byte is the no-result flag `s0` of the feature item tail. In
+scope version 3, the second flag byte is the rolled-back flag `s1` of that tail:
+`1` marks a joint after the saved rollback marker, with the first flag byte `0`
+or `1`. In scope versions 4 and 5, the second flag byte is at the same position
+of the tail; its meaning is open (DR-249). Each flag byte is `0` or `1`. In
+scope versions 3 and 5, a scope of a suppressed joint can store the state bytes
+`01 01 00` with the flag bytes `01 00`. In scope version 3, it can also store
+the state bytes `00 01 00` with the same flag bytes. It keeps its connectors, locators and alignment owners.
 Most scopes store `A = 0` and `C = 0`. Others store `A = 2`, naming the
 scope itself and the second connector's construction record, together with
 `C = 1`; what selects this form is open (DR-1081). With plain references,
@@ -2732,7 +2741,7 @@ tail is 108 bytes, and the previous history word is at tail offset 52; what
 selects `S = 0` is open (DR-1042). With `A = 2`, `C = 1` and the added
 reference of the extended tail below, the tail is 119 bytes, and the previous
 history word is at tail offset 63. The 108-, 109- and 119-byte tails store no
-byte `1` before the two boolean bytes. A tail is read only when exactly one of
+byte `1` before the two flag bytes. A tail is read only when exactly one of
 these readings ends at the paired header. Only the version-3 grammar
 checks the type of the slot reference. When it does not read a 119-byte tail of
 the registered `Assemble` type, the decoder keeps the scope without the slot
@@ -2770,10 +2779,13 @@ Its joint reference selects type version 6.
 Nine zero bytes follow the facing byte's two zero bytes. Each connector
 stores six zero bytes between its reference and identity byte, and an
 LP-UTF16 GUID of 36 code units after its identity byte or explicit matrix.
-Two zero bytes follow the angle-owner reference. An additional nonnull
-reference follows the first tail reference. This tail uses separator length
-`S = 0`. One zero byte separates its two boolean bytes from its last
-reference. Version 5 uses eleven-byte plain local references. Its span is
+Two zero bytes follow the angle-owner reference. In the tail with a filled slot,
+an additional nonnull reference follows the first tail reference. A null slot,
+one zero byte, can stand in its place (DR-1042); the span formula below is that
+of the filled slot. This tail uses separator length
+`S = 0`. It stores u8 `1` before its two flag bytes, and its last reference
+follows them directly. The meaning of `0` in place of that byte is open
+(DR-249). Version 5 uses eleven-byte plain local references. Its span is
 `377 + (R + K + 12 + A) * 11 + 128 * M + 4 * E + 10 * C`. The four explicit owner references
 select angle, Z, X, and Y lanes.
 An additional-owner run follows the four explicit alignment references.
@@ -2800,8 +2812,7 @@ follow the facing byte's two zero bytes. Each connector stores a plain local
 reference, six zero bytes, an identity byte, and its explicit matrix when
 the identity byte is zero. The second connector follows the first connector
 frame directly. Four zero bytes follow the second connector frame. No zero
-bytes follow the angle-owner reference. The tail stores u8 `1` before its
-two boolean bytes, and no zero byte follows them. Its span is `222 + (R + K + 12 + A) * 11 + 128 * M + 4 * E + 10 * C`.
+bytes follow the angle-owner reference. Its span is `222 + (R + K + 12 + A) * 11 + 128 * M + 4 * E + 10 * C`.
 
 The span formulas count the eight code units of the stored family name
 `Assemble`. A stored family name of `L` UTF-16 code units adds `2 * (L - 8)`
@@ -3384,7 +3395,7 @@ A `Sweep` construction with operation Join, Cut, or Intersect stores one body op
 
 A guide-surface `Sweep` has two role-`0x0000004100000000` groups: one carries the persistent profile selection and the other carries the scope's sketch-profile record. Its sole role-`0x0000000500000000` group identifies the path, and one role-`0x0000001100000000` group identifies the guide faces that constrain the section frame.
 
-A `SurfaceRuled` scope stores nine zero bytes after its indexed header, followed by a u32 direction law at offset 20: `0 = tangent`, `1 = normal`, and `2 = explicit direction`. Three zero bytes follow. The byte at offset 27 selects the opposite incident face when it is one. Marked references at offsets 28 and 39 name the ruled-angle and ruled-distance parameter owners. A u32 corner law at offset 50 is `0 = rounded` or `1 = mitered`. Offset 54 starts a counted marked-reference list of boundary-edge groups, followed by a zero u32, a counted auxiliary-reference list, another zero u32, and a second counted boundary-edge-group list. The concatenated boundary lists preserve edge order. Each boundary record is a role-`0x0000000800000000` construction-operand group with one edge-recipe member. A 36-code-unit LP-UTF16 direction entity identity follows the last list; the all-zero UUID means absent. Three zero bytes separate it from the generic scope reference table. That table starts with the distance owner and angle owner and contains each boundary group immediately followed by its edge-recipe member. Tangent and normal forms have no direction entity; an explicit-direction form has one.
+A `SurfaceRuled` scope starts with the [SurfaceRuled scope header](../layouts/f3d.md#surface_ruled_scope_header): nine zero bytes at offsets 11 through 19 after its indexed header, and a property-block presence byte at offset 20. Presence byte `1` is followed by u32 zero, an empty property block, and the header ends at offset 25. [DR-4209](f3d-open-items.md#dr-4209-surfaceruled-header-without-a-property-block) records the header with another presence byte. The [SurfaceRuled controls](../layouts/f3d.md#surface_ruled_controls) follow the header, with offsets relative to its end. The alternate-face byte at control offset 0 is `1` when the opposite incident face of the boundary edge gives the angle reference and `0` otherwise. The mitered-corner byte at control offset 1 is `1` for mitered corners and `0` for rounded corners. Control offset 2 stores a zero byte. Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners. The ruled-type u32 at control offset 25 is `0` for a surface normal to the support faces, `1` for a surface tangent to them, and `2` for a surface along a selected direction. The controls are followed by a counted marked-reference run of boundary-edge groups, a zero u32, a counted auxiliary-reference run, a zero u32, and a counted run of selection inputs. The boundary-edge groups give the ruled edges in order. The first selection input is an edge group with one member, whose edge recipe is byte-identical, after the record header, to that of the first boundary edge; it adds no ruled edge. [DR-4209](f3d-open-items.md#dr-4209-surfaceruled-header-without-a-property-block) records other selection inputs and a run that does not start with this edge group. A surface along a selected direction has one more selection input, the last, a version-4 point-direction record with the point-data layout above. Its single local input is the selection that gives the direction, and its nonzero vector is the solved direction in model space. Each edge group is a role-`0x0000000800000000` construction-operand group whose members are edge-recipe operands; DR-4209 also records a boundary group of another form. A 36-code-unit LP-UTF16 GUID and three zero bytes follow the last run and precede the generic scope reference table. That table starts with the distance owner and the angle owner and contains each edge group, each selection input, and the selection that the point-direction record names.
 
 An absent auxiliary identity uses the same primary-candidate fallback as an auxiliary identity that has no historical candidate; the fallback remains subject to unique-candidate and exact-planar-carrier checks.
 
@@ -4786,7 +4797,7 @@ Use the stored state after the Extrude as the cap oracle. The head historical st
 
 Decoded curve members constrain the chosen outline. Admit a region set only when its union boundary agrees with a cap at the linear tolerance. Region membership uses line and circle carriers. A cap carrier read from edge samples also requires sampled agreement on both boundaries. Distinct matching region sets leave the pick native.
 
-The fallback records `feature.profile-arrangement-region-assumed` and `feature.profile-after-state-cap-assumed`. Sampled cap carriers also record `feature.profile-cap-carrier-assumed` and `feature.profile-cap-outline-assumed`. Stored selection resolution runs first. Native records remain available.
+The fallback records `feature.profile-arrangement-region-assumed` and `feature.profile-after-state-cap-assumed`. Sampled cap carriers also record `feature.profile-cap-carrier-assumed` and `feature.profile-cap-outline-assumed`. Stored selection resolution runs first. The cap checks apply to native picks with a known Sketch owner. A resolved selection keeps its regions. Native records remain available.
 
 A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` source pair that selects no region of its `Sketch` stays a native pick within that `Sketch`. The decoder records `feature.profile-region-unresolved` with one of these causes:
 

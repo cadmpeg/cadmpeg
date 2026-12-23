@@ -70,6 +70,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
     DesignUnresolvedMemberReason,
 };
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
@@ -103,7 +104,7 @@ pub(super) struct Index<'a> {
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
-    edge_records: BTreeSet<OperandKey<'a>>,
+    edge_operands: HashMap<OperandKey<'a>, Option<&'a DesignEdgeOperand>>,
     fillet_radius_groups: HashMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     pub(super) placements: &'a [DesignPlacementConstruction],
@@ -544,14 +545,13 @@ impl<'a> Index<'a> {
             )),
             edges,
             group_faces,
-            edge_records: records
-                .design_edge_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    Some((stream, operand.scope_record_index, operand.record_index()))
-                })
-                .collect(),
+            edge_operands: unique(records.design_edge_operands.iter().filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    operand,
+                ))
+            })),
             direct_faces,
             fillet_radius_groups,
             scalar_owners: unique(records.design_parameter_owners.iter().filter_map(|owner| {
@@ -1474,9 +1474,19 @@ impl<'a> Read<'a> {
     pub(super) fn is_edge(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         native_stream(&scope.id).is_some_and(|stream| {
             self.index
-                .edge_records
-                .contains(&(stream, scope.record_index, record))
+                .edge_operands
+                .contains_key(&(stream, scope.record_index, record))
         })
+    }
+
+    /// The edge-recipe operand of `scope` at `record`.
+    pub(super) fn edge_operand(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignEdgeOperand> {
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        *self.index.edge_operands.get(&key)?
     }
 
     /// The groups of the fillet `scope` whose law its owners give, in order.
