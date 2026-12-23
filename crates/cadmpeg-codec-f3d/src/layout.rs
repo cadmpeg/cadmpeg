@@ -6585,58 +6585,22 @@ pub(crate) mod edge_flange_to_object_fixed_operation_section {
     pub(crate) const EDGE_GROUP_REFERENCE: usize = 170;
 }
 
-/// Byte offsets for the `hem_gap_length_fixed_operation_section` record.
+/// Byte offsets for the `hem_operation_tail` record.
 ///
-/// Spec §3.1. Record length 79 B.
-///
-/// ```text
-/// Offsets are relative to the section base `85 + S`, where `S` is the header shift. The aggregate and role-`0x08` group references follow this fixed section at offsets 108 and 135.
-/// ```
-pub(crate) mod hem_gap_length_fixed_operation_section {
-    /// Offset of `edge_wrapper_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const EDGE_WRAPPER_REFERENCE: usize = 8;
-    /// Offset of `settings_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const SETTINGS_REFERENCE: usize = 19;
-    /// Offset of `gap_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const GAP_OWNER_REFERENCE: usize = 42;
-    /// Offset of `length_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const LENGTH_OWNER_REFERENCE: usize = 53;
-    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const THICKNESS_COPY: usize = 71;
-}
-
-/// Byte offsets for the `hem_rolled_fixed_operation_section` record.
-///
-/// Spec §3.1. Record length 79 B.
+/// Spec §3.1. Record length 23 B.
 ///
 /// ```text
-/// Offsets are relative to the section base `85 + S`. The angle owner precedes the radius owner in the fixed section; source kinds assign their semantic roles.
+/// Offsets are relative to the form word, which follows the five nullable owner references. Version 7 inserts a u32 control code after the thickness copy and shifts the later fields by four bytes.
 /// ```
-pub(crate) mod hem_rolled_fixed_operation_section {
-    /// Offset of `angle_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const ANGLE_OWNER_REFERENCE: usize = 41;
-    /// Offset of `radius_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const RADIUS_OWNER_REFERENCE: usize = 54;
+pub(crate) mod hem_operation_tail {
+    /// Offset of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO: usize = 4;
     /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const THICKNESS_COPY: usize = 71;
-}
-
-/// Byte offsets for the `hem_teardrop_fixed_operation_section` record.
-///
-/// Spec §3.1. Record length 89 B.
-///
-/// ```text
-/// Offsets are relative to the section base `85 + S`; the aggregate and role-`0x08` group references lie at offsets 118 and 145 after the third owner slot.
-/// ```
-pub(crate) mod hem_teardrop_fixed_operation_section {
-    /// Offset of `gap_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const GAP_OWNER_REFERENCE: usize = 42;
-    /// Offset of `length_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const LENGTH_OWNER_REFERENCE: usize = 53;
-    /// Offset of `radius_owner_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const RADIUS_OWNER_REFERENCE: usize = 64;
-    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const THICKNESS_COPY: usize = 81;
+    pub(crate) const THICKNESS_COPY: usize = 5;
+    /// Offset of `extent_zero` (`bytes[6]`). Spec §3.1.
+    pub(crate) const EXTENT_ZERO: usize = 13;
+    /// Offset of `result_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const RESULT_COUNT: usize = 19;
 }
 
 /// Byte offsets for the `move_face_marker_zero_prologue` record.
@@ -7366,19 +7330,13 @@ pub(crate) mod surface_patch_v6_tool_reference_prefix {
 /// Spec §3.1. Record length 41 B.
 ///
 /// ```text
-/// Offsets are relative to C = 85 + S, shared by gap-and-length, rolled and teardrop Hem frames.
+/// Offsets are relative to C = 85 + S, shared by every Hem form.
 /// ```
 pub(crate) mod hem_common_controls {
-    /// Offset of `bend_position` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const BEND_POSITION: usize = 0;
-    /// Offset of `compatibility_one` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const COMPATIBILITY_ONE: usize = 30;
     /// Offset of `legacy_references` (`bytes[2]`). Spec §3.1.
     pub(crate) const LEGACY_REFERENCES: usize = 34;
     /// Offset of `compatibility_four` (`u32`, little-endian). Spec §3.1.
     pub(crate) const COMPATIBILITY_FOUR: usize = 36;
-    /// Offset of `flip` (`u8`). Spec §3.1.
-    pub(crate) const FLIP: usize = 40;
 }
 
 /// Byte offsets for the `sheet_metal_settings_prefix` record.
@@ -12733,6 +12691,24 @@ pub(crate) mod sheet_metal_contour_short_prefix {
 pub(crate) mod sheet_metal_contour_expanded_prefix {
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 26;
+}
+
+/// Byte offsets for the `sheet_metal_contour_v7_prefix` record.
+///
+/// Spec §3.1.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The nullable `AgainstDistance` owner reference follows the vector.
+/// ```
+pub(crate) mod sheet_metal_contour_v7_prefix {
+    /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `extension` (`u8`). Spec §3.1.
+    pub(crate) const EXTENSION: usize = 20;
+    /// Offset of `control_zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const CONTROL_ZERO_RUN: usize = 34;
+    /// Offset of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC: usize = 43;
 }
 
 /// Byte offsets for the `sheet_metal_contour_vector_owner` record.

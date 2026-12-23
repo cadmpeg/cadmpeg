@@ -2457,3 +2457,33 @@ Parsed by:
 | 0 | `negative_direction_slot_2` | `bool8` | little | spec | Slot 2 selects the negative direction |
 | 1 | `symmetric_total_thickness_slot_3` | `bool8` | little | spec | Slot 3 selects symmetric thickness |
 | 2 | `automatic_blending_slot_16` | `bool8` | little | spec | Slot 16 selects automatic blending |
+
+## `variable_fillet_set`
+
+Spec §13.1 · layout: byte offsets · size: 12 B
+
+Offsets start after the versioned content header.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/fillet/variable.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `edges` | `u32` | little | spec | the set stores three references in order |
+| 4 | 4 | `stations` | `u32` | little | spec | the set stores three references in order |
+| 8 | 4 | `control` | `u32` | little | spec | the set stores three references in order |
+
+## `variable_fillet_station`
+
+Spec §13.1 · layout: byte offsets · size: 12 B
+
+Offsets start after the versioned content header.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/fillet/variable.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `point` | `u32` | little | spec | three references after its content header |
+| 4 | 4 | `radius` | `u32` | little | spec | three references after its content header |
+| 8 | 4 | `edge` | `u32` | little | spec | three references after its content header |
