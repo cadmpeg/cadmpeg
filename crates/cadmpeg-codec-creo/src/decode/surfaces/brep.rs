@@ -1002,6 +1002,30 @@ fn surface_owned_body_components(
     let mut non_body_faces = Vec::new();
     let mut owned_curves = BTreeSet::new();
     let twin_partners = periodic_twin_partners(scan);
+    let half_edge_incidence: BTreeMap<_, _> = scan
+        .topology
+        .half_edge_vertex_incidence
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect();
+    let mut loop_curves_by_face = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut loop_vertices_by_face = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for lp in &scan.topology.loops {
+        let Some(face_id) = lp.face_id() else {
+            continue;
+        };
+        let curves = loop_curves_by_face.entry(face_id.get()).or_default();
+        let vertices = loop_vertices_by_face.entry(face_id.get()).or_default();
+        for half_edge in lp.half_edges() {
+            curves.insert(half_edge.curve_id);
+            if let Some(binding) = half_edge_incidence.get(half_edge) {
+                vertices.insert(binding.start_vertex_id.get());
+                if let Some(end) = binding.end_vertex_id {
+                    vertices.insert(end.get());
+                }
+            }
+        }
+    }
     for (component, spec) in admitted_components.iter().zip(body_components) {
         if spec.faces.is_empty() && spec.wire_curves.is_empty() {
             continue;
@@ -1026,8 +1050,10 @@ fn surface_owned_body_components(
         let faces_to_own: Vec<u32> = if admitted_sources.is_empty() {
             faces.to_vec()
         } else {
-            admitted_sources.into_iter().collect()
+            admitted_sources.iter().copied().collect()
         };
+        let mut carrier_sources = BTreeSet::new();
+        let mut body_owned_sources = BTreeSet::new();
         for face in &faces_to_own {
             let row_face = if visible_row_counts.contains_key(face) {
                 Some(*face)
@@ -1038,7 +1064,13 @@ fn surface_owned_body_components(
                 && (nonvisible_faces.contains(face)
                     || namespaces.active_plane(*face).is_some()
                     || unique_datum_cylinders.get(*face).is_some());
-            if unowned_face_ids.contains(face) || carrier_without_visible_row {
+            if unowned_face_ids.contains(face) {
+                continue;
+            }
+            if carrier_without_visible_row {
+                if admitted_sources.contains(face) {
+                    carrier_sources.insert(*face);
+                }
                 continue;
             }
             let row_face = row_face?;
@@ -1051,6 +1083,9 @@ fn surface_owned_body_components(
             match owner {
                 Some(SurfaceOwner::Body(id)) => {
                     body_face = true;
+                    if admitted_sources.contains(face) {
+                        body_owned_sources.insert(*face);
+                    }
                     if *body.get_or_insert(id) != id {
                         return None;
                     }
@@ -1072,13 +1107,100 @@ fn surface_owned_body_components(
             retained.extend(spec.faces.iter().map(|face| face.source));
             continue;
         }
+        let excluded_sources = if carrier_sources.is_empty() {
+            BTreeSet::new()
+        } else {
+            let mut by_curve = BTreeMap::<u32, BTreeSet<u32>>::new();
+            let mut by_vertex = BTreeMap::<u32, BTreeSet<u32>>::new();
+            for face in &admitted_sources {
+                if let Some(curves) = loop_curves_by_face.get(face) {
+                    for curve in curves {
+                        by_curve.entry(*curve).or_default().insert(*face);
+                    }
+                }
+                if let Some(vertices) = loop_vertices_by_face.get(face) {
+                    for vertex in vertices {
+                        by_vertex.entry(*vertex).or_default().insert(*face);
+                    }
+                }
+            }
+            let mut adjacent = BTreeMap::<u32, BTreeSet<u32>>::new();
+            for faces in by_curve.values().chain(by_vertex.values()) {
+                for (index, first) in faces.iter().enumerate() {
+                    for second in faces.iter().skip(index + 1) {
+                        adjacent.entry(*first).or_default().insert(*second);
+                        adjacent.entry(*second).or_default().insert(*first);
+                    }
+                }
+            }
+            let mut connected = BTreeSet::new();
+            let mut remaining = admitted_sources.clone();
+            while let Some(start) = remaining.pop_first() {
+                let mut component_faces = BTreeSet::from([start]);
+                let mut pending = vec![start];
+                while let Some(face) = pending.pop() {
+                    for neighbour in adjacent.get(&face).into_iter().flatten().copied() {
+                        if remaining.remove(&neighbour) {
+                            component_faces.insert(neighbour);
+                            pending.push(neighbour);
+                        }
+                    }
+                }
+                if component_faces
+                    .iter()
+                    .any(|face| body_owned_sources.contains(face))
+                {
+                    connected.extend(component_faces);
+                }
+            }
+            admitted_sources
+                .difference(&connected)
+                .filter(|face| carrier_sources.contains(face))
+                .copied()
+                .collect()
+        };
+        let mut retained_loop_curves = BTreeSet::new();
+        for face in &spec.faces {
+            if !excluded_sources.contains(&face.source) {
+                if let Some(curves) = loop_curves_by_face.get(&face.source) {
+                    retained_loop_curves.extend(curves.iter().copied());
+                }
+            }
+        }
+        let mut excluded_loop_curves = BTreeSet::new();
+        for face in &excluded_sources {
+            if let Some(curves) = loop_curves_by_face.get(face) {
+                excluded_loop_curves.extend(curves.iter().copied());
+            }
+        }
+        let dropped_curves: BTreeSet<u32> = excluded_loop_curves
+            .difference(&retained_loop_curves)
+            .copied()
+            .collect();
+        non_body_faces.extend(excluded_sources.iter().copied());
         let group = groups.entry(body?).or_insert_with(|| NeutralShellSpec {
             faces: Vec::new(),
             wire_curves: BTreeSet::new(),
         });
-        group.faces.extend(spec.faces.iter().copied());
-        group.wire_curves.extend(spec.wire_curves.iter().copied());
-        owned_curves.extend(component.curve_ids().iter().copied());
+        group.faces.extend(
+            spec.faces
+                .iter()
+                .filter(|face| !excluded_sources.contains(&face.source))
+                .copied(),
+        );
+        group.wire_curves.extend(
+            spec.wire_curves
+                .iter()
+                .filter(|curve| !dropped_curves.contains(curve))
+                .copied(),
+        );
+        owned_curves.extend(
+            component
+                .curve_ids()
+                .iter()
+                .filter(|curve| !dropped_curves.contains(curve))
+                .copied(),
+        );
     }
     (!groups.is_empty()
         && selected_body_count.is_some_and(|count| groups.len() <= count)
@@ -4143,7 +4265,7 @@ pub(in super::super) fn transfer_native_brep(
         exclude_explicit_unowned_faces(scan, &mut eligible_faces, &mut face_regions, losses);
     diagnostics.admitted_face_count = eligible_faces.len();
     let BrepEligibleFaceIndexes {
-        emitted_half_edges,
+        mut emitted_half_edges,
         face_curves,
         closed_single_edge_curves,
         row_offsets,
@@ -4551,6 +4673,15 @@ pub(in super::super) fn transfer_native_brep(
         }
     }
 
+    emitted_half_edges.clear();
+    emitted_half_edges.extend(
+        body_components
+            .iter()
+            .flat_map(|component| component.faces.iter())
+            .filter_map(|face_key| eligible_regions.get(face_key))
+            .flatten()
+            .flat_map(|lp| lp.half_edges().iter().copied()),
+    );
     for (component_index, component) in body_components.iter().enumerate() {
         let faces = &component.faces;
         let component_curves = &component.wire_curves;

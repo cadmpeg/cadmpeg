@@ -217,6 +217,15 @@ fn owner_grouping_uses_admitted_faces_and_skips_datum_and_nonvisible_faces() {
             .expect("datum cylinder frame"),
             offset_in_payload: 0,
         });
+    for (face_id, curve_id) in [(1, 10), (2, 12), (4, 13)] {
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(face_id),
+            vec![crate::topology::HalfEdgeId {
+                curve_id,
+                side: crate::topology::Side::One,
+            }],
+        ));
+    }
     let component = FaceComponent::new_for_test(vec![1, 2, 3, 4], vec![10, 11, 12, 13])
         .expect("partial component");
     let grouped = super::super::surface_owned_body_components(
@@ -224,7 +233,7 @@ fn owner_grouping_uses_admitted_faces_and_skips_datum_and_nonvisible_faces() {
         &[&component],
         &[NeutralShellSpec {
             faces: vec![1.into(), 2.into(), 4.into()],
-            wire_curves: BTreeSet::new(),
+            wire_curves: BTreeSet::from([10, 11, 12, 13]),
         }],
         Some(1),
         &BTreeSet::new(),
@@ -233,10 +242,77 @@ fn owner_grouping_uses_admitted_faces_and_skips_datum_and_nonvisible_faces() {
     assert_eq!(
         grouped.bodies,
         [NeutralShellSpec {
-            faces: vec![1.into(), 2.into(), 4.into()],
-            wire_curves: BTreeSet::new(),
+            faces: vec![1.into()],
+            wire_curves: BTreeSet::from([10, 11]),
         }]
     );
+    assert_eq!(grouped.non_body_faces, vec![2, 4]);
+    assert_eq!(grouped.owned_curves, BTreeSet::from([10, 11]));
+    assert_eq!(grouped.native_face_losses().count(), 2);
+}
+
+#[test]
+fn owner_grouping_keeps_carrier_faces_connected_to_the_body() {
+    use crate::surface::owners::{SurfaceOwner, SurfaceRowOwner};
+    use crate::topology::FaceComponent;
+
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::container::Layout::Nd;
+    scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        id: 1,
+        kind: crate::surface::SurfaceKind::Plane,
+        feature_id: 4,
+        reversed: false,
+        boundary_type: crate::surface::BoundaryType::Code00,
+        next_surface: 0,
+        offset: 0,
+    });
+    scan.surfaces.row_owners.push(SurfaceRowOwner {
+        surface_id: 1,
+        owner: SurfaceOwner::Body(368),
+        offset: 0,
+    });
+    scan.surfaces
+        .nonvisible_rows
+        .push(crate::surface::SurfaceRow {
+            id: 2,
+            kind: crate::surface::SurfaceKind::Plane,
+            feature_id: 4,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::CodeF6,
+            next_surface: 0,
+            offset: 1,
+        });
+    for (face_id, curve_id, side) in [
+        (1, 10, crate::topology::Side::Zero),
+        (2, 10, crate::topology::Side::One),
+    ] {
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(face_id),
+            vec![crate::topology::HalfEdgeId { curve_id, side }],
+        ));
+    }
+    let component = FaceComponent::new_for_test(vec![1, 2], vec![10, 11]).expect("mixed component");
+    let grouped = super::super::surface_owned_body_components(
+        &scan,
+        &[&component],
+        &[NeutralShellSpec {
+            faces: vec![1.into(), 2.into()],
+            wire_curves: BTreeSet::from([10, 11]),
+        }],
+        Some(1),
+        &BTreeSet::new(),
+    )
+    .expect("carrier face connected to the body shell");
+    assert_eq!(
+        grouped.bodies,
+        [NeutralShellSpec {
+            faces: vec![1.into(), 2.into()],
+            wire_curves: BTreeSet::from([10, 11]),
+        }]
+    );
+    assert!(grouped.non_body_faces.is_empty());
+    assert!(grouped.native_face_losses().next().is_none());
 }
 
 #[test]
@@ -737,8 +813,9 @@ fn owner_grouping_keeps_visible_body_face_sharing_active_datum_id() {
     assert_eq!(
         grouped.bodies,
         [NeutralShellSpec {
-            faces: vec![1.into(), 2.into()],
+            faces: vec![1.into()],
             wire_curves: BTreeSet::new(),
         }]
     );
+    assert_eq!(grouped.non_body_faces, vec![2]);
 }

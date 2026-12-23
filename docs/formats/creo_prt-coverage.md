@@ -168,8 +168,10 @@ that gate.
   when each curve used by its admitted face loops names faces of that component
   on both native half-edge sides, including a side outside every closed loop.
   Body ownership skips active-datum and non-visible-carrier faces without a
-  visible row; packed surface-row owner `list_id` values at least `0x4000` keep
-  quilt components separate from material bodies.
+  visible row, excluding a carrier face whose admitted loops do not connect it
+  to a body-owned face and dropping its exclusive loop curves; packed
+  surface-row owner `list_id` values at least `0x4000` keep quilt components
+  separate from material bodies.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
   directions, and bounded `crv_pnt_arr` endpoint witnesses. These rows use the

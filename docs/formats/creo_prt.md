@@ -3615,9 +3615,14 @@ of its admitted faces that is not an active-datum or non-visible-carrier
 surface has one visible row
 and every such row names that body; active-datum faces and faces carried only
 by a non-visible surface row have no visible row and
-do not constrain the owner. A component whose faces name a quilt or only
-non-visible or active-datum rows is a non-body component: it remains native and
-its admitted face identifiers are reported as `topology.non-body-component`.
+do not constrain the owner. Such a carrier face remains in the body only when
+its admitted loops connect it through a shared loop edge or vertex to a
+body-owned face. A carrier face in no such loop-connected component remains
+native, its exclusive loop curves stay out of the body, and its admitted face
+identifier is reported as `topology.non-body-component`. A component whose faces
+name a quilt or only non-visible or active-datum rows is a non-body component:
+it remains native and its admitted face identifiers are reported as
+`topology.non-body-component`.
 A component is unowned when none of its faces has a visible row and it is not a
 non-body component; it is not a body, its references remain native, and its
 admitted face identifiers are reported as `topology.unowned-component`. A
