@@ -4489,6 +4489,7 @@ fn decode_sketch_curve_identities_with_frames(
     let mut unread_members = 0usize;
     let mut open_construction = 0usize;
     let mut assumed_spline_layout = 0usize;
+    let mut typed_reference_curves = 0usize;
     let mut unread_fixed = 0usize;
     let mut out = Vec::new();
     for frame in frames {
@@ -4557,6 +4558,7 @@ fn decode_sketch_curve_identities_with_frames(
             ),
             |parsed| {
                 assumed_spline_layout += usize::from(parsed.assumed_layout);
+                typed_reference_curves += usize::from(parsed.typed_reference);
                 (
                     Some(parsed.geometry),
                     parsed.geometry_offset,
@@ -4659,7 +4661,12 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if assumed_spline_layout != 0 {
         losses.push(F3dLossCode::SketchSplineLayoutAssumed.note(format!(
-            "{assumed_spline_layout} sketch spline(s) in {stream} are not read in the layout that f3d.md §3.1 gives for the version of their carrier type, or name no version `3` or `4` of it; each is read in the spline form that its stored values fit."
+            "{assumed_spline_layout} sketch spline(s) in {stream} are read in a form that is assumed from their stored values (DR-4614): f3d.md §3.1 settles only the layout of carrier type version `4` with the u32 `0` or `3`."
+        )));
+    }
+    if typed_reference_curves != 0 {
+        losses.push(F3dLossCode::SketchTypedReferenceCurveAssumed.note(format!(
+            "{typed_reference_curves} sketch line(s), arc(s), or ellipse(s) in {stream} store an inline-typed reference after their identity properties; each is assumed to store its values after that reference (DR-4614)."
         )));
     }
     if open_construction != 0 {
@@ -5361,8 +5368,11 @@ struct DecodedSketchCurveGeometry {
     /// `None` for a conic, whose base members lie in a nested sequence.
     slots: Option<CurveSlots>,
     planar_z_noise: Option<[f64; 3]>,
-    /// Whether a spline has another form than its carrier version gives.
+    /// Whether the form of a spline is assumed.
     assumed_layout: bool,
+    /// Whether an analytic curve stores its values after an inline-typed
+    /// reference.
+    typed_reference: bool,
 }
 
 fn decode_sketch_curve_geometry(
@@ -5462,6 +5472,12 @@ fn decode_sketch_curve_geometry(
             decode_conic(geometry_payload, record_at)?.map(|geometry| (geometry, 133))
         }
     };
+    let typed_reference = matches!(
+        class,
+        SketchCurveClass::Line | SketchCurveClass::Circular | SketchCurveClass::Ellipse
+    ) && decoded
+        .as_ref()
+        .is_some_and(|(_, offset)| *offset == 133 + crate::bytes::TYPED_LOCAL_REFERENCE_LEN);
     let slot_count = match class {
         SketchCurveClass::Line | SketchCurveClass::TextFrameLine => Some(2),
         SketchCurveClass::Circular => Some(3),
@@ -5482,6 +5498,7 @@ fn decode_sketch_curve_geometry(
             }),
             planar_z_noise,
             assumed_layout,
+            typed_reference,
         }),
     )
 }
@@ -5803,8 +5820,8 @@ pub(crate) struct SketchNurbsMembers {
     pub(crate) degree: usize,
     /// The header of the knot array.
     pub(crate) knots: usize,
-    /// Whether the sequence stores the u32 of carrier version 4.
-    state_word: bool,
+    /// The u32 after the fit tolerance, which carrier version 4 stores.
+    state_word: Option<u32>,
 }
 
 /// Locate the members of the sketch spline whose carrier reference is at
@@ -5839,6 +5856,11 @@ fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<Sk
     }
     let fit_tolerance = at + 4;
     let state = fit_tolerance + 8 + if state_word { 4 } else { 0 };
+    let state_word = if state_word {
+        Some(View::u32_le_at(bytes, fit_tolerance + 8)?)
+    } else {
+        None
+    };
     at = state + 1;
     for _ in 0..3 {
         take_local_target(bytes, &mut at)?;
@@ -5881,23 +5903,19 @@ fn sketch_nurbs_carrier_version(
     .then_some(carrier.version)
 }
 
-/// Whether a sketch spline is read in another form than the version of its
-/// carrier type gives. `members` are those of the carrier layout that the
-/// record fits, and `carried` tells whether the spline is read from them.
+/// Whether the form in which a sketch spline is read is assumed (DR-4614).
+/// `members` are those of the carrier layout that the record fits, and
+/// `carried` tells whether the spline is read from them.
 fn sketch_nurbs_layout_is_assumed(
     carrier_version: Option<u32>,
     members: Option<&SketchNurbsMembers>,
     carried: bool,
 ) -> bool {
-    let Some(members) = members else {
-        return carrier_version.is_some();
-    };
-    !carried
-        || match carrier_version {
-            Some(3) => members.state_word,
-            Some(4) => !members.state_word,
-            _ => true,
-        }
+    match (carrier_version, members) {
+        (None, None) => false,
+        (Some(4), Some(members)) if carried => !matches!(members.state_word, Some(0 | 3)),
+        _ => true,
+    }
 }
 
 /// Decode the sketch spline in the carrier sequence at offset 133.

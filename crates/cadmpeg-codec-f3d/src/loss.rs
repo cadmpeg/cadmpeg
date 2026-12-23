@@ -171,9 +171,12 @@ pub(crate) enum F3dLossCode {
     /// Sketch curves with construction value `2`, or whose base members do not
     /// have the layout of their base-type version, are read as profile geometry.
     SketchCurveTailConstructionAssumed,
-    /// Sketch splines that do not read in the layout that the version of their
-    /// carrier type gives are read in the form that their stored values fit.
+    /// Sketch splines that do not read in the settled layout of carrier type
+    /// version `4` are read in the form that their stored values fit.
     SketchSplineLayoutAssumed,
+    /// Sketch lines, arcs, and ellipses with an inline-typed reference after
+    /// their identity properties take their values from the bytes after it.
+    SketchTypedReferenceCurveAssumed,
     /// Planar sketch lines that store a unit auxiliary normal and `1` in the
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
@@ -1767,6 +1770,7 @@ impl F3dLossCode {
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchSplineLayoutAssumed => "sketch.spline-layout-assumed",
+            Self::SketchTypedReferenceCurveAssumed => "sketch.typed-reference-curve-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
@@ -2908,6 +2912,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchSplineLayoutAssumed
+            | Self::SketchTypedReferenceCurveAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
@@ -3609,6 +3614,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchSplineLayoutAssumed
+            | Self::SketchTypedReferenceCurveAssumed
             | Self::SketchFixedLineAssumed
             | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
@@ -4456,6 +4462,7 @@ mod tests {
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-construction-assumed",
                 "sketch.spline-layout-assumed",
+                "sketch.typed-reference-curve-assumed",
                 "sketch.fixed-line-assumed",
                 "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",

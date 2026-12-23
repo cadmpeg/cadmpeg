@@ -269,6 +269,19 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Saves of one sketch line as normal, construction, and centreline geometry, and after each edit that changes one of these members, with the records that the reference lists name.
 
+### DR-4614. Sketch splines outside the settled carrier layout, and references before curve values
+
+**Question.** Does version `3` of the type `EE518F9E-9CC3-4424-9CAB-2B92426E5312` store the carrier sequence without the u32 after the fit tolerance? What do that u32, the three Boolean bytes, and the four references of the sequence encode? Is the eight-byte token before the knots a constant or a stored f64? What does an inline-typed reference before the values of an analytic sketch curve name?
+
+**Known.** `f3d.md` §3.1 "The class payload of a sketch NURBS curve" gives the two layouts. The layout of version `4` with the u32 `0` or `3` is settled. The decoder does not interpret the u32, the Boolean bytes, the references, or the token. The bytes of the token are those of the f64 `1e-9`. The two layouts put the token at different offsets for each combination of reference spellings, so a record fits one layout at most.
+
+The decoder assumes these readings:
+
+- A spline of version `3` has the layout without the u32. A spline that does not fit the layout of its version, or whose class tag names no version `3` or `4` of the type, has the layout that its token fits. A u32 other than `0` and `3` does not change the layout of version `4`. A record that is in neither layout, or whose value in the layout is not usable, has the form "A sketch NURBS payload that does not read in a layout". The decoder reports `sketch.spline-layout-assumed`. It reports no loss for a record that is in neither layout and whose class tag does not name the type.
+- A line, an arc, a circle, or an ellipse with an inline-typed reference after its identity properties stores its values after that reference. The decoder reports `sketch.typed-reference-curve-assumed`.
+
+**Need.** A design whose segment type table lists version `3` of the type and that holds a fitted spline and a control-point spline with known points. A design of the same kind with a line and an arc that store an inline-typed reference before their values. For the members without a meaning: saves of one spline before and after an edit of its points and of its tangent handles, with the records that the four references name.
+
 ### DR-319. WorkAxis point-and-direction construction rules
 
 **Question.** How do nonzero point parameters, `refType` values, and carrier inputs determine the authored axis construction? How do the marked references of a legacy two-point carrier relate to the scope members? Which payload follows a nonzero carrier leading-block byte, and which registered type identities select the legacy fixed carrier and support layouts?

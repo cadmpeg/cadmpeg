@@ -170,7 +170,7 @@ fn a_sketch_nurbs_record_keeps_its_fit_tolerance_under_each_carrier_version() {
 }
 
 #[test]
-fn a_sketch_nurbs_outside_the_layout_of_its_carrier_version_reports_the_assumption() {
+fn a_sketch_nurbs_outside_the_settled_carrier_layout_reports_the_assumption() {
     let plain = (legacy_sketch_nurbs_payload(), 133 + 42);
     let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82);
     for (mut later, fit_tolerance_at) in [plain, typed] {
@@ -178,7 +178,7 @@ fn a_sketch_nurbs_outside_the_layout_of_its_carrier_version_reports_the_assumpti
         later[133 + 12..133 + 15].copy_from_slice(b"257");
         let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
         for (payload, version, assumed) in [
-            (&earlier, 3, false),
+            (&earlier, 3, true),
             (&earlier, 4, true),
             (&earlier, 5, true),
             (&later, 3, true),
@@ -189,6 +189,53 @@ fn a_sketch_nurbs_outside_the_layout_of_its_carrier_version_reports_the_assumpti
             assert!(curve.geometry.is_some(), "{version}");
             assert_eq!(reported, assumed, "{version}");
         }
+        for (state, assumed) in [(0u32, false), (3, false), (1, true), (5, true)] {
+            let at = fit_tolerance_at + 8;
+            later[at..at + 4].copy_from_slice(&state.to_le_bytes());
+            let (curve, reported) = identity(&later, 4);
+            assert!(curve.geometry.is_some(), "{state}");
+            assert_eq!(reported, assumed, "{state}");
+        }
+    }
+}
+
+#[test]
+fn an_analytic_curve_after_an_inline_typed_reference_reports_the_assumption() {
+    const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
+    let line = [0.5, 0.875, 0.0, 0.0, -1.75, 0.0, 0.0, -1.0, 0.0f64];
+    let mut table = meta(CARRIER, "Geometry", 4);
+    table.types[0].type_guid = "EA3B930A-3383-4AD3-BE25-4B2814EA3985"
+        .to_owned()
+        .try_into()
+        .expect("type GUID");
+    table.types[0].version = 0;
+    table.types[0].module = "Geometry".into();
+    table.secondary_records.clear();
+    for typed in [true, false] {
+        let mut payload = legacy_sketch_nurbs_payload()[..133].to_vec();
+        for target in [42, 37] {
+            if typed {
+                push_typed_member_reference(&mut payload, target, POINT);
+            } else {
+                crate::test_support::push_marked_reference(&mut payload, target);
+            }
+            if target == 42 {
+                payload.extend(line.iter().flat_map(|value| value.to_le_bytes()));
+            }
+        }
+        let mut losses = Vec::new();
+        let curves = crate::design::decode::sketch::decode_sketch_curve_identities_from_stream(
+            &payload,
+            &table,
+            "Design/BulkStream.dat",
+            &mut losses,
+            &mut Vec::new(),
+        )
+        .expect("line frame");
+        assert_eq!(curves.len(), 1);
+        assert!(curves[0].geometry.is_some());
+        let code = crate::loss::F3dLossCode::SketchTypedReferenceCurveAssumed.kind();
+        assert_eq!(losses.iter().any(|loss| loss.code == code), typed);
     }
 }
 
