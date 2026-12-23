@@ -191,8 +191,8 @@ pub(crate) enum InventorLossCode {
     FeatureFaceJoinIdenticalOwners,
     /// A selected face join reads a matching attribute whose qualifier is not one.
     FeatureFaceMatchQualifierAssumed,
-    /// A Shell selects a face through a selector whose stored state is 2.
-    FeatureShellFaceStateAssumed,
+    /// A face operand joins through a selector whose stored state is 2.
+    FeatureFaceJoinStateAssumed,
     /// Extrusion construction operands remain native.
     FeatureExtrusionOperandsNative,
     /// An extrusion keeps its boundary-patch profile selection when a selected ring does not join a projected curve.
@@ -334,6 +334,11 @@ pub(crate) enum InventorLossCode {
     FeatureDeleteFaceOperandsNative,
     /// Fillet construction operands remain native.
     FeatureFilletOperandsNative,
+    /// Variable-fillet interpolation and auxiliary controls retain the edge-fillet reading.
+    FeatureVariableFilletControlsAssumed,
+    /// A variable-fillet station is read as a point on the edge of its set
+    /// without a comparison with the edge ends.
+    FeatureVariableFilletStationAssumed,
     /// Chamfer construction operands remain native.
     FeatureChamferOperandsNative,
     /// Mirror operands differ from the identity-frame, zero-option construction.
@@ -797,7 +802,7 @@ impl InventorLossCode {
             Self::FeatureFaceJoinUnsharedFamily => "feature.face-join-unshared-family",
             Self::FeatureFaceJoinIdenticalOwners => "feature.face-join-identical-owners",
             Self::FeatureFaceMatchQualifierAssumed => "feature.face-match-qualifier-assumed",
-            Self::FeatureShellFaceStateAssumed => "feature.shell-face-state-assumed",
+            Self::FeatureFaceJoinStateAssumed => "feature.face-join-state-assumed",
             Self::FeatureThreadDefinitionPartial => "feature.thread-definition-partial",
             Self::FeatureHoleThreadPartial => "feature.hole-thread-partial",
             Self::FeatureThreadDefinitionLayoutNative => "feature.thread-definition-layout-native",
@@ -898,6 +903,10 @@ impl InventorLossCode {
             Self::FeatureWorkAxisSpanNative => "feature.work-axis-span-native",
             Self::FeatureWorkPointOriginNative => "feature.work-point-origin-native",
             Self::FeatureWorkFrameAxesNative => "feature.work-frame-axes-native",
+            Self::FeatureVariableFilletControlsAssumed => {
+                "feature.variable-fillet-controls-assumed"
+            }
+            Self::FeatureVariableFilletStationAssumed => "feature.variable-fillet-station-assumed",
             Self::FeatureFilletOperandsNative => "feature.fillet-operands-native",
             Self::FeatureChamferOperandsNative => "feature.chamfer-operands-native",
             Self::FeatureRevolveOperandsNative => "feature.revolve-operands-native",
@@ -1095,7 +1104,7 @@ impl InventorLossCode {
             | Self::FeatureFaceJoinUnsharedFamily
             | Self::FeatureFaceJoinIdenticalOwners
             | Self::FeatureFaceMatchQualifierAssumed
-            | Self::FeatureShellFaceStateAssumed
+            | Self::FeatureFaceJoinStateAssumed
             | Self::FeatureExtrusionOperandsNative
             | Self::FeatureExtrusionProfileNative
             | Self::FeatureSheetMetalReliefStyleAssumed
@@ -1183,6 +1192,8 @@ impl InventorLossCode {
             | Self::FeatureWorkAxisSpanNative
             | Self::FeatureWorkPointOriginNative
             | Self::FeatureWorkFrameAxesNative
+            | Self::FeatureVariableFilletControlsAssumed
+            | Self::FeatureVariableFilletStationAssumed
             | Self::FeatureFilletOperandsNative
             | Self::FeatureChamferOperandsNative
             | Self::FeatureRevolveOperandsNative
@@ -1413,7 +1424,7 @@ mod tests {
                 "feature.face-join-unshared-family",
                 "feature.face-join-identical-owners",
                 "feature.face-match-qualifier-assumed",
-                "feature.shell-face-state-assumed",
+                "feature.face-join-state-assumed",
                 "feature.extrusion-operands-native",
                 "feature.extrusion-profile-native",
                 "feature.sheet-metal-cut-layout-assumed",
@@ -1485,6 +1496,8 @@ mod tests {
                 "feature.revolve-operands-native",
                 "feature.delete-face-operands-native",
                 "feature.fillet-operands-native",
+                "feature.variable-fillet-controls-assumed",
+                "feature.variable-fillet-station-assumed",
                 "feature.chamfer-operands-native",
                 "feature.mirror-operands-native",
                 "feature.mirror-boolean-native",

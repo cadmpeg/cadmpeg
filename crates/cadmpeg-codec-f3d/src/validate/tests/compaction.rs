@@ -331,3 +331,58 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
         );
     }
 }
+
+#[test]
+fn f3z_member_retaining_standalone_only_arena_stays_compacted() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut member_only = cadmpeg_ir::NativeNamespace::default();
+        member_only
+            .set_arena(
+                ctx,
+                "body_visibilities",
+                &[cadmpeg_core::json!({
+                    "id": "f3d:member-a@body:visibility#0"
+                })],
+            )
+            .expect("insert member standalone-only record");
+        assert!(crate::native::F3dNative::is_namespace_compacted(
+            &member_only
+        ));
+        assert!(crate::validate::has_compacted_member(&member_only));
+
+        let mut with_root = member_only.clone();
+        with_root
+            .set_arena(
+                ctx,
+                "body_visibilities",
+                &[
+                    cadmpeg_core::json!({
+                        "id": "f3d:member-a@body:visibility#0"
+                    }),
+                    cadmpeg_core::json!({
+                        "id": "f3d:body:visibility#0"
+                    }),
+                ],
+            )
+            .expect("insert root standalone-only record");
+        assert!(!crate::native::F3dNative::is_namespace_compacted(
+            &with_root
+        ));
+        assert!(crate::validate::has_compacted_member(&with_root));
+
+        let mut mixed_members = member_only;
+        mixed_members
+            .set_arena(
+                ctx,
+                "cam_parameters",
+                &[cadmpeg_core::json!({
+                    "id": "f3d:member-b@cam:parameter#0"
+                })],
+            )
+            .expect("insert non-standalone never-linked member record");
+        assert!(!crate::native::F3dNative::is_namespace_compacted(
+            &mixed_members
+        ));
+        assert!(crate::validate::has_compacted_member(&mixed_members));
+    });
+}

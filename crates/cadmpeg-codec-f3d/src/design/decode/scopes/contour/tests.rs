@@ -107,9 +107,10 @@ fn contour_prefix_normalizes_variable_padding_and_reference_widths() {
                 assert_eq!(value.inline_thickness.as_ref().unwrap().value.get(), 0.125);
                 let travel = value.travel.unwrap();
                 assert_eq!(travel.owner.value, 44);
-                assert_eq!(travel.direction.value.get(), Vector3::new(0.0, -1.0, 0.0));
+                let direction = travel.direction.unwrap();
+                assert_eq!(direction.value.get(), Vector3::new(0.0, -1.0, 0.0));
                 assert_eq!(
-                    travel.direction.offset,
+                    direction.offset,
                     u64::try_from(if expanded { 30 + padding } else { 26 + padding }).unwrap()
                 );
                 assert!(value.rule.is_none());

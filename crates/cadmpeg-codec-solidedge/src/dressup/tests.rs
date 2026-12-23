@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
-use cadmpeg_ir::design::options::{Targets, Thickness, WallSide};
+use cadmpeg_ir::design::options::{NativeOption, Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::math::Vector3;
 
@@ -947,19 +947,55 @@ fn unlisted_hole_extent_stays_unresolved() {
 }
 
 #[test]
-fn side_three_hole_assumes_direction_against_the_profile_normal() {
-    let result = hole_with(props(0, 0.004), 14.0, 3.0, &[[0.0, 0.0]], &[]);
-    let direction = hole(&result).direction.as_ref().unwrap().resolved.unwrap();
-    assert!(near(Vector3::from(direction).z, -1.0));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .unwrap()
-        .is_ok());
-    assert!(codes(&result)
-        .iter()
-        .any(|code| code == "feature.hole-side-assumed"));
-    assert!(!codes(&result)
-        .iter()
-        .any(|code| code == "feature.dressup-unread"));
+fn side_three_hole_states_both_sides_of_the_profile_plane() {
+    for kind in [13.0, 14.0, 16.0] {
+        let stored = HoleProps {
+            depth: 0.005,
+            ..props(0, 0.004)
+        };
+        let result = hole_with(stored, kind, 3.0, &[[0.0, 0.0]], &[]);
+        let direction = hole(&result).direction.as_ref().unwrap().resolved.unwrap();
+        assert!(near(Vector3::from(direction).z, -1.0));
+        match &hole(&result).extent {
+            Some(Limit::Amount(Dimension::Literal(depth))) if kind == 13.0 => {
+                assert!(near(depth.get(), 5.0));
+            }
+            Some(Limit::Next) if kind == 14.0 => {}
+            Some(Limit::ThroughAll) if kind == 16.0 => {}
+            other => panic!("unexpected extent of kind {kind}: {other:?}"),
+        }
+        assert_eq!(hole_side(&result), Some("both"));
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .unwrap()
+            .is_ok());
+        let codes = codes(&result);
+        let charged = |code: &str| codes.iter().filter(|found| *found == code).count();
+        assert_eq!(charged("feature.hole-side-assumed"), 1);
+        assert_eq!(charged("feature.dressup-unread"), 0);
+    }
+}
+
+#[test]
+fn one_sided_hole_states_no_side_option() {
+    for side in [1.0, 2.0] {
+        let result = hole_with(props(0, 0.004), 16.0, side, &[[0.0, 0.0]], &[]);
+        assert_eq!(hole_side(&result), None);
+        assert_eq!(result.ir().design.features[0].unstated, None);
+        assert!(!codes(&result).contains(&"feature.hole-side-assumed".to_owned()));
+    }
+}
+
+/// The text of the native hole side option.
+fn hole_side(result: &DecodeResult) -> Option<&str> {
+    match hole(result).native_options.get("solidedge:hole-side") {
+        Some(NativeOption::Text(Dimension::Literal(text))) => Some(text.as_str()),
+        None => None,
+        other => panic!("expected side text, found {other:?}"),
+    }
 }
 
 #[test]
