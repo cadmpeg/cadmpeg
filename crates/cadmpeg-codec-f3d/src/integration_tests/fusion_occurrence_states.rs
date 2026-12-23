@@ -246,16 +246,10 @@ fn world(
     world
 }
 
-macro_rules! save {
-    ($name:literal) => {
-        &include_bytes!(concat!("../../../../corpus/f3d/", $name, ".f3d"))[..]
-    };
-}
-
 #[test]
 fn a_captured_move_changes_the_pose_from_its_item_on() {
     check(
-        save!("occurrence_states_moves"),
+        include_bytes!("../../../../corpus/f3d/occurrence_states_moves.f3d"),
         &[(&[1], ALPHA), (&[4], BETA)],
         12,
         &[6, 9, 11],
@@ -293,7 +287,7 @@ const LEAF: Instance<'static> = (
 #[test]
 fn a_nested_occurrence_of_two_instances_has_the_poses_of_each() {
     check(
-        save!("occurrence_states_nested_instances"),
+        include_bytes!("../../../../corpus/f3d/occurrence_states_nested_instances.f3d"),
         &[
             OUTER,
             MID,
@@ -310,12 +304,14 @@ fn a_nested_occurrence_of_two_instances_has_the_poses_of_each() {
 #[test]
 fn a_capture_position_has_an_evaluation_that_a_following_sketch_reads() {
     // Position1 is item 7, Sketch2 item 8, and the cut item 9.
-    let (items, losses) = evaluated(save!("occurrence_states_moves"));
+    let (items, losses) = evaluated(include_bytes!(
+        "../../../../corpus/f3d/occurrence_states_moves.f3d"
+    ));
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(items.iter().filter(|item| **item < 8).max(), Some(&7));
     // `check` reads the pose of the evaluation of item 7: Alpha at 10 mm.
     check(
-        save!("occurrence_states_moves"),
+        include_bytes!("../../../../corpus/f3d/occurrence_states_moves.f3d"),
         &[(&[1], ALPHA), (&[4], BETA)],
         12,
         &[7, 10],
@@ -356,7 +352,9 @@ fn with_unordered_act_index(bytes: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_malformed_act_index_leaves_the_current_poses_and_their_loss() {
-    let bytes = with_unordered_act_index(save!("occurrence_states_moves"));
+    let bytes = with_unordered_act_index(include_bytes!(
+        "../../../../corpus/f3d/occurrence_states_moves.f3d"
+    ));
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("the decode finishes");
@@ -400,7 +398,7 @@ fn decoded_within(bytes: &[u8], entities: Option<u64>) -> (cadmpeg_ir::codec::De
 /// poses of the states and their loss differ.
 #[test]
 fn a_budget_without_room_for_the_tables_gives_up_the_poses_alone() {
-    let bytes = save!("occurrence_states_moves");
+    let bytes: &[u8] = include_bytes!("../../../../corpus/f3d/occurrence_states_moves.f3d");
     let (full, used) = decoded_within(bytes, None);
     let (_, needed) = decoded_within(bytes, Some(used - 1));
     assert!(needed < used);
