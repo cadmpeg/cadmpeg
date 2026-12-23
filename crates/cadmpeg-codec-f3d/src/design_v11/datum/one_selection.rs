@@ -3,18 +3,23 @@
 
 use cadmpeg_ir::design::construction::{ConstructionInput, Relation, ScalarDimension, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{design_stream, evaluated, extra_offset_zero, sole_type, RuleReading};
+use super::{design_stream, evaluated, extra_offset_zero, sole_type, work_plane, RuleReading};
+use crate::design::decode::meta::OriginEntity;
+use crate::design::decode::placement_construction::work_planes::{
+    unique_placement, LINE_ANGLE_REF_TYPE,
+};
 use crate::design_v11::body::{self, Source};
-use crate::design_v11::selections;
+use crate::design_v11::{read, selections};
 use crate::records::entity_header::SegmentTypeData;
 use crate::records::feature::path_features::pipe::{is_persistent, is_recipe};
+use crate::records::feature::scope::DesignWorkPlaneInput;
 use crate::records::placement_construction::DesignPlacementConstruction;
 
-/// Placement `refType` of a plane at an angle about a line, with no stored
-/// reference plane.
-const LINE_ANGLE_REF_TYPE: u32 = 4;
 /// Placement `refType` of a plane tangent to a face at an angle.
 const TANGENT_ANGLE_REF_TYPE: u32 = 10;
 
@@ -52,18 +57,96 @@ fn form(ref_type: u32) -> Option<Form> {
     }
 }
 
+/// The line that the selection of a `refType` 4 plane names.
+enum Line {
+    /// An origin axis or a planar sketch line that the solved plane holds.
+    Held(Picked),
+    /// A line that does not lie in the solved plane.
+    Apart,
+    /// The selection names no such line.
+    Unresolved,
+}
+
+const LINE_HELD: &str = "the plane takes its angle relation from placement refType 4 and its RotateAngle owner; its solved frame holds the line that its entity selection names, but its table stores no reference plane, so the reference of the angle remains unread and the angle is not checked against the solved frame";
+const LINE_APART: &str = "the plane takes its angle relation from placement refType 4 and its RotateAngle owner; the line that its entity selection names does not lie in its solved frame, so the selection stays native, and the reference of the angle remains unread";
+
+/// The line that the plane's frame records for the selection `record`, checked
+/// against the solved plane within the document tolerances.
+fn line(source: &Source<'_>, record: u32) -> Line {
+    let named = || {
+        let mut recorded = source
+            .scope
+            .work_plane_frame()?
+            .input_selections
+            .as_deref()?
+            .iter()
+            .filter(|recorded| recorded.record_index() == record);
+        let (Some(recorded), None) = (recorded.next(), recorded.next()) else {
+            return None;
+        };
+        match recorded {
+            DesignWorkPlaneInput::Entity(selection) => {
+                let entity = source
+                    .read
+                    .origin_entity(source.scope, selection.primary_identity)?;
+                let OriginEntity::Axis(axis) = entity else {
+                    return None;
+                };
+                let mut end = [0.0; 3];
+                *end.get_mut(axis)? = 1.0;
+                let ends = [
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(end[0], end[1], end[2]),
+                ];
+                Some((read::origin_pick(record, entity), ends))
+            }
+            DesignWorkPlaneInput::SketchCurve(curve) => {
+                let target = source.read.sketch_curve_target(
+                    source.scope,
+                    curve.sketch_placement_record,
+                    curve.curve_identity,
+                    source.feature,
+                )?;
+                let ends = source.read.sketch_line(&target)?;
+                Some((read::named(target, record), ends))
+            }
+            DesignWorkPlaneInput::Recipe(_) | DesignWorkPlaneInput::SketchProfile(_) => None,
+        }
+    };
+    let (Some((pick, [start, end])), Some(plane)) = (named(), work_plane(source.scope)) else {
+        return Line::Unresolved;
+    };
+    let tolerances = source.read.tolerances;
+    let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
+    let (origin, normal) = (plane.origin.get(), Vector3::from(plane.normal));
+    let between =
+        |from: Point3, to: Point3| Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z);
+    let direction = between(start, end);
+    let length = direction.norm();
+    if length <= linear {
+        return Line::Unresolved;
+    }
+    let held = [start, end]
+        .into_iter()
+        .all(|point| between(origin, point).dot(normal).abs() <= linear)
+        && direction.dot(normal).abs() <= angular.portable_sin() * length;
+    if held {
+        Line::Held(pick)
+    } else {
+        Line::Apart
+    }
+}
+
 /// The inputs of a work plane whose placement has `refType` 4 or 10 and whose
 /// reference table holds the `RotateAngle` owner, the placement and one
 /// selection: the selection with the relation of the `refType`, then an angle
 /// with an unread reference. The placement and the selection follow the owner
 /// in either order, and for `refType` 4 an `ExtraOffset` owner can end the
-/// table. `None` for another `refType` or no unique placement; otherwise why
-/// the inputs are not stated.
+/// table and the selection is the line that `line` resolves, where it does.
+/// `None` for another `refType` or no unique placement; otherwise why the
+/// inputs are not stated.
 pub(super) fn rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
-    let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
-        source.scope,
-        source.read.index.placements,
-    )?;
+    let placement = unique_placement(source.scope, source.read.index.placements)?;
     let ref_type = placement.fields.ref_type.value;
     let form = form(ref_type)?;
     let members = source
@@ -114,11 +197,18 @@ pub(super) fn rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'stat
             .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?
             .id
             .clone();
+        let line = if ref_type == LINE_ANGLE_REF_TYPE {
+            line(source, selection)
+        } else {
+            Line::Unresolved
+        };
+        let (chosen, unchecked) = match line {
+            Line::Held(pick) => (source.selection(vec![pick], form.operand), LINE_HELD),
+            Line::Apart => (source.records([selection], form.operand), LINE_APART),
+            Line::Unresolved => (source.records([selection], form.operand), form.unchecked),
+        };
         let inputs = vec![
-            body::input(
-                source.records([selection], form.operand),
-                Some((Subject::Whole, form.relation)),
-            ),
+            body::input(chosen, Some((Subject::Whole, form.relation))),
             ConstructionInput {
                 value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
                 ..body::input(
@@ -127,7 +217,7 @@ pub(super) fn rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'stat
                 )
             },
         ];
-        Ok((ref_type, inputs, Some(form.unchecked.to_owned())))
+        Ok((ref_type, inputs, Some(unchecked.to_owned())))
     })())
 }
 
