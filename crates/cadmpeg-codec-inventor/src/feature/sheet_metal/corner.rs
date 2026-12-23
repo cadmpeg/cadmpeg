@@ -129,6 +129,15 @@ pub(crate) fn read<'a>(
     })
 }
 
+/// A control, relief, and secondary form whose unchanged reading is the most
+/// likely one, not a proven one.
+fn assumed_treatment(values: &Operands) -> bool {
+    matches!(
+        (values.control, values.relief_form, values.secondary_form),
+        (true, (501, 7), (501, 301 | 303)) | (false, (501, 102), (501, 303))
+    )
+}
+
 fn unchanged(
     values: &Operands,
     source: u32,
@@ -138,12 +147,13 @@ fn unchanged(
         && values.option
         && values.raw_value == 0
         && values.corner_form == (8, 3)
-        && matches!(
-            (values.control, values.relief_form, values.secondary_form),
-            (true, (304, 103), (304, 303))
-                | (true, (501, 103), (501, 303))
-                | (false, (501, 100), (501, 303))
-        )
+        && (assumed_treatment(values)
+            || matches!(
+                (values.control, values.relief_form, values.secondary_form),
+                (true, (304, 103), (304, 303))
+                    | (true, (501, 103), (501, 303))
+                    | (false, (501, 100), (501, 303))
+            ))
         && inventory.generated_sources_complete
         && inventory
             .generated_sources
@@ -151,11 +161,23 @@ fn unchanged(
             .is_some_and(|names| !names.contains_key(&source))
 }
 
+/// The loss of an unchanged corner that has an assumed treatment form.
+fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
+    assumed_treatment(values).then(|| {
+        InventorLossCode::FeatureCornerTreatmentAssumed.note(format!(
+            "Feature {} has corner control {}, relief form {}:{}, and secondary form {}:{}; the reading assumes that the corner leaves the body unchanged.",
+            node.id,
+            values.control,
+            values.relief_form.0,
+            values.relief_form.1,
+            values.secondary_form.0,
+            values.secondary_form.1,
+        ))
+    })
+}
+
 /// The loss of an unchanged corner that selects more than one attachment edge.
-fn unchanged_edges_loss(
-    values: &Operands,
-    node: &Node,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
+fn unchanged_edges_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     let count = values.selection_sources.len();
     (count > 1).then(|| {
         InventorLossCode::FeatureCornerUnchangedEdgesAssumed.note(format!(
@@ -359,6 +381,7 @@ pub(in crate::feature) fn project(
                 operations.insert(source.id(), operation);
                 item.neutral = true;
                 added += 1;
+                losses.extend(assumed_treatment_loss(&values, &item.node));
                 losses.extend(unchanged_edges_loss(&values, &item.node));
             }
         }

@@ -67,10 +67,14 @@ pub(crate) struct Walk {
     pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
     /// The sketch texts read to their end, in stream order.
     pub(crate) texts: Vec<reader::WalkedText>,
+    /// The sweeps read, by the features of their section and path.
+    pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
+    /// The modeled threads read.
+    pub(crate) threads: Vec<reader::WalkedThread>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
@@ -426,8 +430,10 @@ fn read<'b>(
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,
+        sweeps: r.sweeps,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
+        threads: r.threads,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         long_tags,
