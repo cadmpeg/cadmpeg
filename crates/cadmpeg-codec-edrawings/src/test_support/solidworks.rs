@@ -300,22 +300,6 @@ impl SolidWorksModel {
             .user_option("published_link_disp_states_to_configs=off");
         writer.out.raw(&[b'h', 1]);
         writer.out.separator();
-        writer.out.open("?Include Library/references");
-        let mut store = std::mem::take(&mut writer.store);
-        store.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
-        let (texts, geometry): (Vec<_>, Vec<_>) = store
-            .into_iter()
-            .partition(|(_, bytes)| bytes.first() == Some(&b's'));
-        for (_, bytes) in &geometry {
-            writer.out.raw(bytes);
-        }
-        writer.out.close();
-        writer.out.separator();
-        for (_, bytes) in &texts {
-            writer.out.raw(bytes).close();
-        }
-        writer.out.separator().separator();
-        writer.out.trailer_and_end();
-        writer.out.into_bytes()
+        writer.out.close_with_references(writer.store)
     }
 }

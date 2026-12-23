@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact domains and source dependencies at semantic export.
+use super::write_at;
+use crate::test_support::decode;
 use crate::{IgesCodec, IgesVersion};
-use cadmpeg_ir::codec::{
-    write::{target::TargetRequest, EncodeInput, Encoder},
-    DecodeOptions,
-};
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::{CadIr, Codec, SourceGeometryRole, SourceObjectAssociation};
-use std::io::Cursor;
+use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
 
 fn rectangle() -> CadIr {
     let basis = NurbsSurface::from_lanes(
@@ -39,18 +37,16 @@ fn rectangle() -> CadIr {
 }
 
 fn round_trip(ir: &CadIr) -> cadmpeg_ir::codec::DecodeResult {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .unwrap();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
+    let (_, bytes) = write_at(ir, IgesVersion::V5_3);
+    decode(bytes)
+}
+
+/// The Directory cards of `bytes` whose entity type number is `entity_type`.
+fn directory_cards<'a>(bytes: &'a [u8], entity_type: &[u8]) -> Vec<&'a [u8]> {
+    bytes
+        .chunks_exact(81)
+        .filter(|card| card[72] == b'D' && card[..8].trim_ascii() == entity_type)
+        .collect()
 }
 
 #[test]
@@ -129,9 +125,7 @@ fn unowned_support_surface_and_point_are_withheld_with_loss() {
         .filter(|loss| loss.code
             == crate::loss::IgesLossCode::WriterSupportGeometryNotRepresented.kind())
         .all(|loss| loss.message.starts_with("1 support geometry record")));
-    let result = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(generated.bytes);
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert!(result.ir().geometry.faces.is_empty());
     assert_eq!(
@@ -175,12 +169,7 @@ fn support_only_point_export_writes_the_empty_file() {
 
 #[test]
 fn face_owned_support_surface_remains_available_to_its_owner() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::test_surface_fixtures::trimmed_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(crate::test_support::test_surface_fixtures::trimmed_plane_file());
     let mut ir = decoded.ir().clone();
     assert_eq!(ir.geometry.surfaces.len(), 1);
     ir.geometry.surfaces[0].source_object = Some(support_association());
@@ -190,9 +179,7 @@ fn face_owned_support_surface_remains_available_to_its_owner() {
     assert!(!generated.losses.iter().any(|loss| loss.code
         == crate::loss::IgesLossCode::WriterSupportGeometryNotRepresented.kind()
         && loss.message.contains(&support)));
-    let result = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(generated.bytes);
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(
@@ -211,12 +198,7 @@ fn face_owned_support_surface_remains_available_to_its_owner() {
 #[test]
 fn support_curve_without_topology_is_withheld_with_loss() {
     let mut ir = rectangle();
-    let fixture = IgesCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::test_curves_and_surfaces::line_file(0)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let fixture = decode(crate::test_support::test_curves_and_surfaces::line_file(0));
     let mut curve = fixture.ir().geometry.curves[0].clone();
     assert!(curve.parameter_range.is_some());
     curve.source_object = Some(support_association());
@@ -239,9 +221,7 @@ fn dependent_iges_curve_is_withheld_and_the_empty_file_is_written() {
         .find(|card| card[72] == b'D')
         .unwrap();
     directory[64..72].copy_from_slice(b"00010000");
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(file);
     assert_eq!(decoded.ir().geometry.curves.len(), 1);
     assert!(decoded.ir().geometry.edges.is_empty());
     let synthesis = crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V5_3).unwrap();
@@ -254,12 +234,7 @@ fn dependent_iges_curve_is_withheld_and_the_empty_file_is_written() {
 
 #[test]
 fn standalone_edge_with_support_curve_is_withheld_with_counted_export_loss() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::test_curves_and_surfaces::line_file(0)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(crate::test_support::test_curves_and_surfaces::line_file(0));
     let mut ir = decoded.ir().clone();
     assert_eq!(ir.geometry.edges.len(), 1);
     ir.geometry.curves[0]
@@ -276,23 +251,15 @@ fn standalone_edge_with_support_curve_is_withheld_with_counted_export_loss() {
         && loss.message.starts_with("1 support geometry record")));
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();
-    let result = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(written);
     assert!(result.ir().geometry.curves.is_empty());
     assert!(result.ir().geometry.edges.is_empty());
 }
 
 #[test]
 fn topology_owned_curve_preserves_support_and_independent_roles() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(
-                crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file(),
-            ),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded =
+        decode(crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file());
     for role in [SourceGeometryRole::Support, SourceGeometryRole::Independent] {
         let mut ir = decoded.ir().clone();
         ir.native = cadmpeg_ir::native::Native::default();
@@ -306,18 +273,12 @@ fn topology_owned_curve_preserves_support_and_independent_roles() {
             SourceGeometryRole::Support => b"00010000",
             SourceGeometryRole::Independent => b"00000000",
         };
-        let curve_entries: Vec<_> = generated
-            .bytes
-            .chunks_exact(81)
-            .filter(|card| card[72] == b'D' && card[..8].trim_ascii() == b"110")
-            .collect();
+        let curve_entries = directory_cards(&generated.bytes, b"110");
         assert_eq!(curve_entries.len(), ir.geometry.curves.len() * 2);
         assert!(curve_entries
             .chunks_exact(2)
             .all(|entry| &entry[0][64..72] == expected_status));
-        let result = IgesCodec
-            .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(generated.bytes);
         assert_eq!(result.ir().geometry.curves.len(), ir.geometry.curves.len());
         assert!(result.ir().geometry.curves.iter().all(|curve| curve
             .source_object
@@ -330,14 +291,8 @@ fn topology_owned_curve_preserves_support_and_independent_roles() {
 
 #[test]
 fn topology_owned_curve_without_a_role_is_support_of_its_edge() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(
-                crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file(),
-            ),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded =
+        decode(crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file());
     let mut ir = decoded.ir().clone();
     ir.native = cadmpeg_ir::native::Native::default();
     for curve in &mut ir.geometry.curves {
@@ -350,18 +305,12 @@ fn topology_owned_curve_without_a_role_is_support_of_its_edge() {
     assert!(ownership.topology_status(None).is_physically_dependent());
     assert!(!ownership.status(None).is_physically_dependent());
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
-    let curve_entries: Vec<_> = generated
-        .bytes
-        .chunks_exact(81)
-        .filter(|card| card[72] == b'D' && card[..8].trim_ascii() == b"110")
-        .collect();
+    let curve_entries = directory_cards(&generated.bytes, b"110");
     assert_eq!(curve_entries.len(), ir.geometry.curves.len() * 2);
     assert!(curve_entries
         .chunks_exact(2)
         .all(|entry| &entry[0][64..72] == b"00010000"));
-    let result = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(generated.bytes);
     assert_eq!(result.ir().geometry.bodies.len(), ir.geometry.bodies.len());
     assert_eq!(result.ir().geometry.curves.len(), ir.geometry.curves.len());
 }
@@ -372,17 +321,10 @@ fn free_points_and_vertices_on_brep_and_trimmed_sheet_paths_have_export_losses()
         crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file(),
         crate::test_support::test_surface_fixtures::trimmed_plane_file(),
     ] {
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode(file);
         let mut ir = decoded.ir().clone();
         ir.native = cadmpeg_ir::native::Native::default();
-        let free = IgesCodec
-            .decode(
-                &mut Cursor::new(crate::test_support::test_curves_and_surfaces::point_file()),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let free = decode(crate::test_support::test_curves_and_surfaces::point_file());
         let mut point = free.ir().geometry.points[0].clone();
         point.id = "test:model:point#free".try_into().unwrap();
         let mut vertex = free.ir().geometry.vertices[0].clone();
@@ -456,9 +398,7 @@ fn duplicate_carriers_on_brep_and_trimmed_sheet_paths_have_export_losses() {
             "trimmed-sheet",
         ),
     ] {
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode(file);
         let mut ir = decoded.ir().clone();
         ir.native = cadmpeg_ir::native::Native::default();
         let topology_edge = ir.geometry.coedges[0].edge.clone();
@@ -498,12 +438,7 @@ fn duplicate_carriers_on_brep_and_trimmed_sheet_paths_have_export_losses() {
 #[test]
 fn free_curve_duplicating_a_written_parameter_curve_has_an_export_loss() {
     test_ctx!(ctx);
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::test_surface_fixtures::trimmed_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(crate::test_support::test_surface_fixtures::trimmed_plane_file());
     let mut ir = decoded.ir().clone();
     ir.native = cadmpeg_ir::native::Native::default();
     let pcurve = &ir.geometry.pcurves[0];
@@ -578,15 +513,9 @@ fn parameter_space_carriers_are_not_exported_as_unowned_model_curves() {
             2,
         ),
     ] {
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(file), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode(file);
         let generated = crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V5_3).unwrap();
-        let curve_entries: Vec<_> = generated
-            .bytes
-            .chunks_exact(81)
-            .filter(|card| card[72] == b'D' && card[..8].trim_ascii() == b"126")
-            .collect();
+        let curve_entries = directory_cards(&generated.bytes, b"126");
         // One model-space boundary carrier and one entity per boundary pcurve.
         assert_eq!(curve_entries.len(), (1 + expected_pcurves) * 2);
         assert_eq!(
@@ -598,9 +527,7 @@ fn parameter_space_carriers_are_not_exported_as_unowned_model_curves() {
                 .count(),
             expected_pcurves
         );
-        let result = IgesCodec
-            .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(generated.bytes);
         assert_eq!(result.ir().geometry.faces.len(), 1);
         assert_eq!(result.ir().geometry.pcurves.len(), expected_pcurves);
         assert_eq!(result.ir().geometry.edges.len(), 1);
@@ -611,31 +538,15 @@ fn parameter_space_carriers_are_not_exported_as_unowned_model_curves() {
 fn unowned_parameter_curve_is_withheld_on_the_free_geometry_path() {
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
     let file = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "PCURVE".into(),
-            status: "00010500",
-            parameters: "110,0,0,0,1,1,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,2,3,4,0;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "PCURVE", "00010500", "110,0,0,0,1,1,0;"),
+        OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,2,3,4,0;"),
     ]);
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(file);
     let generated = crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V5_3).unwrap();
     assert!(generated.losses.iter().any(|loss| loss.code
         == crate::loss::IgesLossCode::WriterSupportGeometryNotRepresented.kind()
         && loss.message.contains("parameter-space carrier")));
-    let result = IgesCodec
-        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(generated.bytes);
     assert!(result.ir().geometry.curves.is_empty());
     assert_eq!(result.ir().geometry.points.len(), 1);
 }

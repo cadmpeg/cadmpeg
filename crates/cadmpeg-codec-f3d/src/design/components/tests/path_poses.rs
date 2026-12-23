@@ -106,18 +106,7 @@ fn project(
     components: &BTreeMap<String, StreamComponents>,
     paths: &[DesignComponentPath],
 ) -> super::super::LocalComponentProjection {
-    let empty = BTreeSet::new();
-    super::super::project_local_components(&super::super::LocalComponentSources {
-        hidden_bodies: None,
-        scopes: &[],
-        occurrences: carriers,
-        paths,
-        components,
-        body_bindings: &[],
-        bodies: Some(&empty),
-        limits: cadmpeg_core::decode::ResourceLimits::default(),
-    })
-    .unwrap()
+    project_with_scopes(carriers, components, paths, &[])
 }
 
 fn by_record(carriers: &[DesignComponentOccurrence], record: u32) -> &DesignComponentOccurrence {

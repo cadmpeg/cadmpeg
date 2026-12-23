@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The thin-wall block of a current reference-aware Extrude (§3.1).
 
+use super::super::shared_frames::MARKED_REFERENCE_LEN;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
 use super::super::shared_frames::marked_record_reference;
@@ -12,8 +13,6 @@ use crate::records::feature::extrude::{
     DesignExtrudeMeasurement, DesignExtrudePrologue, DesignExtrudeWall, DesignExtrudeWallLocation,
     DesignExtrudeWalls,
 };
-
-const MARKED_REFERENCE_LEN: usize = 11;
 
 /// A nullable slot at `at`: the record index it names and the offset after it.
 fn nullable_slot(bytes: &[u8], at: usize, members: &[u32]) -> Option<(Option<u32>, usize)> {

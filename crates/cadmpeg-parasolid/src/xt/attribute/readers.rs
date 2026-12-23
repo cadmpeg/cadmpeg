@@ -155,15 +155,7 @@ pub fn referenced_value_records_in<'a>(
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Result<value_records::EntityValueRecords<'a>, CodecError> {
     let primary = primary.filter(|primary| primary.is_terminated());
-    let offsets = value_offsets(bytes, primary);
-    match primary {
-        Some(primary) => value_records::entity_value_records_of_nodes(
-            bytes,
-            primary,
-            &offsets.into_iter().collect(),
-        ),
-        None => value_records::entity_value_records_at(bytes, offsets),
-    }
+    value_records_of_references(bytes, primary, &referenced_value_xmts(bytes, primary))
 }
 
 /// Decode the unique snapshot values that a reference set selects.

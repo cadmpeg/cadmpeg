@@ -1544,13 +1544,34 @@ fn exact_circular_pattern_axis(
     selection_record_index: u32,
     scope_record_index: u32,
 ) -> Option<patterns::DesignCircularPatternAxis> {
+    use crate::layout::rectangular_pattern_compact_spacing_direction_record as plain;
+    use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_axis;
+    use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
+
+    // The linked form stores two references where the plain form stores two
+    // zero bytes.
+    let link_shift = match paired_at.checked_sub(start)? {
+        plain::LEN => 0,
+        linked_axis::LEN => linked_axis::LEN - plain::LEN,
+        _ => return None,
+    };
+    let links_hold = if link_shift == 0 {
+        bytes.get(start + 108..start + 110) == Some(&[0; 2])
+    } else {
+        [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
+            .into_iter()
+            .all(|at| {
+                marked_record_reference(bytes, start + at).is_some()
+                    && bytes.get(start + at + 5..start + at + 11) == Some(&[0; 6])
+            })
+    };
+    let tail = start + link_shift;
     let (class_tag, after_tag) =
         lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
     if class_tag.len() != 3
         || !class_tag.bytes().all(|byte| byte.is_ascii_digit())
         || after_tag != start + 7
         || View::u32_le_at(bytes, after_tag) != Some(record_index)
-        || paired_at.checked_sub(start) != Some(195)
         || bytes.get(start + 11..start + 21) != Some(&[0; 10])
         || View::u32_le_at(bytes, start + 21) != Some(8)
         || bytes.get(start + 73..start + 89) != Some(&[0; 16])
@@ -1558,25 +1579,25 @@ fn exact_circular_pattern_axis(
         || View::u32_le_at(bytes, start + 93) != Some(1)
         || marked_record_reference(bytes, start + 97) != Some(selection_record_index)
         || bytes.get(start + 102..start + 108) != Some(&[0; 6])
-        || bytes.get(start + 108..start + 110) != Some(&[0; 2])
-        || View::u32_le_at(bytes, start + 110) != Some(1)
-        || marked_record_reference(bytes, start + 114).is_none()
-        || bytes.get(start + 119..start + 125) != Some(&[0; 6])
-        || View::u64_le_at(bytes, start + 125) != Some(0x0000_0004_0000_0000)
-        || bytes.get(start + 133..start + 143) != Some(&[0; 10])
+        || !links_hold
+        || View::u32_le_at(bytes, tail + 110) != Some(1)
+        || marked_record_reference(bytes, tail + 114).is_none()
+        || bytes.get(tail + 119..tail + 125) != Some(&[0; 6])
+        || View::u64_le_at(bytes, tail + 125) != Some(0x0000_0004_0000_0000)
+        || bytes.get(tail + 133..tail + 143) != Some(&[0; 10])
     {
         return None;
     }
-    let opaque_index = View::u32_le_at(bytes, start + 143)?;
+    let opaque_index = View::u32_le_at(bytes, tail + 143)?;
     if opaque_index == 0
-        || !View::f64_le_at(bytes, start + 147)?.is_finite()
-        || View::u32_le_at(bytes, start + 155) != Some(opaque_index)
-        || marked_record_reference(bytes, start + 159) != record_index.checked_add(2)
-        || bytes.get(start + 164..start + 172) != Some(&[0; 8])
-        || marked_record_reference(bytes, start + 172) != record_index.checked_add(1)
-        || bytes.get(start + 177..start + 184) != Some(&[0; 7])
-        || marked_record_reference(bytes, start + 184) != Some(scope_record_index)
-        || bytes.get(start + 189..start + 195) != Some(&[0; 6])
+        || !View::f64_le_at(bytes, tail + 147)?.is_finite()
+        || View::u32_le_at(bytes, tail + 155) != Some(opaque_index)
+        || marked_record_reference(bytes, tail + 159) != record_index.checked_add(2)
+        || bytes.get(tail + 164..tail + 172) != Some(&[0; 8])
+        || marked_record_reference(bytes, tail + 172) != record_index.checked_add(1)
+        || bytes.get(tail + 177..tail + 184) != Some(&[0; 7])
+        || marked_record_reference(bytes, tail + 184) != Some(scope_record_index)
+        || bytes.get(tail + 189..tail + 195) != Some(&[0; 6])
     {
         return None;
     }
@@ -1636,6 +1657,34 @@ fn exact_extended_circular_pattern_axis(
     )
 }
 
+/// Where the entries of the circular distribution block at `at` start, and
+/// their count. The older form has no zero run and no sentinel.
+fn circular_distribution_entries(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    use crate::layout::circular_pattern_older_payload_distribution as older;
+    use crate::layout::circular_pattern_payload_distribution as current;
+    /// Largest Compute option: `0` Optimized, `1` Identical, `2` Adjust.
+    const LAST_COMPUTE_OPTION: u32 = 2;
+
+    let controls = |compute_option: usize, fixed_one: usize| {
+        View::u32_le_at(bytes, at + compute_option)
+            .is_some_and(|option| option <= LAST_COMPUTE_OPTION)
+            && bytes.get(at + fixed_one) == Some(&1)
+    };
+    let (entry_count, len) = if bytes.get(at + current::ZERO_RUN..at + current::COMPUTE_OPTION)
+        == Some(&[0; 8])
+        && View::u32_le_at(bytes, at + current::SENTINEL) == Some(u32::MAX)
+        && controls(current::COMPUTE_OPTION, current::FIXED_ONE)
+    {
+        (current::ENTRY_COUNT, current::LEN)
+    } else if controls(older::COMPUTE_OPTION, older::FIXED_ONE) {
+        (older::ENTRY_COUNT, older::LEN)
+    } else {
+        return None;
+    };
+    let entries = usize::try_from(View::u32_le_at(bytes, at + entry_count)?).ok()?;
+    Some((at + len, entries))
+}
+
 /// The symmetric byte and the suppressed-instance keys of the one pattern
 /// payload that names the count owner, the total-angle owner, and the axis
 /// record of `scope`. The payload reads only when its reference, entry, and
@@ -1651,13 +1700,10 @@ fn exact_circular_pattern_symmetric(
     crate::records::identity::Located<bool>,
     crate::records::identity::Located<Vec<u32>>,
 )> {
-    use crate::layout::circular_pattern_payload_distribution as block;
     use crate::layout::circular_pattern_payload_prefix as prefix;
     use crate::layout::rectangular_pattern_payload_suffix as suffix;
     const ENTRY_LEN: usize = 16;
     const MARKED_REFERENCE_LEN: usize = 11;
-    /// Largest Compute option: `0` Optimized, `1` Identical, `2` Adjust.
-    const LAST_COMPUTE_OPTION: u32 = 2;
 
     let mut found = None;
     for (_, offsets) in records.records() {
@@ -1679,19 +1725,8 @@ fn exact_circular_pattern_symmetric(
                 let at = references
                     .checked_mul(MARKED_REFERENCE_LEN)?
                     .checked_add(start + prefix::LEN + 4)?;
-                if bytes.get(at + block::ZERO_RUN..at + block::COMPUTE_OPTION) != Some(&[0; 8])
-                    || View::u32_le_at(bytes, at + block::COMPUTE_OPTION)
-                        .is_none_or(|option| option > LAST_COMPUTE_OPTION)
-                    || View::u32_le_at(bytes, at + block::SENTINEL) != Some(u32::MAX)
-                    || bytes.get(at + block::FIXED_ONE) != Some(&block::FIXED_ONE_VALUE)
-                {
-                    return None;
-                }
-                let entries =
-                    usize::try_from(View::u32_le_at(bytes, at + block::ENTRY_COUNT)?).ok()?;
-                let instance_count_at = entries
-                    .checked_mul(ENTRY_LEN)?
-                    .checked_add(at + block::LEN)?;
+                let (entries_at, entries) = circular_distribution_entries(bytes, at)?;
+                let instance_count_at = entries.checked_mul(ENTRY_LEN)?.checked_add(entries_at)?;
                 if View::u32_le_at(bytes, instance_count_at) != Some(count) {
                     return None;
                 }

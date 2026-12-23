@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::packed_plane;
+use crate::test_support::test_b2::b2_frame;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::{analytic::PlaneSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
@@ -23,15 +24,7 @@ fn payload(control: u16, origin: [f64; 3], u: Option<f64>, v: [f64; 2]) -> Vec<u
 }
 
 fn frame(payload: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![
-        0xb2,
-        0x03,
-        0x27,
-        u8::try_from(payload.len()).expect("bounded plane payload"),
-        0x05,
-    ];
-    bytes.extend_from_slice(payload);
-    bytes
+    b2_frame(0x27, 5, payload)
 }
 
 fn parse(bytes: &[u8]) -> Option<PlaneSurface> {

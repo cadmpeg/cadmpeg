@@ -8,6 +8,7 @@ use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, SketchInputEntity, SketchInputKind,
 };
+use crate::sole::sole;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn resolve_scalar_operand_markers<'a>(
@@ -82,13 +83,6 @@ fn resolve_operand_marker<'a>(
     resolve_operand_marker_excluding(&entities, kind, address, |_| false)
 }
 
-fn unique_entity<'a>(
-    mut candidates: impl Iterator<Item = &'a SketchInputEntity>,
-) -> Option<&'a SketchInputEntity> {
-    let first = candidates.next()?;
-    candidates.next().is_none().then_some(first)
-}
-
 fn resolve_operand_marker_excluding<'a>(
     entities: &[&'a SketchInputEntity],
     kind: FeatureInputOperandKind,
@@ -146,7 +140,7 @@ fn resolve_operand_marker_excluding<'a>(
             .iter()
             .any(|entity| entity.object_index() == Some(u32::from(address)) && accepts(entity))
         {
-            return unique_entity(indexed);
+            return sole(indexed);
         }
         let local = entities
             .iter()
@@ -154,7 +148,7 @@ fn resolve_operand_marker_excluding<'a>(
             .filter(|entity| entity.local_id() == Some(u32::from(address)))
             .filter(|entity| accepts(entity))
             .filter(|entity| !excluded(entity.id()));
-        return unique_entity(local);
+        return sole(local);
     }
     if kind == FeatureInputOperandKind::Native(NativeOperandTag::TAG_BC7C) {
         let indexed = entities
@@ -172,7 +166,7 @@ fn resolve_operand_marker_excluding<'a>(
                 )
             })
             .filter(|entity| !excluded(entity.id()));
-        if let Some(entity) = unique_entity(indexed) {
+        if let Some(entity) = sole(indexed) {
             return Some(entity);
         }
     }
@@ -189,7 +183,7 @@ fn resolve_operand_marker_excluding<'a>(
                 )
             })
             .filter(|entity| !excluded(entity.id()));
-        if let Some(entity) = unique_entity(indexed) {
+        if let Some(entity) = sole(indexed) {
             return Some(entity);
         }
     }
@@ -206,7 +200,7 @@ fn resolve_operand_marker_excluding<'a>(
                 )
             })
             .filter(|entity| !excluded(entity.id()));
-        return unique_entity(indexed);
+        return sole(indexed);
     }
     if matches!(
         kind,
@@ -225,7 +219,7 @@ fn resolve_operand_marker_excluding<'a>(
             .filter(|entity| entity.coordinates_m.is_some())
             .filter(|entity| operand_accepts_marker(kind, entity.kind()))
             .filter(|entity| !excluded(entity.id()));
-        if let Some(entity) = unique_entity(indexed) {
+        if let Some(entity) = sole(indexed) {
             return Some(entity);
         }
     }
@@ -249,7 +243,7 @@ fn resolve_operand_marker_excluding<'a>(
             entity.object_index() == Some(u32::from(address))
                 && operand_accepts_marker(kind, entity.kind())
         }) {
-            return unique_entity(indexed);
+            return sole(indexed);
         }
         let local = entities
             .iter()
@@ -257,7 +251,7 @@ fn resolve_operand_marker_excluding<'a>(
             .filter(|entity| entity.local_id() == Some(u32::from(address)))
             .filter(|entity| operand_accepts_marker(kind, entity.kind()))
             .filter(|entity| !excluded(entity.id()));
-        if let Some(entity) = unique_entity(local) {
+        if let Some(entity) = sole(local) {
             return Some(entity);
         }
     }
@@ -271,7 +265,7 @@ fn resolve_operand_marker_excluding<'a>(
             .filter(|entity| entity.object_index() == Some(u32::from(address)))
             .filter(|entity| operand_accepts_marker(kind, entity.kind()))
             .filter(|entity| !excluded(entity.id()));
-        if let Some(entity) = unique_entity(indexed) {
+        if let Some(entity) = sole(indexed) {
             return Some(entity);
         }
         if kind == FeatureInputOperandKind::Native(NativeOperandTag::TAG_8386) {
@@ -287,7 +281,7 @@ fn resolve_operand_marker_excluding<'a>(
                 .filter(|entity| {
                     linked_coordinate_line_endpoints(entity, &entities_by_id).is_some()
                 });
-            if let Some(entity) = unique_entity(indexed_line_handles) {
+            if let Some(entity) = sole(indexed_line_handles) {
                 return Some(entity);
             }
         }
@@ -335,7 +329,7 @@ fn resolve_operand_marker_excluding<'a>(
                     .filter(|entity| {
                         linked_coordinate_line_endpoints(entity, &entities_by_id).is_some()
                     });
-                if let Some(entity) = unique_entity(linked_line_handles) {
+                if let Some(entity) = sole(linked_line_handles) {
                     return Some(entity);
                 }
             }
@@ -378,13 +372,13 @@ fn resolve_operand_marker_excluding<'a>(
                         .iter()
                         .copied()
                         .filter(|entity| !excluded(entity.id()));
-                    unique_entity(remaining)
+                    sole(remaining)
                 }
                 [] if operand_allows_compatible_ordinal_fallback(kind) => {
                     compatible.get(usize::from(address)).copied().or_else(|| {
                         (kind == FeatureInputOperandKind::Native(NativeOperandTag::TAG_BC7C))
                             .then(|| {
-                                unique_entity(entities.iter().copied().filter(|entity| {
+                                sole(entities.iter().copied().filter(|entity| {
                                     matches!(
                                         entity.kind(),
                                         SketchInputKind::LineOrCircle | SketchInputKind::Arc
@@ -398,7 +392,7 @@ fn resolve_operand_marker_excluding<'a>(
                 _ => None,
             }
         }
-        (Some(first), Some(second)) => unique_entity(
+        (Some(first), Some(second)) => sole(
             [first, second]
                 .into_iter()
                 .chain(exact)

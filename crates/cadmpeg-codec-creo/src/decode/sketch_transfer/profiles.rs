@@ -20,6 +20,54 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchId;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Row indices incident to each vertex, in row order.
+fn rows_by_vertex(rows: impl Iterator<Item = [u32; 2]>) -> BTreeMap<u32, Vec<usize>> {
+    let mut incident = BTreeMap::<u32, Vec<usize>>::new();
+    for (index, vertices) in rows.enumerate() {
+        for vertex in vertices {
+            incident.entry(vertex).or_default().push(index);
+        }
+    }
+    incident
+}
+
+/// Remove the connected component of the lowest remaining row.
+fn take_component(
+    ctx: &DecodeContext<'_>,
+    remaining: &mut BTreeSet<usize>,
+    incident: &BTreeMap<u32, Vec<usize>>,
+    vertices: impl Fn(usize) -> [u32; 2],
+    frontier_context: &'static str,
+) -> Result<Option<BTreeSet<usize>>, CodecError> {
+    let Some(seed) = remaining.first().copied() else {
+        return Ok(None);
+    };
+    let mut component = BTreeSet::from([seed]);
+    let mut frontier = ctx.alloc_filled(1, seed, frontier_context)?;
+    while let Some(index) = frontier.pop() {
+        for vertex in vertices(index) {
+            for adjacent in &incident[&vertex] {
+                if component.insert(*adjacent) {
+                    frontier.push(*adjacent);
+                }
+            }
+        }
+    }
+    remaining.retain(|index| !component.contains(index));
+    Ok(Some(component))
+}
+
+/// Enter a row at `from`: whether that reverses it, and the vertex it leaves by.
+fn traverse_row([start, end]: [u32; 2], from: u32) -> Option<(bool, u32)> {
+    if end == from {
+        Some((true, start))
+    } else if start == from {
+        Some((false, end))
+    } else {
+        None
+    }
+}
+
 pub(in super::super) fn resolved_profile_chains(
     ctx: &DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -40,31 +88,16 @@ pub(in super::super) fn resolved_profile_chains(
             rows.push((row, id));
         }
     }
-    let mut incident = BTreeMap::<u32, Vec<usize>>::new();
-    for (index, row) in rows.iter().enumerate() {
-        for vertex in row.0.vertices {
-            let indices = incident.entry(vertex).or_default();
-            indices.push(index);
-        }
-    }
-    let mut remaining = BTreeSet::new();
-    for index in 0..rows.len() {
-        remaining.insert(index);
-    }
+    let incident = rows_by_vertex(rows.iter().map(|row| row.0.vertices));
+    let mut remaining = (0..rows.len()).collect::<BTreeSet<_>>();
     let mut profiles = Vec::new();
-    while let Some(seed) = remaining.first().copied() {
-        let mut component = BTreeSet::from([seed]);
-        let mut frontier = ctx.alloc_filled(1, seed, "creo trim profile frontier")?;
-        while let Some(index) = frontier.pop() {
-            for vertex in rows[index].0.vertices {
-                for adjacent in &incident[&vertex] {
-                    if component.insert(*adjacent) {
-                        frontier.push(*adjacent);
-                    }
-                }
-            }
-        }
-        remaining.retain(|index| !component.contains(index));
+    while let Some(component) = take_component(
+        ctx,
+        &mut remaining,
+        &incident,
+        |index| rows[index].0.vertices,
+        "creo trim profile frontier",
+    )? {
         if incident
             .values()
             .any(|rows| rows.iter().filter(|row| component.contains(row)).count() > 2)
@@ -127,10 +160,9 @@ pub(in super::super) fn resolved_profile_chains(
                 break;
             };
             let (row, external_id) = rows[index];
-            let row_reversed = row.vertices[1] == vertex;
-            if !row_reversed && row.vertices[0] != vertex {
+            let Some((row_reversed, next_vertex)) = traverse_row(row.vertices, vertex) else {
                 break;
-            }
+            };
             let arc_orientation_reversed = definition
                 .segments
                 .as_ref()
@@ -148,11 +180,7 @@ pub(in super::super) fn resolved_profile_chains(
                 entity,
                 reversed: row_reversed ^ arc_orientation_reversed,
             });
-            vertex = if row_reversed {
-                row.vertices[0]
-            } else {
-                row.vertices[1]
-            };
+            vertex = next_vertex;
             unused.remove(&index);
         }
         let terminal_ok = if endpoint_count == 0 {
@@ -191,31 +219,16 @@ fn resolved_segment_profile_chains(
     }) {
         rows.push(segment);
     }
-    let mut incident = BTreeMap::<u32, Vec<usize>>::new();
-    for (index, segment) in rows.iter().enumerate() {
-        for point in segment.point_ids() {
-            let indices = incident.entry(point).or_default();
-            indices.push(index);
-        }
-    }
-    let mut remaining = BTreeSet::new();
-    for index in 0..rows.len() {
-        remaining.insert(index);
-    }
+    let incident = rows_by_vertex(rows.iter().map(|segment| segment.point_ids()));
+    let mut remaining = (0..rows.len()).collect::<BTreeSet<_>>();
     let mut profiles = Vec::new();
-    while let Some(seed) = remaining.first().copied() {
-        let mut component = BTreeSet::from([seed]);
-        let mut frontier = ctx.alloc_filled(1, seed, "creo segment profile frontier")?;
-        while let Some(index) = frontier.pop() {
-            for point in rows[index].point_ids() {
-                for adjacent in &incident[&point] {
-                    if component.insert(*adjacent) {
-                        frontier.push(*adjacent);
-                    }
-                }
-            }
-        }
-        remaining.retain(|index| !component.contains(index));
+    while let Some(component) = take_component(
+        ctx,
+        &mut remaining,
+        &incident,
+        |index| rows[index].point_ids(),
+        "creo segment profile frontier",
+    )? {
         if component.iter().any(|index| {
             rows[*index].point_ids().into_iter().any(|point| {
                 incident[&point]
@@ -257,10 +270,10 @@ fn resolved_segment_profile_chains(
                 break;
             };
             let segment = rows[index];
-            let traversal_reversed = segment.point_ids()[1] == point;
-            if !traversal_reversed && segment.point_ids()[0] != point {
+            let Some((traversal_reversed, next_point)) = traverse_row(segment.point_ids(), point)
+            else {
                 break;
-            }
+            };
             let analytic_reversed = matches!(
                 segment.kind,
                 crate::feature::definitions::FeatureSegmentKind::Arc(_)
@@ -272,11 +285,7 @@ fn resolved_segment_profile_chains(
                 entity,
                 reversed: traversal_reversed ^ analytic_reversed,
             });
-            point = if traversal_reversed {
-                segment.point_ids()[0]
-            } else {
-                segment.point_ids()[1]
-            };
+            point = next_point;
             unused.remove(&index);
         }
         if unused.is_empty() && point == start {
@@ -808,16 +817,10 @@ mod tests {
             body: Vec::new(),
             offset: usize::try_from(external_id).expect("fixture index fits usize"),
         };
-        definition.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: [segment(10), segment(11)]
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        });
+        definition.segments = Some(crate::test_support::segment_table(vec![
+            segment(10),
+            segment(11),
+        ]));
         let sketch =
             cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([10, 11]);

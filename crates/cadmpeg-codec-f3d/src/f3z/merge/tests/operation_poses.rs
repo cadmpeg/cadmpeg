@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::assembly::translation;
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::{
@@ -14,15 +15,6 @@ use crate::records::feature::assembly_features::{
 use crate::xref::operation_pose::OperationPose;
 
 const CARRIER: &str = "f3d:Design1/BulkStream.dat:design-component-occurrence#10";
-
-fn translate_x(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap()
-}
 
 fn x_of(transform: Option<Transform>) -> f64 {
     transform.unwrap().rows()[0][3]
@@ -52,7 +44,11 @@ fn a_second_projection_places_an_operation_pose_under_its_moved_parent() {
     let mut child_occurrence = Occurrence::new(child.clone(), part, Some(Transform::identity()));
     child_occurrence.native_ref = cadmpeg_ir::native::native_record_id(CARRIER);
     ir.model.occurrences = vec![
-        Occurrence::new(holder.clone(), holder_definition, Some(translate_x(5.0))),
+        Occurrence::new(
+            holder.clone(),
+            holder_definition,
+            Some(translation(5.0, 0.0, 0.0)),
+        ),
         child_occurrence,
     ];
     let carrier = DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
@@ -107,7 +103,7 @@ fn a_second_projection_places_an_operation_pose_under_its_moved_parent() {
         &mut protected,
         &mut losses,
         |ir, _, _| {
-            ir.model.occurrences[0].transform = Some(translate_x(20.0));
+            ir.model.occurrences[0].transform = Some(translation(20.0, 0.0, 0.0));
             Ok(0)
         },
     )
@@ -134,8 +130,11 @@ fn holder_with(children: usize) -> cadmpeg_ir::CadIr {
     let holder = OccurrenceId::mint("f3d:model:occurrence#holder").unwrap();
     let mut root = ProductDefinition::new(definition("root"), Storage::Embedded);
     root.occurrences = vec![holder.clone()];
-    let mut holder_occurrence =
-        Occurrence::new(holder, definition("holder"), Some(translate_x(5.0)));
+    let mut holder_occurrence = Occurrence::new(
+        holder,
+        definition("holder"),
+        Some(translation(5.0, 0.0, 0.0)),
+    );
     holder_occurrence.native_ref = cadmpeg_ir::native::native_record_id(local_carrier(12));
     ir.model.occurrences = vec![holder_occurrence];
     let mut holder_document = ProductDefinition::new(definition("holder"), Storage::Embedded);
@@ -183,7 +182,7 @@ fn nested_pose(world_cm: f64) -> BTreeMap<String, OperationPose> {
     BTreeMap::from([(
         local_carrier(10),
         OperationPose {
-            matrix: translate_x(world_cm).rows(),
+            matrix: translation(world_cm, 0.0, 0.0).rows(),
             frame: Vec::new(),
             carrier: 20,
             source_root_record_index: 3,
@@ -219,7 +218,7 @@ fn the_frame_loss_follows_the_parents_final_pose() {
             &mut BTreeSet::new(),
             &mut losses,
             |ir, _, _| {
-                ir.model.occurrences[0].transform = Some(translate_x(20.0));
+                ir.model.occurrences[0].transform = Some(translation(20.0, 0.0, 0.0));
                 Ok(0)
             },
         )
@@ -251,7 +250,7 @@ fn a_pose_that_the_second_projection_refuses_keeps_its_frame_loss() {
             &mut losses,
             |ir, protected, _| {
                 for occurrence in &mut ir.model.occurrences[1..=replaced] {
-                    occurrence.transform = Some(translate_x(50.0));
+                    occurrence.transform = Some(translation(50.0, 0.0, 0.0));
                     protected.insert(occurrence.id.clone());
                 }
                 Ok(0)

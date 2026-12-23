@@ -16,8 +16,8 @@ use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionFor
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{double_slot, is, output, profile_selection, slot, PART_CLASS};
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::extents::{double_slot, is, output, profile_selection, slot};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -158,23 +158,10 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
-        if function != LOFT_FUNCTION {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        let id = feature_id(entry.object);
+    for (object_id, function, object, end) in
+        part_functions(cluster, types, listed, |function| function == LOFT_FUNCTION)
+    {
+        let id = feature_id(object_id);
         match loft(cluster, types, ir, &id, &object, end, losses) {
             Ok(operation) => {
                 let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
@@ -188,16 +175,14 @@ pub(crate) fn project(
                 }
                 if extent_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                        "the extent objects of loft feature object {:#x} state neither an open \
-                         nor a closed loft",
-                        entry.object
+                        "the extent objects of loft feature object {object_id:#x} state neither an open \
+                         nor a closed loft"
                     )));
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                "the loft of feature object {:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved",
-                entry.object
+                "the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the \
+                 feature stays unresolved"
             ))),
         }
     }

@@ -290,25 +290,10 @@ fn owner_reference<'a>(
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<&'a ConsolidatedRecord> {
-    match encoding {
-        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            journal.resolve_weighted_distance(origin, value)
-        }
-        AllocationReferenceEncoding::OwnedChild
-        | AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => journal.resolve_address(
-            origin,
-            journal
-                .address(origin)?
-                .checked_add(u64::from(value))?
-                .checked_add(1)?,
-        ),
-        AllocationReferenceEncoding::Selector2 => None,
-    }
+    journal.resolve_reference_with_tagged_child(origin, AllocationReference { value, encoding })
 }
 
-fn surface_carrier(record: &ConsolidatedRecord) -> bool {
+pub(in crate::families) fn surface_carrier(record: &ConsolidatedRecord) -> bool {
     matches!(
         (record.family(), record.class()),
         (ConsolidatedFamily::A, 0x32 | 0x34)
@@ -321,32 +306,21 @@ fn surface_carrier(record: &ConsolidatedRecord) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::OwnerClosureIndex;
+    use super::{OwnerClosureIndex, OwnerOccurrence};
     use crate::families::consolidated::allocation::AllocationJournal;
+    use crate::test_support::test_b2::b2_frame_advancing;
     use crate::wire::records::{consolidated_records, consolidated_records_in_range_sources};
-
-    fn frame(class: u8, increment: u8, payload: &[u8]) -> Vec<u8> {
-        let mut bytes = vec![
-            0xb2,
-            0x03,
-            class,
-            u8::try_from(payload.len()).expect("small payload"),
-            increment * 4 + 1,
-        ];
-        bytes.extend_from_slice(payload);
-        bytes
-    }
 
     fn compact(value: u8) -> u8 {
         value * 4 + 1
     }
 
     fn face(distance: u8) -> Vec<u8> {
-        frame(0x5f, 1, &[0x82, compact(distance), 0x03, 0x05])
+        b2_frame_advancing(0x5f, 1, &[0x82, compact(distance), 0x03, 0x05])
     }
 
     fn owner(representation: u8, edge: u8, other: u8, carrier: u8) -> Vec<u8> {
-        frame(
+        b2_frame_advancing(
             0x62,
             1,
             &[
@@ -364,15 +338,22 @@ mod tests {
     fn stream() -> Vec<Vec<u8>> {
         vec![
             vec![0xa5, 0x03, 0x34, 0, 0, 0, 0, 0x05],
-            frame(0x18, 1, &[compact(1)]),
-            frame(0x27, 1, &[]),
-            frame(0x20, 1, &[compact(1)]),
-            frame(0x5e, 1, &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21]),
+            b2_frame_advancing(0x18, 1, &[compact(1)]),
+            b2_frame_advancing(0x27, 1, &[]),
+            b2_frame_advancing(0x20, 1, &[compact(1)]),
+            b2_frame_advancing(0x5e, 1, &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21]),
             face(5),
             owner(5, compact(2), 6, 6),
             face(5),
             owner(5, compact(4), 8, 6),
         ]
+    }
+
+    /// Bind edge 4 of the closure stream `data` to its owner occurrences.
+    fn bind_edge_four(data: &[u8]) -> Option<[OwnerOccurrence; 2]> {
+        let records = consolidated_records(data);
+        let journal = AllocationJournal::new(&records);
+        OwnerClosureIndex::new(data, &records, &journal).bind(4, [1, 3], [0, 2], [6, 8])
     }
 
     #[test]
@@ -420,21 +401,13 @@ mod tests {
         frames[5] = face(3);
         frames[6] = owner(5, compact(2), 6, 4);
         let data = frames.concat();
-        let records = consolidated_records(&data);
-        let journal = AllocationJournal::new(&records);
-        assert!(OwnerClosureIndex::new(&data, &records, &journal)
-            .bind(4, [1, 3], [0, 2], [6, 8])
-            .is_none());
+        assert!(bind_edge_four(&data).is_none());
 
         let frames = stream();
         let mut data = frames[..6].concat();
         data.push(0);
         data.extend_from_slice(&frames[6..].concat());
-        let records = consolidated_records(&data);
-        let journal = AllocationJournal::new(&records);
-        assert!(OwnerClosureIndex::new(&data, &records, &journal)
-            .bind(4, [1, 3], [0, 2], [6, 8])
-            .is_none());
+        assert!(bind_edge_four(&data).is_none());
     }
 
     #[test]
@@ -443,14 +416,10 @@ mod tests {
         frames.push(face(9));
         frames.push(owner(9, compact(6), 10, 10));
         let data = frames.concat();
-        let records = consolidated_records(&data);
-        let journal = AllocationJournal::new(&records);
-        assert!(OwnerClosureIndex::new(&data, &records, &journal)
-            .bind(4, [1, 3], [0, 2], [6, 8])
-            .is_none());
+        assert!(bind_edge_four(&data).is_none());
 
         let mut frames = stream();
-        frames[6] = frame(
+        frames[6] = b2_frame_advancing(
             0x62,
             1,
             &[
@@ -465,11 +434,7 @@ mod tests {
             ],
         );
         let data = frames.concat();
-        let records = consolidated_records(&data);
-        let journal = AllocationJournal::new(&records);
-        assert!(OwnerClosureIndex::new(&data, &records, &journal)
-            .bind(4, [1, 3], [0, 2], [6, 8])
-            .is_none());
+        assert!(bind_edge_four(&data).is_none());
     }
 
     #[test]
@@ -479,7 +444,7 @@ mod tests {
             initial[..4].concat(),
             face(4),
             owner(4, 0x0b, 5, 5),
-            frame(0x5e, 3, &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21]),
+            b2_frame_advancing(0x5e, 3, &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21]),
             face(7),
             owner(7, compact(2), 10, 8),
         ]
@@ -510,14 +475,18 @@ mod tests {
     fn seven_loop_face() -> Vec<Vec<u8>> {
         let mut frames = stream()[..4].to_vec();
         for _ in 0..7 {
-            frames.push(frame(0x5e, 1, &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21]));
+            frames.push(b2_frame_advancing(
+                0x5e,
+                1,
+                &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21],
+            ));
         }
         let mut references = vec![0x88, compact(9)];
         for ordinal in 0..7 {
             references.push(ordinal * 4 + 3);
         }
         references.push(0x03);
-        frames.push(frame(0x5f, 1, &references));
+        frames.push(b2_frame_advancing(0x5f, 1, &references));
         for ordinal in 0..7 {
             let address = 13 + ordinal;
             frames.push(owner(
@@ -550,9 +519,9 @@ mod tests {
         let initial = stream();
         let data = [
             initial[..5].concat(),
-            frame(0x5f, 1, &[0x83, compact(3), 0x03, 0x0b, 0x03]),
+            b2_frame_advancing(0x5f, 1, &[0x83, compact(3), 0x03, 0x0b, 0x03]),
             owner(3, compact(2), 1, 4),
-            frame(0x5e, 1, &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21]),
+            b2_frame_advancing(0x5e, 1, &[0x03, 0x03, 0x03, 0x03, 0x03, 0x21]),
             owner(5, compact(1), 1, 6),
             face(9),
             owner(9, compact(6), 3, 10),
@@ -607,7 +576,7 @@ mod tests {
             ],
         ] {
             let mut frames = seven_loop_face();
-            frames[11] = frame(0x5f, 1, &payload);
+            frames[11] = b2_frame_advancing(0x5f, 1, &payload);
             let data = frames.concat();
             let records = consolidated_records(&data);
             let journal = AllocationJournal::new(&records);
@@ -626,7 +595,7 @@ mod tests {
                 payload.push(ordinal * 4 + 3);
             }
             payload.extend_from_slice(&tail);
-            frames[11] = frame(0x5f, 1, &payload);
+            frames[11] = b2_frame_advancing(0x5f, 1, &payload);
             let data = frames.concat();
             let records = consolidated_records(&data);
             let journal = AllocationJournal::new(&records);

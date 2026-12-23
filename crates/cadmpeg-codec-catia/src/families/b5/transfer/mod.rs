@@ -707,12 +707,13 @@ fn build_plan(
     .transpose()
 }
 
-pub(in crate::families) fn resolved_surface_geometry(
+/// The neutral lowering of one graph surface, absent for an unknown identity.
+fn resolved_neutral_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
     surface_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<SurfaceGeometry>, cadmpeg_core::CodecError> {
+) -> Result<Option<SurfacePlan>, cadmpeg_core::CodecError> {
     let Some(surface) = graph.surfaces.get(&surface_id) else {
         return Ok(None);
     };
@@ -720,8 +721,20 @@ pub(in crate::families) fn resolved_surface_geometry(
         &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
         cadmpeg_ir::identity_key!("b5-surface"),
     );
-    let geometry =
-        surfaces::neutral_surface(ctx, surface, graph, surface_id, &payload, refusal)?.geometry;
+    surfaces::neutral_surface(ctx, surface, graph, surface_id, &payload, refusal).map(Some)
+}
+
+pub(in crate::families) fn resolved_surface_geometry(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    graph: &B5Graph,
+    surface_id: u32,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<SurfaceGeometry>, cadmpeg_core::CodecError> {
+    let Some(SurfacePlan { geometry, .. }) =
+        resolved_neutral_surface(ctx, graph, surface_id, refusal)?
+    else {
+        return Ok(None);
+    };
     Ok((!matches!(
         geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
@@ -753,17 +766,13 @@ pub(in crate::families) fn resolved_revolution_surface(
     surface_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<ResolvedRevolutionSurface>, cadmpeg_core::CodecError> {
-    let Some(surface) = graph.surfaces.get(&surface_id) else {
-        return Ok(None);
-    };
-    let payload = UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
-        cadmpeg_ir::identity_key!("b5-surface"),
-    );
-    let SurfacePlan {
+    let Some(SurfacePlan {
         geometry,
         procedure,
-    } = surfaces::neutral_surface(ctx, surface, graph, surface_id, &payload, refusal)?;
+    }) = resolved_neutral_surface(ctx, graph, surface_id, refusal)?
+    else {
+        return Ok(None);
+    };
     let Some(SurfaceProcedure::Revolution(plan)) = procedure else {
         return Ok(None);
     };
@@ -907,15 +916,10 @@ pub(in crate::families) fn resolved_surface_procedural_definition(
     surface_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<(u32, ProceduralSurfaceDefinition)>, cadmpeg_core::CodecError> {
-    let Some(surface) = graph.surfaces.get(&surface_id) else {
+    let Some(plan) = resolved_neutral_surface(ctx, graph, surface_id, refusal)? else {
         return Ok(None);
     };
-    let payload = UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
-        cadmpeg_ir::identity_key!("b5-surface"),
-    );
-    let procedure = surfaces::neutral_surface(ctx, surface, graph, surface_id, &payload, refusal)?;
-    Ok(match procedure.procedure {
+    Ok(match plan.procedure {
         Some(SurfaceProcedure::RollingBall {
             carrier_object_id,
             definition,

@@ -3,9 +3,10 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::payload_content::blocks_share_one_store;
 use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
 use super::{
-    format_feature_history_id, offset_data_block_bytes, visit_feature_history_operation_records,
+    format_feature_history_id, offset_data_block_bytes, try_visit_feature_history_operation_records,
 };
 use crate::container::Container;
 use crate::om::branch_items::BranchItems;
@@ -202,51 +203,33 @@ pub(in crate::native) fn feature_delete_reference_fields(
 ) -> Result<Vec<FeatureDeleteReferenceField>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
     let mut fields = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
-            let projected =
-                (|| -> Result<Option<FeatureDeleteReferenceField>, cadmpeg_core::CodecError> {
-                    let Some(field) = DeleteReferences::read(record.payload_view()) else {
-                        return Ok(None);
-                    };
-                    let Some(references) = field.resolve(entry_offset, |token| {
-                        unique_offset_data_block_id(&indexed, token.value())
-                    }) else {
-                        return Ok(None);
-                    };
-                    let id = format_feature_history_id(
-                        "delete-reference-field",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    );
-                    let operation_label = format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    );
-                    Ok(Some(FeatureDeleteReferenceField {
-                        id,
-                        operation_label,
-                        references,
-                    }))
-                })();
-            match projected {
-                Ok(Some(field)) => fields.push(field),
-                Ok(None) => {}
-                Err(error) => failure = Some(error),
-            }
+            let Some(field) = DeleteReferences::read(record.payload_view()) else {
+                return Ok(());
+            };
+            let Some(references) = field.resolve(entry_offset, |token| {
+                unique_offset_data_block_id(&indexed, token.value())
+            }) else {
+                return Ok(());
+            };
+            let id = format_feature_history_id(
+                "delete-reference-field",
+                section_key,
+                operation_ordinal,
+                None,
+            );
+            let operation_label =
+                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
+            fields.push(FeatureDeleteReferenceField {
+                id,
+                operation_label,
+                references,
+            });
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(fields)
 }
 
@@ -288,17 +271,7 @@ fn delete_construction_payload_from_field(
         };
         data_blocks.push(block.clone());
     }
-    let Some(store) = data_blocks
-        .first()
-        .and_then(|id| id.rsplit_once(":block#").map(|(store, _)| store))
-    else {
-        return Ok(None);
-    };
-    if data_blocks.iter().any(|block| {
-        block
-            .rsplit_once(":block#")
-            .is_none_or(|(prefix, _)| prefix != store)
-    }) {
+    if !blocks_share_one_store(&data_blocks) {
         return Ok(None);
     }
     let Some(content) = FeaturePayloadContent::from_source(data_blocks, blocks)? else {
@@ -323,6 +296,8 @@ use super::construction_records::unique_offset_data_block_id;
 #[cfg(test)]
 mod tests {
     use super::{DeleteReferenceFieldWire, FeatureDeleteReferenceField};
+    use crate::test_support::placeholder_data_blocks;
+    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
     use cadmpeg_core::serde_erase::json;
     use std::collections::BTreeMap;
 
@@ -340,15 +315,7 @@ mod tests {
                 "source_offset":100,"object_index_source_offsets":[107,109,111,113,115]}"#,
         )
         .expect("complete DELETE field");
-        let blocks = (32u32..=36)
-            .map(|ordinal| {
-                (
-                    format!("nx:om-data-blocks-0:block#{ordinal}"),
-                    (b"A".as_slice(), u64::from(ordinal)),
-                )
-            })
-            .collect();
-        (field, blocks)
+        (field, placeholder_data_blocks(32..=36))
     }
 
     #[test]
@@ -414,15 +381,8 @@ mod tests {
     #[test]
     fn delete_reference_borrowed_wire_matches_owned_bytes_and_retained_limit() {
         let json = r#"{"id":"nx:feature:delete-reference#0","operation_label":"operation","control":255,"object_indices":[32,null,520,521,null],"raw_object_indices":["f020","ff","f10208","f10209","ff"],"data_blocks":["block-32",null,"block-520",null,null],"source_offset":100,"object_index_source_offsets":[107,109,110,113,116]}"#;
-        let record: FeatureDeleteReferenceField = serde_json::from_str(json).unwrap();
-        assert_eq!(json::to_vec(&record).unwrap(), json.as_bytes());
-        assert_eq!(
-            json::to_vec(&record).unwrap(),
-            json::to_vec(&DeleteReferenceFieldWire::from(record.clone())).unwrap()
-        );
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            serde_json::from_str::<serde_json::Value>(json).unwrap(),
+        assert_borrowed_wire_and_limit::<FeatureDeleteReferenceField, DeleteReferenceFieldWire>(
+            json,
         );
     }
 

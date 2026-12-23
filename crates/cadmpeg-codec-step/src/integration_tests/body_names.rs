@@ -1,27 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::topology::BodyKind;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::StepSchema;
 
 fn written(ir: &CadIr) -> String {
-    let mut output = Vec::new();
-    let report = write_step(
-        ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(output).unwrap();
+    let (text, report) = written_step(ir, StepSchema::Ap242Edition3);
     for name in ir
         .geometry
         .bodies
@@ -41,10 +30,7 @@ fn written(ir: &CadIr) -> String {
 }
 
 fn read(text: &str) -> (CadIr, DecodeReport) {
-    let (ir, report, _) = StepCodec::default()
-        .decode(&mut Cursor::new(text.as_bytes()), &DecodeOptions::default())
-        .unwrap()
-        .into_parts();
+    let (ir, report, _) = decode_source(text.as_bytes()).into_parts();
     (ir, report)
 }
 

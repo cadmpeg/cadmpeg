@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    header, typed_reference, typed_relation, COMPANION_TYPE_GUID, COMPONENT_INSERT_TYPE_GUID,
-    NULL_GUID,
+    indexed_header, typed_reference, typed_relation, COMPANION_TYPE_GUID,
+    COMPONENT_INSERT_TYPE_GUID, NULL_GUID,
 };
 use crate::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
@@ -10,7 +10,7 @@ use crate::records::feature::assembly_features::{
 /// The 290-byte typed scope prefix through its null GUID.
 fn typed_scope_prefix(relation: u32, identity: u64, matrix: [[f64; 4]; 4]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    header(&mut bytes, *b"289", 30);
+    indexed_header(&mut bytes, *b"289", 30);
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&identity.to_le_bytes());
     bytes.extend_from_slice(&[0; 4]);
@@ -64,7 +64,7 @@ fn typed_insert_relation_names_the_carrier_and_the_scope() {
     let scope_at = 177 + 11;
     assert_eq!(relation.len(), scope_at);
     let mut bytes = relation.clone();
-    header(&mut bytes, *b"289", 30);
+    indexed_header(&mut bytes, *b"289", 30);
     assert_eq!(
         super::super::typed_component_insert_relation(&bytes, 0, scope_at, 30),
         Some(10)
@@ -84,7 +84,7 @@ fn typed_insert_relation_names_the_carrier_and_the_scope() {
         (OCCURRENCE_PLACEMENT_TYPE_GUID, COMPANION_TYPE_GUID),
     ] {
         let mut other = typed_relation(carrier_type, scope_type, 30);
-        header(&mut other, *b"289", 30);
+        indexed_header(&mut other, *b"289", 30);
         assert!(super::super::typed_component_insert_relation(&other, 0, scope_at, 30).is_none());
     }
 }

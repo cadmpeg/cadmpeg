@@ -355,21 +355,7 @@ mod tests {
 
     #[test]
     fn operation_common_frame_types_the_parasolid_modification_field() {
-        let mut state = [0; 8];
-        assert_eq!(
-            common_frame_with_state(state).modifies_parasolid_data(),
-            Some(false)
-        );
-        state[4] = 1;
-        assert_eq!(
-            common_frame_with_state(state).modifies_parasolid_data(),
-            Some(true)
-        );
-        state[4] = 2;
-        assert_eq!(
-            common_frame_with_state(state).modifies_parasolid_data(),
-            None
-        );
+        assert_flag_byte(4, super::CommonFrame::modifies_parasolid_data);
     }
 
     #[test]
@@ -382,21 +368,20 @@ mod tests {
 
     #[test]
     fn operation_common_frame_types_the_legacy_inactive_modules_field() {
+        assert_flag_byte(3, super::CommonFrame::legacy_inactive_modules);
+    }
+
+    /// State byte `index` reads as an unset flag, a set flag, or neither.
+    #[track_caller]
+    fn assert_flag_byte(
+        index: usize,
+        flag: fn(&crate::om::common_frame::CommonFrame<u64>) -> Option<bool>,
+    ) {
         let mut state = [0; 8];
-        assert_eq!(
-            common_frame_with_state(state).legacy_inactive_modules(),
-            Some(false)
-        );
-        state[3] = 1;
-        assert_eq!(
-            common_frame_with_state(state).legacy_inactive_modules(),
-            Some(true)
-        );
-        state[3] = 2;
-        assert_eq!(
-            common_frame_with_state(state).legacy_inactive_modules(),
-            None
-        );
+        for (value, expected) in [(0, Some(false)), (1, Some(true)), (2, None)] {
+            state[index] = value;
+            assert_eq!(flag(&common_frame_with_state(state)), expected, "{value}");
+        }
     }
 
     fn common_frame_with_state(state: [u8; 8]) -> crate::om::common_frame::CommonFrame<u64> {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Direction records of active and inactive rectangular-pattern directions.
 
+use crate::design::test_support::selection_envelope_head;
+
 #[test]
 fn an_inactive_direction_keeps_its_stored_record_out_of_the_direction_list() {
     use crate::records::feature::patterns::{
@@ -52,18 +54,15 @@ fn an_inactive_direction_keeps_its_stored_record_out_of_the_direction_list() {
 /// `nested`, with the identity record `26` holding `identity` and record `27`
 /// after it; `paired` headers with index `23` close the selection.
 fn selection_stream(nested: u32, identity: &[u8], paired: usize) -> Vec<u8> {
-    use crate::test_support::{indexed_header, lp_utf16};
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"369", 23);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&nested.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    use crate::test_support::indexed_header;
+    let mut bytes = selection_envelope_head(
+        *b"369",
+        23,
+        nested,
+        None,
+        1,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+    );
     for _ in 0..paired {
         indexed_header(&mut bytes, *b"257", 23);
     }

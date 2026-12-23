@@ -776,13 +776,7 @@ fn project<'a>(
         |reference| resolve_property(token, reference.index(), index),
         plate_lengths(
             children.plate,
-            |reference| {
-                let parameter = index
-                    .parameters
-                    .get(&(token, reference.record_ordinal()?))?
-                    .as_ref()?;
-                index.parameter_values.get(parameter.id().as_str())
-            },
+            |reference| index.parameter_value(token, reference.record_ordinal()?),
             |reference| length_reference(token, reference.index(), index),
         ),
         |reference| {
