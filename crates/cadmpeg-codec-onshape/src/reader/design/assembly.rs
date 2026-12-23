@@ -80,6 +80,13 @@ pub(in crate::reader) fn project(
                 stated.mate.id
             )));
         }
+        ir.design.parameters.extend(
+            stated
+                .mate
+                .parameters
+                .iter()
+                .map(|parameter| super::parameters::project_one(parameter, None, root, &|_| None)),
+        );
         let feature = joint_feature(&stated.mate.id)?;
         features.push(Feature {
             unstated: stated.mate.unread.then_some(Unstated::Members),
@@ -98,7 +105,7 @@ pub(in crate::reader) fn project(
                             z: None,
                             angle: None,
                         },
-                        limits: Vec::new(),
+                        limits: stated.mate.limits.clone(),
                         drives: Vec::new(),
                     },
                     alignment: stated.mate.alignment.clone(),
