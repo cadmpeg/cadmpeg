@@ -5581,9 +5581,16 @@
                           },
                           "role": {
                             "relation": {
-                              "kind": "coincident"
+                              "kind": "offset"
                             },
                             "subject": "whole"
+                          },
+                          "value": {
+                            "kind": "length",
+                            "value": {
+                              "kind": "literal",
+                              "value": 2.1213203435596424
+                            }
                           }
                         }
                       ],
@@ -5595,8 +5602,8 @@
                         },
                         "origin": {
                           "x": 120.0,
-                          "y": 0.0,
-                          "z": 20.0
+                          "y": -1.5,
+                          "z": 21.5
                         },
                         "x_axis": {
                           "x": 1.0,
@@ -29616,7 +29623,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "fcstd:design:feature#Tilted: termination offset has no complete design projection",
+        "message": "fcstd:design:feature#Tilted: the property that drives the offset from a tilted plane has no complete design projection",
         "severity": "warning"
       }
     ],
