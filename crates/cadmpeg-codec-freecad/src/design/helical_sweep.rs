@@ -89,7 +89,8 @@ pub(super) fn read(
                 ctx,
                 properties,
                 "ReferenceAxis",
-                references
+                references,
+                super::axis_line::Edges::Lines
             )?);
             (
                 required!(FinitePoint3::new(axis.origin)),

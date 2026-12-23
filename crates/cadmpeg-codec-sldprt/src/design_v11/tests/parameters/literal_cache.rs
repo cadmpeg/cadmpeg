@@ -2,6 +2,7 @@
 //! Literal dimension caches and equation cache losses.
 
 use super::*;
+use crate::test_support::design;
 
 /// An angle dimension whose text is a literal in degrees and whose bound
 /// scalar stores the angle caches the stored value, which differs from the
@@ -32,7 +33,7 @@ fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
         &[("scalar-angle", ArchiveParameterClass::Angle)],
         None,
     );
-    let owner = feature_named(&ir, "Chamfer").id.clone();
+    let owner = design::feature(&ir, "Chamfer").id.clone();
     let design = parameters
         .iter()
         .find(|parameter| {
@@ -56,12 +57,7 @@ fn equation_loss_distinguishes_refused_cache_from_no_cache() {
         br#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="Width">4mm</Dimension><Dimension Name="Cached">Width * 2</Dimension><Dimension Name="Uncached">Width * 3</Dimension></Feature></Keywords>"#,
         &[],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let read = parameter_readings(&native);
     let cached = read
         .iter()

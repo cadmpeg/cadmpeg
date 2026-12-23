@@ -39,8 +39,8 @@ mod zero_area_void;
 
 use super::FcstdCodec;
 use crate::test_support::test_archive::{
-    archive, archive_entries, assert_valid_document, rewrite_schema_version, streaming_archive,
-    streaming_archive_with_options, CORE_OPERATIONS,
+    archive, archive_entries, assert_valid_document, decode_shape, rewrite_schema_version,
+    streaming_archive, streaming_archive_with_options, CORE_OPERATIONS,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -94,10 +94,6 @@ fn thumbnail_copy_refuses_at_matching_retained_limit() {
 
 #[test]
 fn topology_loss_output_reports_unconvertible_pcurves() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 2
@@ -120,10 +116,7 @@ Sh 1001000 +4 0 *
 So 1001000 +3 0 *
 Co 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("invalid pcurve can be retained as a loss");
+    let result = decode_shape(brep).expect("invalid pcurve can be retained as a loss");
     assert!(result
         .report()
         .losses

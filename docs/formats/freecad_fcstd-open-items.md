@@ -94,23 +94,17 @@ that identify the side of the travel.
 
 **Note.** A symmetric travel sweeps the same region in either sense, so it does not answer this question.
 
-## AX-01. Line and direction of an axis selection
+## AX-01. Pull direction of a draft from a selected line
 
-**Question.** Which sketch geometry does the selector `AxisN` name, which way does an axis point along a selected line or edge, and is a circle edge an axis?
+**Question.** When `PullDirection` of a draft selects `AxisN` of a sketch or a straight `EdgeN`, which line does the draft use, and which way does the pull direction point along it?
 
-**Known.** `Axis`, `Direction`, `Direction2`, `MirrorPlane`, and `ReferenceAxis` are links with one sub-element name. `H_Axis`, `V_Axis`, and `N_Axis` name the sketch frame. A sketch stores its geometry in one `Geometry` list, where construction geometry has `Construction` other than `0`. A revolution and a groove store the resolved axis in `Base` and `Axis`. The decoder reads `AxisN` as construction line `N`, counted from zero in stored order, with other construction geometry not counted. It reads an axis from the stored start of a line to its stored end, or along the stored curve of an edge. It charges `fcstd/feature.axis-line-assumed` where the stored result does not prove the reading. It does not read a circle edge as an axis.
+**Known.** Patterns, revolutions, grooves, and helices read the two selectors as [the specification](freecad_fcstd.md) states. The decoder reads the pull direction of a draft the same way and charges `fcstd/feature.axis-line-assumed` for it.
 
-**Need.** One saved document with these features, each in its own Body. The sketch that the features link stores, in this order, a drawn line, construction line A, a construction circle, a second drawn line, construction line B, and construction line C. No two lines are parallel.
-
-- A polar pattern of two instances with an `Angle` of less than 180, a linear pattern of two instances, a mirrored feature, a revolution, and a groove, for each of `Axis0`, `Axis1`, and `Axis2`.
-- A polar and a linear pattern that select a straight edge of their seed.
-- A polar pattern that selects a circle edge of an earlier feature.
-
-The stored result shapes, and `Base` and `Axis` of the revolution and the groove, identify the line and the direction. `corpus/freecad_fcstd/author_axis_line_fixture.py` writes this document.
+**Need.** A saved document with two drafts of the same faces about the same neutral plane. One selects a sketch construction line that is not the first as `PullDirection`, the other a straight edge. The stored result shapes identify the line and the direction.
 
 **Conflict.** None.
 
-**Note.** `crates/cadmpeg-codec-freecad/src/design/axis_line.rs` reads the selectors.
+**Note.** `crates/cadmpeg-codec-freecad/src/design/dressup.rs` reads the pull direction.
 
 ## EX-01. Concurrent index and name constraint bindings
 

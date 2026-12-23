@@ -774,10 +774,7 @@ fn integer_record<'a>(
 
 fn integer_field(records: &IntegerFieldIndex<'_>, parent: usize, name: &str) -> Option<i32> {
     let record = integer_record(records, parent, name)?;
-    match &record.payload {
-        NumericPayload::Scalar { value } => Some(*value),
-        NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-    }
+    record.payload.scalar().copied()
 }
 
 /// Expand one integer array's runs into its elements, in element order.
@@ -809,10 +806,7 @@ fn real_record<'a>(
 
 fn real_scalar(records: &RealFieldIndex<'_>, parent: usize, name: &str) -> Option<f64> {
     let record = real_record(records, parent, name)?;
-    match &record.payload {
-        NumericPayload::Scalar { value } => Some(value.value()),
-        NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-    }
+    record.payload.scalar().map(|value| value.value())
 }
 
 /// The twelve row-major slots of a `[4][3]` local-system real array.
@@ -843,6 +837,7 @@ mod tests {
         RealRun, ValueRecord,
     };
     use crate::test_support::{fixture_offset, object};
+    use crate::test_support::{integer_record, real_record, value_record};
 
     fn scan(persistence: &Persistence) -> super::LegacyGeometryScan {
         scan_checked(persistence).expect("scan the container")
@@ -937,87 +932,49 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         }
     }
 
-    fn spline_persistence(with_all_fields: bool) -> Persistence {
-        let root = "spline_root";
-        let branch = "spline_branch";
-        let array = "spline_array";
-        let row = "spline_row";
-        let primitive = "spline_primitive";
+    /// A visible surface array of one row, typed `geom_type`, whose `prefix`-named primitive
+    /// owns the records `real_values` builds under it.
+    fn surface_persistence(
+        prefix: &str,
+        primitive_name: &str,
+        geom_type: i32,
+        real_values: impl FnOnce(&str) -> Vec<RealRecord>,
+    ) -> Persistence {
+        let root = format!("{prefix}_root");
+        let branch = format!("{prefix}_branch");
+        let array = format!("{prefix}_array");
+        let row = format!("{prefix}_row");
+        let primitive = format!("{prefix}_primitive");
         let objects = vec![
-            object(root, "Sld_VisGeom", None, ObjectPayload::Arrow),
-            object(branch, "active_geom", Some(root), ObjectPayload::Arrow),
+            object(&root, "Sld_VisGeom", None, ObjectPayload::Arrow),
+            object(&branch, "active_geom", Some(&root), ObjectPayload::Arrow),
             object(
-                array,
+                &array,
                 "srf_array",
-                Some(branch),
+                Some(&branch),
                 ObjectPayload::Array {
                     dimensions: vec![1],
-                    elements: vec![row.to_string()],
+                    elements: vec![row.clone()],
                 },
             ),
-            object(row, "srf_array", Some(array), ObjectPayload::Arrow),
-            object(
-                primitive,
-                "srf_prim_ptr(splsrf)",
-                Some(row),
-                ObjectPayload::Arrow,
-            ),
+            object(&row, "srf_array", Some(&array), ObjectPayload::Arrow),
+            object(&primitive, primitive_name, Some(&row), ObjectPayload::Arrow),
         ];
-        let integer_values = vec![
-            integer(row, "geom_type", IntegerPayload::Scalar { value: 40 }, 10),
-            integer(row, "geom_id", IntegerPayload::Scalar { value: 42 }, 11),
-            integer(row, "feat_id", IntegerPayload::Scalar { value: 7 }, 12),
-            integer(
-                row,
-                "boundary_type",
-                IntegerPayload::Scalar { value: 0 },
-                13,
-            ),
-            integer(
-                row,
-                "next_geom_ptr",
-                IntegerPayload::Scalar { value: 0 },
-                14,
-            ),
-            integer(row, "orient", IntegerPayload::Scalar { value: 1 }, 15),
-        ];
-        let mut real_values = vec![
-            spline_real_array(
-                primitive,
-                "i_points",
-                vec![4, 3],
-                [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0],
-                20,
-            ),
-            spline_real_array(primitive, "u_params", vec![2], [0.0, 1.0], 21),
-            spline_real_array(primitive, "v_params", vec![2], [0.0, 1.0], 22),
-            spline_real_array(
-                primitive,
-                "u_tangts",
-                vec![4, 3],
-                [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-                23,
-            ),
-            spline_real_array(
-                primitive,
-                "v_tangts",
-                vec![4, 3],
-                [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
-                24,
-            ),
-        ];
-        if with_all_fields {
-            real_values.push(spline_real_array(
-                primitive,
-                "uv_deriv",
-                vec![4, 3],
-                [0.0; 12],
-                25,
-            ));
-        }
+        let integer_values = [
+            ("geom_type", geom_type),
+            ("geom_id", 42),
+            ("feat_id", 7),
+            ("boundary_type", 0),
+            ("next_geom_ptr", 0),
+            ("orient", 1),
+        ]
+        .into_iter()
+        .zip(10..)
+        .map(|((name, value), offset)| integer_record(&row, name, value, offset))
+        .collect();
         Persistence {
             real_values: crate::legacy::TypedValues {
-                rows: real_values,
+                rows: real_values(&primitive),
                 unresolved: Vec::new(),
             },
             integer_values: crate::legacy::TypedValues {
@@ -1027,175 +984,84 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
             objects,
             ..Persistence::default()
         }
+    }
+
+    fn spline_persistence(with_all_fields: bool) -> Persistence {
+        surface_persistence("spline", "srf_prim_ptr(splsrf)", 40, |primitive| {
+            let mut real_values = vec![
+                spline_real_array(
+                    primitive,
+                    "i_points",
+                    vec![4, 3],
+                    [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0],
+                    20,
+                ),
+                spline_real_array(primitive, "u_params", vec![2], [0.0, 1.0], 21),
+                spline_real_array(primitive, "v_params", vec![2], [0.0, 1.0], 22),
+                spline_real_array(
+                    primitive,
+                    "u_tangts",
+                    vec![4, 3],
+                    [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                    23,
+                ),
+                spline_real_array(
+                    primitive,
+                    "v_tangts",
+                    vec![4, 3],
+                    [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+                    24,
+                ),
+            ];
+            if with_all_fields {
+                real_values.push(spline_real_array(
+                    primitive,
+                    "uv_deriv",
+                    vec![4, 3],
+                    [0.0; 12],
+                    25,
+                ));
+            }
+            real_values
+        })
     }
 
     fn cone_persistence(signed_half_angle: Option<f64>) -> Persistence {
-        let root = "cone_root";
-        let branch = "cone_branch";
-        let array = "cone_array";
-        let row = "cone_row";
-        let primitive = "cone_primitive";
-        let objects = vec![
-            object(root, "Sld_VisGeom", None, ObjectPayload::Arrow),
-            object(branch, "active_geom", Some(root), ObjectPayload::Arrow),
-            object(
-                array,
-                "srf_array",
-                Some(branch),
-                ObjectPayload::Array {
-                    dimensions: vec![1],
-                    elements: vec![row.to_string()],
-                },
-            ),
-            object(row, "srf_array", Some(array), ObjectPayload::Arrow),
-            object(
-                primitive,
-                "srf_prim_ptr(cone)",
-                Some(row),
-                ObjectPayload::Arrow,
-            ),
-        ];
-        let integer_values = vec![
-            integer(row, "geom_type", IntegerPayload::Scalar { value: 37 }, 10),
-            integer(row, "geom_id", IntegerPayload::Scalar { value: 42 }, 11),
-            integer(row, "feat_id", IntegerPayload::Scalar { value: 7 }, 12),
-            integer(
-                row,
-                "boundary_type",
-                IntegerPayload::Scalar { value: 0 },
-                13,
-            ),
-            integer(
-                row,
-                "next_geom_ptr",
-                IntegerPayload::Scalar { value: 0 },
-                14,
-            ),
-            integer(row, "orient", IntegerPayload::Scalar { value: 1 }, 15),
-        ];
-        let mut real_values = vec![spline_real_array(
-            primitive,
-            "local_sys",
-            vec![4, 3],
-            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0],
-            20,
-        )];
-        if let Some(signed_half_angle) = signed_half_angle {
-            real_values.push(ValueRecord {
-                name: "half_angle".to_string(),
-                attribute_id: 0,
-                scope_offset: 0,
-                parent: Some(fixture_offset(primitive)),
-                depth: 0,
-                payload: RealPayload::Scalar {
-                    value: Real::from_bits(signed_half_angle.to_bits()),
-                },
-                offset: 21,
-            });
-        }
-        Persistence {
-            real_values: crate::legacy::TypedValues {
-                rows: real_values,
-                unresolved: Vec::new(),
-            },
-            integer_values: crate::legacy::TypedValues {
-                rows: integer_values,
-                unresolved: Vec::new(),
-            },
-            objects,
-            ..Persistence::default()
-        }
-    }
-
-    fn real_scalar(parent: &str, name: &str, value: f64, offset: usize) -> RealRecord {
-        ValueRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: RealPayload::Scalar {
-                value: Real::from_bits(value.to_bits()),
-            },
-            offset,
-        }
-    }
-
-    fn torus_persistence(major_radius: f64, minor_radius: f64) -> Persistence {
-        let root = "torus_root";
-        let branch = "torus_branch";
-        let array = "torus_array";
-        let row = "torus_row";
-        let primitive = "torus_primitive";
-        let objects = vec![
-            object(root, "Sld_VisGeom", None, ObjectPayload::Arrow),
-            object(branch, "active_geom", Some(root), ObjectPayload::Arrow),
-            object(
-                array,
-                "srf_array",
-                Some(branch),
-                ObjectPayload::Array {
-                    dimensions: vec![1],
-                    elements: vec![row.to_string()],
-                },
-            ),
-            object(row, "srf_array", Some(array), ObjectPayload::Arrow),
-            object(
-                primitive,
-                "srf_prim_ptr(torus)",
-                Some(row),
-                ObjectPayload::Arrow,
-            ),
-        ];
-        let integer_values = vec![
-            integer(row, "geom_type", IntegerPayload::Scalar { value: 38 }, 10),
-            integer(row, "geom_id", IntegerPayload::Scalar { value: 42 }, 11),
-            integer(row, "feat_id", IntegerPayload::Scalar { value: 7 }, 12),
-            integer(
-                row,
-                "boundary_type",
-                IntegerPayload::Scalar { value: 0 },
-                13,
-            ),
-            integer(
-                row,
-                "next_geom_ptr",
-                IntegerPayload::Scalar { value: 0 },
-                14,
-            ),
-            integer(row, "orient", IntegerPayload::Scalar { value: 1 }, 15),
-        ];
-        let real_values = vec![
-            spline_real_array(
+        surface_persistence("cone", "srf_prim_ptr(cone)", 37, |primitive| {
+            let mut real_values = vec![spline_real_array(
                 primitive,
                 "local_sys",
                 vec![4, 3],
-                [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0],
+                [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0],
                 20,
-            ),
-            real_scalar(primitive, "radius1", major_radius, 21),
-            real_scalar(primitive, "radius2", minor_radius, 22),
-        ];
-        Persistence {
-            real_values: crate::legacy::TypedValues {
-                rows: real_values,
-                unresolved: Vec::new(),
-            },
-            integer_values: crate::legacy::TypedValues {
-                rows: integer_values,
-                unresolved: Vec::new(),
-            },
-            objects,
-            ..Persistence::default()
-        }
+            )];
+            if let Some(signed_half_angle) = signed_half_angle {
+                real_values.push(real_record(primitive, "half_angle", signed_half_angle, 21));
+            }
+            real_values
+        })
+    }
+
+    fn torus_persistence(major_radius: f64, minor_radius: f64) -> Persistence {
+        surface_persistence("torus", "srf_prim_ptr(torus)", 38, |primitive| {
+            vec![
+                spline_real_array(
+                    primitive,
+                    "local_sys",
+                    vec![4, 3],
+                    [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0],
+                    20,
+                ),
+                real_record(primitive, "radius1", major_radius, 21),
+                real_record(primitive, "radius2", minor_radius, 22),
+            ]
+        })
     }
 
     #[test]
     fn extracts_row_major_cylinder_carrier_from_active_namespace() {
         let data = fixture(2.0, false);
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
         let result = scan(&persistence);
 
         assert_eq!(result.rows.len(), 1);
@@ -1217,9 +1083,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
     #[test]
     fn conflicting_complete_scalar_fields_withhold_legacy_carrier() {
         let data = fixture(2.0, true);
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
         let result = scan(&persistence);
 
         assert_eq!(result.rows.len(), 1);
@@ -1235,9 +1099,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 "$3FF,0,0,0,3FF,0,0,0,3FF,7FF,0,0",
             )
             .into_bytes();
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
 
         assert!(persistence
             .real_values
@@ -1261,9 +1123,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 "$3FF,0,0,0,BFF,0,0,0,3FF,0,0,0",
             )
             .into_bytes();
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
 
         assert!(persistence
             .real_values
@@ -1285,9 +1145,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
             .replace("Sld_VisGeom", "Sld_NonVisGeom")
             .replace("active_geom", "inactive_geom")
             .into_bytes();
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
         let result = scan(&persistence);
 
         assert!(result.rows.is_empty());
@@ -1488,23 +1346,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         );
     }
 
-    fn integer(
-        parent: &str,
-        name: &str,
-        payload: IntegerPayload,
-        offset: usize,
-    ) -> crate::legacy::IntegerRecord {
-        ValueRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload,
-            offset,
-        }
-    }
-
     fn real_array(parent: &str, values: [[f64; 4]; 2], offset: usize) -> crate::legacy::RealRecord {
         let values = values
             .into_iter()
@@ -1530,26 +1371,26 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         next: [i32; 2],
     ) -> Vec<crate::legacy::IntegerRecord> {
         vec![
-            integer(
+            integer_record(
                 curve,
                 "crv_id",
-                IntegerPayload::Scalar { value: id },
+                id,
                 usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "type",
-                IntegerPayload::Scalar { value: 0 },
+                0,
                 100 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "feat_id",
-                IntegerPayload::Scalar { value: 7 },
+                7,
                 200 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
-                curve,
+            value_record(
+                fixture_offset(curve),
                 "crv_pnt_dir",
                 {
                     IntegerPayload::array(
@@ -1566,28 +1407,28 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 .expect("numeric array work admission"),
                 300 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "crv_hdr_geom_ptr[0]",
-                IntegerPayload::Scalar { value: faces[0] },
+                faces[0],
                 400 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "crv_hdr_geom_ptr[1]",
-                IntegerPayload::Scalar { value: faces[1] },
+                faces[1],
                 500 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "next_crv_hdr_ptr[0]",
-                IntegerPayload::Scalar { value: next[0] },
+                next[0],
                 600 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "next_crv_hdr_ptr[1]",
-                IntegerPayload::Scalar { value: next[1] },
+                next[1],
                 700 + usize::try_from(id).expect("fixture index fits usize"),
             ),
         ]

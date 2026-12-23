@@ -17,7 +17,7 @@ use cadmpeg_ir::design::selection::OrderedSelection;
 use crate::design::operand::ReadSelection;
 use crate::design::pattern::{
     ReadLayout, ReadLinear, ReadPattern, ReadPolar, ReadReference, ReadSeeds, ReadSpacing,
-    ReadStage, FULL_TURN_TOLERANCE_DEGREES,
+    ReadStage,
 };
 
 use super::{
@@ -26,6 +26,9 @@ use super::{
     InputReference, Length, LossNote, Members, NativeOption, NativeOptions, PickTarget, Picks,
     Selection, Stating,
 };
+
+/// Slack on a stored full turn, for an angle a unit conversion rounds.
+const FULL_TURN_TOLERANCE_DEGREES: f64 = 1.0e-9;
 
 /// The design pattern of `read`, and whether a stored operand is not in it.
 /// `None` where its seeds or its layout have no statement.

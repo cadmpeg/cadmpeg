@@ -182,7 +182,7 @@ fn finite_length(bits: u64) -> Option<PmiValue> {
 mod tests {
     use super::transfer_dimensions;
     use crate::entity_table::{RangeInterval, RangeIntervalPrefix, RangeIntervalSlot};
-    use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
+    use crate::native::entity_record::CatiaEntityRecord;
     use crate::native::CatiaNative;
     use crate::native::CatiaRangeInterval;
     use crate::native::{
@@ -212,17 +212,7 @@ mod tests {
         let lower = (-0.1_f64).to_bits();
         let upper = 0.2_f64.to_bits();
         CatiaEntityRecord {
-            id: "catia:outer:entity-record#0000000000".to_string(),
-            object_graph: "graph".to_string(),
-            object_record: "catia:object#dimension".to_string(),
-            ordinal: 0,
-            byte_offset: 0,
             lead: 2,
-            body: CatiaEntityRecordBody::empty_nested(),
-            definition_schema_selections: Vec::new(),
-            compact_class: None,
-            entity_id: 1,
-            value_schema_selections: Vec::new(),
             range_interval: Some(CatiaRangeInterval {
                 range: schema_value("Range"),
                 interval: RangeInterval {
@@ -260,12 +250,11 @@ mod tests {
                     },
                 ),
             ),
-            object_production: None,
-
-            reference_signature: None,
-            suffix: None,
-            suffix_schema_selection: None,
-            cached_value_views: crate::native::entity_record::CachedValueViews::default(),
+            ..crate::test_support::test_object_graph::bare_entity_record(
+                "catia:outer:entity-record#0000000000",
+                "catia:object#dimension",
+                1,
+            )
         }
     }
 

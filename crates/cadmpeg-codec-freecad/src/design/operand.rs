@@ -144,12 +144,8 @@ pub(super) enum ReadLinePick {
         entity: Option<SketchEntityId>,
         /// The axis points from the stored end of the line to its start.
         opposite: bool,
-        /// The file does not show which line the number names.
-        assumed_line: bool,
-        /// The file does not show the direction along the line.
-        assumed_sense: bool,
     },
-    /// The stored axis is on no line that the sub-element can name.
+    /// The sub-element can name no line that the owner can use.
     Unread,
 }
 

@@ -365,7 +365,13 @@ pub(super) fn read_draft(
     let (pull_source, pull) = match linked {
         Some(property) => {
             let selection = links.selection(property);
-            match axis_reference(ctx, properties, "PullDirection", references)? {
+            match axis_reference(
+                ctx,
+                properties,
+                "PullDirection",
+                references,
+                super::axis_line::Edges::Lines,
+            )? {
                 Some(axis) => (
                     ReadPullSource::Link(super::axis_line::picked(selection, axis.pick)),
                     Some(axis.direction),

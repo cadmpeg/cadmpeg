@@ -9,8 +9,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{allow_multi, Links, ReadMultiFace, ReadProfile};
 use super::{
-    bool_selector, enumeration_label, enumeration_selector, frame_axis_reference, integer_selector,
-    property, scalar_named, DesignReferenceGraph, PropertyRecord,
+    bool_selector, enumeration_label, enumeration_selector, frame_axis_reference, property,
+    scalar_named, unsigned_selector, DesignReferenceGraph, PropertyRecord,
 };
 
 /// The profile geometry that states hole centers.
@@ -126,7 +126,13 @@ pub(super) fn read(
     if matches!(profile, ReadProfile::Unresolved(_)) {
         return Ok(None);
     }
-    let filter_bits = required!(integer_selector(ctx, properties, "BaseProfileType", 6)?);
+    let filter_bits = required!(unsigned_selector(
+        ctx,
+        properties,
+        "BaseProfileType",
+        &["App::PropertyInteger"],
+        6
+    )?);
     let centers = ReadCenters {
         points: filter_bits & 1 != 0,
         circles: filter_bits & 2 != 0,

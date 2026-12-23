@@ -10,6 +10,10 @@ use crate::kernel_header::RefWidth;
 use crate::nurbs;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::sab::{Record, Token};
+use crate::test_support::carrier::{
+    push_bilinear_sum_spline, push_ref_spline, push_solid_on_surface, push_stub_spline,
+};
+use crate::test_support::sab::record;
 use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
@@ -483,120 +487,6 @@ fn nested_wires_list_every_edge_once() {
         [Some(2), Some(2), Some(1), Some(2), Some(1)]
     );
     assert_eq!(out.wire_topologies.len(), 5);
-}
-
-fn ident(bytes: &mut Vec<u8>, name: &str) {
-    bytes.extend_from_slice(&[0x0d, u8::try_from(name.len()).unwrap()]);
-    bytes.extend_from_slice(name.as_bytes());
-}
-
-fn integer(bytes: &mut Vec<u8>, tag: u8, value: i64, width: RefWidth) {
-    bytes.push(tag);
-    match width {
-        RefWidth::Four => bytes.extend_from_slice(&i32::try_from(value).unwrap().to_le_bytes()),
-        RefWidth::Eight => bytes.extend_from_slice(&value.to_le_bytes()),
-    }
-}
-
-fn double(bytes: &mut Vec<u8>, value: f64) {
-    bytes.push(0x06);
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-fn triple(bytes: &mut Vec<u8>, tag: u8, values: [f64; 3]) {
-    bytes.push(tag);
-    for value in values {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn push_bilinear_sum_spline(bytes: &mut Vec<u8>, width: RefWidth, tolerance: f64) {
-    ident(bytes, "spline");
-    bytes.extend_from_slice(&[0x0b, 0x0f]);
-    ident(bytes, "sum_spl_sur");
-    integer(bytes, 0x04, 23_100, width);
-    for direction in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-        ident(bytes, "straight");
-        triple(bytes, 0x13, [0.0; 3]);
-        triple(bytes, 0x14, direction);
-        bytes.extend_from_slice(&[0x0b, 0x0b]);
-    }
-    triple(bytes, 0x13, [0.0; 3]);
-    integer(bytes, 0x15, 0, width);
-    ident(bytes, "nubs");
-    for _ in 0..2 {
-        integer(bytes, 0x04, 1, width);
-    }
-    for _ in 0..4 {
-        integer(bytes, 0x15, 0, width);
-    }
-    for _ in 0..2 {
-        integer(bytes, 0x04, 2, width);
-    }
-    for _ in 0..2 {
-        for knot in [0.0, 1.0] {
-            double(bytes, knot);
-            integer(bytes, 0x04, 1, width);
-        }
-    }
-    for pole in [
-        [0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [1.0, 1.0, 0.0],
-    ] {
-        for coordinate in pole {
-            double(bytes, coordinate);
-        }
-    }
-    double(bytes, tolerance);
-    for _ in 0..6 {
-        integer(bytes, 0x04, 0, width);
-    }
-    bytes.extend_from_slice(&[0x0b, 0x10, 0x0b, 0x0b, 0x0b, 0x0b, 0x11]);
-}
-
-fn push_stub_spline(bytes: &mut Vec<u8>) {
-    ident(bytes, "spline");
-    bytes.extend_from_slice(&[0x0b, 0x0f]);
-    ident(bytes, "stub");
-    bytes.extend_from_slice(&[0x10, 0x11]);
-}
-
-fn push_ref_spline(bytes: &mut Vec<u8>, width: RefWidth, index: i64) {
-    ident(bytes, "spline");
-    bytes.push(0x0b);
-    bytes.push(0x0f);
-    ident(bytes, "ref");
-    integer(bytes, 0x04, index, width);
-    bytes.extend_from_slice(&[0x10, 0x11]);
-}
-
-fn push_solid_on_surface(bytes: &mut Vec<u8>, width: RefWidth, surface: i64) {
-    let face = surface + 1;
-    let shell = surface + 2;
-    let lump = surface + 3;
-    let body = surface + 4;
-    ident(bytes, "face");
-    for reference in [-1, -1, -1, -1, -1, shell, -1, surface] {
-        integer(bytes, 0x0c, reference, width);
-    }
-    bytes.push(0x11);
-    ident(bytes, "shell");
-    for reference in [-1, -1, -1, -1, -1, face, -1, lump] {
-        integer(bytes, 0x0c, reference, width);
-    }
-    bytes.push(0x11);
-    ident(bytes, "lump");
-    for reference in [-1, -1, -1, -1, shell, body] {
-        integer(bytes, 0x0c, reference, width);
-    }
-    bytes.push(0x11);
-    ident(bytes, "body");
-    for reference in [-1, -1, -1, lump] {
-        integer(bytes, 0x0c, reference, width);
-    }
-    bytes.push(0x11);
 }
 
 #[test]
@@ -1121,16 +1011,6 @@ fn referenced_solved_surface_keeps_a_typed_face_carrier() {
     }
 }
 
-fn token_record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index,
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
-
 /// The pcurve of record `pcurve` that a walk of `faces` decodes.
 fn walked_pcurve(
     records: &[Record],
@@ -1227,8 +1107,8 @@ fn a_pcurve_reached_from_two_faces_takes_the_chart_of_the_later_face() {
             lp(3, 1),
             coedge(4, 2),
             coedge(5, 3),
-            token_record(6, "pcurve", pcurve_tokens.clone()),
-            token_record(
+            record(6, "pcurve", pcurve_tokens.clone()),
+            record(
                 7,
                 "plane",
                 vec![
@@ -1251,7 +1131,7 @@ fn a_pcurve_reached_from_two_faces_takes_the_chart_of_the_later_face() {
         for _ in 0..16 {
             assert_eq!(walked_pcurve(&records, &[0, 1], pcurve), later);
         }
-        records.push(token_record(8, "pcurve", pcurve_tokens.clone()));
+        records.push(record(8, "pcurve", pcurve_tokens.clone()));
         for reference in [
             vec![Token::Long(0)],
             vec![Token::Ident("ref".into()), Token::Long(0)],
@@ -1259,14 +1139,14 @@ fn a_pcurve_reached_from_two_faces_takes_the_chart_of_the_later_face() {
             let mut wrapper = pcurve_tokens[..6].to_vec();
             wrapper.extend(reference);
             wrapper.push(Token::SubtypeClose);
-            records[6] = token_record(6, "pcurve", wrapper);
+            records[6] = record(6, "pcurve", wrapper);
             assert_eq!(walked_pcurve(&records, &[1], pcurve), later);
         }
     }
 }
 
 fn plane_record(index: usize, origin: [f64; 3], normal: [f64; 3], u_dir: [f64; 3]) -> Record {
-    token_record(
+    record(
         index,
         "plane",
         vec![
@@ -1287,7 +1167,7 @@ fn plane_record(index: usize, origin: [f64; 3], normal: [f64; 3], u_dir: [f64; 3
 
 fn cylinder_record(index: usize, origin: [f64; 3], axis: [f64; 3], major: [f64; 3]) -> Record {
     let radius = (major[0] * major[0] + major[1] * major[1] + major[2] * major[2]).sqrt();
-    token_record(
+    record(
         index,
         "cone",
         vec![
@@ -1313,7 +1193,7 @@ fn cylinder_record(index: usize, origin: [f64; 3], axis: [f64; 3], major: [f64; 
 }
 
 fn edge_with_endpoints(index: usize, v0: i64, t0: f64, v1: i64, t1: f64, curve: i64) -> Record {
-    token_record(
+    record(
         index,
         "edge",
         vec![
@@ -1332,7 +1212,7 @@ fn edge_with_endpoints(index: usize, v0: i64, t0: f64, v1: i64, t1: f64, curve: 
 }
 
 fn vertex_and_point(v_idx: usize, p_idx: usize, owner_edge: i64, pos_cm: [f64; 3]) -> [Record; 2] {
-    let v = token_record(
+    let v = record(
         v_idx,
         "vertex",
         vec![
@@ -1344,7 +1224,7 @@ fn vertex_and_point(v_idx: usize, p_idx: usize, owner_edge: i64, pos_cm: [f64; 3
             Token::Ref(as_ref(p_idx)),
         ],
     );
-    let p = token_record(
+    let p = record(
         p_idx,
         "point",
         vec![
@@ -1358,7 +1238,7 @@ fn vertex_and_point(v_idx: usize, p_idx: usize, owner_edge: i64, pos_cm: [f64; 3
 }
 
 fn cacheless_int_int_cur_record(index: usize, t0: f64, t1: f64) -> Record {
-    token_record(
+    record(
         index,
         "intcurve-curve",
         vec![
@@ -1565,7 +1445,7 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
 fn cacheless_par_int_cur_on_analytic_cylinder_recovers_exact_isoline() {
     // Partial domain isoline (0..pi/2 < full domain, so `par_int_cur_isoline` ignores it,
     // and cacheless recovery Strategy 1A extracts the exact arc on the cylinder).
-    let curve = token_record(
+    let curve = record(
         7,
         "intcurve-curve",
         vec![

@@ -22,6 +22,13 @@ fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::N
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
 }
 
+/// Two root meshes, `A` and `B`.
+fn decode_two_meshes() -> cadmpeg_ir::codec::DecodeResult {
+    decode(&format!(
+        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
+    ))
+}
+
 #[test]
 fn the_layer_states_metres_and_one_root() {
     let source = decode(&format!(
@@ -37,9 +44,7 @@ fn the_layer_states_metres_and_one_root() {
 
 #[test]
 fn each_root_occurrence_is_a_root_prim() {
-    let source = decode(&format!(
-        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
-    ));
+    let source = decode_two_meshes();
     let (text, _) = encode(source.ir());
     assert!(text.contains("defaultPrim = \"A\""), "{text}");
     assert!(text.contains("\ndef Mesh \"A\"\n"), "{text}");
@@ -51,9 +56,7 @@ fn each_root_occurrence_is_a_root_prim() {
 
 #[test]
 fn suppressed_occurrence_is_an_inactive_prim() {
-    let source = decode(&format!(
-        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
-    ));
+    let source = decode_two_meshes();
     let mut ir = source.ir().clone();
     ir.model.occurrences[0].suppressed = Some(true);
     ir.model.occurrences[1].suppressed = Some(false);
@@ -76,9 +79,7 @@ fn suppressed_occurrence_is_an_inactive_prim() {
 
 #[test]
 fn an_instance_of_an_inactive_definition_is_an_inactive_prim() {
-    let source = decode(&format!(
-        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Mesh \"B\"\n{{\n        {MESH}\n}}\n"
-    ));
+    let source = decode_two_meshes();
     let mut ir = source.ir().clone();
     let prototype = ir.model.occurrences[0].prototype.clone();
     ir.model

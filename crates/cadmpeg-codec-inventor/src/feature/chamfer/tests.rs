@@ -3,6 +3,7 @@
 use super::*;
 use crate::feature::tests::{reference_list, test_feature, test_property};
 use crate::pmdc::PmDcU32List;
+use crate::test_support::property_by_reference;
 
 pub(crate) fn fixture(form: u16) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     (
@@ -74,11 +75,7 @@ fn read<'a>(
 ) -> Result<Operands<'a>, NativeReason> {
     operands(
         source,
-        |r| {
-            properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        },
+        property_by_reference(properties),
         |slot| Length::new(if slot == 2 { first } else { second }),
         |_| Angle::new(angle),
     )
@@ -277,10 +274,10 @@ fn explicit_edge_controls_require_qualified_measured_boolean_tuples() {
             });
         }
         assert_eq!(
-            explicit_selection_controls(&inventory.features[0], |r| inventory
-                .properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())),
+            explicit_selection_controls(
+                &inventory.features[0],
+                property_by_reference(&inventory.properties)
+            ),
             change == 0 || change == 2
         );
     }

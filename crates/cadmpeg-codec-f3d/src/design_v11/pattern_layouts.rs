@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::{AxisValue, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -19,7 +20,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{construction, input, Source, MM_PER_CM};
+use super::body::{input, Source, MM_PER_CM};
 use super::read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
@@ -187,7 +188,7 @@ pub(super) fn circular(
             (
                 seeds,
                 CircularLayout {
-                    axis: construction(vec![input(axis, None)], None),
+                    axis: Construction::new(vec![input(axis, None)], None),
                     angular: PatternRun {
                         spacing: Spacing::Span {
                             count: None,
@@ -243,7 +244,7 @@ pub(super) fn mirror(
             let plane = source.members(plane, MIRROR_PLANE);
             source.unstated(STITCH_TOLERANCE);
             MirrorLayout {
-                plane: construction(
+                plane: Construction::new(
                     vec![input(plane, Some((Subject::Whole, Relation::Coincident)))],
                     None,
                 ),
@@ -371,7 +372,7 @@ fn circle(
     let span = Angle::new(angle)
         .map(|literal| source.owned(literal, angle, Quantity::ANGLE, stored.angle_record_index));
     CircularLayout {
-        axis: construction(inputs, resolved),
+        axis: Construction::new(inputs, resolved),
         angular: PatternRun {
             spacing: Spacing::Span {
                 count: Some(
@@ -459,7 +460,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         source.unstated(STITCH_TOLERANCE);
     }
     MirrorLayout {
-        plane: construction(
+        plane: Construction::new(
             vec![input(
                 selection,
                 Some((Subject::Whole, Relation::Coincident)),

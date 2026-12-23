@@ -50,7 +50,7 @@ xt = ["dep:cadmpeg-codec-xt"]
 libfuzzer-sys = "0.4"
 cadmpeg-asm = { path = "../cadmpeg-asm" }
 cadmpeg-core = { path = "../cadmpeg-core" }
-cadmpeg-parasolid = { path = "../cadmpeg-parasolid" }
+cadmpeg-parasolid = { path = "../cadmpeg-parasolid", features = ["test-support"] }
 cadmpeg-container = { path = "../cadmpeg-container" }
 cadmpeg-codec-alibre = { path = "../cadmpeg-codec-alibre", optional = true }
 cadmpeg-codec-f3d = { path = "../cadmpeg-codec-f3d", optional = true }

@@ -232,91 +232,90 @@ NAMED_LINES = [
 ]
 
 
-for number in range(3):
-    for kind in ("PolarPattern", "LinearPattern", "Mirrored"):
-        name = f"{kind}{number}"
-        body = document.addObject("PartDesign::Body", f"{name}Body")
-        sketch = axis_sketch(body, f"{name}Sketch")
-        seed = block(body, f"{name}Seed")
-        result = pattern(body, kind, name, seed, (sketch, [f"Axis{number}"]))
-        document.recompute()
-        require_valid(result)
-        sensed = kind != "Mirrored"
-        readings = line_readings(
-            NAMED_LINES,
-            sensed,
-            lambda origin, axis: pattern_holds(result, kind, origin, axis),
-        )
-        require_reading(name, list(readings), f"construction {number} forward")
-    for kind in ("Revolution", "Groove"):
-        name = f"{kind}{number}"
-        body = document.addObject("PartDesign::Body", f"{name}Body")
-        if kind == "Groove":
-            stock = body.newObject("PartDesign::AdditiveBox", f"{name}Stock")
-            stock.Length = stock.Width = stock.Height = 240
-            stock.Placement.Base = App.Vector(-120, -120, -120)
-        sketch = axis_sketch(body, f"{name}Sketch", profile=True)
-        result = body.newObject(f"PartDesign::{kind}", name)
-        result.Profile = sketch
-        result.ReferenceAxis = (sketch, [f"Axis{number}"])
-        result.Angle = 45
-        document.recompute()
-        require_valid(result)
-        readings = line_readings(
-            NAMED_LINES,
-            True,
-            lambda origin, axis: revolution_holds(result, origin, axis),
-        )
-        require_reading(name, list(readings), f"construction {number} forward")
-        print(f"{name}: stored Base {result.Base} Axis {result.Axis}", flush=True)
-
-# One edge of each orientation that the block has, so that the sense of the
-# stored line shows apart from the sense of the edge.
-for kind in ("PolarPattern", "LinearPattern"):
-    for orientation in ("Forward", "Reversed"):
-        name = f"{kind}{orientation}Edge"
-        body = document.addObject("PartDesign::Body", f"{name}Body")
-        seed = block(body, f"{name}Seed")
-        document.recompute()
-        number, edge = next(
-            (number, edge)
-            for number, edge in enumerate(seed.Shape.Edges, 1)
-            if seed.Shape.getElement(f"Edge{number}").Orientation == orientation
-        )
-        result = pattern(body, kind, name, seed, (seed, [f"Edge{number}"]))
-        document.recompute()
-        require_valid(result)
-        origin = tuple(edge.Curve.Location)
-        along = tuple(edge.Curve.Direction)
-        require_reading(
-            name,
-            [
-                ("stored line forward", pattern_holds(result, kind, origin, along)),
-                (
-                    "stored line backward",
-                    pattern_holds(result, kind, origin, scale(along, -1)),
-                ),
-            ],
-            "stored line forward",
-        )
-
-# An edge of a sketch is the drawn line that it lies on. The first drawn line is
-# the first edge of the sketch shape. A mirrored feature is not authored:
-# FreeCAD 1.1 fails to recompute one whose plane is a sketch edge.
-for kind in ("PolarPattern", "LinearPattern"):
-    name = f"{kind}SketchEdge"
+# Each kind of feature selects one of the three construction lines, so that the
+# numbers 0, 1, and 2 all occur.
+for kind, number in (("PolarPattern", 1), ("LinearPattern", 2), ("Mirrored", 0)):
+    name = f"{kind}{number}"
     body = document.addObject("PartDesign::Body", f"{name}Body")
     sketch = axis_sketch(body, f"{name}Sketch")
     seed = block(body, f"{name}Seed")
-    result = pattern(body, kind, name, seed, (sketch, ["Edge1"]))
+    result = pattern(body, kind, name, seed, (sketch, [f"Axis{number}"]))
+    document.recompute()
+    require_valid(result)
+    readings = line_readings(
+        NAMED_LINES,
+        kind != "Mirrored",
+        lambda origin, axis: pattern_holds(result, kind, origin, axis),
+    )
+    require_reading(name, list(readings), f"construction {number} forward")
+
+for kind, number in (("Revolution", 1), ("Groove", 2)):
+    name = f"{kind}{number}"
+    body = document.addObject("PartDesign::Body", f"{name}Body")
+    if kind == "Groove":
+        stock = body.newObject("PartDesign::AdditiveBox", f"{name}Stock")
+        stock.Length = stock.Width = stock.Height = 240
+        stock.Placement.Base = App.Vector(-120, -120, -120)
+    sketch = axis_sketch(body, f"{name}Sketch", profile=True)
+    result = body.newObject(f"PartDesign::{kind}", name)
+    result.Profile = sketch
+    result.ReferenceAxis = (sketch, [f"Axis{number}"])
+    result.Angle = 45
     document.recompute()
     require_valid(result)
     readings = line_readings(
         NAMED_LINES,
         True,
-        lambda origin, axis: pattern_holds(result, kind, origin, axis),
+        lambda origin, axis: revolution_holds(result, origin, axis),
     )
-    require_reading(name, list(readings), "drawn 0 forward")
+    require_reading(name, list(readings), f"construction {number} forward")
+
+# One edge of each orientation that the block has, so that the sense of the
+# stored line shows apart from the sense of the edge.
+for kind, orientation in (("LinearPattern", "Forward"), ("PolarPattern", "Reversed")):
+    name = f"{kind}{orientation}Edge"
+    body = document.addObject("PartDesign::Body", f"{name}Body")
+    seed = block(body, f"{name}Seed")
+    document.recompute()
+    number, edge = next(
+        (number, edge)
+        for number, edge in enumerate(seed.Shape.Edges, 1)
+        if seed.Shape.getElement(f"Edge{number}").Orientation == orientation
+    )
+    result = pattern(body, kind, name, seed, (seed, [f"Edge{number}"]))
+    document.recompute()
+    require_valid(result)
+    origin = tuple(edge.Curve.Location)
+    along = tuple(edge.Curve.Direction)
+    require_reading(
+        name,
+        [
+            ("stored line forward", pattern_holds(result, kind, origin, along)),
+            (
+                "stored line backward",
+                pattern_holds(result, kind, origin, scale(along, -1)),
+            ),
+        ],
+        "stored line forward",
+    )
+
+# An edge of a sketch is the drawn line that it lies on. The first drawn line is
+# the first edge of the sketch shape. A mirrored feature is not authored:
+# FreeCAD 1.1 fails to recompute one whose plane is a sketch edge.
+kind = "LinearPattern"
+name = f"{kind}SketchEdge"
+body = document.addObject("PartDesign::Body", f"{name}Body")
+sketch = axis_sketch(body, f"{name}Sketch")
+seed = block(body, f"{name}Seed")
+result = pattern(body, kind, name, seed, (sketch, ["Edge1"]))
+document.recompute()
+require_valid(result)
+readings = line_readings(
+    NAMED_LINES,
+    True,
+    lambda origin, axis: pattern_holds(result, kind, origin, axis),
+)
+require_reading(name, list(readings), "drawn 0 forward")
 
 # The second direction of a linear pattern.
 body = document.addObject("PartDesign::Body", "LinearGridBody")

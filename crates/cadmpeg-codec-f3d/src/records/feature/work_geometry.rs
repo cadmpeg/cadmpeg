@@ -656,6 +656,23 @@ impl TryFrom<DesignWorkPlaneConstructionWire> for DesignWorkPlaneConstruction {
     }
 }
 
+/// The asset id, context id and identity record of a work-point selection follow
+/// each other, and the identity record of `identity_len` bytes is addressable.
+fn validate_selection_offsets(
+    [asset_id_offset, context_id_offset, identity_record_offset]: [u64; 3],
+    identity_len: u64,
+) -> Result<(), String> {
+    identity_record_offset
+        .checked_add(identity_len)
+        .ok_or("identity_record_offset overflows")?;
+    if !(asset_id_offset < context_id_offset && context_id_offset < identity_record_offset) {
+        return Err(
+            "asset_id_offset/context_id_offset/identity_record_offset must increase".into(),
+        );
+    }
+    Ok(())
+}
+
 /// Exact persistent entity selection naming one `WorkPlane` scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignWorkPointPlaneSelection {
@@ -689,17 +706,14 @@ impl DesignWorkPointPlaneSelection {
         if record_index.checked_add(4) != Some(draft.next_record_index) {
             return Err("carrier.next_record_index must follow record_index by 4".into());
         }
-        draft
-            .identity_record_offset
-            .checked_add(29)
-            .ok_or("identity_record_offset overflows")?;
-        if !(draft.asset_id_offset < draft.context_id_offset
-            && draft.context_id_offset < draft.identity_record_offset)
-        {
-            return Err(
-                "asset_id_offset/context_id_offset/identity_record_offset must increase".into(),
-            );
-        }
+        validate_selection_offsets(
+            [
+                draft.asset_id_offset,
+                draft.context_id_offset,
+                draft.identity_record_offset,
+            ],
+            29,
+        )?;
         let value = Self {
             class_tag: draft.class_tag,
             asset_id: draft.asset_id,
@@ -816,17 +830,14 @@ impl DesignWorkPointOriginPlaneSelection {
         if draft.plane > 2 {
             return Err("carrier.plane must be 0 (XY), 1 (XZ), or 2 (YZ)".into());
         }
-        draft
-            .identity_record_offset
-            .checked_add(29)
-            .ok_or("identity_record_offset overflows")?;
-        if !(draft.asset_id_offset < draft.context_id_offset
-            && draft.context_id_offset < draft.identity_record_offset)
-        {
-            return Err(
-                "asset_id_offset/context_id_offset/identity_record_offset must increase".into(),
-            );
-        }
+        validate_selection_offsets(
+            [
+                draft.asset_id_offset,
+                draft.context_id_offset,
+                draft.identity_record_offset,
+            ],
+            29,
+        )?;
         let value = Self {
             class_tag: draft.class_tag,
             asset_id: draft.asset_id,
@@ -993,17 +1004,14 @@ impl DesignWorkPointSketchPointSelection {
         {
             return Err("carrier identity/next_record_index disagree with input frame".into());
         }
-        draft
-            .identity_record_offset
-            .checked_add(u64_from_index(draft.identity_form.len()))
-            .ok_or("identity_record_offset overflows")?;
-        if !(draft.asset_id_offset < draft.context_id_offset
-            && draft.context_id_offset < draft.identity_record_offset)
-        {
-            return Err(
-                "asset_id_offset/context_id_offset/identity_record_offset must increase".into(),
-            );
-        }
+        validate_selection_offsets(
+            [
+                draft.asset_id_offset,
+                draft.context_id_offset,
+                draft.identity_record_offset,
+            ],
+            u64_from_index(draft.identity_form.len()),
+        )?;
         let value = Self {
             class_tag: draft.class_tag,
             asset_id: draft.asset_id,

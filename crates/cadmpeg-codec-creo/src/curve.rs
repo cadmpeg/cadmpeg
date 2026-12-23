@@ -2389,13 +2389,7 @@ struct RelationUnitParser<'a> {
 
 impl RelationUnitParser<'_> {
     fn admit<T>(&mut self, result: Result<T, cadmpeg_core::CodecError>) -> Option<T> {
-        match result {
-            Ok(value) => Some(value),
-            Err(error) => {
-                self.resource_error = Some(error);
-                None
-            }
-        }
+        crate::capture_refusal(&mut self.resource_error, result)
     }
 
     fn expression(&mut self) -> Option<RelationUnit> {
@@ -2936,6 +2930,27 @@ impl SimultaneousAffineValue {
         (self.dimension == RelationDimension::default() && self.coefficients.is_empty())
             .then_some(self.constant != 0.0)
     }
+
+    /// A logical operator that one constant `absorbing` operand decides.
+    fn logical(
+        &self,
+        right: &Self,
+        absorbing: bool,
+        operator: impl Fn(bool, bool) -> bool,
+    ) -> Option<Self> {
+        if self.constant_truth() == Some(absorbing) || right.constant_truth() == Some(absorbing) {
+            return Self::number(f64::from(absorbing));
+        }
+        let CurveExpressionValue::Number(value) = numeric_binary(
+            self.as_curve_value()?,
+            right.as_curve_value()?,
+            |left, right| f64::from(operator(left != 0.0, right != 0.0)),
+        )?
+        else {
+            return None;
+        };
+        Self::number(value.get())
+    }
 }
 
 impl ExpressionValue for SimultaneousAffineValue {
@@ -3167,41 +3182,11 @@ impl ExpressionValue for SimultaneousAffineValue {
     }
 
     fn logical_and_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            if self.constant_truth() == Some(false) || right.constant_truth() == Some(false) {
-                return Self::number(0.0);
-            }
-            let left = self.as_curve_value()?;
-            let right = right.as_curve_value()?;
-            let CurveExpressionValue::Number(value) =
-                numeric_binary(left, right, |left, right| {
-                    f64::from(left != 0.0 && right != 0.0)
-                })?
-            else {
-                return None;
-            };
-            Self::number(value.get())
-        };
-        Ok(arithmetic())
+        Ok(self.logical(&right, false, |left, right| left && right))
     }
 
     fn logical_or_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            if self.constant_truth() == Some(true) || right.constant_truth() == Some(true) {
-                return Self::number(1.0);
-            }
-            let left = self.as_curve_value()?;
-            let right = right.as_curve_value()?;
-            let CurveExpressionValue::Number(value) =
-                numeric_binary(left, right, |left, right| {
-                    f64::from(left != 0.0 || right != 0.0)
-                })?
-            else {
-                return None;
-            };
-            Self::number(value.get())
-        };
-        Ok(arithmetic())
+        Ok(self.logical(&right, true, |left, right| left || right))
     }
 
     fn logical_not_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -3356,20 +3341,21 @@ impl DimensionForm {
         }
     }
 
-    fn scale(mut self, factor: i8) -> Option<Self> {
-        self.constant = self.constant.scale(factor)?;
-        for coefficient in self.variables.values_mut() {
-            *coefficient = (*coefficient).scale(factor)?;
-        }
-        self.variables
-            .retain(|_, coefficient| !coefficient.is_zero());
-        Some(self)
+    fn scale(self, factor: i8) -> Option<Self> {
+        self.map_terms(|term| term.scale(factor))
     }
 
-    fn divide_exact(mut self, divisor: i16) -> Option<Self> {
-        self.constant = self.constant.divide(divisor)?;
+    fn divide_exact(self, divisor: i16) -> Option<Self> {
+        self.map_terms(|term| term.divide(divisor))
+    }
+
+    fn map_terms(
+        mut self,
+        map: impl Fn(DimensionRational) -> Option<DimensionRational>,
+    ) -> Option<Self> {
+        self.constant = map(self.constant)?;
         for coefficient in self.variables.values_mut() {
-            *coefficient = (*coefficient).divide(divisor)?;
+            *coefficient = map(*coefficient)?;
         }
         self.variables
             .retain(|_, coefficient| !coefficient.is_zero());
@@ -3642,6 +3628,63 @@ impl DimensionProbeValue {
 }
 
 impl DimensionProbeValue {
+    fn numeric_operands(&self, right: &Self) -> Option<(Option<f64>, Option<f64>)> {
+        match (&self.kind, &right.kind) {
+            (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right)) => {
+                Some((*left, *right))
+            }
+            _ => None,
+        }
+    }
+
+    /// An operator whose operands and result share one dimension.
+    fn additive_checked(self, right: &Self, operator: impl Fn(f64, f64) -> f64) -> Option<Self> {
+        let (left, right_value) = self.numeric_operands(right)?;
+        let mut constraints = Self::merge_constraints(&self, right);
+        Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
+        Some(Self::numeric_result(
+            self.dimension.clone(),
+            left.zip(right_value)
+                .map(|(left, right)| operator(left, right)),
+            constraints,
+        ))
+    }
+
+    /// A product, or a quotient when `inverse` subtracts the right dimension.
+    fn product_checked(
+        self,
+        right: Self,
+        inverse: bool,
+        operator: impl Fn(f64, f64) -> f64,
+    ) -> Option<Self> {
+        let (left, right_value) = self.numeric_operands(&right)?;
+        let constraints = Self::merge_constraints(&self, &right);
+        let value = left
+            .zip(right_value)
+            .map(|(left, right)| operator(left, right));
+        let dimension = self.dimension.combine(right.dimension, inverse)?;
+        Some(Self::numeric_result(dimension, value, constraints))
+    }
+
+    /// A logical operator over two dimensionless truth values.
+    fn truth_checked(self, right: &Self, operator: impl Fn(bool, bool) -> bool) -> Option<Self> {
+        let (left, right_value) = self.numeric_operands(right)?;
+        let mut constraints = Self::merge_constraints(&self, right);
+        for dimension in [&self.dimension, &right.dimension] {
+            Self::push_constraint(
+                &mut constraints,
+                dimension,
+                &SymbolicRelationDimension::default(),
+            );
+        }
+        Some(Self::numeric_result(
+            SymbolicRelationDimension::default(),
+            left.zip(right_value)
+                .map(|(left, right)| f64::from(operator(left != 0.0, right != 0.0))),
+            constraints,
+        ))
+    }
+
     fn numeric_function_checked(
         name: CreoMathFunction,
         arguments: &[Self],
@@ -3977,63 +4020,23 @@ impl ExpressionValue for DimensionProbeValue {
                 };
                 Ok(Some(Self::text_result(value, constraints)))
             }
-            (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) => {
-                let mut constraints = Self::merge_constraints(&self, &right);
-                Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
-                Ok(Some(Self::numeric_result(
-                    self.dimension.clone(),
-                    (*left).zip(*right_value).map(|(left, right)| left + right),
-                    constraints,
-                )))
-            }
-            _ => Ok(None),
+            _ => Ok(self.additive_checked(&right, |left, right| left + right)),
         }
     }
 
     fn subtract_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        let mut constraints = Self::merge_constraints(&self, &right);
-        Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
-        Ok(Some(Self::numeric_result(
-            self.dimension.clone(),
-            (*left).zip(*right_value).map(|(left, right)| left - right),
-            constraints,
-        )))
+        Ok(self.additive_checked(&right, |left, right| left - right))
     }
 
     fn multiply_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        let constraints = Self::merge_constraints(&self, &right);
-        let value = (*left).zip(*right_value).map(|(left, right)| left * right);
-        let Some(dimension) = self.dimension.combine(right.dimension, false) else {
-            return Ok(None);
-        };
-        Ok(Some(Self::numeric_result(dimension, value, constraints)))
+        Ok(self.product_checked(right, false, |left, right| left * right))
     }
 
     fn divide_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        if right_value.is_some_and(|value| value == 0.0) {
+        if matches!(right.kind, DimensionProbeKind::Numeric(Some(value)) if value == 0.0) {
             return Ok(None);
         }
-        let constraints = Self::merge_constraints(&self, &right);
-        let value = (*left).zip(*right_value).map(|(left, right)| left / right);
-        let Some(dimension) = self.dimension.combine(right.dimension, true) else {
-            return Ok(None);
-        };
-        Ok(Some(Self::numeric_result(dimension, value, constraints)))
+        Ok(self.product_checked(right, true, |left, right| left / right))
     }
 
     fn power_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -4122,55 +4125,11 @@ impl ExpressionValue for DimensionProbeValue {
     }
 
     fn logical_and_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        let mut constraints = Self::merge_constraints(&self, &right);
-        Self::push_constraint(
-            &mut constraints,
-            &self.dimension,
-            &SymbolicRelationDimension::default(),
-        );
-        Self::push_constraint(
-            &mut constraints,
-            &right.dimension,
-            &SymbolicRelationDimension::default(),
-        );
-        Ok(Some(Self::numeric_result(
-            SymbolicRelationDimension::default(),
-            (*left)
-                .zip(*right_value)
-                .map(|(left, right)| f64::from(left != 0.0 && right != 0.0)),
-            constraints,
-        )))
+        Ok(self.truth_checked(&right, |left, right| left && right))
     }
 
     fn logical_or_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        let mut constraints = Self::merge_constraints(&self, &right);
-        Self::push_constraint(
-            &mut constraints,
-            &self.dimension,
-            &SymbolicRelationDimension::default(),
-        );
-        Self::push_constraint(
-            &mut constraints,
-            &right.dimension,
-            &SymbolicRelationDimension::default(),
-        );
-        Ok(Some(Self::numeric_result(
-            SymbolicRelationDimension::default(),
-            (*left)
-                .zip(*right_value)
-                .map(|(left, right)| f64::from(left != 0.0 || right != 0.0)),
-            constraints,
-        )))
+        Ok(self.truth_checked(&right, |left, right| left || right))
     }
 
     fn logical_not_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -4854,13 +4813,7 @@ impl ComparisonOperator {
 
 impl<V: ExpressionValue> ExpressionParser<'_, V> {
     fn admit<T>(&mut self, result: Result<T, cadmpeg_core::CodecError>) -> Option<T> {
-        match result {
-            Ok(value) => Some(value),
-            Err(error) => {
-                self.resource_error = Some(error);
-                None
-            }
-        }
+        crate::capture_refusal(&mut self.resource_error, result)
     }
 
     fn finite_value(value: V) -> Option<V> {
@@ -7251,14 +7204,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                             .or_default() += 1;
                     }
                 }
-                match neighbors.entry(topology.id) {
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        entry.insert(None);
-                    }
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(Some(topology));
-                    }
-                }
+                crate::insert_unique(&mut neighbors, topology.id, topology);
             }
             for &(start, end, anchored) in &segments {
                 if !anchored || starts.contains(&start) {

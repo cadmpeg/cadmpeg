@@ -66,10 +66,8 @@ use crate::design::operand::{
 use crate::design::operation::ReadOperation;
 use crate::loss::FreecadLossCode;
 
-const ASSUMED_LINE: &str =
-    "AxisN is read as construction line N of the sketch in stored order, counted from zero";
-const ASSUMED_SENSE: &str =
-    "the axis is read to point from the stored start of its line to the stored end";
+const ASSUMED_PULL: &str =
+    "a selected line is read as the pull direction in the way a pattern reads it as its axis";
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
 
 /// States `relation` between a construction and the line that `selection`
@@ -258,8 +256,7 @@ pub(super) fn project(
         },
         context,
         named_only: Cell::new(false),
-        assumed_line: Cell::new(false),
-        assumed_sense: Cell::new(false),
+        assumed_pull: Cell::new(false),
         unread_line: Cell::new(false),
     };
     let stated = match &feature.operation {
@@ -305,15 +302,10 @@ pub(super) fn project(
     if stating.unread_line.get() {
         stating.note(&["axis line selection"], losses);
     }
-    let assumed = match (stating.assumed_line.get(), stating.assumed_sense.get()) {
-        (false, false) => None,
-        (true, false) => Some(ASSUMED_LINE.to_owned()),
-        (false, true) => Some(ASSUMED_SENSE.to_owned()),
-        (true, true) => Some(format!("{ASSUMED_LINE}, and {ASSUMED_SENSE}")),
-    };
-    if let Some(assumed) = assumed {
+    if stating.assumed_pull.get() {
         losses.push(
-            FreecadLossCode::FeatureAxisLineAssumed.note(format!("{}: {assumed}", stating.feature)),
+            FreecadLossCode::FeatureAxisLineAssumed
+                .note(format!("{}: {ASSUMED_PULL}", stating.feature)),
         );
     }
     Some(stated)
@@ -328,11 +320,8 @@ struct Stating<'a> {
     context: &'a Context<'a>,
     /// A pick names an object that the state it is anchored in does not hold.
     named_only: Cell<bool>,
-    /// An axis is on the construction line that the most likely numbering
-    /// names.
-    assumed_line: Cell<bool>,
-    /// An axis has the stored direction of its line, which no copy shows.
-    assumed_sense: Cell<bool>,
+    /// A draft takes its pull direction from a selected line.
+    assumed_pull: Cell<bool>,
     /// An axis is on no line that its selection can name.
     unread_line: Cell<bool>,
 }
@@ -692,21 +681,13 @@ impl Stating<'_> {
     /// The selection of `read` when every linked target depend-orders before
     /// `self.anchor`, else unread.
     fn ordered_selection<O: MemberOrder>(&self, read: &ReadSelection) -> Selection<O> {
-        for link in read.links.iter().flatten() {
-            match &link.line {
-                ReadLinePick::None => {}
-                ReadLinePick::Read {
-                    assumed_line,
-                    assumed_sense,
-                    ..
-                } => {
-                    self.assumed_line
-                        .set(self.assumed_line.get() || *assumed_line);
-                    self.assumed_sense
-                        .set(self.assumed_sense.get() || *assumed_sense);
-                }
-                ReadLinePick::Unread => self.unread_line.set(true),
-            }
+        if read
+            .links
+            .iter()
+            .flatten()
+            .any(|link| link.line == ReadLinePick::Unread)
+        {
+            self.unread_line.set(true);
         }
         let valid = !read.links.is_empty()
             && read.links.iter().all(|link| {

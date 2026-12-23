@@ -694,6 +694,18 @@ notes = "A tool controller whose tool was removed, and fixture steps whose Activ
 # nist-pmi/definitions/.
 
 [[file]]
+filename = "freecad_fcstd/fixtures/sketch_axis_lines.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4 revision 20260928"
+generator = "freecad_fcstd/author_axis_line_fixture.py"
+license = "CC0-1.0"
+sha256 = "ef28e7dc6a8181ae75e07d285ae934dc76b4175dc8f12928569e8325558a84e8"
+notes = "Deterministic features whose axis is a sketch construction line or an edge: a polar and a linear pattern, a mirrored feature, a second direction, a MultiTransform stage, a revolution, a groove, a helix, straight edges of a box and of a sketch, and circle edges of a tilted cylinder."
+
+[[file]]
 filename = "nist-pmi/step/nist_ctc_01_asme1_ap242-e1.stp"
 format = "step"
 dialect = "step:ap242-e1"

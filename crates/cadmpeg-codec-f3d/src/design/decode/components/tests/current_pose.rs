@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component-path poses of local occurrences.
 
+use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 use crate::test_support::{cross_document_reference, local_reference};
 
 /// A `CommonData` component-path carrier whose path is two local elements: a
@@ -11,31 +12,16 @@ fn local_component_path_carrier(
     occurrence_record: u64,
     transform: [[f64; 4]; 4],
 ) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"257");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    bytes.extend(local_reference(component_record));
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(occurrence_record));
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    bytes.push(0);
-    bytes.push(0);
-    for value in transform.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(occurrence_record));
-    bytes.push(2);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&42_u32.to_le_bytes());
-    bytes.extend(local_reference(8));
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    carrier_record(
+        b"257",
+        entity_id,
+        &[
+            element(local_reference(component_record), 1),
+            element(local_reference(occurrence_record), 2),
+        ],
+        Some(transform),
+        &single_closing_reference(occurrence_record, true),
+    )
 }
 
 const TRANSLATION_HALF: [[f64; 4]; 4] = [

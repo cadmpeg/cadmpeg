@@ -7,20 +7,14 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::axis_line::{self, ReadAxis};
+use super::axis_line::{self, Edges, ReadAxis};
 use super::operand::{Links, ReadLinePick, ReadSelection};
-use super::pattern_copies::{self, Copies};
 use super::{DesignReferenceGraph, PropertyRecord, MAX_SKETCH_RECORDS};
 use crate::native::{LinkTarget, ObjectRecord};
-
-/// Slack on a stored full turn, for an angle a unit conversion rounds.
-pub(super) const FULL_TURN_TOLERANCE_DEGREES: f64 = 1.0e-9;
 
 /// The spacing of the instances of one run, in millimetres or degrees.
 #[derive(Debug, Clone, PartialEq)]
@@ -255,39 +249,14 @@ pub(super) fn read(
             let target = required!(link.as_ref().and_then(LinkTarget::object));
             let object = required!(sources.references.objects.get(target));
             let owned = required!(sources.references.properties_by_owner.get(target));
-            match required!(read_layout(
-                ctx,
-                &object.type_name,
-                owned,
-                links,
-                sources,
-                None
-            )?) {
+            match required!(read_layout(ctx, &object.type_name, owned, links, sources)?) {
                 ReadLayout::Single(stage) => stages.push(stage),
                 ReadLayout::Stages(_) => return Ok(None),
             }
         }
         ReadLayout::Stages(stages)
     } else {
-        let repeats = Repeats {
-            owner,
-            base: match &seeds {
-                ReadSeeds::Features(_) => base(owner, properties, sources),
-                ReadSeeds::WholeShape { base, .. } => base.clone(),
-            },
-            seeds: match &seeds {
-                ReadSeeds::Features(seeds) => seeds,
-                ReadSeeds::WholeShape { base, .. } => base.as_slice(),
-            },
-        };
-        required!(read_layout(
-            ctx,
-            kind,
-            properties,
-            links,
-            sources,
-            Some(&repeats)
-        )?)
+        required!(read_layout(ctx, kind, properties, links, sources)?)
     };
     Ok(Some(ReadPattern {
         seeds,
@@ -376,7 +345,6 @@ fn read_layout(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
     sources: Sources<'_, '_>,
-    repeats: Option<&Repeats<'_>>,
 ) -> Result<Option<ReadLayout>, CodecError> {
     let references = sources.references;
     if kind.ends_with("Mirrored") {
@@ -389,7 +357,7 @@ fn read_layout(
             references.properties_by_owner,
         ) {
             Some(plane) => (selection, Some(plane)),
-            None => match mirror_line(ctx, reference, sources, repeats)? {
+            None => match axis_line::selected_mirror(ctx, reference, references)? {
                 Some((plane, pick)) => (axis_line::picked(selection, pick), Some(plane)),
                 None if axis_line::selects_line(reference) => {
                     (axis_line::picked(selection, ReadLinePick::Unread), None)
@@ -407,10 +375,16 @@ fn read_layout(
         })));
     }
     let count = required!(if kind.ends_with("Scaled") {
-        super::integer_selector(ctx, properties, "Occurrences", 2)?
+        super::unsigned_selector(ctx, properties, "Occurrences", &["App::PropertyInteger"], 2)?
     } else {
         let absent_default = if kind.ends_with("PolarPattern") { 3 } else { 2 };
-        super::integer_constraint_selector(ctx, properties, "Occurrences", absent_default, true)?
+        super::unsigned_selector(
+            ctx,
+            properties,
+            "Occurrences",
+            &["App::PropertyIntegerConstraint", "App::PropertyInteger"],
+            absent_default,
+        )?
     });
     let count = required!(admitted_count(count));
     let mode = required!(super::enumeration_selector(ctx, properties, "Mode", 0)?);
@@ -421,55 +395,46 @@ fn read_layout(
         return Ok((count >= 2).then_some(ReadLayout::Single(ReadStage::Scale { factor, count })));
     }
     if kind.ends_with("LinearPattern") {
-        let count2 = required!(super::integer_constraint_selector(
+        let first = required!(read_linear(
+            ctx, properties, "", count, mode, links, sources
+        )?);
+        let count2 = required!(super::unsigned_selector(
             ctx,
             properties,
             "Occurrences2",
-            1,
-            false
+            &["App::PropertyIntegerConstraint"],
+            1
         )?);
         let count2 = required!(admitted_count(count2));
-        // The copies of a grid run along both directions at once.
-        let repeats = repeats.filter(|_| count2 == 1);
-        let first = required!(read_linear(
-            ctx,
-            properties,
-            ("", count, mode),
-            links,
-            sources,
-            repeats
-        )?);
         if count2 == 1 {
             return Ok(Some(ReadLayout::Single(ReadStage::Linear(first))));
         }
         let mode2 = required!(super::enumeration_selector(ctx, properties, "Mode2", 0)?);
         let second = required!(read_linear(
-            ctx,
-            properties,
-            ("2", count2, mode2),
-            links,
-            sources,
-            None
+            ctx, properties, "2", count2, mode2, links, sources
         )?);
         return Ok(Some(ReadLayout::Single(ReadStage::Grid(Box::new([
             first, second,
         ])))));
     }
     if kind.ends_with("PolarPattern") {
+        let ReadAxis {
+            origin,
+            direction,
+            pick,
+        } = required!(super::axis_reference(
+            ctx,
+            properties,
+            "Axis",
+            references,
+            Edges::LinesAndCircles
+        )?);
         let reversed = required!(super::bool_selector(ctx, properties, "Reversed", false)?);
+        let origin = required!(FinitePoint3::new(origin));
         let spacing = read_spacing(ctx, properties, ("Angle", ""), count, mode, sources.entries)?;
         if spacing.is_none() && count > 1 {
             return Ok(None);
         }
-        let turn = |origin: Point3, axis: UnitVector3, degrees: f64| {
-            let axis = if reversed { axis.reversed() } else { axis };
-            pattern_copies::turn(origin, axis, degrees.to_radians())
-        };
-        let places = places(spacing.as_ref(), count, true);
-        let axis = required!(run_axis(
-            ctx, properties, "Axis", sources, repeats, &places, &turn
-        )?);
-        let (origin, direction) = (required!(FinitePoint3::new(axis.origin)), axis.direction);
         return Ok(Some(ReadLayout::Single(ReadStage::Polar(ReadPolar {
             origin,
             direction: if reversed {
@@ -477,7 +442,7 @@ fn read_layout(
             } else {
                 direction
             },
-            reference: reference(properties, "Axis", links, axis.pick),
+            reference: reference(properties, "Axis", links, pick),
             reversed,
             count,
             spacing,
@@ -507,141 +472,27 @@ fn reference(
     }
 }
 
-/// What a pattern with a stored shape of its own repeats.
-struct Repeats<'a> {
-    owner: &'a str,
-    /// The feature whose shape the pattern changes.
-    base: Option<FeatureId>,
-    seeds: &'a [FeatureId],
-}
-
-impl Repeats<'_> {
-    /// The surfaces the stored shape of the pattern adds.
-    fn copies(&self, sources: Sources<'_, '_>) -> Option<Copies> {
-        let object = |id: &FeatureId| {
-            sources
-                .features
-                .iter()
-                .find_map(|(object, feature)| (feature == id).then_some(*object))
-        };
-        let seeds = self.seeds.iter().map(object).collect::<Option<Vec<_>>>()?;
-        Copies::read(
-            sources.references,
-            self.owner,
-            object(self.base.as_ref()?)?,
-            &seeds,
-        )
-    }
-}
-
-/// The distance of each copy from the first instance, in the unit of
-/// `spacing`. A whole turn has one gap per instance.
-fn places(spacing: Option<&ReadSpacing>, count: u32, turns: bool) -> Vec<f64> {
-    match spacing {
-        None => Vec::new(),
-        Some(ReadSpacing::Extent(extent)) => {
-            let extent = extent.get();
-            let whole = turns && (extent - 360.0).abs() <= FULL_TURN_TOLERANCE_DEGREES;
-            let gaps = f64::from(if whole { count } else { count - 1 });
-            (1..count)
-                .map(|copy| extent * f64::from(copy) / gaps)
-                .collect()
-        }
-        Some(ReadSpacing::Gaps(gaps)) => (1..count)
-            .scan((0usize, 0.0), |(gap, place), _| {
-                *place += gaps.stored(*gap).unwrap_or(gaps.offset).get();
-                *gap += 1;
-                Some(*place)
-            })
-            .collect(),
-    }
-}
-
-/// The axis that property `name` states. Where its link selects a line, the
-/// surfaces that the pattern adds must be copies at `places` under `motion`.
-fn run_axis(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-    sources: Sources<'_, '_>,
-    repeats: Option<&Repeats<'_>>,
-    places: &[f64],
-    motion: &dyn Fn(Point3, UnitVector3, f64) -> Option<Transform>,
-) -> Result<Option<ReadAxis>, CodecError> {
-    let references = sources.references;
-    if let Some((origin, direction)) =
-        super::frame_axis_reference(ctx, properties, name, references)?
-    {
-        return Ok(Some(ReadAxis {
-            origin,
-            direction,
-            pick: ReadLinePick::None,
-        }));
-    }
-    let property = required!(super::property(properties, name));
-    let candidates = required!(axis_line::candidates(ctx, property, references)?);
-    let copies = repeats
-        .and_then(|repeats| repeats.copies(sources))
-        .filter(|copies| copies.admits(places.len(), candidates.len()));
-    let agrees = copies.as_ref().map(|copies| {
-        move |origin: Point3, direction: UnitVector3| {
-            places
-                .iter()
-                .map(|place| motion(origin, direction, *place))
-                .collect::<Option<Vec<_>>>()
-                .is_some_and(|motions| copies.explained_by(&motions))
-        }
-    });
-    Ok(candidates.settle(
-        agrees
-            .as_ref()
-            .map(|agrees| agrees as &dyn Fn(Point3, UnitVector3) -> bool),
-        true,
-    ))
-}
-
-/// The mirror plane through a selected sketch line and the normal of its
-/// sketch.
-fn mirror_line(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-    sources: Sources<'_, '_>,
-    repeats: Option<&Repeats<'_>>,
-) -> Result<Option<((Point3, UnitVector3), ReadLinePick)>, CodecError> {
-    let candidates = required!(axis_line::candidates(ctx, property, sources.references)?);
-    let sketch_normal = required!(candidates.normal);
-    let across = |direction: UnitVector3| {
-        UnitVector3::normalized(sketch_normal.as_raw().cross(*direction.as_raw()))
-    };
-    let copies = repeats
-        .and_then(|repeats| repeats.copies(sources))
-        .filter(|copies| copies.admits(1, candidates.len()));
-    let agrees = copies.as_ref().map(|copies| {
-        move |origin: Point3, direction: UnitVector3| {
-            across(direction)
-                .and_then(|normal| pattern_copies::reflection(origin, normal))
-                .is_some_and(|motion| copies.explained_by(&[motion]))
-        }
-    });
-    let axis = required!(candidates.settle(
-        agrees
-            .as_ref()
-            .map(|agrees| agrees as &dyn Fn(Point3, UnitVector3) -> bool),
-        false,
-    ));
-    let normal = required!(across(axis.direction));
-    Ok(Some(((axis.origin, normal), axis.pick)))
-}
-
 fn read_linear(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
-    (suffix, count, mode): (&str, u32, u64),
+    suffix: &str,
+    count: u32,
+    mode: u64,
     links: &Links<'_>,
     sources: Sources<'_, '_>,
-    repeats: Option<&Repeats<'_>>,
 ) -> Result<Option<ReadLinear>, CodecError> {
     let name = |base: &str| format!("{base}{suffix}");
+    let axis = super::axis_reference(
+        ctx,
+        properties,
+        &name("Direction"),
+        sources.references,
+        Edges::Lines,
+    )?;
+    let (direction, pick) = match axis {
+        Some(axis) => (Some(axis.direction), axis.pick),
+        None => (None, ReadLinePick::None),
+    };
     let reversed = required!(super::bool_selector(
         ctx,
         properties,
@@ -659,27 +510,6 @@ fn read_linear(
     if spacing.is_none() && count > 1 {
         return Ok(None);
     }
-    let run = |_: Point3, direction: UnitVector3, distance: f64| {
-        let direction = if reversed {
-            direction.reversed()
-        } else {
-            direction
-        };
-        pattern_copies::translation(direction, distance)
-    };
-    let axis = run_axis(
-        ctx,
-        properties,
-        &name("Direction"),
-        sources,
-        repeats,
-        &places(spacing.as_ref(), count, false),
-        &run,
-    )?;
-    let (direction, pick) = match axis {
-        Some(axis) => (Some(axis.direction), axis.pick),
-        None => (None, ReadLinePick::None),
-    };
     Ok(Some(ReadLinear {
         direction: if reversed {
             direction.map(UnitVector3::reversed)

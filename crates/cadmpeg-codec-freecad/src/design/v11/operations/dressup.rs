@@ -50,7 +50,7 @@ pub(super) fn fillet(
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: controls(),
+        controls: BlendControls::default(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
@@ -86,7 +86,7 @@ pub(super) fn chamfer(
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Chamfer(Box::new(Chamfer {
         sets: vec![set],
-        controls: controls(),
+        controls: BlendControls::default(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
@@ -220,6 +220,9 @@ pub(super) fn draft(
     let mut pull_input = input(relation.clone(), source);
     if matches!(read.pull_source, ReadPullSource::Link(_)) {
         super::along_line(&mut pull_input, source, relation);
+        if pull_input.role.is_some() {
+            stating.assumed_pull.set(true);
+        }
     }
     let pull = Construction::<kinds::Direction> {
         inputs: vec![pull_input],
@@ -260,19 +263,6 @@ pub(super) fn draft(
         source_settings: BTreeMap::new(),
     }));
     (operation, false)
-}
-
-fn controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
 }
 
 /// The faces a selection names. A link that names an object and no face of it

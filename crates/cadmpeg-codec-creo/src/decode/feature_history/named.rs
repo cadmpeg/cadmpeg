@@ -328,31 +328,24 @@ pub(in super::super) fn reference_named_operation(kind: &str) -> Option<Operatio
 #[cfg(test)]
 mod tests {
     use super::{surface_intersect_operation, Operation};
+    use crate::test_support::feature_entity_table;
+    use crate::test_support::surface_row;
 
     #[test]
     fn numbered_intersect_name_identifies_section_shape_feature() {
         let table = || {
-            crate::feature::entity::FeatureEntityTable::new(
+            feature_entity_table(
                 50,
                 29,
                 vec![
                     crate::feature::entity::dummy_table_entry(61),
                     crate::feature::entity::dummy_table_entry(75),
                 ],
-                &std::collections::BTreeSet::new(),
-                0,
             )
             .with_surface_ids([61, 75])
         };
-        let surface = |id, feature_id| crate::surface::SurfaceRow {
-            id,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        };
+        let surface =
+            |id, feature_id| surface_row(id, crate::surface::SurfaceKind::Plane, feature_id, 0);
         let valid_scan = || {
             let mut scan = crate::test_support::empty_container_scan();
             scan.features.entity_tables.push(table());

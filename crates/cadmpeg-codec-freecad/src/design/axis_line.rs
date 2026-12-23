@@ -7,9 +7,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, Surface};
+use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{Edge, Face};
+use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -31,11 +31,10 @@ const LINE_CARRIERS: [&str; 7] = [
     "PullDirection",
     "ReferenceAxis",
 ];
-/// The largest distance in millimetres between two readings of one line or
-/// surface.
-pub(super) const COINCIDENT_DISTANCE: f64 = 1.0e-6;
+/// The largest distance in millimetres between two readings of one line.
+const COINCIDENT_DISTANCE: f64 = 1.0e-6;
 /// The largest sine of the angle between two readings of one direction.
-pub(super) const PARALLEL_SINE: f64 = 1.0e-9;
+const PARALLEL_SINE: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selector {
@@ -90,13 +89,10 @@ pub(super) struct Shapes<'a> {
     ordinals: &'a HashMap<&'a str, u64>,
     cyclic: &'a BTreeSet<String>,
     parents: &'a ParentMap<'a>,
-    faces: HashMap<&'a str, Vec<&'a str>>,
     edges: HashMap<(&'a str, usize), Option<&'a str>>,
     /// The placement of the bodies of a shape property. `None` where they
     /// have more than one.
     placements: HashMap<&'a str, Option<Transform>>,
-    face_records: HashMap<&'a str, &'a Face>,
-    surface_records: HashMap<&'a str, &'a Surface>,
     edge_records: HashMap<&'a str, &'a Edge>,
     curve_records: HashMap<&'a str, &'a Curve>,
 }
@@ -115,11 +111,8 @@ impl<'a> Shapes<'a> {
             ordinals,
             cyclic,
             parents,
-            faces: HashMap::new(),
             edges: HashMap::new(),
             placements: HashMap::new(),
-            face_records: HashMap::new(),
-            surface_records: HashMap::new(),
             edge_records: HashMap::new(),
             curve_records: HashMap::new(),
         };
@@ -129,26 +122,20 @@ impl<'a> Shapes<'a> {
         if !used {
             return shapes;
         }
-        for occurrence in occurrences {
-            let (property, id) = (
-                occurrence.property.as_str(),
-                occurrence.topology_id.as_str(),
-            );
-            match occurrence.indexed_name {
-                "Face" => shapes.faces.entry(property).or_default().push(id),
-                "Edge" => {
-                    shapes
-                        .edges
-                        .entry((property, occurrence.source_index))
-                        .and_modify(|held| {
-                            if *held != Some(id) {
-                                *held = None;
-                            }
-                        })
-                        .or_insert(Some(id));
-                }
-                _ => {}
-            }
+        for occurrence in occurrences
+            .iter()
+            .filter(|occurrence| occurrence.indexed_name == "Edge")
+        {
+            let id = occurrence.topology_id.as_str();
+            shapes
+                .edges
+                .entry((occurrence.property.as_str(), occurrence.source_index))
+                .and_modify(|held| {
+                    if *held != Some(id) {
+                        *held = None;
+                    }
+                })
+                .or_insert(Some(id));
         }
         let keys = payloads
             .iter()
@@ -178,8 +165,6 @@ impl<'a> Shapes<'a> {
                 .or_insert(Some(placement));
         }
         let geometry = &ir.geometry;
-        shapes.face_records = by_id(&geometry.faces, |face| face.id.as_str());
-        shapes.surface_records = by_id(&geometry.surfaces, |surface| surface.id.as_str());
         shapes.edge_records = by_id(&geometry.edges, |edge| edge.id.as_str());
         shapes.curve_records = by_id(&geometry.curves, |curve| curve.id.as_str());
         shapes
@@ -202,38 +187,25 @@ impl<'a> Shapes<'a> {
                 .is_some_and(|(target, owner)| target < owner)
     }
 
-    /// The surfaces of the faces of shape property `property`, and the
-    /// placement that carries them into the coordinates of its object.
-    pub(super) fn surfaces(&self, property: &str) -> Option<(Vec<&'a Surface>, Transform)> {
-        let placement = (*self.placements.get(property)?)?;
-        let surfaces = self
-            .faces
-            .get(property)?
-            .iter()
-            .map(|id| {
-                let face = self.face_records.get(id)?;
-                self.surface_records.get(face.surface.as_str()).copied()
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some((surfaces, placement))
-    }
-
-    /// The line of edge `number` of shape property `property`. `None` where
-    /// the edge has another curve.
-    fn edge(&self, property: &str, number: usize) -> Option<(Point3, UnitVector3)> {
+    /// The line of edge `number` of shape property `property`: a straight
+    /// edge along its stored curve, or the axis of a circle edge where `edges`
+    /// admits one.
+    fn edge(&self, property: &str, number: usize, edges: Edges) -> Option<(Point3, UnitVector3)> {
         let edge = self
             .edge_records
             .get((*self.edges.get(&(property, number))?)?)?;
         let curve = self.curve_records.get(edge.curve()?.as_str())?;
-        let shown = placed::curve(curve)?;
-        let SolvedCurveGeometry::Line(line) = shown.as_ref() else {
-            return None;
+        let (origin, direction) = match placed::curve(curve)?.as_ref() {
+            SolvedCurveGeometry::Line(line) => (line.origin().get(), *line.direction().as_raw()),
+            SolvedCurveGeometry::Circle(circle) if edges == Edges::LinesAndCircles => {
+                (circle.center().get(), *circle.frame().axis().as_raw())
+            }
+            _ => return None,
         };
         let placement = (*self.placements.get(property)?)?;
-        let direction = placement.apply_vector(*line.direction().as_raw())?;
         Some((
-            placement.apply_point(line.origin().get())?.get(),
-            UnitVector3::normalized(direction.get())?,
+            placement.apply_point(origin)?.get(),
+            UnitVector3::normalized(placement.apply_vector(direction)?.get())?,
         ))
     }
 }
@@ -242,14 +214,12 @@ fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> HashMap<&'a 
     records.iter().map(|record| (id(record), record)).collect()
 }
 
-/// A line that a selector can name.
-struct Line {
-    /// The sketch line, where the selector names one.
-    entity: Option<SketchEntityId>,
-    origin: Point3,
-    /// From the stored start to the stored end.
-    direction: UnitVector3,
-    construction: bool,
+/// The edges whose curve a link can take as an axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Edges {
+    Lines,
+    /// A circle edge of a feature too, as the axis of its circle.
+    LinesAndCircles,
 }
 
 /// The axis that a link states.
@@ -259,81 +229,42 @@ pub(super) struct ReadAxis {
     pub(super) pick: ReadLinePick,
 }
 
-/// The lines that the selector of one link can name.
-pub(super) struct Candidates {
-    lines: Vec<Line>,
-    /// The position in `lines` of the most likely line.
-    likely: Option<usize>,
-    /// The selector numbers the construction lines of a sketch.
-    numbered: bool,
-    /// The normal of the sketch whose construction lines the selector numbers.
-    pub(super) normal: Option<UnitVector3>,
-}
-
-impl Candidates {
-    pub(super) fn len(&self) -> usize {
-        self.lines.len()
-    }
-
-    /// The line that `agrees` with the stored result, where a result is
-    /// stored. A result that agrees with one line only proves it. A result
-    /// that does not agree with the most likely line refuses it.
-    /// `sensed` states that the direction of the line has an effect.
-    pub(super) fn settle(
-        &self,
-        agrees: Option<&dyn Fn(Point3, UnitVector3) -> bool>,
-        sensed: bool,
-    ) -> Option<ReadAxis> {
-        let axis = |line: &Line, opposite, assumed_line, assumed_sense| ReadAxis {
-            origin: line.origin,
-            direction: if opposite {
-                line.direction.reversed()
-            } else {
-                line.direction
-            },
-            pick: ReadLinePick::Read {
-                entity: line.entity.clone(),
-                opposite,
-                assumed_line,
-                assumed_sense,
-            },
-        };
-        let Some(agrees) = agrees else {
-            let line = self.lines.get(self.likely?)?;
-            return Some(axis(line, false, self.numbered, sensed));
-        };
-        let agreeing = self
-            .lines
-            .iter()
-            .enumerate()
-            .filter_map(|(position, line)| {
-                let forward = agrees(line.origin, line.direction);
-                let backward = sensed && agrees(line.origin, line.direction.reversed());
-                (forward || backward).then_some((position, line, forward, backward))
-            })
-            .collect::<Vec<_>>();
-        let (_, line, forward, backward) = match agreeing.as_slice() {
-            [only] => only,
-            several => several
-                .iter()
-                .find(|(position, ..)| Some(*position) == self.likely)?,
-        };
-        Some(axis(
-            line,
-            !forward,
-            self.numbered && agreeing.len() > 1,
-            *forward && *backward,
-        ))
-    }
-}
-
-/// The lines that the link of `property` can select. `None` where its
-/// selector names no line that its owner can use.
-pub(super) fn candidates(
+/// The axis that the link of `property` selects. `None` where its selector
+/// names no line that its owner can use.
+pub(super) fn selected_axis(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     references: DesignReferenceGraph<'_>,
-) -> Result<Option<Candidates>, CodecError> {
+    edges: Edges,
+) -> Result<Option<ReadAxis>, CodecError> {
+    Ok(selected(ctx, property, references, edges)?.map(|(axis, _)| axis))
+}
+
+/// The mirror plane, as a point and a normal, through the sketch line that the
+/// link of `property` selects and the normal of its sketch.
+pub(super) fn selected_mirror(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+    references: DesignReferenceGraph<'_>,
+) -> Result<Option<((Point3, UnitVector3), ReadLinePick)>, CodecError> {
+    if !matches!(selector(property), Some(Selector::Axis(_))) {
+        return Ok(None);
+    }
+    let (axis, sketch_normal) = required!(selected(ctx, property, references, Edges::Lines)?);
+    let across = required!(sketch_normal)
+        .as_raw()
+        .cross(*axis.direction.as_raw());
+    let normal = required!(UnitVector3::normalized(across));
+    Ok(Some(((axis.origin, normal), axis.pick)))
+}
+
+/// The selected axis, and the normal of the sketch that holds it.
+fn selected(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+    references: DesignReferenceGraph<'_>,
+    edges: Edges,
+) -> Result<Option<(ReadAxis, Option<UnitVector3>)>, CodecError> {
     let DesignReferenceGraph {
         objects,
         properties_by_owner,
@@ -352,32 +283,44 @@ pub(super) fn candidates(
     } else {
         None
     };
-    Ok(match (selector, sketch) {
-        (Selector::Axis(_), None) => None,
-        (Selector::Axis(number), Some(sketch)) => Some(Candidates {
-            likely: sketch.construction.get(number).copied().flatten(),
-            lines: sketch.lines,
-            numbered: true,
-            normal: Some(sketch.normal),
-        }),
-        (Selector::Edge(number), sketch) => {
+    let normal = sketch.as_ref().map(|sketch| sketch.normal);
+    let axis = match selector {
+        Selector::Axis(number) => {
+            let mut sketch = required!(sketch);
+            let position = required!(sketch.construction.get(number).copied().flatten());
+            let line = sketch.lines.swap_remove(position);
+            ReadAxis {
+                origin: line.origin,
+                direction: line.direction,
+                pick: ReadLinePick::Read {
+                    entity: Some(line.entity),
+                    opposite: false,
+                },
+            }
+        }
+        Selector::Edge(number) => {
             let shape = required!(super::property(owned, "Shape"));
-            let (origin, direction) = required!(shapes.edge(&shape.id, number));
-            let entity = sketch.and_then(|sketch| sketch.drawn_on(origin, direction));
-            let line = entity.unwrap_or(Line {
-                entity: None,
+            let edges = if sketch.is_some() {
+                Edges::Lines
+            } else {
+                edges
+            };
+            let (origin, direction) = required!(shapes.edge(&shape.id, number, edges));
+            let drawn = sketch.and_then(|sketch| sketch.drawn_on(origin, direction));
+            let opposite = drawn
+                .as_ref()
+                .is_some_and(|line| opposed(direction, line.direction));
+            ReadAxis {
                 origin,
                 direction,
-                construction: false,
-            });
-            Some(Candidates {
-                lines: vec![line],
-                likely: Some(0),
-                numbered: false,
-                normal: None,
-            })
+                pick: ReadLinePick::Read {
+                    entity: drawn.map(|line| line.entity),
+                    opposite,
+                },
+            }
         }
-    })
+    };
+    Ok(Some((axis, normal)))
 }
 
 /// The pick of the link of `property`, for an axis whose origin and direction
@@ -388,30 +331,43 @@ pub(super) fn stored_pick(
     references: DesignReferenceGraph<'_>,
     (origin, direction): (Point3, UnitVector3),
 ) -> Result<ReadLinePick, CodecError> {
-    let Some(candidates) = candidates(ctx, property, references)? else {
-        return Ok(match selector(property) {
-            Some(Selector::Axis(_)) => ReadLinePick::Unread,
-            _ => ReadLinePick::None,
-        });
+    let unread = match selector(property) {
+        Some(Selector::Axis(_)) => ReadLinePick::Unread,
+        _ => ReadLinePick::None,
     };
-    let agrees = |line_origin: Point3, line_direction: UnitVector3| {
-        line_direction.as_raw().dot(*direction.as_raw()) > 0.0
-            && collinear((origin, direction), (line_origin, line_direction))
+    let Some(axis) = selected_axis(ctx, property, references, Edges::Lines)? else {
+        return Ok(unread);
     };
-    Ok(match candidates.settle(Some(&agrees), true) {
-        Some(axis) => axis.pick,
-        None => ReadLinePick::Unread,
-    })
+    if !collinear((origin, direction), (axis.origin, axis.direction)) {
+        return Ok(ReadLinePick::Unread);
+    }
+    let mut pick = axis.pick;
+    if opposed(direction, axis.direction) {
+        pick.reverse();
+    }
+    Ok(pick)
+}
+
+fn opposed(direction: UnitVector3, other: UnitVector3) -> bool {
+    direction.as_raw().dot(*other.as_raw()) < 0.0
 }
 
 /// Whether two lines are one, in either direction.
-pub(super) fn collinear(
+fn collinear(
     (origin, direction): (Point3, UnitVector3),
     (other_origin, other_direction): (Point3, UnitVector3),
 ) -> bool {
     let direction = *direction.as_raw();
     direction.cross(*other_direction.as_raw()).norm() <= PARALLEL_SINE
         && direction.cross(other_origin.vector_from(origin)).norm() <= COINCIDENT_DISTANCE
+}
+
+struct Line {
+    entity: SketchEntityId,
+    origin: Point3,
+    /// From the stored start to the stored end.
+    direction: UnitVector3,
+    construction: bool,
 }
 
 struct SketchLines {
@@ -483,7 +439,7 @@ fn sketch_lines(
         }
         if let Some((origin, direction)) = line {
             lines.push(Line {
-                entity: Some(super::sketch_entity_id(object, index)?),
+                entity: super::sketch_entity_id(object, index)?,
                 origin,
                 direction,
                 construction,

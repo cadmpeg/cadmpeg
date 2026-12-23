@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_asm::asm_header;
-
 use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_planar_pcurve_block,
     generated_planar_rational_pcurve_block, generated_surface_block,
 };
-use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::smbh_geometry_fixture::{
+    synthetic_geometry_smbh, synthetic_geometry_with_added_records,
+};
+use crate::test_support::smbh_records::{
+    insert_before_history, point_at_added_record, solved_records, token_offsets, COEDGE_PCURVE,
+};
 use crate::test_support::tokens_fixture::{t_dbl, t_end, t_ident, t_long, t_ref, t_subident};
+use cadmpeg_asm::sab::Record;
 
 /// Add a generated inline 2D `nubs` pcurve to the first coedge of the base
 /// topology fixture. The new record is appended at `RecordTable` index 19.
@@ -32,11 +36,6 @@ pub(crate) fn synthetic_geometry_with_wrapped_ref_pcurve_smbh() -> Vec<u8> {
     reference.push(0x10);
     bytes.splice(opener..close + 5, reference);
 
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut target = Vec::new();
     t_subident(&mut target, "intcurve");
     t_ident(&mut target, "curve");
@@ -48,7 +47,7 @@ pub(crate) fn synthetic_geometry_with_wrapped_ref_pcurve_smbh() -> Vec<u8> {
     target.extend_from_slice(&generated_pcurve_block());
     target.push(0x10);
     t_end(&mut target);
-    bytes.splice(delta..delta, target);
+    insert_before_history(&mut bytes, target);
     bytes
 }
 
@@ -58,15 +57,7 @@ pub(crate) fn synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh() -> V
 
 pub(crate) fn synthetic_inline_pcurve_with_referenced_support_smbh() -> Vec<u8> {
     let mut bytes = synthetic_geometry_with_inline_pcurve_on_nurbs_surface_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let asmheader_end = records[0].offset + records[0].len - 1;
 
     let mut target = vec![0x0f];
@@ -103,15 +94,7 @@ fn replace_generated_face_with_nurbs_surface(mut bytes: Vec<u8>) -> Vec<u8> {
             generated_pcurve_block(),
         );
     }
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let old = &records[6];
     let mut surface = Vec::new();
     t_subident(&mut surface, "spline");
@@ -176,19 +159,8 @@ pub(crate) fn synthetic_geometry_with_rational_pcurve_smbh() -> Vec<u8> {
 
 fn synthetic_geometry_with_pcurve_block_smbh(block: Vec<u8>) -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let coedge = &records[7];
-    let record = &mut bytes[coedge.offset..coedge.offset + coedge.len];
-    let pcurve_ref_tag = record.iter().rposition(|b| *b == 0x0c).unwrap();
-    record[pcurve_ref_tag + 1..pcurve_ref_tag + 9].copy_from_slice(&19i64.to_le_bytes());
+    let records = solved_records(&bytes);
+    point_at_added_record(&mut bytes, COEDGE_PCURVE);
 
     // Move the coedge's edge endpoints onto the pcurve's neutral surface image.
     // The native chart of a `forward_v` plane stores neutral `(u, v)` as
@@ -203,11 +175,6 @@ fn synthetic_geometry_with_pcurve_block_smbh(block: Vec<u8>) -> Vec<u8> {
         }
     }
 
-    let delta = bytes[..]
-        .windows(b"delta_state".len())
-        .position(|w| w == b"delta_state")
-        .unwrap()
-        - 2;
     let mut pcurve = Vec::new();
     t_ident(&mut pcurve, "pcurve");
     t_ref(&mut pcurve, -1);
@@ -224,31 +191,11 @@ fn synthetic_geometry_with_pcurve_block_smbh(block: Vec<u8>) -> Vec<u8> {
     t_dbl(&mut pcurve, -1.0);
     t_dbl(&mut pcurve, 2.0);
     t_end(&mut pcurve);
-    bytes.splice(delta..delta, pcurve);
+    insert_before_history(&mut bytes, pcurve);
     bytes
 }
 
 pub(crate) fn synthetic_geometry_with_ref_pcurve_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let coedge = &records[7];
-    let record = &mut bytes[coedge.offset..coedge.offset + coedge.len];
-    let pcurve_ref_tag = record.iter().rposition(|byte| *byte == 0x0c).unwrap();
-    record[pcurve_ref_tag + 1..pcurve_ref_tag + 9].copy_from_slice(&19i64.to_le_bytes());
-
-    let delta = bytes
-        .windows(b"delta_state".len())
-        .position(|window| window == b"delta_state")
-        .unwrap()
-        - 2;
     let mut records = Vec::new();
     t_ident(&mut records, "pcurve");
     t_ref(&mut records, -1);
@@ -267,56 +214,44 @@ pub(crate) fn synthetic_geometry_with_ref_pcurve_smbh() -> Vec<u8> {
     records.extend_from_slice(&generated_curve_block());
     records.extend_from_slice(&generated_planar_pcurve_block());
     t_end(&mut records);
-    bytes.splice(delta..delta, records);
-    bytes
+    synthetic_geometry_with_added_records(COEDGE_PCURVE, records)
+}
+
+fn generated_pcurve(records: &[Record]) -> &Record {
+    records
+        .iter()
+        .find(|record| record.head() == "pcurve")
+        .expect("generated pcurve record")
+}
+
+/// The first position of `marker` in the companion record that the ref-form
+/// pcurve of `bytes` names.
+#[track_caller]
+fn ref_pcurve_companion_position(bytes: &[u8], marker: &[u8], expected: &str) -> usize {
+    let records = solved_records(bytes);
+    let companion_index = generated_pcurve(&records)
+        .ref_at(4)
+        .expect("generated ref-form companion");
+    let companion = &records[usize::try_from(companion_index).unwrap()];
+    bytes[companion.offset..companion.offset + companion.len]
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .map(|offset| companion.offset + offset)
+        .expect(expected)
 }
 
 pub(crate) fn with_pcurve_discriminator(mut bytes: Vec<u8>, discriminator: i64) -> Vec<u8> {
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let pcurve = records
-        .iter()
-        .find(|record| record.head() == "pcurve")
-        .expect("generated pcurve record");
-    let offsets = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        pcurve,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x04,
-    )
-    .expect("generated pcurve integer offsets");
+    let records = solved_records(&bytes);
+    let pcurve = generated_pcurve(&records);
+    let offsets = token_offsets(&bytes, pcurve, 0x04);
     bytes[offsets[1] + 1..offsets[1] + 9].copy_from_slice(&discriminator.to_le_bytes());
     bytes
 }
 
 pub(crate) fn with_inline_pcurve_non_boolean_wrapper(mut bytes: Vec<u8>) -> Vec<u8> {
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let pcurve = records
-        .iter()
-        .find(|record| record.head() == "pcurve")
-        .expect("generated pcurve record");
-    let integers = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        pcurve,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x04,
-    )
-    .expect("generated pcurve integer offsets");
+    let records = solved_records(&bytes);
+    let pcurve = generated_pcurve(&records);
+    let integers = token_offsets(&bytes, pcurve, 0x04);
     let wrapper = integers[1] + 9;
     assert_eq!(bytes[wrapper], 0x0b, "generated inline wrapper boolean");
     bytes.splice(wrapper..=wrapper, [0x02, 0x00]);
@@ -324,74 +259,23 @@ pub(crate) fn with_inline_pcurve_non_boolean_wrapper(mut bytes: Vec<u8>) -> Vec<
 }
 
 pub(crate) fn with_ref_pcurve_companion_name(mut bytes: Vec<u8>, name: &[u8; 8]) -> Vec<u8> {
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let pcurve = records
-        .iter()
-        .find(|record| record.head() == "pcurve")
-        .expect("generated pcurve record");
-    let companion_index = pcurve.ref_at(4).expect("generated ref-form companion");
-    let companion = &records[usize::try_from(companion_index).unwrap()];
-    let head = bytes[companion.offset..companion.offset + companion.len]
-        .windows(b"intcurve".len())
-        .position(|window| window == b"intcurve")
-        .map(|offset| companion.offset + offset)
-        .expect("generated intcurve companion name");
+    let head =
+        ref_pcurve_companion_position(&bytes, b"intcurve", "generated intcurve companion name");
     bytes[head..head + name.len()].copy_from_slice(name);
     bytes
 }
 
 pub(crate) fn with_ref_pcurve_companion_reversed(mut bytes: Vec<u8>) -> Vec<u8> {
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let pcurve = records
-        .iter()
-        .find(|record| record.head() == "pcurve")
-        .expect("generated pcurve record");
-    let companion_index = pcurve.ref_at(4).expect("generated ref-form companion");
-    let companion = &records[usize::try_from(companion_index).unwrap()];
-    let offset = bytes[companion.offset..companion.offset + companion.len]
-        .windows(b"\x0d\x04nubs".len())
-        .position(|window| window == b"\x0d\x04nubs")
-        .map(|offset| companion.offset + offset)
-        .expect("generated intcurve cache marker");
+    let offset =
+        ref_pcurve_companion_position(&bytes, b"\x0d\x04nubs", "generated intcurve cache marker");
     bytes.splice(offset..offset, [0x0a]);
     bytes
 }
 
 pub(crate) fn with_pcurve_uv_offset(mut bytes: Vec<u8>, offset: [f64; 2]) -> Vec<u8> {
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        asm_header::record_stream_start(&bytes).unwrap(),
-        asm_header::solved_record_limit(&bytes).unwrap(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let pcurve = records
-        .iter()
-        .find(|record| record.head() == "pcurve")
-        .unwrap();
-    let doubles = cadmpeg_asm::test_support::sab::payload_token_offsets(
-        &bytes,
-        pcurve,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-        0x06,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
+    let pcurve = generated_pcurve(&records);
+    let doubles = token_offsets(&bytes, pcurve, 0x06);
     for (at, value) in doubles.iter().rev().take(2).rev().zip(offset) {
         bytes[at + 1..at + 9].copy_from_slice(&value.to_le_bytes());
     }
@@ -401,13 +285,7 @@ pub(crate) fn with_pcurve_uv_offset(mut bytes: Vec<u8>, offset: [f64; 2]) -> Vec
 pub(crate) fn synthetic_periodic_pcurve_with_uv_offset_smbh(offset: [f64; 2]) -> Vec<u8> {
     use crate::test_support::tokens_fixture::{t_pos, t_vec};
     let mut bytes = with_pcurve_uv_offset(synthetic_geometry_with_pcurve_smbh(), offset);
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        asm_header::record_stream_start(&bytes).unwrap(),
-        asm_header::solved_record_limit(&bytes).unwrap(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let plane = records
         .iter()
         .find(|record| record.head() == "plane")
@@ -472,25 +350,13 @@ pub(crate) fn assert_pcurve_close(
 }
 
 pub(crate) fn with_plane_pcurve_offset_vertices(mut bytes: Vec<u8>, offset: [f64; 2]) -> Vec<u8> {
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        asm_header::record_stream_start(&bytes).unwrap(),
-        asm_header::solved_record_limit(&bytes).unwrap(),
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     for (index, position) in [
         (16usize, [0.025 + offset[0], 0.05 + offset[1], 0.0]),
         (17, [0.075 + offset[0], 0.15 + offset[1], 0.0]),
     ] {
         let record = &records[index];
-        let positions = cadmpeg_asm::test_support::sab::payload_token_offsets(
-            &bytes,
-            record,
-            cadmpeg_asm::kernel_header::RefWidth::Eight,
-            0x13,
-        )
-        .unwrap();
+        let positions = token_offsets(&bytes, record, 0x13);
         for (slot, value) in position.into_iter().enumerate() {
             let at = positions[0] + 1 + slot * 8;
             bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());

@@ -2,18 +2,17 @@
 
 use crate::scalar;
 use crate::surface::SurfacePrototypeFamily;
+use crate::test_support::surface_row;
 
 fn with_surface_ctx<T>(
     input: &[u8],
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
 ) -> Result<T, cadmpeg_core::CodecError> {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(input, &arena, &policy).expect("input fits root byte limit");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        input,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        run,
+    )
 }
 
 #[test]
@@ -45,15 +44,7 @@ fn named_local_system_invalid_scalar_has_no_slots() {
 #[test]
 fn surface_parameter_reads_one_header() {
     let payload = [7, 0x22, 4, 0x01, 0, 0, 0xe4, 0xe3];
-    let rows = [crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }];
+    let rows = [surface_row(7, crate::surface::SurfaceKind::Plane, 4, 0)];
     let service = with_surface_ctx(&payload, |ctx| {
         crate::surface::parameter_records_for_rows(ctx, &payload, &rows, &mut Vec::new())
     })
@@ -121,15 +112,7 @@ fn plane_envelope_reader_reads_one_envelope() {
         7, 0x22, 4, 0x01, 0, 0, 0x0f, 0xe4, 0x0d, 0x0f, 0x0f, 0x0f, 0xe4, 0x0d, 0x0f, 0x99, 1, 2,
         3, 4, 5, 6, 0xe3,
     ];
-    let rows = [crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }];
+    let rows = [surface_row(7, crate::surface::SurfaceKind::Plane, 4, 0)];
     let envelopes = with_surface_ctx(&payload, |ctx| {
         crate::surface::plane_envelopes_for_rows(ctx, &payload, &rows, &mut Vec::new(), |_| true)
     })
@@ -523,15 +506,7 @@ fn plane_envelope_close_admits_oblique_angular_local_system_through_envelope() {
     body.push(0xe3);
     body.extend_from_slice(&frame);
     body.push(0xe3);
-    let rows = [crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }];
+    let rows = [surface_row(7, crate::surface::SurfaceKind::Plane, 4, 0)];
     let payload = {
         let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
         payload.extend_from_slice(&body);

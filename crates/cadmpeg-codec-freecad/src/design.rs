@@ -24,7 +24,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::FinitePoint2;
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
@@ -69,7 +69,6 @@ mod offset_parameters;
 mod operand;
 mod operation;
 mod pattern;
-mod pattern_copies;
 mod pipe;
 mod placed;
 mod primitive;
@@ -2284,18 +2283,11 @@ struct ReadFrame {
 /// The frame the placement stores, where its axes normalize: its `x` axis
 /// the stored `u` axis and its `z` axis the stored normal.
 fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
-    let origin = cadmpeg_ir::units::FinitePoint3::new(frame.origin)?;
-    let normal = cadmpeg_ir::units::FiniteVector3::new(frame.normal)?;
-    let u_axis = cadmpeg_ir::units::FiniteVector3::new(frame.u_axis)?;
-    let z_axis = UnitVector3::normalized_nonzero(normal)?;
-    let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
-    let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
-    Some(FrameValue {
-        origin,
-        x_axis,
-        y_axis,
-        z_axis,
-    })
+    FrameValue::from_normal_and_u_axis(
+        cadmpeg_ir::units::FinitePoint3::new(frame.origin)?,
+        cadmpeg_ir::units::FiniteVector3::new(frame.normal)?,
+        cadmpeg_ir::units::FiniteVector3::new(frame.u_axis)?,
+    )
 }
 
 /// The alignment a type-15 constraint stores, read from
@@ -2715,10 +2707,28 @@ fn enumeration_selector(
     name: &str,
     absent_default: u64,
 ) -> Result<Option<u64>, CodecError> {
+    unsigned_selector(
+        ctx,
+        properties,
+        name,
+        &["App::PropertyEnumeration"],
+        absent_default,
+    )
+}
+
+/// Read an unsigned selector that a property of one of `runtime_types` stores as
+/// an `Integer`, while keeping absence distinct from malformed persistence.
+fn unsigned_selector(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    name: &str,
+    runtime_types: &[&str],
+    absent_default: u64,
+) -> Result<Option<u64>, CodecError> {
     let Some(property) = property(properties, name) else {
         return Ok(Some(absent_default));
     };
-    if property.type_name != "App::PropertyEnumeration" {
+    if !runtime_types.contains(&property.type_name.as_str()) {
         return Ok(None);
     }
     let value = required!(required!(direct_root_value(
@@ -4112,51 +4122,13 @@ fn vector_list_property(
     if property.type_name != "App::PropertyVectorList" {
         return Ok(None);
     }
-    direct_root(
-        ctx,
-        property,
-        "VectorList",
-        |root| -> Result<_, CodecError> {
-            let Some(file) = root.attribute("file") else {
-                return Ok(None);
-            };
-            if file.is_empty() {
-                return Ok(property.side_entries().is_empty().then(Vec::new));
-            }
-            if property.side_entries() != [file] {
-                return Ok(None);
-            }
-            let Some(data) = entries.get(file).copied() else {
-                return Ok(None);
-            };
-            let mut view = View::over_retained(data);
-            let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
-                return Ok(None);
-            };
-            if count > MAX_SKETCH_RECORDS
-                || view
-                    .counted(cadmpeg_core::decode::u64_from_index(count), 24)
-                    .is_none()
-            {
-                return Ok(None);
-            }
-            let mut points = Vec::new();
-            for _ in 0..count {
-                let Some(point) = (|| {
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                        view.f64_le()?,
-                        view.f64_le()?,
-                        view.f64_le()?,
-                    ))
-                })() else {
-                    return Ok(None);
-                };
-                points.push(point);
-            }
-            Ok(view.is_empty().then_some(points))
-        },
-    )?
-    .unwrap_or(Ok(None))
+    side_entry_list(ctx, property, entries, "VectorList", 24, |view| {
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+            view.f64_le()?,
+            view.f64_le()?,
+            view.f64_le()?,
+        ))
+    })
 }
 
 fn property<'a>(properties: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
@@ -4448,13 +4420,14 @@ fn enumeration_label(
     Ok(selected.map(ToOwned::to_owned))
 }
 
-/// The axis that property `name` states: a frame axis, or the most likely line
+/// The axis that property `name` states: a vector, a frame axis, or the line
 /// that its link selects.
 fn axis_reference(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
     references: DesignReferenceGraph<'_>,
+    edges: axis_line::Edges,
 ) -> Result<Option<axis_line::ReadAxis>, CodecError> {
     if let Some((origin, direction)) = frame_axis_reference(ctx, properties, name, references)? {
         return Ok(Some(axis_line::ReadAxis {
@@ -4464,8 +4437,7 @@ fn axis_reference(
         }));
     }
     let property = required!(property(properties, name));
-    let candidates = required!(axis_line::candidates(ctx, property, references)?);
-    Ok(candidates.settle(None, true))
+    axis_line::selected_axis(ctx, property, references, edges)
 }
 
 /// The vector or the frame axis that property `name` states.
@@ -4591,7 +4563,7 @@ fn scalar_link(property: &PropertyRecord) -> Option<&crate::native::LinkTarget> 
     link.as_ref()
 }
 
-fn is_link_property_type(type_name: &str) -> bool {
+pub(crate) fn is_link_property_type(type_name: &str) -> bool {
     matches!(
         type_name,
         "App::PropertyLink"
@@ -4656,55 +4628,6 @@ fn integer_property(
     }))
 }
 
-fn integer_selector(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-    absent_default: u64,
-) -> Result<Option<u64>, CodecError> {
-    let Some(property) = property(properties, name) else {
-        return Ok(Some(absent_default));
-    };
-    if property.type_name != "App::PropertyInteger" {
-        return Ok(None);
-    }
-    let value = required!(required!(direct_root_value(
-        ctx,
-        property,
-        "Integer",
-        "value",
-        str::parse::<i64>
-    )?)
-    .ok());
-    Ok(u64::try_from(value).ok())
-}
-
-fn integer_constraint_selector(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-    absent_default: u64,
-    accept_legacy_integer: bool,
-) -> Result<Option<u64>, CodecError> {
-    let Some(property) = property(properties, name) else {
-        return Ok(Some(absent_default));
-    };
-    if property.type_name != "App::PropertyIntegerConstraint"
-        && !(accept_legacy_integer && property.type_name == "App::PropertyInteger")
-    {
-        return Ok(None);
-    }
-    let value = required!(required!(direct_root_value(
-        ctx,
-        property,
-        "Integer",
-        "value",
-        str::parse::<i64>
-    )?)
-    .ok());
-    Ok(u64::try_from(value).ok())
-}
-
 fn numeric_list(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
@@ -4713,44 +4636,54 @@ fn numeric_list(
     if property.type_name != "App::PropertyFloatList" {
         return Ok(None);
     }
-    direct_root(
-        ctx,
-        property,
-        "FloatList",
-        |root| -> Result<_, CodecError> {
-            let Some(file) = root.attribute("file") else {
+    side_entry_list(ctx, property, entries, "FloatList", 8, |view| {
+        view.f64_le().and_then(FiniteReal::new)
+    })
+}
+
+/// The records of the side entry a `root_tag` list property names: a `u32`
+/// count, then that many `stride`-byte records that `read` admits.
+fn side_entry_list<T>(
+    ctx: &DecodeContext<'_>,
+    property: &PropertyRecord,
+    entries: &HashMap<&str, &[u8]>,
+    root_tag: &str,
+    stride: usize,
+    mut read: impl FnMut(&mut View<'_>) -> Option<T>,
+) -> Result<Option<Vec<T>>, CodecError> {
+    direct_root(ctx, property, root_tag, |root| -> Result<_, CodecError> {
+        let Some(file) = root.attribute("file") else {
+            return Ok(None);
+        };
+        if file.is_empty() {
+            return Ok(property.side_entries().is_empty().then(Vec::new));
+        }
+        if property.side_entries() != [file] {
+            return Ok(None);
+        }
+        let Some(data) = entries.get(file).copied() else {
+            return Ok(None);
+        };
+        let mut view = View::over_retained(data);
+        let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
+            return Ok(None);
+        };
+        if count > MAX_SKETCH_RECORDS
+            || view
+                .counted(cadmpeg_core::decode::u64_from_index(count), stride)
+                .is_none()
+        {
+            return Ok(None);
+        }
+        let mut values = Vec::new();
+        for _ in 0..count {
+            let Some(value) = read(&mut view) else {
                 return Ok(None);
             };
-            if file.is_empty() {
-                return Ok(property.side_entries().is_empty().then(Vec::new));
-            }
-            if property.side_entries() != [file] {
-                return Ok(None);
-            }
-            let Some(data) = entries.get(file).copied() else {
-                return Ok(None);
-            };
-            let mut view = View::over_retained(data);
-            let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
-                return Ok(None);
-            };
-            if count > MAX_SKETCH_RECORDS
-                || view
-                    .counted(cadmpeg_core::decode::u64_from_index(count), 8)
-                    .is_none()
-            {
-                return Ok(None);
-            }
-            let mut values = Vec::new();
-            for _ in 0..count {
-                let Some(value) = view.f64_le().and_then(FiniteReal::new) else {
-                    return Ok(None);
-                };
-                values.push(value);
-            }
-            Ok(view.is_empty().then_some(values))
-        },
-    )?
+            values.push(value);
+        }
+        Ok(view.is_empty().then_some(values))
+    })?
     .unwrap_or(Ok(None))
 }
 
