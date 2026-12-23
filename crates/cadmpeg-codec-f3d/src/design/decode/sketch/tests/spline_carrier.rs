@@ -171,9 +171,9 @@ fn a_sketch_nurbs_record_keeps_its_fit_tolerance_under_each_carrier_version() {
 
 #[test]
 fn a_sketch_nurbs_outside_the_settled_carrier_layout_reports_the_assumption() {
-    let plain = (legacy_sketch_nurbs_payload(), 133 + 42);
-    let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82);
-    for (mut later, fit_tolerance_at) in [plain, typed] {
+    let plain = (legacy_sketch_nurbs_payload(), 133 + 42, false);
+    let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82, true);
+    for (mut later, fit_tolerance_at, typed) in [plain, typed] {
         later[4..7].copy_from_slice(b"256");
         later[133 + 12..133 + 15].copy_from_slice(b"257");
         let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
@@ -182,7 +182,7 @@ fn a_sketch_nurbs_outside_the_settled_carrier_layout_reports_the_assumption() {
             (&earlier, 4, true),
             (&earlier, 5, true),
             (&later, 3, true),
-            (&later, 4, false),
+            (&later, 4, typed),
             (&later, 5, true),
         ] {
             let (curve, reported) = identity(payload, version);
@@ -194,7 +194,26 @@ fn a_sketch_nurbs_outside_the_settled_carrier_layout_reports_the_assumption() {
             later[at..at + 4].copy_from_slice(&state.to_le_bytes());
             let (curve, reported) = identity(&later, 4);
             assert!(curve.geometry.is_some(), "{state}");
-            assert_eq!(reported, assumed, "{state}");
+            assert_eq!(reported, assumed || typed, "{state}");
+        }
+    }
+    // One reference in another spelling, or a null one, is not settled.
+    const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
+    let plain = legacy_sketch_nurbs_payload();
+    let mut typed = Vec::new();
+    push_typed_member_reference(&mut typed, 42, POINT);
+    for at in [27, 55, 66, 77] {
+        for reference in [&typed[..], &[0]] {
+            if at == 27 && reference.len() == 1 {
+                continue;
+            }
+            let mut payload = plain.clone();
+            payload[4..7].copy_from_slice(b"256");
+            payload[133 + 12..133 + 15].copy_from_slice(b"257");
+            payload.splice(133 + at..133 + at + 11, reference.iter().copied());
+            let (curve, reported) = identity(&payload, 4);
+            assert!(curve.geometry.is_some(), "{at}");
+            assert!(reported, "{at}");
         }
     }
 }

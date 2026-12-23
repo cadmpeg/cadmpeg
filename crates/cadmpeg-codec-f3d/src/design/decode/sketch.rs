@@ -4661,7 +4661,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if assumed_spline_layout != 0 {
         losses.push(F3dLossCode::SketchSplineLayoutAssumed.note(format!(
-            "{assumed_spline_layout} sketch spline(s) in {stream} are read in a form that is assumed from their stored values (DR-4614): f3d.md §3.1 settles only the layout of carrier type version `4` with the u32 `0` or `3`."
+            "{assumed_spline_layout} sketch spline(s) in {stream} are read in a form that is assumed from their stored values (DR-4614): f3d.md §3.1 settles only the layout of carrier type version `4` with the u32 `0` or `3` and four 11-byte references."
         )));
     }
     if typed_reference_curves != 0 {
@@ -5820,8 +5820,9 @@ pub(crate) struct SketchNurbsMembers {
     pub(crate) degree: usize,
     /// The header of the knot array.
     pub(crate) knots: usize,
-    /// The u32 after the fit tolerance, which carrier version 4 stores.
-    state_word: Option<u32>,
+    /// Whether the members have the settled form of carrier version 4: the u32
+    /// `0` or `3`, and four 11-byte references.
+    settled: bool,
 }
 
 /// Locate the members of the sketch spline whose carrier reference is at
@@ -5842,6 +5843,7 @@ pub(crate) fn sketch_nurbs_members(
 /// version 4 after the fit tolerance.
 fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<SketchNurbsMembers> {
     use crate::layout::sketch_spline_carrier_head as head;
+    const PLAIN_REFERENCE: usize = 11;
 
     let fields = bytes.get(base..base.checked_add(head::LEN)?)?;
     if View::u32_le_at(fields, head::CLASS_TAG_LENGTH) != Some(3)
@@ -5856,14 +5858,14 @@ fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<Sk
     }
     let fit_tolerance = at + 4;
     let state = fit_tolerance + 8 + if state_word { 4 } else { 0 };
-    let state_word = if state_word {
-        Some(View::u32_le_at(bytes, fit_tolerance + 8)?)
-    } else {
-        None
-    };
+    let mut settled = fit_tolerance == base + head::LEN + PLAIN_REFERENCE + 4
+        && state_word
+        && matches!(View::u32_le_at(bytes, fit_tolerance + 8), Some(0 | 3));
     at = state + 1;
     for _ in 0..3 {
+        let start = at;
         take_local_target(bytes, &mut at)?;
+        settled &= at - start == PLAIN_REFERENCE;
     }
     let degree = at + 2;
     let knots = degree + 4 + TXT_TAG_OUTLINE_CURVE_TOKEN.len();
@@ -5878,7 +5880,7 @@ fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<Sk
         fit_tolerance,
         degree,
         knots,
-        state_word,
+        settled,
     })
 }
 
@@ -5913,7 +5915,7 @@ fn sketch_nurbs_layout_is_assumed(
 ) -> bool {
     match (carrier_version, members) {
         (None, None) => false,
-        (Some(4), Some(members)) if carried => !matches!(members.state_word, Some(0 | 3)),
+        (Some(4), Some(members)) if carried => !members.settled,
         _ => true,
     }
 }
