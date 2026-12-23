@@ -2791,14 +2791,13 @@ index `N+n+1`. When `n` is greater than one, each of these records is a
 version-4 typed path record with four identity GUIDs. In scope version 3, a
 path of one such record with two or more keys can have its version-1 wrapper at
 index `N+3`: the type table registers no record at index `N+2`, and the wrapper
-directly follows the path record. This form has locator version 2 or 3. A joint
-with such a path names its operands when the keys of each connector select a
-projected occurrence or the root completely. In each other case the operand
-containers are open (DR-490). A joint with a frame sense then keeps native
-operands, and `assembly.connector-operands-assumed` and
-`assembly.motion-binding-assumed` are reported. A scope that is read without a
-frame sense then stays native, and `assembly.joint-unprojected` is reported. The
-ordered
+directly follows the path record. This form has locator version 2 or 3. A
+scope with such a path is read with this grammar also when it has one of the
+fixed spans below. A joint with such a path names its operands only when the
+keys of each connector select a projected occurrence or the root completely.
+In each other case the operand containers are open (DR-490): the joint keeps
+native operands, and `assembly.connector-operands-assumed` and
+`assembly.motion-binding-assumed` are reported. The ordered
 occurrence GUIDs traverse child occurrences within the selected insertion,
 including child occurrences that insert another document. The scope
 connector belongs to the innermost occurrence in that path.

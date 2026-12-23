@@ -1578,11 +1578,6 @@ fn project_assembly_joint(
                 paths,
             );
             let frames = operands.each_ref().map(|operand| operand.frame.clone());
-            let unprojected = || {
-                CodecError::NotImplemented(
-                    "assembly joint operand names no projected occurrence or origin".into(),
-                )
-            };
             let skips_index = scope.kind()
                 == crate::records::feature::scope::DesignFeatureKind::Assemble
                 && operands.iter().any(|operand| {
@@ -1598,13 +1593,13 @@ fn project_assembly_joint(
                             && paths.has_projected_joint_operand(&operand.container)
                     })
                 });
-                match complete {
-                    Some(operands) => operands,
-                    None if alignment.frame_sense.is_some() => native_connectors(&frames),
-                    None => return Err(unprojected()),
-                }
+                complete.unwrap_or_else(|| native_connectors(&frames))
             } else {
-                projected.ok_or_else(unprojected)?
+                projected.ok_or_else(|| {
+                    CodecError::NotImplemented(
+                        "assembly joint operand names no projected occurrence or origin".into(),
+                    )
+                })?
             };
             (frames, projected, None)
         }

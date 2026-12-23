@@ -15,6 +15,7 @@ const NESTED_KEYS: [&str; 3] = [
     "aaaaaaaa-3333-4333-8333-333333333333",
 ];
 const PLAIN_KEY: &str = "bbbbbbbb-1111-4111-8111-111111111111";
+const ALL_KEYS: [&str; 4] = [NESTED_KEYS[0], NESTED_KEYS[1], NESTED_KEYS[2], PLAIN_KEY];
 
 /// Append the locator at `locator`, one path record of `keys`, and a wrapper
 /// that stores index `wrapper`.
@@ -100,14 +101,25 @@ fn scope_with_skipped_index() -> DesignParameterScope {
     scope
 }
 
-/// The scope of `scope_with_skipped_index` with a frame of 627 bytes, whose
-/// alignment is read without its facing.
-fn scope_without_facing() -> DesignParameterScope {
+/// The byte offsets of the facing, the joint record index and the two
+/// flags in the 627-byte frame.
+const FIXED_SPAN_FACING: usize = 25;
+const FIXED_SPAN_JOINT: usize = 389;
+const FIXED_SPAN_FLAGS: usize = 612;
+
+/// The scope of `scope_with_skipped_index` with a frame of 627 bytes, after
+/// `edit` of its bytes and its types.
+fn fixed_span_scope(
+    edit: impl FnOnce(&mut [u8], &mut StreamTypes<'static>),
+) -> DesignParameterScope {
     let (mut bytes, mut scope, mut owners, mut types) =
         versioned_fixture(3, 4, false, true, false, 0);
     owners.truncate(4);
     append_paths(&mut bytes, &mut types);
     assert_eq!(scope.frame_length(), 627);
+    assert_eq!(bytes[FIXED_SPAN_FACING], 1);
+    assert_eq!(bytes[FIXED_SPAN_JOINT], 29);
+    edit(&mut bytes, &mut types);
     let decoded = crate::test_support::with_decode_context(|ctx| {
         super::super::super::assembly_alignment::exact_assembly_alignment_with_types(
             ctx,
@@ -120,15 +132,11 @@ fn scope_without_facing() -> DesignParameterScope {
     })
     .unwrap()
     .unwrap();
-    assert!(matches!(
-        decoded.form,
-        Some(DesignAssemblyAlignmentForm::Qualified(_))
-    ));
-    assert_eq!(decoded.frame_sense, None);
-    assert_eq!(
-        decoded.operand_frames().unwrap(),
-        parse(&bytes, &scope, &types).unwrap().frames
-    );
+    assert!((decoded.angle() - std::f64::consts::FRAC_PI_2).abs() < EPS_ALIGNMENT);
+    assert_eq!(decoded.offset(), [2.0, -3.0, 4.0]);
+    if decoded.frame_sense.is_some() {
+        assert!(valid_alignment(&scope, &decoded, &types, &owners));
+    }
     if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
         *slot = Some(decoded);
     }
@@ -220,10 +228,7 @@ fn names_innermost_occurrences(joint: &ScopeJoint) {
 
 #[test]
 fn a_path_whose_wrapper_skips_an_index_names_its_innermost_occurrence() {
-    let projection = project(
-        scope_with_skipped_index(),
-        &[NESTED_KEYS[0], NESTED_KEYS[1], NESTED_KEYS[2], PLAIN_KEY],
-    );
+    let projection = project(scope_with_skipped_index(), &ALL_KEYS);
     let [joint] = projection.joints.as_slice() else {
         panic!("one joint");
     };
@@ -247,69 +252,89 @@ fn a_path_whose_wrapper_skips_an_index_names_its_innermost_occurrence() {
     ));
 }
 
+fn keeps_native_connectors(projection: &AssemblyJointProjection) {
+    let [joint] = projection.joints.as_slice() else {
+        panic!("the joint is kept: {:?}", projection.losses);
+    };
+    for (connector, record) in joint.connectors.iter().zip([10, 20]) {
+        assert_eq!(
+            connector.operand.container,
+            OperandContainer::External { document: None }
+        );
+        assert_eq!(connector.operand.object, joint.scope);
+        assert_eq!(
+            connector.operand.subelements,
+            [format!("construction-record#{record}")]
+        );
+    }
+    assert!(joint.has_native_connector());
+    assert_eq!(joint.sense, Some(DesignJointFrameSense::Opposed));
+    assert!(charges(
+        projection,
+        F3dLossCode::AssemblyConnectorOperandsAssumed
+    ));
+    assert!(charges(
+        projection,
+        F3dLossCode::AssemblyMotionBindingAssumed
+    ));
+    assert!(!charges(projection, F3dLossCode::AssemblyJointUnprojected));
+    assert!(!charges(
+        projection,
+        F3dLossCode::AssemblyOperandPathWordAssumed
+    ));
+}
+
 #[test]
 fn an_incomplete_path_with_a_skipped_index_keeps_the_native_connectors() {
     let without_leaf = [NESTED_KEYS[0], NESTED_KEYS[1], PLAIN_KEY];
-    let without_nested = [PLAIN_KEY];
-    let without_plain = NESTED_KEYS;
-    for keys in [&without_leaf[..], &without_nested, &without_plain] {
-        let projection = project(scope_with_skipped_index(), keys);
-        let [joint] = projection.joints.as_slice() else {
-            panic!("the joint is kept: {:?}", projection.losses);
-        };
-        for (connector, record) in joint.connectors.iter().zip([10, 20]) {
-            assert_eq!(
-                connector.operand.container,
-                OperandContainer::External { document: None }
-            );
-            assert_eq!(connector.operand.object, joint.scope);
-            assert_eq!(
-                connector.operand.subelements,
-                [format!("construction-record#{record}")]
-            );
-        }
-        assert!(joint.has_native_connector());
-        assert!(charges(
-            &projection,
-            F3dLossCode::AssemblyConnectorOperandsAssumed
-        ));
-        assert!(charges(
-            &projection,
-            F3dLossCode::AssemblyMotionBindingAssumed
-        ));
-        assert!(!charges(&projection, F3dLossCode::AssemblyJointUnprojected));
-        assert!(!charges(
-            &projection,
-            F3dLossCode::AssemblyOperandPathWordAssumed
-        ));
+    for keys in [&without_leaf[..], &[PLAIN_KEY], &NESTED_KEYS] {
+        keeps_native_connectors(&project(scope_with_skipped_index(), keys));
+        keeps_native_connectors(&project(fixed_span_scope(|_, _| {}), keys));
     }
 }
 
 #[test]
-fn a_skipped_index_joint_without_a_facing_projects_with_complete_paths() {
-    let projection = project(
-        scope_without_facing(),
-        &[NESTED_KEYS[0], NESTED_KEYS[1], NESTED_KEYS[2], PLAIN_KEY],
-    );
-    let [joint] = projection.joints.as_slice() else {
-        panic!("one joint: {:?}", projection.losses);
-    };
-    names_innermost_occurrences(joint);
-    assert_eq!(joint.sense, None);
-    for (connector, translation) in joint.connectors.iter().zip([[0.0; 3], [30.0, -20.0, 40.0]]) {
-        for (row, expected) in connector.frame.rows().iter().zip(translation) {
-            assert!((row[3] - expected).abs() < EPS_ALIGNMENT);
+fn a_fixed_span_scope_with_a_skipped_index_keeps_its_facing() {
+    for (facing, sense) in [
+        (1, DesignJointFrameSense::Opposed),
+        (0, DesignJointFrameSense::Aligned),
+    ] {
+        let scope = fixed_span_scope(|bytes, _| bytes[FIXED_SPAN_FACING] = facing);
+        let projection = project(scope, &ALL_KEYS);
+        let [joint] = projection.joints.as_slice() else {
+            panic!("one joint: {:?}", projection.losses);
+        };
+        names_innermost_occurrences(joint);
+        assert_eq!(joint.sense, Some(sense));
+        for (connector, translation) in joint.connectors.iter().zip([[0.0; 3], [30.0, -20.0, 40.0]])
+        {
+            for (row, expected) in connector.frame.rows().iter().zip(translation) {
+                assert!((row[3] - expected).abs() < EPS_ALIGNMENT);
+            }
         }
     }
+}
 
-    let without_leaf = [NESTED_KEYS[0], NESTED_KEYS[1], PLAIN_KEY];
-    for keys in [&without_leaf[..], &[PLAIN_KEY], &NESTED_KEYS] {
-        let projection = project(scope_without_facing(), keys);
-        assert!(projection.joints.is_empty());
-        assert!(charges(&projection, F3dLossCode::AssemblyJointUnprojected));
-        assert!(!charges(
-            &projection,
-            F3dLossCode::AssemblyConnectorOperandsAssumed
-        ));
-    }
+#[test]
+fn a_fixed_span_scope_with_a_separate_joint_record_keeps_the_native_connectors() {
+    let separate_joint = fixed_span_scope(|bytes, types| {
+        bytes[FIXED_SPAN_JOINT] = 35;
+        types.insert(35, types[&29]);
+    });
+    keeps_native_connectors(&project(separate_joint, &ALL_KEYS));
+    let rolled_back =
+        fixed_span_scope(|bytes, _| bytes[FIXED_SPAN_FLAGS..FIXED_SPAN_FLAGS + 2].fill(1));
+    keeps_native_connectors(&project(rolled_back, &ALL_KEYS));
+}
+
+#[test]
+fn a_fixed_span_scope_that_names_no_joint_record_states_no_joint() {
+    let scope = fixed_span_scope(|bytes, _| bytes[FIXED_SPAN_JOINT] = 35);
+    let alignment = scope.assembly_alignment().unwrap();
+    assert!(matches!(
+        alignment.form,
+        Some(DesignAssemblyAlignmentForm::Frames { .. })
+    ));
+    assert_eq!(alignment.frame_sense, None);
+    assert!(project(scope, &ALL_KEYS).joints.is_empty());
 }
