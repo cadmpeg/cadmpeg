@@ -165,8 +165,10 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read the byte before
     /// the u32 lane as the tail marker.
     SketchCurveTailMarkerAssumed,
-    /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
-    /// as construction geometry.
+    /// Planar sketch-curve tails with a first pad byte of `1` read their
+    /// construction state from that byte after three opaque bytes, u32 `0`,
+    /// and flag byte `1`, or from the u32 lane after two opaque bytes and
+    /// lane `1` or third pad byte `1`.
     SketchCurveTailConstructionAssumed,
     /// Planar sketch-line tails after two inline-typed point references, other
     /// than the spline control-frame tail, are read with the pad and fields of
