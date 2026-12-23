@@ -7,7 +7,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
-    SweepControls, SweepSection,
+    SweepControls, SweepOrientation, SweepSection,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SolidOutput, Targets, Thickness,
@@ -241,6 +241,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             )
         }
     };
+    let path_record = path;
     let path = path.and_then(|path| {
         use crate::design_read::SweepPath;
         match context.sweep_paths.get(&reader.record.id) {
@@ -324,7 +325,17 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             }),
     }
     .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
-    reader.unread("the orientation and the twist of a sweep");
+    let helix = walked_path
+        .or_else(|| context.read.record_of_id(path_record?))
+        .filter(|record| classify(record) == Some(FeatureClass::Helix));
+    let orientation = helix
+        .filter(|record| super::sweep_witness::follows_helix(&reader, record))
+        .map(|_| SweepOrientation::FollowPath);
+    if orientation.is_some() {
+        reader.inferred("definition.operation.value.controls.orientation");
+    } else {
+        reader.unread("the orientation and the twist of a sweep");
+    }
     if reader.record.input_class.is_some() {
         reader.out.sweep_options.push(reader.feature.id.clone());
     }
@@ -345,7 +356,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         section,
         path,
         controls: SweepControls {
-            orientation: None,
+            orientation,
             twist: None,
             scaling: None,
         },

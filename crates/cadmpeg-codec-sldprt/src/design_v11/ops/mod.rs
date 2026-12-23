@@ -12,6 +12,7 @@ pub(super) mod revolve;
 mod sizes;
 pub(super) mod source;
 mod surface;
+mod sweep_witness;
 mod swept;
 
 use std::collections::BTreeMap;
