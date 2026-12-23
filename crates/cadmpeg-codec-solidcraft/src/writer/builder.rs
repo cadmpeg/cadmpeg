@@ -46,7 +46,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, System, ZipWriter};
 
 use super::assembly::{strings, AssemblyPlan};
-use super::lower::{LoweredDesign, LoweredFeature};
+use super::lower::{LoweredDesign, LoweredFeature, PartialSets};
 use crate::dialect::CURRENT_FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{CONTAINER_FORMAT, DOCUMENT_MEMBER, MARKER_MEMBER};
@@ -1773,9 +1773,9 @@ fn build_document(
     // An attempt at a stored-result cut can meet the set after another feature
     // has failed, and its error is then not the one that comes back.
     let refused = Rc::<Cell<bool>>::default();
-    match build_once(ir, encoding, step_exporter, false, &refused) {
+    match build_once(ir, encoding, step_exporter, PartialSets::Refuse, &refused) {
         Err(CodecError::NotImplemented(_)) if refused.get() => {
-            build_once(ir, encoding, step_exporter, true, &refused)
+            build_once(ir, encoding, step_exporter, PartialSets::Write, &refused)
         }
         result => result,
     }
@@ -1786,7 +1786,7 @@ fn build_once(
     ir: &CadIr,
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
-    write_partial_sets: bool,
+    partial_sets: PartialSets,
     refused_partial_set: &Rc<Cell<bool>>,
 ) -> Result<BuiltDocument, CodecError> {
     let assembly = AssemblyPlan::build(ir)?;
@@ -1811,7 +1811,7 @@ fn build_once(
         }
         Err(error) => return Err(error),
     };
-    lowered.lineage.write_partial_sets = write_partial_sets;
+    lowered.lineage.partial_sets = partial_sets;
     lowered.lineage.refused_partial_set = Rc::clone(refused_partial_set);
     if lowered
         .features
@@ -2149,7 +2149,7 @@ fn build_once(
                         lineage: super::lower::Lineage {
                             parameters: base.lineage.parameters.clone(),
                             losses: base.lineage.losses.clone(),
-                            write_partial_sets,
+                            partial_sets,
                             refused_partial_set: Rc::clone(refused_partial_set),
                             body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
                             active_bodies: names.clone(),

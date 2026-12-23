@@ -42,6 +42,16 @@ pub(super) struct SplitFaceMeta {
     pub faces: Vec<String>,
 }
 
+/// What becomes of an edge set that is not stated whole.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PartialSets {
+    /// Its feature is refused.
+    #[default]
+    Refuse,
+    /// Its named edges are written, where the design cannot be written otherwise.
+    Write,
+}
+
 #[derive(Default)]
 pub(super) struct Lineage {
     pub body_counter: u64,
@@ -75,9 +85,7 @@ pub(super) struct Lineage {
     pub omits_bodies: bool,
     /// Bodies each feature modifies, when the writer recorded them.
     pub feature_targets: BTreeMap<FeatureId, Vec<String>>,
-    /// Write the named edges of a set that is not stated whole. Set where the
-    /// design cannot be written otherwise.
-    pub write_partial_sets: bool,
+    pub partial_sets: PartialSets,
     /// Set when a feature is refused for such a set. All attempts at one
     /// document share it.
     pub refused_partial_set: Rc<Cell<bool>>,

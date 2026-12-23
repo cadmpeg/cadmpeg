@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Generate edge fillets and chamfers.
 
-use super::lower::Lineage;
+use super::lower::{Lineage, PartialSets};
 use super::planes::fixed;
 use super::references::{edge_resolver, ResolvedEdge};
 use crate::loss::SolidcraftLossCode;
@@ -70,7 +70,7 @@ fn edges<O: MemberOrder>(
             } else if terms.iter().all(|term| {
                 term.rule == SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group"))
             }) {
-                if !lineage.write_partial_sets {
+                if lineage.partial_sets == PartialSets::Refuse {
                     lineage.refused_partial_set.set(true);
                     return Err(refuse(UNSTATED_SET));
                 }
@@ -670,7 +670,7 @@ mod tests {
             Err(CodecError::NotImplemented(reason)) if reason.contains(UNSTATED_SET)
         ));
         assert!(lineage.losses.borrow().is_empty());
-        lineage.write_partial_sets = true;
+        lineage.partial_sets = PartialSets::Write;
         // The set is then read as its one seed, and the loss says so.
         drop(edges(&ir, &lineage, "Fillet", &selection));
         assert_eq!(lineage.losses.borrow().len(), 1);
