@@ -140,7 +140,7 @@ fn unknown_standard_circle_carrier_does_not_create_a_sphere_pcurve() {
 #[test]
 fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
     use crate::families::standard::decode::edge_geometry::circle_axis_from_carrier;
-    use crate::families::standard::decode::point_on_surface_if_supported;
+    use crate::families::standard::decode::edge_geometry::point_on_surface;
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let axis = Vector3::new(0.0, 0.0, 1.0);
@@ -150,20 +150,20 @@ fn analytic_membership_preserves_radial_distance_at_large_axial_offsets() {
     ));
     for axial in [0.0, 1e8, 1e200] {
         assert_eq!(
-            point_on_surface_if_supported(
+            point_on_surface(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 Point3::new(1.0, 0.0, axial),
                 &cylinder
             ),
-            Ok(Some(true))
+            Ok(true)
         );
         assert_eq!(
-            point_on_surface_if_supported(
+            point_on_surface(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 Point3::new(2.0, 0.0, axial),
                 &cylinder
             ),
-            Ok(Some(false))
+            Ok(false)
         );
     }
     let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(

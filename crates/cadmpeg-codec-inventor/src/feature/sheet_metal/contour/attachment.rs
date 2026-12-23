@@ -108,10 +108,10 @@ pub(super) fn read(
         let Some(ordinal) = ordinal else {
             return;
         };
-        if failure.is_some() {
+        if failure.is_some() || bounded {
             return;
         }
-        if !work.charge_by(work_units(versions.len())) {
+        if !work.charge_by(work_units(plates.len())) {
             bounded = true;
             return;
         }
@@ -125,6 +125,10 @@ pub(super) fn read(
             })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
+            return;
+        }
+        if !work.charge_by(work_units(versions.len())) {
+            bounded = true;
             return;
         }
         let Some(table) = materialize_record_table(versions, |revision| archive.get(&revision))
