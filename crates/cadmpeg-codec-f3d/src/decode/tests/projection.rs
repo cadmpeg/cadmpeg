@@ -39,6 +39,7 @@ fn report_gaps(report: &mut cadmpeg_ir::codec::DecodeBody, native: &F3dNative) {
         report,
         native,
         &crate::design::sketches::Sketches::default(),
+        &[],
     )
     .unwrap();
 }
@@ -378,9 +379,6 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
             .count(),
         1
     );
-    assert!(report.losses.iter().any(|loss| loss.code
-        == F3dLossCode::FeatureScopePayloadUninterpreted.kind()
-        && loss.message.starts_with("1 native feature scope(s)")));
     crate::test_support::read_emboss_construction(&mut scope, [7, 9]);
     native.design_parameter_scopes = vec![scope];
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
@@ -396,8 +394,7 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
     assert!(!report
         .losses
         .iter()
-        .any(|loss| loss.code == F3dLossCode::EmbossPrefixUnparsed.kind()
-            || loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind()));
+        .any(|loss| loss.code == F3dLossCode::EmbossPrefixUnparsed.kind()));
     let retained = report
         .losses
         .iter()
@@ -553,4 +550,64 @@ fn a_linked_reverse_normal_scope_without_a_timeline_position_charges_a_loss() {
             native.design_parameter_scopes[at].id
         ))
     );
+}
+
+#[test]
+fn an_emboss_is_interpreted_when_its_profile_face_and_depth_are_stated() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+        DesignFeatureKind::Emboss,
+        40,
+    );
+    crate::test_support::read_emboss_construction(&mut scope, [7, 9]);
+    let native = F3dNative {
+        design_parameter_scopes: vec![scope],
+        ..F3dNative::default()
+    };
+    let sketch = cadmpeg_core::json!({"kind": "sketch", "value": "f3d:model:sketch#1"});
+    let unnamed = cadmpeg_core::json!({"kind": "native", "value": {}});
+    let resolved = cadmpeg_core::json!([{"kind": "face", "value": "f3d:brep:entity#1"}]);
+    let named = |target: &serde_json::Value| cadmpeg_core::json!({"kind": "named", "value": [{"target": target}]});
+    let face = cadmpeg_core::json!({
+        "kind": "named",
+        "value": [{"target": unnamed, "resolved": resolved}]
+    });
+    let unread = cadmpeg_core::json!({"kind": "unread"});
+    for (label, profile, face, stated) in [
+        ("stated", named(&sketch), face.clone(), true),
+        ("unread profile", unread.clone(), face.clone(), false),
+        ("unnamed profile", named(&unnamed), face, false),
+        ("unread face", named(&sketch), unread, false),
+        ("unresolved face", named(&sketch), named(&unnamed), false),
+    ] {
+        let feature = json_wire::from_value(cadmpeg_core::json!({
+            "id": "f3d:model:feature#1",
+            "native_ref": native.design_parameter_scopes[0].id,
+            "definition": {"operation": {"kind": "emboss", "value": {
+                "profile": {"at": {"kind": "input"}, "picks": profile},
+                "face": {"at": {"kind": "input"}, "picks": face},
+                "effect": {"kind": "engrave", "value": {"depth": {
+                    "kind": "negated", "value": "f3d:model:parameter#1"
+                }}},
+                "native_options": {},
+                "source_settings": {}
+            }}}
+        }))
+        .expect("emboss feature");
+        let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
+        report_design_projection_gaps(
+            &mut report,
+            &native,
+            &crate::design::sketches::Sketches::default(),
+            &[feature],
+        )
+        .unwrap();
+        let counted = report
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind());
+        assert_eq!(counted, !stated, "{label}");
+    }
 }

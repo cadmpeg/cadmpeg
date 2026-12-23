@@ -606,24 +606,12 @@ fn emboss_scope() -> super::DesignParameterScope {
 #[test]
 fn emboss_scope_wire_retains_native_controls_and_matches_the_borrowed_writer() {
     let scope = emboss_scope();
+    assert!(scope.payload().is_uninterpreted());
     let owned = super::DesignParameterScopeSerde::from(scope.clone());
     assert_eq!(json::to_vec(&scope).unwrap(), json::to_vec(&owned).unwrap());
     let json = json::to_value(&scope).unwrap();
     let restored: super::DesignParameterScope = json::from_value(json).unwrap();
     assert_eq!(restored, scope);
-}
-
-#[test]
-fn an_emboss_payload_is_uninterpreted_only_without_its_construction() {
-    assert!(!emboss_scope().payload().is_uninterpreted());
-    assert!(super::DesignScopePayload::Emboss(None).is_uninterpreted());
-}
-
-#[test]
-fn an_emboss_payload_retains_untyped_fields_beside_its_construction() {
-    assert!(emboss_scope().payload().retains_untyped_fields());
-    assert!(super::DesignScopePayload::Emboss(None).retains_untyped_fields());
-    assert!(!super::DesignScopePayload::RemoveBody.retains_untyped_fields());
 }
 
 #[test]

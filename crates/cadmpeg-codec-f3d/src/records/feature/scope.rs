@@ -998,6 +998,9 @@ macro_rules! design_feature_kinds {
             /// The source envelope is decoded, but its optional family-specific data is not.
             pub(crate) fn is_uninterpreted(&self) -> bool {
                 if let Self::WorkAxis(value) = self {return value.as_ref().is_none_or(|axis| axis.candidates.iter().all(|candidate| candidate.source.is_none() && candidate.origin.iter().chain(&candidate.displacement).all(|field| field.value().is_none())));}
+                if matches!(self, Self::Emboss(_)) {
+                    return true;
+                }
                 match self {
                     $(Self::$variant(value) => ScopePayloadCompleteness::is_uninterpreted(value),)+
                     $(Self::$fixed(value) => ScopePayloadCompleteness::is_uninterpreted(value),)+
@@ -1005,13 +1008,6 @@ macro_rules! design_feature_kinds {
                     $(Self::$unit => false,)+
                     Self::Native(_) => false,
                 }
-            }
-
-            /// The payload leaves family-specific source fields without a typed
-            /// meaning. An interpreted Emboss retains its control words and
-            /// pairs as native values.
-            pub(crate) fn retains_untyped_fields(&self) -> bool {
-                self.is_uninterpreted() || matches!(self, Self::Emboss(_))
             }
 
             fn fields_mut(&mut self) -> DesignScopePayloadMut<'_> {

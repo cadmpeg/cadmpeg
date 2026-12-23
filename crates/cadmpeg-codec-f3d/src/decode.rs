@@ -998,10 +998,45 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
     }
 }
 
+/// The native records of the Emboss features that state their profile, their
+/// face, and the depth that raises or sinks the profile.
+fn stated_embosses(
+    features: &[cadmpeg_ir::design::feature::Feature],
+) -> std::collections::HashSet<&str> {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::EmbossEffect;
+    use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
+
+    let located = |pick: &Picked| {
+        pick.resolved.is_some() || !matches!(pick.target, PickTarget::Native { .. })
+    };
+    features
+        .iter()
+        .filter_map(|feature| {
+            let FeatureOperation::Emboss(emboss) = &feature.definition.operation else {
+                return None;
+            };
+            let Picks::Named(profile) = &emboss.profile.picks else {
+                return None;
+            };
+            let Picks::Named(face) = &emboss.face.as_ref()?.picks else {
+                return None;
+            };
+            let deep = matches!(
+                emboss.effect,
+                EmbossEffect::Emboss { depth: Some(_) } | EmbossEffect::Engrave { depth: Some(_) }
+            );
+            (deep && profile.as_slice().iter().all(located) && face.as_slice().iter().all(located))
+                .then_some(feature.native_ref.as_ref()?.as_str())
+        })
+        .collect()
+}
+
 fn report_design_projection_gaps(
     report: &mut DecodeBody,
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
+    features: &[cadmpeg_ir::design::feature::Feature],
 ) -> Result<(), CodecError> {
     let gaps = design_projection_gaps(native, sketches)?;
     let history_budget_skips = native
@@ -1143,9 +1178,11 @@ fn report_design_projection_gaps(
         }
         Ok(())
     };
+    let stated_embosses = stated_embosses(features);
     let mut uninterpreted_scopes = 0;
     for scope in &native.design_parameter_scopes {
-        if scope.occurrence_transfer.is_none()
+        if !stated_embosses.contains(scope.id.as_str())
+            && scope.occurrence_transfer.is_none()
             && scope.occurrence_transfer_intent.is_none()
             && scope.captured_positions.is_none()
             && scope.payload().is_uninterpreted()
@@ -2079,13 +2116,13 @@ impl<'a> F3dDecodeSession<'a> {
     }
 
     /// Note design content held in typed native envelopes whose payload the
-    /// decoder did not interpret completely.
+    /// decoder did not interpret.
     fn note_uninterpreted_design(&mut self) {
         if self
             .native
             .design_parameter_scopes
             .iter()
-            .any(|scope| scope.payload().retains_untyped_fields())
+            .any(|scope| scope.payload().is_uninterpreted())
             || self
                 .native
                 .sketch_curve_identities
@@ -2749,6 +2786,7 @@ impl<'a> F3dDecodeSession<'a> {
                             &mut self.report,
                             &self.native,
                             &self.sketches,
+                            &self.ir.design.features,
                         )?;
                     }
                 }
@@ -2789,7 +2827,12 @@ impl<'a> F3dDecodeSession<'a> {
                 self.report.losses.extend(inputs.occurrence_losses);
                 let mesh_projection = inputs.mesh_projection;
                 if projected && history {
-                    report_design_projection_gaps(&mut self.report, &self.native, &self.sketches)?;
+                    report_design_projection_gaps(
+                        &mut self.report,
+                        &self.native,
+                        &self.sketches,
+                        &self.ir.design.features,
+                    )?;
                 }
                 ctx.admit_entities(
                     u64_from_index(self.ir.entity_count()),

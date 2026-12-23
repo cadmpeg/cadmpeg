@@ -238,7 +238,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
         ));
-    super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+    super::super::report_design_projection_gaps(&mut report, &native, &sketches, &[]).unwrap();
     let named = report
         .losses
         .iter()
@@ -396,7 +396,7 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
         ));
-    super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+    super::super::report_design_projection_gaps(&mut report, &native, &sketches, &[]).unwrap();
     let named = report
         .losses
         .iter()
@@ -531,7 +531,7 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
         ));
-    super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+    super::super::report_design_projection_gaps(&mut report, &native, &sketches, &[]).unwrap();
     let named = report
         .losses
         .iter()
