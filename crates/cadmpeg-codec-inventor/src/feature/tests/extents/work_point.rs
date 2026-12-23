@@ -256,3 +256,80 @@ fn work_point_extent_refuse_an_indeterminate_travel_distance() {
     )
     .is_none());
 }
+
+#[test]
+fn parses_work_point_across_header_and_value_count_forms() {
+    let point = [0.5, -0.25, 1.75];
+    let empty_list = [2u8, 0, 0, 0x30, 0, 0, 0, 0];
+    for (version, stamps, extended) in [
+        (19, &[][..], false),
+        (21, &[][..], false),
+        (22, &[][..], true),
+        (23, &[-1][..], true),
+        (25, &[-1, -1][..], true),
+        (29, &[-1, -1][..], true),
+    ] {
+        let mut record = crate::test_support::test_fixtures::content_at(13, version, stamps);
+        record.extend_from_slice(&0u32.to_le_bytes());
+        record.extend_from_slice(&[0; 8]);
+        if extended {
+            record.extend_from_slice(&0u32.to_le_bytes());
+        }
+        push_f64s(&mut record, &point);
+        record.extend_from_slice(&empty_list);
+        record.extend_from_slice(&empty_list);
+        let header_len = crate::test_support::test_fixtures::content_at(13, version, stamps).len();
+        let parsed = parse(&record, |ctx, source| {
+            crate::feature::parse_work_point(ctx, source, version).expect("work point")
+        });
+        let PmDcFeaturePropertyKind::WorkPoint {
+            entity_flags,
+            values,
+            origin,
+            references,
+        } = parsed.kind
+        else {
+            panic!("work point kind");
+        };
+        assert_eq!(entity_flags, 0);
+        assert_eq!(values.len(), if extended { 3 } else { 2 });
+        assert_eq!(origin.map(cadmpeg_ir::scalar::FiniteReal::get), point);
+        assert!(references.iter().all(|list| list.references().is_empty()));
+        assert_eq!(
+            record.len() - header_len,
+            crate::layout::pm_dc_work_point_fields::LEN
+                + if extended { 4 } else { 0 }
+                + 2 * empty_list.len()
+        );
+
+        // A list that holds one reference parses and keeps it; the extrusion
+        // target refuses it.
+        let list = [
+            2u8, 0, 0, 0x30, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0x80,
+        ];
+        let mut listed = record[..record.len() - 2 * empty_list.len()].to_vec();
+        listed.extend_from_slice(&list);
+        listed.extend_from_slice(&empty_list);
+        let parsed = parse(&listed, |ctx, source| {
+            crate::feature::parse_work_point(ctx, source, version).expect("work point with a list")
+        });
+        let PmDcFeaturePropertyKind::WorkPoint { references, .. } = parsed.kind else {
+            panic!("work point kind");
+        };
+        assert_eq!(references[0].references().len(), 1);
+        assert_eq!(references[0].references()[0].index(), 5);
+        assert!(references[0].references()[0].qualified());
+        assert!(references[1].references().is_empty());
+
+        // A byte more or fewer is not a work point.
+        for variant in [
+            record[..record.len() - 1].to_vec(),
+            [record.clone(), vec![0]].concat(),
+        ] {
+            assert!(parse(&variant, |ctx, source| {
+                crate::feature::parse_work_point(ctx, source, version)
+            })
+            .is_err());
+        }
+    }
+}

@@ -552,7 +552,7 @@ Each record grammar defines the DICT lane for its scalar slots. A decoder must n
 
 #### World-coordinate tokens
 
-World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the positional-outline/world lane, `46` denotes a positive token and `2d` denotes a negative token; `2d` consumes the complete eight-byte token in that lane. A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
+World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the chart bounds, outline corners and local-system origin of positional plane and cylinder rows, `2d <tail7>` reconstructs `40 <tail7>` and `46 <tail7>` reconstructs `c0 <tail7>`, the same signs as in `crv_array` pcurve bodies (§4.1). A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
 
 #### Constants and cache references
 
@@ -2384,7 +2384,8 @@ also admits the literal production; this includes four initial `0f` bytes.
 When the stateful envelope conflicts with an available local frame, a literal
 envelope that agrees with that frame supplies the coordinates. A bare `04`
 literal in either production is `3f ef ff ff ff ff ff ff`, the largest double
-below one. For an
+below one. In every slot of either production, `2d <tail7>` is `40 <tail7>` and
+`46 <tail7>` is `c0 <tail7>`. For an
 axis-aligned frame, both corner coordinates on its normal axis equal the
 frame origin coordinate. For an inclined frame, the four mapped UV corners
 have the stored XYZ bounding-box extrema. An envelope without a complete
@@ -2409,10 +2410,7 @@ first when it consumes the complete envelope, including constant-replacement
 heads and counted `e7` repeats; otherwise the stateful production supplies the
 ten slots. The leading-compact and structural-prefix terminal nine-slot frames retain the
 surface-row literal grammar and its compact positive-half literal. Their
-structural prefixes are not scalar values. In the two corner triples of the
-structural-prefix terminal frame, the eight-byte world-coordinate forms take
-their signed first-coordinate lane values: `2d <tail7>` is `40 <tail7>` and
-`46 <tail7>` is `c0 <tail7>`.
+structural prefixes are not scalar values.
 
 `local_sys` has twelve scalar slots. Plane rows use the following storage forms.
 Specialized support-frame bodies expand their direction values into three

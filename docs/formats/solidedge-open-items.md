@@ -58,8 +58,16 @@ then suppress its owner. Compare the external-reference objects and the rebuilt
 limits.
 Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
-The side slot holds `1` or `2`. The end reference plane
+The side slot holds `1` or `2`, or names no object. The end reference plane
 can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2).
+The meaning of the side for two planes that cross inside the profile is open;
+the decoder keeps the stored order with `feature.limit-order-assumed`. Save one
+extent between crossing planes with side `1` and with side `2`, and compare the
+walls. The part of a picked body that ends the extent is open; the decoder
+charges `feature.limit-body-assumed`. Save an extent that ends at a
+construction surface which the profile sweep meets twice, with both sides.
+The feature that supplies a picked body is not stated: the decoder does not
+read the creator of the body record in §12.3.
 Need the persistent reference from the end-face proxy to its upstream face
 under parameter edits and feature suppression.
 Hole extent kind `14` uses the §6.2 next-face reading with
@@ -459,7 +467,8 @@ joins its stored start reverse the walk? Does the same walk apply to arcs and
 splines? Is the selected side the removed material of a cutout and the added
 material of a protrusion? With separate chains in one profile, which material
 region does the side select? What does an empty profile-side reference select
-for an open protrusion?
+for an open protrusion? Does the thickness side of a base contour flange (§15.5)
+use the same walk, with value `1` on its left?
 
 **Known.** The slot, its class and its values are in section 6.2. A closed
 profile needs no material side. The first member of the member list and the
@@ -468,7 +477,8 @@ walls of cutouts then agree with the first member of the list. The decoder
 assumes the walk rules of section 6.2, expresses the side along the first curve
 of the sketch and charges `feature.open-profile-side-assumed`. For several
 chains that agree it charges the code a second time. It states no side for
-chains that disagree.
+chains that disagree. For the thickness side of a base contour flange it assumes
+the walk of section 15.5 and charges `sheet-metal.contour-thickness-assumed`.
 
 **Need.** Save a body with an open line cutout and a copy with only the
 material side changed. Repeat with an arc, a connected line and arc, a spline,
@@ -478,7 +488,10 @@ lowest object identifier. Compare the trimmed walls with the walk. Repeat with
 two separate open chains in matching and in opposing directions, and compare
 the selected material regions. Save an open protrusion with an empty side
 reference and a copy with an explicit side. Compare the side reference,
-dependent records and trimmed walls.
+dependent records and trimmed walls. Save a base contour flange with an open
+profile of three lines and a copy with only the thickness side changed. Repeat
+both with the profile members listed in the reverse order. Compare the side of
+the thickness with the walk.
 
 ### DR-4390. Thin wall second proxy
 

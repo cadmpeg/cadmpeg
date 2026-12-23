@@ -5,18 +5,19 @@
 //!
 //! Stored lengths are metres; the design states millimetres.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::extents::MM_PER_M;
-use crate::layout::bend_arc;
+use crate::layout::{bend_arc, spline_face, topology_proxy};
 use crate::psm::Object;
 
 /// Bytes of one `f64`.
@@ -24,6 +25,13 @@ const REAL: usize = 8;
 /// The last ten bytes of the geometry class identifier of a topology proxy
 /// (§7.6).
 const GEOMETRY_TAIL: [u8; 10] = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
+/// The first six bytes of the geometry class identifiers of a face (§7.6).
+const PLANE_CLASS: [u8; 6] = [0x76, 0xe3, 0xfe, 0x7c, 0x16, 0x3a];
+const CYLINDER_CLASS: [u8; 6] = [0xbe, 0xda, 0xbe, 0x91, 0x16, 0x3a];
+const OTHER_FACE_CLASS: [u8; 6] = [0xa0, 0x09, 0x1d, 0x96, 0x16, 0x3a];
+const FACE_CLASSES: [[u8; 6]; 3] = [PLANE_CLASS, CYLINDER_CLASS, OTHER_FACE_CLASS];
+/// The entity kind of a proxy that picks a whole body (§7.6).
+const ENTITY_BODY: u8 = 15;
 /// The geometry kind byte of a straight edge (§7.6).
 const GEOMETRY_LINE: u8 = 3;
 /// Bytes from the geometry kind byte of a straight edge to its start, its
@@ -36,6 +44,10 @@ const GEOMETRY_CLASS_BYTES: usize = 16;
 /// Bytes from the record count of a proxy to its first geometry class
 /// identifier (§7.6).
 const RECORD_COUNT_BEFORE_CLASS: usize = 9;
+/// Bytes of one count.
+const WORD: usize = 4;
+/// Bytes of one pole.
+const POLE: usize = 3 * REAL;
 /// A stored edge direction has unit length within this distance.
 const EPS_DIRECTION_UNIT: f64 = 1e-6;
 
@@ -79,6 +91,23 @@ fn stated_records(bytes: &[u8]) -> Option<usize> {
         .checked_sub(GEOMETRY_CLASS_BYTES)?
         .checked_sub(RECORD_COUNT_BEFORE_CLASS)?;
     usize::try_from(View::u32_le_at(bytes, at)?).ok()
+}
+
+/// The body identifier (§12.1) of the whole body that a proxy picks. `None`
+/// where the proxy picks another entity or names a face (§7.6).
+pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
+    if bytes.get(topology_proxy::MARKER) != Some(&topology_proxy::MARKER_VALUE)
+        || bytes.get(topology_proxy::ENTITY_KIND) != Some(&ENTITY_BODY)
+        || View::u32_le_at(bytes, topology_proxy::FACE_NAME_COUNT)? != 0
+    {
+        return None;
+    }
+    View::u32_le_at(bytes, topology_proxy::BODY_KEY)
+}
+
+/// Whether a proxy holds more than one geometry record.
+pub(crate) fn has_several_records(bytes: &[u8]) -> bool {
+    geometry_records(bytes).nth(1).is_some()
 }
 
 /// Whether an edge proxy selects more than one edge. A repeated record selects
@@ -232,9 +261,91 @@ pub(crate) fn face_witness(bytes: &[u8]) -> Option<Witness> {
     face_witness_at(bytes, geometry_at(bytes)?)
 }
 
+/// `count` consecutive finite `f64` at `at`, and the offset after them.
+fn reals(bytes: &[u8], at: usize, count: usize) -> Option<(Vec<f64>, usize)> {
+    let count = bounded_len(
+        u64::try_from(count).ok()?,
+        REAL,
+        bytes.len().checked_sub(at)?,
+    )?;
+    let end = at.checked_add(count.checked_mul(REAL)?)?;
+    let values = (at..end)
+        .step_by(REAL)
+        .map(|offset| View::f64_le_at(bytes, offset).filter(|value| value.is_finite()))
+        .collect::<Option<Vec<_>>>()?;
+    Some((values, end))
+}
+
+/// The full knot vector of one direction with `poles` poles at `at`, and the
+/// offset after it.
+fn knots(bytes: &[u8], at: usize, poles: usize) -> Option<(NurbsSurfaceAxis, usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    let degree = u32::try_from(count.checked_sub(poles)?.checked_sub(1)?).ok()?;
+    let (values, next) = reals(bytes, at.checked_add(WORD)?, count)?;
+    Some((NurbsSurfaceAxis::new(degree, values, false), next))
+}
+
+/// The spline surface of the face record whose kind byte is at `at`, in
+/// millimetres (§7.6).
+fn spline_surface(bytes: &[u8], at: usize) -> Option<NurbsSurface> {
+    let count = |field: usize| {
+        at.checked_add(field)
+            .and_then(|offset| View::u32_le_at(bytes, offset))
+            .and_then(|count| usize::try_from(count).ok())
+            .filter(|count| *count > 0)
+    };
+    let u_count = count(spline_face::U_COUNT)?;
+    let v_count = count(spline_face::V_COUNT)?;
+    let first = at.checked_add(spline_face::LEN)?;
+    let pole_count = bounded_len(
+        u64::try_from(u_count.checked_mul(v_count)?).ok()?,
+        POLE,
+        bytes.len().checked_sub(first)?,
+    )?;
+    let flag_at = first.checked_add(pole_count.checked_mul(POLE)?)?;
+    let after_flag = flag_at.checked_add(WORD)?;
+    let (weights, u_at) = match View::u32_le_at(bytes, flag_at)? {
+        0 => (None, after_flag),
+        1 => {
+            let (weights, next) = reals(bytes, after_flag, pole_count)?;
+            (Some(weights), next)
+        }
+        _ => return None,
+    };
+    let (u, v_at) = knots(bytes, u_at, u_count)?;
+    let (v, _) = knots(bytes, v_at, v_count)?;
+    let mut rows = Vec::new();
+    let mut weight_rows = weights.as_ref().map(|_| Vec::new());
+    for u_index in 0..u_count {
+        let mut row = Vec::new();
+        let mut weight_row = Vec::new();
+        for v_index in 0..v_count {
+            let index = v_index.checked_mul(u_count)?.checked_add(u_index)?;
+            let pole = vector(bytes, first.checked_add(index.checked_mul(POLE)?)?)?.scale(MM_PER_M);
+            row.push(Point3::new(pole.x, pole.y, pole.z));
+            if let Some(weights) = &weights {
+                weight_row.push(*weights.get(index).filter(|weight| **weight > 0.0)?);
+            }
+        }
+        rows.push(row);
+        if let Some(weight_rows) = &mut weight_rows {
+            weight_rows.push(weight_row);
+        }
+    }
+    let poles = NurbsPoleGrid::from_lanes(rows, weight_rows).ok()?;
+    NurbsSurface::new(u, v, poles, false).ok()
+}
+
 /// The surface of the face record whose kind byte is at `at`.
 fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
     let kind = *bytes.get(at)?;
+    if kind == spline_face::KIND_VALUE {
+        geometry_class(bytes, at, OTHER_FACE_CLASS)?;
+        return Some(Witness {
+            surface: Some(InlineSurface::Nurbs(spline_surface(bytes, at)?)),
+            ..empty_witness()
+        });
+    }
     if kind != 14 && kind != 23 {
         return None;
     }
@@ -242,9 +353,9 @@ fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
         bytes,
         at,
         if kind == 14 {
-            [0x76, 0xe3, 0xfe, 0x7c, 0x16, 0x3a]
+            PLANE_CLASS
         } else {
-            [0xbe, 0xda, 0xbe, 0x91, 0x16, 0x3a]
+            CYLINDER_CLASS
         },
     )?;
     let origin = vector(bytes, at.checked_add(bend_arc::CENTER)?)?.scale(MM_PER_M);
@@ -272,23 +383,23 @@ fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
 }
 
 /// The faces a proxy selects, one pick for each geometry record, and whether
-/// each record reads and their number is the stated one. Two faces can lie on
-/// one surface, so each pick is named by its object and its index in the
-/// proxy. A selection is unread when no record reads.
+/// each of them states its surface and their number is the stored one. Two
+/// faces can share one surface, so each pick is named by its object and its
+/// index in the proxy. A record of another geometry class leaves the selection
+/// unread.
 pub(crate) fn face_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
-    let mut picks: Vec<Picked> = (0_i64..)
-        .zip(geometry_records(proxy.bytes))
-        .map(|(index, at)| {
-            native_pick(
-                Some(record_name(proxy, index)),
-                face_witness_at(proxy.bytes, at),
-            )
-        })
-        .collect();
-    let complete = stated_records(proxy.bytes) == Some(picks.len())
-        && picks.iter().all(|pick| pick.witness.is_some());
-    if picks.iter().all(|pick| pick.witness.is_none()) {
-        picks.clear();
+    let mut picks = Vec::new();
+    let mut complete = stated_records(proxy.bytes) == Some(geometry_records(proxy.bytes).count());
+    for (index, at) in (0_i64..).zip(geometry_records(proxy.bytes)) {
+        if !FACE_CLASSES
+            .iter()
+            .any(|class| geometry_class(proxy.bytes, at, *class).is_some())
+        {
+            return selection(Vec::new(), false);
+        }
+        let witness = face_witness_at(proxy.bytes, at);
+        complete &= witness.is_some();
+        picks.push(native_pick(Some(record_name(proxy, index)), witness));
     }
     selection(picks, complete)
 }
