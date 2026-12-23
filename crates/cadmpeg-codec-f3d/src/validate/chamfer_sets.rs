@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 /// Every chamfer set names reference-table members of its scope as its edge
 /// and face groups, the scope itself, and owners of its scope whose parameters belong to
-/// the namespace of its specification. A set with a face group names a
+/// the namespace of its specification. A set with both groups names a
 /// role-`0x08` edge group and a role-`0x10` face group.
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     use crate::design::decode::scopes::chamfer_set::{
@@ -76,11 +76,13 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                         && owned_kind(angle_owner_record_index, ANGLE_KINDS)
                 }
             };
-            let roles = set.face_group_record_index.is_none_or(|face_group| {
-                set.group_record_index
-                    .is_none_or(|group| has_role(group, DesignOperandRole::BODIES_B))
-                    && has_role(face_group, DesignOperandRole::ROLE_0X10)
-            });
+            let roles = match (set.group_record_index, set.face_group_record_index) {
+                (Some(group), Some(face_group)) => {
+                    has_role(group, DesignOperandRole::BODIES_B)
+                        && has_role(face_group, DesignOperandRole::ROLE_0X10)
+                }
+                _ => true,
+            };
             spec && roles
                 && set.group().is_some()
                 && [set.group_record_index, set.face_group_record_index]

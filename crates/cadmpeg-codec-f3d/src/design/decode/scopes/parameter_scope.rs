@@ -1099,7 +1099,7 @@ fn decode_header_chunk(
             let construction =
                 exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners);
             let versions = ChamferVersions::from_rows(&scope, class_types);
-            let sets = chamfer_set_list(bytes, records, &scope, versions, &mut losses);
+            let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
                 *slot = crate::records::feature::chamfer_set::DesignChamferScope {
                     fixed: construction,

@@ -18,7 +18,6 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
-const INDEXED_HEADER_LEN: usize = 11;
 const ENTRY_LEN: usize = 10;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
 /// The set class.
@@ -75,29 +74,17 @@ impl ChamferVersions {
         }
     }
 
-    /// Whether the layouts of these versions are known.
-    fn known(self) -> bool {
-        matches!(self.scope, Some(2 | 3))
-            && matches!(self.set, Some(0 | 2))
-            && matches!(self.item, Some(1 | 2))
-    }
-
-    /// The set layouts of these versions. A version without an examined record
-    /// admits every layout.
-    fn set_layouts(self) -> impl Iterator<Item = SetLayout> {
-        [(0, 1), (0, 2), (2, 1), (2, 2)]
-            .into_iter()
-            .filter(move |&(set, item)| {
-                let set_known = matches!(self.set, Some(0 | 2));
-                let item_known = matches!(self.item, Some(1 | 2));
-                (!set_known || self.set == Some(set))
-                    && (!item_known || self.item == Some(item))
-                    && (set_known && item_known || (set, item) != (0, 2))
-            })
-            .map(|(set, item)| SetLayout {
-                reversal_byte: set == 2,
-                item_byte: item == 2,
-            })
+    /// The number of zero bytes before the flag byte of the prefix, and the set
+    /// layout, where the layouts of these versions are known.
+    fn layouts(self) -> Option<(usize, SetLayout)> {
+        let (zero_bytes, reversal_byte, item_byte) = match (self.scope?, self.set?, self.item?) {
+            (2, 0, 1) => (0, false, false),
+            (2, 2, 1) => (0, true, false),
+            (2, 2, 2) => (0, true, true),
+            (3, 2, 2) => (1, true, true),
+            _ => return None,
+        };
+        Some((zero_bytes, SetLayout::new(reversal_byte, item_byte)))
     }
 }
 
@@ -110,6 +97,22 @@ struct SetLayout {
     item_byte: bool,
 }
 
+impl SetLayout {
+    const fn new(reversal_byte: bool, item_byte: bool) -> Self {
+        Self {
+            reversal_byte,
+            item_byte,
+        }
+    }
+}
+
+const SET_LAYOUTS: [SetLayout; 4] = [
+    SetLayout::new(false, false),
+    SetLayout::new(false, true),
+    SetLayout::new(true, false),
+    SetLayout::new(true, true),
+];
+
 /// The one value of `values`.
 fn only<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
@@ -117,8 +120,8 @@ fn only<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
 }
 
 /// The set list that the prefix of `scope` names, when the prefix and every set
-/// record have the layout of their versions. A reading by an assumed layout
-/// adds a loss.
+/// record have the layout of their versions, or when one other layout fits them.
+/// A reading by an assumed layout adds a loss.
 pub(super) fn chamfer_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -132,39 +135,48 @@ pub(super) fn chamfer_set_list(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
     let frame = bytes.get(start..end)?;
-    let zero_bytes = match versions.scope {
-        Some(2) => &[0][..],
-        Some(3) => &[1],
-        _ => &[0, 1],
+    let known = versions.layouts().and_then(|(zero_bytes, layout)| {
+        set_list(bytes, records, scope, frame, zero_bytes, &[layout])
+    });
+    let fits_versions = known.is_some();
+    let list = match known {
+        Some(list) => list,
+        None => only([0, 1].into_iter().filter_map(|zero_bytes| {
+            set_list(bytes, records, scope, frame, zero_bytes, &SET_LAYOUTS)
+        }))?,
     };
-    let list = only(
-        zero_bytes
-            .iter()
-            .filter_map(|zero_byte| set_list(bytes, records, scope, frame, *zero_byte, versions)),
-    )?;
-    losses.extend(layout_assumptions(scope, versions, &list));
+    losses.extend(layout_assumptions(scope, versions, fits_versions, &list));
     Some(list)
 }
 
-/// The loss for the parts of `list` that are read by an assumed layout (DR-460).
+/// The loss for the parts of `list` that are read by an assumed layout.
 fn layout_assumptions(
     scope: &DesignParameterScope,
     versions: ChamferVersions,
+    fits_versions: bool,
     list: &DesignChamferSetList,
 ) -> Option<LossNote> {
     let mut assumed = Vec::new();
-    if !versions.known() {
-        assumed.push("the type table does not give a known version for each class of the list, which is read by the one known layout that fits it");
-    }
-    if versions.item == Some(1)
-        && list
-            .sets
-            .iter()
-            .any(|set| !matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. }))
+    let any = |test: fn(&DesignChamferSet) -> bool| list.sets.iter().any(test);
+    let equal =
+        |set: &DesignChamferSet| matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. });
+    let both_groups = |set: &DesignChamferSet| {
+        set.group_record_index.is_some() && set.face_group_record_index.is_some()
+    };
+    if !fits_versions {
+        assumed.push("the registered class versions do not select a known layout that fits the list, which is read by the one layout that fits it");
+    } else if versions.item == Some(1)
+        && list.sets.iter().any(|set| !equal(set) || both_groups(set))
     {
-        assumed.push("a set with two distances or an angle omits the byte after its set number as an equal-distance set does");
+        assumed.push("a set with two distances, an angle, or two groups omits the byte after its set number as other sets of base version 1 do");
     }
-    if list.sets.iter().any(|set| set.group_record_index.is_none()) {
+    if list.sets.iter().any(|set| !equal(set) && both_groups(set)) {
+        assumed.push("a set with two distances or an angle stores its face group where an equal-distance set does");
+    }
+    if any(|set| set.rolled_back) {
+        assumed.push("the rolled-back flag of a set does not change the set");
+    }
+    if any(|set| set.group_record_index.is_none()) {
         assumed.push("the group of a set without its first group reference is the face group");
     }
     if !list.flag {
@@ -175,7 +187,7 @@ fn layout_assumptions(
     }
     (!assumed.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureChamferSetLayoutAssumed.note(format!(
-            "Chamfer {}: {} (DR-460).",
+            "Chamfer {}: {} (DR-460, DR-1125).",
             scope.id,
             assumed.join("; ")
         ))
@@ -190,7 +202,7 @@ fn set_list(
     scope: &DesignParameterScope,
     frame: &[u8],
     zero_bytes: usize,
-    versions: ChamferVersions,
+    layouts: &[SetLayout],
 ) -> Option<DesignChamferSetList> {
     if frame.get(prologue::ZERO_RUN_9..prologue::PROLOGUE_BYTE)? != [0; 9] {
         return None;
@@ -266,13 +278,13 @@ fn set_list(
             ),
             None => (0, 0),
         };
-        let set = only(versions.set_layouts().filter_map(|layout| {
+        let set = only(layouts.iter().filter_map(|layout| {
             chamfer_set(
                 bytes,
                 records,
                 (set_record_index, set_number, entries),
                 scope,
-                layout,
+                *layout,
             )
         }))?;
         for group in [set.group_record_index, set.face_group_record_index]

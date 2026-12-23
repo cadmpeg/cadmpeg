@@ -880,7 +880,7 @@ fn the_type_table_versions_select_the_prefix_and_the_set_frame() {
         ] {
             let losses = stored.losses(unknown);
             assert!(
-                matches!(losses.as_slice(), [loss] if loss.contains("known version")),
+                matches!(losses.as_slice(), [loss] if loss.contains("the one layout that fits")),
                 "{versions:?} as {unknown:?}: {losses:?}"
             );
         }
@@ -898,7 +898,12 @@ fn the_type_table_versions_select_the_prefix_and_the_set_frame() {
                 ..known
             },
         ] {
-            assert!(stored.read(other).is_none(), "{versions:?} as {other:?}");
+            assert_eq!(stored.read(other), stored.read(known));
+            let losses = stored.losses(other);
+            assert!(
+                matches!(losses.as_slice(), [loss] if loss.contains("the one layout that fits")),
+                "{versions:?} as {other:?}: {losses:?}"
+            );
         }
     }
 }
@@ -997,8 +1002,8 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
     let face_only = (None, Some(FACE_GROUP));
     let cases = [
         (base, ""),
-        (Stored { kind: 2, ..base }, "two distances or an angle"),
-        (Stored { kind: 3, ..base }, "two distances or an angle"),
+        (Stored { kind: 2, ..base }, "base version 1"),
+        (Stored { kind: 3, ..base }, "base version 1"),
         (
             Stored {
                 kind: 2,
@@ -1013,6 +1018,36 @@ fn each_assumed_part_of_a_set_list_has_its_loss() {
                 ..base
             },
             "is the face group",
+        ),
+        (
+            Stored {
+                groups: (Some(GROUP), Some(FACE_GROUP)),
+                ..base
+            },
+            "base version 1",
+        ),
+        (
+            Stored {
+                kind: 2,
+                groups: (Some(GROUP), Some(FACE_GROUP)),
+                versions: (3, 2, 2),
+                ..base
+            },
+            "where an equal-distance set does",
+        ),
+        (
+            Stored {
+                level_flags: [1, 0],
+                ..base
+            },
+            "",
+        ),
+        (
+            Stored {
+                level_flags: [1, 1],
+                ..base
+            },
+            "rolled-back flag",
         ),
         (Stored { flag: 0, ..base }, "clear flag byte"),
         (Stored { entries: 0, ..base }, "without entries"),
