@@ -426,6 +426,8 @@ pub(crate) enum F3dLossCode {
     /// No complete transition interval shows that a `DeleteFace` deletes the
     /// faces that its member selects.
     FeatureDeleteFaceUnconfirmed,
+    /// A complete Extrude profile boundary binds untagged prefix operands to the faces of the feature they name.
+    FeatureFaceRecipeFeatureSideAssumed,
     /// An Extrude termination selects the sole changed predecessor of its first reference.
     FeatureExtrudeTerminationChangedSupportAssumed,
     /// An Extrude start or termination face recipe binds several faces, and
@@ -579,6 +581,9 @@ pub(crate) enum F3dLossCode {
     FeatureNativeValueOmitted,
     /// The Extrude prologue fails admission of its controls or extent.
     FeatureExtrudePrologueUnparsed,
+    /// The thin-wall block behind the opaque distance word of an Extrude does
+    /// not read.
+    FeatureExtrudeWallBlockUnparsed,
     /// A single linear rectangular-pattern direction record disagrees with
     /// the generated-instance run; the run direction is kept.
     FeatureRectangularPatternDirectionRecordDisagrees,
@@ -603,8 +608,16 @@ pub(crate) enum F3dLossCode {
     SheetMetalRuleControlsNative,
     /// The bend radius and K factor of a version-0 sheet-metal rule, or the thickness of a rule of a version above 1, are read from the version-1 places.
     SheetMetalRuleValuesAssumed,
+    /// A version-3 sheet-metal settings record closes only with its mask before its optional references.
+    SheetMetalSettingsMaskOrderAssumed,
+    /// The optional slots, their record types and the mask of a sheet-metal settings record do not agree with the known slot roles.
+    SheetMetalSettingsSlotRoleAssumed,
     /// The scalar of a flange or hem scope differs from the thickness of its sheet-metal rule.
     SheetMetalScopeScalarNotThickness,
+    /// The operation frame of a Hem that is no version-7 record, or that does not close in the grammar of its version, is read in the layout of an `EdgeFlange`.
+    HemEarlierFrameAssumed,
+    /// The form word of a Hem is 0, or names no form of its parameters in an assumed frame, and the form is taken from its parameters and bends.
+    HemFormAssumed,
     /// Base flanges with a read operation frame and no admitted side bytes project the Forward material side.
     BaseFlangeSideAssumed,
     /// Decoded feature scopes have no neutral construction-history feature.
@@ -742,6 +755,9 @@ pub(crate) enum F3dLossCode {
     /// Derived sketch entities whose source is the native selection record
     /// that follows their derivation record.
     DesignSketchDerivationSourceNative,
+    /// Derived sketch entities whose source is the match of a recipe in a
+    /// history that the selection record does not settle.
+    DesignSketchDerivationHistoryAssumed,
     /// Derived sketch entities whose derivation kind has no typed mode.
     DesignSketchDerivationModeNative,
     /// Sketch derivation records that do not decode, or whose results name
@@ -791,6 +807,9 @@ pub(crate) enum F3dLossCode {
     /// head that the current geometry omits and that no timeline item
     /// consumes.
     HistoryStateBodyOmitted,
+    /// The evaluations of a timeline's states keep a body that consuming
+    /// scopes select, because no timeline item is known to own these scopes.
+    HistoryStateBodyConsumerUnresolved,
     /// A historical face slot of an extent or start pick is read as the
     /// unique model face with that slot in the bound BREP source.
     HistoricalFaceSlotIdentityAssumed,
@@ -1283,7 +1302,7 @@ pub(crate) enum F3dLossCode {
     FeatureShellTableMembersAssumed,
     FeatureShellRemovedFacesAssumed,
     FeatureShellGroupRolesAssumed,
-    /// A compact, marked, or counted `Shell` prefix stores an offset-21 Boolean whose Shell option is unresolved.
+    /// A compact, marked, or counted `Shell` prefix stores an offset-21 Boolean, and a marked or counted one further bytes, whose Shell options are unresolved.
     FeatureShellPrefixFlagAssumed,
     FeatureShellSlotOrderAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
@@ -1843,6 +1862,7 @@ impl F3dLossCode {
             Self::FeatureFaceRecipePriorFeatureAssumed => {
                 "feature.face-recipe-prior-feature-assumed"
             }
+            Self::FeatureFaceRecipeFeatureSideAssumed => "feature.face-recipe-feature-side-assumed",
             Self::FeatureExtrudeTerminationChangedSupportAssumed => {
                 "feature.extrude-termination-changed-support-assumed"
             }
@@ -1950,6 +1970,7 @@ impl F3dLossCode {
             Self::FeatureBodyDesignLinkAssumed => "feature.body-design-link-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
+            Self::FeatureExtrudeWallBlockUnparsed => "feature.extrude-wall-block-unparsed",
             Self::FeatureRectangularPatternDirectionRecordDisagrees => {
                 "feature.rectangular-pattern-direction-record-disagrees"
             }
@@ -1985,9 +2006,17 @@ impl F3dLossCode {
             Self::SheetThicknessUnruled => "feature.sheet-thickness-unruled",
             Self::SheetMetalRuleControlsNative => "feature.sheet-metal-rule-controls-native",
             Self::SheetMetalRuleValuesAssumed => "feature.sheet-metal-rule-values-assumed",
+            Self::SheetMetalSettingsMaskOrderAssumed => {
+                "feature.sheet-metal-settings-mask-order-assumed"
+            }
+            Self::SheetMetalSettingsSlotRoleAssumed => {
+                "feature.sheet-metal-settings-slot-role-assumed"
+            }
             Self::SheetMetalScopeScalarNotThickness => {
                 "feature.sheet-metal-scope-scalar-not-thickness"
             }
+            Self::HemEarlierFrameAssumed => "feature.hem-earlier-frame-assumed",
+            Self::HemFormAssumed => "feature.hem-form-assumed",
             Self::BaseFlangeSideAssumed => "feature.base-flange-side-assumed",
             Self::EmbossControlsNative => "feature.emboss-controls-native",
             Self::FeatureShellAuxiliaryReferencesNative => {
@@ -2058,6 +2087,9 @@ impl F3dLossCode {
             Self::SketchSpatialConstructionAssumed => "sketch.spatial-construction-assumed",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchDerivationSourceNative => "design.sketch-derivation-source-native",
+            Self::DesignSketchDerivationHistoryAssumed => {
+                "design.sketch-derivation-history-assumed"
+            }
             Self::DesignSketchDerivationModeNative => "design.sketch-derivation-mode-native",
             Self::SketchDerivationUndecoded => "sketch.derivation-undecoded",
             Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
@@ -2083,6 +2115,7 @@ impl F3dLossCode {
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
+            Self::HistoryStateBodyConsumerUnresolved => "history.state-body-consumer-unresolved",
             Self::HistoricalFaceSlotIdentityAssumed => "history.face-slot-identity-assumed",
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
@@ -2694,7 +2727,11 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalSettingsMaskOrderAssumed
+            | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
+            | Self::HemEarlierFrameAssumed
+            | Self::HemFormAssumed
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
@@ -2708,6 +2745,7 @@ impl F3dLossCode {
             | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
+            | Self::FeatureFaceRecipeFeatureSideAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
             Self::SettingsLengthUnitCustomAssumed => Severity::Warning,
             Self::SettingsLengthUnitRecordZeroAssumed => Severity::Warning,
@@ -2957,6 +2995,7 @@ impl F3dLossCode {
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
+            | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
@@ -3055,6 +3094,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
@@ -3385,6 +3425,7 @@ impl F3dLossCode {
             | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
             | Self::SketchConicConstructionAssumed
@@ -3448,7 +3489,11 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalSettingsMaskOrderAssumed
+            | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
+            | Self::HemEarlierFrameAssumed
+            | Self::HemFormAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::SettingsLengthUnitCustomAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SettingsLengthUnitRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
@@ -3598,6 +3643,7 @@ impl F3dLossCode {
             | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
+            | Self::FeatureFaceRecipeFeatureSideAssumed
             | Self::ParameterOrderBudgetExceeded
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
@@ -3636,6 +3682,7 @@ impl F3dLossCode {
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
+            | Self::FeatureExtrudeWallBlockUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeatureSweepRailTurnAssumed
@@ -3736,6 +3783,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
@@ -4115,6 +4163,7 @@ impl F3dLossCode {
             | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
             | Self::DesignSketchDimensionUnbound
@@ -4433,6 +4482,7 @@ mod tests {
                 "feature.surface-delete-face-unconfirmed",
                 "feature.delete-face-kept-candidate-dropped",
                 "feature.delete-face-unconfirmed",
+                "feature.face-recipe-feature-side-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
                 "feature.extrude-limit-face-unresolved",
@@ -4506,6 +4556,7 @@ mod tests {
                 "feature.body-design-link-assumed",
                 "feature.native-value-omitted",
                 "feature.extrude-prologue-unparsed",
+                "feature.extrude-wall-block-unparsed",
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
@@ -4521,7 +4572,11 @@ mod tests {
                 "feature.sheet-thickness-unruled",
                 "feature.sheet-metal-rule-controls-native",
                 "feature.sheet-metal-rule-values-assumed",
+                "feature.sheet-metal-settings-mask-order-assumed",
+                "feature.sheet-metal-settings-slot-role-assumed",
                 "feature.sheet-metal-scope-scalar-not-thickness",
+                "feature.hem-earlier-frame-assumed",
+                "feature.hem-form-assumed",
                 "feature.base-flange-side-assumed",
                 "feature.scope-unprojected",
                 "feature.point-direction-inputs-unrepresented",
@@ -4583,6 +4638,7 @@ mod tests {
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
                 "design.sketch-derivation-source-native",
+                "design.sketch-derivation-history-assumed",
                 "design.sketch-derivation-mode-native",
                 "sketch.derivation-undecoded",
                 "sketch.spatial-construction-assumed",
@@ -4605,6 +4661,7 @@ mod tests {
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
+                "history.state-body-consumer-unresolved",
                 "history.face-slot-identity-assumed",
                 "history.state-tail-assumed",
                 "history.state-owner-assumed",
@@ -5009,6 +5066,12 @@ mod tests {
                 "code {text} is not lowercase kebab"
             );
         }
+    }
+
+    #[test]
+    fn feature_side_profile_assumption_is_a_warning() {
+        let note = F3dLossCode::FeatureFaceRecipeFeatureSideAssumed.note("profile boundary");
+        assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
     }
 
     #[test]

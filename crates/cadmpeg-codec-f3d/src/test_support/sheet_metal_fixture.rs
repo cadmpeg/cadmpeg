@@ -15,12 +15,13 @@ const OWNER_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 const CARRIER_GUID: &str = "CAA55628-037B-4D01-9C74-26118F70B63E";
 const OVERRIDE_GUID: &str = "9C4242C5-68AE-4C93-B839-AA1989258D06";
 
-const SCOPE: u32 = 1500;
-const SETTINGS: u32 = 1510;
+pub(crate) const SCOPE: u32 = 1500;
+pub(crate) const SETTINGS: u32 = 1510;
 const PRESENTATION: u32 = 1511;
 const BEND_GROUP: u32 = 1520;
 const STATIONARY_GROUP: u32 = 1521;
 const WRAPPER: u32 = 1522;
+const NO_OVERRIDE: [u8; 13] = [0; 13];
 pub(crate) const ALONG_OWNER: u32 = 1530;
 pub(crate) const AGAINST_OWNER: u32 = 1531;
 pub(crate) const PROFILE_GROUP: u32 = 1532;
@@ -30,8 +31,14 @@ const OVERRIDE: u32 = 1535;
 
 /// Append the settings record of the scope, its presentation record, the rule
 /// and the allowance record of the rule.
-fn append_settings(records: &mut RecordArchive, rule: Rule) {
-    let mut settings = vec![0; 10 + 4 + 9];
+pub(crate) fn append_settings(records: &mut RecordArchive, rule: Rule) {
+    append_controlled_settings(records, rule, NO_OVERRIDE);
+}
+
+/// `controls` holds the mask and nine null references in either order.
+fn append_controlled_settings(records: &mut RecordArchive, rule: Rule, controls: [u8; 13]) {
+    let mut settings = vec![0; 10];
+    settings.extend_from_slice(&controls);
     push_reference_u64(&mut settings, u64::from(rule.index));
     settings.extend_from_slice(&[0; 2]);
     push_reference_u64(&mut settings, u64::from(PRESENTATION));
@@ -49,6 +56,16 @@ fn append_settings(records: &mut RecordArchive, rule: Rule) {
 /// An archive whose one timeline item is a version-7 `EdgeFlange` of one edge
 /// under `rule`. It owns no `BendRadius` parameter.
 pub(crate) fn f3d_with_edge_flange(smbh: &[u8], rule: Rule) -> Vec<u8> {
+    f3d_with_controlled_edge_flange(smbh, rule, NO_OVERRIDE)
+}
+
+/// The archive of [`f3d_with_edge_flange`] with the mask and the null optional
+/// references of its settings record given by `controls`.
+pub(crate) fn f3d_with_controlled_edge_flange(
+    smbh: &[u8],
+    rule: Rule,
+    controls: [u8; 13],
+) -> Vec<u8> {
     let mut records = RecordArchive::new();
     let mut body = vec![0; 9];
     body.push(1);
@@ -77,7 +94,7 @@ pub(crate) fn f3d_with_edge_flange(smbh: &[u8], rule: Rule) -> Vec<u8> {
     body.extend_from_slice(&1_u32.to_le_bytes());
     body.push(0);
     records.append_scope((OPERATION_GUID, 7), SCOPE, &body, &[SETTINGS], "EdgeFlange");
-    append_settings(&mut records, rule);
+    append_controlled_settings(&mut records, rule, controls);
     records.finish(smbh, SCOPE)
 }
 

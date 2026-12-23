@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-less edges whose retained ASM sense is reversed.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
@@ -81,12 +78,9 @@ fn a_retained_reversed_edge_writes_its_curve_reversed() {
         ),
     ];
     for (name, geometry, range) in cases {
-        let decoded = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_geometry_smbh())),
-                &DecodeOptions::default(),
-            )
-            .expect("generated planar triangle decode");
+        let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
+            &synthetic_geometry_smbh(),
+        ));
         let (mut source_less, _, _) = decoded.into_parts();
         source_less.source = None;
         source_less
@@ -121,9 +115,7 @@ fn a_retained_reversed_edge_writes_its_curve_reversed() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect(name);
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect(name);
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         let geometry = &round_trip.ir().geometry;
         let written = &geometry.edges[0];
         let carrier = geometry

@@ -6,8 +6,9 @@
 //! starts on the profile plane. Type `5` starts on
 //! a plane offset from the profile plane by the display-distance dimension
 //! that follows the type. Type `1` starts at the face or the plane of the
-//! reference that follows the type, which only the archive walk reads. The
-//! condition of that start, and of every other type, is unresolved. The decoder and the native validator both
+//! reference that follows the type, and type `2` at the point of its
+//! reference; only the archive walk reads these references. The condition of
+//! both, and of every other type, is unresolved. The decoder and the native validator both
 //! reach the definition through [`condition`], so a start that is not type `0`
 //! cannot be reported as the profile plane.
 
@@ -22,6 +23,8 @@ const START_PROFILE_PLANE: u32 = 0;
 const START_OFFSET: u32 = 5;
 /// The start type that names a face or a plane.
 pub(crate) const START_SURFACE: u32 = 1;
+/// The start type that names a point.
+pub(crate) const START_VERTEX: u32 = 2;
 /// The largest start type word; a larger word is not a start type.
 // resource-cap: MAX_START_TYPE = 1
 const MAX_START_TYPE: u32 = 0xff;
@@ -238,7 +241,7 @@ impl WalkedStartTags {
     }
 
     /// The start of the lane `lane` whose type word stands at `kind_at`, where the walk read it
-    /// at a face.
+    /// at a named entity.
     pub(crate) fn start(
         &self,
         lane: &str,
