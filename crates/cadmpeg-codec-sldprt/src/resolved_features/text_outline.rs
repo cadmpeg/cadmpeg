@@ -15,7 +15,8 @@ const LINE: u32 = 1;
 const SPLINE: u32 = 2;
 
 /// The curves of each closed loop of `text`'s outline, in stored order, its
-/// points moved to their character and mapped by `project`. `None` where the
+/// points moved to their character and mapped by `project`. `None` for a text
+/// that is not on a path, whose outline has no known placement, and where the
 /// record leaves a loop's owner, plane, closure or curve open. `walked` holds
 /// the texts of the same stream: a character format holds the glyphs of one
 /// content, so a format that texts of different content share states no
@@ -25,6 +26,9 @@ pub(super) fn curves(
     walked: &[WalkedText],
     project: &dyn Fn([f64; 2]) -> Option<Point2>,
 ) -> Option<Vec<Vec<PlanarCurve>>> {
+    if !text.on_path {
+        return None;
+    }
     let outline = text.outline.as_ref();
     let shared = |other: &WalkedText| match (&text.format, &other.format) {
         (Some(own), Some(format)) => own.at == format.at,

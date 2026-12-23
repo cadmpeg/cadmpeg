@@ -47,7 +47,8 @@ pub(crate) struct SketchText {
     /// position that does not project.
     pub(crate) anchor: Option<Point2>,
     /// The curves of each closed loop of its stored glyph outline, in the
-    /// sketch's coordinates. `None` where the record leaves them open.
+    /// sketch's coordinates. `None` for a text that is not on a path and where
+    /// the record leaves them open.
     pub(crate) outline: Option<Vec<Vec<PlanarCurve>>>,
 }
 
