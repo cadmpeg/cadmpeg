@@ -214,10 +214,12 @@ fn place(
             "the stored normal is not parallel to the product of the stored axes, and the axes are read as stored (DR-484)",
         );
     }
-    source.assume(
-        F3dLossCode::DecalPlacementOrientationAssumed,
-        "the stored normal is read as the outward face normal for the image frame (DR-484)",
-    );
+    if !stored.outward_normal {
+        source.assume(
+            F3dLossCode::DecalPlacementOrientationAssumed,
+            "the stored normal is read as the outward face normal for the image frame (DR-484)",
+        );
+    }
     if stored.flag_bytes[1..].contains(&1) {
         source.assume(
             F3dLossCode::DecalPlacementOrientationAssumed,
