@@ -507,9 +507,10 @@ fn beside_thread_companions(
 
 /// The suppression that the item tail `tail` gives the feature of an item
 /// whose own scope is `item` and whose feature has the scope `feature`. A
-/// suppression that the item's scope or the active configuration states
-/// stands. Clear state bytes state none beside a scope that states its own, or
-/// for an `Assemble` item, whose joint can store another suppression.
+/// suppression that the item's scope stores, or that the active configuration
+/// gives either scope, stands. Clear state bytes state none beside a feature
+/// scope that stores its own, or for an `Assemble` feature, whose joint can
+/// store another suppression.
 fn tail_suppression(
     tail: &DesignScopeTailFlags,
     item: Option<&DesignParameterScope>,
@@ -517,7 +518,7 @@ fn tail_suppression(
 ) -> Option<bool> {
     let stored = |scope: &DesignParameterScope| scope.stored_suppression().is_some();
     let configured = |scope: &DesignParameterScope| scope.configured_suppression.is_some();
-    if item.is_some_and(stored) || item.or(feature).is_some_and(configured) {
+    if item.is_some_and(stored) || item.into_iter().chain(feature).any(configured) {
         return None;
     }
     let suppressed = tail.suppressed();
