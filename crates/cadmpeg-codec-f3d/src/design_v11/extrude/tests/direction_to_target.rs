@@ -134,20 +134,19 @@ fn a_target_that_gives_no_direction_keeps_the_stored_reversal() {
         let face = |document: Document| document.groups([end(1, 120, 121)]);
         let mut absent = over_face(form, UP, false);
         absent.records.design_face_operands[0].resolved_face_slots = Vec::new();
-        for (case, document) in [
-            ("inclined", face(over_face_at(-8.0, form, inclined, false))),
-            (
-                "in the start plane",
-                face(over_face_at(0.0, form, UP, false)),
-            ),
-            ("unresolved", face(absent)),
-            ("no profile sketch", face(document(form))),
-            ("no target", over_face(form, UP, false)),
-        ] {
+        let keeps = |case: &str, document: Document| {
             let stated = document.stated();
             assert_eq!(reversed(&stated), Some(stored), "{case}");
             assert!(stated.noted(ASSUMED), "{case}");
-        }
+        };
+        keeps("inclined", face(over_face_at(-8.0, form, inclined, false)));
+        keeps(
+            "in the start plane",
+            face(over_face_at(0.0, form, UP, false)),
+        );
+        keeps("unresolved", face(absent));
+        keeps("no profile sketch", face(document(form)));
+        keeps("no target", over_face(form, UP, false));
     }
 }
 
