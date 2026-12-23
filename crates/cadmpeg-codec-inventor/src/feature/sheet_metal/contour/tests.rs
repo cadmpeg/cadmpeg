@@ -32,6 +32,7 @@ fn an_attached_contour_reports_its_unresolved_position() {
         thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("radius"),
         neutral: None,
+        side: PlateSide::Forward,
         attachment: Some(crate::feature::operation::operands::ContourAttachment {
             native: "selection".to_owned(),
             selectors: vec![903],
@@ -59,11 +60,44 @@ fn contour_other_plate_side_keeps_thickness_side_unresolved() {
         *kind = Kind::Enumeration {
             family: EnumFamily::PlateSide,
             type_value: 2,
+            value: 2,
+        };
+    });
+    assert_eq!(plate_side(fixture.property(reference(3))), None);
+    assert_eq!(fixture.operands(), Err(ContourRefusal::Side));
+}
+
+#[test]
+fn contour_opposite_plate_side_reads_as_the_reverse_wall_side() {
+    let mut fixture = ContourFixture::new();
+    fixture.edit(3, |kind| {
+        *kind = Kind::Enumeration {
+            family: EnumFamily::PlateSide,
+            type_value: 2,
             value: 1,
         };
     });
-    assert!(!is_right_side(fixture.property(reference(3))));
-    assert_eq!(fixture.operands(), Err(ContourRefusal::Side));
+    let values = fixture.operands().expect("contour operands");
+    assert_eq!(values.side, PlateSide::Reverse);
+    let operation = crate::feature::operation::Operation::Contour {
+        profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
+        direction: values.direction,
+        distance: values.distance,
+        thickness: values.thickness,
+        inside_radius: values.inside_radius,
+        neutral: None,
+        side: values.side,
+        attachment: None,
+    };
+    let losses = super::super::retained_control_losses(crate::test_support::records::read(vec![(
+        native("contour", "plate"),
+        Some(operation),
+    )]));
+    assert_eq!(losses.len(), 3);
+    assert_eq!(
+        losses[2].code,
+        crate::loss::InventorLossCode::FeatureSheetMetalContourSideAssumed.kind()
+    );
 }
 
 #[test]
@@ -546,6 +580,7 @@ fn a_contour_charges_its_relief_form_and_width_assumptions() {
             thickness: values.thickness,
             inside_radius: values.inside_radius,
             neutral: None,
+            side: PlateSide::Forward,
             attachment: None,
         },
     )]);
@@ -587,6 +622,7 @@ fn projected_contours_report_retained_controls_and_style_forms() {
         thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("radius"),
         neutral: None,
+        side: PlateSide::Forward,
         attachment: None,
     };
     let losses = super::super::retained_control_losses(crate::test_support::records::read(vec![(
