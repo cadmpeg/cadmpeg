@@ -2450,12 +2450,11 @@ impl<'a> F3dDecodeSession<'a> {
                 || container::text_brep_names(scan).next().is_some(),
         );
         let hidden_bodies = self
-            .ir
-            .geometry
-            .bodies
+            .native
+            .body_visibilities
             .iter()
-            .filter(|body| body.visible == Some(false))
-            .map(|body| body.id.clone())
+            .filter(|visibility| !visibility.visible)
+            .map(|visibility| visibility.body.clone())
             .collect::<std::collections::BTreeSet<_>>();
         let local_sources = crate::design::components::LocalComponentSources {
             scopes: &prereqs.design_parameter_scopes,
@@ -2571,6 +2570,13 @@ impl<'a> F3dDecodeSession<'a> {
             )));
         }
         self.report.losses.extend(local.losses);
+        // The opacity of a body fades its final colour.
+        if matches!(finalize_path, FinalizePath::Geometry(_)) {
+            self.report.losses.extend(apply_body_opacities(
+                &mut self.ir,
+                &self.native.body_visibilities,
+            ));
+        }
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
             &prereqs.design_parameter_scopes,
             prereqs.feature_timelines().unwrap_or_default(),
@@ -6208,7 +6214,10 @@ impl SelectedBreps {
                 .get(&body.id)
                 .and_then(|selector| body_visibility_for(all_body_visibility, blob_name, *selector))
             {
-                body.visible = Some(visibility.visible);
+                body.visible = Some(crate::records::bodies::body_is_shown(
+                    visibility.visible,
+                    visibility.display,
+                ));
             }
         }
         if *qualify_ids {
@@ -6246,6 +6255,7 @@ impl SelectedBreps {
                         entity_suffix: visibility.entity_suffix,
                         browser_node_entity: visibility.browser_node_entity,
                         visible: visibility.visible,
+                        display: visibility.display,
                     },
                 )
                 .map_err(CodecError::Malformed)?;
@@ -7176,6 +7186,93 @@ fn insert_appearance_color<'a, K: Eq + std::hash::Hash>(
     } else {
         colors.insert(id, Some(color));
     }
+}
+
+/// Multiply the opacity of each body into its display colour and the display
+/// colours of its faces. Returns the loss of the bodies without a colour,
+/// whose opacity has no home, and that of the assumed display members.
+fn apply_body_opacities(
+    ir: &mut CadIr,
+    visibilities: &[crate::records::bodies::BodyVisibility],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
+    let assumed = visibilities
+        .iter()
+        .filter(|visibility| {
+            visibility
+                .display
+                .is_some_and(crate::records::bodies::BodyDisplay::is_assumed)
+        })
+        .count();
+    if assumed != 0 {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
+            "{assumed} body or bodies are hidden or translucent by a body-presentation record of a type version other than {}; its display members are assumed to mean what they mean in that version (DR-4238).",
+            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+        )));
+    }
+    let opacities = visibilities
+        .iter()
+        .filter_map(|visibility| Some((&visibility.body, visibility.display?.opacity)))
+        .filter(|(_, opacity)| *opacity < 1.0)
+        .map(|(body, opacity)| (body, f64::from(opacity)))
+        .collect::<std::collections::HashMap<_, _>>();
+    if opacities.is_empty() {
+        return losses;
+    }
+    let mut transparent = 0_usize;
+    let mut fade = |color: &mut Option<cadmpeg_ir::topology::Color>, opacity: f64| {
+        transparent += usize::from(color.is_some_and(|color| color.a() < 1.0));
+        let faded = color.and_then(|color| {
+            cadmpeg_ir::topology::Color::new(color.r(), color.g(), color.b(), color.a() * opacity)
+        });
+        if faded.is_some() {
+            *color = faded;
+        }
+        faded.is_some()
+    };
+    let regions = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|region| (&region.id, &region.body))
+        .collect::<std::collections::HashMap<_, _>>();
+    let shells = ir
+        .geometry
+        .shells
+        .iter()
+        .filter_map(|shell| {
+            let opacity = opacities.get(*regions.get(&shell.region)?)?;
+            Some((&shell.id, *opacity))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut painted = 0_usize;
+    for face in &mut ir.geometry.faces {
+        if let Some(opacity) = shells.get(&face.shell) {
+            painted += usize::from(fade(&mut face.color, *opacity));
+        }
+    }
+    if painted != 0 {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
+            "The opacity of a body is assumed to apply to the colours of its {painted} painted face(s) (DR-4238)."
+        )));
+    }
+    let mut colorless = 0_usize;
+    for body in &mut ir.geometry.bodies {
+        if let Some(opacity) = opacities.get(&body.id) {
+            colorless += usize::from(!fade(&mut body.color, *opacity));
+        }
+    }
+    if transparent != 0 {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
+            "The opacity of a body is assumed to multiply the alpha of {transparent} body or face colour(s) that are transparent themselves (DR-4238)."
+        )));
+    }
+    if colorless != 0 {
+        losses.push(F3dLossCode::BodyOpacityNative.note(format!(
+            "{colorless} translucent body or bodies have no display colour to hold their opacity; it is retained natively."
+        )));
+    }
+    losses
 }
 
 fn apply_appearance_base_colors(ir: &mut CadIr) {

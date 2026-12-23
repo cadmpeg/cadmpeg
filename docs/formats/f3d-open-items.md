@@ -1940,13 +1940,15 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Need.** Controlled edits of each selection, the all-bends setting and settings input presence, plus a group containing several Unfold operations, must establish these associations.
 
-### SM-01. Bend line association and stationary role
+### SM-01. Bend stationary role and bend-line control bytes
 
-**Question.** How does a Bend scope associate each angular owner with a selected sketch line and its stationary region?
+**Question.** Which group of a Bend scope selects its stationary region, and what do the two control bytes of a bend-line record state?
 
-**Known.** The scope's ordered reference table contains construction groups, their members, and `BendAngle` owners. A role-`0x10` group carries a face selection. `BendRadius` parameters carry explicit radius overrides. The projection associates each angular owner with the group two references before it and interprets the role-`0x10` group as the stationary face. `feature.bend-stationary-role-assumed` identifies the stationary reading. Missing angular definitions and unresolved rule radii carry `feature.design-operand-omitted`. Multiple explicit radii carry `feature.design-operand-omitted`. A `BendAngle` definition with an absent owner frame binds through its owner backlink and the preceding singleton role-`0x21` group/member pair. A scoped cached owner following that pair supplies radians when its definition is absent with `feature.design-operand-omitted`.
+**Known.** The control bytes of a bend-line record are `01 00`. The scope's ordered reference table contains construction groups, their members, and `BendAngle` owners. A role-`0x10` group carries a face selection. `BendRadius` parameters carry explicit radius overrides. The projection interprets the role-`0x10` group as the stationary face. `feature.bend-stationary-role-assumed` identifies the stationary reading. Missing angular definitions and unresolved rule radii carry `feature.design-operand-omitted`. Multiple explicit radii carry `feature.design-operand-omitted`. A `BendAngle` definition with an absent owner frame binds through its owner backlink and the preceding singleton role-`0x21` group/member pair. A scoped cached owner following that pair supplies radians when its definition is absent with `feature.design-operand-omitted`.
 
-**Need.** A controlled Bend with reordered sketch-line selections, independent angle changes, a changed stationary region, and a document-rule radius change.
+**Need.** A controlled Bend with a changed stationary region and a document-rule radius change, and one with its bend relief off.
+
+**Note.** The decoder takes the angle of each line from its bend-line record. Where a scope has no bend-line records that read, or they disagree with the reference table, it takes the angle from the owner that follows the line group in the table and reports `feature.bend-line-owner-order-assumed`. The native record keeps the control bytes and the position of each line. The position is the `zone` of the neutral Bend; a Bend whose lines store different positions or a position above 2, or whose bend-line records do not read, has no zone and reports `feature.design-operand-omitted`.
 
 ### DR-160. EdgeFlange corner controls
 
@@ -2060,19 +2062,19 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 ### DR-144. Flag bytes of the discriminated parameter expression trailers
 
-**Question.** What do the first four of the five flag bytes in the nine-byte and ten-byte expression trailers of a discriminated parameter frame state, and which of them is the driven flag?
+**Question.** What do the first four of the five flag bytes in the nine-byte and ten-byte expression trailers of a discriminated parameter frame state, and which of them is the driven flag? What do the first and the fourth flag byte of the wide expression trailer state?
 
-**Known.** `f3d.md` §3.1 "The form of an indexed parameter record follows the version of its type" gives both trailers. Each ends with five flag bytes, each `0` or `1`, and the last is the document flag. The five flag bytes correspond position by position to the five-byte expression trailers of the version-5 compact forms: at each flag byte that a nine-byte or ten-byte trailer sets, parameters of the same source kinds set the same byte of the version-5 trailer. The first flag byte is set on some `TangencyWeight` feature inputs and on no other parameter. The first byte of the version-5 trailer, the opaque flag of the compact owned trailer, is set on some `TangencyWeight` parameters and on some driving dimension parameters. The fourth flag byte is set on dimension parameters with a null owner reference, and the fourth byte of the version-5 trailer is set on null-owner dimension parameters. The second byte of the version-5 trailer is the driven flag of the compact owned trailer, and it is set exactly on the parameters of dimensions whose frame stores style byte `1`. The reading of this item is that the second flag byte is the driven flag. No nine-byte or ten-byte trailer sets the second or the third flag byte, and no Design stream with these trailers holds a dimension frame with style byte `1`. In the nine-byte trailer the first four flag bytes are zero, and every parameter with a null owner reference sets its document flag. The null-owner dimension parameters of the ten-byte trailer clear it. Every frame with a set flag byte has the same remaining grammar as a frame with zero flag bytes. The decoder reads the second flag byte of a parameter that is not a document parameter as its driven flag and reports `parameter.driven-flag-assumed` for each stream with a decoded parameter that sets it. It keeps the other flag bytes unprojected and reports `parameter.trailer-flag-uninterpreted` for each stream with a decoded parameter that sets one of them.
+**Known.** `f3d.md` §3.1 "The form of an indexed parameter record follows the version of its type" gives both trailers. Each ends with five flag bytes, each `0` or `1`, and the last is the document flag. The five flag bytes correspond position by position to the five-byte expression trailers of the version-5 compact forms: at each flag byte that a nine-byte or ten-byte trailer sets, parameters of the same source kinds set the same byte of the version-5 trailer. The first flag byte is set on some `TangencyWeight` feature inputs and on no other parameter. The first byte of the version-5 trailer, the opaque flag of the compact owned trailer, is set on some `TangencyWeight` parameters and on some driving dimension parameters. The fourth flag byte is set on dimension parameters with a null owner reference, and the fourth byte of the version-5 trailer is set on null-owner dimension parameters. The second byte of the version-5 trailer is the driven flag of the compact owned trailer, and it is set exactly on the parameters of dimensions whose frame stores style byte `1`. The reading of this item is that the second flag byte is the driven flag. No nine-byte or ten-byte trailer sets the second or the third flag byte, and no Design stream with these trailers holds a dimension frame with style byte `1`. In the nine-byte trailer the first four flag bytes are zero, and every parameter with a null owner reference sets its document flag. The null-owner dimension parameters of the ten-byte trailer clear it. The wide expression trailer stores a flag byte before its driven flag and a flag byte between its favorite flag and its document flag. The first of them is set on `TangencyWeight` and other feature inputs that have an owner, and on no dimension parameter. The other is set on dimension parameters and feature inputs with a null owner reference, and on the owned diameter dimension of some cylinder primitives. These are the first and the fourth flag byte of the shorter trailers by the parameters that set them, with the driven flag directly after the first in the wide trailer. Every frame with a set flag byte has the same remaining grammar as a frame with zero flag bytes. The decoder reads the second flag byte of a parameter that is not a document parameter as its driven flag and reports `parameter.driven-flag-assumed` for each stream with a decoded parameter that sets it. It keeps the other flag bytes, also those of the wide trailer, unprojected and reports `parameter.trailer-flag-uninterpreted` for each stream with a decoded parameter that sets one of them.
 
 **Need.** A writer of a driven dimension's parameter in either trailer must set the driven flag. The parameter of a dimension frame with style byte `1`, in a stream whose parameters use the nine-byte or ten-byte trailer, would settle its position.
 
-**Conflict.** The comment expression trailer and the last five bytes of the wide expression trailer are the driven flag, a zero byte, the favorite flag, a zero byte, and the document flag. If the five flag bytes align with them, the first flag byte is the driven flag and the third is the favorite flag. Under that alignment the `TangencyWeight` feature inputs that set the first flag byte are driven, and the fourth flag byte, which null-owner dimension parameters set, is a zero byte.
+**Conflict.** The comment expression trailer is the driven flag, a zero byte, the favorite flag, a zero byte, and the document flag, and the last five bytes of the wide expression trailer are the driven flag, a zero byte, the favorite flag, the fourth flag byte, and the document flag. If the five flag bytes align with them, the first flag byte is the driven flag and the third is the favorite flag. Under that alignment the `TangencyWeight` feature inputs that set the first flag byte are driven, but the wide trailer stores the flag byte of these parameters before its driven flag.
 
 ### DR-1007. Header flag of a discriminated parameter record
 
 **Question.** Does the header flag state that a sheet-metal rule holds the parameter, and what sets the byte at the same offset of a compact document parameter?
 
-**Known.** `f3d.md` §3.1 "The form of an indexed parameter record follows the version of its type" places the flag in the discriminated form. A parameter that sets it is a `Thickness` parameter with the null owner, a ten-byte expression trailer of zero bytes, and an empty text value. A sheet-metal rule record, type `B42ED662-8999-4C1B-A744-759D1D446D55`, references each parameter that sets the flag and no parameter that clears it. A `Thickness` parameter that a timeline item owns clears the flag. The compact forms store a byte at the same offset, the eleventh of their fifteen zero bytes. It is `1` in each `Thickness` parameter that a rule record references. It is also `1` in some document parameters that an occurrence-source record of type `8ACBA2E5-5A4C-4438-8351-276DE96E6982` references, and `0` in other document parameters that such a record references. A frame that sets the byte closes the grammar of its form with the byte read as `0`.
+**Known.** `f3d.md` §3.1 "The form of an indexed parameter record follows the version of its type" places the flag in the discriminated form. A parameter that sets it is a `Thickness` parameter with the null owner, a ten-byte or a wide expression trailer of zero bytes, and an empty text value. A sheet-metal rule record, type `B42ED662-8999-4C1B-A744-759D1D446D55`, references each parameter that sets the flag and no parameter that clears it. A `Thickness` parameter that a timeline item owns clears the flag. The compact forms store a byte at the same offset, the eleventh of their fifteen zero bytes. It is `1` in each `Thickness` parameter that a rule record references. It is also `1` in some document parameters that an occurrence-source record of type `8ACBA2E5-5A4C-4438-8351-276DE96E6982` references, and `0` in other document parameters that such a record references. A frame that sets the byte closes the grammar of its form with the byte read as `0`.
 
 **Need.** A discriminated parameter that sets the flag in a stream with no rule record that references it, or the stored property that separates the compact document parameters that set the byte from those that clear it.
 
@@ -2584,6 +2586,14 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** Class tags are local to a stream, so a class value does not identify a frame layout.
 
+### DR-4238. Body display members outside type version `19`, and the opacity of coloured faces and transparent appearances
+
+**Question.** Do the display flag and the opacity of a body-presentation record of a type version other than `19` have the meaning that they have in version `19`? Does the opacity of a body apply to the faces that have an appearance of their own? How does the opacity combine with an appearance that is transparent itself?
+
+**Known.** `f3d.md` §3.1 "A body-presentation record of type" gives the members and their meaning in version `19`. Records of versions `13` to `18` store members of the same form at the same place, with a flag of `0` or `1` and an opacity from `0` to `1`. Records of version `10` store the flag in the same form and u32 `0` in the place of the opacity. The decoder applies the version `19` meaning from version `13` on and leaves the members of lower versions unread. It multiplies the opacity into the alpha of the display colours of the body and of its painted faces. It charges `appearance.body-display-assumed` for a body that a record of a version other than `19` hides or makes translucent, for painted faces of a translucent body, and for a transparent colour of a translucent body or of its faces. A visibility edit of a body with a record of a version other than `19` writes the hidden flag of the browser node and the display flag, and charges `writer.body-display-assumed` when the display flag changes. The native body-visibility record keeps the flag, the opacity, and the record version.
+
+**Need.** A design with a hidden body and a translucent body, saved by a Fusion version that writes a body-presentation record of versions `13` to `18`, with the display state of each body. The same design with a record of a version above `19`. A design with a painted face on a body of opacity `0.5`, and a design with a transparent appearance on a body of opacity `0.5`, each with the display that Fusion shows.
+
 ### DR-201. Byte after the hidden flag of a Combine browser node
 
 **Question.** What does the byte after the hidden flag of a browser node named by an operand-list `Combine` state?
@@ -2765,6 +2775,16 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 **Need.** Controlled linear dimensions with and without a dependent dimension must establish the relation between the containing companion, the explicit owner reference, and the following parameter and owner records.
 
 **Conflict.** None.
+
+### DR-4322. Companion of the records after a parameter with the null owner
+
+**Question.** To which parameter companion do the locus groups, the construction recipes and the other records between a dimension or feature-input parameter with the null owner and the next owned parameter belong?
+
+**Known.** A parameter with the null owner has no owner record and no companion. The locus groups after it name their Sketch and their loci, and no companion, owner or parameter. The owner role of a group with state mask `0` and a nonzero owner role states an auxiliary relation, which carries no dimensional parameter. A group with state mask `0x20` can carry the parameter of a linear dimension. An annotated dimension frame after it names the owner of its dimension. The order of the records is the same in the wide form and in the shorter forms. After a parameter of a shorter form, the decoder ends the payload of the companion before it. It reads the groups as sketch relations and each annotated frame without a containing companion, and it reads no locus pair there. After a parameter with the null owner, the wide expression trailer and document flag `0`, the payload of the companion before it continues to the next record that ends a payload. The groups, the locus pairs, the annotated frames and the recipes there belong to that companion. The decoder reports `parameter.companion-payload-assumed` for each stream with such a payload.
+
+**Need.** A stored reference from a companion to the records of its payload, or a design in which a record after a parameter with the null owner carries the value of the dimension before it.
+
+**Conflict.** The two readings differ in the containing companion of records with the same order.
 
 ### DR-240. Presentation frame whose label states another value
 
@@ -3203,7 +3223,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** What does the zero byte at offset 36 of a `MeshReduce` scope store?
 
-**Known.** `f3d.md` §3.1 "A `MeshReduce` scope stores the tolerance owner reference at offset 21" gives the fields around the byte, which follows the distribution selector. In a `MeshRemesh` scope, the preserve-boundaries Boolean follows the shape-preservation owner. The decoder reports another value of the byte as a nonstandard scope field with `feature.native-value-omitted`.
+**Known.** `f3d.md` §3.1 "A `MeshReduce` scope stores the tolerance owner reference at offset 21" gives the fields around the byte, which follows the distribution selector. In a `MeshRemesh` scope, the preserve-boundaries Boolean follows the shape-preservation owner. The decoder states the reduction and reports another value of the byte as a nonstandard scope field with `feature.design-operand-omitted`.
 
 **Need.** Reductions of a mesh with an open boundary that change one dialog option at a time.
 
@@ -3225,13 +3245,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which source member tail fields select face groups or subsets of a mesh body?
 
-**Known.** A source member contains a body reference followed by selection fields. The decoder retains source-group body references only for `MeshReduce` and `Convert Mesh` (`out.sources`); for other mesh operations it reports omitted membership with `feature.native-value-omitted` and keeps the feature native.
+**Known.** A source member contains a body reference followed by a marked reference, a u32 word, two GUID texts, a second u32 word, and further bytes. A member that takes a whole body stores the words `1` and `2`. The decoder keeps both words. It reads a member with the words `1` and `2` of a `MeshReduce`, `MeshSmooth`, `MeshReverseNormals` or `MeshRemove` as its whole mesh body and reports `feature.mesh-source-whole-body-assumed`. For a member with another tail, it keeps the feature native and reports `feature.design-operand-omitted`. It retains the members of `Convert Mesh`; for other mesh operations it reports omitted membership with `feature.native-value-omitted` and keeps the feature native.
 
 **Need.** Controlled saves with whole-body and face-group selections changed independently.
 
 **Conflict.** None.
 
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
+**Note.** `f3d.md` §3.1 gives the member through its body reference.
 
 ### DR-505. Mesh shell construction controls
 

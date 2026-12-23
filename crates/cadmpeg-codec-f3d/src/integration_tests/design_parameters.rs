@@ -118,6 +118,70 @@ fn a_parameter_with_the_header_flag_decodes_and_reports_the_flag() {
         .any(crate::test_support::parameter_frame_given_up));
 }
 
+/// A wide parameter frame that sets the header flag, or the first or the
+/// fourth flag byte of its trailer, decodes through the full decode and reports
+/// the flag.
+#[test]
+fn a_wide_parameter_with_an_uninterpreted_flag_decodes_and_reports_it() {
+    use crate::loss::F3dLossCode::{
+        ParameterHeaderFlagUninterpreted as Header, ParameterTrailerFlagUninterpreted as Trailer,
+    };
+    const TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
+    let first = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+    let fourth = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
+    for (kind, owner, header_flag, trailer, code) in [
+        ("Thickness", None, 1, [0; 11], Header),
+        ("TangencyWeight", Some(0x5d), 0, first, Trailer),
+        ("Linear Dimension-2", None, 0, fourth, Trailer),
+    ] {
+        let mut frame =
+            crate::design::test_support::parameter_record(owner, "1", kind, None, "d4", 1.0);
+        frame[21] = header_flag;
+        frame[22..26].copy_from_slice(&6u32.to_le_bytes());
+        frame.splice(22..22, [0; 4]);
+        let expression_end = if owner.is_some() { 50 } else { 40 } + 4 + 2;
+        frame.splice(expression_end..expression_end + 9, trailer);
+        let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+            &[(
+                TAIL_TYPE_GUID,
+                "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
+                3,
+                "CommonData",
+                &[19],
+            )],
+            &[],
+        );
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        write_synthetic_manifests(&mut zip, stored);
+        for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
+            zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)
+                .unwrap();
+            zip.write_all(&payload).unwrap();
+        }
+        let decoded = decode(zip.finish().unwrap().into_inner());
+        let native = f3d_native(decoded.ir());
+        let [parameter] = native.design_parameters.as_slice() else {
+            panic!("expected the one {kind} parameter");
+        };
+        assert_eq!(parameter.name(), "d4", "{kind}");
+        assert_eq!(parameter.source_kind(), kind);
+        assert_eq!(parameter.owner_record_index(), owner, "{kind}");
+        assert_eq!(parameter.driving(), None, "{kind}");
+        let losses = &decoded.report().losses;
+        assert!(
+            losses.iter().any(|loss| loss.code == code.kind()),
+            "{kind}: {losses:#?}"
+        );
+        assert!(
+            !losses
+                .iter()
+                .any(crate::test_support::parameter_frame_given_up),
+            "{kind}"
+        );
+    }
+}
+
 /// A discriminated parameter frame whose ten-byte trailer sets the second
 /// flag byte decodes through the full decode as driven and reports the
 /// driven-flag reading.
