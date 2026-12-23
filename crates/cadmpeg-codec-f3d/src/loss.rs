@@ -175,6 +175,9 @@ pub(crate) enum F3dLossCode {
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
     SketchFixedLineAssumed,
+    /// Circular sketch curves that store the fixed byte `1` and that project
+    /// to a planar sketch entity are read as fixed curves.
+    SketchFixedArcAssumed,
     /// Planar sketches with a scope placement frame whose translation is
     /// neither the foot of the design origin nor a `WorkPlane` origin with the
     /// same normal start their coordinates at the stored translation.
@@ -949,10 +952,9 @@ pub(crate) enum F3dLossCode {
     SketchPatternStateUnprojected,
     /// Sketch Geometry members set the byte-34 flag, which has no neutral sketch field.
     SketchGeometryFlagUnprojected,
-    /// Sketch curves store the tail pad byte of a fixed line but are circular
-    /// arcs, are lines that store no unit auxiliary normal, or are lines that
-    /// project to no planar sketch entity, so the reader emits no Fixed
-    /// relation for them.
+    /// Sketch curves store the fixed byte but are neither circular curves nor
+    /// lines that store a unit auxiliary normal, or project to no planar
+    /// sketch entity, so the reader emits no Fixed relation for them.
     SketchFixedLineUnprojected,
     /// A spatial sketch's closed-profile search stopped at a local cap.
     SketchProfileSearchCapped,
@@ -1754,6 +1756,7 @@ impl F3dLossCode {
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
+            Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
@@ -2889,6 +2892,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
@@ -3586,6 +3590,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
@@ -4429,6 +4434,7 @@ mod tests {
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-construction-assumed",
                 "sketch.fixed-line-assumed",
+                "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
