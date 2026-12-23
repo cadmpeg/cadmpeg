@@ -1038,7 +1038,7 @@ fn assumed_source_losses(derivations: &BTreeSet<&str>) -> Vec<LossNote> {
             ))
         })
         .collect::<Vec<_>>();
-    let rest = derivations.len().saturating_sub(ASSUMED_SOURCE_NOTES);
+    let rest = derivations.iter().skip(ASSUMED_SOURCE_NOTES).count();
     if rest != 0 {
         losses.push(code.note(format!(
             "{rest} further sketch derivation(s) take their source from their solved results in the same way."

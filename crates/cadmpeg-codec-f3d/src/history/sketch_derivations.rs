@@ -1984,8 +1984,9 @@ fn picked(
     }
 }
 
-/// The most comparisons of solved results with the entities of one model
-/// state.
+/// The most comparisons of the solved results of one derivation with the
+/// entities of one model state.
+// resource-cap: MAX_RESULT_COMPARISONS = 4
 const MAX_RESULT_COMPARISONS: usize = 1 << 24;
 
 /// Per-pass caches indexed by immutable entering history topology snapshot.
@@ -1994,7 +1995,6 @@ pub(crate) struct SketchDerivationCaches<'a> {
     face_recipes: SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
     topology_queries: TopologyQueryCache<'a>,
     edge_traces: SnapshotCache<'a, AsmHistoricalTopology, EdgeTraces>,
-    result_comparisons: WorkBudget,
     /// Whether the search for the entity that a recipe names stopped at its
     /// work limit.
     search_exhausted: bool,
@@ -2010,7 +2010,6 @@ impl Default for SketchDerivationCaches<'_> {
             face_recipes: SnapshotCache::default(),
             topology_queries: TopologyQueryCache::default(),
             edge_traces: SnapshotCache::default(),
-            result_comparisons: WorkBudget::new(MAX_RESULT_COMPARISONS),
             search_exhausted: false,
             live_faces: None,
             live_edges: None,
@@ -2047,7 +2046,7 @@ fn face_from_results<'a>(
         &topology.faces,
         &boundaries.boundaries,
         traces,
-        &caches.result_comparisons,
+        &WorkBudget::new(MAX_RESULT_COMPARISONS),
     )
 }
 
@@ -2090,7 +2089,7 @@ fn edge_from_results<'a>(
         &edges,
         &boundaries.boundaries,
         traces,
-        &caches.result_comparisons,
+        &WorkBudget::new(MAX_RESULT_COMPARISONS),
     )
 }
 
