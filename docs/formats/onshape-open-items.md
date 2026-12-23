@@ -316,7 +316,7 @@ Conflict: The opposite face reading moves the flange by one sheet thickness.
 
 Note: The decoder reads `OUTER` as the outer face on the edge, `INNER` as the inner face on the edge, and `distance` at a right angle from the intersection of the outer faces. Each reading charges `sheet-metal.flange-placement-assumed`. Another angle states no height datum.
 
-## ONSHAPE-050 — Part records without a name
+## ONSHAPE-4550 — Part records without a name
 
 Question: Which stored field links a part record that omits `name` to a final body of the exported STEP file?
 

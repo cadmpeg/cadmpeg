@@ -1413,7 +1413,6 @@ impl Structure<'_, '_> {
                 .get(&(document.clone(), element.clone(), name.into()))
                 == Some(&1)
         });
-        product.label = name.filter(|s| !s.trim().is_empty()).map(str::to_owned);
         let eid = text(instance, "elementId").map_err(Error::Decode)?;
         let local_document = self.index.local_document(instance);
         let pinned = self
@@ -1434,26 +1433,26 @@ impl Structure<'_, '_> {
                 .get(&(prefix.to_owned(), part_id.to_owned()))
                 .and_then(Option::as_ref)
         });
-        let matched = if external_body.is_some() {
-            external_body
-        } else if local_document && pinned && default_configuration {
-            name.filter(|_| unique_name)
-                .and_then(|name| {
-                    self.bodies
-                        .get(&(eid.into(), name.into()))
-                        .and_then(Option::as_ref)
-                })
-                .or(if single_part { single_body } else { None })
-        } else {
-            None
-        };
+        let local_bodies =
+            external_body.is_none() && local_document && pinned && default_configuration;
+        let named_body = name
+            .filter(|_| local_bodies && unique_name)
+            .and_then(|name| self.bodies.get(&(eid.into(), name.into())))
+            .and_then(Option::as_ref);
+        let matched = external_body
+            .or(named_body)
+            .or(single_body.filter(|_| local_bodies && single_part));
+        // The name of the instances is the name of the part only where it selects a body.
+        let label =
+            name.filter(|name| !name.trim().is_empty() && (!placed_name || named_body.is_some()));
+        product.label = label.map(str::to_owned);
         let studio_key = if external_body.is_some() {
             fetched.unwrap_or(eid)
         } else {
             eid
         };
         if let Some(body) = matched {
-            if placed_name && external_body.is_none() && !single_part {
+            if placed_name && named_body.is_some() {
                 self.report.push_coded(
                     &native,
                     OnshapeLossCode::AssemblyPartNameAssumed,
@@ -1479,8 +1478,7 @@ impl Structure<'_, '_> {
                         }
                         if body_count == 1 {
                             if studio_product.label.is_none() {
-                                studio_product.label =
-                                    name.filter(|s| !s.trim().is_empty()).map(str::to_owned);
+                                studio_product.label = label.map(str::to_owned);
                             }
                             self.claimed.insert(body.clone(), (studio_id.clone(), None));
                             return Ok((studio_id, None));
@@ -1489,7 +1487,7 @@ impl Structure<'_, '_> {
                             studio_product,
                             self.representation_names.entry(position).or_default(),
                             Some(part_id),
-                            name,
+                            label,
                             body,
                         )?;
                         studio_product
