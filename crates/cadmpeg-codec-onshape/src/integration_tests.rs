@@ -35,7 +35,9 @@ mod shell;
 mod snapshot;
 mod source_operands;
 mod split;
+mod suppressed_steps;
 mod surface;
+mod surface_extrude;
 mod sweep;
 mod thin_scope;
 mod thin_wall;
@@ -54,4 +56,7 @@ mod plain_queries;
 
 mod evaluations;
 
+mod symmetric_bound;
+
 mod parameter_values;
+mod solved_sketch;

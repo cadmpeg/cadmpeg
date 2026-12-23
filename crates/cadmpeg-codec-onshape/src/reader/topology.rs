@@ -688,6 +688,58 @@ impl<'a> Inputs<'a> {
         Ok(parts)
     }
 
+    /// Whether the state after the new body of `ordinal` has exactly two planes
+    /// parallel to the sketch plane, `depth` apart. Two planes with another
+    /// distance contradict the reading.
+    pub(super) fn symmetric_caps(
+        &self,
+        ordinal: usize,
+        normal: Option<[f64; 3]>,
+        depth: f64,
+    ) -> Mapping<bool> {
+        let Some(normal) = normal else {
+            return Ok(false);
+        };
+        let normal = unit(normal)?;
+        let path = format!("{}/bodydetails/{}.json", self.prefix, ordinal + 1);
+        let Ok(response) = self.bundle.json(&path) else {
+            return Ok(false);
+        };
+        let mut offsets = Vec::new();
+        for body in rows(response, "bodies")? {
+            for face in rows(body, "faces")? {
+                if face["surface"]["type"].as_str() != Some("PLANE") {
+                    continue;
+                }
+                let Some(frame) = face_sample("", face) else {
+                    continue;
+                };
+                if cross(unit(frame.direction)?, normal)
+                    .iter()
+                    .all(|v| v.abs() <= PROFILE_NORMAL_PARALLEL_TOLERANCE)
+                {
+                    offsets.push(
+                        frame
+                            .origin
+                            .into_iter()
+                            .zip(normal)
+                            .map(|(a, b)| a * b)
+                            .sum::<f64>(),
+                    );
+                }
+            }
+        }
+        offsets.sort_by(f64::total_cmp);
+        offsets.dedup_by(|a, b| (*a - *b).abs() <= PROFILE_PLANE_OFFSET_TOLERANCE_MM);
+        if offsets.len() != 2 {
+            return Ok(false);
+        }
+        if (offsets[1] - offsets[0] - depth).abs() > PROFILE_PLANE_OFFSET_TOLERANCE_MM {
+            return Err("SYMMETRIC endBound stored caps contradict depth as the total distance between caps parallel to the sketch plane".into());
+        }
+        Ok(true)
+    }
+
     /// The solid parts before and after the feature at `ordinal`. A body that is not a
     /// free solid is accounted for by its id, and the feature leaves each of them as it
     /// was; a sheet or composite body that the feature does not touch does not withhold

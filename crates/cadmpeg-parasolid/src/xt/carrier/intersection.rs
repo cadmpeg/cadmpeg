@@ -30,6 +30,7 @@ pub mod blend_bound_state;
 use blend_bound_state::BlendBoundState;
 pub mod chart_samples;
 pub mod limit_state;
+pub(crate) mod seam;
 pub mod support_uv_values;
 use support_uv_values::{SupportUvPacking, SupportUvValues};
 

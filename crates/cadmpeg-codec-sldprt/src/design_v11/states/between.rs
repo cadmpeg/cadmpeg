@@ -8,6 +8,7 @@ mod caps;
 mod hole_start;
 mod join;
 mod name_order;
+mod radius_law;
 mod resolved;
 
 #[cfg(test)]
@@ -196,6 +197,25 @@ pub(in crate::design_v11) fn apply_plane_starts(
         })
         .collect::<Vec<_>>();
     hole_start::apply_plane_starts(features, &carriers, current, sketches, entities)
+}
+
+/// State the radius law of each variable fillet whose blend in `geometry`
+/// proves it, and mark it in `annotations` as derived. `makers` holds the
+/// position in `features` of the feature that made each face.
+pub(in crate::design_v11) fn apply_radius_laws(
+    features: &mut [Feature],
+    makers: &HashMap<&FaceId, usize>,
+    geometry: &Topology,
+    annotations: &mut Annotations,
+) -> Result<(), CodecError> {
+    let stated =
+        radius_law::apply(features, makers, geometry).map_err(CodecError::ResourceLimit)?;
+    let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+    for (feature, field) in stated {
+        builder.derived_field(&feature, field);
+    }
+    *annotations = builder.build();
+    Ok(())
 }
 
 /// Emit a named loss when any fillet or chamfer edge selected by generated
@@ -878,7 +898,13 @@ impl Reader<'_, '_> {
         let prefix = joined.prefix.clone();
         std::thread::scope(|scope| {
             for _ in 0..workers {
-                scope.spawn(|| queue.work(Some(self.solves), &read, &prefix));
+                if std::thread::Builder::new()
+                    .name("cadmpeg-state".to_owned())
+                    .spawn_scoped(scope, || queue.work(Some(self.solves), &read, &prefix))
+                    .is_err()
+                {
+                    break;
+                }
             }
             let _closing = Closing(&queue);
             let ahead = Ahead {

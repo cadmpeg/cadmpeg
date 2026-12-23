@@ -61,10 +61,16 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
     FeatureNavigatorTailUnread,
+    FeatureUnlisted,
+    FeatureFlatSectionUnread,
+    FeatureSynchronousEmptyAssumed,
+    FeatureSheetCutoutAssumed,
+    FeatureBodySourceUnread,
     FeatureOperandsPending,
     FeatureKindUnknown,
     FeaturePartCopyAssumed,
     FeaturePartCopyUnread,
+    FeatureBooleanTargetAssumed,
     FeatureRollbackUnread,
     FeatureFolderUnread,
     FeatureFolderNameUnread,
@@ -76,14 +82,22 @@ pub(crate) enum SolidEdgeLossCode {
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
     SketchDeletedMemberAssumed,
+    SketchPatternProfileAssumed,
+    SketchPatternLinkNotTransferred,
+    SketchCurrentMemberAssumed,
+    SketchSharedCurveLinkNotTransferred,
     FeatureExtentUnread,
     FeatureRevolveSenseAssumed,
+    FeatureRevolveAngleAssumed,
+    FeatureLoftGuidesAssumed,
     FeatureProfileSideAssumed,
     FeatureOpenProfileSideUnread,
     FeatureOpenProfileSideAssumed,
     FeatureKeyPointPickAssumed,
     FeatureKeyPointSidesAssumed,
     FeatureLimitPlanesAssumed,
+    FeatureLimitOrderAssumed,
+    FeatureLimitBodyAssumed,
     FeatureProfileCombinationAssumed,
     FeaturePlaneConstructionAssumed,
     FeaturePlaneUnread,
@@ -99,6 +113,11 @@ pub(crate) enum SolidEdgeLossCode {
     FeaturePatternUnread,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
+    FeatureConstructionExtrudeAssumed,
+    FeatureConstructionExtrudeUnread,
+    FeatureConstructionIntersectionAssumed,
+    FeatureConstructionIntersectionUnread,
+    FeatureSweepCurvePathAssumed,
     FeatureMirrorLayoutAssumed,
     FamilyMemberUnread,
     FamilyReplacementAssumed,
@@ -107,10 +126,13 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyGroundingUnread,
     AssemblyStorageUnread,
     AssemblyOccurrenceUnread,
+    AssemblyOccurrenceNameUnread,
     AssemblyReferenceTailShifted,
     AssemblyOccurrenceOrderAssumed,
+    AssemblyCollectionFormAssumed,
     AssemblyReferenceUnread,
     AssemblyVisibilityUnread,
+    AssemblyVisibilityFormAssumed,
     AssemblyPatternUnread,
     SheetMetalRuleUnread,
     SheetMetalBendMethodUnread,
@@ -120,6 +142,7 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalFlangeFieldUnread,
     SheetMetalHemFieldUnread,
     SheetMetalContourFlangeUnread,
+    SheetMetalContourThicknessAssumed,
     SheetMetalBendOperandUnread,
     SheetMetalCornerFieldUnread,
     AssemblyRelationUnread,
@@ -130,6 +153,7 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyRelationNotTyped,
     AssemblyGroundDisagrees,
     PartitionIncomplete,
+    PartitionOtherUnread,
     PrimaryStateAssumed,
     SurfaceTorusSheetUnresolved,
     SurfaceTorusSheetAssumed,
@@ -177,6 +201,7 @@ pub(crate) enum SolidEdgeLossCode {
     BodyRoleAssumed,
     BodyDisplayUnread,
     BodyNameAssumed,
+    BodyDisplayAssumed,
 }
 }
 
@@ -352,12 +377,31 @@ impl SolidEdgeLossCode {
                 "feature.navigator-tail-unread",
                 LossTaxonomy::RecordNotTyped,
             ),
+            Self::FeatureSynchronousEmptyAssumed => (
+                "feature.synchronous-empty-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureSheetCutoutAssumed => (
+                "feature.sheet-cutout-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureUnlisted => ("feature.unlisted", LossTaxonomy::RecordNotTyped),
+            Self::FeatureFlatSectionUnread => {
+                ("feature.flat-section-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeatureBodySourceUnread => {
+                ("feature.body-source-unread", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureOperandsPending => {
                 ("feature.operands-pending", LossTaxonomy::RecordNotTyped)
             }
             Self::FeaturePartCopyAssumed => {
                 ("feature.part-copy-assumed", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureBooleanTargetAssumed => (
+                "feature.boolean-target-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeaturePartCopyUnread => {
                 ("feature.part-copy-unread", LossTaxonomy::RecordNotTyped)
             }
@@ -398,6 +442,14 @@ impl SolidEdgeLossCode {
                 "feature.revolve-sense-assumed",
                 LossTaxonomy::CarrierAxisInferred,
             ),
+            Self::FeatureRevolveAngleAssumed => (
+                "feature.revolve-angle-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureLoftGuidesAssumed => (
+                "feature.loft-guides-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureKeyPointSidesAssumed => (
                 "feature.key-point-sides-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -406,6 +458,13 @@ impl SolidEdgeLossCode {
                 "feature.limit-planes-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeatureLimitOrderAssumed => (
+                "feature.limit-order-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureLimitBodyAssumed => {
+                ("feature.limit-body-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureKeyPointPickAssumed => (
                 "feature.key-point-pick-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -463,12 +522,36 @@ impl SolidEdgeLossCode {
                 "feature.construction-offset-unread",
                 LossTaxonomy::RecordNotTyped,
             ),
+            Self::FeatureConstructionExtrudeAssumed => (
+                "feature.construction-extrude-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureConstructionExtrudeUnread => (
+                "feature.construction-extrude-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureConstructionIntersectionAssumed => (
+                "feature.construction-intersection-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureConstructionIntersectionUnread => (
+                "feature.construction-intersection-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureSweepCurvePathAssumed => (
+                "feature.sweep-curve-path-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
             Self::FeaturePatternSenseUnread => {
                 ("feature.pattern-sense-unread", LossTaxonomy::RecordNotTyped)
             }
             Self::AssemblyOccurrenceOrderAssumed => (
                 "assembly.occurrence-order-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyCollectionFormAssumed => (
+                "assembly.collection-form-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::AssemblyReferenceTailShifted => (
@@ -484,12 +567,20 @@ impl SolidEdgeLossCode {
             Self::AssemblyOccurrenceUnread => {
                 ("assembly.occurrence-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::AssemblyOccurrenceNameUnread => (
+                "assembly.occurrence-name-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::AssemblyReferenceUnread => {
                 ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
             }
             Self::AssemblyVisibilityUnread => (
                 "assembly.visibility-unread",
                 LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyVisibilityFormAssumed => (
+                "assembly.visibility-form-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::AssemblyOldListAssumed => {
                 ("assembly.old-list-assumed", LossTaxonomy::DecodeDiagnostic)
@@ -528,6 +619,10 @@ impl SolidEdgeLossCode {
             Self::SheetMetalHemFieldUnread => {
                 ("sheet-metal.hem-field-unread", LossTaxonomy::RecordNotTyped)
             }
+            Self::SheetMetalContourThicknessAssumed => (
+                "sheet-metal.contour-thickness-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SheetMetalContourFlangeUnread => (
                 "sheet-metal.contour-flange-unread",
                 LossTaxonomy::RecordNotTyped,
@@ -564,6 +659,10 @@ impl SolidEdgeLossCode {
                 "sketch.deleted-member-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchCurrentMemberAssumed => (
+                "sketch.current-member-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SketchArcDirectionAssumed => (
                 "sketch.arc-direction-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -571,6 +670,18 @@ impl SolidEdgeLossCode {
             Self::SketchEmptyMemberAssumed => (
                 "sketch.empty-member-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchPatternProfileAssumed => (
+                "sketch.pattern-profile-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchPatternLinkNotTransferred => (
+                "sketch.pattern-link-not-transferred",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchSharedCurveLinkNotTransferred => (
+                "sketch.shared-curve-link-not-transferred",
+                LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::SketchStandaloneAssumed => {
                 ("sketch.standalone-assumed", LossTaxonomy::DecodeDiagnostic)
@@ -582,6 +693,7 @@ impl SolidEdgeLossCode {
             Self::PartitionIncomplete => {
                 ("partition.incomplete", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::PartitionOtherUnread => ("partition.other-unread", LossTaxonomy::RecordNotTyped),
             Self::SurfaceTorusSheetUnresolved => (
                 "surface.torus-sheet-unresolved",
                 LossTaxonomy::GeometryNotTransferred,
@@ -714,6 +826,9 @@ impl SolidEdgeLossCode {
                 ("body.display-unread", LossTaxonomy::MetadataNotTransferred)
             }
             Self::BodyNameAssumed => ("body.name-assumed", LossTaxonomy::MetadataNotTransferred),
+            Self::BodyDisplayAssumed => {
+                ("body.display-assumed", LossTaxonomy::MetadataNotTransferred)
+            }
             Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
             Self::ScaleBodyUnread => ("feature.scale-body-unread", LossTaxonomy::RecordNotTyped),
             Self::ScaleOriginUnread => {

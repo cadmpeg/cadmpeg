@@ -599,6 +599,7 @@ fn corner_round_loss_requires_a_unique_class_owner_and_native_source() {
     let (inventory, feature) = native_corner_round();
     let fillet = Operation::Fillet {
         sets: vec![FilletSet {
+            stations: Vec::new(),
             edges: EdgeRead::Native("synthetic-edges".to_owned()),
             radius: cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("radius"),
         }],

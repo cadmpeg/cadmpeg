@@ -869,6 +869,7 @@ mod tests {
             Operation::Hole(Hole {
                 entry: None,
                 placements: vec![placement],
+                direction_from_axis: false,
                 form,
                 diameter: Some(length(unit)),
                 depth: Some(depth(unit)),
@@ -933,6 +934,7 @@ mod tests {
             }),
             Operation::Shell {
                 removed: Faces::Unread,
+                removed_from_reference: false,
                 thickness: Some(length(unit)),
                 side: Some(cadmpeg_ir::design::options::WallSide::Inside),
             },

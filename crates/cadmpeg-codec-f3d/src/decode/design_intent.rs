@@ -115,6 +115,8 @@ pub(super) struct DesignNative {
     pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
     /// The ASM history of each parameter scope that binds one, by scope id.
     pub(super) scope_histories: std::collections::HashMap<String, String>,
+    /// The scopes that make or change bodies of which none is active.
+    pub(super) inactive_outputs: std::collections::BTreeSet<String>,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
     persistent_references: Vec<PersistentReference>,
@@ -179,6 +181,7 @@ impl DesignNative {
         let Self {
             body_history_tails: _,
             scope_histories: _,
+            inactive_outputs: _,
             parameters: _,
             asm_histories,
             asm_face_boundaries,
@@ -1072,9 +1075,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         ),
     );
     losses.extend(
-        crate::design::decode::placement_construction::work_planes::bind_feature_names(
+        crate::design::decode::placement_construction::work_planes::bind_constructed_planes(
             scan,
             &mut design.design_parameter_scopes,
+            &prereqs.design_types,
         ),
     );
     losses.extend(
@@ -1187,6 +1191,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scan,
         prereqs.design_sheet_metal_settings_given_up.iter().cloned(),
     )?);
+    losses.extend(crate::design::decode::sheet_metal_settings::assumptions(
+        &design.design_sheet_metal_settings,
+    ));
     losses.extend(
         crate::design::decode::operands::extrude_extent::report_missing_terminations(
             &design.design_parameter_scopes,
@@ -1798,7 +1805,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .tessellations
         .into_iter()
         .collect::<std::collections::HashMap<_, _>>();
+    let mut operations = mesh_records
+        .operations
+        .into_iter()
+        .collect::<std::collections::HashMap<_, _>>();
     for scope in &mut design.design_parameter_scopes {
+        scope.mesh_operation = operations.remove(&scope.id);
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
         scope.mesh_tessellation = tessellations.remove(&scope.id);
     }
@@ -1875,6 +1887,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .design_record_headers
         .retain(|header| !phase_one_headers.contains(header.id.as_str()));
     design.scope_histories = scope_histories;
+    design.inactive_outputs = bound_outputs.inactive;
     Ok(DesignOutputs {
         tail_nodes: Some(tails.nodes),
         native: design,
@@ -2229,11 +2242,13 @@ fn extend_related_design_records(
         scan,
         &mut design.design_parameter_scopes,
     )?;
-    crate::design::decode::body_consumers::mark_join_consumed_bodies(
-        scan,
-        &prereqs.design_body_bindings,
-        &mut design.design_parameter_scopes,
-    )?;
+    profile_losses.extend(
+        crate::design::decode::body_consumers::mark_join_consumed_bodies(
+            scan,
+            &prereqs.design_body_bindings,
+            &mut design.design_parameter_scopes,
+        )?,
+    );
     profile_losses.extend(
         crate::design::decode::operands::sketch_profiles::bind_sketch_profiles(
             scan,
@@ -2711,7 +2726,7 @@ fn extend_related_design_records(
         )?;
         (body_recipe_res, Ok(operands), Ok(owner_sources))
     };
-    body_recipe_res?;
+    profile_losses.extend(body_recipe_res?);
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
@@ -2893,18 +2908,27 @@ fn extend_related_design_records(
         let stream = crate::ids::native_scope(&entry.name);
         stream_lengths.insert(stream, bytes.len());
     }
+    let companion_inputs = crate::design::decode::parameters::ParameterCompanionInputs {
+        parameters: &prereqs.design_parameters,
+        owners: &prereqs.design_parameter_owners,
+        scopes: &design.design_parameter_scopes,
+        entities: &prereqs.design_entity_headers,
+        headers: &design.design_record_headers,
+        recipes: &prereqs.construction_recipes,
+        stream_lengths: &stream_lengths,
+    };
+    for (stream, count) in crate::design::decode::parameters::companions_past_a_parameter(
+        &design.design_parameter_companions,
+        &companion_inputs,
+    ) {
+        profile_losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
+            "{count} parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."
+        )));
+    }
     design.design_parameter_companions =
         crate::design::decode::parameters::bind_parameter_companion_payloads(
             std::mem::take(&mut design.design_parameter_companions),
-            &crate::design::decode::parameters::ParameterCompanionInputs {
-                parameters: &prereqs.design_parameters,
-                owners: &prereqs.design_parameter_owners,
-                scopes: &design.design_parameter_scopes,
-                entities: &prereqs.design_entity_headers,
-                headers: &design.design_record_headers,
-                recipes: &prereqs.construction_recipes,
-                stream_lengths: &stream_lengths,
-            },
+            &companion_inputs,
         );
     design.design_dimension_recipe_records =
         crate::design::decode::dimension_frames::decode_dimension_recipe_records(

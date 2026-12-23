@@ -15,8 +15,8 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::features::feature_id;
 use crate::test_support::{
-    mirror_document, mirror_document_listing, pattern_document, Member2d, MirrorSpec, PatternSpec,
-    ProfileFrame,
+    mirror_document, mirror_document_listing, mirror_of_mirror_document, pattern_document,
+    Member2d, MirrorSpec, PatternSpec, ProfileFrame, FIRST_COPY, SECOND_MIRROR,
 };
 use crate::SolidEdgeCodec;
 
@@ -553,4 +553,95 @@ fn an_unlisted_seed_is_refused_with_its_class() {
         .unwrap_err()
         .contains("ReferencePlaneObject"));
     assert!(super::seed_of(&cluster, &types, &listed, 9, 3).is_err());
+}
+
+/// The features that the second mirror of a two-mirror document repeats, or
+/// `None` when that mirror stays unresolved.
+fn second_mirror_seeds(result: &DecodeResult) -> Option<Vec<PickTarget>> {
+    let id = feature_id(SECOND_MIRROR);
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == id)
+        .unwrap();
+    let FeatureOperation::Pattern(pattern) = &feature.definition.operation else {
+        assert_eq!(
+            feature.definition.operation,
+            FeatureOperation::unresolved(OperationFamily::Pattern)
+        );
+        assert!(codes(result).contains(&"feature.pattern-unread".to_owned()));
+        return None;
+    };
+    assert!(matches!(pattern.layout, PatternLayout::Mirror(_)));
+    let PatternSeeds::Features { features, .. } = &pattern.seeds else {
+        panic!("expected feature seeds");
+    };
+    let Picks::Named(members) = &features.picks else {
+        panic!("expected named picks");
+    };
+    Some(
+        members
+            .as_slice()
+            .iter()
+            .map(|pick| pick.target.clone())
+            .collect(),
+    )
+}
+
+#[test]
+fn a_seed_that_is_the_copy_of_an_earlier_mirror_is_that_mirror() {
+    let result = decode(mirror_of_mirror_document(
+        &[10],
+        &[10, FIRST_COPY],
+        2,
+        &[10, 11, SECOND_MIRROR],
+    ));
+    assert_eq!(
+        second_mirror_seeds(&result).unwrap(),
+        [10, 11].map(|id| PickTarget::FeatureResult(feature_id(id)))
+    );
+    assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
+}
+
+#[test]
+fn all_copies_of_a_mirror_of_two_seeds_are_that_mirror_once() {
+    let result = decode(mirror_of_mirror_document(
+        &[10, 13],
+        &[FIRST_COPY + 1, FIRST_COPY],
+        2,
+        &[10, 13, 11, SECOND_MIRROR],
+    ));
+    assert_eq!(
+        second_mirror_seeds(&result).unwrap(),
+        [PickTarget::FeatureResult(feature_id(11))]
+    );
+}
+
+#[test]
+fn one_of_two_copies_of_a_mirror_leaves_the_seed_unread() {
+    let result = decode(mirror_of_mirror_document(
+        &[10, 13],
+        &[FIRST_COPY],
+        2,
+        &[10, 13, 11, SECOND_MIRROR],
+    ));
+    assert_eq!(second_mirror_seeds(&result), None);
+}
+
+#[test]
+fn a_copy_of_a_later_mirror_or_of_another_list_class_is_unread() {
+    for (list_form, listed) in [(2, [10, SECOND_MIRROR, 11]), (1, [10, 11, SECOND_MIRROR])] {
+        let result = decode(mirror_of_mirror_document(
+            &[10],
+            &[10, FIRST_COPY],
+            list_form,
+            &listed,
+        ));
+        assert_eq!(second_mirror_seeds(&result), None);
+    }
 }

@@ -6,6 +6,8 @@
 //! otherwise. The rows every sketch-driven item shares are here; each family
 //! adds its own.
 
+use std::cell::OnceCell;
+
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -26,6 +28,9 @@ use super::extrude::{self, ExtrudePlan};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::revolve::{self, RevolvePlan};
 use super::sketch::{Entity, PlannedSketch, SketchPlan};
+use body_faces::BodyFaces;
+
+pub(super) mod body_faces;
 
 /// The smallest linear tolerance the faces are checked with, in mm: the
 /// decoder's linear resolution.
@@ -321,8 +326,10 @@ pub(super) fn plan<'a>(
         }
         chain.push((position, feature, operation));
     }
+    let body_faces = OnceCell::new();
     let rows = |position: usize, feature: &'a FeatureId, body, items_before| Rows {
         target,
+        body_faces: &body_faces,
         scope,
         features,
         sketches,
@@ -404,8 +411,10 @@ pub(super) fn rolled_back<'a>(
     let feature = features[position];
     let operation =
         typed(target, feature).ok_or("the writer writes no rolled-back item of its family")?;
+    let body_faces = OnceCell::new();
     let rows = Rows {
         target,
+        body_faces: &body_faces,
         scope,
         features,
         sketches,
@@ -427,20 +436,18 @@ fn family_plan<'a>(
     parameters: &mut ParameterPlan,
     ordinal: u32,
 ) -> Result<Item<'a>, &'static str> {
-    let mut trial = parameters.clone();
-    let planned = match operation {
-        Typed::Extrude(operation) => extrude::plan(rows, operation, &mut trial, ordinal)
+    match operation {
+        Typed::Extrude(operation) => extrude::plan(rows, operation, parameters, ordinal)
             .map(|plan| Item::Extrude(Box::new(plan))),
-        Typed::Revolve(operation) => revolve::plan(rows, operation, &mut trial, ordinal)
+        Typed::Revolve(operation) => revolve::plan(rows, operation, parameters, ordinal)
             .map(|plan| Item::Revolve(Box::new(plan))),
-    }?;
-    *parameters = trial;
-    Ok(planned)
+    }
 }
 
 /// What the shared rows read.
 pub(super) struct Rows<'a, 'p> {
     pub(super) target: &'a CadIr,
+    body_faces: &'p OnceCell<BodyFaces<'a>>,
     scope: &'a DesignScope,
     features: &'p [&'a FeatureId],
     pub(super) sketches: &'p SketchPlan<'a>,
@@ -480,6 +487,11 @@ pub(super) struct Profiled<'a, 'p> {
 }
 
 impl<'a, 'p> Rows<'a, 'p> {
+    /// The faces and edges of the design's bodies, indexed on first use.
+    pub(super) fn body_faces(&self) -> &'p BodyFaces<'a> {
+        self.body_faces.get_or_init(|| BodyFaces::new(self.target))
+    }
+
     /// The shared rows of the profile in order; the first that fails names
     /// the reason: the profile `selection` is one region of one written
     /// sketch before the feature, on an origin plane and not mirrored.

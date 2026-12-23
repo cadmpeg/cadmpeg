@@ -1317,6 +1317,7 @@ mod tail_bodies {
 mod loft_sections;
 mod remove_body_tail;
 mod reverse_normal;
+mod stored_body_identity;
 mod unstored;
 
 mod extrude_extents {
@@ -1876,6 +1877,7 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 }
 
 mod body_tail_resolution;
+mod consumed_face_slots;
 mod datum_elements;
 mod ordered_feature_paths;
 mod paged_bits;
