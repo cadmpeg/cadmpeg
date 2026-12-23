@@ -502,17 +502,18 @@ fn root_entities(
         .collect()
 }
 
-/// Whether the naming spaces in the stream of the scope `id` are those of one
-/// component.
-fn sole_component(native: &F3dNative, id: &str) -> bool {
+/// The component of the naming spaces in the stream of the scope `id`, where all
+/// are those of one component.
+fn sole_component(native: &F3dNative, id: &str) -> Option<u64> {
     let mut components = native
         .design_component_naming_spaces
         .iter()
         .filter(|space| native_stream(&space.id) == native_stream(id))
         .map(|space| space.component_record_index);
+    let first = components.next()?;
     components
-        .next()
-        .is_some_and(|first| components.all(|component| component == first))
+        .all(|component| component == first)
+        .then_some(first)
 }
 
 /// The definition that owns the record `record_index` named `id`: for a joint
@@ -534,13 +535,15 @@ fn resolve(
         (Some(Some(component)), Some(ComponentHistoryNamespace::Component(_)) | None) => {
             Some(ComponentHistoryNamespace::Component(*component))
         }
-        (Some(None), Some(ComponentHistoryNamespace::Component(_)) | None)
-            if !sole_component(native, id) =>
-        {
-            losses.push(F3dLossCode::AssemblyJointOwnerUnread.note(format!(
-                "Scope {id} names no owner collection of one component; its feature leaves the component out, and a connector without an occurrence path is read in the definition of the design."
-            )));
-            return None;
+        (Some(None), Some(ComponentHistoryNamespace::Component(_)) | None) => {
+            if let Some(component) = sole_component(native, id) {
+                Some(ComponentHistoryNamespace::Component(component))
+            } else {
+                losses.push(F3dLossCode::AssemblyJointOwnerUnread.note(format!(
+                    "Scope {id} names no owner collection of one component; its feature leaves the component out, and a connector without an occurrence path is read in the definition of the design."
+                )));
+                return None;
+            }
         }
         (_, namespace) => namespace,
     };
