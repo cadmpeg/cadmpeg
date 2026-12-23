@@ -778,9 +778,9 @@ Parsed by:
 
 ## `shell_marked_slot_scope_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 27 B
+Spec §3.1 · layout: byte offsets · size: 26 B
 
-Offsets are relative to the primary indexed scope header. The marked prefix starts its wall slots at offset 26. The counted prefix stores its prefix byte at offset 26 and starts its wall slots at offset 27.
+Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 26.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thicken_shell.rs`
@@ -793,7 +793,25 @@ Parsed by:
 | 21 | 1 | `flag` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean |
 | 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | offsets 22 through 24 are zero, and offset 25 is `0` or `1` |
 | 25 | 1 | `slot_marker` | `u8` | little | spec | offsets 22 through 24 are zero, and offset 25 is `0` or `1` |
-| 26 | 1 | `marked_slots` | `u8` | little | spec | The slots start at offset 26 |
+
+## `shell_counted_slot_scope_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 27 B
+
+Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thicken_shell.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the primary indexed header |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix |
+| 20 | 1 | `feature_form` | `u8` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix · value `1` |
+| 21 | 1 | `flag` | `u8` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix |
+| 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix |
+| 25 | 1 | `slot_marker` | `u8` | little | spec | In the counted prefix, offsets 11 through 25 are those of the marked prefix |
+| 26 | 1 | `prefix_byte` | `u8` | little | spec | The counted prefix stores one prefix byte at offset 26 |
 
 ## `copy_paste_bodies_scope_prefix`
 
@@ -8480,30 +8498,15 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 14 B
 
-Offsets are relative to the end of the variable-length primary indexed header. Versioned optional references follow this prefix.
+Offsets are relative to the end of the variable-length primary indexed header. In versions 1 and 2 the optional references follow this prefix. Version 3 stores its optional references between the zero bytes and the mask.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 10 | 4 | `override_mask` | `u32` | little | spec | ten zero bytes and a u32 override mask |
+| 10 | 4 | `override_mask` | `u32` | little | spec | Version 2 then stores the u32 override mask |
 
 Unstated regions:
 
 - `0..10` (10 B): Ten zero bytes precede the override mask.
-
-## `sheet_metal_settings_leading_prefix`
-
-Spec §3.1 · layout: byte offsets · size: 33 B
-
-Offsets are relative to the end of the variable-length primary indexed header. The rule reference follows this prefix.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 10 | 11 | `leading_reference` | `bytes[11]` | little | spec | a present local reference where the mask-and-slots form stores its mask |
-| 21 | 12 | `zero_run_12` | `bytes[12]` | little | spec | twelve zero bytes. The rule reference follows |
-
-Unstated regions:
-
-- `0..10` (10 B): Ten zero bytes precede the leading reference.
 
 ## `sheet_metal_bend_radius_override_prefix`
 
@@ -8949,6 +8952,38 @@ Spec §3.1 · layout: byte offsets · size: 25 B
 | 0 | 11 | `header` | `bytes[11]` | little | spec | A class-365 whole-body member starts after its indexed header with ten zero bytes |
 | 11 | 10 | `zero_prefix` | `bytes[10]` | little | spec | A class-365 whole-body member starts after its indexed header with ten zero bytes |
 | 21 | 4 | `reference_count` | `u32` | little | spec | A class-365 whole-body member starts after its indexed header with ten zero bytes |
+
+## `recipe_selection_v2_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+The typed form of the reference is 51 bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/body_reference_tails.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | ten bytes in type version `2` and 11 bytes in type version `3` |
+| 21 | 1 | `flag_byte` | `u8` | little | spec | A flag byte `0` or `1` follows the run |
+| 22 | 11 | `nested_reference` | `bytes[11]` | little | spec | A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3` |
+
+## `recipe_selection_v3_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 34 B
+
+The typed form of the reference is 51 bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/body_reference_tails.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 11 | `zero_run` | `bytes[11]` | little | spec | ten bytes in type version `2` and 11 bytes in type version `3` |
+| 22 | 1 | `flag_byte` | `u8` | little | spec | A flag byte `0` or `1` follows the run |
+| 23 | 11 | `nested_reference` | `bytes[11]` | little | spec | A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3` |
 
 ## `body_consumer_browser_node_prefix`
 

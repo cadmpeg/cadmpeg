@@ -71,7 +71,7 @@ Three write paths apply depending on input state and target request:
 
 1. **Replay:** An unedited design whose document digest (`solidcraft_document_local_sha256`) matches the retained source image replays byte for byte.
 2. **In-place edit:** Supported parameter-expression edits patch the retained document in place.
-3. **Synthesis:** Source-less models or explicit target dialects (`solidcraft:container-1-v87` or `solidcraft:json-v87`) generate a format-87 design; unsupported edits and features are refused by name.
+3. **Synthesis:** Source-less models or explicit target dialects (`solidcraft:container-1-v87` or `solidcraft:json-v87`) generate a format-87 design; unsupported edits and features are refused by name. Suppressed occurrences are left out with a loss, with each component that only they reach. The remaining history becomes STEP imports when it cannot be separated from an omitted component.
 
 ## Documentation
 
