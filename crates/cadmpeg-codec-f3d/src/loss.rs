@@ -1326,7 +1326,7 @@ pub(crate) enum F3dLossCode {
     FeatureShellSlotOrderAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
     FeatureTrimMemberTypeAssumed,
-    /// The groups of a `BoundaryFill` scope whose operand lists are unread project as its tools.
+    /// The groups of a `BoundaryFill` scope that no read operand list names project as its tools.
     FeatureBoundaryFillToolsAssumed,
     /// An Extrude bounded-face operand drops fallback faces that one recipe operand contradicts.
     FeatureFaceOperandFallbackContradicted,

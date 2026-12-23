@@ -4929,27 +4929,25 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder reads the cylinder members, the counted reference and the matrix, and keeps the other references in the ordered reference table.
 
-### DR-596. BoundaryFill cell selection
+### DR-596. BoundaryFill cell on recompute
 
-**Question.** Which cell does a selected-cell record keep, and what do its first u32 and its side byte state?
+**Question.** Which cell does a recompute give where the stored result body is another cell than the selected-cell record describes? What do the first u32 and the side byte of the record state?
 
-**Known.** `f3d.md` §3.1 gives the record. The first u32 has the values `1` and `2`. For a plane whose normal is `+Z`, side `0` is the cell above the plane and side `1` is the cell below it.
+**Known.** `f3d.md` §3.1 gives the record, which describes the selected cell. With two overlapping solid tools `A` and `B`, a record of `A` ∩ `B` occurs with the result body `A` − `B`, and a record of `A` − `B` occurs with the result body `A` ∩ `B`. The first u32 has the values `1` and `2`. For a plane whose normal is `+Z`, side `0` is the cell above the plane and side `1` is the cell below it.
 
-**Need.** Controlled saves with two overlapping solid tools that select each cell in the Fusion user interface, and a save with a cell on each side of a plane with a reversed normal.
-
-**Conflict.** With two overlapping solid tools `A` and `B`, a record whose lists and faces describe `A` ∩ `B` occurs with the result body `A` − `B`, and a record that describes `A` − `B` occurs with the result body `A` ∩ `B`. A record that describes `B` − `A` occurs with that result body.
+**Need.** A recompute of a design whose record and result body differ, and a save with a cell on each side of a plane with a reversed normal.
 
 **Note.** The decoder states each cell as the number of its selected-cell record and reports `feature.design-operand-native`. An unread cell list reports `feature.design-operand-omitted`.
 
 ### DR-597. BoundaryFill tool bindings
 
-**Question.** Which tools does a `BoundaryFill` scope name when its operand lists do not read? Which body does a body group name when its member stores an empty persistent-reference table?
+**Question.** Which tools does a `BoundaryFill` scope name when its operand lists do not read? What does a group state that neither list names? Which body does a body group name when its member stores an empty persistent-reference table?
 
 **Known.** Every group that the two lists name is a tool. The sole body-recipe member of a body group whose two optional references are present can store an empty persistent-reference table. Such a member names no face that identifies its body.
 
-**Need.** The operand-list layout of the scopes that do not read, and the body that each `body_recipe_data` identity of a member with an empty table names.
+**Need.** The operand-list layout of the scopes that do not read, the use of a group outside the lists, and the body that each `body_recipe_data` identity of a member with an empty table names.
 
-**Note.** For unread lists, the decoder reads the members of every group of the scope as tools and reports `feature.boundary-fill-tools-assumed`. A null list entry reports `feature.design-operand-omitted`, and a tool without a neutral selection reports `feature.design-operand-native`.
+**Note.** The decoder reads the members of every group that no read list names as tools and reports `feature.boundary-fill-tools-assumed`. For unread lists, it does not state whether cells that touch merge. A null list entry reports `feature.design-operand-omitted`, and a tool without a neutral selection reports `feature.design-operand-native`.
 
 ### DR-598. BoundaryFill Boolean targets and control words
 

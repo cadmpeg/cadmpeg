@@ -10,7 +10,7 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 
 use crate::design_v11::body::tests::{
-    datum, entity, group, names, picks, scope, work_plane, Document, Stated,
+    datum, entity, group, names, noted_with, picks, scope, work_plane, Document, Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::boundary_fill::{
@@ -51,7 +51,7 @@ fn operands(cells: Vec<Option<NonZeroU32>>) -> DesignBoundaryFillOperands {
     DesignBoundaryFillOperands {
         body_groups: vec![NonZeroU32::new(100), NonZeroU32::new(110)],
         plane_tools: vec![NonZeroU32::new(120)],
-        settings: NonZeroU32::new(130).unwrap(),
+        settings: NonZeroU32::new(150).unwrap(),
         cells,
         removal: Some(DesignBoundaryFillRemoval {
             references: [Vec::new(), Vec::new()],
@@ -124,8 +124,30 @@ fn the_groups_of_a_fill_with_unread_lists_are_assumed_tools_and_no_cells() {
     assert_eq!(names(&fill.tools), [101, 111, 121]);
     assert_eq!(fill.cells.len(), 1);
     assert_eq!(fill.cells[0].picks, Picks::Unread);
+    assert_eq!(fill.merge, None);
     assert_eq!(fill.boolean, Some(Boolean::NewBody));
     assert_eq!(fill.tools_after, None);
+}
+
+#[test]
+fn a_group_that_no_list_names_is_an_assumed_tool() {
+    let [body, other, plane] = tools();
+    let unlisted = group(6, 130, &[131, 132], DesignOperandRole::BODIES_A);
+    let stated = filled(
+        Some(DesignBoundaryFill {
+            operation_word: 4,
+            operands: Some(operands(vec![NonZeroU32::new(140)])),
+        }),
+        [body, other, plane, unlisted],
+    );
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureBoundaryFillToolsAssumed,
+        "[130]"
+    ));
+    let fill = fill(&stated);
+    assert_eq!(names(&fill.tools), [101, 111, 121, 131, 132]);
+    assert_eq!(fill.cells.iter().map(names).collect::<Vec<_>>(), [[140]]);
 }
 
 #[test]

@@ -60,7 +60,7 @@ pub(super) fn boundary_fill(
         cells,
         regions: None,
         cap_planar: None,
-        merge: Some(Dimension::Literal(true)),
+        merge: operands.map(|_| Dimension::Literal(true)),
         tools_after,
         boolean: boolean.map(|op| match op {
             Some(op) => Boolean::Apply {
@@ -74,7 +74,8 @@ pub(super) fn boundary_fill(
     }))
 }
 
-/// The members of the body groups and the plane groups that the scope lists.
+/// The members of the body groups and the plane groups that the scope lists,
+/// then those of its other groups.
 fn listed_tools(operands: &DesignBoundaryFillOperands, source: &mut Source<'_>) -> SetSelection {
     let mut records = Vec::new();
     for (list, slot) in [
@@ -88,6 +89,23 @@ fn listed_tools(operands: &DesignBoundaryFillOperands, source: &mut Source<'_>) 
             }
         }
     }
+    let unlisted = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| !group.members().is_empty())
+        .map(|group| group.record_index)
+        .filter(|record| !records.contains(record))
+        .collect::<Vec<_>>();
+    if !unlisted.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureBoundaryFillToolsAssumed,
+            format_args!(
+                "the operand lists of the scope do not name the groups {unlisted:?}; their members are read as tools (DR-597)"
+            ),
+        );
+        records.extend(unlisted);
+    }
     source.listed(records, "the tools")
 }
 
@@ -96,7 +114,7 @@ fn assumed_tools(source: &mut Source<'_>) -> SetSelection {
     if !source.read.groups(source.scope).is_empty() {
         source.assume(
             F3dLossCode::FeatureBoundaryFillToolsAssumed,
-            "the operand lists of the scope are unread; the members of its groups are read as tools (DR-597)",
+            "the operand lists of the scope are unread; the members of its groups are read as tools, and whether cells that touch merge is not stated (DR-597)",
         );
     }
     source.role_members(|_| true, "the tools")
