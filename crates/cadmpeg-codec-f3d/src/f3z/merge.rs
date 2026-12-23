@@ -25,6 +25,19 @@ use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
 
+/// The name that a merge message gives the member path `path`.
+fn member_message_name<'a>(
+    archive: &super::archive::ArchiveSession,
+    table: Option<&XrefTable>,
+    path: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    let members = archive.members.keys().map(String::as_str);
+    xref::message_name(
+        path,
+        members.chain(table.into_iter().flat_map(XrefTable::paths)),
+    )
+}
+
 /// What the merge states beside the merged document.
 #[derive(Default)]
 pub(super) struct Stated {
@@ -394,10 +407,13 @@ impl MergeSession<'_, '_> {
         for placement in placements {
             let reference = placement.reference;
             let occurrence = placement.scope;
-            let label = xref::design_for(table, reference)
-                .map_or(reference.relative_path.as_str(), |design| {
-                    design.display_name.as_str()
-                });
+            let design = xref::design_for(table, reference);
+            let label = design.map_or(reference.relative_path.as_str(), |design| {
+                design.display_name.as_str()
+            });
+            let path_name =
+                member_message_name(self.archive, Some(table), reference.relative_path.as_str());
+            let message_label = design.map_or(&*path_name, |design| design.display_name.as_str());
             if self
                 .stack
                 .iter()
@@ -407,8 +423,7 @@ impl MergeSession<'_, '_> {
                     &mut parent_report.losses,
                     F3dLossCode::XrefCycle,
                     format_args!(
-                        "xref {label}: reference cycle through {}; the occurrence was not resolved",
-                        reference.relative_path
+                        "xref {message_label}: reference cycle through {path_name}; the occurrence was not resolved"
                     ),
                 );
                 continue;
@@ -449,8 +464,7 @@ impl MergeSession<'_, '_> {
                             &mut parent_report.losses,
                             F3dLossCode::XrefMemberMissing,
                             format_args!(
-                                "xref {label}: member {} is not present in the archive; the occurrence was not resolved",
-                                reference.relative_path
+                                "xref {message_label}: member {path_name} is not present in the archive; the occurrence was not resolved"
                             ),
                         );
                     }
@@ -631,8 +645,10 @@ impl MergeSession<'_, '_> {
                     )?;
                 }
                 for loss in &mut component_report.losses {
-                    loss.message =
-                        format!("xref {label}: {}", rescope_text(&loss.message, &occurrence));
+                    loss.message = format!(
+                        "xref {message_label}: {}",
+                        rescope_text(&loss.message, &occurrence)
+                    );
                     cadmpeg_ir::unknown::part::map_give_up(loss, |id| {
                         Ok(rescope_text(id, &occurrence))
                     })?;
@@ -709,8 +725,7 @@ impl MergeSession<'_, '_> {
                 .push((placement.parent.clone(), member.table.clone()));
             merged += descendants + 1;
             parent_report.notes.push(format!(
-                "xref {label}: merged {} as occurrence {occurrence} (shared definition; {descendants} nested occurrence(s))",
-                reference.relative_path
+                "xref {message_label}: merged {path_name} as occurrence {occurrence} (shared definition; {descendants} nested occurrence(s))"
             ));
         }
         Ok(merged)
@@ -747,7 +762,7 @@ impl MergeSession<'_, '_> {
         scope: &str,
     ) -> Result<Option<MemberDefinition>, CodecError> {
         let occurrence = scope.to_owned();
-        let label = path;
+        let name = member_message_name(self.archive, None, path);
         if self.failed.contains(path) {
             return Ok(None);
         }
@@ -776,7 +791,7 @@ impl MergeSession<'_, '_> {
                     &mut parent_report.losses,
                     F3dLossCode::XrefMemberMissing,
                     format_args!(
-                        "xref {label}: member {path} is not present in the archive; the occurrence was not resolved"
+                        "xref {name}: member {name} is not present in the archive; the occurrence was not resolved"
                     ),
                 );
             }
@@ -830,7 +845,7 @@ impl MergeSession<'_, '_> {
             body: mut component_report,
             source_fidelity: component_fidelity,
         } = component;
-        let definition = define_member(self.ctx, &mut component_ir, label, path)?;
+        let definition = define_member(self.ctx, &mut component_ir, path, path)?;
         self.linear_tolerances.insert(
             format!("{occurrence}@"),
             component_ir.tolerances.linear.get(),
@@ -940,7 +955,7 @@ impl MergeSession<'_, '_> {
             )?;
         }
         for loss in &mut component_report.losses {
-            loss.message = format!("xref {label}: {}", rescope_text(&loss.message, &occurrence));
+            loss.message = format!("xref {name}: {}", rescope_text(&loss.message, &occurrence));
             cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(rescope_text(id, &occurrence)))?;
         }
         parent_report.losses.append(&mut component_report.losses);
@@ -2130,7 +2145,7 @@ fn define_member(
             .product_definitions
             .retain(|definition| !definition.id.as_str().ends_with(STORED_FRAME_GROUP_SUFFIX));
     }
-    let (top_level, mut identity) = ir
+    let (top_level, mut identity, part_number, description) = ir
         .model
         .product_definitions
         .iter()
@@ -2141,7 +2156,12 @@ fn define_member(
                 Storage::File { document, .. } => document,
                 _ => ExternalDocument::default(),
             };
-            (root.occurrences, document)
+            (
+                root.occurrences,
+                document,
+                root.part_number,
+                root.description,
+            )
         })
         .unwrap_or_default();
     let owned = ir
@@ -2176,6 +2196,8 @@ fn define_member(
         definition.bodies.extend(bodies);
         definition.label = (!label.trim().is_empty()).then(|| label.to_owned());
         definition.occurrences.extend(top_level);
+        definition.part_number = part_number.or(definition.part_number.take());
+        definition.description = description.or(definition.description.take());
         definition.storage = storage;
         crate::tree::retarget_meshes(&mut ir.model, &crate::tree::file_root_id(), &id);
         return Ok(id);
@@ -2185,6 +2207,8 @@ fn define_member(
     definition.label = (!label.trim().is_empty()).then(|| label.to_owned());
     definition.bodies = bodies;
     definition.occurrences = top_level;
+    definition.part_number = part_number;
+    definition.description = description;
     ir.model.product_definitions.push(definition);
     crate::tree::retarget_meshes(&mut ir.model, &crate::tree::file_root_id(), &id);
     Ok(id)
@@ -3842,6 +3866,33 @@ mod tests {
             ir.model.product_definitions[0].bodies,
             [ir.geometry.bodies[0].id.clone()]
         );
+    }
+
+    #[test]
+    fn member_definition_keeps_the_part_number_and_description_of_the_member_root() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        for defined in [false, true] {
+            let mut ir = cadmpeg_ir::CadIr::empty();
+            ir.source = Some(member_source());
+            let root = crate::tree::file_root(&mut ir.model);
+            root.part_number = Some("P-7".to_owned());
+            root.description = Some("Plate".to_owned());
+            if defined {
+                ir.model
+                    .product_definitions
+                    .push(cadmpeg_ir::products::ProductDefinition::new(
+                        crate::ids::archive_product_definition_id(),
+                        cadmpeg_ir::products::Storage::Embedded,
+                    ));
+            }
+            let id = define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
+            let [definition] = ir.model.product_definitions.as_slice() else {
+                panic!("one definition")
+            };
+            assert_eq!(definition.id, id);
+            assert_eq!(definition.part_number.as_deref(), Some("P-7"));
+            assert_eq!(definition.description.as_deref(), Some("Plate"));
+        }
     }
 
     #[test]
