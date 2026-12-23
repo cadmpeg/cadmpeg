@@ -138,7 +138,7 @@ fn a_component_path_from_before_a_move_into_a_component_gives_no_pose() {
         assert_placements(&result, &[ORIGIN_A, OUTER, ("B", moved, X, Y)]);
         let superseded = messages(&result, F3dLossCode::LocalOccurrencePathPoseSuperseded);
         assert!(matches!(superseded[..], [message] if !message.contains("assumed")));
-        assert!(messages(&result, F3dLossCode::LocalOccurrencePathNumbersUnresolved).is_empty());
+        assert!(messages(&result, F3dLossCode::LocalOccurrencePathChainUnresolved).is_empty());
     }
 }
 
@@ -230,7 +230,7 @@ fn a_number_of_two_occurrences_leaves_the_record_applied_with_a_loss() {
             ("B", [30.0, -65.0, -28.0], X, Y),
         ],
     );
-    let unresolved = messages(&result, F3dLossCode::LocalOccurrencePathNumbersUnresolved);
+    let unresolved = messages(&result, F3dLossCode::LocalOccurrencePathChainUnresolved);
     assert!(
         matches!(unresolved[..], [message] if message.starts_with("1 component-path carrier(s)"))
     );
