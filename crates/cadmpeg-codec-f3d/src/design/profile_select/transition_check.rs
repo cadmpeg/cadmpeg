@@ -773,9 +773,9 @@ fn with_stored_holes(
 /// `regions` without each one that is a hole of the region around it, or that
 /// this region covers and no stored exterior ring names. `bounded` holds the
 /// first of `regions` as they are shown, when they state their own boundaries. A
-/// lost hole ring does not stand for a region that the `bounded` region around it
-/// leaves out, unless a stored part that closes covers that region and not the
-/// region around it.
+/// lost hole ring does not stand for a region that the nearest `bounded` region
+/// that stays around it leaves out, unless a stored part that closes covers that
+/// region and not the one around it.
 fn own_regions(
     regions: Vec<SketchProfileRegion>,
     bounded: &[SketchProfileRegion],
@@ -802,19 +802,22 @@ fn own_regions(
             .and_then(|ring| polygon_area_twice(ring))
             .map_or(0.0, |area| area.get().abs())
     };
-    let is_own = |index: usize| {
+    let is_own = |index: usize, own: &[bool]| {
         let Some(point) = inner_point(&rings[index]) else {
             return true;
         };
-        let around = (0..regions.len())
-            .filter(|other| {
-                size(&rings[*other]) > size(&rings[index])
-                    && rings[*other]
-                        .first()
-                        .is_some_and(|ring| point_in_polygon(point, ring))
-            })
-            .min_by(|a, b| size(&rings[*a]).total_cmp(&size(&rings[*b])));
-        let Some(around) = around else {
+        let nearest_around = |stays: &dyn Fn(usize) -> bool| {
+            (0..regions.len())
+                .filter(|other| {
+                    stays(*other)
+                        && size(&rings[*other]) > size(&rings[index])
+                        && rings[*other]
+                            .first()
+                            .is_some_and(|ring| point_in_polygon(point, ring))
+                })
+                .min_by(|a, b| size(&rings[*a]).total_cmp(&size(&rings[*b])))
+        };
+        let Some(around) = nearest_around(&|_| true) else {
             return true;
         };
         let (Some(curves), Some(exterior)) = (
@@ -827,6 +830,9 @@ fn own_regions(
             Inner::HoleAndRegion | Inner::Region => true,
             Inner::Part => !in_rings(point, &rings[around]),
             Inner::Hole => {
+                let Some(around) = nearest_around(&|other| own[other]) else {
+                    return true;
+                };
                 let beside = inner_point(&rings[around]);
                 let in_other_part = closed.iter().any(|part| {
                     in_rings(point, part) && beside.is_none_or(|beside| !in_rings(beside, part))
@@ -839,7 +845,13 @@ fn own_regions(
             }
         }
     };
-    let own = (0..regions.len()).map(is_own).collect::<Vec<_>>();
+    // The regions around a region are larger, so they are decided before it.
+    let mut largest_first = (0..regions.len()).collect::<Vec<_>>();
+    largest_first.sort_by(|a, b| size(&rings[*b]).total_cmp(&size(&rings[*a])));
+    let mut own = vec![false; regions.len()];
+    for index in largest_first {
+        own[index] = is_own(index, &own);
+    }
     Ok(regions
         .into_iter()
         .zip(own)

@@ -15,13 +15,15 @@ const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
 /// The circles of the Sketch: centre and radius. The first `LOOPS` are also one
-/// loop of the Sketch each. Circle 3 holds circle 4, which holds circle 0.
-const CIRCLES: [((f64, f64), f64); 5] = [
+/// loop of the Sketch each. Circle 3 holds circle 4, which holds circle 0, which
+/// holds circle 5.
+const CIRCLES: [((f64, f64), f64); 6] = [
     ((0.0, 3.5), 1.0),
     ((20.0, 0.0), 2.0),
     ((30.0, 0.0), 2.0),
     ((0.0, 0.0), 5.0),
     ((0.0, 3.5), 1.2),
+    ((0.0, 3.5), 0.5),
 ];
 const LOOPS: usize = 4;
 
@@ -276,6 +278,18 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
         };
         assert_eq!(profile, regions(vec![region(3, &[hole]), expected]));
     }
+    // The ring in the closed part is no region of the profile, and it does not
+    // keep the disc in its hole.
+    let shown = regions(vec![region(3, &[4]), region(0, &[5]), disc(5)]);
+    let rings = Stored {
+        absent: true,
+        hole_lost: vec![HashSet::new()],
+        ..stored(&[4], &[4], &[4], false)
+    };
+    let Checked::Assumed(profile) = check(&shown, rings) else {
+        panic!("an assumption: the closed part");
+    };
+    assert_eq!(profile, regions(vec![region(3, &[4]), disc(4)]));
 }
 
 /// The lost hole ring belongs to one region, and the inner loop is the closed
