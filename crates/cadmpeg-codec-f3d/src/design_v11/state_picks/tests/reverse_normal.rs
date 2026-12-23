@@ -8,18 +8,19 @@ fn reverse_normal_body_pick(
     entering_slot: Option<i64>,
     existing: Option<BodyId>,
 ) -> (cadmpeg_ir::design::selection::Picked, Vec<Mark>) {
-    let (pick, marks, losses) = reverse_normal_body_case(entering_slot, existing, None, false);
+    let (pick, marks, losses) = reverse_normal_body_case(entering_slot, existing, None, None, false);
     assert!(losses.is_empty(), "{losses:?}");
     (pick, marks)
 }
 
 /// The pick of a body operand that selects body 1 and whose other identity
-/// names the body `disputed`. `native` keeps the reversal in the terms of the
+/// names the body `disputed`, or that selects the face `face` alone. `native` keeps the reversal in the terms of the
 /// source, as for a scope that is not read.
 fn reverse_normal_body_case(
     entering_slot: Option<i64>,
     existing: Option<BodyId>,
     disputed: Option<i64>,
+    face: Option<i64>,
     native: bool,
 ) -> (
     cadmpeg_ir::design::selection::Picked,
@@ -73,8 +74,9 @@ fn reverse_normal_body_case(
     );
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
-    let mut operand = body_recipe(101, 0, Some(1));
+    let mut operand = body_recipe(101, 0, face.is_none().then_some(1));
     operand.disputed_body_slot = disputed;
+    operand.resolved_face_slot = face;
     records.design_body_recipe_operands.push(operand);
     let mut marks = Vec::new();
     let mut losses = Vec::new();
@@ -126,7 +128,7 @@ fn reverse_normal_binds_body_recipe_to_entering_body() {
 
 #[test]
 fn an_unread_reverse_normal_binds_its_body_in_the_terms_of_the_source() {
-    let (pick, marks, losses) = reverse_normal_body_case(Some(1), None, None, true);
+    let (pick, marks, losses) = reverse_normal_body_case(Some(1), None, None, None, true);
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(
         pick.resolved,
@@ -143,7 +145,7 @@ fn an_unread_reverse_normal_binds_its_body_in_the_terms_of_the_source() {
 
 #[test]
 fn a_body_that_the_link_and_the_clauses_dispute_is_reported() {
-    let (pick, marks, losses) = reverse_normal_body_case(Some(1), None, Some(2), false);
+    let (pick, marks, losses) = reverse_normal_body_case(Some(1), None, Some(2), None, false);
     assert_eq!(
         pick.resolved,
         Some(vec![EntityRef::Body(
@@ -165,6 +167,20 @@ fn reverse_normal_keeps_native_body_without_matching_entering_state() {
         assert!(pick.native.is_some());
         assert!(marks.is_empty());
     }
+}
+
+/// The reversal takes bodies, so an operand that selects a face alone resolves
+/// to nothing. The option of the native form takes any entity.
+#[test]
+fn a_reversal_resolves_no_face() {
+    let (pick, marks, _) = reverse_normal_body_case(Some(1), None, None, Some(1), false);
+    assert_eq!(pick.resolved, None);
+    assert!(marks.is_empty());
+    let (pick, _, _) = reverse_normal_body_case(Some(1), None, None, Some(1), true);
+    assert!(matches!(
+        pick.resolved.as_deref(),
+        Some([EntityRef::Face(_)])
+    ));
 }
 
 #[test]
