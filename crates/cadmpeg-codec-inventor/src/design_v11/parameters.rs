@@ -25,12 +25,14 @@ use crate::record_identity::{Located, RecordPayload};
 /// States the part's parameters from `admitted`, each read from its
 /// `PmDc` parameter, table, and unit records. Each takes its place in the
 /// member list of the one parameter table of `records` that names it, where
-/// the parameters of its owner come from one table.
+/// the parameters of its owner come from one table. A parameter of `counts`
+/// drives an instance count and is an integer.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     admitted: &[ReadParameter],
     records: super::ParameterRecords<'_>,
+    counts: &BTreeSet<&ParameterId>,
 ) -> Result<(), CodecError> {
     let super::ParameterRecords { parameters, tables } = records;
     let Some(part) = ir
@@ -65,13 +67,25 @@ pub(super) fn project(
     let places = positions(&placed_reads, &raw, tables);
     for parameter in admitted {
         ctx.charge_entities(1, "project Inventor v11 parameter")?;
-        let (kind, value) = (
-            kind_of(parameter.dimension),
-            parameter.number.map(ParameterValue::Number),
-        );
-        let unit = parameter.symbol.as_deref().and_then(unit);
+        let quantity = kind_of(parameter.dimension);
         let definition =
-            ParameterDefinition::Expression(expression(parameter, &by_id, &kinds, &kind));
+            ParameterDefinition::Expression(expression(parameter, &by_id, &kinds, &quantity));
+        let count = counts
+            .contains(&parameter.id)
+            .then(|| whole(parameter))
+            .flatten();
+        let (kind, unit, value) = match count {
+            Some(count) => (
+                ValueKind::Integer,
+                None,
+                Some(ParameterValue::Integer(count)),
+            ),
+            None => (
+                quantity,
+                parameter.symbol.as_deref().and_then(unit),
+                parameter.number.map(ParameterValue::Number),
+            ),
+        };
         ir.design.parameters.push(DesignParameter {
             id: parameter.id.clone(),
             scope: part.id.clone(),
@@ -101,6 +115,43 @@ fn kind_of(dimension: PmDcUnitDimension) -> ValueKind {
         PmDcUnitDimension::Angle => Quantity::ANGLE,
         PmDcUnitDimension::Dimensionless => Quantity::REAL,
     })
+}
+
+/// The parameters that drive the instance counts of the linear patterns of
+/// `nodes`.
+pub(super) fn count_parameters(nodes: crate::feature::node::Nodes<'_>) -> BTreeSet<&ParameterId> {
+    use crate::feature::operation::{Operation, PatternLaw};
+    nodes
+        .stated()
+        .filter_map(|(_, operation)| match operation {
+            Operation::Pattern {
+                law:
+                    PatternLaw::Linear {
+                        count_parameter,
+                        second,
+                        ..
+                    },
+                ..
+            } => Some([
+                count_parameter.as_ref(),
+                second
+                    .as_ref()
+                    .and_then(|axis| axis.count_parameter.as_ref()),
+            ]),
+            _ => None,
+        })
+        .flatten()
+        .flatten()
+        .collect()
+}
+
+/// The value of a dimensionless parameter whose value is a whole number.
+fn whole(parameter: &ReadParameter) -> Option<i64> {
+    let number = parameter.number?.get();
+    if parameter.dimension != PmDcUnitDimension::Dimensionless || number.fract() != 0.0 {
+        return None;
+    }
+    cadmpeg_core::convert::truncate_f64_to_i64(number)
 }
 
 /// A read parameter's identity for its place in a parameter table.

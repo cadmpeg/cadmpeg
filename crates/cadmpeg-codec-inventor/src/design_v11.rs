@@ -93,7 +93,13 @@ pub(crate) fn project(
     let parameters = records.parameters;
     let has_rules = !features.sheet_metal_styles.is_empty();
     project_history(ctx, ir, reads, has_rules, losses)?;
-    parameters::project(ctx, ir, reads.parameters, records)?;
+    parameters::project(
+        ctx,
+        ir,
+        reads.parameters,
+        records,
+        &parameters::count_parameters(reads.nodes),
+    )?;
     losses.extend(sketches::project(ctx, ir, reads)?);
     sketches::spatial::project(ctx, ir, spatial, features, reads.nodes, losses)?;
     finish(

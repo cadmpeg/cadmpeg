@@ -24,6 +24,10 @@ fn parameter(name: &str, text: &str, number: Option<f64>) -> ReadParameter {
 }
 
 fn project_parameters(parameters: &[ReadParameter]) -> CadIr {
+    project_counts(parameters, &BTreeSet::new())
+}
+
+fn project_counts(parameters: &[ReadParameter], counts: &BTreeSet<&ParameterId>) -> CadIr {
     let mut ir = root_part_ir();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -33,6 +37,7 @@ fn project_parameters(parameters: &[ReadParameter]) -> CadIr {
         &mut ir,
         parameters,
         super::super::ParameterRecords::default(),
+        counts,
     )
     .expect("projection");
     ir
@@ -175,6 +180,7 @@ fn declared_unit_joins_native_parameter_and_unit_records() {
         &mut ir,
         &[read],
         super::super::ParameterRecords::default(),
+        &BTreeSet::new(),
     )
     .expect("projection");
     assert_eq!(ir.design.parameters[0].unit, unit("in"));
@@ -249,6 +255,7 @@ fn a_parameter_is_placed_by_its_table_member_list() {
                 parameters: &[first.clone(), second.clone()],
                 tables,
             },
+            &BTreeSet::new(),
         )
         .expect("projection");
         let by_id = ir
@@ -287,4 +294,45 @@ fn non_part_read_parameters_without_design_records_are_reported() {
         &mut losses,
     );
     assert!(losses.is_empty());
+}
+
+/// A parameter that drives an instance count is an integer. A parameter that
+/// reads it keeps its neutral expression.
+#[test]
+fn a_count_parameter_is_an_integer() {
+    let mut count = parameter("count", "4 ul", Some(4.0));
+    count.dimension = PmDcUnitDimension::Dimensionless;
+    count.symbol = Some("ul".into());
+    let mut span = parameter("span", "count * 5 mm", Some(20.0));
+    span.dependencies.push(count.id.clone());
+    let reads = [count.clone(), span];
+    let ir = project_counts(&reads, &BTreeSet::from([&count.id]));
+    let [stated, span] = ir.design.parameters.as_slice() else {
+        panic!("two parameters");
+    };
+    assert_eq!(stated.kind, Some(ValueKind::Integer));
+    assert_eq!(stated.value, Some(ParameterValue::Integer(4)));
+    assert_eq!(stated.unit, None);
+    assert_eq!(text(stated).text, "4");
+    assert_eq!(span.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    assert_eq!(text(span).text, "$0 * 5[mm]");
+
+    let ir = project_parameters(&reads);
+    assert_eq!(
+        ir.design.parameters[0].kind,
+        Some(ValueKind::Quantity(Quantity::REAL))
+    );
+}
+
+#[test]
+fn a_length_or_a_fraction_is_no_count() {
+    for (dimension, value) in [
+        (PmDcUnitDimension::Length, 4.0),
+        (PmDcUnitDimension::Dimensionless, 4.5),
+    ] {
+        let mut read = parameter("count", "4", Some(value));
+        read.dimension = dimension;
+        let ir = project_counts(std::slice::from_ref(&read), &BTreeSet::from([&read.id]));
+        assert_eq!(ir.design.parameters[0].kind, Some(kind_of(dimension)));
+    }
 }
