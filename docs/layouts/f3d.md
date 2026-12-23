@@ -10083,7 +10083,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 76 B
 
-Offsets are relative to the end of the item kind. The form has no custom label.
+Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`

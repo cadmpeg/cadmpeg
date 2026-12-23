@@ -2454,7 +2454,7 @@ pub(in crate::design::decode) fn item_tail_flags(
     };
     let at = match form {
         ItemForm::Unslotted => typed_scope_tail(bytes, kind_end, paired_at, false, label)
-            .or_else(|| unslotted_scope_tail(tail)),
+            .or_else(|| unslotted_scope_tail(tail, label)),
         ItemForm::Slotted => plain(crate::layout::unslotted_item_tail::LEN + 1),
         ItemForm::Marked => plain(named_tail::LEN),
     }?;
@@ -2462,14 +2462,15 @@ pub(in crate::design::decode) fn item_tail_flags(
 }
 
 /// The timeline state offsets of the 76-byte tail, which is the plain 77-byte
-/// form without the zero byte of its null reference slot.
-fn unslotted_scope_tail(tail: &[u8]) -> Option<TailStateAt> {
+/// form without the zero byte of its null reference slot, after a custom label
+/// of `label` code units.
+fn unslotted_scope_tail(tail: &[u8], label: usize) -> Option<TailStateAt> {
     use crate::layout::unslotted_item_tail as unslotted;
-    let tail: &[u8; unslotted::LEN] = tail.try_into().ok()?;
-    let (before, after) = tail.split_at(unslotted::PREVIOUS_HISTORY_STATE_ID);
-    let mut slotted = [0; unslotted::LEN + 1];
-    slotted[..before.len()].copy_from_slice(before);
-    slotted[before.len() + 1..].copy_from_slice(after);
+    if tail.len() != unslotted::LEN + 2 * label {
+        return None;
+    }
+    let (before, after) = tail.split_at(unslotted::PREVIOUS_HISTORY_STATE_ID + 2 * label);
+    let slotted = [before, &[0], after].concat();
     let mut at = plain_scope_tail(&slotted, 0, slotted.len(), None)?.state;
     at.flags -= 1;
     Some(at)

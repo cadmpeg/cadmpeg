@@ -8923,7 +8923,7 @@ pub(crate) mod remove_instance_state_run {
 /// Spec §3.1. Record length 76 B.
 ///
 /// ```text
-/// Offsets are relative to the end of the item kind. The form has no custom label.
+/// Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L.
 /// ```
 pub(crate) mod unslotted_item_tail {
     /// Record length in bytes. Spec §3.1.

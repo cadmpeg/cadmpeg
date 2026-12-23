@@ -288,7 +288,7 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
 ];
 
 /// Type GUID that `CopyPaste` and `CutPaste` scopes share.
-const PASTE_TYPE: &str = "D57B1A22-9D5A-4D7D-A909-E08C579612CA";
+pub(in crate::design::decode) const PASTE_TYPE: &str = "D57B1A22-9D5A-4D7D-A909-E08C579612CA";
 
 pub(super) fn paste_scope_prefix(
     guid: &str,

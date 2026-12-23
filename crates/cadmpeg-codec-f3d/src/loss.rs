@@ -282,8 +282,8 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceEnvelopeNative,
     /// Occurrences that a Remove takes out of the design, stated as suppressed.
     RemovedOccurrenceSuppressed,
-    /// The same, where the effect or the timeline membership of the Remove is
-    /// assumed.
+    /// The same, where the effect, the timeline membership or the stored form
+    /// of the Remove is assumed.
     RemovedOccurrenceAssumed,
     /// A Remove record that the decoder cannot apply: without the specified
     /// form, the removal half of a `CutPaste` that no scope states, without a

@@ -15,6 +15,7 @@ use super::hidden_occurrences::{occurrences_of_paths, stream_roots, CarrierPath}
 use super::new_component::{
     supported, GROUP_BASE as TIMELINE_ITEM_BASE, STEP_BASE as RELATION_BASE,
 };
+use super::scopes::parameter_scope::family::PASTE_TYPE;
 use super::scopes::parameter_scope::{item_tail_flags, ItemForm};
 use crate::bytes::{
     is_guid_hyphenated, lp_utf16_bounded, lp_utf16_bounded_view_no_control, take_reference,
@@ -80,7 +81,7 @@ impl RemoveRecord {
     fn unread(&self) -> LossNote {
         self.note(
             F3dLossCode::RemovedOccurrenceNative,
-            "the record or its occurrence relation is not registered or does not have the specified form; no occurrence is stated as suppressed for it.",
+            "the record or its occurrence relation is not registered or does not have a form that the decoder reads; no occurrence is stated as suppressed for it.",
         )
     }
 }
@@ -107,6 +108,9 @@ struct AppliedRemove {
     /// No decoded timeline lists the Remove, and a timeline of the stream is
     /// not decoded.
     timeline_unread: bool,
+    /// The versions of the record type and of the base types select a form
+    /// that the decoder assumes.
+    form_assumed: bool,
 }
 
 /// What a note says beyond its loss code.
@@ -116,12 +120,14 @@ enum Reason {
     Suppressed {
         path_assumed: bool,
         timeline_assumed: bool,
+        form_assumed: bool,
         stated_before: bool,
     },
     Unread,
     Moved,
     Unlisted,
     RolledBackBeforeBuilt,
+    RolledBackUnplaced,
     RootInstance,
     NoOccurrence,
 }
@@ -173,11 +179,14 @@ pub(crate) struct Removals {
     assumed: CappedNotes,
 }
 
-/// Read each standalone Remove of the Design streams.
+/// Read each standalone Remove of the Design streams. `design` tells that the
+/// decode states the timelines as design history, with the notes of their
+/// items.
 pub(crate) fn decode_removals(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
+    design: bool,
 ) -> Result<Removals, CodecError> {
     let mut out = Removals::default();
     let mut found = Vec::new();
@@ -206,6 +215,7 @@ pub(crate) fn decode_removals(
             entry: &entry.name,
             stated: stated.remove(scope.as_str()).unwrap_or_default(),
             scope: &scope,
+            design,
         };
         stream.read(&removals, &mut out)?;
     }
@@ -214,15 +224,29 @@ pub(crate) fn decode_removals(
 
 /// The records that a type-table row of `meta` registers as `RemoveInstance`.
 fn remove_records(meta: &MetaStream) -> BTreeSet<u64> {
+    registered(meta, REMOVE_INSTANCE_TYPE_GUID).collect()
+}
+
+/// The records that the type-table rows of `meta` with the type `guid`
+/// register.
+fn registered<'a>(meta: &'a MetaStream, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
     meta.types
         .iter()
-        .filter(|row| {
-            row.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(REMOVE_INSTANCE_TYPE_GUID)
-        })
+        .filter(move |row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
         .flat_map(|row| row.entities.values().copied())
-        .collect()
+}
+
+/// What the timelines tell of the items after a rolled-back item.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Following {
+    /// The flag of the item is read, and each later item is rolled back.
+    #[default]
+    RolledBack,
+    /// No later item is known to be built, and the flag of the item or of a
+    /// later one is not read.
+    Unread,
+    /// A later item is built.
+    Built,
 }
 
 /// What the scopes and the timelines of a stream state about its
@@ -231,12 +255,14 @@ fn remove_records(meta: &MetaStream) -> BTreeSet<u64> {
 struct StreamScopes {
     /// The records that a `CutPaste` states.
     cut: BTreeSet<u64>,
-    /// How many `CutPaste` scopes of the stream do not state their removal.
-    partial: usize,
+    /// The `CutPaste` scopes that do not state their removal.
+    partial: BTreeSet<u64>,
+    /// The other decoded scopes of the paste type.
+    pasted: BTreeSet<u64>,
     /// The rolled-back flag of each item that stores one.
     rolled_back: HashMap<u64, bool>,
-    /// Whether a built item follows each item of the decoded timelines.
-    items: HashMap<u64, bool>,
+    /// What follows each item of the decoded timelines.
+    items: HashMap<u64, Following>,
     /// How many timelines are decoded.
     timelines: usize,
 }
@@ -258,8 +284,14 @@ impl StreamScopes {
                     .rolled_back
                     .insert(u64::from(scope.record_index), flags.rolled_back);
             }
-            if scope.kind_name() != "CutPaste" {
-                continue;
+            let record = u64::from(scope.record_index);
+            match scope.kind_name() {
+                "CutPaste" => {}
+                "CopyPaste" => {
+                    stated.pasted.insert(record);
+                    continue;
+                }
+                _ => continue,
             }
             match scope.occurrence_transfer.as_ref().map(|cut| &cut.source) {
                 Some(DesignOccurrenceTransferSource::Cut {
@@ -267,8 +299,11 @@ impl StreamScopes {
                     ..
                 }) => {
                     stated.cut.insert(u64::from(*removal_record_index));
+                    stated.pasted.insert(record);
                 }
-                _ => stated.partial += 1,
+                _ => {
+                    stated.partial.insert(record);
+                }
             }
         }
         for timeline in timelines {
@@ -290,11 +325,17 @@ impl StreamScopes {
     /// Add the items of one timeline in their order.
     fn list(&mut self, items: impl Iterator<Item = u64>) {
         let run = items.collect::<Vec<_>>();
-        let last_built = run
-            .iter()
-            .rposition(|item| self.rolled_back.get(item) == Some(&false));
-        for (at, item) in run.into_iter().enumerate() {
-            *self.items.entry(item).or_default() |= last_built.is_some_and(|last| at < last);
+        let mut later = Following::default();
+        for item in run.into_iter().rev() {
+            let flag = self.rolled_back.get(&item).copied();
+            let own = flag.map_or(Following::Unread, |_| Following::RolledBack);
+            let following = self.items.entry(item).or_default();
+            *following = later.max(own).max(*following);
+            later = later.max(match flag {
+                Some(false) => Following::Built,
+                Some(true) => Following::RolledBack,
+                None => Following::Unread,
+            });
         }
         self.timelines += 1;
     }
@@ -308,17 +349,22 @@ impl StreamScopes {
         rolled_back: bool,
         timeline_unread: bool,
     ) -> Option<(Reason, &'static str)> {
-        match self.items.get(&entity) {
-            None if rolled_back || timeline_unread => None,
-            None => Some((
+        let unplaced = (
+            Reason::RolledBackUnplaced,
+            "the record is rolled back, and its timeline is not decoded or does not tell for each item from it on whether that item is built (open item DR-523); no occurrence is stated as suppressed for it.",
+        );
+        match (self.items.get(&entity), rolled_back) {
+            (None, true) => timeline_unread.then_some(unplaced),
+            (None, false) => (!timeline_unread).then_some((
                 Reason::Unlisted,
                 "no timeline of the stream lists the record; no occurrence is stated as suppressed for it.",
             )),
-            Some(true) if rolled_back => Some((
+            (Some(Following::Built), true) => Some((
                 Reason::RolledBackBeforeBuilt,
                 "the record is rolled back and a built item follows it in its timeline (open item DR-523); no occurrence is stated as suppressed for it.",
             )),
-            Some(_) => None,
+            (Some(Following::Unread), true) => Some(unplaced),
+            (Some(Following::RolledBack), true) | (Some(_), false) => None,
         }
     }
 }
@@ -331,6 +377,8 @@ struct StreamRemovals<'a> {
     /// Native scope of the stream.
     scope: &'a str,
     stated: StreamScopes,
+    /// The decode states the timelines as design history.
+    design: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -359,6 +407,8 @@ impl RecordKind {
 struct RegisteredRecord<'a> {
     /// The class members, without the paired header.
     members: &'a [u8],
+    /// The version of the type-table row.
+    version: u32,
     /// The owner collection that the paired header names.
     owner: u64,
 }
@@ -395,8 +445,8 @@ impl StreamRemovals<'_> {
             };
             let removal = records
                 .get(&(RecordKind::Remove, entity))
-                .and_then(|record| Some((read_removal(record.members, form)?, record.owner)));
-            let Some((removal, owner)) = removal else {
+                .and_then(|record| Some((read_removal(record.members, form)?, record)));
+            let Some((removal, stored)) = removal else {
                 out.native.push(record.unread(), Reason::Unread);
                 continue;
             };
@@ -411,7 +461,7 @@ impl StreamRemovals<'_> {
                     form,
                     state,
                 } => {
-                    let Some(target) = carrier(&records, relation, form, owner) else {
+                    let Some(target) = carrier(&records, relation, form, stored.owner) else {
                         out.native.push(record.unread(), Reason::Unread);
                         continue;
                     };
@@ -428,8 +478,9 @@ impl StreamRemovals<'_> {
                     continue;
                 }
             }
-            // The timeline item of a record with a decoded tail gives these notes.
-            if !self.stated.rolled_back.contains_key(&entity) {
+            // In a design decode the timeline item of a record with a decoded tail
+            // gives these notes.
+            if !self.design || !self.stated.rolled_back.contains_key(&entity) {
                 for note in state.assumption_notes(&record.to_string()) {
                     out.assumed.push(record.placed(note), Reason::TailAssumed);
                 }
@@ -442,10 +493,16 @@ impl StreamRemovals<'_> {
                 stream: self.scope.to_owned(),
                 target,
                 timeline_unread: timeline_unread && !self.stated.items.contains_key(&entity),
+                form_assumed: (stored.version, form) != (3, Some(ItemForm::Marked)),
             });
         }
-        // Each CutPaste scope without a decoded removal can be the scope of one record.
-        if moved.len() > self.stated.partial {
+        // Each CutPaste scope without a decoded removal can be the scope of one
+        // record, and a scope that is not decoded can be one.
+        let open = registered(self.meta, PASTE_TYPE)
+            .filter(|record| !self.stated.pasted.contains(record))
+            .chain(self.stated.partial.iter().copied())
+            .collect::<BTreeSet<_>>();
+        if moved.len() > open.len() {
             for record in moved {
                 out.native.push(record.note(
                     F3dLossCode::RemovedOccurrenceNative,
@@ -498,7 +555,11 @@ impl StreamRemovals<'_> {
                         .type_guid
                         .as_str()
                         .eq_ignore_ascii_case(OWNER_TYPE)
-                        .then_some(RegisteredRecord { members, owner })
+                        .then_some(RegisteredRecord {
+                            members,
+                            version: self.meta.types[ordinal].version,
+                            owner,
+                        })
                 });
             if let Some(record) = record {
                 out.insert((kind, frame.entity_id), record);
@@ -695,6 +756,9 @@ pub(crate) fn apply_removals(
         if remove.timeline_unread {
             assumption.push_str(" A timeline of the stream is not decoded; the Remove is read as an item that it lists.");
         }
+        if remove.form_assumed {
+            assumption.push_str(" The versions of the record type and of its base types are assumed to select the forms of the item tail and of the source relation that the decoder reads (open item DR-4344).");
+        }
         let count = positions.len();
         let effect = if own == count {
             format!("{count} occurrence record(s) of it are stated as suppressed")
@@ -714,6 +778,7 @@ pub(crate) fn apply_removals(
         ), Reason::Suppressed {
             path_assumed: path_assumed != 0,
             timeline_assumed: remove.timeline_unread,
+            form_assumed: remove.form_assumed,
             stated_before: own != count,
         });
     }
