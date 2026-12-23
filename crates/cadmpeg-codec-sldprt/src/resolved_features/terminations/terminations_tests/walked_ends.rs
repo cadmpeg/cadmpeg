@@ -1,11 +1,12 @@
 //! The end of an extrusion whose end spec only the archive walk reads.
 
 use super::*;
-use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget};
+use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget};
 use crate::resolved_features::extrusion_start::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
-    end_spec, extrusion_end_specs, reversed_end_specs, FaceCondition, FaceReference, Termination,
+    end_spec, extrusion_end_specs, foreign_face, reversed_end_specs, single_face_reference,
+    FaceCondition, FaceReference, Termination,
 };
 
 /// Where the end type of the lane's end spec stands.
@@ -110,7 +111,7 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
         let face = WalkedEndTarget::Face {
             marker: 120,
             list: None,
-            foreign: false,
+            foreign: None,
         };
         let (histories, lane, walked) = extrusion(1, 4, gap, &[Some(face)]);
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -153,8 +154,8 @@ fn a_walked_one_direction_traversal_gives_the_end_and_its_side() {
 }
 
 #[test]
-fn a_walked_face_of_another_part_keeps_no_identity_of_this_part() {
-    let face = |foreign| {
+fn a_walked_face_keeps_whether_it_is_of_another_part() {
+    let face = |foreign: Option<ForeignEntity>| {
         let target = WalkedEndTarget::Face {
             marker: 120,
             list: Some(vec![81, 1123, 7, 0, 1, 1, 0]),
@@ -164,15 +165,55 @@ fn a_walked_face_of_another_part_keeps_no_identity_of_this_part() {
             condition: FaceCondition::ToFace,
             reference: FaceReference::Lane { reference, .. },
             selection: None,
-            list,
+            walked: Some(face),
             ..
         }) = walked(1, 4, &[Some(target)]).termination
         else {
             panic!("an end at a face")
         };
         assert_eq!(reference, "sldprt:feature-input:single-face-ref:7:120");
-        list
+        assert_eq!(face.list, [81, 1123, 7, 0, 1, 1, 0]);
+        face.foreign
     };
-    assert_eq!(face(false), Some(vec![81, 1123, 7, 0, 1, 1, 0]));
-    assert_eq!(face(true), None);
+    assert_eq!(face(None), None);
+    let foreign = Some(ForeignEntity::default());
+    assert_eq!(face(foreign.clone()), foreign);
+}
+
+#[test]
+fn a_compact_face_takes_the_walked_face_of_another_part_at_its_reference() {
+    let walked = |marker: usize, foreign: Option<ForeignEntity>| {
+        let mut vote = Termination::Face {
+            condition: FaceCondition::ToFace,
+            reference: FaceReference::Lane {
+                reference: single_face_reference("7", 120),
+                canonical: Some("component ids".into()),
+            },
+            selection: Some("selection".into()),
+            walked: None,
+            identity: "component ids||".into(),
+        };
+        let end = WalkedEndSpec {
+            header: 44,
+            kind_at: 60,
+            end: 200,
+            target: Some(WalkedEndTarget::Face {
+                marker,
+                list: Some(vec![81, 1123, 7]),
+                foreign,
+            }),
+        };
+        foreign_face(&mut vote, "7", &end);
+        let Termination::Face { walked, .. } = vote else {
+            panic!("an end at a face")
+        };
+        walked
+    };
+    let foreign = Some(ForeignEntity::default());
+    let face = walked(120, foreign.clone()).expect("the face of another part");
+    assert_eq!(face.list, [81, 1123, 7]);
+    assert_eq!(face.foreign, foreign);
+    // The compact scan keeps a face of this part and the face of another reference.
+    assert_eq!(walked(120, None), None);
+    assert_eq!(walked(121, foreign), None);
 }

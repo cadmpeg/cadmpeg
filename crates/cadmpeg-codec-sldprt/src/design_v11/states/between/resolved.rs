@@ -14,7 +14,7 @@ use cadmpeg_ir::design::evaluation::HeldState;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::body::{SplitMode, SplitTool};
-use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
+use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize, RoundSide, Stations};
 use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::ops::surface::PatchBounds;
@@ -192,6 +192,27 @@ impl<'a> Records<'a> {
             let (start, end) = (&ends.start, &ends.end);
             meets(start, first) && meets(end, second) || meets(start, second) && meets(end, first)
         })
+    }
+
+    /// The one vertex that `lists` name: the end, at a face of the third, of
+    /// the edges between a face of the first and a face of the second.
+    fn vertex(&self, lists: &[&[i64]]) -> Option<&'a VertexId> {
+        let &[first, second, end] = lists else {
+            return None;
+        };
+        let end = self.faces(end);
+        let edges = self.between(self.faces(first), self.faces(second));
+        let vertices = edges
+            .iter()
+            .filter_map(|edge| self.ends.get(edge))
+            .flat_map(|ends| [&ends.start, &ends.end])
+            .filter(|vertex| {
+                self.around
+                    .get(vertex)
+                    .is_some_and(|around| end.iter().any(|face| around.contains(face)))
+            })
+            .collect::<HashSet<_>>();
+        one(vertices.into_iter())
     }
 
     fn vertex_point(&self, vertex: &VertexId) -> Option<FinitePoint3> {
@@ -491,6 +512,36 @@ impl Resolve<'_> {
         Ok(())
     }
 
+    /// Resolve the vertex that `selection`, the field `at` of the operation,
+    /// names by the faces that meet at it.
+    fn vertex<O: MemberOrder>(&mut self, at: &str, selection: &mut Selection<O>) {
+        let Picks::Named(members) = &mut selection.picks else {
+            return;
+        };
+        let [pick] = members.as_slice() else {
+            return;
+        };
+        let Some(NativeNameValue::Integers(values)) =
+            pick.native.as_ref().map(|native| &native.value)
+        else {
+            return;
+        };
+        let records = self
+            .records
+            .get_or_init(|| Records::new(self.state, self.identities));
+        let Some(vertex) = face_lists(values).and_then(|lists| records.vertex(&lists)) else {
+            return;
+        };
+        let mut pick = pick.clone();
+        pick.resolved = Some(vec![EntityRef::Vertex(vertex.clone())]);
+        if let Ok(picks) = Members::new(vec![pick]) {
+            *members = picks;
+            let path = format!("definition.operation.value.{at}.picks.value.0.resolved");
+            self.derived.extend(FieldName::try_from(path));
+            self.stated = true;
+        }
+    }
+
     fn construction<K: ConstructionKind>(
         &mut self,
         at: &str,
@@ -520,8 +571,16 @@ impl Resolve<'_> {
             FeatureOperation::Fillet(fillet) => {
                 for (index, set) in fillet.sets.iter_mut().enumerate() {
                     match set {
-                        FilletSet::Edges { edges, .. } => {
+                        FilletSet::Edges { edges, section, .. } => {
                             self.picks_with_blend(&format!("sets.{index}.edges"), edges, true)?;
+                            if let Some(FilletSize::Variable(Stations {
+                                chain_start: Some(start),
+                                ..
+                            })) = &mut section.size
+                            {
+                                let at = format!("sets.{index}.section.size.value.chain_start");
+                                self.vertex(&at, start);
+                            }
                         }
                         FilletSet::FullRound {
                             first,

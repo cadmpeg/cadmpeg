@@ -203,6 +203,9 @@ pub(super) struct Hole {
     /// The face the hole enters.
     pub(super) entry: Option<Faces>,
     pub(super) placements: Vec<HolePlacement>,
+    /// The direction is the stored sign of the bore's axis. No record ties
+    /// that sign to the drilling sense.
+    pub(super) direction_from_axis: bool,
     pub(super) form: HoleForm,
     pub(super) diameter: Option<PositiveLength>,
     pub(super) depth: Option<NonZeroLength>,

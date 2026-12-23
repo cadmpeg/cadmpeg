@@ -5764,20 +5764,24 @@ fn append_text_curve(
             basis,
         } => {
             let basis_id: CurveId = model_identity("curve", id.as_str(), "basis")?;
+            // A trimmed curve keeps its basis's parameter, so a trim of a trim is a trim of
+            // the curve under both.
+            let mut basis = basis.curve();
+            while let TextCurve::Trimmed { basis: inner, .. } = basis {
+                basis = inner.curve();
+            }
             let basis_index =
-                append_text_curve(ctx, basis.curve(), basis_id.clone(), association, transfer)?;
-            let parameter_range = crate::topology_transfer::normalize_occt_curve_range(
-                transfer.curves[basis_index]
-                    .geometry
-                    .solved()
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::NotImplemented(
-                            "carrier has no solved geometry".into(),
-                        )
-                    })?,
-                Some(*parameter_range),
-            )
-            .unwrap_or(*parameter_range);
+                append_text_curve(ctx, basis, basis_id.clone(), association, transfer)?;
+            let parameter_range = transfer.curves[basis_index]
+                .geometry
+                .solved()
+                .and_then(|basis| {
+                    crate::topology_transfer::normalize_occt_curve_range(
+                        basis,
+                        Some(*parameter_range),
+                    )
+                })
+                .unwrap_or(*parameter_range);
             let procedural_id: CurveId = id.clone();
             let admitted_payload =
                 cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction::from_finite_parts(

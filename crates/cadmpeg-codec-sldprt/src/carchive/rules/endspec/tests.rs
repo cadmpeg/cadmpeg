@@ -3,7 +3,7 @@
 
 use super::{end_target, endspec};
 use crate::carchive::reader::{
-    Reader, Stop, Trace, WalkedEndTarget, WalkedFaceHop, WalkedFaceReference, V,
+    ForeignEntity, Reader, Stop, Trace, WalkedEndTarget, WalkedFaceHop, WalkedFaceReference, V,
 };
 use crate::carchive::rules::feature::is76;
 use crate::test_support::carchive::{declaration, face_support_9000};
@@ -272,15 +272,15 @@ fn face_target(component: &str, faces: usize) -> Option<WalkedEndTarget> {
         });
     }
     let value = V::List(vec![V::from("up-to-surface"), V::from(1_u16)]);
-    end_target(&reader, 0, 0, &value)
+    end_target(&reader, [0; 3], &value)
 }
 
 #[test]
 fn an_up_to_surface_end_targets_its_one_face_of_this_or_another_part() {
     let list = Some(vec![81, 5, 7, 0, 0, 0, 0]);
     for (component, foreign) in [
-        ("moUnitComponent_c", false),
-        ("moContextChainComponent_c", true),
+        ("moUnitComponent_c", None),
+        ("moContextChainComponent_c", Some(ForeignEntity::default())),
     ] {
         assert_eq!(
             face_target(component, 1),

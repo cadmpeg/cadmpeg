@@ -50,8 +50,9 @@ use super::fixed_parameters::exact_fixed_extrude_parameters;
 use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::hole::exact_hole_construction;
 use super::path_feature::{
-    exact_path_feature_construction, loft_lists_loss, marker_one_revolve_assumed_length,
-    referenced_revolve_reference_loss, three_flag_loft_settings_loss,
+    exact_path_feature_construction, loft_end_condition_loss, loft_lists_loss,
+    loft_merge_flag_loss, marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
+    three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
 use super::pattern::exact_rectangular_pattern_construction;
@@ -70,8 +71,8 @@ use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
 use super::thread::{
-    exact_thread_construction, thread_construction_loss, thread_modeled_entries_loss,
-    thread_modeled_flag_loss,
+    exact_thread_construction, thread_construction_loss, thread_full_length_loss,
+    thread_modeled_entries_loss, thread_modeled_flag_loss,
 };
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
@@ -579,6 +580,11 @@ fn decode_header_chunk(
             type_guid,
             stream_types,
         ));
+        losses.extend(super::assembly_v3::assumed_tail_state(
+            bytes,
+            &scope,
+            stream_types,
+        ));
         // Alignment and component-pattern scopes prove their occurrence
         // paths with parameter-owner backlinks. Read those headers only
         // when the model has carriers that can use them.
@@ -1061,6 +1067,11 @@ fn decode_header_chunk(
             {
                 losses.extend(three_flag_loft_settings_loss(bytes, &scope, value));
                 losses.extend(loft_lists_loss(&scope, value));
+                let type_version = class_types
+                    .get(&scope.class_tag.code())
+                    .map(|row| row.version);
+                losses.extend(loft_merge_flag_loss(&scope, value, type_version));
+                losses.extend(loft_end_condition_loss(&scope, value, type_version));
             }
             if let crate::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
                 value,
@@ -1139,6 +1150,11 @@ fn decode_header_chunk(
                 construction
                     .as_ref()
                     .and_then(|construction| thread_modeled_flag_loss(&scope, construction)),
+            );
+            losses.extend(
+                construction
+                    .as_ref()
+                    .and_then(|construction| thread_full_length_loss(&scope, construction)),
             );
             losses.extend(
                 construction.as_ref().and_then(|construction| {
