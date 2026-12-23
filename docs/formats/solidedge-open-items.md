@@ -195,22 +195,19 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 ### DR-1280. Old collection entry controls
 
-**Question.** What do the old collection control and entry controls select?
+**Question.** What do the old collection control and entry controls select? Are
+they the name counts of a references collection?
 
 **Known.** Collection form 1 stores a four-byte control after the count and
 entries with an identifier and a control word. Entry controls take values 0 and 1.
 Collection form 3 stores a byte bitmap and five-byte entries with a zero mark.
+A references collection stores its entries with the same two form bytes. There,
+the word before each identifier of form 1 is the byte count of a name, and the
+byte after each identifier of form 3 is the count byte of a name. An empty name
+gives the relation entries of both forms.
 
 **Need.** Save an assembly with one relation enabled, then suppressed. Compare
 the collection controls and the relation state.
-
-### DR-1198. Older references collection layout
-
-**Question.** How does the older `References Collection Object` store occurrence identifiers?
-
-**Known.** Older type tables name the classes `JAsmReference` and `JSite`; newer type tables name them `CLSID_JAsmReference` and `CLSID_JSite`. Four older assembly documents contain four references collections, 17 reference objects and 12 site objects, with root `JSite<N>` storages and an `Attach` stream. At the current collection identifier offset, three of 17 identifiers resolve to reference objects. No single identifier offset from 0 through 16 resolves all identifiers. In eight newer assembly documents, every listed identifier resolves at the current offset, and all 158 reference site fields name site-class objects.
-
-**Need.** Save an assembly with two occurrences, then add one occurrence while keeping the first two unchanged. Compare the references collection bytes, type table and object table to establish the count, identifier framing and order.
 
 ### DR-1247. Drawing active sheet and property blocks
 
