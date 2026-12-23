@@ -65,7 +65,6 @@ fn a_current_contour_flange_states_its_extent_and_side() {
             Some(NativeOption::Text(Dimension::Literal(text))) if text.as_str() == "profile_normal"
         ));
         assert!(!stated.lost("the direction"));
-        assert!(stated.noted(F3dLossCode::ContourProfileNormalDirectionAssumed));
         assert!(!stated.lost("a control of the operation frame"));
         assert!(!stated.noted(F3dLossCode::ContourOwnerVectorDirectionAssumed));
     }
@@ -123,6 +122,5 @@ fn an_earlier_contour_flange_whose_settings_override_the_radius_states_no_rule_r
             stated.noted(F3dLossCode::ContourRuleRadiusAssumed),
             !overridden
         );
-        assert!(!stated.noted(F3dLossCode::ContourProfileNormalDirectionAssumed));
     }
 }

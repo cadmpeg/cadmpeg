@@ -999,12 +999,6 @@ pub(super) fn contour_flange(
         );
     }
     let along_normal = direction.is_none() && current.is_some();
-    if along_normal {
-        source.assume(
-            F3dLossCode::ContourProfileNormalDirectionAssumed,
-            "the zero vector of the scope is read as travel along the normal of the profile's sketch, with a negative AlongDistance and the AgainstDistance against it (SM-03)",
-        );
-    }
     let radius = role("BendRadius", source);
     let ruled = stored.and_then(|stored| stored.rule.as_ref());
     let settings = stored.and_then(|stored| stored.settings.as_ref());

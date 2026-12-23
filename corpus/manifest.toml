@@ -1166,6 +1166,30 @@ sha256 = "f5b4e003ab022946c1bb83894d3413cbc2cee38dc7e77161b15043304140e1db"
 notes = "CC0 Fusion API save. Surface Revolve of one open sketch line on the XZ plane about the Z origin axis, Symmetric, 90 deg."
 
 [[file]]
+filename = "f3d/contour_flange_negative.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "d1109a95c68e8c965bfe1656f4b8c0e0fa0fc115d51a0356f395ba1d93096859"
+notes = "CC0 Fusion API save. 10 mm box at x = 50 mm, and a Contour Flange of two lines in a sketch on the bottom face of the box, with the sketch normal (0, 0, -1): distance -25 mm, flange from z = 0 to 25 mm."
+
+[[file]]
+filename = "f3d/contour_flange_two_sides.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "2880a6a4e03371ef889a30be6611fd863aaf81c85e2304e93aea774a63ab0b3c"
+notes = "CC0 Fusion API save. 10 mm box at x = 50 mm, and a Contour Flange of two lines in a sketch on the bottom face of the box, with the sketch normal (0, 0, -1): distances 25 mm and 10 mm, flange from z = -25 to 10 mm."
+
+[[file]]
 filename = "f3d/copy_paste_one_body.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

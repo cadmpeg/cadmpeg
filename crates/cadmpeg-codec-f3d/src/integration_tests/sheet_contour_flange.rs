@@ -12,7 +12,7 @@ use crate::records::feature::sheet_metal::contour::{
     DesignContourExtent, DesignContourFlangeOperation,
 };
 use crate::records::feature::sheet_metal::DesignFlangeSide;
-use crate::test_support::design_facts::{rows, wire};
+use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::sheet_metal_fixture::{
     f3d_with_contour_flange, ContourFlange, AGAINST_OWNER, ALONG_OWNER, PROFILE_GROUP,
@@ -22,7 +22,7 @@ use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
 const RULE_RADIUS_ASSUMED: &str = "feature.contour-rule-radius-assumed";
-const NORMAL_ASSUMED: &str = "feature.contour-profile-normal-direction-assumed";
+const VECTOR_ASSUMED: &str = "feature.contour-owner-vector-direction-assumed";
 
 /// The native operation of `flange`, the options of its feature, and the codes
 /// of the losses.
@@ -103,7 +103,57 @@ fn a_current_contour_flange_reads_its_extent_and_side() {
         assert!(options["f3d:contour_flange_side"].is_object(), "{options}");
         let direction = &options["f3d:contour_flange_direction"]["value"]["value"];
         assert_eq!(direction, "profile_normal", "{options}");
-        assert!(charged(&codes, NORMAL_ASSUMED), "{codes:?}");
+        assert!(!charged(&codes, VECTOR_ASSUMED), "{codes:?}");
+    }
+}
+
+/// The sketch of each flange has the normal -z. A box beside the flange spans
+/// z = 0 to 10 mm.
+#[test]
+fn a_contour_flange_travels_along_the_normal_of_its_sketch() {
+    for (bytes, along, against, span) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/contour_flange_negative.f3d")[..],
+            -25.0,
+            None,
+            [0.0, 25.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/contour_flange_two_sides.f3d")[..],
+            25.0,
+            Some(10.0),
+            [-25.0, 10.0],
+        ),
+    ] {
+        let result = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode the corpus file");
+        let native = f3d_native(result.ir());
+        let mut placements = native.design_sketch_placements.iter();
+        assert!(placements.any(|placement| (placement.transform()[2][2] + 1.0).abs() < 1e-9));
+
+        let ir = wire(result.ir());
+        let options = &operation(feature(&ir, "ContourFlange1"), "sheet_metal")["native_options"];
+        let direction = &options["f3d:contour_flange_direction"]["value"]["value"];
+        assert_eq!(direction, "profile_normal", "{options}");
+        let distance = scalar(&ir, &options["f3d:contour_flange_distance"]["value"]);
+        assert!((distance - along).abs() < 1e-9, "{distance}");
+        let second = &options["f3d:contour_flange_against_distance"];
+        assert_eq!(second.is_object(), against.is_some(), "{options}");
+        if let Some(against) = against {
+            let distance = scalar(&ir, &second["value"]);
+            assert!((distance - against).abs() < 1e-9, "{distance}");
+        }
+        let mut codes = result.report().losses.iter().map(|loss| &loss.code);
+        assert!(!codes.any(|code| code.to_string().ends_with(VECTOR_ASSUMED)));
+
+        let points = result.ir().geometry.points.iter();
+        let heights = points.map(|point| point.position().get().z);
+        let [low, high] = heights.fold([f64::MAX, f64::MIN], |[low, high], z| {
+            [low.min(z), high.max(z)]
+        });
+        assert!((low - span[0]).abs() < 1e-6, "{low}");
+        assert!((high - span[1]).abs() < 1e-6, "{high}");
     }
 }
 
@@ -117,11 +167,7 @@ fn a_current_contour_flange_reads_its_unit_vector() {
     let travel = operation.expect("the operation frame").travel;
     let direction = travel.expect("the travel").direction.expect("the vector");
     assert!((direction.value.get().z - 1.0).abs() < 1e-12);
-    assert!(charged(
-        &codes,
-        "feature.contour-owner-vector-direction-assumed"
-    ));
-    assert!(!charged(&codes, NORMAL_ASSUMED), "{codes:?}");
+    assert!(charged(&codes, VECTOR_ASSUMED), "{codes:?}");
 }
 
 #[test]
