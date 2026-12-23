@@ -460,7 +460,7 @@ fn quantities(
         .native_features
         .get(&(eid.into(), native.into()))
         .copied();
-    let mut parameters = Vec::new();
+    let mut fields = Vec::new();
     let mut stored = BTreeMap::<String, &Value>::new();
     let mut restated = BTreeSet::new();
     for owner in [Some(feature), feature.get("featureData"), response]
@@ -494,17 +494,9 @@ fn quantities(
             {
                 restated.insert(native.to_owned());
             }
-            parameters.push((
-                native.to_owned(),
-                Some(parameter),
-                stated_expression(parameter)
-                    .or_else(|| parameter.get("value"))
-                    .or_else(|| parameter.get("expression"))
-                    .unwrap_or(&Value::Null),
-            ));
         }
-        if let Some(fields) = owner.as_object() {
-            for (name, value) in fields {
+        if let Some(owner) = owner.as_object() {
+            for (name, value) in owner {
                 if !structure.admit_mate_work()? {
                     return Ok(Unread {
                         partial: true,
@@ -513,11 +505,23 @@ fn quantities(
                 }
                 let lower = name.to_ascii_lowercase();
                 if lower.contains("limit") || lower.contains("offset") {
-                    parameters.push((name.clone(), None, value));
+                    fields.push((name.clone(), None, value));
                 }
             }
         }
     }
+    // The last list that states a row states the parameter.
+    let parameters: Vec<(String, Option<&Value>, &Value)> = stored
+        .iter()
+        .map(|(name, row)| {
+            let value = stated_expression(row)
+                .or_else(|| row.get("value"))
+                .or_else(|| row.get("expression"))
+                .unwrap_or(&Value::Null);
+            (name.clone(), Some(*row), value)
+        })
+        .chain(fields)
+        .collect();
     let switches: Vec<Switch> = parameters
         .iter()
         .filter(|(name, _, value)| {
@@ -535,6 +539,8 @@ fn quantities(
         .and_then(|row| row.get("value"))
         .and_then(Value::as_bool);
     let mut bounds = BTreeMap::<(bool, u8), [Option<LimitBound>; 2]>::new();
+    // The parameters whose last row states a bound, or states that there is none.
+    let mut read = BTreeSet::new();
     for (name, row, value) in parameters {
         if matches!(
             name.as_str(),
@@ -560,12 +566,11 @@ fn quantities(
             if enabled == Some(false) || !visible_limit(&mate.motion, angle, axis) {
                 continue;
             }
-            // The last list that states the row states the bound.
-            let last = row.and_then(|_| stored.get(&name).copied());
-            if last.is_some_and(is_null) {
+            if null {
+                read.insert(name);
                 continue;
             }
-            let bound = match last {
+            let bound = match row {
                 _ if enabled.is_none() => Err(Unbound::Switchless),
                 Some(row) => limit_bound(row, &name, angle, mate),
                 None => Err(Unbound::Shapeless),
@@ -574,19 +579,22 @@ fn quantities(
                 Ok(bound) => {
                     let side = usize::from(!minimum);
                     bounds.entry((angle, axis)).or_default()[side] = Some(bound);
+                    read.insert(name);
                 }
                 Err(cause) => unread.add(cause, name),
             }
             continue;
         }
         if name == "limitEulerConeAngleMax" {
-            if enabled != Some(false) && !null && matches!(mate.motion, JointMotion::Ball) {
-                let cause = if enabled.is_none() {
-                    Unbound::Switchless
-                } else {
-                    Unbound::Cone
-                };
-                unread.add(cause, name);
+            if enabled == Some(false) || !matches!(mate.motion, JointMotion::Ball) {
+                continue;
+            }
+            if null {
+                read.insert(name);
+            } else if enabled.is_none() {
+                unread.add(Unbound::Switchless, name);
+            } else {
+                unread.add(Unbound::Cone, name);
             }
             continue;
         }
@@ -601,12 +609,13 @@ fn quantities(
         }
         let tokens = name_tokens(&name);
         // A boolean enable switch states a mode. It is not a limit value.
-        if null
-            || switches.iter().any(|switch| switch.governs(&tokens))
+        if switches.iter().any(|switch| switch.governs(&tokens))
             || (value.is_boolean() && Switch::new(&name).is_some())
-            || value.as_bool() == Some(false)
-            || (offset && states_zero(value))
         {
+            continue;
+        }
+        if null || value.as_bool() == Some(false) || (offset && states_zero(value)) {
+            read.insert(name);
             continue;
         }
         let cause = if offset {
@@ -625,8 +634,10 @@ fn quantities(
                 .zip(max.number)
                 .is_some_and(|(min, max)| min > max)
             {
-                unread.add(Unbound::Inverted, min.parameter.name.clone());
-                unread.add(Unbound::Inverted, max.parameter.name.clone());
+                for bound in [min, max] {
+                    read.remove(&bound.parameter.name);
+                    unread.add(Unbound::Inverted, bound.parameter.name.clone());
+                }
                 continue;
             }
         }
@@ -658,12 +669,7 @@ fn quantities(
             }
         });
     }
-    restated.retain(|name| {
-        Switch::new(name).is_some()
-            || (enabled != Some(false)
-                && limit_axis(name)
-                    .is_some_and(|(angle, axis, _)| visible_limit(&mate.motion, angle, axis)))
-    });
+    restated.retain(|name| Switch::new(name).is_some() || read.contains(name));
     let mut assumed = Vec::new();
     if !mate.limits.is_empty() {
         assumed

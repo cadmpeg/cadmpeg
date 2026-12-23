@@ -1074,9 +1074,11 @@ the expression, and a `value` of `0.0` beside it is a placeholder.
 The sign is interpreted from the first connector toward the second; this
 reading is unproven and charges `assembly.mate-limits-assumed` (ONSHAPE-011).
 The assembly feature, its `featureData`, and the feature response can each hold
-a `parameters` list. Where two lists state a visible bound or a switch
-differently, the decoder reads the last list in that order and names the
-parameter in `assembly.mate-limits-assumed`.
+a `parameters` list. The decoder reads each parameter from the last list in that
+order that states it. Where two lists state a switch differently, or a limit or
+an offset that has effect and is read, the decoder names the parameter in
+`assembly.mate-limits-assumed`. A last row that is null or a zero offset is
+read: it states no bound and no offset.
 
 A mapped mate with parameters that are not read keeps its native response and
 charges `assembly.mate-limits-unresolved` once. The loss names each parameter

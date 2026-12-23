@@ -265,16 +265,16 @@ fn values_without_effect_charge_no_limit_loss() {
 #[test]
 fn a_bound_that_two_lists_state_binds_one_parameter() {
     let rows = enabled(&[json!({"parameterId":"limitZMin","expression":"1 mm"})]);
-    let (model, report) = two_lists(&rows, &rows);
+    let (model, report) = two_lists("SLIDER", &rows, &rows);
     assert!(!details(&report, ASSUMED)[0].contains("differ"));
     assert_eq!(model.ir.design.parameters.len(), 1);
 }
 
-/// Decodes a slider whose evaluated record states the parameters `first` and
-/// whose feature response states `last`.
-fn two_lists(first: &Value, last: &Value) -> (crate::reader::Model, Report) {
+/// Decodes a mate of `kind` whose evaluated record states the parameters `first`
+/// and whose feature response states `last`.
+fn two_lists(kind: &str, first: &Value, last: &Value) -> (crate::reader::Model, Report) {
     let mut source = definition();
-    let mut limited = mate("limited", "SLIDER");
+    let mut limited = mate("limited", kind);
     limited["parameters"] = first.clone();
     source["rootAssembly"]["features"] = json!([limited]);
     let bytes = edited(source, |members| {
@@ -289,7 +289,7 @@ fn two_lists(first: &Value, last: &Value) -> (crate::reader::Model, Report) {
 #[test]
 fn lists_that_differ_read_the_last_one_and_name_the_parameter() {
     let bound = |millimetres: f64| json!({"parameterId":"limitZMin","value":millimetres,"units":"millimeter"});
-    let (model, report) = two_lists(&enabled(&[bound(1.0)]), &enabled(&[bound(2.0)]));
+    let (model, report) = two_lists("SLIDER", &enabled(&[bound(1.0)]), &enabled(&[bound(2.0)]));
     let Some(ParameterValue::Number(value)) = &lower(&model).value else {
         panic!("expected a number");
     };
@@ -302,7 +302,7 @@ fn lists_that_differ_read_the_last_one_and_name_the_parameter() {
     );
 
     let off = json!([{"parameterId":"limitsEnabled","value":false}, bound(1.0)]);
-    let (model, report) = two_lists(&enabled(&[bound(1.0)]), &off);
+    let (model, report) = two_lists("SLIDER", &enabled(&[bound(1.0)]), &off);
     assert!(limits(&model).is_empty());
     let assumed = details(&report, ASSUMED);
     assert_eq!(assumed.len(), 1);
@@ -310,6 +310,80 @@ fn lists_that_differ_read_the_last_one_and_name_the_parameter() {
         assumed[0].contains("the last one is read: limitsEnabled"),
         "{assumed:?}"
     );
+}
+
+#[test]
+fn a_last_row_that_states_no_quantity_leaves_none_from_an_earlier_list() {
+    let quantity = |name: &str, null: bool, text: &str| json!({"parameterId":name,"isNull":null,"expression":text,"value":0.0,"units":""});
+    let offsets = |row: Value| json!([{"parameterId":"mateOffsetEnabled","value":true}, row]);
+    for (kind, first, last, name) in [
+        (
+            "BALL",
+            enabled(&[quantity("limitEulerConeAngleMax", false, "30 deg")]),
+            enabled(&[quantity("limitEulerConeAngleMax", true, "30 deg")]),
+            "limitEulerConeAngleMax",
+        ),
+        (
+            "SLIDER",
+            enabled(&[quantity("limitZMin", false, "1 mm")]),
+            enabled(&[quantity("limitZMin", true, "1 mm")]),
+            "limitZMin",
+        ),
+        (
+            "SLIDER",
+            offsets(quantity("offsetX", false, "3 mm")),
+            offsets(quantity("offsetX", false, "0 mm")),
+            "offsetX",
+        ),
+    ] {
+        let (model, report) = two_lists(kind, &first, &last);
+        assert!(details(&report, UNRESOLVED).is_empty(), "{name}");
+        assert!(limits(&model).is_empty(), "{name}");
+        assert_eq!(joint_features(&model.ir)[0].unstated, None, "{name}");
+        let assumed = details(&report, ASSUMED);
+        assert_eq!(assumed.len(), 1, "{name}");
+        assert!(
+            assumed[0].contains(&format!("the last one is read: {name}")),
+            "{assumed:?}"
+        );
+    }
+}
+
+#[test]
+fn a_restated_parameter_that_is_not_read_charges_no_assumption() {
+    let quantity = |name: &str, text: &str| json!({"parameterId":name,"isNull":false,"expression":text,"value":0.0,"units":""});
+    for (kind, first, last, name) in [
+        (
+            "SLIDER",
+            json!([quantity("limitZMin", "1 mm")]),
+            json!([quantity("limitZMin", "2 mm")]),
+            "limitZMin",
+        ),
+        (
+            "BALL",
+            enabled(&[quantity("limitEulerConeAngleMax", "30 deg")]),
+            enabled(&[quantity("limitEulerConeAngleMax", "40 deg")]),
+            "limitEulerConeAngleMax",
+        ),
+        (
+            "SLIDER",
+            enabled(&[quantity("limitZMin", "1 mm"), quantity("limitZMax", "4 mm")]),
+            enabled(&[quantity("limitZMin", "5 mm"), quantity("limitZMax", "4 mm")]),
+            "limitZMin",
+        ),
+        (
+            "SLIDER",
+            json!([quantity("offsetX", "0 mm")]),
+            json!([quantity("offsetX", "3 mm")]),
+            "offsetX",
+        ),
+    ] {
+        let (_, report) = two_lists(kind, &first, &last);
+        let unresolved = details(&report, UNRESOLVED);
+        assert_eq!(unresolved.len(), 1, "{name}");
+        assert!(unresolved[0].contains(name), "{unresolved:?}");
+        assert!(details(&report, ASSUMED).is_empty(), "{name}");
+    }
 }
 
 #[test]
