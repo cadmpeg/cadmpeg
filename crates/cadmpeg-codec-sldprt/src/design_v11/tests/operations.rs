@@ -1390,6 +1390,66 @@ fn a_lane_sweep_path_does_not_claim_the_entire_sketch() {
     );
 }
 
+/// The path that the archive walk reads is a sketch. Its curves are the path
+/// where they make one chain.
+#[test]
+fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
+    use crate::design_read::sketches::SketchGeometryDefinition;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part">
+            <Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion>
+            <Feature Name="Sweep1" Type="Sweep" id="9"/>
+        </Keywords>"#,
+        &[("moProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7), ("moSweep_c", "Sweep1", 9)],
+    );
+    let (ir, read) = super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let sweep = crate::carchive::reader::WalkedSweep {
+        name: "Sweep1".to_owned(),
+        section: None,
+        path: Some(8),
+    };
+    exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
+    // The sketch is a rectangle with a circle in it.
+    let sides = read.sketch_entities.iter().filter(|entity| {
+        matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Line { .. }
+        )
+    });
+    let sides = sides.map(|entity| entity.id().clone()).collect::<Vec<_>>();
+    assert_eq!(sides.len(), 4);
+    for chain in [true, false] {
+        let mut read = read.clone();
+        if chain {
+            read.sketch_entities
+                .retain(|entity| sides.contains(entity.id()));
+        }
+        let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Sweep1").definition.operation
+        else {
+            panic!("sweep")
+        };
+        if !chain {
+            assert!(is_unread(&sweep.path));
+            continue;
+        }
+        let Picks::Named(picks) = &sweep.path.picks else {
+            panic!("a named path")
+        };
+        assert_eq!(picks.as_slice().len(), sides.len());
+        assert!(picks.as_slice().iter().all(|pick| matches!(
+            &pick.target,
+            PickTarget::SketchEntity(entity) if sides.contains(entity)
+        )));
+    }
+}
+
 #[test]
 fn a_configuration_sketch_without_its_lane_link_is_named() {
     let (ir, mut read) = super::state_zero::read_fixture(10.0);
