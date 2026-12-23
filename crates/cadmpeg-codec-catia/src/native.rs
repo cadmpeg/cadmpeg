@@ -7,10 +7,9 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_core::decode::u64_from_index;
 
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use crate::checked::extents_overlap;
+use crate::checked::Extents;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
@@ -18,8 +17,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 
+cadmpeg_core::named_optional_field!(deserialize_active<T>, T, "active");
 cadmpeg_core::named_optional_field!(deserialize_allocation_owner<T>, T, "allocation_owner");
-cadmpeg_core::named_optional_field!(deserialize_body_selector<T>, T, "body_selector");
 cadmpeg_core::named_optional_field!(deserialize_boundary_cycle<T>, T, "boundary_cycle");
 cadmpeg_core::named_optional_field!(
     deserialize_canonical_surface_tag<T>,
@@ -30,7 +29,6 @@ cadmpeg_core::named_optional_field!(deserialize_catalog<T>, T, "catalog");
 cadmpeg_core::named_optional_field!(deserialize_catalog_byte_offset<T>, T, "catalog_byte_offset");
 cadmpeg_core::named_optional_field!(deserialize_class_entry<T>, T, "class_entry");
 cadmpeg_core::named_optional_field!(deserialize_class_name<T>, T, "class_name");
-cadmpeg_core::named_optional_field!(deserialize_declared_name<T>, T, "declared_name");
 cadmpeg_core::named_optional_field!(deserialize_design_object<T>, T, "design_object");
 cadmpeg_core::named_optional_field!(deserialize_endpoint_loci<T>, T, "endpoint_loci");
 cadmpeg_core::named_optional_field!(deserialize_endpoint_record<T>, T, "endpoint_record");
@@ -42,11 +40,9 @@ cadmpeg_core::named_optional_field!(deserialize_face<T>, T, "face");
 cadmpeg_core::named_optional_field!(deserialize_face_node<T>, T, "face_node");
 cadmpeg_core::named_optional_field!(deserialize_field<T>, T, "field");
 cadmpeg_core::named_optional_field!(deserialize_field_class<T>, T, "field_class");
-cadmpeg_core::named_optional_field!(deserialize_field_code<T>, T, "field_code");
 cadmpeg_core::named_optional_field!(deserialize_finjpl_segment<T>, T, "finjpl_segment");
 cadmpeg_core::named_optional_field!(deserialize_group<T>, T, "group");
 cadmpeg_core::named_optional_field!(deserialize_inline_body<T>, T, "inline_body");
-cadmpeg_core::named_optional_field!(deserialize_inputs<T>, T, "inputs");
 cadmpeg_core::named_optional_field!(
     deserialize_lead12_context_entity<T>,
     T,
@@ -62,7 +58,6 @@ cadmpeg_core::named_optional_field!(
     T,
     "matching_design_object"
 );
-cadmpeg_core::named_optional_field!(deserialize_kind_code<T>, T, "kind_code");
 cadmpeg_core::named_optional_field!(deserialize_model_curve<T>, T, "model_curve");
 cadmpeg_core::named_optional_field!(
     deserialize_model_curve_construction<T>,
@@ -73,13 +68,11 @@ cadmpeg_core::named_optional_field!(deserialize_model_endpoints<T>, T, "model_en
 cadmpeg_core::named_optional_field!(deserialize_model_midpoint<T>, T, "model_midpoint");
 cadmpeg_core::named_optional_field!(deserialize_model_parameters<T>, T, "model_parameters");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
-cadmpeg_core::named_optional_field!(deserialize_name_field<T>, T, "name_field");
-cadmpeg_core::named_optional_field!(deserialize_nominal<T>, T, "nominal");
 cadmpeg_core::named_optional_field!(deserialize_object_graph<T>, T, "object_graph");
 cadmpeg_core::named_optional_field!(deserialize_object_record<T>, T, "object_record");
+cadmpeg_core::named_optional_field!(deserialize_legacy_run<T>, T, "legacy_run");
 cadmpeg_core::named_optional_field!(deserialize_outer_container<T>, T, "outer_container");
 cadmpeg_core::named_optional_field!(deserialize_output<T>, T, "output");
-cadmpeg_core::named_optional_field!(deserialize_output_entity<T>, T, "output_entity");
 cadmpeg_core::named_optional_field!(deserialize_owner<T>, T, "owner");
 cadmpeg_core::named_optional_field!(deserialize_owner_chart<T>, T, "owner_chart");
 cadmpeg_core::named_optional_field!(deserialize_owner_class<T>, T, "owner_class");
@@ -91,30 +84,13 @@ cadmpeg_core::named_optional_field!(
     T,
     "parallel_reference_table"
 );
-cadmpeg_core::named_optional_field!(deserialize_parameter_entity_id<T>, T, "parameter_entity_id");
-cadmpeg_core::named_optional_field!(deserialize_parameter_selector<T>, T, "parameter_selector");
 cadmpeg_core::named_optional_field!(deserialize_pcurve<T>, T, "pcurve");
 cadmpeg_core::named_optional_field!(deserialize_profile_circle<T>, T, "profile_circle");
-cadmpeg_core::named_optional_field!(deserialize_project_target<T>, T, "project_target");
-cadmpeg_core::named_optional_field!(deserialize_relation_expression<T>, T, "relation_expression");
-cadmpeg_core::named_optional_field!(
-    deserialize_repeated_reference_schema_selection<T>,
-    T,
-    "repeated_reference_schema_selection"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_repeated_reference_suffix<T>,
-    T,
-    "repeated_reference_suffix"
-);
 cadmpeg_core::named_optional_field!(deserialize_role<T>, T, "role");
+cadmpeg_core::named_optional_field!(deserialize_role_entry<T>, T, "role_entry");
 cadmpeg_core::named_optional_field!(deserialize_schema_program<T>, T, "schema_program");
-cadmpeg_core::named_optional_field!(deserialize_schema_selection<T>, T, "schema_selection");
 cadmpeg_core::named_optional_field!(deserialize_shared_loci<T>, T, "shared_loci");
-cadmpeg_core::named_optional_field!(deserialize_signature<T>, T, "signature");
-cadmpeg_core::named_optional_field!(deserialize_sketch_membership<T>, T, "sketch_membership");
 cadmpeg_core::named_optional_field!(deserialize_source_class<T>, T, "source_class");
-cadmpeg_core::named_optional_field!(deserialize_source_entity<T>, T, "source_entity");
 cadmpeg_core::named_optional_field!(
     deserialize_storage_design_object<T>,
     T,
@@ -123,6 +99,8 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_storage_record<T>, T, "storage_record");
 cadmpeg_core::named_optional_field!(deserialize_target<T>, T, "target");
 cadmpeg_core::named_optional_field!(deserialize_target_class<T>, T, "target_class");
+cadmpeg_core::named_optional_field!(deserialize_type_name<T>, T, "type_name");
+cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
 cadmpeg_core::named_optional_field!(
     deserialize_target_design_object<T>,
     T,
@@ -134,9 +112,9 @@ cadmpeg_core::named_optional_field!(deserialize_vertex_record<T>, T, "vertex_rec
 pub(crate) mod projection;
 use projection::{
     consolidated_edge_nodes, consolidated_edge_runs, consolidated_owner_packets,
-    containing_finjpl_segment, external_reference_views, finjpl_family, native_object_graph,
-    preview_views, resolve_alias_surface_tags, resolve_owner_chart_support_aliases,
-    zero_entity_record, zero_entity_vertex_owner,
+    containing_finjpl_segment, external_reference_views, finjpl_family, preview_views,
+    resolve_alias_surface_tags, resolve_owner_chart_support_aliases, zero_entity_record,
+    zero_entity_vertex_owner,
 };
 
 pub(crate) mod class5b5c;
@@ -178,33 +156,33 @@ use edge_node::{
 mod e5_curve_support;
 mod e5_edge;
 mod e5_nurbs_limits;
+mod e5_surface_wrapper;
 use e5_curve_support::CatiaE5CurveSupportRecord;
 use e5_edge::CatiaE5EdgeRecord;
 use e5_nurbs_limits::CatiaE5NurbsLimitRecord;
+use e5_surface_wrapper::CatiaE5SurfaceWrapperRecord;
 
 pub(crate) mod feature_tree;
 use feature_tree::CatiaFeatureContainer;
 
 pub(crate) mod entity_record;
-use entity_record::{
-    CatiaEntityObjectProduction, CatiaEntityRecord, CatiaEntityRecordBody, CatiaEntityRecordWire,
-    CatiaEntityValueProduction,
-};
+use entity_record::{CatiaEntityRecord, CatiaEntityRecordBody, CatiaEntityRecordWire};
 
 pub(crate) mod zero_entity_allocation;
 use zero_entity_allocation::CatiaZeroEntityAllocationEdge;
 
 pub(crate) mod inline_field;
 use inline_field::CatiaInlineField;
+pub(crate) mod inline_location;
 
+pub(crate) mod display;
+pub(crate) mod material;
+pub(crate) mod object_layer;
+use object_layer::{GraphPlace, ObjectLayer};
+pub(crate) mod named_records;
+pub(crate) mod named_value;
 pub(crate) mod paired_records;
-pub(crate) mod project_range;
-pub(crate) mod schema_configuration_chain;
-pub(crate) mod schema_configuration_roles;
-pub(crate) mod sketch_bindings;
-use schema_configuration_chain::{
-    derive_schema_configuration_row_chains, CatiaSchemaConfigurationRowChain,
-};
+pub(crate) mod properties;
 
 pub(crate) mod owner_chart;
 pub(crate) mod owner_numeric_tail;
@@ -214,12 +192,14 @@ use owner_chart::{
 };
 use owner_numeric_tail::CatiaOwnerNumericTail;
 
-use crate::catalog;
 use crate::container;
 use crate::entity_table;
 use crate::families::b2::records::B2ParameterPointPayload;
 use crate::families::zero_entity::records::ZeroEntityRecord;
 use crate::legacy_entity;
+use crate::legacy_entity::design_records::{self, DesignRecord, Name, Scalar};
+use crate::legacy_entity::restatement::DesignSource;
+use crate::legacy_entity::StoredRun;
 use crate::object_graph::{
     self, AliasGroupMembership, AliasLead, HeadToken, ListItem, ObjectPayload, PayloadField,
     PayloadSubtype,
@@ -227,6 +207,7 @@ use crate::object_graph::{
 use crate::storage_property::{self, CatiaStoragePropertyMember};
 use crate::value_block;
 use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRecord};
+use crate::wire::tokens::ordinal_entry;
 
 mod wire_views;
 
@@ -2027,27 +2008,8 @@ impl TryFrom<CatiaValueBlockWire> for CatiaValueBlock {
     }
 }
 
-/// Catalog class and encoded payload of a selected value-block schema selector.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CatiaValueSchemaSelectionValue {
-    /// Selected catalog class.
-    class: CatiaDesignClass,
-    /// Complete encoded value after this selector and before the next selector.
-    encoded_value: Vec<value_block::ValueField>,
-}
-
 /// One `0x32` selector from a value block.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum CatiaValueSchemaSelectionKind {
-    /// Catalog class selected by the stored ordinal.
-    Selected(CatiaValueSchemaSelectionValue),
-    /// Terminal absent-schema sentinel.
-    Terminal,
-}
-
-/// One `0x32` selector from a value block.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "CatiaValueSchemaSelectionWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaValueSchemaSelection {
     /// Globally unique schema-selection identity.
     id: String,
@@ -2055,157 +2017,15 @@ pub(crate) struct CatiaValueSchemaSelection {
     parent: String,
     /// Byte offset within the value payload.
     offset: u64,
-    /// Stored zero-based ordinal or terminal absent-schema sentinel.
+    /// Stored one-based source-schema ordinal.
     ordinal: u32,
-    /// Selected class or terminal sentinel.
-    kind: CatiaValueSchemaSelectionKind,
-}
-
-impl CatiaValueSchemaSelection {
-    #[cfg(test)]
-    fn entry(&self) -> Option<&str> {
-        match &self.kind {
-            CatiaValueSchemaSelectionKind::Selected(value) => Some(value.class.entry.as_str()),
-            CatiaValueSchemaSelectionKind::Terminal => None,
-        }
-    }
-
-    #[cfg(test)]
-    fn name(&self) -> Option<&str> {
-        match &self.kind {
-            CatiaValueSchemaSelectionKind::Selected(value) => Some(value.class.name.as_str()),
-            CatiaValueSchemaSelectionKind::Terminal => None,
-        }
-    }
-
-    #[cfg(test)]
-    fn encoded_value(&self) -> &[value_block::ValueField] {
-        match &self.kind {
-            CatiaValueSchemaSelectionKind::Selected(value) => &value.encoded_value,
-            CatiaValueSchemaSelectionKind::Terminal => &[],
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct CatiaValueSchemaSelectionWire {
-    id: String,
-    parent: String,
-    offset: u64,
-    ordinal: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_entry"
-    )]
-    entry: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_name"
-    )]
-    name: Option<String>,
+    /// Selected catalog entry.
+    entry: String,
+    /// UTF-8 source-schema name stored by the selected entry.
+    name: String,
+    /// Complete encoded value after this selector and before the next selector.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     encoded_value: Vec<value_block::ValueField>,
-}
-
-#[derive(Serialize)]
-struct CatiaValueSchemaSelectionWireRef<'a> {
-    id: &'a str,
-    parent: &'a str,
-    offset: u64,
-    ordinal: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    entry: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<&'a str>,
-    #[serde(skip_serializing_if = "slice_is_empty")]
-    encoded_value: &'a [value_block::ValueField],
-}
-
-impl Serialize for CatiaValueSchemaSelection {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        let (entry, name, encoded_value) = match &self.kind {
-            CatiaValueSchemaSelectionKind::Selected(value) => (
-                Some(value.class.entry.as_str()),
-                Some(value.class.name.as_str()),
-                value.encoded_value.as_slice(),
-            ),
-            CatiaValueSchemaSelectionKind::Terminal => (None, None, &[][..]),
-        };
-        CatiaValueSchemaSelectionWireRef {
-            id: &self.id,
-            parent: &self.parent,
-            offset: self.offset,
-            ordinal: self.ordinal,
-            entry,
-            name,
-            encoded_value,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-impl From<CatiaValueSchemaSelection> for CatiaValueSchemaSelectionWire {
-    fn from(value: CatiaValueSchemaSelection) -> Self {
-        let (entry, name, encoded_value) = match value.kind {
-            CatiaValueSchemaSelectionKind::Selected(selected) => (
-                Some(selected.class.entry),
-                Some(selected.class.name),
-                selected.encoded_value,
-            ),
-            CatiaValueSchemaSelectionKind::Terminal => (None, None, Vec::new()),
-        };
-        Self {
-            id: value.id,
-            parent: value.parent,
-            offset: value.offset,
-            ordinal: value.ordinal,
-            entry,
-            name,
-            encoded_value,
-        }
-    }
-}
-
-impl TryFrom<CatiaValueSchemaSelectionWire> for CatiaValueSchemaSelection {
-    type Error = String;
-
-    fn try_from(wire: CatiaValueSchemaSelectionWire) -> Result<Self, Self::Error> {
-        let kind = match (wire.entry, wire.name) {
-            (None, None) => {
-                if !wire.encoded_value.is_empty() {
-                    return Err(
-                        "value schema terminal sentinel cannot carry an encoded value".to_owned(),
-                    );
-                }
-                CatiaValueSchemaSelectionKind::Terminal
-            }
-            (Some(entry), Some(name)) => {
-                CatiaValueSchemaSelectionKind::Selected(CatiaValueSchemaSelectionValue {
-                    class: CatiaDesignClass { entry, name },
-                    encoded_value: wire.encoded_value,
-                })
-            }
-            _ => {
-                return Err(
-                    "value schema selection entry and name must both be present or both absent"
-                        .to_owned(),
-                );
-            }
-        };
-        Ok(Self {
-            id: wire.id,
-            parent: wire.parent,
-            offset: wire.offset,
-            ordinal: wire.ordinal,
-            kind,
-        })
-    }
 }
 
 /// One exact `7C02` source-schema catalog.
@@ -2221,14 +2041,6 @@ pub(crate) struct CatiaCatalog {
     /// Catalog entries in serialized order.
     #[serde(default)]
     pub(crate) entries: Vec<CatiaCatalogEntry>,
-}
-
-impl CatiaCatalog {
-    /// The entry a fixed-width `32 <u32le>` selector of a `7C05` or `7C0A` record names.
-    fn selected_entry(&self, selector: u32) -> Option<&CatiaCatalogEntry> {
-        self.entries
-            .get(usize::try_from(selector.checked_sub(1)?).ok()?)
-    }
 }
 
 // The stored header carries no entries until the entry arena is joined.
@@ -2316,48 +2128,6 @@ pub(crate) struct CatiaDefinitionSchemaSelection {
     pub(crate) name: Option<String>,
 }
 
-/// One `7C0A` field key and the entity its reference selects.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaPayloadFieldKey {
-    /// Selected catalog entry; its offset is relative to the payload.
-    #[serde(flatten)]
-    pub(crate) selection: CatiaDefinitionSchemaSelection,
-    /// Entity identity the reference after the key stores.
-    pub(crate) target_entity_id: u32,
-}
-
-/// Payload keys with the entity identity that follows each one.
-fn payload_field_keys(
-    fields: &[PayloadField],
-) -> (Vec<entity_table::DefinitionSchemaSelector>, Vec<u32>) {
-    (0..fields.len())
-        .filter_map(|index| {
-            let (key, rest) = fields[index..].split_first()?;
-            let PayloadField::Scalar {
-                tag: 0x32,
-                value,
-                offset,
-            } = key
-            else {
-                return None;
-            };
-            let ((PayloadField::Reference { value: target, .. }, _)
-            | (
-                PayloadField::Atom { value: 2, .. },
-                Some(PayloadField::Reference { value: target, .. }),
-            )) = (rest.first()?, rest.get(1))
-            else {
-                return None;
-            };
-            let selector = entity_table::DefinitionSchemaSelector {
-                value: *value,
-                offset: *offset,
-            };
-            Some((selector, *target))
-        })
-        .unzip()
-}
-
 /// One schema selector and its following encoded `7C07` value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaEntityValueSchemaSelection {
@@ -2377,161 +2147,32 @@ pub(crate) struct CatiaEntityValueSchemaSelection {
     pub(crate) packets: Vec<entity_table::EntityValuePacket>,
 }
 
-/// One repeated-reference preamble selector resolved through its graph catalog.
+/// The text that one property of a value payload selects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaRepeatedReferenceSchemaSelection {
-    /// Serialized order of the blob and schema ordinal.
-    order: CatiaRepeatedReferenceSchemaOrder,
-    /// Byte offset of the schema ordinal within the payload.
-    offset: u64,
-    /// Stored zero-based source-schema ordinal.
-    ordinal: u32,
-    /// Selected catalog entry when the ordinal is in range.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_entry"
-    )]
-    entry: Option<String>,
-    /// UTF-8 source-schema name stored by the selected entry.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_name"
-    )]
-    name: Option<String>,
-}
-
-/// One exact schema selector used by a typed entity program.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaEntitySchemaValue {
-    /// Byte offset of the selector within its definition or value payload.
-    #[serde(default)]
+pub(crate) struct CatiaPropertyText {
+    /// Byte offset of the field token within the value payload.
     pub(crate) offset: u64,
-    /// Stored one-based source-schema ordinal.
-    #[serde(default)]
-    pub(crate) ordinal: u32,
-    /// Selected source-schema entry.
+    /// Selected catalog entry.
     pub(crate) entry: String,
-    /// UTF-8 value stored by the selected entry.
+    /// UTF-8 text stored by the entry.
     pub(crate) value: String,
 }
 
-/// One complete relation-expression value program.
+/// Source text and type signature of one `Formula`, `Program`, or `Check`
+/// entity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    from = "CatiaRelationExpressionWire",
-    into = "CatiaRelationExpressionWire"
-)]
 pub(crate) struct CatiaRelationExpression {
-    /// Exact wire framing and its framing-specific roles.
-    pub(crate) framing: CatiaRelationExpressionFraming,
-    /// Stored source expression selected by the second value field.
-    pub(crate) expression: CatiaEntitySchemaValue,
-    /// Exact `param` role selector.
-    parameter_role: CatiaEntitySchemaValue,
-    /// Stored source type signature.
-    type_signature: CatiaEntitySchemaValue,
-    /// Exact `RelationExpFct` function selector.
-    function_role: CatiaEntitySchemaValue,
+    /// Text of the `body` property.
+    pub(crate) expression: CatiaPropertyText,
+    /// Text of the `param` property.
+    pub(crate) type_signature: CatiaPropertyText,
 }
 
 impl CatiaRelationExpression {
-    /// Parsed parameter and value types when the source signature has the typed form.
+    /// Parameter and value types when the signature has the typed form.
     pub(crate) fn signature(&self) -> Option<CatiaRelationTypeSignature> {
-        let placeholder = match &self.framing {
-            CatiaRelationExpressionFraming::PlaceholderState { placeholder, .. } => {
-                Some(placeholder.value.as_str())
-            }
-            CatiaRelationExpressionFraming::ParserVersion { .. }
-            | CatiaRelationExpressionFraming::BooleanParserVersion { .. }
-            | CatiaRelationExpressionFraming::OpenedBooleanParserVersion { .. } => None,
-        };
-        relation_type_signature(placeholder, &self.type_signature.value)
+        relation_type_signature(&self.type_signature.value)
     }
-}
-
-#[derive(Serialize, Deserialize)]
-pub(super) struct CatiaRelationExpressionWire {
-    framing: CatiaRelationExpressionFraming,
-    expression: CatiaEntitySchemaValue,
-    parameter_role: CatiaEntitySchemaValue,
-    type_signature: CatiaEntitySchemaValue,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_signature"
-    )]
-    signature: Option<CatiaRelationTypeSignature>,
-    function_role: CatiaEntitySchemaValue,
-}
-
-impl From<CatiaRelationExpression> for CatiaRelationExpressionWire {
-    fn from(value: CatiaRelationExpression) -> Self {
-        let signature = value.signature();
-        Self::from_with_signature(value, signature)
-    }
-}
-
-impl CatiaRelationExpressionWire {
-    fn from_with_signature(
-        value: CatiaRelationExpression,
-        signature: Option<CatiaRelationTypeSignature>,
-    ) -> Self {
-        Self {
-            framing: value.framing,
-            expression: value.expression,
-            parameter_role: value.parameter_role,
-            type_signature: value.type_signature,
-            signature,
-            function_role: value.function_role,
-        }
-    }
-}
-
-impl From<CatiaRelationExpressionWire> for CatiaRelationExpression {
-    fn from(wire: CatiaRelationExpressionWire) -> Self {
-        Self {
-            framing: wire.framing,
-            expression: wire.expression,
-            parameter_role: wire.parameter_role,
-            type_signature: wire.type_signature,
-            function_role: wire.function_role,
-        }
-    }
-}
-
-/// Mutually exclusive role framing of one relation-expression value program.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaRelationExpressionFraming {
-    /// Local placeholder followed by the exact `opened` state selector.
-    PlaceholderState {
-        /// Expression-local placeholder.
-        placeholder: CatiaEntitySchemaValue,
-        /// Exact `opened` selector.
-        state_role: CatiaEntitySchemaValue,
-    },
-    /// Exact `ParserVersion` role selector without a prefix role.
-    ParserVersion {
-        /// Exact `ParserVersion` selector.
-        parser_version_role: CatiaEntitySchemaValue,
-    },
-    /// Exact `Boolean` and `ParserVersion` role selectors.
-    BooleanParserVersion {
-        /// Exact `Boolean` prefix selector.
-        prefix_role: CatiaEntitySchemaValue,
-        /// Exact `ParserVersion` selector.
-        parser_version_role: CatiaEntitySchemaValue,
-    },
-    /// Exact `Boolean`, `ParserVersion`, and `opened` role selectors.
-    OpenedBooleanParserVersion {
-        /// Exact `Boolean` prefix selector.
-        prefix_role: CatiaEntitySchemaValue,
-        /// Exact `ParserVersion` selector.
-        parser_version_role: CatiaEntitySchemaValue,
-        /// Exact `opened` selector.
-        state_role: CatiaEntitySchemaValue,
-    },
 }
 
 /// Typed roles in a relation-expression source signature.
@@ -2539,124 +2180,19 @@ pub(crate) enum CatiaRelationExpressionFraming {
 pub(crate) struct CatiaRelationTypeSignature {
     /// Ordered expression-local inputs named inside the signature.
     pub(crate) inputs: Vec<CatiaRelationTypeInput>,
+    /// Ordered expression-local outputs named inside the signature.
+    pub(crate) outputs: Vec<CatiaRelationTypeInput>,
     /// Source result type named after the closing parenthesis.
     pub(crate) result_type: String,
 }
 
-/// One typed input clause in a relation-expression source signature.
+/// One typed clause in a relation-expression source signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaRelationTypeInput {
-    /// Expression-local parameter named before `#In`.
+    /// Expression-local parameter named before `#In` or `#Out`.
     pub(crate) parameter: String,
-    /// Source input type named after `#In`.
+    /// Source type named after `#In` or `#Out`.
     pub(crate) input_type: String,
-}
-
-/// Evaluation state of one complete entity-record suffix value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaEntityEvaluation {
-    /// No evaluated scalar: the legacy scalar form's `E7`.
-    Unset,
-    /// The `E6` form carries one finite IEEE-754 binary64 scalar.
-    Scalar {
-        /// Exact stored binary64 bits.
-        bits: u64,
-    },
-    /// The `E7` form: the value 1.0 with no payload.
-    UnitLiteral,
-    /// The `E8` form: the value 0.0 with no payload.
-    ZeroLiteral,
-}
-
-impl CatiaEntityEvaluation {
-    /// The stored binary64 bits, or `None` for an unset evaluation.
-    pub(crate) fn bits(&self) -> Option<u64> {
-        match self {
-            Self::Unset => None,
-            Self::Scalar { bits } => Some(*bits),
-            Self::UnitLiteral => Some(1.0_f64.to_bits()),
-            Self::ZeroLiteral => Some(0.0_f64.to_bits()),
-        }
-    }
-}
-
-/// Wire encoding of one entity-record suffix evaluation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaEntityEvaluationEncoding {
-    /// The evaluation opcode directly precedes its payload.
-    Direct,
-    /// `E6 00 00 00` precedes the scalar's `E6` opcode.
-    ZeroPaddedScalar,
-}
-
-/// Payload of one complete entity-record suffix value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaEntitySuffixPayload {
-    /// An unset or finite scalar evaluation with exact framing.
-    Evaluation {
-        /// Byte offset of the effective evaluation opcode within the record suffix.
-        #[serde(default)]
-        opcode_offset: u64,
-        /// Stored scalar or unset evaluation.
-        evaluation: CatiaEntityEvaluation,
-        /// Exact evaluation framing variant.
-        encoding: CatiaEntityEvaluationEncoding,
-    },
-    /// One canonical one-byte atom.
-    Atom {
-        /// Decoded atom value.
-        value: u32,
-    },
-    /// One source-schema selector followed by one typed value.
-    SchemaSelected {
-        /// Byte offset of the selector marker within the record suffix.
-        #[serde(default)]
-        selector_offset: u64,
-        /// Stored one-based source-schema ordinal.
-        selector: u32,
-        /// Typed value following the selector.
-        value: CatiaEntitySuffixSchemaValue,
-    },
-    /// One zero-payload `E9` control state.
-    ControlE9,
-    /// One zero-payload `37` separator.
-    Separator37,
-}
-
-/// Exact trailer framing of one complete entity-record suffix value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum CatiaEntitySuffixTrailer {
-    /// No trailer bytes follow the payload.
-    Empty,
-    /// Exact trailer token `81 49`.
-    Token8149,
-    /// Exact trailer token `81 4A`.
-    Token814A,
-    /// Exact trailer token `81 52`.
-    Token8152,
-    /// Exact trailer token `81 DB`.
-    Token81DB,
-    /// Exact trailer token `81 92`.
-    Token8192,
-    /// Exact trailer token `81 93`.
-    Token8193,
-    /// Exact fixed trailer `FE F6 00{16}`.
-    FixedZeroFrame,
-}
-
-/// One complete typed value in an entity-record suffix.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaEntitySuffixValue {
-    /// Three canonical compact atoms preceding the field code.
-    prefix_atoms: [u32; 3],
-    /// Stored width of each prefix atom.
-    pub(crate) prefix_atom_widths: NativeBytes<[u8; 3]>,
-    /// Exact field code preceding the payload.
-    prefix_code: u8,
-    /// Stored suffix payload.
-    pub(crate) payload: CatiaEntitySuffixPayload,
-    /// Exact framing closing the suffix production.
-    trailer: CatiaEntitySuffixTrailer,
 }
 
 /// State byte following one escaped word in an entity-record suffix.
@@ -2702,236 +2238,32 @@ pub(crate) enum CatiaEntitySuffixFraming {
     },
 }
 
-/// One suffix selector resolved through its graph's source-schema catalog.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaEntitySuffixSchemaSelection {
-    /// Byte offset of the selector marker within the record suffix.
-    #[serde(default)]
-    pub(crate) offset: u64,
-    /// Stored one-based source-schema ordinal.
-    pub(crate) ordinal: u32,
-    /// Selected catalog entry.
-    pub(crate) entry: String,
-    /// UTF-8 source-schema name stored by the selected entry.
-    pub(crate) name: String,
-    /// Typed value following the selector, with nested schema resolution.
-    pub(crate) value: CatiaEntitySuffixSchemaValue,
-}
-
-/// Catalog-resolved value following an entity-suffix schema selector.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaEntitySuffixSchemaValue {
-    /// One canonical compact atom.
-    Atom {
-        /// Decoded atom value.
-        value: u32,
-    },
-    /// One direct scalar evaluation.
-    Evaluation {
-        /// Byte offset of the evaluation opcode within the record suffix.
-        #[serde(default)]
-        opcode_offset: u64,
-        /// Decoded evaluation.
-        evaluation: CatiaEntityEvaluation,
-    },
-    /// One zero-payload `37` separator.
-    Separator37,
-    /// One nested source-schema selector.
-    SchemaSelector {
-        /// Byte offset of the selector marker within the record suffix.
-        #[serde(default)]
-        offset: u64,
-        /// Stored one-based source-schema ordinal.
-        ordinal: u32,
-        /// Catalog class selected by `ordinal`.
-        #[serde(flatten)]
-        resolution: Option<CatiaDesignClass>,
-    },
-}
-
-/// Unresolved suffix payload value. Same shape as [`CatiaEntitySuffixSchemaValue`].
-pub(crate) type CatiaEntitySuffixSelectedValue = CatiaEntitySuffixSchemaValue;
-
-/// One complete named parameter-value record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaParameterValue {
-    /// Stored parameter name.
-    pub(crate) name: CatiaEntitySchemaValue,
-    /// Stored scope, expression, or presentation binding.
-    pub(crate) binding: CatiaEntitySchemaValue,
-    /// Stored evaluation state.
-    pub(crate) evaluation: CatiaEntityEvaluation,
-    /// Byte offset of the evaluation opcode within the record suffix.
-    #[serde(default)]
-    evaluation_opcode_offset: u64,
-}
-
-/// One complete source-schema `Range` interval carried by an entity value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaRangeInterval {
-    /// Exact source-schema selector naming `Range`.
-    pub(crate) range: CatiaEntitySchemaValue,
-    /// Complete selected interval framing and nullable slots.
-    pub(crate) interval: entity_table::RangeInterval,
-    /// Finite nominal carried by an admitted scalar suffix dialect.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_nominal"
-    )]
-    pub(crate) nominal: Option<CatiaRangeNominal>,
-    /// Exact same-graph payload-reference occurrences selecting this interval.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) incoming_references: Vec<CatiaEntityIncomingReference>,
-    /// Exact same-graph object-head storage selectors selecting this interval.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) incoming_storage_references: Vec<CatiaEntityIncomingStorageReference>,
-    /// Complete same-storage `GSMProject` frame and cylinder-face incidence.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_project_target"
-    )]
-    pub(crate) project_target: Option<project_range::ProjectRangeTarget>,
-}
-
-/// Exact scalar-suffix dialect associating a nominal with a `Range` interval.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaRangeNominalFraming {
-    /// Prefix code `D8` and trailer `81 93`.
-    D8Token8193,
-    /// Prefix code `D8` and trailer `81 DB`.
-    D8Token81DB,
-    /// Prefix code `DC` and trailer `81 DB`.
-    DCToken81DB,
-    /// Prefix code `DF` and trailer `81 92`.
-    DFToken8192,
-}
-
-/// One finite nominal associated with a complete `Range` interval.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaRangeNominal {
-    /// Exact scalar-suffix dialect.
-    pub(crate) framing: CatiaRangeNominalFraming,
-    /// Exact finite binary64 nominal bits.
-    pub(crate) bits: u64,
-    /// Byte offset of the evaluation opcode within the record suffix.
-    #[serde(default)]
-    pub(crate) evaluation_opcode_offset: u64,
-}
-
-/// Exact framing of one complete constraint-range value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaConstraintRangeFraming {
-    /// `CstAttr_Dimension` selected with prefix code `B8`.
-    DimensionB8,
-    /// `CstAttr_Dimension` selected with prefix code `C1`.
-    DimensionC1,
-    /// `CstAttr_Dimension` selected with prefix code `DC`.
-    DimensionDC,
-    /// `CstAttr_Dimension` selected with prefix code `DF` and trailer `81 92`.
-    DimensionDF,
-    /// `ComplexCst` selected with prefix code `C9`.
-    ComplexC9,
-}
-
-/// One complete constraint-range value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaConstraintRange {
-    /// Exact `Range` role selector.
-    pub(crate) range: CatiaEntitySchemaValue,
-    /// Exact constraint role selector encoded by `framing`.
-    pub(crate) constraint: CatiaEntitySchemaValue,
-    /// Exact role and prefix-code framing.
-    pub(crate) framing: CatiaConstraintRangeFraming,
-    /// Stored evaluation state.
-    pub(crate) evaluation: CatiaEntityEvaluation,
-    /// Byte offset of the evaluation opcode within the record suffix.
-    #[serde(default)]
-    pub(crate) evaluation_opcode_offset: u64,
-    /// Exact same-graph payload-reference occurrences selecting this range.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) incoming_references: Vec<CatiaEntityIncomingReference>,
-    /// Exact same-graph object-head storage selectors selecting this range.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) incoming_storage_references: Vec<CatiaEntityIncomingStorageReference>,
-}
-
-/// One exact payload-reference occurrence selecting an entity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaEntityIncomingReference {
-    /// Object record carrying the reference occurrence.
-    pub(crate) object_record: String,
-    /// Entity paired with the source object record when that record has an identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_source_entity"
-    )]
-    pub(crate) source_entity: Option<CatiaEntityReference>,
-    /// Byte offset of the reference field within that object's payload.
-    pub(crate) payload_offset: u64,
-    /// Structural container of the reference occurrence.
-    pub(crate) source: CatiaObjectRecordReferenceSource,
-}
-
-/// One exact object-head storage selector selecting an entity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaEntityIncomingStorageReference {
-    /// Object record carrying the storage selector.
-    pub(crate) object_record: String,
-    /// Entity paired with the source object record when that record has an identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_source_entity"
-    )]
-    pub(crate) source_entity: Option<CatiaEntityReference>,
-}
-
-/// One definition-selected entity whose complete value occupies its suffix.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaDefinitionValue {
-    /// Exact source-schema definition selected by the entity.
-    pub(crate) definition: CatiaEntitySchemaValue,
-    /// Complete typed suffix payload bound to the definition.
-    pub(crate) payload: CatiaEntitySuffixPayload,
-    /// Catalog-resolved selector when the payload is schema-selected.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_schema_selection"
-    )]
-    pub(crate) schema_selection: Option<CatiaEntitySuffixSchemaSelection>,
-}
-
-/// One value selected through a complete two-definition role chain.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaDefinitionChainValue {
-    /// Definition repeated by the suffix's fixed-width schema selector.
-    pub(crate) selector: CatiaEntitySchemaValue,
-    /// Second definition carrying the value's role within the selected schema.
-    pub(crate) role: CatiaEntitySchemaValue,
-    /// Stored selected value.
-    pub(crate) value: CatiaEntitySuffixSchemaValue,
-}
-
 /// One complete formula relation stored by an entity and its object payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaFormulaRelation {
-    /// Complete relation-expression incidence selected by the second payload reference.
+    /// Expression entity of the `expression` field.
     #[serde(
         default = "default_payload_entity_reference",
         deserialize_with = "deserialize_payload_entity_reference"
     )]
     pub(crate) expression_entity: CatiaPayloadEntityReference,
-    /// Output parameter incidence selected by the third payload reference.
+    /// Driven parameter of the `paramout` field.
     #[serde(
         default = "default_payload_entity_reference",
         deserialize_with = "deserialize_payload_entity_reference"
     )]
     pub(crate) output_entity: CatiaPayloadEntityReference,
-    /// Named parameter records selected by expression-local symbols, in occurrence order.
+    /// Read parameters of the `paramin` field, in signature order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) inputs: Vec<CatiaPayloadEntityReference>,
+    /// `Boolean` value of the `active` field.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_active"
+    )]
+    pub(crate) active: Option<CatiaPayloadEntityReference>,
+    /// Symbol occurrences of the expression and the input each one names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) parameter_dependencies: Vec<CatiaRelationParameterDependency>,
 }
@@ -2941,9 +2273,9 @@ pub(crate) struct CatiaFormulaRelation {
 pub(crate) struct CatiaRelationParameterDependency {
     /// UTF-8 byte offset of this occurrence within the source expression.
     #[serde(default)]
-    source_offset: u64,
+    pub(crate) source_offset: u64,
     /// Exact expression-local symbol occurrence.
-    symbol: String,
+    pub(crate) symbol: String,
     /// Entity incidences carrying matching named parameter bindings.
     #[serde(
         default,
@@ -2951,17 +2283,6 @@ pub(crate) struct CatiaRelationParameterDependency {
         deserialize_with = "deserialize_relation_dependency_candidates"
     )]
     pub(crate) candidates: Vec<CatiaEntityReference>,
-}
-
-/// One declared relation-program input and its uniquely selected entity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaRelationProgramInput {
-    /// Expression-local parameter in signature order.
-    pub(crate) parameter: String,
-    /// Declared source value type.
-    pub(crate) value_type: String,
-    /// Unique same-graph named parameter selected by every source occurrence.
-    pub(crate) entity: CatiaEntityReference,
 }
 
 #[derive(Deserialize)]
@@ -2990,189 +2311,6 @@ where
     })
 }
 
-/// One exact compound relation-program instance frame.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    try_from = "CatiaRelationProgramInstanceWire",
-    into = "CatiaRelationProgramInstanceWire"
-)]
-pub(crate) struct CatiaRelationProgramInstance {
-    /// Exact object-head and payload production with the framing-specific incidence.
-    pub(crate) framing: CatiaRelationProgramInstanceFraming,
-    /// Entity incidence carried by the frame's program slot.
-    pub(crate) program_entity: CatiaEntityReference,
-    /// Entity identity stored once as an atom and once as a reference.
-    pub(crate) repeated_entity: CatiaEntityReference,
-    /// Every reference occurrence in exact payload order, including repeated identities.
-    pub(crate) reference_incidences: Vec<CatiaPayloadEntityReference>,
-    /// Selected entity when it carries a complete relation-expression program.
-    pub(crate) relation_expression: Option<String>,
-    /// Named parameter records selected by expression-local symbols, in occurrence order.
-    pub(crate) parameter_dependencies: Vec<CatiaRelationParameterDependency>,
-    /// Complete declared inputs in signature order; absent when any binding is incomplete.
-    pub(crate) inputs: Option<Vec<CatiaRelationProgramInput>>,
-}
-
-impl CatiaRelationProgramInstance {
-    /// Same-graph incidence carried by the `ref(h)` slot of a lead-`12` frame.
-    #[must_use]
-    pub(crate) fn lead12_context_entity(&self) -> Option<&CatiaEntityReference> {
-        match &self.framing {
-            CatiaRelationProgramInstanceFraming::Lead12 { context_entity } => Some(context_entity),
-            CatiaRelationProgramInstanceFraming::Lead54 { .. } => None,
-        }
-    }
-
-    /// Trailing same-graph entity incidence carried only by lead-`54`.
-    #[must_use]
-    pub(crate) fn lead54_trailing_entity(&self) -> Option<&CatiaEntityReference> {
-        match &self.framing {
-            CatiaRelationProgramInstanceFraming::Lead54 { trailing_entity } => {
-                Some(trailing_entity)
-            }
-            CatiaRelationProgramInstanceFraming::Lead12 { .. } => None,
-        }
-    }
-
-    /// Result entity selected by the framing-specific `paramout` slot.
-    #[must_use]
-    pub(crate) fn output_entity(&self) -> Option<&CatiaEntityReference> {
-        let slot = match &self.framing {
-            CatiaRelationProgramInstanceFraming::Lead12 { context_entity } => context_entity,
-            CatiaRelationProgramInstanceFraming::Lead54 { trailing_entity } => trailing_entity,
-        };
-        (slot.class_name() == Some("paramout")).then_some(slot)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-pub(super) struct CatiaRelationProgramInstanceWire {
-    #[serde(default)]
-    framing: CatiaRelationProgramInstanceFramingTag,
-    #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
-    program_entity: Option<CatiaEntityReference>,
-    #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
-    repeated_entity: Option<CatiaEntityReference>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "deserialize_relation_reference_incidences"
-    )]
-    reference_incidences: Vec<CatiaPayloadEntityReference>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_relation_expression"
-    )]
-    relation_expression: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    parameter_dependencies: Vec<CatiaRelationParameterDependency>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_inputs"
-    )]
-    inputs: Option<Vec<CatiaRelationProgramInput>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_output_entity"
-    )]
-    output_entity: Option<CatiaEntityReference>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_lead12_context_entity"
-    )]
-    lead12_context_entity: Option<CatiaEntityReference>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_lead54_trailing_entity"
-    )]
-    lead54_trailing_entity: Option<CatiaEntityReference>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-enum CatiaRelationProgramInstanceFramingTag {
-    #[default]
-    Lead12,
-    Lead54,
-}
-
-impl From<CatiaRelationProgramInstance> for CatiaRelationProgramInstanceWire {
-    fn from(value: CatiaRelationProgramInstance) -> Self {
-        let output_entity = value.output_entity().cloned();
-        Self::from_with_output(value, output_entity)
-    }
-}
-
-impl CatiaRelationProgramInstanceWire {
-    fn from_with_output(
-        value: CatiaRelationProgramInstance,
-        output_entity: Option<CatiaEntityReference>,
-    ) -> Self {
-        let (framing, lead12_context_entity, lead54_trailing_entity) = match value.framing {
-            CatiaRelationProgramInstanceFraming::Lead12 { context_entity } => (
-                CatiaRelationProgramInstanceFramingTag::Lead12,
-                Some(context_entity),
-                None,
-            ),
-            CatiaRelationProgramInstanceFraming::Lead54 { trailing_entity } => (
-                CatiaRelationProgramInstanceFramingTag::Lead54,
-                None,
-                Some(trailing_entity),
-            ),
-        };
-        Self {
-            framing,
-            program_entity: Some(value.program_entity),
-            repeated_entity: Some(value.repeated_entity),
-            reference_incidences: value.reference_incidences,
-            relation_expression: value.relation_expression,
-            parameter_dependencies: value.parameter_dependencies,
-            inputs: value.inputs,
-            output_entity,
-            lead12_context_entity,
-            lead54_trailing_entity,
-        }
-    }
-}
-
-impl TryFrom<CatiaRelationProgramInstanceWire> for CatiaRelationProgramInstance {
-    type Error = String;
-
-    fn try_from(wire: CatiaRelationProgramInstanceWire) -> Result<Self, Self::Error> {
-        let framing = match wire.framing {
-            CatiaRelationProgramInstanceFramingTag::Lead12 => {
-                let context_entity = wire.lead12_context_entity.ok_or_else(|| {
-                    "lead-12 relation program requires lead12_context_entity".to_owned()
-                })?;
-                CatiaRelationProgramInstanceFraming::Lead12 { context_entity }
-            }
-            CatiaRelationProgramInstanceFramingTag::Lead54 => {
-                let trailing_entity = wire.lead54_trailing_entity.ok_or_else(|| {
-                    "lead-54 relation program requires lead54_trailing_entity".to_owned()
-                })?;
-                CatiaRelationProgramInstanceFraming::Lead54 { trailing_entity }
-            }
-        };
-        Ok(Self {
-            framing,
-            program_entity: wire
-                .program_entity
-                .unwrap_or(CatiaEntityReference::Unresolved { entity_id: 0 }),
-            repeated_entity: wire
-                .repeated_entity
-                .unwrap_or(CatiaEntityReference::Unresolved { entity_id: 0 }),
-            reference_incidences: wire.reference_incidences,
-            relation_expression: wire.relation_expression,
-            parameter_dependencies: wire.parameter_dependencies,
-            inputs: wire.inputs,
-        })
-    }
-}
-
 /// One exact entity-reference occurrence in an object payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaPayloadEntityReference {
@@ -3187,20 +2325,6 @@ pub(crate) struct CatiaPayloadEntityReference {
 enum StoredCatiaPayloadEntityReference {
     Current(CatiaPayloadEntityReference),
     Legacy(CatiaEntityReference),
-}
-
-fn deserialize_relation_reference_incidences<'de, D>(
-    deserializer: D,
-) -> Result<Vec<CatiaPayloadEntityReference>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Vec::<StoredCatiaPayloadEntityReference>::deserialize(deserializer).map(|incidences| {
-        incidences
-            .into_iter()
-            .map(stored_payload_entity_reference)
-            .collect()
-    })
 }
 
 fn deserialize_payload_entity_reference<'de, D>(
@@ -3236,7 +2360,7 @@ fn stored_payload_entity_reference(
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(from = "CatiaEntityReferenceWire")]
 pub(crate) enum CatiaEntityReference {
-    /// The stored identity is the graph's terminal null identity.
+    /// The stored identity is zero and names no entity.
     Null { entity_id: u32 },
     /// Stored identity with no same-graph entity.
     Unresolved { entity_id: u32 },
@@ -3310,13 +2434,6 @@ impl CatiaEntityReference {
                 entity,
                 class_name,
             },
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn without_entity(self) -> Self {
-        Self::Unresolved {
-            entity_id: self.entity_id(),
         }
     }
 }
@@ -3414,243 +2531,6 @@ impl From<CatiaEntityReferenceWire> for CatiaEntityReference {
     }
 }
 
-/// One complete reference-signature packet and its same-graph entity incidences.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaReferenceSignature {
-    /// Exact complete packet production.
-    #[serde(flatten)]
-    pub(crate) production: entity_table::ReferenceSignature,
-    /// Entity incidence selected by the first fixed-width reference.
-    pub(crate) first_entity: CatiaEntityReference,
-    /// Entity incidence selected by the second fixed-width reference.
-    pub(crate) second_entity: CatiaEntityReference,
-}
-
-#[derive(Serialize, Deserialize)]
-pub(super) struct CatiaReferenceSignatureWire {
-    #[serde(flatten)]
-    production: entity_table::ReferenceSignatureWire,
-    first_entity: CatiaEntityReference,
-    second_entity: CatiaEntityReference,
-}
-
-impl From<CatiaReferenceSignature> for CatiaReferenceSignatureWire {
-    fn from(value: CatiaReferenceSignature) -> Self {
-        Self {
-            production: value.production.into(),
-            first_entity: value.first_entity,
-            second_entity: value.second_entity,
-        }
-    }
-}
-
-impl TryFrom<CatiaReferenceSignatureWire> for CatiaReferenceSignature {
-    type Error = String;
-
-    fn try_from(wire: CatiaReferenceSignatureWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            production: wire.production.try_into().map_err(str::to_owned)?,
-            first_entity: wire.first_entity,
-            second_entity: wire.second_entity,
-        })
-    }
-}
-
-/// Source-ordered descriptor records sharing one exact reference pair.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "CatiaReferenceSignatureCohortWire")]
-pub(crate) struct CatiaReferenceSignatureCohort {
-    references: entity_table::ConsecutiveReferences,
-    /// Globally unique cohort identity.
-    id: String,
-    /// Containing object graph.
-    parent: String,
-    /// Zero-based order of the cohort's first member within the graph.
-    ordinal: u64,
-    /// Common same-graph incidence selected by the first identity.
-    first_entity: CatiaEntityReference,
-    /// Common same-graph incidence selected by the second identity.
-    second_entity: CatiaEntityReference,
-    /// Unique schema selected by descriptor-bearing members after `_SpecList`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) schema_selection: Option<CatiaReferenceSignatureSchemaSelection>,
-    /// Descriptor-bearing entity records in source order.
-    pub(crate) members: Vec<String>,
-}
-
-impl CatiaReferenceSignatureCohort {
-    /// First reference identity shared by the cohort.
-    fn first_reference(&self) -> u32 {
-        self.references.first()
-    }
-    /// Second reference identity shared by the cohort.
-    fn second_reference(&self) -> u32 {
-        self.references.second()
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct CatiaReferenceSignatureCohortWire {
-    /// Globally unique cohort identity.
-    id: String,
-    /// Containing object graph.
-    parent: String,
-    /// Zero-based order of the cohort's first member within the graph.
-    ordinal: u64,
-    /// First identity shared by every member.
-    first_reference: u32,
-    /// Common same-graph incidence selected by the first identity.
-    first_entity: CatiaEntityReference,
-    /// Consecutive second identity shared by every member.
-    second_reference: u32,
-    /// Common same-graph incidence selected by the second identity.
-    second_entity: CatiaEntityReference,
-    /// Unique schema selected by descriptor-bearing members after `_SpecList`.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_schema_selection"
-    )]
-    schema_selection: Option<CatiaReferenceSignatureSchemaSelection>,
-    /// Descriptor-bearing entity records in source order.
-    members: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct CatiaReferenceSignatureCohortWireRef<'a> {
-    id: &'a str,
-    parent: &'a str,
-    ordinal: u64,
-    first_reference: u32,
-    first_entity: &'a CatiaEntityReference,
-    second_reference: u32,
-    second_entity: &'a CatiaEntityReference,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    schema_selection: &'a Option<CatiaReferenceSignatureSchemaSelection>,
-    members: &'a [String],
-}
-
-impl Serialize for CatiaReferenceSignatureCohort {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        CatiaReferenceSignatureCohortWireRef {
-            id: &self.id,
-            parent: &self.parent,
-            ordinal: self.ordinal,
-            first_reference: self.first_reference(),
-            first_entity: &self.first_entity,
-            second_reference: self.second_reference(),
-            second_entity: &self.second_entity,
-            schema_selection: &self.schema_selection,
-            members: &self.members,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-impl From<CatiaReferenceSignatureCohort> for CatiaReferenceSignatureCohortWire {
-    fn from(value: CatiaReferenceSignatureCohort) -> Self {
-        Self {
-            first_reference: value.first_reference(),
-            second_reference: value.second_reference(),
-            id: value.id,
-            parent: value.parent,
-            ordinal: value.ordinal,
-            first_entity: value.first_entity,
-            second_entity: value.second_entity,
-            schema_selection: value.schema_selection,
-            members: value.members,
-        }
-    }
-}
-impl TryFrom<CatiaReferenceSignatureCohortWire> for CatiaReferenceSignatureCohort {
-    type Error = &'static str;
-    fn try_from(wire: CatiaReferenceSignatureCohortWire) -> Result<Self, Self::Error> {
-        let references = entity_table::ConsecutiveReferences::new(wire.first_reference)
-            .ok_or("first_reference has no consecutive successor")?;
-        if references.second() != wire.second_reference {
-            return Err("second_reference must follow first_reference");
-        }
-        Ok(Self {
-            references,
-            id: wire.id,
-            parent: wire.parent,
-            ordinal: wire.ordinal,
-            first_entity: wire.first_entity,
-            second_entity: wire.second_entity,
-            schema_selection: wire.schema_selection,
-            members: wire.members,
-        })
-    }
-}
-
-/// Cohort-level schema incidence selected after the `_SpecList` marker.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaReferenceSignatureSchemaSelection {
-    /// Stored one-based source-schema ordinal.
-    ordinal: u32,
-    /// Selected catalog entry.
-    entry: String,
-    /// UTF-8 source-schema name stored by the selected entry.
-    name: String,
-}
-
-/// One exact self-defining schema-configuration `Configuration` object production.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaSchemaConfigurationRecord {
-    /// Byte offset of the schema reference within the object payload.
-    #[serde(default)]
-    schema_payload_offset: u64,
-    /// Stored value-schema ordinal selected by the first reference.
-    schema_ordinal: u32,
-    /// Selected schema-catalog entry.
-    schema_entry: String,
-    /// Selected schema-catalog name.
-    schema_name: String,
-    /// Entity selected by the second stored reference.
-    #[serde(deserialize_with = "deserialize_payload_entity_reference")]
-    pub(crate) entity_reference: CatiaPayloadEntityReference,
-}
-
-/// One exact schema-configuration `configrow` successor-link production.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaSchemaConfigurationRowLink {
-    /// Stored class identity whose catalog name is `configrow`.
-    pub(crate) class_reference: CatiaEntityReference,
-    /// Byte offset of the successor atom within the object payload.
-    #[serde(default)]
-    successor_payload_offset: u64,
-    /// Stored successor identity.
-    pub(crate) successor: CatiaEntityReference,
-}
-
-/// Exact framing production for a compound relation-program instance.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CatiaRelationProgramInstanceFraming {
-    /// Compact `0x12` object head and its 20-token payload.
-    Lead12 {
-        /// Same-graph incidence carried by the `ref(h)` slot.
-        context_entity: CatiaEntityReference,
-    },
-    /// Separator-form `0x54` object head and its 18-token payload.
-    Lead54 {
-        /// Trailing same-graph entity incidence.
-        trailing_entity: CatiaEntityReference,
-    },
-}
-
-/// Field order used by a repeated-reference schema preamble.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum CatiaRepeatedReferenceSchemaOrder {
-    /// The binary descriptor precedes the schema ordinal.
-    BlobThenSchema,
-    /// The schema ordinal precedes the binary descriptor.
-    SchemaThenBlob,
-}
-
 /// One outer `7C08` ownership graph in source order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaObjectGraph {
@@ -3688,6 +2568,15 @@ pub(crate) struct CatiaObjectGraph {
         deserialize_with = "deserialize_catalog"
     )]
     pub(crate) catalog: Option<String>,
+    /// Catalog offset of the legacy run that this graph restates. The offsets
+    /// of such a graph, of its records, and of its catalog count in a stream
+    /// that has them after the last byte of the file.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_legacy_run"
+    )]
+    pub(crate) legacy_run: Option<u64>,
     /// Consecutive `7C09` records in serialized order.
     #[serde(default)]
     pub(crate) records: Vec<CatiaObjectRecord>,
@@ -3717,25 +2606,25 @@ pub(crate) struct CatiaObjectEntity {
     pub(crate) id: u32,
 }
 
-/// Class role resolved through the graph schema catalog.
+/// Class of one object record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CatiaObjectClass {
-    /// Head role identifying the per-file class ordinal.
+    /// Runtime class number of the head.
     pub(crate) ordinal: u32,
-    /// UTF-8 class name resolved through the graph's schema catalog.
+    /// UTF-8 name of the compact class of the paired entity.
     pub(crate) name: Option<String>,
-    /// Exact schema-catalog entry selected by `class_ref`.
+    /// Schema-catalog entry of that compact class.
     pub(crate) entry: Option<String>,
 }
 
-/// Storage role resolved through the same graph.
+/// Containing root resolved through the same graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CatiaObjectStorage {
-    /// Head role selecting class-specific storage.
+    /// Identity of the containing root entity.
     pub(crate) reference: u32,
-    /// Same-graph field record selected by `storage_ref`.
+    /// Same-graph record of the containing root.
     pub(crate) record: Option<String>,
-    /// Design object containing the selected storage record.
+    /// Design object containing the root record.
     pub(crate) design_object: Option<String>,
 }
 
@@ -3765,38 +2654,21 @@ pub(crate) struct CatiaObjectRecord {
     pub(crate) inline_body: Option<Vec<u8>>,
     /// Structurally assigned owner slot.
     pub(crate) owner: Option<CatiaObjectOwner>,
-    /// Class role when the head carries a class ordinal.
+    /// Class role when the head grammar covers the head.
     pub(crate) class: Option<CatiaObjectClass>,
-    /// Storage role when the head carries a storage ordinal.
+    /// Containing root when the head carries one.
     pub(crate) storage: Option<CatiaObjectStorage>,
-    /// Declared name selected by the paired definition.
-    pub(crate) declared_name: Option<String>,
-    /// Catalog-bound payload field keys.
-    pub(crate) field_keys: Vec<CatiaPayloadFieldKey>,
     /// Typed nested payload, empty for an inline record.
     pub(crate) payload: ObjectPayload,
-    /// Repeated-reference preamble selector resolved through the graph catalog.
-    pub(crate) repeated_reference_schema_selection: Option<CatiaRepeatedReferenceSchemaSelection>,
     /// Ordered same-graph payload-reference links.
     pub(crate) references: Vec<CatiaObjectRecordReference>,
 }
 
-/// Structurally assigned owner role in a `7C09` head.
+/// Owner role of a `7C09` head.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum CatiaObjectOwner {
-    /// Stored entity identity selecting the design object.
+    /// Entity identity selecting the design object.
     Entity(u32),
-    /// Literal occupying the assigned slot without establishing ownership.
-    UnassignedLiteral(u8),
-}
-
-impl From<object_graph::HeadOwner> for CatiaObjectOwner {
-    fn from(owner: object_graph::HeadOwner) -> Self {
-        match owner {
-            object_graph::HeadOwner::Entity(value) => Self::Entity(value),
-            object_graph::HeadOwner::UnassignedLiteral(value) => Self::UnassignedLiteral(value),
-        }
-    }
 }
 
 impl CatiaObjectRecord {
@@ -3804,13 +2676,6 @@ impl CatiaObjectRecord {
     pub(crate) fn subtype(&self) -> PayloadSubtype {
         object_graph::classify(&self.payload.fields)
     }
-    /// Counted reference suffix of the payload.
-    pub(crate) fn repeated_reference_suffix(
-        &self,
-    ) -> Option<object_graph::RepeatedReferenceSuffix> {
-        object_graph::repeated_reference_suffix(&self.payload)
-    }
-
     pub(crate) fn entity_record(&self) -> Option<&str> {
         self.entity.as_ref().map(|entity| entity.record.as_str())
     }
@@ -3819,36 +2684,7 @@ impl CatiaObjectRecord {
         self.entity.as_ref().map(|entity| entity.id)
     }
 
-    /// The payload fields that state this record's references and field keys: the
-    /// positional tokens of a production with an exact token sequence, else the
-    /// decoded fields.
-    fn stated_fields(&self) -> Cow<'_, [PayloadField]> {
-        let tokens = self.payload.tokens();
-        if self.has_exact_token_sequence(&tokens) {
-            tokens
-        } else {
-            Cow::Borrowed(&self.payload.fields)
-        }
-    }
-
-    fn has_exact_token_sequence(&self, tokens: &[PayloadField]) -> bool {
-        let Some(entity_id) = self.entity_id() else {
-            return false;
-        };
-        if let Some([(formula, _), ..]) = formula_relation_references(tokens) {
-            return formula == entity_id;
-        }
-        match (self.lead, self.storage_ref()) {
-            (0x12, None) => {
-                relation_program_instance_lead_12(entity_id, tokens).is_some()
-                    || (self.class_ref() == Some(entity_id)
-                        && schema_configuration_references(tokens).is_some())
-            }
-            (0x54, Some(_)) => relation_program_instance_lead_54(entity_id, tokens).is_some(),
-            _ => false,
-        }
-    }
-
+    #[cfg(test)]
     fn class_ref(&self) -> Option<u32> {
         self.class.as_ref().map(|class| class.ordinal)
     }
@@ -3878,27 +2714,13 @@ impl CatiaObjectRecord {
     }
 
     pub(crate) fn owner_entity_id(&self) -> Option<u32> {
-        match self.owner {
-            Some(CatiaObjectOwner::Entity(entity_id)) => Some(entity_id),
-            Some(CatiaObjectOwner::UnassignedLiteral(_)) | None => None,
-        }
-    }
-
-    pub(crate) fn has_unassigned_owner(&self) -> bool {
-        matches!(self.owner, Some(CatiaObjectOwner::UnassignedLiteral(_)))
+        self.owner
+            .map(|CatiaObjectOwner::Entity(entity_id)| entity_id)
     }
 }
 
 #[derive(Serialize, Deserialize)]
 struct CatiaObjectRecordWire {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_declared_name"
-    )]
-    declared_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    field_keys: Vec<CatiaPayloadFieldKey>,
     id: String,
     parent: String,
     #[serde(
@@ -3923,12 +2745,6 @@ struct CatiaObjectRecordWire {
     byte_offset: u64,
     byte_len: u64,
     lead: u8,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_kind_code"
-    )]
-    kind_code: Option<u32>,
     head: Vec<HeadToken>,
     #[serde(
         default,
@@ -3969,18 +2785,6 @@ struct CatiaObjectRecordWire {
     )]
     storage_design_object: Option<String>,
     payload: ObjectPayload,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_repeated_reference_suffix"
-    )]
-    repeated_reference_suffix: Option<object_graph::RepeatedReferenceSuffix>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_repeated_reference_schema_selection"
-    )]
-    repeated_reference_schema_selection: Option<CatiaRepeatedReferenceSchemaSelection>,
     subtype: PayloadSubtype,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     references: Vec<CatiaObjectRecordReference>,
@@ -3989,17 +2793,12 @@ struct CatiaObjectRecordWire {
 impl From<CatiaObjectRecord> for CatiaObjectRecordWire {
     fn from(value: CatiaObjectRecord) -> Self {
         let subtype = value.subtype();
-        let repeated_reference_suffix = value.repeated_reference_suffix();
-        Self::from_parts(value, subtype, repeated_reference_suffix)
+        Self::from_parts(value, subtype)
     }
 }
 
 impl CatiaObjectRecordWire {
-    fn from_parts(
-        value: CatiaObjectRecord,
-        subtype: PayloadSubtype,
-        repeated_reference_suffix: Option<object_graph::RepeatedReferenceSuffix>,
-    ) -> Self {
+    fn from_parts(value: CatiaObjectRecord, subtype: PayloadSubtype) -> Self {
         let (entity_record, entity_id) = match value.entity {
             Some(entity) => (Some(entity.record), Some(entity.id)),
             None => (None, None),
@@ -4017,8 +2816,6 @@ impl CatiaObjectRecordWire {
             None => (None, None, None),
         };
         Self {
-            declared_name: value.declared_name,
-            field_keys: value.field_keys,
             id: value.id,
             parent: value.parent,
             design_object: value.design_object,
@@ -4028,7 +2825,6 @@ impl CatiaObjectRecordWire {
             byte_offset: value.byte_offset,
             byte_len: value.byte_len,
             lead: value.lead,
-            kind_code: object_graph::separator_kind_code(&value.head),
             head: value.head,
             inline_body: (value.inline_body).map(Into::into),
             owner: value.owner,
@@ -4039,8 +2835,6 @@ impl CatiaObjectRecordWire {
             storage_record,
             storage_design_object,
             payload: value.payload,
-            repeated_reference_suffix,
-            repeated_reference_schema_selection: value.repeated_reference_schema_selection,
             subtype,
             references: value.references,
         }
@@ -4051,17 +2845,9 @@ impl TryFrom<CatiaObjectRecordWire> for CatiaObjectRecord {
     type Error = String;
 
     fn try_from(wire: CatiaObjectRecordWire) -> Result<Self, Self::Error> {
-        if wire.kind_code != object_graph::separator_kind_code(&wire.head) {
-            return Err("object record kind code disagrees with head".to_owned());
-        }
         if wire.subtype != object_graph::classify(&wire.payload.fields) {
             return Err("subtype disagrees with payload".to_owned());
         }
-        if wire.repeated_reference_suffix != object_graph::repeated_reference_suffix(&wire.payload)
-        {
-            return Err("repeated_reference_suffix disagrees with payload".to_owned());
-        }
-
         let entity = match (wire.entity_record, wire.entity_id) {
             (None, None) => None,
             (Some(record), Some(id)) => Some(CatiaObjectEntity { record, id }),
@@ -4095,8 +2881,6 @@ impl TryFrom<CatiaObjectRecordWire> for CatiaObjectRecord {
             None => None,
         };
         Ok(Self {
-            declared_name: wire.declared_name,
-            field_keys: wire.field_keys,
             id: wire.id,
             parent: wire.parent,
             design_object: wire.design_object,
@@ -4111,7 +2895,6 @@ impl TryFrom<CatiaObjectRecordWire> for CatiaObjectRecord {
             class,
             storage,
             payload: wire.payload,
-            repeated_reference_schema_selection: wire.repeated_reference_schema_selection,
             references: wire.references,
         })
     }
@@ -4121,7 +2904,7 @@ impl TryFrom<CatiaObjectRecordWire> for CatiaObjectRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(from = "CatiaObjectRecordReferenceWire")]
 pub(crate) enum CatiaObjectRecordReference {
-    /// The stored identity is the graph's terminal null identity.
+    /// The stored identity is zero and names no entity.
     Null {
         entity_id: u32,
         payload_offset: u64,
@@ -4401,7 +3184,7 @@ pub(crate) enum CatiaDesignObjectRelationSource {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(from = "CatiaDesignReferenceCellWire")]
 pub(crate) enum CatiaDesignReferenceCell {
-    /// The stored identity is the graph's terminal null identity.
+    /// The stored identity is zero and names no entity.
     Null { payload_offset: u64, entity_id: u32 },
     /// Stored identity with no same-graph field.
     Unresolved { payload_offset: u64, entity_id: u32 },
@@ -4850,12 +3633,6 @@ pub(crate) struct CatiaDesignObject {
     /// Distinct exact field classes, in first field order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) field_classes: Vec<CatiaDesignClass>,
-    /// Entity records carrying definition-bound values, in field order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) definition_values: Vec<String>,
-    /// Entity records carrying two-definition values, in field order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) definition_chain_values: Vec<String>,
     /// Exact inter-object reference occurrences in field and payload order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) relations: Vec<CatiaDesignObjectRelation>,
@@ -4866,31 +3643,12 @@ pub(crate) struct CatiaDesignObject {
         deserialize_with = "deserialize_parallel_reference_table"
     )]
     pub(crate) parallel_reference_table: Option<CatiaDesignParallelReferenceTable>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_sketch_membership"
-    )]
-    pub(crate) sketch_membership: Option<Box<sketch_bindings::CatiaSketchMembership>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) local_point_pairs: Vec<sketch_bindings::CatiaLocalPointPair>,
 }
 
 fn design_objects(
     ctx: &DecodeContext<'_>,
     graphs: &[CatiaObjectGraph],
-    entity_records: &[CatiaEntityRecord],
 ) -> Result<Vec<CatiaDesignObject>, CodecError> {
-    let definition_value_entities = entity_records
-        .iter()
-        .filter(|entity| entity.definition_value().is_some())
-        .map(|entity| entity.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
-    let definition_chain_value_entities = entity_records
-        .iter()
-        .filter(|entity| entity.definition_chain_value().is_some())
-        .map(|entity| entity.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
     let mut objects = Vec::new();
     for graph in graphs {
         let record_indices = graph
@@ -4899,7 +3657,6 @@ fn design_objects(
             .enumerate()
             .filter_map(|(index, record)| Some((record.entity_id()?, index)))
             .collect::<std::collections::HashMap<_, _>>();
-        let terminal_null_entity_id = terminal_null_entity_id(&record_indices);
         let mut fields = Vec::<(u32, Vec<&CatiaObjectRecord>)>::new();
         let mut owner_indices = HashMap::<u32, usize>::new();
         for record in &graph.records {
@@ -4935,22 +3692,12 @@ fn design_objects(
             let mut field_ids = Vec::new();
             let mut field_classes = Vec::new();
             let mut distinct_field_classes = HashSet::new();
-            let mut definition_values = Vec::new();
-            let mut definition_chain_values = Vec::new();
             let mut relations = Vec::new();
             for record in &records {
                 field_ids.push(record.id.clone());
                 if let Some(class) = design_class(ctx, record)? {
                     if distinct_field_classes.insert(class.clone()) {
                         field_classes.push(class);
-                    }
-                }
-                if let Some(entity) = record.entity_record() {
-                    if definition_value_entities.contains(entity) {
-                        definition_values.push(entity.to_owned());
-                    }
-                    if definition_chain_value_entities.contains(entity) {
-                        definition_chain_values.push(entity.to_owned());
                     }
                 }
                 if let (Some(target_field), Some(storage_ref)) =
@@ -5001,13 +3748,8 @@ fn design_objects(
                     relations.push(relation);
                 }
             }
-            let parallel_reference_table = design_parallel_reference_table(
-                ctx,
-                &records,
-                graph,
-                &record_indices,
-                terminal_null_entity_id,
-            )?;
+            let parallel_reference_table =
+                design_parallel_reference_table(ctx, &records, graph, &record_indices)?;
             let object = CatiaDesignObject {
                 id,
                 parent: graph.id.clone(),
@@ -5022,17 +3764,12 @@ fn design_objects(
                     .and_then(CatiaObjectRecord::storage_ref),
                 fields: field_ids,
                 field_classes,
-                definition_values,
-                definition_chain_values,
                 relations,
                 parallel_reference_table,
-                sketch_membership: None,
-                local_point_pairs: Vec::new(),
             };
             objects.push(object);
         }
     }
-    sketch_bindings::bind(ctx, graphs, entity_records, &mut objects)?;
     Ok(objects)
 }
 
@@ -5041,7 +3778,6 @@ fn design_parallel_reference_table(
     records: &[&CatiaObjectRecord],
     graph: &CatiaObjectGraph,
     record_indices: &HashMap<u32, usize>,
-    terminal_null_entity_id: Option<u32>,
 ) -> Result<Option<CatiaDesignParallelReferenceTable>, CodecError> {
     if records.len() < 2 {
         return Ok(None);
@@ -5109,7 +3845,7 @@ fn design_parallel_reference_table(
             let cell = CatiaDesignReferenceCell::from_parts(
                 u64_from_index(*payload_offset),
                 *target_entity_id,
-                Some(*target_entity_id) == terminal_null_entity_id,
+                *target_entity_id == NULL_ENTITY_ID,
                 target.map(|record| record.id.clone()),
                 target_class,
                 target
@@ -5194,11 +3930,11 @@ pub(crate) fn design_object_id(graph_offset: u64, owner_entity_id: u32) -> Strin
 }
 
 fn payload_references(
-    fields: &[PayloadField],
+    payload: &ObjectPayload,
 ) -> impl Iterator<Item = (u32, usize, CatiaObjectRecordReferenceSource)> + '_ {
-    fields.iter().flat_map(|field| {
+    payload.fields.iter().flat_map(|field| {
         let single = match field {
-            PayloadField::Reference { value, offset } => {
+            PayloadField::Reference { value, offset } if *value != NULL_ENTITY_ID => {
                 Some((*value, *offset, CatiaObjectRecordReferenceSource::Field))
             }
             _ => None,
@@ -5218,28 +3954,27 @@ fn payload_references(
             .chain(list.into_iter().flat_map(|(members, list_offset)| {
                 members
                     .enumerate()
-                    .map(move |(item_ordinal, (value, offset))| {
-                        (
-                            value,
+                    .filter_map(move |(item_ordinal, (value, offset))| {
+                        Some((
+                            value?,
                             offset,
                             CatiaObjectRecordReferenceSource::ListItem {
                                 list_payload_offset: u64_from_index(list_offset),
                                 item_ordinal: u64_from_index(item_ordinal),
                             },
-                        )
+                        ))
                     })
             }))
     })
 }
 
 fn resolved_payload_references(
-    fields: &[PayloadField],
+    payload: &ObjectPayload,
     records: &[CatiaObjectRecord],
     record_indices: &HashMap<u32, usize>,
-    terminal_null_entity_id: Option<u32>,
 ) -> Vec<CatiaObjectRecordReference> {
     let mut references = Vec::new();
-    for (entity_id, payload_offset, source) in payload_references(fields) {
+    for (entity_id, payload_offset, source) in payload_references(payload) {
         let target = record_indices
             .get(&entity_id)
             .and_then(|index| records.get(*index));
@@ -5247,7 +3982,7 @@ fn resolved_payload_references(
             entity_id,
             u64_from_index(payload_offset),
             source,
-            Some(entity_id) == terminal_null_entity_id,
+            entity_id == NULL_ENTITY_ID,
             target.map(|record| record.id.clone()),
             target
                 .and_then(|record| record.design_object.as_deref())
@@ -5258,9 +3993,8 @@ fn resolved_payload_references(
     references
 }
 
-fn terminal_null_entity_id(record_indices: &HashMap<u32, usize>) -> Option<u32> {
-    record_indices.keys().max()?.checked_add(1)
-}
+/// The entity identity that names no entity.
+const NULL_ENTITY_ID: u32 = 0;
 
 fn resolved_storage_link(
     storage_ref: Option<u32>,
@@ -5287,7 +4021,8 @@ fn definition_schema_selections(
 ) -> Result<Vec<CatiaDefinitionSchemaSelection>, CodecError> {
     let mut selections = Vec::new();
     for selector in selectors {
-        let catalog_entry = catalog.and_then(|catalog| catalog.selected_entry(selector.value));
+        let catalog_entry =
+            ordinal_entry(selector.value).and_then(|entry| catalog?.entries.get(entry));
         if let Some(entry) = catalog_entry {
             charge_class_text(ctx, &entry.id, &entry.value)?;
         }
@@ -5318,7 +4053,9 @@ fn entity_value_schema_selections(
             let value_block::ValueField::SchemaSelector { ordinal, .. } = field else {
                 return None;
             };
-            catalog.selected_entry(*ordinal).map(|_| index)
+            ordinal_entry(*ordinal)
+                .filter(|entry| *entry < catalog.entries.len())
+                .map(|_| index)
         })
         .collect::<Vec<_>>();
     let mut packets_by_start = packets
@@ -5332,7 +4069,9 @@ fn entity_value_schema_selections(
         let value_block::ValueField::SchemaSelector { ordinal, offset } = &fields[*index] else {
             continue;
         };
-        let Some(catalog_entry) = catalog.selected_entry(*ordinal) else {
+        let Some(catalog_entry) =
+            ordinal_entry(*ordinal).and_then(|entry| catalog.entries.get(entry))
+        else {
             continue;
         };
         let value_end = selector_indices
@@ -5373,277 +4112,76 @@ fn entity_value_schema_selections(
     Ok(selections)
 }
 
-fn entity_suffix_schema_selection(
+/// Classes of the entities that hold the text of a relation: a formula, a rule
+/// or a law, and a check.
+const EXPRESSION_CLASSES: [&str; 3] = ["Formula", "Program", "Check"];
+
+fn relation_expression(
     ctx: &DecodeContext<'_>,
-    suffix_value: Option<&CatiaEntitySuffixValue>,
+    entity: &CatiaEntityRecord,
     catalog: Option<&CatiaCatalog>,
-) -> Result<Option<CatiaEntitySuffixSchemaSelection>, CodecError> {
-    let Some(suffix_value) = suffix_value else {
+) -> Result<Option<CatiaRelationExpression>, CodecError> {
+    let Some(catalog) = catalog.filter(|_| {
+        entity
+            .compact_class
+            .as_ref()
+            .is_some_and(|class| EXPRESSION_CLASSES.contains(&class.name.as_str()))
+    }) else {
         return Ok(None);
     };
-    let CatiaEntitySuffixPayload::SchemaSelected {
-        selector_offset,
-        selector,
-        value,
-    } = &suffix_value.payload
+    let properties = properties::Properties::read(entity, catalog);
+    let (Some(expression), Some(type_signature)) =
+        (properties.text("body"), properties.text("param"))
     else {
         return Ok(None);
     };
-    let Some(entry) = catalog.and_then(|catalog| catalog.selected_entry(*selector)) else {
-        return Ok(None);
+    let retained = |text: properties::Text<'_>| {
+        charge_class_text(ctx, &text.entry.id, &text.entry.value)?;
+        Ok::<_, CodecError>(CatiaPropertyText {
+            offset: u64_from_index(text.offset),
+            entry: text.entry.id.clone(),
+            value: text.entry.value.clone(),
+        })
     };
-    let value = match value {
-        CatiaEntitySuffixSchemaValue::Atom { value } => {
-            CatiaEntitySuffixSchemaValue::Atom { value: *value }
-        }
-        CatiaEntitySuffixSchemaValue::Evaluation {
-            opcode_offset,
-            evaluation,
-        } => CatiaEntitySuffixSchemaValue::Evaluation {
-            opcode_offset: *opcode_offset,
-            evaluation: evaluation.clone(),
-        },
-        CatiaEntitySuffixSchemaValue::Separator37 => CatiaEntitySuffixSchemaValue::Separator37,
-        CatiaEntitySuffixSchemaValue::SchemaSelector {
-            offset, ordinal, ..
-        } => {
-            let selected = catalog.and_then(|catalog| catalog.selected_entry(*ordinal));
-            if let Some(selected) = selected {
-                charge_class_text(ctx, &selected.id, &selected.value)?;
-            }
-            CatiaEntitySuffixSchemaValue::SchemaSelector {
-                offset: *offset,
-                ordinal: *ordinal,
-                resolution: selected.map(|entry| CatiaDesignClass {
-                    entry: entry.id.clone(),
-                    name: entry.value.clone(),
-                }),
-            }
-        }
-    };
-    charge_class_text(ctx, &entry.id, &entry.value)?;
-    Ok(Some(CatiaEntitySuffixSchemaSelection {
-        offset: *selector_offset,
-        ordinal: *selector,
-        entry: entry.id.clone(),
-        name: entry.value.clone(),
-        value,
+    Ok(Some(CatiaRelationExpression {
+        expression: retained(expression)?,
+        type_signature: retained(type_signature)?,
     }))
 }
 
-fn copy_value_schema(selection: &CatiaEntityValueSchemaSelection) -> CatiaEntitySchemaValue {
-    CatiaEntitySchemaValue {
-        offset: selection.offset,
-        ordinal: selection.ordinal,
-        entry: selection.entry.clone(),
-        value: selection.name.clone(),
-    }
-}
-
-fn copy_definition_schema(
-    selection: &CatiaDefinitionSchemaSelection,
-) -> Option<CatiaEntitySchemaValue> {
-    let (Some(entry), Some(value)) = (selection.entry.as_ref(), selection.name.as_ref()) else {
-        return None;
-    };
-    Some(CatiaEntitySchemaValue {
-        offset: selection.offset,
-        ordinal: selection.ordinal,
-        entry: entry.to_owned(),
-        value: value.to_owned(),
-    })
-}
-
-fn value_production(
-    ctx: &DecodeContext<'_>,
-    entity: &CatiaEntityRecord,
-    incidences: &EntityIncidenceIndex<'_>,
-    value_fields: &[value_block::ValueField],
-) -> Result<Option<CatiaEntityValueProduction>, CodecError> {
-    if let Some(relation) = relation_expression(
-        &entity.definition_schema_selections,
-        &entity.value_schema_selections,
-    ) {
-        return Ok(Some(CatiaEntityValueProduction::RelationExpression(
-            relation,
-        )));
-    }
-    if let Some(parameter) = parameter_value(
-        entity.lead,
-        &entity.value_schema_selections,
-        entity.suffix_value(),
-    ) {
-        return Ok(Some(CatiaEntityValueProduction::ParameterValue(parameter)));
-    }
-    if let Some(range) = resolved_constraint_range(
-        ctx,
-        entity.lead,
-        &entity.value_schema_selections,
-        entity.suffix_value(),
-        incidences,
-        entity.entity_id,
-    )? {
-        return Ok(Some(CatiaEntityValueProduction::ConstraintRange(range)));
-    }
-    if let Some(definition) = definition_value(
-        entity.lead,
-        &entity.definition_schema_selections,
-        value_fields,
-        entity.suffix_value(),
-        entity.suffix_schema_selection.as_ref(),
-    ) {
-        return Ok(Some(CatiaEntityValueProduction::DefinitionValue(
-            definition,
-        )));
-    }
-    Ok(definition_chain_value(
-        entity.lead,
-        &entity.definition_schema_selections,
-        value_fields,
-        entity.suffix_value(),
-        entity.suffix_schema_selection.as_ref(),
-    )
-    .map(CatiaEntityValueProduction::DefinitionChainValue))
-}
-
-fn relation_expression(
-    definitions: &[CatiaDefinitionSchemaSelection],
-    values: &[CatiaEntityValueSchemaSelection],
-) -> Option<CatiaRelationExpression> {
-    let [definition0, definition1] = definitions else {
-        return None;
-    };
-    if definition0.name.as_deref() != Some("body")
-        || definition1.name.as_deref() != Some("body")
-        || definition0.entry != definition1.entry
-    {
-        return None;
-    }
-    let (framing, expression, parameter_role, type_signature, function_role) = match values {
-        [prefix_role, expression, parser_version_role, parameter_role, type_signature, state_role, function_role]
-            if prefix_role.name == "Boolean"
-                && parser_version_role.name == "ParserVersion"
-                && parameter_role.name == "param"
-                && state_role.name == "opened"
-                && function_role.name == "RelationExpFct" =>
-        {
-            (
-                CatiaRelationExpressionFraming::OpenedBooleanParserVersion {
-                    prefix_role: copy_value_schema(prefix_role),
-                    parser_version_role: copy_value_schema(parser_version_role),
-                    state_role: copy_value_schema(state_role),
-                },
-                expression,
-                parameter_role,
-                type_signature,
-                function_role,
-            )
-        }
-        [placeholder, expression, parameter_role, type_signature, state_role, function_role]
-            if parameter_role.name == "param"
-                && state_role.name == "opened"
-                && function_role.name == "RelationExpFct" =>
-        {
-            (
-                CatiaRelationExpressionFraming::PlaceholderState {
-                    placeholder: copy_value_schema(placeholder),
-                    state_role: copy_value_schema(state_role),
-                },
-                expression,
-                parameter_role,
-                type_signature,
-                function_role,
-            )
-        }
-        [prefix_role, expression, parser_version_role, parameter_role, type_signature, function_role]
-            if prefix_role.name == "Boolean"
-                && parser_version_role.name == "ParserVersion"
-                && parameter_role.name == "param"
-                && function_role.name == "RelationExpFct" =>
-        {
-            (
-                CatiaRelationExpressionFraming::BooleanParserVersion {
-                    prefix_role: copy_value_schema(prefix_role),
-                    parser_version_role: copy_value_schema(parser_version_role),
-                },
-                expression,
-                parameter_role,
-                type_signature,
-                function_role,
-            )
-        }
-        [expression, parser_version_role, parameter_role, type_signature, function_role]
-            if parser_version_role.name == "ParserVersion"
-                && parameter_role.name == "param"
-                && function_role.name == "RelationExpFct" =>
-        {
-            (
-                CatiaRelationExpressionFraming::ParserVersion {
-                    parser_version_role: copy_value_schema(parser_version_role),
-                },
-                expression,
-                parameter_role,
-                type_signature,
-                function_role,
-            )
-        }
-        _ => return None,
-    };
-    Some(CatiaRelationExpression {
-        framing,
-        expression: copy_value_schema(expression),
-        parameter_role: copy_value_schema(parameter_role),
-        type_signature: copy_value_schema(type_signature),
-        function_role: copy_value_schema(function_role),
-    })
-}
-
-fn relation_type_signature(
-    placeholder: Option<&str>,
-    source: &str,
-) -> Option<CatiaRelationTypeSignature> {
+fn relation_type_signature(source: &str) -> Option<CatiaRelationTypeSignature> {
     let source = source.strip_suffix('\n').unwrap_or(source);
-    let (input_clause, result_type) = source.rsplit_once(") : ")?;
-    let input_clause = input_clause.strip_prefix('(')?;
+    let (clauses, result_type) = source.rsplit_once(") : ")?;
+    let clauses = clauses.strip_prefix('(')?;
     if result_type.is_empty() || result_type.trim() != result_type {
         return None;
     }
-    let inputs = if input_clause.is_empty() {
-        Vec::new()
-    } else {
-        input_clause
-            .split(',')
-            .map(|clause| {
-                let (parameter, input_type) = clause.split_once(':')?;
-                let parameter = parameter.trim();
-                let input_type = input_type.trim().strip_prefix("#In")?.trim();
-                (relation_parameter_symbol(parameter) && !input_type.is_empty()).then(|| {
-                    CatiaRelationTypeInput {
-                        parameter: parameter.to_string(),
-                        input_type: input_type.to_string(),
-                    }
-                })
-            })
-            .collect::<Option<Vec<_>>>()?
-    };
-    if placeholder.is_some_and(|placeholder| {
-        inputs.is_empty() && !placeholder.trim().is_empty()
-            || inputs
-                .first()
-                .is_some_and(|input| input.parameter != placeholder.trim())
-    }) || inputs
-        .iter()
-        .map(|input| input.parameter.as_str())
-        .collect::<HashSet<_>>()
-        .len()
-        != inputs.len()
-    {
-        return None;
-    }
-    Some(CatiaRelationTypeSignature {
-        inputs,
+    let mut signature = CatiaRelationTypeSignature {
+        inputs: Vec::new(),
+        outputs: Vec::new(),
         result_type: result_type.to_string(),
-    })
+    };
+    let mut parameters = HashSet::new();
+    for clause in clauses.split(',').filter(|_| !clauses.is_empty()) {
+        let (parameter, role) = clause.split_once(':')?;
+        let (parameter, role) = (parameter.trim(), role.trim());
+        let (stated, value_type) = match role.strip_prefix("#In") {
+            Some(value_type) => (&mut signature.inputs, value_type),
+            None => (&mut signature.outputs, role.strip_prefix("#Out")?),
+        };
+        let value_type = value_type.trim();
+        if !relation_parameter_symbol(parameter)
+            || value_type.is_empty()
+            || !parameters.insert(parameter)
+        {
+            return None;
+        }
+        stated.push(CatiaRelationTypeInput {
+            parameter: parameter.to_string(),
+            input_type: value_type.to_string(),
+        });
+    }
+    Some(signature)
 }
 
 fn relation_parameter_symbol(parameter: &str) -> bool {
@@ -5651,507 +4189,6 @@ fn relation_parameter_symbol(parameter: &str) -> bool {
         .strip_prefix('#')
         .and_then(|parameter| parameter.strip_suffix('_'))
         .is_some_and(is_decimal_digits)
-}
-
-fn parameter_value(
-    lead: u8,
-    values: &[CatiaEntityValueSchemaSelection],
-    suffix_value: Option<&CatiaEntitySuffixValue>,
-) -> Option<CatiaParameterValue> {
-    if lead != 2 {
-        return None;
-    }
-    let [name, binding] = values else {
-        return None;
-    };
-    let suffix_value = suffix_value?;
-    if !(suffix_value.prefix_atoms == [5, 22, 2]
-        && suffix_value.prefix_atom_widths == [1, 1, 1]
-        && suffix_value.prefix_code == 0x6a
-        && suffix_value.trailer == CatiaEntitySuffixTrailer::Token8152)
-    {
-        return None;
-    }
-    let CatiaEntitySuffixPayload::Evaluation {
-        opcode_offset,
-        evaluation,
-        encoding: CatiaEntityEvaluationEncoding::Direct,
-    } = &suffix_value.payload
-    else {
-        return None;
-    };
-    Some(CatiaParameterValue {
-        name: copy_value_schema(name),
-        binding: copy_value_schema(binding),
-        evaluation: evaluation.clone(),
-        evaluation_opcode_offset: *opcode_offset,
-    })
-}
-
-fn constraint_range(
-    lead: u8,
-    values: &[CatiaEntityValueSchemaSelection],
-    suffix_value: Option<&CatiaEntitySuffixValue>,
-) -> Option<CatiaConstraintRange> {
-    if lead != 2 {
-        return None;
-    }
-    let [range, constraint] = values else {
-        return None;
-    };
-    if range.name != "Range" {
-        return None;
-    }
-    let suffix_value = suffix_value?;
-    if suffix_value.prefix_atoms != [4, 22, 2] || suffix_value.prefix_atom_widths != [1, 1, 1] {
-        return None;
-    }
-    let framing = match (
-        constraint.name.as_str(),
-        suffix_value.prefix_code,
-        suffix_value.trailer,
-    ) {
-        ("CstAttr_Dimension", 0xb8, CatiaEntitySuffixTrailer::Empty) => {
-            CatiaConstraintRangeFraming::DimensionB8
-        }
-        ("CstAttr_Dimension", 0xc1, CatiaEntitySuffixTrailer::Empty) => {
-            CatiaConstraintRangeFraming::DimensionC1
-        }
-        ("CstAttr_Dimension", 0xdc, CatiaEntitySuffixTrailer::Token81DB) => {
-            CatiaConstraintRangeFraming::DimensionDC
-        }
-        ("CstAttr_Dimension", 0xdf, CatiaEntitySuffixTrailer::Token8192) => {
-            CatiaConstraintRangeFraming::DimensionDF
-        }
-        ("ComplexCst", 0xc9, CatiaEntitySuffixTrailer::Empty) => {
-            CatiaConstraintRangeFraming::ComplexC9
-        }
-        _ => return None,
-    };
-    let CatiaEntitySuffixPayload::Evaluation {
-        opcode_offset,
-        evaluation,
-        encoding: CatiaEntityEvaluationEncoding::Direct,
-    } = &suffix_value.payload
-    else {
-        return None;
-    };
-    Some(CatiaConstraintRange {
-        range: copy_value_schema(range),
-        constraint: copy_value_schema(constraint),
-        framing,
-        evaluation: evaluation.clone(),
-        evaluation_opcode_offset: *opcode_offset,
-        incoming_references: Vec::new(),
-        incoming_storage_references: Vec::new(),
-    })
-}
-
-fn incidence_source_entity(
-    ctx: &DecodeContext<'_>,
-    record: &CatiaObjectRecord,
-) -> Result<Option<CatiaEntityReference>, CodecError> {
-    let Some(entity_id) = record.entity_id() else {
-        return Ok(None);
-    };
-    let entity = record.entity_record().map(std::borrow::ToOwned::to_owned);
-    let class_name = if entity.is_some() {
-        retained_class_name(ctx, record.class_name())?
-    } else {
-        None
-    };
-    Ok(Some(CatiaEntityReference::resolved_or_unresolved(
-        entity_id, entity, class_name,
-    )))
-}
-
-/// The references and storage references that the records of one object
-/// graph hold to each entity, in record order and then reference order.
-pub(super) struct EntityIncidenceIndex<'a> {
-    records: &'a [CatiaObjectRecord],
-    references: HashMap<u32, Vec<(usize, usize)>>,
-    storage: HashMap<u32, Vec<usize>>,
-}
-
-impl<'a> EntityIncidenceIndex<'a> {
-    /// Indexes the records of `records` whose parent is `graph_id`.
-    pub(super) fn new(records: &'a [CatiaObjectRecord], graph_id: &str) -> Self {
-        let mut references = HashMap::<u32, Vec<(usize, usize)>>::new();
-        let mut storage = HashMap::<u32, Vec<usize>>::new();
-        for (record_index, record) in records.iter().enumerate() {
-            if record.parent != graph_id {
-                continue;
-            }
-            for (reference_index, reference) in record.references.iter().enumerate() {
-                references
-                    .entry(reference.entity_id())
-                    .or_default()
-                    .push((record_index, reference_index));
-            }
-            if let Some(entity_id) = record.storage_ref() {
-                storage.entry(entity_id).or_default().push(record_index);
-            }
-        }
-        Self {
-            records,
-            references,
-            storage,
-        }
-    }
-
-    pub(super) fn incidences(
-        &self,
-        ctx: &DecodeContext<'_>,
-        entity_id: u32,
-    ) -> Result<
-        (
-            Vec<CatiaEntityIncomingReference>,
-            Vec<CatiaEntityIncomingStorageReference>,
-        ),
-        CodecError,
-    > {
-        let incoming_references = self
-            .references
-            .get(&entity_id)
-            .into_iter()
-            .flatten()
-            .map(|&(record_index, reference_index)| {
-                let record = &self.records[record_index];
-                let reference = &record.references[reference_index];
-                Ok(CatiaEntityIncomingReference {
-                    object_record: record.id.clone(),
-                    source_entity: incidence_source_entity(ctx, record)?,
-                    payload_offset: reference.payload_offset(),
-                    source: reference.source().clone(),
-                })
-            })
-            .collect::<Result<_, CodecError>>()?;
-        let incoming_storage_references = self
-            .storage
-            .get(&entity_id)
-            .into_iter()
-            .flatten()
-            .map(|&record_index| {
-                let record = &self.records[record_index];
-                Ok(CatiaEntityIncomingStorageReference {
-                    object_record: record.id.clone(),
-                    source_entity: incidence_source_entity(ctx, record)?,
-                })
-            })
-            .collect::<Result<_, CodecError>>()?;
-        Ok((incoming_references, incoming_storage_references))
-    }
-}
-
-fn resolved_range_interval(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    values: &[CatiaEntityValueSchemaSelection],
-    suffix_value: Option<&CatiaEntitySuffixValue>,
-    incidences: &EntityIncidenceIndex<'_>,
-    entity_id: u32,
-) -> Result<Option<CatiaRangeInterval>, CodecError> {
-    let Some(mut interval) = range_interval(payload, values, suffix_value) else {
-        return Ok(None);
-    };
-    (
-        interval.incoming_references,
-        interval.incoming_storage_references,
-    ) = incidences.incidences(ctx, entity_id)?;
-    Ok(Some(interval))
-}
-
-fn range_interval(
-    payload: &[u8],
-    values: &[CatiaEntityValueSchemaSelection],
-    suffix_value: Option<&CatiaEntitySuffixValue>,
-) -> Option<CatiaRangeInterval> {
-    let mut matches = values
-        .iter()
-        .enumerate()
-        .filter(|(_, selection)| selection.name == "Range");
-    let (index, range) = matches.next()?;
-    if matches.next().is_some() {
-        return None;
-    }
-    let start = usize::try_from(range.offset)
-        .ok()
-        .and_then(|offset| offset.checked_add(5))?;
-    let end = match values.get(index + 1) {
-        Some(selection) => {
-            let Ok(end) = usize::try_from(selection.offset) else {
-                return None;
-            };
-            end
-        }
-        None => payload.len(),
-    };
-    let interval = entity_table::parse_range_interval(payload, start, end)?;
-    Some(CatiaRangeInterval {
-        range: copy_value_schema(range),
-        interval,
-        nominal: range_nominal(suffix_value),
-        incoming_references: Vec::new(),
-        incoming_storage_references: Vec::new(),
-        project_target: None,
-    })
-}
-
-fn range_nominal(suffix_value: Option<&CatiaEntitySuffixValue>) -> Option<CatiaRangeNominal> {
-    let suffix = suffix_value?;
-    if suffix.prefix_atoms != [4, 22, 2] || suffix.prefix_atom_widths != [1, 1, 1] {
-        return None;
-    }
-    let framing = match (suffix.prefix_code, suffix.trailer) {
-        (0xd8, CatiaEntitySuffixTrailer::Token8193) => CatiaRangeNominalFraming::D8Token8193,
-        (0xd8, CatiaEntitySuffixTrailer::Token81DB) => CatiaRangeNominalFraming::D8Token81DB,
-        (0xdc, CatiaEntitySuffixTrailer::Token81DB) => CatiaRangeNominalFraming::DCToken81DB,
-        (0xdf, CatiaEntitySuffixTrailer::Token8192) => CatiaRangeNominalFraming::DFToken8192,
-        _ => return None,
-    };
-    let CatiaEntitySuffixPayload::Evaluation {
-        opcode_offset,
-        ref evaluation,
-        encoding: CatiaEntityEvaluationEncoding::Direct,
-    } = suffix.payload
-    else {
-        return None;
-    };
-    let bits = evaluation.bits()?;
-    Some(CatiaRangeNominal {
-        framing,
-        bits,
-        evaluation_opcode_offset: opcode_offset,
-    })
-}
-
-fn resolved_constraint_range(
-    ctx: &DecodeContext<'_>,
-    lead: u8,
-    values: &[CatiaEntityValueSchemaSelection],
-    suffix_value: Option<&CatiaEntitySuffixValue>,
-    incidences: &EntityIncidenceIndex<'_>,
-    entity_id: u32,
-) -> Result<Option<CatiaConstraintRange>, CodecError> {
-    let Some(mut range) = constraint_range(lead, values, suffix_value) else {
-        return Ok(None);
-    };
-    (range.incoming_references, range.incoming_storage_references) =
-        incidences.incidences(ctx, entity_id)?;
-    Ok(Some(range))
-}
-
-fn definition_value(
-    lead: u8,
-    definitions: &[CatiaDefinitionSchemaSelection],
-    value_fields: &[value_block::ValueField],
-    suffix_value: Option<&CatiaEntitySuffixValue>,
-    suffix_schema_selection: Option<&CatiaEntitySuffixSchemaSelection>,
-) -> Option<CatiaDefinitionValue> {
-    if lead != 2
-        || !matches!(
-            value_fields,
-            [value_block::ValueField::Terminator { offset: 0 }]
-        )
-    {
-        return None;
-    }
-    let [definition] = definitions else {
-        return None;
-    };
-    let suffix_value = suffix_value?;
-    let definition = copy_definition_schema(definition)?;
-    Some(CatiaDefinitionValue {
-        definition,
-        payload: suffix_value.payload.clone(),
-        schema_selection: suffix_schema_selection.cloned(),
-    })
-}
-
-fn definition_chain_value(
-    lead: u8,
-    definitions: &[CatiaDefinitionSchemaSelection],
-    value_fields: &[value_block::ValueField],
-    suffix_value: Option<&CatiaEntitySuffixValue>,
-    suffix_schema_selection: Option<&CatiaEntitySuffixSchemaSelection>,
-) -> Option<CatiaDefinitionChainValue> {
-    if lead != 2
-        || !matches!(
-            value_fields,
-            [value_block::ValueField::Terminator { offset: 0 }]
-        )
-    {
-        return None;
-    }
-    let [selector, role] = definitions else {
-        return None;
-    };
-    let selector_value = copy_definition_schema(selector)?;
-    let role = copy_definition_schema(role)?;
-    let suffix_schema_selection = suffix_schema_selection?;
-    if suffix_schema_selection.entry != selector_value.entry
-        || suffix_schema_selection.name != selector_value.value
-    {
-        return None;
-    }
-    let suffix_value = suffix_value?;
-    let CatiaEntitySuffixPayload::SchemaSelected { .. } = &suffix_value.payload else {
-        return None;
-    };
-    Some(CatiaDefinitionChainValue {
-        selector: selector_value,
-        role,
-        value: suffix_schema_selection.value.clone(),
-    })
-}
-
-fn entity_suffix_value(suffix: &[u8]) -> Option<CatiaEntitySuffixValue> {
-    let atom = |at: usize| {
-        let lead = *suffix.get(at)?;
-        match lead {
-            0x80..=0xd0 => Some((u32::from(lead - 0x80), 1_u8)),
-            0xd1..=0xe4 => Some((
-                u32::from(lead - 0xd1) * 256 + u32::from(*suffix.get(at + 1)?) + 1,
-                2,
-            )),
-            _ => None,
-        }
-    };
-    let mut at = 0;
-    let (prefix0, width0) = atom(at)?;
-    at += usize::from(width0);
-    let (prefix1, width1) = atom(at)?;
-    at += usize::from(width1);
-    let (prefix2, width2) = atom(at)?;
-    at += usize::from(width2);
-    let prefix_atoms = [prefix0, prefix1, prefix2];
-    let prefix_atom_widths = [width0, width1, width2];
-    let prefix_code = *suffix.get(at)?;
-    let payload_offset = at + 1;
-    let (payload, trailer_offset) = if suffix.get(payload_offset..payload_offset + 5)
-        == Some(&[0xe6, 0x00, 0x00, 0x00, 0xe6])
-    {
-        let bits = View::u64_le_at(suffix, payload_offset + 5)?;
-        f64::from_bits(bits).is_finite().then_some(())?;
-        (
-            CatiaEntitySuffixPayload::Evaluation {
-                opcode_offset: u64_from_index(payload_offset + 4),
-                evaluation: CatiaEntityEvaluation::Scalar { bits },
-                encoding: CatiaEntityEvaluationEncoding::ZeroPaddedScalar,
-            },
-            payload_offset + 13,
-        )
-    } else if prefix_code == 0x32 {
-        let selector = View::u32_le_at(suffix, payload_offset)?;
-        let value_offset = payload_offset + 4;
-        let (value, trailer_offset) = match *suffix.get(value_offset)? {
-            0xe6 => {
-                let bits = View::u64_le_at(suffix, value_offset + 1)?;
-                f64::from_bits(bits).is_finite().then_some(())?;
-                (
-                    CatiaEntitySuffixSelectedValue::Evaluation {
-                        opcode_offset: u64_from_index(value_offset),
-                        evaluation: CatiaEntityEvaluation::Scalar { bits },
-                    },
-                    value_offset + 9,
-                )
-            }
-            code @ (0xe7 | 0xe8) => (
-                CatiaEntitySuffixSelectedValue::Evaluation {
-                    opcode_offset: u64_from_index(value_offset),
-                    evaluation: if code == 0xe7 {
-                        CatiaEntityEvaluation::UnitLiteral
-                    } else {
-                        CatiaEntityEvaluation::ZeroLiteral
-                    },
-                },
-                value_offset + 1,
-            ),
-            0x37 => (
-                CatiaEntitySuffixSelectedValue::Separator37,
-                value_offset + 1,
-            ),
-            0x32 => (
-                CatiaEntitySuffixSelectedValue::SchemaSelector {
-                    offset: u64_from_index(value_offset),
-                    ordinal: View::u32_le_at(suffix, value_offset + 1)?,
-                    resolution: None,
-                },
-                value_offset + 5,
-            ),
-            atom @ 0x80..=0xd0 => (
-                CatiaEntitySuffixSelectedValue::Atom {
-                    value: u32::from(atom - 0x80),
-                },
-                value_offset + 1,
-            ),
-            _ => return None,
-        };
-        (
-            CatiaEntitySuffixPayload::SchemaSelected {
-                selector_offset: u64_from_index(at),
-                selector,
-                value,
-            },
-            trailer_offset,
-        )
-    } else {
-        match *suffix.get(payload_offset)? {
-            code @ (0xe7 | 0xe8) => (
-                CatiaEntitySuffixPayload::Evaluation {
-                    opcode_offset: u64_from_index(payload_offset),
-                    evaluation: if code == 0xe7 {
-                        CatiaEntityEvaluation::UnitLiteral
-                    } else {
-                        CatiaEntityEvaluation::ZeroLiteral
-                    },
-                    encoding: CatiaEntityEvaluationEncoding::Direct,
-                },
-                payload_offset + 1,
-            ),
-            0xe9 => (CatiaEntitySuffixPayload::ControlE9, payload_offset + 1),
-            0x37 => (CatiaEntitySuffixPayload::Separator37, payload_offset + 1),
-            0xe6 => {
-                let bits = View::u64_le_at(suffix, payload_offset + 1)?;
-                f64::from_bits(bits).is_finite().then_some(())?;
-                (
-                    CatiaEntitySuffixPayload::Evaluation {
-                        opcode_offset: u64_from_index(payload_offset),
-                        evaluation: CatiaEntityEvaluation::Scalar { bits },
-                        encoding: CatiaEntityEvaluationEncoding::Direct,
-                    },
-                    payload_offset + 9,
-                )
-            }
-            atom @ 0x80..=0xd0 => (
-                CatiaEntitySuffixPayload::Atom {
-                    value: u32::from(atom - 0x80),
-                },
-                payload_offset + 1,
-            ),
-            _ => return None,
-        }
-    };
-    let trailer = match suffix.get(trailer_offset..)? {
-        [] => CatiaEntitySuffixTrailer::Empty,
-        [0x81, 0x49] => CatiaEntitySuffixTrailer::Token8149,
-        [0x81, 0x4a] => CatiaEntitySuffixTrailer::Token814A,
-        [0x81, 0x52] => CatiaEntitySuffixTrailer::Token8152,
-        [0x81, 0xdb] => CatiaEntitySuffixTrailer::Token81DB,
-        [0x81, 0x92] => CatiaEntitySuffixTrailer::Token8192,
-        [0x81, 0x93] => CatiaEntitySuffixTrailer::Token8193,
-        [0xfe, 0xf6, rest @ ..] if rest.len() == 16 && rest.iter().all(|byte| *byte == 0) => {
-            CatiaEntitySuffixTrailer::FixedZeroFrame
-        }
-        _ => return None,
-    };
-    Some(CatiaEntitySuffixValue {
-        prefix_atoms,
-        prefix_atom_widths: (prefix_atom_widths).into(),
-        prefix_code,
-        payload,
-        trailer,
-    })
 }
 
 fn entity_suffix_framing(suffix: &[u8]) -> Option<CatiaEntitySuffixFraming> {
@@ -6182,542 +4219,67 @@ fn entity_suffix_framing(suffix: &[u8]) -> Option<CatiaEntitySuffixFraming> {
     Some(framing)
 }
 
-fn object_production<'a>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+/// The class of an object that applies a relation expression to parameters.
+const RELATION_CLASS: &str = "RelationExpFct";
+
+/// The formula relation of an object of the relation class: the expression
+/// entity, the parameters it reads in signature order, and the parameter it
+/// drives.
+fn formula_relation(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
     entity: &CatiaEntityRecord,
-    object: &'a CatiaObjectRecord,
+    object: &CatiaObjectRecord,
+    catalog: Option<&CatiaCatalog>,
     references: &CatiaEntityReferenceIndex<'_>,
-    expressions: &HashMap<String, String>,
-    expression_entities: &CatiaRelationExpressionEntityIndex,
-    dependencies: &mut RelationDependencies<'a>,
-) -> Result<Option<CatiaEntityObjectProduction>, CodecError> {
-    if let Some((mut instance, selected_expression)) = relation_program_instance(
-        ctx,
-        entity.entity_id,
-        object,
-        references,
-        expression_entities,
-    )? {
-        if let Some((program_entity_id, expression)) = selected_expression {
-            if let Some(parameter_dependencies) = dependencies.of(
-                ctx,
-                RelationExpressionKey::Entity(&object.parent, program_entity_id),
-                &expression.source,
-                &object.parent,
-            )? {
-                instance.parameter_dependencies = parameter_dependencies;
-                instance.inputs = expression.signature.as_ref().and_then(|signature| {
-                    resolved_relation_program_inputs(signature, &instance.parameter_dependencies)
-                });
-            }
-        }
-        return Ok(Some(CatiaEntityObjectProduction::RelationProgramInstance(
-            instance,
-        )));
-    }
-    if let Some(record) = schema_configuration_record(
-        ctx,
-        entity.entity_id,
-        object,
-        &entity.value_schema_selections,
-        references,
-    )? {
-        return Ok(Some(
-            CatiaEntityObjectProduction::SchemaConfigurationRecord(record),
-        ));
-    }
-    if let Some(link) = schema_configuration_row_link(ctx, entity.entity_id, object, references)? {
-        return Ok(Some(
-            CatiaEntityObjectProduction::SchemaConfigurationRowLink(link),
-        ));
-    }
-    let Some((mut relation, expression_object, source)) = formula_relation(
-        ctx,
-        &entity.definition_schema_selections,
-        entity.entity_id,
-        object,
-        expressions,
-        references,
-    )?
-    else {
-        return Ok(None);
-    };
-    relation.parameter_dependencies = dependencies
-        .of(
-            ctx,
-            RelationExpressionKey::ObjectRecord(expression_object),
-            source,
-            &object.parent,
-        )?
-        .unwrap_or_default();
-    Ok(Some(CatiaEntityObjectProduction::FormulaRelation(relation)))
-}
-
-/// The program entity and expression a relation-program instance selects.
-type SelectedProgramExpression<'e> = Option<(u32, &'e CatiaRelationExpressionEntity)>;
-
-/// A relation-program instance frame without its parameter dependencies or
-/// inputs, and the program entity and expression the frame selects.
-fn relation_program_instance<'e>(
-    ctx: &DecodeContext<'_>,
-    entity_id: u32,
-    object: &CatiaObjectRecord,
-    entity_references: &CatiaEntityReferenceIndex<'_>,
-    relation_expressions: &'e CatiaRelationExpressionEntityIndex,
-) -> Result<Option<(CatiaRelationProgramInstance, SelectedProgramExpression<'e>)>, CodecError> {
-    if object.entity_id() != Some(entity_id)
-        || object.owner_entity_id().is_none()
-        || object.class_ref().is_none()
+    dependencies: &mut RelationDependencies<'_>,
+) -> Result<Option<CatiaFormulaRelation>, CodecError> {
+    if entity
+        .compact_class
+        .as_ref()
+        .is_none_or(|class| class.name != RELATION_CLASS)
     {
         return Ok(None);
     }
-    let graph = object.parent.as_str();
-    let lead_12 = object.lead == 0x12 && object.storage_ref().is_none();
-    let lead_54 = object.lead == 0x54 && object.storage_ref().is_some();
-    let tokens = object.payload.tokens();
-    let frame = if lead_12 {
-        relation_program_instance_lead_12(entity_id, &tokens)
-    } else if lead_54 {
-        relation_program_instance_lead_54(entity_id, &tokens)
-    } else {
-        None
-    };
-    let Some((program_entity_id, repeated_reference_entity_id, framing_entity_id)) = frame else {
-        return Ok(None);
-    };
-    let framing_entity = entity_references.reference(ctx, graph, framing_entity_id)?;
-    let framing = if lead_12 {
-        CatiaRelationProgramInstanceFraming::Lead12 {
-            context_entity: framing_entity,
-        }
-    } else {
-        CatiaRelationProgramInstanceFraming::Lead54 {
-            trailing_entity: framing_entity,
-        }
-    };
-
-    let selected_expression = relation_expressions.get(&(object.parent.clone(), program_entity_id));
-    let mut reference_incidences = Vec::new();
-    for field in tokens.iter() {
-        let PayloadField::Reference { value, offset } = field else {
-            continue;
-        };
-        reference_incidences.push(CatiaPayloadEntityReference {
-            payload_offset: u64_from_index(*offset),
-            reference: entity_references.reference(ctx, graph, *value)?,
-        });
-    }
-    let instance = CatiaRelationProgramInstance {
-        framing,
-        program_entity: entity_references.reference(ctx, graph, program_entity_id)?,
-        repeated_entity: entity_references.reference(ctx, graph, repeated_reference_entity_id)?,
-        reference_incidences,
-        relation_expression: selected_expression.map(|expression| expression.entity.clone()),
-        parameter_dependencies: Vec::new(),
-        inputs: None,
-    };
-    Ok(Some((
-        instance,
-        selected_expression.map(|expression| (program_entity_id, expression)),
-    )))
-}
-
-fn reference_signature(
-    ctx: &DecodeContext<'_>,
-    production: entity_table::ReferenceSignature,
-    graph_id: &str,
-    entity_references: &CatiaEntityReferenceIndex<'_>,
-) -> Result<CatiaReferenceSignature, CodecError> {
-    let first_entity = entity_references.reference(ctx, graph_id, production.first_reference())?;
-    let second_entity =
-        entity_references.reference(ctx, graph_id, production.second_reference())?;
-    Ok(CatiaReferenceSignature {
-        production,
-        first_entity,
-        second_entity,
-    })
-}
-
-fn derive_reference_signature_cohorts(
-    entity_records: &[CatiaEntityRecord],
-) -> Vec<CatiaReferenceSignatureCohort> {
-    let mut cohorts = Vec::<CatiaReferenceSignatureCohort>::new();
-    let mut cohort_by_pair = HashMap::<(&str, u32), usize>::new();
-    let mut next_ordinal_by_graph = HashMap::<&str, u64>::new();
-    for entity in entity_records {
-        let Some(signature) = &entity.reference_signature else {
-            continue;
-        };
-        let key = (
-            entity.object_graph.as_str(),
-            signature.production.first_reference(),
-        );
-        if let Some(index) = cohort_by_pair.get(&key).copied() {
-            let member = entity.id.clone();
-            cohorts[index].members.push(member);
-            continue;
-        }
-        let ordinal =
-            if let Some(next) = next_ordinal_by_graph.get_mut(entity.object_graph.as_str()) {
-                *next += 1;
-                *next
-            } else {
-                next_ordinal_by_graph.insert(entity.object_graph.as_str(), 0);
-                0
-            };
-        let Some((namespace, graph_key)) = entity.object_graph.split_once('#') else {
-            continue;
-        };
-        let mut components = namespace.split(':');
-        let (Some(format), Some(scope), Some(_kind)) =
-            (components.next(), components.next(), components.next())
-        else {
-            continue;
-        };
-        if components.next().is_some() {
-            continue;
-        }
-        let id = format!("{format}:{scope}:reference-signature-cohort#{graph_key}:{ordinal:08}");
-        let index = cohorts.len();
-        let parent = entity.object_graph.clone();
-        let first_entity = signature.first_entity.clone();
-        let second_entity = signature.second_entity.clone();
-        let members = vec![entity.id.clone()];
-        cohorts.push(CatiaReferenceSignatureCohort {
-            id,
-            parent,
-            ordinal,
-            references: signature.production.references(),
-            first_entity,
-            second_entity,
-            schema_selection: None,
-            members,
-        });
-        cohort_by_pair.insert(key, index);
-    }
-    let entities_by_id = entity_records
-        .iter()
-        .map(|entity| (entity.id.as_str(), entity))
-        .collect::<std::collections::HashMap<_, _>>();
-    for cohort in &mut cohorts {
-        let mut selected = None::<&CatiaEntityValueSchemaSelection>;
-        let mut valid = true;
-        for member in &cohort.members {
-            let Some(entity) = entities_by_id.get(member.as_str()) else {
-                valid = false;
-                break;
-            };
-            let selections = &entity.value_schema_selections;
-            if selections.first().map(|selection| selection.name.as_str()) != Some("_SpecList")
-                || selections.len() > 2
-            {
-                valid = false;
-                break;
-            }
-            let Some(selection) = selections.get(1) else {
-                continue;
-            };
-            if selected.as_ref().is_some_and(|selected| {
-                selected.ordinal != selection.ordinal
-                    || selected.entry != selection.entry
-                    || selected.name != selection.name
-            }) {
-                valid = false;
-                break;
-            }
-            selected = Some(selection);
-        }
-        cohort.schema_selection = if valid {
-            selected.map(|selection| CatiaReferenceSignatureSchemaSelection {
-                ordinal: selection.ordinal,
-                entry: selection.entry.clone(),
-                name: selection.name.clone(),
-            })
-        } else {
-            None
-        };
-    }
-    cohorts
-}
-
-/// The schema ordinal and entity references of `ref, atom(2), ref, atom(129), FE`,
-/// each with its payload offset.
-fn schema_configuration_references(tokens: &[PayloadField]) -> Option<[(u32, usize); 2]> {
-    let [PayloadField::Reference {
-        value: schema,
-        offset: schema_offset,
-    }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference {
-        value: entity,
-        offset: entity_offset,
-    }, PayloadField::Atom { value: 129, .. }, PayloadField::Terminator] = tokens
-    else {
-        return None;
-    };
-    Some([(*schema, *schema_offset), (*entity, *entity_offset)])
-}
-
-fn schema_configuration_record(
-    ctx: &DecodeContext<'_>,
-    entity_id: u32,
-    object: &CatiaObjectRecord,
-    value_schema_selections: &[CatiaEntityValueSchemaSelection],
-    entity_references: &CatiaEntityReferenceIndex<'_>,
-) -> Result<Option<CatiaSchemaConfigurationRecord>, CodecError> {
-    if object.entity_id() != Some(entity_id)
-        || object.lead != 0x12
-        || object.owner_entity_id().is_none()
-        || object.class_ref() != Some(entity_id)
-        || object.class_name() != Some("Configuration")
-        || object.storage_ref().is_some()
-    {
-        return Ok(None);
-    }
-    let Some([(schema_ordinal, schema_offset), (referenced_entity_id, entity_offset)]) =
-        schema_configuration_references(&object.payload.tokens())
+    let Some(fields) =
+        catalog.and_then(|catalog| feature_tree::relation_fields(bytes, object, catalog))
     else {
         return Ok(None);
     };
-    let mut matching_selections = value_schema_selections
-        .iter()
-        .filter(|selection| selection.ordinal == schema_ordinal);
-    let (Some(selection), None) = (matching_selections.next(), matching_selections.next()) else {
-        return Ok(None);
+    let reference = |(offset, entity_id): (usize, u32)| {
+        Ok::<_, CodecError>(CatiaPayloadEntityReference {
+            payload_offset: u64_from_index(offset),
+            reference: references.reference(ctx, &object.parent, entity_id)?,
+        })
     };
-    Ok(Some(CatiaSchemaConfigurationRecord {
-        schema_payload_offset: u64_from_index(schema_offset),
-        schema_ordinal,
-        schema_entry: selection.entry.clone(),
-        schema_name: selection.name.clone(),
-        entity_reference: CatiaPayloadEntityReference {
-            payload_offset: u64_from_index(entity_offset),
-            reference: entity_references.reference(ctx, &object.parent, referenced_entity_id)?,
-        },
+    let expression_entity = reference(fields.expression)?;
+    let output_entity = reference(fields.output)?;
+    let inputs = fields
+        .inputs
+        .into_iter()
+        .map(reference)
+        .collect::<Result<Vec<_>, _>>()?;
+    let active = fields.active.map(reference).transpose()?;
+    let parameter_dependencies = match expression_entity.reference.entity() {
+        Some(expression) => dependencies.of(ctx, expression, &inputs)?,
+        None => Vec::new(),
+    };
+    Ok(Some(CatiaFormulaRelation {
+        expression_entity,
+        output_entity,
+        inputs,
+        active,
+        parameter_dependencies,
     }))
-}
-
-fn schema_configuration_row_link(
-    ctx: &DecodeContext<'_>,
-    entity_id: u32,
-    object: &CatiaObjectRecord,
-    entity_references: &CatiaEntityReferenceIndex<'_>,
-) -> Result<Option<CatiaSchemaConfigurationRowLink>, CodecError> {
-    if object.entity_id() != Some(entity_id)
-        || object.lead != 0x12
-        || object.owner_entity_id().is_none()
-        || object.class_name() != Some("configrow")
-        || object.storage_ref().is_some()
-    {
-        return Ok(None);
-    }
-    let Some(class_entity_id) = object.class_ref() else {
-        return Ok(None);
-    };
-    let [PayloadField::Atom { value: 250, .. }, PayloadField::Atom {
-        value: successor_entity_id,
-        offset: successor_offset,
-    }, PayloadField::Terminator] = object.payload.fields.as_slice()
-    else {
-        return Ok(None);
-    };
-    Ok(Some(CatiaSchemaConfigurationRowLink {
-        class_reference: entity_references.reference(ctx, &object.parent, class_entity_id)?,
-        successor_payload_offset: u64_from_index(*successor_offset),
-        successor: entity_references.reference(ctx, &object.parent, *successor_entity_id)?,
-    }))
-}
-
-fn relation_program_instance_lead_12(
-    entity_id: u32,
-    fields: &[PayloadField],
-) -> Option<(u32, u32, u32)> {
-    let [PayloadField::Reference { .. }, PayloadField::Atom { value: 3, .. }, PayloadField::Reference {
-        value: repeated_reference,
-        ..
-    }, PayloadField::Atom { .. }, PayloadField::Atom { .. }, PayloadField::Atom { value: 5, .. }, PayloadField::Atom { value: 89, .. }, PayloadField::Atom {
-        value: 1_127_154_762,
-        ..
-    }, PayloadField::Reference { .. }, PayloadField::Atom {
-        value: repeated_target,
-        ..
-    }, PayloadField::Reference { .. }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference {
-        value: repeated_target_reference,
-        ..
-    }, PayloadField::Reference {
-        value: context_entity_id,
-        ..
-    }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference {
-        value: repeated_reference_copy,
-        ..
-    }, PayloadField::Atom {
-        value: program_entity_id,
-        ..
-    }, PayloadField::Reference { .. }, PayloadField::Atom {
-        value: stored_self, ..
-    }, PayloadField::Terminator] = fields
-    else {
-        return None;
-    };
-    if repeated_reference != repeated_reference_copy
-        || repeated_target != repeated_target_reference
-        || *stored_self != entity_id
-    {
-        return None;
-    }
-    Some((*program_entity_id, *repeated_target, *context_entity_id))
-}
-
-fn relation_program_instance_lead_54(
-    entity_id: u32,
-    fields: &[PayloadField],
-) -> Option<(u32, u32, u32)> {
-    let [PayloadField::Atom { value: 244, .. }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference {
-        value: repeated_reference,
-        ..
-    }, PayloadField::Atom {
-        value: program_entity_id,
-        ..
-    }, PayloadField::Atom {
-        value: 2_142_008_808,
-        ..
-    }, PayloadField::Atom { value: 247, .. }, PayloadField::Atom {
-        value: repeated_target,
-        ..
-    }, PayloadField::Reference { .. }, PayloadField::Atom {
-        value: stored_self, ..
-    }, PayloadField::Atom { value: 249, .. }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference {
-        value: repeated_target_reference,
-        ..
-    }, PayloadField::Reference { .. }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference {
-        value: repeated_reference_copy,
-        ..
-    }, PayloadField::Atom {
-        value: trailing_entity_id,
-        ..
-    }, PayloadField::Atom { value: 129, .. }, PayloadField::Terminator] = fields
-    else {
-        return None;
-    };
-    if repeated_reference != repeated_reference_copy
-        || repeated_target != repeated_target_reference
-        || *stored_self != entity_id
-    {
-        return None;
-    }
-    Some((*program_entity_id, *repeated_target, *trailing_entity_id))
-}
-
-/// The formula, expression, and parameter references of
-/// `atom(249), atom(4), ref, ref, ref, atom(129), FE`, each with its payload offset.
-fn formula_relation_references(tokens: &[PayloadField]) -> Option<[(u32, usize); 3]> {
-    let [PayloadField::Atom { value: 249, .. }, PayloadField::Atom { value: 4, .. }, references @ .., PayloadField::Atom { value: 129, .. }, PayloadField::Terminator] =
-        tokens
-    else {
-        return None;
-    };
-    let [PayloadField::Reference {
-        value: formula,
-        offset: formula_offset,
-    }, PayloadField::Reference {
-        value: expression,
-        offset: expression_offset,
-    }, PayloadField::Reference {
-        value: parameter,
-        offset: parameter_offset,
-    }] = references
-    else {
-        return None;
-    };
-    Some([
-        (*formula, *formula_offset),
-        (*expression, *expression_offset),
-        (*parameter, *parameter_offset),
-    ])
-}
-
-/// A formula relation without its parameter dependencies, and the expression
-/// object and source text it selects.
-fn formula_relation<'a, 'e>(
-    ctx: &DecodeContext<'_>,
-    definitions: &[CatiaDefinitionSchemaSelection],
-    entity_id: u32,
-    object: &'a CatiaObjectRecord,
-    relation_expressions: &'e HashMap<String, String>,
-    entity_references: &CatiaEntityReferenceIndex<'_>,
-) -> Result<Option<(CatiaFormulaRelation, &'a str, &'e str)>, CodecError> {
-    let [definition0, definition1] = definitions else {
-        return Ok(None);
-    };
-    if definition0.name.as_deref() != Some("Formula")
-        || definition1.name.as_deref() != Some("Formula")
-        || definition0.entry != definition1.entry
-    {
-        return Ok(None);
-    }
-    let Some(
-        [(owner, _), (expression_entity_id, expression_offset), (parameter_entity_id, parameter_offset)],
-    ) = formula_relation_references(&object.payload.tokens())
-    else {
-        return Ok(None);
-    };
-    if owner != entity_id {
-        return Ok(None);
-    }
-    let [owner_reference, expression_reference, parameter_reference] = object.references.as_slice()
-    else {
-        return Ok(None);
-    };
-    if owner_reference.entity_id() != entity_id
-        || expression_reference.entity_id() != expression_entity_id
-        || parameter_reference.entity_id() != parameter_entity_id
-        || owner_reference.target() != Some(object.id.as_str())
-    {
-        return Ok(None);
-    }
-    let Some(expression_object) = expression_reference.target() else {
-        return Ok(None);
-    };
-    let Some(source) = relation_expressions.get(expression_object) else {
-        return Ok(None);
-    };
-    let expression_entity =
-        entity_references.reference(ctx, &object.parent, expression_entity_id)?;
-    let output_reference = if parameter_reference.is_null() {
-        CatiaEntityReference::Null {
-            entity_id: parameter_entity_id,
-        }
-    } else {
-        entity_references.reference(ctx, &object.parent, parameter_entity_id)?
-    };
-    let relation = CatiaFormulaRelation {
-        expression_entity: CatiaPayloadEntityReference {
-            payload_offset: u64_from_index(expression_offset),
-            reference: expression_entity,
-        },
-        output_entity: CatiaPayloadEntityReference {
-            payload_offset: u64_from_index(parameter_offset),
-            reference: output_reference,
-        },
-        parameter_dependencies: Vec::new(),
-    };
-    Ok(Some((relation, expression_object, source)))
 }
 
 type CatiaRelationExpressionIndex = HashMap<String, String>;
-struct CatiaRelationExpressionEntity {
-    entity: String,
-    source: String,
-    signature: Option<CatiaRelationTypeSignature>,
-}
-type CatiaRelationExpressionEntityIndex = HashMap<(String, u32), CatiaRelationExpressionEntity>;
 type CatiaEntityByGraphIdentityIndex = HashMap<(String, u32), String>;
 type CatiaEntityClassByGraphIdentityIndex = HashMap<(String, u32), String>;
-type CatiaTerminalNullByGraphIndex = HashMap<String, u32>;
-type CatiaParameterBindingIndex = HashMap<String, HashMap<String, Vec<CatiaEntityReference>>>;
 
 struct CatiaEntityReferenceIndex<'a> {
     entities: &'a CatiaEntityByGraphIdentityIndex,
     classes: &'a CatiaEntityClassByGraphIdentityIndex,
-    terminal_nulls: &'a CatiaTerminalNullByGraphIndex,
 }
 
 impl CatiaEntityReferenceIndex<'_> {
@@ -6728,7 +4290,7 @@ impl CatiaEntityReferenceIndex<'_> {
         graph_id: &str,
         entity_id: u32,
     ) -> Result<CatiaEntityReference, CodecError> {
-        if self.terminal_nulls.get(graph_id).copied() == Some(entity_id) {
+        if entity_id == NULL_ENTITY_ID {
             return Ok(CatiaEntityReference::Null { entity_id });
         }
         let key = (graph_id.to_owned(), entity_id);
@@ -6758,96 +4320,31 @@ fn entity_class_index<'a>(
     classes
 }
 
+/// The source text of each relation expression by entity record, and the
+/// entity record of each graph identity.
 fn semantic_entity_indices(
     entities: &[CatiaEntityRecord],
-    entity_classes: &CatiaEntityClassByGraphIdentityIndex,
-) -> Result<
-    (
-        CatiaRelationExpressionIndex,
-        CatiaRelationExpressionEntityIndex,
-        CatiaEntityByGraphIdentityIndex,
-        CatiaTerminalNullByGraphIndex,
-        CatiaParameterBindingIndex,
-    ),
-    CodecError,
-> {
-    let mut relation_expressions = HashMap::new();
-    let mut relation_expression_entities = HashMap::new();
-    let mut entities_by_graph_identity = HashMap::new();
-    let mut maxima = HashMap::<String, u32>::new();
-    let mut parameter_bindings = CatiaParameterBindingIndex::new();
-    for entity in entities {
-        if let Some(expression) = entity.relation_expression() {
-            let object_record = entity.object_record.clone();
-            let source = expression.expression.value.clone();
-            relation_expressions.insert(object_record, source);
-            let graph = entity.object_graph.clone();
-            let row = CatiaRelationExpressionEntity {
-                entity: entity.id.clone(),
-                source: expression.expression.value.clone(),
-                signature: expression.signature(),
-            };
-            relation_expression_entities.insert((graph, entity.entity_id), row);
-        }
-        let graph = entity.object_graph.clone();
-        let id = entity.id.clone();
-        entities_by_graph_identity.insert((graph, entity.entity_id), id);
-        if let Some(maximum) = maxima.get_mut(entity.object_graph.as_str()) {
-            *maximum = (*maximum).max(entity.entity_id);
-        } else {
-            let graph = entity.object_graph.clone();
-            maxima.insert(graph, entity.entity_id);
-        }
-        let Some(parameter) = entity.parameter_value() else {
-            continue;
-        };
-        if !parameter_bindings.contains_key(entity.object_graph.as_str()) {
-            let graph = entity.object_graph.clone();
-            parameter_bindings.insert(graph, HashMap::new());
-        }
-        let Some(bindings) = parameter_bindings.get_mut(entity.object_graph.as_str()) else {
-            return Err(CodecError::malformed(
-                "CATIA parameter-binding graph disappeared",
-            ));
-        };
-        if !bindings.contains_key(parameter.binding.value.as_str()) {
-            let symbol = parameter.binding.value.clone();
-            bindings.insert(symbol, Vec::new());
-        }
-        let Some(references) = bindings.get_mut(parameter.binding.value.as_str()) else {
-            return Err(CodecError::malformed("CATIA parameter binding disappeared"));
-        };
-
-        let class_name = entity_classes.get(&(entity.object_graph.clone(), entity.entity_id));
-        let reference = CatiaEntityReference::Resolved {
-            entity_id: entity.entity_id,
-            entity: entity.id.clone(),
-            class_name: class_name.map(std::borrow::ToOwned::to_owned),
-        };
-        references.push(reference);
-    }
-    let mut terminal_nulls = HashMap::new();
-    for (graph, maximum) in maxima {
-        if let Some(identity) = maximum.checked_add(1) {
-            terminal_nulls.insert(graph, identity);
-        }
-    }
-    Ok((
-        relation_expressions,
-        relation_expression_entities,
-        entities_by_graph_identity,
-        terminal_nulls,
-        parameter_bindings,
-    ))
-}
-
-/// One relation expression, as a relation selects it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum RelationExpressionKey<'a> {
-    /// A formula expression selected by its object record.
-    ObjectRecord(&'a str),
-    /// A program expression selected by its graph and entity identity.
-    Entity(&'a str, u32),
+) -> (
+    CatiaRelationExpressionIndex,
+    CatiaEntityByGraphIdentityIndex,
+) {
+    let relation_expressions = entities
+        .iter()
+        .filter_map(|entity| {
+            let expression = entity.relation_expression.as_ref()?;
+            Some((entity.id.clone(), expression.expression.value.clone()))
+        })
+        .collect();
+    let entities_by_graph_identity = entities
+        .iter()
+        .map(|entity| {
+            (
+                (entity.object_graph.clone(), entity.entity_id),
+                entity.id.clone(),
+            )
+        })
+        .collect();
+    (relation_expressions, entities_by_graph_identity)
 }
 
 /// Dependency text all relations may keep, per input byte. Many relations can
@@ -6863,46 +4360,49 @@ pub(crate) const MAX_RELATION_DEPENDENCY_BYTES_PER_INPUT_BYTE: usize = 4;
 /// retained bytes before it is built. A copy past the remaining allowance is
 /// not made.
 struct RelationDependencies<'a> {
-    parameter_bindings: &'a CatiaParameterBindingIndex,
-    symbols: HashMap<RelationExpressionKey<'a>, Vec<(u64, String)>>,
+    expressions: &'a CatiaRelationExpressionIndex,
+    symbols: HashMap<&'a str, Vec<(u64, String)>>,
     remaining_bytes: usize,
     bounded_relations: usize,
 }
 
 impl<'a> RelationDependencies<'a> {
-    fn new(parameter_bindings: &'a CatiaParameterBindingIndex, allowance_bytes: usize) -> Self {
+    fn new(expressions: &'a CatiaRelationExpressionIndex, allowance_bytes: usize) -> Self {
         Self {
-            parameter_bindings,
+            expressions,
             symbols: HashMap::new(),
             remaining_bytes: allowance_bytes,
             bounded_relations: 0,
         }
     }
 
-    /// The dependencies of one relation, or `None` past the allowance.
+    /// The symbol occurrences of the expression entity `expression` and the
+    /// input each one names. The list is empty past the allowance.
     fn of(
         &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        expression: RelationExpressionKey<'a>,
-        source: &str,
-        graph: &str,
-    ) -> Result<Option<Vec<CatiaRelationParameterDependency>>, CodecError> {
+        ctx: &DecodeContext<'_>,
+        expression: &str,
+        inputs: &[CatiaPayloadEntityReference],
+    ) -> Result<Vec<CatiaRelationParameterDependency>, CodecError> {
+        let Some((expression, source)) = self.expressions.get_key_value(expression) else {
+            return Ok(Vec::new());
+        };
         let symbols = self
             .symbols
-            .entry(expression)
+            .entry(expression.as_str())
             .or_insert_with(|| relation_symbols(source));
-        let bindings = self.parameter_bindings.get(graph);
         let bound = |symbol: &str| {
-            bindings
-                .and_then(|bindings| bindings.get(symbol))
-                .map_or(&[][..], Vec::as_slice)
+            relation_symbol_input(symbol)
+                .and_then(|index| inputs.get(index))
+                .map(|input| &input.reference)
+                .filter(|reference| !reference.is_null())
         };
         let mut retained = Some(0usize);
         for (_, symbol) in symbols.iter() {
             retained = retained.and_then(|total| total.checked_add(symbol.len()));
-            for candidate in bound(symbol) {
+            if let Some(input) = bound(symbol) {
                 retained = retained
-                    .zip(candidate.text_len())
+                    .zip(input.text_len())
                     .and_then(|(total, text)| total.checked_add(text));
             }
         }
@@ -6910,142 +4410,39 @@ impl<'a> RelationDependencies<'a> {
             .and_then(|retained| Some((retained, self.remaining_bytes.checked_sub(retained)?)))
         else {
             self.bounded_relations += 1;
-            return Ok(None);
+            return Ok(Vec::new());
         };
         self.remaining_bytes = remaining;
         ctx.retain_bytes(
             u64_from_index(retained),
             "retain CATIA relation parameter dependencies",
         )?;
-        Ok(Some(
-            symbols
-                .iter()
-                .map(|(source_offset, symbol)| CatiaRelationParameterDependency {
-                    source_offset: *source_offset,
-                    symbol: symbol.clone(),
-                    candidates: bound(symbol).to_vec(),
-                })
-                .collect(),
-        ))
-    }
-}
-
-/// Signature inputs keyed by parameter name.
-///
-/// A dependency symbol matches an input when the symbol is the input's
-/// parameter followed by optional ASCII whitespace and either nothing or a
-/// `/` and one or more ASCII digits.
-pub(crate) struct RelationInputIndex<'a> {
-    /// Inputs keyed by parameter without its trailing ASCII whitespace, each
-    /// with that trailing whitespace.
-    by_trimmed_parameter: HashMap<&'a str, Vec<(usize, &'a str)>>,
-}
-
-fn is_relation_space(character: char) -> bool {
-    character.is_ascii_whitespace()
-}
-
-impl<'a> RelationInputIndex<'a> {
-    pub(crate) fn new(inputs: &'a [CatiaRelationTypeInput]) -> Self {
-        let mut by_trimmed_parameter = HashMap::<&str, Vec<(usize, &str)>>::new();
-        for (index, input) in inputs.iter().enumerate() {
-            let parameter = input.parameter.as_str();
-            let trimmed = parameter.trim_end_matches(is_relation_space);
-            by_trimmed_parameter
-                .entry(trimmed)
-                .or_default()
-                .push((index, &parameter[trimmed.len()..]));
-        }
-        Self {
-            by_trimmed_parameter,
-        }
-    }
-
-    /// Indices of the inputs `dependency` matches, unordered.
-    pub(crate) fn matches<'s>(
-        &'s self,
-        dependency: &'s CatiaRelationParameterDependency,
-    ) -> impl Iterator<Item = usize> + 's {
-        let symbol = dependency.symbol.as_str();
-        // A parameter ends where the rest of the symbol is whitespace ...
-        let trailing_space = Some(symbol);
-        // ... or whitespace and then a final `/` ordinal.
-        let before_ordinal = symbol
-            .rfind('/')
-            .filter(|&slash| {
-                let ordinal = &symbol[slash + 1..];
-                !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+        Ok(symbols
+            .iter()
+            .map(|(source_offset, symbol)| CatiaRelationParameterDependency {
+                source_offset: *source_offset,
+                symbol: symbol.clone(),
+                candidates: bound(symbol).cloned().into_iter().collect(),
             })
-            .map(|slash| &symbol[..slash]);
-        trailing_space
-            .into_iter()
-            .chain(before_ordinal)
-            .flat_map(move |head| self.parameters_ending_in_space_of(head))
-    }
-
-    /// Inputs whose parameter is `head` with some prefix of its trailing
-    /// whitespace.
-    fn parameters_ending_in_space_of<'s>(
-        &'s self,
-        head: &'s str,
-    ) -> impl Iterator<Item = usize> + 's {
-        let trimmed = head.trim_end_matches(is_relation_space);
-        let space = &head[trimmed.len()..];
-        self.by_trimmed_parameter
-            .get(trimmed)
-            .into_iter()
-            .flatten()
-            .filter(move |(_, tail)| space.starts_with(tail))
-            .map(|(index, _)| *index)
+            .collect())
     }
 }
 
-fn resolved_relation_program_inputs(
-    signature: &CatiaRelationTypeSignature,
-    dependencies: &[CatiaRelationParameterDependency],
-) -> Option<Vec<CatiaRelationProgramInput>> {
-    let index = RelationInputIndex::new(&signature.inputs);
-    let mut dependencies_by_input = vec![Vec::new(); signature.inputs.len()];
-    for dependency in dependencies {
-        let mut matches = index.matches(dependency);
-        let (Some(input), None) = (matches.next(), matches.next()) else {
-            return None;
-        };
-        dependencies_by_input[input].push(dependency);
-    }
-    let mut entity_ids = HashSet::new();
-    let mut inputs = Vec::new();
-    for (input, matching) in signature.inputs.iter().zip(&dependencies_by_input) {
-        let mut selected = None::<&CatiaEntityReference>;
-        let mut occurrence_count = 0usize;
-        for dependency in matching {
-            occurrence_count += 1;
-            let [candidate] = dependency.candidates.as_slice() else {
-                return None;
-            };
-            if candidate.is_null() || candidate.entity().is_none() {
-                return None;
-            }
-            match selected {
-                Some(previous) if previous != candidate => return None,
-                Some(_) => {}
-                None => selected = Some(candidate),
-            }
-        }
-        let entity = (occurrence_count != 0).then_some(selected).flatten()?;
-        if !entity_ids.insert(entity.entity_id()) {
-            return None;
-        }
-        let input = CatiaRelationProgramInput {
-            parameter: input.parameter.clone(),
-            value_type: input.input_type.clone(),
-            entity: entity.clone(),
-        };
-        inputs.push(input);
-    }
-    Some(inputs)
+/// Zero-based input that the expression symbol `#<ordinal>_` names.
+pub(crate) fn relation_symbol_input(symbol: &str) -> Option<usize> {
+    let ordinal = symbol.strip_prefix('#')?.strip_suffix('_')?;
+    ordinal.parse::<usize>().ok()?.checked_sub(1)
 }
 
+/// The length of the comment `/* ... */` that opens `source`. A comment
+/// without its end holds the rest of the text.
+pub(crate) fn comment_length(source: &str) -> Option<usize> {
+    let body = source.strip_prefix("/*")?;
+    Some(body.find("*/").map_or(source.len(), |end| end + 4))
+}
+
+/// The symbols `#<digits>_` of an expression outside its string literals and
+/// its comments, each with its byte offset.
 pub(crate) fn relation_symbols(source: &str) -> Vec<(u64, String)> {
     let bytes = source.as_bytes();
     let mut symbols = Vec::new();
@@ -7057,6 +4454,10 @@ pub(crate) fn relation_symbols(source: &str) -> Vec<(u64, String)> {
                 at += 1;
             }
             at += usize::from(at < bytes.len());
+            continue;
+        }
+        if let Some(length) = source.get(at..).and_then(comment_length) {
+            at += length;
             continue;
         }
         if bytes[at] != b'#' {
@@ -7074,29 +4475,7 @@ pub(crate) fn relation_symbols(source: &str) -> Vec<(u64, String)> {
             continue;
         }
         at += 1;
-        let bare_end = at;
-        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
-        if bytes.get(at) != Some(&b'/') {
-            let source_offset = u64_from_index(start);
-            let symbol = source[start..bare_end].to_owned();
-            symbols.push((source_offset, symbol));
-            at = bare_end;
-            continue;
-        }
-        at += 1;
-        let ordinal_start = at;
-        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-            at += 1;
-        }
-        if at == ordinal_start {
-            at = start + 1;
-            continue;
-        }
-        let source_offset = u64_from_index(start);
-        let symbol = source[start..at].to_owned();
-        symbols.push((source_offset, symbol));
+        symbols.push((u64_from_index(start), source[start..at].to_owned()));
     }
     symbols
 }
@@ -7116,46 +4495,11 @@ fn value_field_offset(field: &value_block::ValueField) -> usize {
     }
 }
 
-fn repeated_reference_schema_selection(
-    ctx: &DecodeContext<'_>,
-    preamble: Option<&object_graph::ReferenceSchemaPreamble>,
-    catalog: Option<&CatiaCatalog>,
-) -> Result<Option<CatiaRepeatedReferenceSchemaSelection>, CodecError> {
-    let Some(preamble) = preamble else {
-        return Ok(None);
-    };
-    let (order, ordinal, offset) = match preamble {
-        object_graph::ReferenceSchemaPreamble::BlobThenSchema { schema_ref, offset } => (
-            CatiaRepeatedReferenceSchemaOrder::BlobThenSchema,
-            *schema_ref,
-            *offset,
-        ),
-        object_graph::ReferenceSchemaPreamble::SchemaThenBlob { schema_ref, offset } => (
-            CatiaRepeatedReferenceSchemaOrder::SchemaThenBlob,
-            *schema_ref,
-            *offset,
-        ),
-    };
-    let catalog_entry = usize::try_from(ordinal)
-        .ok()
-        .and_then(|ordinal| catalog?.entries.get(ordinal));
-    if let Some(entry) = catalog_entry {
-        charge_class_text(ctx, &entry.id, &entry.value)?;
-    }
-    Ok(Some(CatiaRepeatedReferenceSchemaSelection {
-        order,
-        offset: u64_from_index(offset),
-        ordinal,
-        entry: catalog_entry.map(|entry| entry.id.clone()),
-        name: catalog_entry.map(|entry| entry.value.clone()),
-    }))
-}
-
 /// One stored entity identity in a pre-`7C05` design stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaLegacyEntityIdentity {
     /// Offset of the `EA` identity delimiter.
-    byte_offset: u64,
+    pub(crate) byte_offset: u64,
     /// Little-endian identity following the delimiter.
     pub(crate) entity_id: u32,
     /// Stored record lead following the identity.
@@ -7200,115 +4544,72 @@ pub(crate) struct CatiaLegacySchemaIdentifier {
     pub(crate) value: String,
 }
 
-/// Framing production used by a legacy schema text field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CatiaLegacyTextEncoding {
-    /// Nonzero one-byte inclusive length.
-    U8InclusiveLength,
-    /// Zero selector and little-endian `u32` byte length.
-    ZeroU32Length,
-    /// Nonzero inclusive length followed by an `E3` paged-role tail.
-    U8InclusiveLengthE3RoleTail,
-}
-
-/// Framing production used by a legacy role selector.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CatiaLegacyRoleSelectorEncoding {
-    /// `80` followed by a nonzero little-endian `u32`.
-    FixedU32,
-    /// Page byte `D1..E4` followed by one low byte.
-    Paged,
-}
-
-/// One length-framed legacy schema role and its selector.
+/// One value of a legacy field or type descriptor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaLegacyRoleSelector {
-    /// Offset of the literal length or schema-selector byte.
-    byte_offset: u64,
-    /// Stored identity whose interval contains the role.
-    #[serde(default)]
-    pub(crate) entity_id: u32,
-    /// Stored literal or unresolved role name.
-    pub(crate) name: legacy_entity::LegacyRoleName,
-    /// Selector framing production.
-    pub(crate) encoding: CatiaLegacyRoleSelectorEncoding,
-    /// Stored selector following the role name.
-    pub(crate) selector: u32,
-    /// Field code when an `E8 <field-code:u16le> 01` opener follows immediately.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_field_code"
-    )]
-    pub(crate) field_code: Option<u16>,
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CatiaLegacyValue {
+    /// A real.
+    Real {
+        /// Exact IEEE-754 bits.
+        bits: u64,
+    },
+    /// A signed integer, or the number of an enumeration value.
+    Integer {
+        /// Stored value.
+        value: i32,
+    },
+    /// UTF-8 text.
+    Text {
+        /// Stored text.
+        value: String,
+    },
+    /// A text that the string table does not state.
+    Entry {
+        /// The selected table entry.
+        ordinal: u32,
+    },
 }
 
-impl CatiaLegacyRoleSelector {
-    pub(crate) fn end_offset(&self) -> Option<u64> {
-        let selector_len = match self.encoding {
-            CatiaLegacyRoleSelectorEncoding::FixedU32 => 5,
-            CatiaLegacyRoleSelectorEncoding::Paged => 2,
-        };
-        self.byte_offset
-            .checked_add(u64_from_index(self.name.byte_len()))?
-            .checked_add(selector_len)
-    }
-}
-
-/// One complete legacy schema text field.
+/// One schema field of a legacy record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaLegacyTextField {
-    /// Offset of the field opener.
+pub(crate) struct CatiaLegacyField {
+    /// Offset of the role name.
     pub(crate) byte_offset: u64,
-    /// Stored identity whose interval contains the field.
+    /// Offset of the first item of the value.
+    pub(crate) value_byte_offset: u64,
+    /// Stored containing identity.
     pub(crate) entity_id: u32,
-    /// Text framing production.
-    pub(crate) encoding: CatiaLegacyTextEncoding,
-    /// Immediately preceding length-framed role and selector.
+    /// The role name, unless the string table does not state it.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_role"
     )]
-    pub(crate) role: Option<CatiaLegacyRoleSelector>,
-    /// Decoded UTF-8 value.
-    pub(crate) value: String,
-}
-
-impl legacy_entity::LegacyValueNameField for CatiaLegacyTextField {
-    fn entity_id(&self) -> u32 {
-        self.entity_id
-    }
-
-    fn offset(&self) -> u64 {
-        self.byte_offset
-    }
-
-    fn value(&self) -> &str {
-        &self.value
-    }
-
-    fn role_field_code(&self) -> Option<u16> {
-        self.role.as_ref().and_then(|role| role.field_code)
-    }
-}
-
-/// One legacy schema field bounded by consecutive role selectors.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaLegacySchemaField {
-    /// Offset of the `E8 <field-code:u16le> 01` opener.
-    byte_offset: u64,
-    /// Stored identity whose interval contains the field.
-    entity_id: u32,
-    /// Role selector that binds this field.
-    role_byte_offset: u64,
-    /// Following role selector that closes the payload.
-    pub(crate) boundary_role_byte_offset: u64,
-    /// Stored schema field code.
-    pub(crate) field_code: u16,
-    /// Exact bytes after the opener and before the boundary role.
+    pub(crate) role: Option<String>,
+    /// The table entry that a role stored as a reference selects.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_role_entry"
+    )]
+    pub(crate) role_entry: Option<u32>,
+    /// Stored selector.
+    pub(crate) selector: u32,
+    /// Opener lead, `E8` or `E9`.
+    pub(crate) lead: u8,
+    /// Stored flags.
+    pub(crate) flags: u8,
+    /// Stored value kind.
+    pub(crate) kind: u8,
+    /// The one real, integer, or text of a field that stores no list.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_value"
+    )]
+    pub(crate) value: Option<CatiaLegacyValue>,
+    /// Exact bytes from the opener to the next field, descriptor, or record
+    /// head.
     pub(crate) payload: NativeBytes<Vec<u8>>,
 }
 
@@ -7326,32 +4627,11 @@ pub(crate) struct CatiaLegacyRelationParameter {
 pub(crate) struct CatiaLegacyRelation {
     /// Stored owner identity.
     entity_id: u32,
-    /// Selector carried by the expression field's `body` role.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_body_selector"
-    )]
-    body_selector: Option<u32>,
-    /// Selector carried by the type-signature field's `param` role.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_parameter_selector"
-    )]
-    parameter_selector: Option<u32>,
-    /// Parameter identity selected by exact self-`body` and target-`param` roles.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_parameter_entity_id"
-    )]
-    pub(crate) parameter_entity_id: Option<u32>,
-    /// Expression-field opener offset.
+    /// Offset of the `body` field.
     pub(crate) expression_offset: u64,
     /// Exact expression or rule program.
     pub(crate) expression: String,
-    /// Signature-field opener offset.
+    /// Offset of the `param` field.
     signature_offset: u64,
     /// Exact stored type signature.
     type_signature: String,
@@ -7368,160 +4648,38 @@ pub(crate) struct CatiaLegacyRelation {
     pub(crate) result_type: String,
 }
 
-/// One complete legacy `synchrone` relation-update field.
+/// One typed value of a legacy record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaLegacyRelationSynchronousState {
-    /// Offset of the `synchrone` role-name length byte.
-    role_byte_offset: u64,
-    /// Stored containing identity.
-    entity_id: u32,
-    /// Selector carried by the `synchrone` role.
-    pub(crate) selector: u32,
-    /// Whether the relation updates synchronously.
-    pub(crate) synchronous: bool,
-}
-
-/// Value selected by one complete legacy type descriptor.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaLegacyTypeValue {
-    /// Inclusive-length UTF-8 type name.
-    Name {
-        /// Stored type name.
-        value: String,
-    },
-    /// Compact unresolved selector identity.
-    Selector {
-        /// Stored selector identity.
-        value: u32,
-    },
-}
-
-/// One complete type descriptor in a legacy identity interval.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaLegacyTypeDescriptor {
-    /// Offset of the fixed descriptor prefix.
-    byte_offset: u64,
-    /// Stored containing identity.
-    pub(crate) entity_id: u32,
-    /// Stored literal name or unresolved selector.
-    pub(crate) value: CatiaLegacyTypeValue,
-}
-
-/// Evaluation stored by a complete legacy scalar packet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum CatiaLegacyScalarEvaluation {
-    /// Finite binary64 scalar.
-    Value {
-        /// Exact IEEE-754 bits.
-        bits: u64,
-    },
-    /// Stored unset evaluation.
-    Unset,
-}
-
-/// Fixed prefix selecting one legacy scalar production.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CatiaLegacyScalarEncoding {
-    /// `FE 84 88 82 FE`.
-    Named84,
-    /// `FE 85 88 82 FE`.
-    Standalone85,
-}
-
-/// One complete typed scalar packet in a legacy identity interval.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaLegacyScalarValue {
-    /// Stable native identity derived from the containing run and packet offset.
+pub(crate) struct CatiaLegacyTypedValue {
+    /// Stable native identity derived from the containing run and descriptor offset.
     pub(crate) id: String,
-    /// Offset of the packet prefix.
+    /// Offset of the type descriptor.
     pub(crate) byte_offset: u64,
     /// Stored containing identity.
     pub(crate) entity_id: u32,
-    /// Fixed scalar-prefix production.
-    pub(crate) encoding: CatiaLegacyScalarEncoding,
-    /// Unique co-owned `name` text field.
+    /// Stored type byte.
+    pub(crate) kind: u8,
+    /// Stored type name.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_name_field"
+        deserialize_with = "deserialize_type_name"
     )]
-    name_field: Option<u64>,
-    /// Unique co-owned stored name.
+    pub(crate) type_name: Option<String>,
+    /// The `name` text of a record that stores no other typed value.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_name"
     )]
     pub(crate) name: Option<String>,
-    /// Stored evaluation.
-    pub(crate) evaluation: CatiaLegacyScalarEvaluation,
-}
-
-/// One complete legacy UTF-8 string-value packet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaLegacyStringValue {
-    /// Stable native identity derived from the containing run and packet offset.
-    pub(crate) id: String,
-    /// Offset of the packet prefix.
-    pub(crate) byte_offset: u64,
-    /// Stored containing identity.
-    pub(crate) entity_id: u32,
-    /// Unique co-owned `name` text field.
+    /// Stored value. A string can store none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_name_field"
+        deserialize_with = "deserialize_value"
     )]
-    pub(crate) name_field: Option<u64>,
-    /// Unique co-owned stored name.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_name"
-    )]
-    pub(crate) name: Option<String>,
-    /// Stored UTF-8 value.
-    pub(crate) value: String,
-}
-
-/// Stored encoding of one complete legacy signed integer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum CatiaLegacyIntegerEncoding {
-    /// One byte stores values zero through 126 as `value + 0x81`.
-    Inline,
-    /// `80` introduces one signed little-endian 32-bit value.
-    WideI32,
-}
-
-/// One complete legacy signed-integer packet.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CatiaLegacyIntegerValue {
-    /// Stable native identity derived from the containing run and packet offset.
-    pub(crate) id: String,
-    /// Offset of the packet prefix.
-    pub(crate) byte_offset: u64,
-    /// Stored containing identity.
-    pub(crate) entity_id: u32,
-    /// Stored integer encoding.
-    encoding: CatiaLegacyIntegerEncoding,
-    /// Unique co-owned `name` text field.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_name_field"
-    )]
-    pub(crate) name_field: Option<u64>,
-    /// Unique co-owned stored name.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_name"
-    )]
-    pub(crate) name: Option<String>,
-    /// Stored signed value.
-    pub(crate) value: i32,
+    pub(crate) value: Option<CatiaLegacyValue>,
 }
 
 /// A monotonically identified pre-`7C05` run and its terminating catalog.
@@ -7551,29 +4709,14 @@ pub(crate) struct CatiaLegacyEntityRun {
     pub(crate) outer_container: Option<CatiaOuterContainerBinding>,
     /// Stored identities in source order.
     pub(crate) identities: Vec<CatiaLegacyEntityIdentity>,
-    /// Complete length-framed role selectors in identity-interval order.
+    /// Schema fields in source order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) role_selectors: Vec<CatiaLegacyRoleSelector>,
-    /// Complete schema text fields in identity-interval order.
-    pub(crate) text_fields: Vec<CatiaLegacyTextField>,
-    /// Complete role-bounded schema fields in identity-interval order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) schema_fields: Vec<CatiaLegacySchemaField>,
+    pub(crate) fields: Vec<CatiaLegacyField>,
     /// Complete expression/signature pairs.
     pub(crate) relations: Vec<CatiaLegacyRelation>,
-    /// Complete `synchrone` relation-update fields.
+    /// Typed values in source order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) synchronous_states: Vec<CatiaLegacyRelationSynchronousState>,
-    /// Complete literal or selector type descriptors.
-    pub(crate) type_descriptors: Vec<CatiaLegacyTypeDescriptor>,
-    /// Complete typed scalar packets.
-    pub(crate) scalar_values: Vec<CatiaLegacyScalarValue>,
-    /// Complete UTF-8 string-value packets.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) string_values: Vec<CatiaLegacyStringValue>,
-    /// Complete signed-integer packets.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) integer_values: Vec<CatiaLegacyIntegerValue>,
+    pub(crate) typed_values: Vec<CatiaLegacyTypedValue>,
 }
 
 /// One zero-entity face-local surface-support occurrence.
@@ -7981,9 +5124,6 @@ macro_rules! define_catia_arenas {
     (@type entity_records, $kind:ident, $record:ty) => { Vec<CatiaEntityRecordWire> };
     (@type object_graph_records, $kind:ident, $record:ty) => { Vec<CatiaObjectRecordWire> };
     (@type value_blocks, $kind:ident, $record:ty) => { Vec<CatiaValueBlockWire> };
-    (@type schema_configuration_row_chains, $kind:ident, $record:ty) => {
-        Vec<schema_configuration_chain::ChainWire>
-    };
     (@prepare consolidated_edge_nodes, $native:ident, $kind:ident, $binding:ident) => {
         let $binding = edge_node_wires(std::mem::take(&mut $native.consolidated_edge_nodes), &$native.consolidated_vertex_identities);
     };
@@ -7999,15 +5139,10 @@ macro_rules! define_catia_arenas {
         let $binding = std::mem::take(&mut $native.value_blocks).into_iter()
                 .map(CatiaValueBlockWire::from).collect::<Vec<_>>();
     };
-    (@prepare schema_configuration_row_chains, $native:ident, $kind:ident, $binding:ident) => {
-        let $binding = std::mem::take(&mut $native.schema_configuration_row_chains).into_iter()
-                .map(schema_configuration_chain::ChainWire::from).collect::<Vec<_>>();
-    };
     (@stored_value stored, $native:ident, consolidated_edge_nodes, $binding:ident) => { $binding };
     (@stored_value stored, $native:ident, entity_records, $binding:ident) => { $binding };
     (@stored_value stored, $native:ident, object_graph_records, $binding:ident) => { $binding };
     (@stored_value stored, $native:ident, value_blocks, $binding:ident) => { $binding };
-    (@stored_value stored, $native:ident, schema_configuration_row_chains, $binding:ident) => { $binding };
     (@type catalogs, $kind:ident, $record:ty) => {
         Vec<CatiaCatalogWire>
     };
@@ -8210,6 +5345,11 @@ define_catia_arenas! {
         /// Complete source limit programs retained before geometry admission.
         pub(crate) stored;
     },
+    e5_surface_wrappers: CatiaE5SurfaceWrapperRecord {
+        /// Class-`0xf1` references and tail words retained for an editable fillet.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub(crate) stored;
+    },
     entity_records: CatiaEntityRecord {
         /// Exact `7C05` entity-table records paired with object records.
         pub(crate) stored;
@@ -8244,14 +5384,6 @@ define_catia_arenas! {
     },
     sampled_parameter_maps: CatiaSampledParameterMap {
         /// Complete source-local A8 sampled parameter correspondences.
-        pub(crate) stored;
-    },
-    reference_signature_cohorts: CatiaReferenceSignatureCohort {
-        /// Source-ordered descriptor cohorts grouped by exact reference pair.
-        pub(crate) stored;
-    },
-    schema_configuration_row_chains: CatiaSchemaConfigurationRowChain {
-        /// Complete schema-configuration-row successor chains.
         pub(crate) stored;
     },
     value_blocks: CatiaValueBlock {
@@ -8331,37 +5463,124 @@ fn consolidated_circles(
     circles
 }
 
-fn legacy_role_selector(role: legacy_entity::LegacyRoleSelector) -> CatiaLegacyRoleSelector {
-    CatiaLegacyRoleSelector {
-        byte_offset: u64_from_index(role.offset),
-        entity_id: role.entity_id,
-        name: role.name,
-        encoding: match role.encoding {
-            legacy_entity::LegacyRoleSelectorEncoding::FixedU32 => {
-                CatiaLegacyRoleSelectorEncoding::FixedU32
-            }
-            legacy_entity::LegacyRoleSelectorEncoding::Paged => {
-                CatiaLegacyRoleSelectorEncoding::Paged
-            }
+fn legacy_value(value: Scalar<'_>) -> Option<CatiaLegacyValue> {
+    Some(match value {
+        Scalar::Real(value) => CatiaLegacyValue::Real {
+            bits: value.to_bits(),
         },
-        selector: role.selector,
-        field_code: role.field_code,
+        Scalar::Integer(value) => CatiaLegacyValue::Integer { value },
+        Scalar::Text(Name::Entry {
+            ordinal,
+            text: None,
+        }) => CatiaLegacyValue::Entry { ordinal },
+        Scalar::Text(text) => CatiaLegacyValue::Text {
+            value: text.utf8()?.to_owned(),
+        },
+    })
+}
+
+fn legacy_field(entity_id: u32, field: &design_records::Field<'_>) -> CatiaLegacyField {
+    CatiaLegacyField {
+        byte_offset: u64_from_index(field.offset),
+        value_byte_offset: u64_from_index(field.value_offset),
+        entity_id,
+        role: field.role.utf8().map(str::to_owned),
+        role_entry: match field.role {
+            Name::Text(_) => None,
+            Name::Entry { ordinal, .. } => Some(ordinal),
+        },
+        selector: field.selector,
+        lead: field.lead,
+        flags: field.flags,
+        kind: field.kind,
+        value: field.scalar().and_then(legacy_value),
+        payload: field.payload.to_vec().into(),
     }
 }
 
-fn legacy_entity_runs(bytes: &[u8]) -> Vec<CatiaLegacyEntityRun> {
-    let mut converted = Vec::new();
-    for (index, run) in legacy_entity::parse_runs(bytes).into_iter().enumerate() {
-        let id = format!("catia:legacy:entity-run#{index:08}");
+/// The relation of a record whose `body` text has a complete type signature in
+/// its `param` text.
+fn legacy_relation(record: &DesignRecord<'_>) -> Option<CatiaLegacyRelation> {
+    let type_signature = record.text("param")?;
+    let (inputs, output, result_type) =
+        legacy_entity::parse_relation_signature(type_signature)?.into_parts();
+    let parameter =
+        |parameter: legacy_entity::LegacyRelationParameter| CatiaLegacyRelationParameter {
+            parameter: parameter.parameter,
+            value_type: parameter.value_type,
+        };
+    Some(CatiaLegacyRelation {
+        entity_id: record.entity_id,
+        expression_offset: u64_from_index(record.field("body")?.offset),
+        expression: record.text("body")?.to_owned(),
+        signature_offset: u64_from_index(record.field("param")?.offset),
+        type_signature: type_signature.to_owned(),
+        inputs: inputs.into_iter().map(parameter).collect(),
+        output: output.map(parameter),
+        result_type,
+    })
+}
+
+fn legacy_typed_values(run: usize, record: &DesignRecord<'_>) -> Vec<CatiaLegacyTypedValue> {
+    record
+        .typed
+        .iter()
+        .map(|typed| CatiaLegacyTypedValue {
+            id: format!("catia:legacy:value#{run:08}-{:016}", typed.offset),
+            byte_offset: u64_from_index(typed.offset),
+            entity_id: record.entity_id,
+            kind: typed.kind,
+            type_name: typed.name().map(str::to_owned),
+            name: record
+                .typed()
+                .and_then(|_| record.text("name"))
+                .map(str::to_owned),
+            value: typed.value.and_then(legacy_value),
+        })
+        .collect()
+}
+
+fn legacy_entity_runs(
+    stored_runs: &[StoredRun<'_>],
+    container: impl Fn(&StoredRun<'_>) -> Option<CatiaOuterContainerBinding>,
+) -> Vec<CatiaLegacyEntityRun> {
+    let mut converted = Vec::<CatiaLegacyEntityRun>::new();
+    for stored in stored_runs {
+        let index = converted.len();
+        let mut fields = Vec::new();
+        let mut relations = Vec::new();
+        let mut typed_values = Vec::new();
+        for record in stored
+            .records()
+            .into_iter()
+            .flat_map(|design| &design.records)
+        {
+            fields.extend(
+                record
+                    .fields
+                    .iter()
+                    .map(|field| legacy_field(record.entity_id, field)),
+            );
+            relations.extend(legacy_relation(record));
+            typed_values.extend(legacy_typed_values(index, record));
+        }
+        let Some(run) = stored.at_file_offsets() else {
+            continue;
+        };
         let byte_offset = run.first_identity.offset;
-        let identities = run
+        let Some(identities) = run
             .identities()
-            .map(|identity| CatiaLegacyEntityIdentity {
-                byte_offset: u64_from_index(identity.offset),
-                entity_id: identity.entity_id,
-                lead: identity.lead,
+            .map(|identity| {
+                Some(CatiaLegacyEntityIdentity {
+                    byte_offset: u64_from_index(identity.offset),
+                    entity_id: identity.entity_id,
+                    lead: identity.lead?,
+                })
             })
-            .collect::<Vec<_>>();
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
         let schema_program = run.schema_program.map(|program| CatiaLegacySchemaProgram {
             byte_offset: u64_from_index(program.offset),
             boundary_byte_offset: u64_from_index(program.boundary_offset),
@@ -8383,185 +5602,20 @@ fn legacy_entity_runs(bytes: &[u8]) -> Vec<CatiaLegacyEntityRun> {
                 })
                 .collect::<Vec<_>>(),
         });
-        let role_selectors = run
-            .role_selectors
-            .into_iter()
-            .map(legacy_role_selector)
-            .collect::<Vec<_>>();
-        let text_fields = run
-            .text_fields
-            .into_iter()
-            .map(|field| CatiaLegacyTextField {
-                byte_offset: u64_from_index(field.offset),
-                entity_id: field.entity_id,
-                encoding: match field.encoding {
-                    legacy_entity::LegacyTextEncoding::U8InclusiveLength => {
-                        CatiaLegacyTextEncoding::U8InclusiveLength
-                    }
-                    legacy_entity::LegacyTextEncoding::ZeroU32Length => {
-                        CatiaLegacyTextEncoding::ZeroU32Length
-                    }
-                    legacy_entity::LegacyTextEncoding::U8InclusiveLengthE3RoleTail => {
-                        CatiaLegacyTextEncoding::U8InclusiveLengthE3RoleTail
-                    }
-                },
-                role: field.role.map(legacy_role_selector),
-                value: field.value,
-            })
-            .collect::<Vec<_>>();
-        let relations = run
-            .relations
-            .into_iter()
-            .map(|relation| {
-                let (inputs, output, result_type) = relation.signature.into_parts();
-                let parameter = |parameter: legacy_entity::LegacyRelationParameter| {
-                    CatiaLegacyRelationParameter {
-                        parameter: parameter.parameter,
-                        value_type: parameter.value_type,
-                    }
-                };
-                CatiaLegacyRelation {
-                    entity_id: relation.entity_id,
-                    body_selector: relation.body_selector,
-                    parameter_selector: relation.parameter_selector,
-                    parameter_entity_id: relation.parameter_entity_id,
-                    expression_offset: u64_from_index(relation.expression_offset),
-                    expression: relation.expression,
-                    signature_offset: u64_from_index(relation.signature_offset),
-                    type_signature: relation.type_signature,
-                    inputs: inputs.into_iter().map(parameter).collect::<Vec<_>>(),
-                    output: output.map(parameter),
-                    result_type,
-                }
-            })
-            .collect::<Vec<_>>();
-        let scalar_values = run
-            .scalar_values
-            .into_iter()
-            .map(|value| CatiaLegacyScalarValue {
-                id: format!("catia:legacy:scalar#{index:08}-{:016}", value.offset),
-                byte_offset: u64_from_index(value.offset),
-                entity_id: value.entity_id,
-                encoding: match value.encoding {
-                    legacy_entity::LegacyScalarEncoding::Named84 => {
-                        CatiaLegacyScalarEncoding::Named84
-                    }
-                    legacy_entity::LegacyScalarEncoding::Standalone85 => {
-                        CatiaLegacyScalarEncoding::Standalone85
-                    }
-                },
-                name_field: value.name_offset.map(u64_from_index),
-                name: value.name,
-                evaluation: match value.evaluation {
-                    legacy_entity::LegacyScalarEvaluation::Value(bits) => {
-                        CatiaLegacyScalarEvaluation::Value { bits }
-                    }
-                    legacy_entity::LegacyScalarEvaluation::Unset => {
-                        CatiaLegacyScalarEvaluation::Unset
-                    }
-                },
-            })
-            .collect::<Vec<_>>();
-        let string_values = run
-            .string_values
-            .into_iter()
-            .map(|value| CatiaLegacyStringValue {
-                id: format!("catia:legacy:string#{index:08}-{:016}", value.offset),
-                byte_offset: u64_from_index(value.offset),
-                entity_id: value.entity_id,
-                name_field: value.name_offset.map(u64_from_index),
-                name: value.name,
-                value: value.value,
-            })
-            .collect::<Vec<_>>();
-        let integer_values = run
-            .integer_values
-            .into_iter()
-            .map(|value| CatiaLegacyIntegerValue {
-                id: format!("catia:legacy:integer#{index:08}-{:016}", value.offset),
-                byte_offset: u64_from_index(value.offset),
-                entity_id: value.entity_id,
-                encoding: match value.encoding {
-                    legacy_entity::LegacyIntegerEncoding::Inline => {
-                        CatiaLegacyIntegerEncoding::Inline
-                    }
-                    legacy_entity::LegacyIntegerEncoding::WideI32 => {
-                        CatiaLegacyIntegerEncoding::WideI32
-                    }
-                },
-                name_field: value.name_offset.map(u64_from_index),
-                name: value.name,
-                value: value.value,
-            })
-            .collect::<Vec<_>>();
-        let row = CatiaLegacyEntityRun {
-            id,
+        converted.push(CatiaLegacyEntityRun {
+            id: format!("catia:legacy:entity-run#{index:08}"),
             byte_offset: u64_from_index(byte_offset),
             byte_len: u64_from_index(run.catalog_offset - byte_offset),
             catalog_offset: u64_from_index(run.catalog_offset),
             schema_program,
-            outer_container: None,
+            outer_container: container(stored),
             identities,
-            role_selectors,
-            text_fields,
-            schema_fields: run
-                .schema_fields
-                .into_iter()
-                .map(|field| CatiaLegacySchemaField {
-                    byte_offset: u64_from_index(field.offset),
-                    entity_id: field.entity_id,
-                    role_byte_offset: u64_from_index(field.role_offset),
-                    boundary_role_byte_offset: u64_from_index(field.boundary_role_offset),
-                    field_code: field.field_code,
-                    payload: (field.payload).into(),
-                })
-                .collect::<Vec<_>>(),
+            fields,
             relations,
-            synchronous_states: run
-                .synchronous_states
-                .into_iter()
-                .map(|state| CatiaLegacyRelationSynchronousState {
-                    role_byte_offset: u64_from_index(state.role_offset),
-                    entity_id: state.entity_id,
-                    selector: state.selector,
-                    synchronous: state.synchronous,
-                })
-                .collect::<Vec<_>>(),
-            type_descriptors: run
-                .type_descriptors
-                .into_iter()
-                .map(|descriptor| CatiaLegacyTypeDescriptor {
-                    byte_offset: u64_from_index(descriptor.offset),
-                    entity_id: descriptor.entity_id,
-                    value: match descriptor.value {
-                        legacy_entity::LegacyTypeValue::Name(value) => {
-                            CatiaLegacyTypeValue::Name { value }
-                        }
-                        legacy_entity::LegacyTypeValue::Selector(value) => {
-                            CatiaLegacyTypeValue::Selector { value }
-                        }
-                    },
-                })
-                .collect::<Vec<_>>(),
-            scalar_values,
-            string_values,
-            integer_values,
-        };
-        converted.push(row);
+            typed_values,
+        });
     }
     converted
-}
-
-pub(crate) fn legacy_evaluation_roles(
-    roles: &[CatiaLegacyRoleSelector],
-) -> impl Iterator<Item = (u32, u64, u64)> + '_ {
-    roles.iter().filter_map(|role| {
-        if role.field_code != Some(0x17c4) {
-            return None;
-        }
-        let value_offset = role.end_offset()?.checked_add(6)?;
-        Some((role.entity_id, value_offset, role.byte_offset))
-    })
 }
 
 fn consolidated_class5b5c_records(
@@ -9150,10 +6204,14 @@ impl CatiaNative {
                 ]
             })
             .collect();
+        let streams = legacy_entity::RunStreams::of(bytes);
+        let runs = streams.runs();
         Self::decode_with_record_sources(
             &ctx,
             bytes,
+            &DesignSource::new(&ctx, bytes, &runs, None).expect("restate the legacy runs"),
             &sources,
+            &runs,
             &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
@@ -9164,7 +6222,9 @@ impl CatiaNative {
     pub(crate) fn decode_with_record_sources(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         bytes: &[u8],
+        design: &DesignSource<'_>,
         sources: &[Vec<crate::wire::records::SourceExtent>],
+        legacy: &[StoredRun<'_>],
         edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
@@ -9172,8 +6232,15 @@ impl CatiaNative {
             bytes,
             sources.iter().map(|source| source.iter()),
         )?;
-        let mut native =
-            Self::decode_with_records(ctx, bytes, &consolidated_records, edge_blocks, refusal)?;
+        let mut native = Self::decode_with_records(
+            ctx,
+            bytes,
+            design,
+            &consolidated_records,
+            legacy,
+            edge_blocks,
+            refusal,
+        )?;
         native.sampled_parameter_maps =
             parameter_map::derive(ctx, bytes, sources, &consolidated_records)?;
         Ok(native)
@@ -9182,7 +6249,9 @@ impl CatiaNative {
     fn decode_with_records(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         bytes: &[u8],
+        design: &DesignSource<'_>,
         consolidated_records: &[ConsolidatedRecord],
+        legacy: &[StoredRun<'_>],
         edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Self, cadmpeg_core::CodecError> {
@@ -9209,181 +6278,75 @@ impl CatiaNative {
                 data: (data).into(),
             });
         }
-        let catalog_scan = catalog::parse(bytes);
-        refusal.push_catalog_scan_bounded(catalog_scan.bounded_candidates);
-        let mut parsed_catalogs = catalog_scan.catalogs;
-        let entity_runs = entity_table::parse_runs(ctx, bytes)?;
-        let paired_object_graph_roots = entity_runs
-            .iter()
-            .filter_map(|run| {
-                let end = run.last()?.pos.checked_add(run.last()?.total_len())?;
-                (bytes.get(end) == Some(&0xde)).then_some((end + 1, run.len()))
-            })
-            .collect::<std::collections::HashMap<_, _>>();
-        let mut alias_rows = Vec::new();
-        for row in parsed_alias_rows {
-            let row = CatiaAliasRow::from_source(row);
-            alias_rows.push(row);
-        }
-        let mut parsed_value_blocks = value_block::parse(bytes);
-        let mut parsed_object_graphs = object_graph::parse_with_inventory(
-            bytes,
-            &paired_object_graph_roots,
-            &parsed_catalogs,
-            &parsed_value_blocks,
-        );
-        filter_nested_inventory(
-            &mut parsed_object_graphs,
-            &mut parsed_value_blocks,
-            &mut parsed_catalogs,
-        );
-        let mut catalogs = Vec::new();
-        for catalog in parsed_catalogs {
-            let catalog = CatiaCatalog::from_source(catalog);
-            catalogs.push(catalog);
-        }
-        let mut entity_runs = entity_runs
+        let mut alias_rows = parsed_alias_rows
             .into_iter()
-            .filter_map(|run| {
-                let end = run.last()?.pos.checked_add(run.last()?.total_len())?;
-                (bytes.get(end) == Some(&0xde)).then_some(((end + 1, run.len()), run))
-            })
-            .collect::<std::collections::HashMap<_, _>>();
-        let mut entity_records = Vec::new();
-        let mut object_graphs = Vec::new();
-        for graph in parsed_object_graphs {
-            let entities = entity_runs
-                .remove(&(graph.pos, graph.records.len()))
-                .unwrap_or_default();
-            let finjpl_segment = containing_finjpl_segment(
-                u64_from_index(graph.pos),
-                u64_from_index(graph.total_len),
-                &finjpl_segments,
-            )
-            .map(std::borrow::ToOwned::to_owned);
-            let outer_container = outer_directory
-                .as_ref()
-                .and_then(|outer| {
-                    container::outer_container_for_extent(
-                        outer,
-                        &outer_container_declarations,
-                        u64_from_index(graph.pos),
-                        u64_from_index(graph.total_len),
-                    )
-                })
-                .map(CatiaOuterContainerBinding::from_source);
-            let (graph, mut entities) =
-                native_object_graph(graph, entities, finjpl_segment, outer_container);
-
-            entity_records.append(&mut entities);
-            object_graphs.push(graph);
-        }
-        let mut catalogs_by_offset = HashMap::new();
-        for catalog in &catalogs {
-            catalogs_by_offset
-                .entry(catalog.byte_offset)
-                .or_insert(catalog);
-        }
-        let mut entities_by_graph = HashMap::<String, Vec<usize>>::new();
-        for (index, entity) in entity_records.iter().enumerate() {
-            entities_by_graph
-                .entry(entity.object_graph.clone())
-                .or_default()
-                .push(index);
-        }
-        for graph in &mut object_graphs {
-            let catalog = graph
-                .catalog_byte_offset
-                .and_then(|offset| catalogs_by_offset.get(&offset).copied());
-            graph.catalog = catalog.map(|catalog| catalog.id.clone());
-            for record in &mut graph.records {
-                if object_graph::separator_kind_code(&record.head).is_some() {
-                    let entity = entities_by_graph
-                        .get(&graph.id)
-                        .into_iter()
-                        .flatten()
-                        .map(|&index| &entity_records[index])
-                        .find(|entity| Some(entity.id.as_str()) == record.entity_record());
-                    if let Some(entity) = entity {
-                        let prefix = entity.definition_prefix();
-                        if let Some(class) = feature_tree::compact_class(ctx, prefix, catalog)? {
-                            record.class = Some(CatiaObjectClass {
-                                ordinal: class.ordinal,
-                                name: Some(class.name),
-                                entry: Some(class.entry),
-                            });
-                        }
-                        record.declared_name = feature_tree::declared_name(ctx, prefix, catalog)?;
-                    }
-                }
-                let (selectors, targets) = payload_field_keys(&record.stated_fields());
-                record.field_keys = definition_schema_selections(ctx, &selectors, catalog)?
-                    .into_iter()
-                    .zip(targets)
-                    .map(|(selection, target_entity_id)| CatiaPayloadFieldKey {
-                        selection,
-                        target_entity_id,
+            .map(CatiaAliasRow::from_source)
+            .collect::<Vec<_>>();
+        let legacy_entity_runs = legacy_entity_runs(legacy, |run| {
+            let declaration =
+                run.container(outer_directory.as_ref()?, &outer_container_declarations)?;
+            Some(CatiaOuterContainerBinding::from_source(declaration))
+        });
+        let ObjectLayer {
+            catalogs,
+            object_graphs,
+            mut entity_records,
+            value_blocks: parsed_value_blocks,
+            bounded_catalogs,
+            assumed_heads,
+        } = ObjectLayer::read(ctx, design.bytes(), |byte_offset, byte_len| {
+            if let Some(run) = design.run_of(byte_offset) {
+                return GraphPlace {
+                    finjpl_segment: None,
+                    outer_container: legacy_entity_runs
+                        .iter()
+                        .find(|stored| stored.catalog_offset == run)
+                        .and_then(|stored| stored.outer_container.clone()),
+                    legacy_run: Some(run),
+                };
+            }
+            GraphPlace {
+                finjpl_segment: containing_finjpl_segment(byte_offset, byte_len, &finjpl_segments)
+                    .map(std::borrow::ToOwned::to_owned),
+                outer_container: outer_directory
+                    .as_ref()
+                    .and_then(|outer| {
+                        container::outer_container_for_extent(
+                            outer,
+                            &outer_container_declarations,
+                            byte_offset,
+                            byte_len,
+                        )
                     })
-                    .collect();
-                if let Some(class) = &mut record.class {
-                    let entry = usize::try_from(class.ordinal)
-                        .ok()
-                        .and_then(|ordinal| catalog?.entries.get(ordinal));
-                    if let Some(entry) = entry {
-                        charge_class_text(ctx, &entry.id, &entry.value)?;
-                    }
-                    class.entry = entry.map(|entry| entry.id.clone());
-                    class.name = entry.map(|entry| entry.value.clone());
-                }
-                record.repeated_reference_schema_selection = repeated_reference_schema_selection(
-                    ctx,
-                    object_graph::repeated_reference_schema_preamble(&record.payload).as_ref(),
-                    catalog,
-                )?;
+                    .map(CatiaOuterContainerBinding::from_source),
+                legacy_run: None,
             }
-            let incidences = EntityIncidenceIndex::new(&graph.records, &graph.id);
-            for &index in entities_by_graph.get(&graph.id).into_iter().flatten() {
-                let entity = &mut entity_records[index];
-                entity.definition_schema_selections = definition_schema_selections(
-                    ctx,
-                    &entity_table::parse_definition_schema_selectors(entity.definition_prefix()),
-                    catalog,
-                )?;
-                entity.compact_class =
-                    feature_tree::compact_class(ctx, entity.definition_prefix(), catalog)?;
-                let value_fields = entity.value_fields();
-                let value_packets = entity.value_packets(&value_fields);
-                entity.value_schema_selections =
-                    entity_value_schema_selections(ctx, &value_fields, catalog, &value_packets)?;
-                entity.parse_suffix();
-                entity.suffix_schema_selection =
-                    entity_suffix_schema_selection(ctx, entity.suffix_value(), catalog)?;
-                entity.value_production =
-                    value_production(ctx, entity, &incidences, &value_fields)?;
-                entity.range_interval = resolved_range_interval(
-                    ctx,
-                    entity.value_payload(),
-                    &entity.value_schema_selections,
-                    entity.suffix_value(),
-                    &incidences,
-                    entity.entity_id,
-                )?;
-                entity.cache_value_views(value_fields, value_packets);
-            }
+        })?;
+        refusal.push_catalog_scan_bounded(bounded_catalogs);
+        refusal.push_object_head_form_assumed(assumed_heads);
+        let catalogs_by_graph = named_records::graph_catalogs(&catalogs, &object_graphs);
+        for entity in &mut entity_records {
+            let catalog = catalogs_by_graph.get(entity.object_graph.as_str()).copied();
+            entity.definition_schema_selections = definition_schema_selections(
+                ctx,
+                &entity_table::parse_definition_schema_selectors(entity.definition_prefix()),
+                catalog,
+            )?;
+            let value_fields = entity.value_fields();
+            let value_packets = entity.value_packets(&value_fields);
+            entity.value_schema_selections =
+                entity_value_schema_selections(ctx, &value_fields, catalog, &value_packets)?;
+            entity.suffix_framing = entity_suffix_framing(entity.record_suffix());
+            entity.relation_expression = relation_expression(ctx, entity, catalog)?;
+            entity.cache_value_views(value_fields, value_packets);
         }
         let entity_classes_by_graph_identity =
             entity_class_index(object_graphs.iter().flat_map(|graph| &graph.records));
-        let (
-            relation_expressions,
-            relation_expression_entities,
-            entities_by_graph_identity,
-            terminal_nulls_by_graph,
-            parameter_bindings,
-        ) = semantic_entity_indices(&entity_records, &entity_classes_by_graph_identity)?;
+        let (relation_expressions, entities_by_graph_identity) =
+            semantic_entity_indices(&entity_records);
         let entity_references = CatiaEntityReferenceIndex {
             entities: &entities_by_graph_identity,
             classes: &entity_classes_by_graph_identity,
-            terminal_nulls: &terminal_nulls_by_graph,
         };
         // The first graph with an id owns it, and within that graph the first
         // record with an id, as front-to-back searches resolve them.
@@ -9399,48 +6362,48 @@ impl CatiaNative {
             }
         }
         let mut relation_dependencies = RelationDependencies::new(
-            &parameter_bindings,
+            &relation_expressions,
             bytes
                 .len()
                 .checked_mul(MAX_RELATION_DEPENDENCY_BYTES_PER_INPUT_BYTE)
                 .unwrap_or(bytes.len()),
         );
         for entity in &mut entity_records {
-            if let Some(signature) = entity.reference_signature.take() {
-                entity.reference_signature = Some(reference_signature(
-                    ctx,
-                    signature.production,
-                    &entity.object_graph,
-                    &entity_references,
-                )?);
-            }
             let Some(object) = object_records
                 .get(entity.object_graph.as_str())
                 .and_then(|records| records.get(entity.object_record.as_str()).copied())
             else {
                 continue;
             };
-            entity.object_production = object_production(
+            entity.formula_relation = formula_relation(
                 ctx,
+                design.bytes(),
                 entity,
                 object,
+                catalogs_by_graph.get(entity.object_graph.as_str()).copied(),
                 &entity_references,
-                &relation_expressions,
-                &relation_expression_entities,
                 &mut relation_dependencies,
             )?;
         }
         let inline_fields = inline_field::derive(&object_graphs, &entity_records, &catalogs);
-        let reference_signature_cohorts = derive_reference_signature_cohorts(&entity_records);
         refusal.push_relation_dependencies_bounded(relation_dependencies.bounded_relations);
-        let row_chains = derive_schema_configuration_row_chains(
-            ctx,
-            &entity_records,
-            &entity_references,
-            object_graphs.iter().flat_map(|graph| &graph.records),
-        )?;
-        refusal.push_configuration_row_order_bounded(row_chains.bounded_links);
-        let schema_configuration_row_chains = row_chains.chains;
+        let framed = [
+            Extents::new(
+                object_graphs
+                    .iter()
+                    .map(|graph| (graph.byte_offset, graph.byte_len)),
+            ),
+            Extents::new(
+                parsed_value_blocks
+                    .iter()
+                    .map(|block| (u64_from_index(block.pos), u64_from_index(block.total_len()))),
+            ),
+            Extents::new(
+                catalogs
+                    .iter()
+                    .map(|catalog| (catalog.byte_offset, catalog.byte_len)),
+            ),
+        ];
         alias_rows.retain(|row| {
             // A marker inside the first four bytes of the image has no row
             // frame, so the row is not an independent alias core. Refuse it
@@ -9448,25 +6411,17 @@ impl CatiaNative {
             let Some(row_start) = row.row_byte_offset() else {
                 return false;
             };
-            !object_graphs
-                .iter()
-                .any(|graph| extents_overlap(row_start, 24, graph.byte_offset, graph.byte_len))
-                && !parsed_value_blocks.iter().any(|block| {
-                    extents_overlap(
-                        row_start,
-                        24,
-                        u64_from_index(block.pos),
-                        u64_from_index(block.total_len()),
-                    )
-                })
-                && !catalogs.iter().any(|catalog| {
-                    extents_overlap(row_start, 24, catalog.byte_offset, catalog.byte_len)
-                })
+            !framed.iter().any(|extents| extents.overlap(row_start, 24))
         });
         resolve_alias_surface_tags(&mut alias_rows);
-        let design_objects = design_objects(ctx, &object_graphs, &entity_records)?;
-        let feature_containers =
-            feature_tree::derive(ctx, bytes, &object_graphs, &entity_records, &catalogs)?;
+        let design_objects = design_objects(ctx, &object_graphs)?;
+        let feature_containers = feature_tree::derive(
+            ctx,
+            design.bytes(),
+            &object_graphs,
+            &entity_records,
+            &catalogs,
+        )?;
         let part_graph = {
             let mut graphs = object_graphs.iter().filter(|graph| {
                 graph
@@ -9495,42 +6450,31 @@ impl CatiaNative {
                     .map(std::borrow::ToOwned::to_owned);
             }
         }
-        let mut graphs_by_end = HashMap::new();
-        for graph in &object_graphs {
-            if let Some(end) = graph.byte_offset.checked_add(graph.byte_len) {
-                graphs_by_end.entry(end).or_insert(graph);
-            }
-        }
+        let catalogs_by_offset = catalogs
+            .iter()
+            .rev()
+            .map(|catalog| (catalog.byte_offset, catalog))
+            .collect::<HashMap<_, _>>();
+        let graphs_by_end = object_graphs
+            .iter()
+            .rev()
+            .filter_map(|graph| Some((graph.byte_offset.checked_add(graph.byte_len)?, graph)))
+            .collect::<HashMap<_, _>>();
         let mut value_blocks = Vec::new();
         for block in parsed_value_blocks {
             let Some(catalog_pos) = block.pos.checked_add(block.total_len()).map(u64_from_index)
             else {
                 continue;
             };
-            let Some(&catalog) = catalogs_by_offset.get(&catalog_pos) else {
+            let Some(catalog) = catalogs_by_offset.get(&catalog_pos).copied() else {
                 continue;
             };
-            let block_pos = u64_from_index(block.pos);
-            let object_graph = graphs_by_end.get(&block_pos).copied();
+            let object_graph = graphs_by_end.get(&u64_from_index(block.pos)).copied();
             let value = CatiaValueBlock::from_parts(block, catalog, object_graph);
             value_blocks.push(value);
         }
         let preview_images = preview_views(&finjpl_segments);
         let external_references = external_reference_views(&finjpl_segments);
-        let mut legacy_entity_runs = legacy_entity_runs(bytes);
-        for run in &mut legacy_entity_runs {
-            run.outer_container = outer_directory
-                .as_ref()
-                .and_then(|outer| {
-                    container::outer_container_for_extent(
-                        outer,
-                        &outer_container_declarations,
-                        run.byte_offset,
-                        run.byte_len,
-                    )
-                })
-                .map(CatiaOuterContainerBinding::from_source);
-        }
         let consolidated_circles = consolidated_circles(bytes, consolidated_records);
         let consolidated_a5_charts = a5_chart::derive(bytes, consolidated_records)?;
         let consolidated_class61_records = class61::records(bytes, consolidated_records)?;
@@ -9545,8 +6489,13 @@ impl CatiaNative {
         let consolidated_cylinders = consolidated_cylinders(bytes, consolidated_records);
         let consolidated_class60_records = class60::records(bytes, consolidated_records)?;
         let consolidated_line_profiles = consolidated_line_profiles(bytes, consolidated_records);
+        let compact_endpoints =
+            crate::families::consolidated::records::consolidated_compact_edge_endpoints_from_records(
+                bytes,
+                consolidated_records,
+            );
         let mut consolidated_owner_packets =
-            consolidated_owner_packets(bytes, consolidated_records)?;
+            consolidated_owner_packets(bytes, consolidated_records, &compact_endpoints)?;
         resolve_owner_chart_support_aliases(&mut consolidated_owner_packets, &alias_rows);
         let consolidated_pcurves = consolidated_pcurves(bytes, consolidated_records);
         let consolidated_plane_carriers = consolidated_plane_carriers(bytes, consolidated_records);
@@ -9597,8 +6546,12 @@ impl CatiaNative {
             zero_entity_support_runs(parsed_zero_entity_support_runs, &zero_entity_records);
         let zero_entity_vertex_incidences =
             zero_entity_vertex_incidences(bytes, &framed_zero_entity_records, &zero_entity_records);
-        let consolidated_edge_nodes =
-            consolidated_edge_nodes(bytes, consolidated_records, &consolidated_circles)?;
+        let consolidated_edge_nodes = consolidated_edge_nodes(
+            bytes,
+            consolidated_records,
+            &compact_endpoints,
+            &consolidated_circles,
+        )?;
         let consolidated_edge_runs = consolidated_edge_runs(
             ctx,
             bytes,
@@ -9613,6 +6566,7 @@ impl CatiaNative {
         let e5_curve_supports = e5_curve_support::derive(ctx, bytes)?;
         let e5_edges = e5_edge::derive(ctx, bytes)?;
         let e5_nurbs_limit_programs = e5_nurbs_limits::derive(ctx, bytes)?;
+        let e5_surface_wrappers = e5_surface_wrapper::derive(ctx, bytes)?;
         let consolidated_four_reference_edges =
             four_reference_edge::derive(ctx, bytes, consolidated_records)?;
         let consolidated_rolling_ball_continuations =
@@ -9653,6 +6607,7 @@ impl CatiaNative {
             e5_curve_supports,
             e5_edges,
             e5_nurbs_limit_programs,
+            e5_surface_wrappers,
             entity_records,
             external_references,
             feature_containers,
@@ -9660,8 +6615,6 @@ impl CatiaNative {
             legacy_entity_runs,
             object_graphs,
             preview_images,
-            reference_signature_cohorts,
-            schema_configuration_row_chains,
             value_blocks,
             zero_entity_allocation_edges,
             zero_entity_edge_strides,
@@ -9701,62 +6654,6 @@ impl CatiaNative {
 
 #[cfg(test)]
 mod test_only;
-/// Remove inventories nested inside another frame.
-fn filter_nested_inventory(
-    graphs: &mut Vec<object_graph::ObjectGraph>,
-    blocks: &mut Vec<value_block::ValueBlock>,
-    catalogs: &mut Vec<catalog::Catalog>,
-) {
-    let graph_owners = ExtentOwners::new(graphs.iter().map(|graph| (graph.pos, graph.total_len)));
-    blocks.retain(|block| !graph_owners.contains(block.pos, block.total_len()));
-    let block_owners = ExtentOwners::new(blocks.iter().map(|block| (block.pos, block.total_len())));
-    graphs.retain(|graph| !block_owners.contains(graph.pos, graph.total_len));
-    let graph_owners = ExtentOwners::new(graphs.iter().map(|graph| (graph.pos, graph.total_len)));
-    catalogs.retain(|catalog| {
-        !graph_owners.contains(catalog.pos, catalog.total_len)
-            && !block_owners.contains(catalog.pos, catalog.total_len)
-    });
-}
-
-/// Owner extents sorted by start, answering whether any owner contains a
-/// candidate extent as [`crate::object_graph::extent_contains`] defines it.
-struct ExtentOwners {
-    /// Owner start and end, ascending by start; an owner whose end overflows
-    /// contains nothing and is left out.
-    owners: Vec<(usize, usize)>,
-    /// The largest owner end among `owners[..=index]`.
-    max_end: Vec<usize>,
-}
-
-impl ExtentOwners {
-    fn new(extents: impl IntoIterator<Item = (usize, usize)>) -> Self {
-        let mut owners = extents
-            .into_iter()
-            .filter_map(|(start, len)| Some((start, start.checked_add(len)?)))
-            .collect::<Vec<_>>();
-        owners.sort_unstable();
-        let mut max_end = Vec::new();
-        for &(_, end) in &owners {
-            max_end.push(
-                max_end
-                    .last()
-                    .map_or(end, |&previous: &usize| previous.max(end)),
-            );
-        }
-        Self { owners, max_end }
-    }
-
-    fn contains(&self, start: usize, len: usize) -> bool {
-        let Some(end) = start.checked_add(len) else {
-            return false;
-        };
-        let before = self.owners.partition_point(|&(owner, _)| owner < start);
-        before
-            .checked_sub(1)
-            .is_some_and(|last| self.max_end[last] >= end)
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
