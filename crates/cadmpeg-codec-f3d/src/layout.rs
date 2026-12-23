@@ -7971,6 +7971,34 @@ pub(crate) mod body_reference_tail_prefix {
     pub(crate) const REFERENCE_COUNT: usize = 21;
 }
 
+/// Byte offsets for the `recipe_selection_v2_prefix` record.
+///
+/// Spec §3.1. Record length 33 B.
+///
+/// ```text
+/// The typed form of the reference is 51 bytes.
+/// ```
+pub(crate) mod recipe_selection_v2_prefix {
+    /// Offset of `zero_run` (`bytes[11]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `nested_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const NESTED_REFERENCE: usize = 22;
+}
+
+/// Byte offsets for the `recipe_selection_v3_prefix` record.
+///
+/// Spec §3.1. Record length 34 B.
+///
+/// ```text
+/// The typed form of the reference is 51 bytes.
+/// ```
+pub(crate) mod recipe_selection_v3_prefix {
+    /// Offset of `zero_run` (`bytes[12]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `nested_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const NESTED_REFERENCE: usize = 23;
+}
+
 /// Byte offsets for the `body_consumer_browser_node_prefix` record.
 ///
 /// Spec §3.1. Record length 25 B.
