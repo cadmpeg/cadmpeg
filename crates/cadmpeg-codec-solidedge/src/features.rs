@@ -4,6 +4,7 @@
 //! and no operands.
 
 pub(crate) mod part_copy;
+pub(crate) mod part_groups;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -155,10 +156,11 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         return Navigator::Unread;
     }
     if let Ok(order) = chain_order(cluster, types) {
-        if let Some(listed) = listed(cluster, types, &order) {
+        let groups = part_groups::placed(cluster, types, &order);
+        if let Some(listed) = listed_chain(cluster, types, &order, &groups) {
             let last = match owner_last_feature(cluster, types) {
-                Some(0) => order.last().copied().unwrap_or(0),
-                Some(last) => last,
+                Some(0) => groups.last_feature(order.last().copied().unwrap_or(0)),
+                Some(last) => groups.last_feature(last),
                 None => 0,
             };
             return Navigator::Features {
@@ -200,6 +202,34 @@ fn owner_last_feature(cluster: &Cluster<'_>, types: &TypeTable) -> Option<u32> {
         });
     let last = stated.next()?;
     stated.next().is_none().then_some(last)
+}
+
+/// The features of a predecessor chain: a folder entry for each pattern group
+/// of `groups` immediately before its first member, and each mirror group in
+/// place of the parts that it created (§4.2).
+fn listed_chain(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    order: &[u32],
+    groups: &part_groups::Placed,
+) -> Option<Vec<Listed>> {
+    let heads: BTreeMap<u32, (u32, &Vec<u32>)> = groups
+        .folders
+        .iter()
+        .filter_map(|(&group, members)| Some((*members.first()?, (group, members))))
+        .collect();
+    let mut chain = Vec::new();
+    for entry in listed(cluster, types, &groups.replace_copies(order))? {
+        if let Some(&(group, members)) = heads.get(&entry.object) {
+            chain.push(Listed {
+                object: group,
+                kind: Kind::Folder(Some(members.clone())),
+                suppressed: None,
+            });
+        }
+        chain.push(entry);
+    }
+    Some(chain)
 }
 
 fn chain_order(cluster: &Cluster<'_>, types: &TypeTable) -> Result<Vec<u32>, &'static str> {
@@ -266,21 +296,27 @@ fn follow_constructions(
     }
 }
 
-/// The predecessor of a construction object: the slot after its only counted
-/// `JM` function name (§4.2).
-fn construction_predecessor(bytes: &[u8]) -> Option<u32> {
-    let mut ends = bytes
+/// The counted `JM` function names of `bytes`, each without its zero byte and
+/// with the offset after it (§4.2).
+fn counted_names(bytes: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
+    bytes
         .windows(2)
         .enumerate()
         .filter(|(_, window)| *window == b"JM")
-        .filter_map(|(start, _)| {
+        .filter_map(move |(start, _)| {
             let count = View::u32_le_at(bytes, start.checked_sub(4)?)?;
             let end = start.checked_add(usize::try_from(count).ok()?)?;
             let (terminator, name) = bytes.get(start..end)?.split_last()?;
-            (*terminator == 0 && name.iter().all(u8::is_ascii_alphanumeric)).then_some(end)
-        });
-    let end = ends.next()?;
-    if ends.next().is_some() {
+            (*terminator == 0 && name.iter().all(u8::is_ascii_alphanumeric)).then_some((name, end))
+        })
+}
+
+/// The predecessor of a construction object: the slot after its only counted
+/// `JM` function name (§4.2).
+fn construction_predecessor(bytes: &[u8]) -> Option<u32> {
+    let mut names = counted_names(bytes);
+    let (_, end) = names.next()?;
+    if names.next().is_some() {
         return None;
     }
     View::u32_le_at(
@@ -302,7 +338,39 @@ fn chain_assumption(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed])
              their function name; one with no readable predecessor starts the chain",
         );
     }
-    let placed: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let grouped = listed
+        .iter()
+        .filter(|entry| matches!(entry.kind, Kind::Folder(_)))
+        .count();
+    if grouped > 0 {
+        let note = format!(
+            "; {grouped} pattern group(s) with no carrier list parts of the chain and are stated \
+             as folders over those parts, which keep their own operands"
+        );
+        text.push_str(&note);
+    }
+    let mut placed: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let mirrors: Vec<Object<'_>> = listed
+        .iter()
+        .filter(|entry| entry.kind == Kind::Group)
+        .filter_map(|entry| cluster.object(entry.object))
+        .filter(|group| {
+            group_carrier(cluster, types, group).is_none()
+                && part_groups::mirror_group(group.bytes).is_some()
+        })
+        .collect();
+    if !mirrors.is_empty() {
+        let note = format!(
+            "; {} mirror group(s) with no carrier stand in place of the parts that they created",
+            mirrors.len()
+        );
+        text.push_str(&note);
+    }
+    placed.extend(
+        mirrors
+            .iter()
+            .filter_map(|group| part_groups::result_group(cluster, types, group)),
+    );
     let unplaced = cluster
         .objects()
         .filter(|object| {

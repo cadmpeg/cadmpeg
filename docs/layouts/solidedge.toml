@@ -7018,6 +7018,104 @@ source = "spec"
 anchor = "8 zero bytes follow the header"
 
 [[record]]
+name = "group_member_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features/part_groups.rs"
+section = "4.2"
+anchor = "Such a group names no carrier. It stores these fields after the end of its"
+size = 48
+
+[[record.gap]]
+offset = 0
+size = 32
+note = "Offsets start after the counted function name. §4.2 states no field before the marker."
+
+[[record.field]]
+name = "tag"
+offset = 32
+type = "u32"
+value = 0x80000010
+source = "spec"
+anchor = "| 32 | `u32` `0x80000010` |"
+
+[[record.field]]
+name = "count"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "| 36 | `u32` member count `c` |"
+
+[[record.field]]
+name = "mark"
+offset = 40
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "| 40 | `u32` `0x80000000` |"
+
+[[record.field]]
+name = "first_member"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "| 44 + 20·`k` | `u32` identifier of member `k`, from 0 to `c` − 1 |"
+
+[[record]]
+name = "group_mirror_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features/part_groups.rs"
+section = "4.2"
+anchor = "A mirror group can store the function name `JMMirrorCopyFunction`"
+size = 104
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Offsets start after the counted function name. The predecessor at 40 is the `feature_predecessor` record."
+
+[[record.field]]
+name = "plane"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | `u32` identifier of the mirror plane |"
+
+[[record.gap]]
+offset = 72
+size = 16
+note = "§4.2 states no field between the mirror plane and the seed list."
+
+[[record.field]]
+name = "tag"
+offset = 88
+type = "u32"
+value = 0x80000010
+source = "spec"
+anchor = "| 88 | `u32` `0x80000010` |"
+
+[[record.field]]
+name = "count"
+offset = 92
+type = "u32"
+source = "spec"
+anchor = "| 92 | `u32` seed count `s` |"
+
+[[record.field]]
+name = "mark"
+offset = 96
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "| 96 | `u32` `0x80000000` |"
+
+[[record.field]]
+name = "first_seed"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "| 100 + 20·`k` | `u32` identifier of seed `k`, from 0 to `s` − 1 |"
+
+[[record]]
 name = "part_owner_body_tail"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/body_records.rs"
