@@ -21,6 +21,7 @@ pub(crate) mod form_evidence;
 pub(crate) mod geometric_relationship;
 pub(crate) mod hole;
 pub(crate) mod input_state;
+pub(crate) mod item_name;
 pub(crate) mod joint_motion;
 pub(crate) mod mesh_face_groups;
 pub(crate) mod mesh_operation;

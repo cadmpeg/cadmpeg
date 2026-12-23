@@ -30,6 +30,7 @@ mod fixed_parameters;
 mod fold;
 mod geometric_relationship;
 pub(super) mod hole;
+mod item_name;
 pub(crate) mod legacy_class_397;
 pub(crate) mod legacy_class_415;
 mod legacy_operand_paths;

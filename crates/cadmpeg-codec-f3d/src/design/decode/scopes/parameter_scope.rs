@@ -1490,6 +1490,7 @@ fn decode_header_chunk(
                 *slot = link;
             }
         }
+        scope.item_name = super::item_name::read(bytes, records, &scope, stream_types);
         out.scopes.push(scope);
     }
     Ok(out)
@@ -3460,7 +3461,7 @@ fn named_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<NamedScopeR
 /// The custom label of a scope tail: after a nonzero ordinal and a zero
 /// word, an LP-UTF16 string of 1 to 256 code units without control
 /// characters. Returns the label and the tail-relative end of its text.
-fn tail_label(bytes: &[u8], kind_end: usize) -> Option<(String, usize)> {
+pub(super) fn tail_label(bytes: &[u8], kind_end: usize) -> Option<(String, usize)> {
     if View::u32_le_at(bytes, kind_end)? == 0
         || bytes.get(
             kind_end.checked_add(named_tail::ZERO_WORD)?

@@ -166,6 +166,7 @@ impl Serialize for DesignParameterScope {
         emit!("feature_ordinal_offset", self.feature_ordinal_offset);
         emit_opt!("label", self.label.as_ref());
         emit_opt!("display_name", self.display_name.as_deref());
+        emit_opt!("item_name", self.item_name.as_ref());
         emit_opt!("tail_flags", self.tail_flags.as_ref());
         emit_opt!("companion_suppressed", self.companion_suppressed.as_ref());
         emit_opt!("flange_side", self.flange_side.as_ref());

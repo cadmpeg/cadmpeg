@@ -240,8 +240,8 @@ pub(crate) enum F3dLossCode {
     /// Sketches take the Feature label composed from the scope kind spelling
     /// and feature ordinal instead of a stored name.
     SketchNameComposedFromFeatureOrdinal,
-    /// A construction Feature takes the name composed from the scope kind
-    /// spelling and feature ordinal instead of a stored name.
+    /// A construction Feature or an assembly item takes a composed name
+    /// instead of a stored name.
     FeatureConstructionNameComposed,
     SketchMembershipConflict,
     SketchFolderClosingReference,
