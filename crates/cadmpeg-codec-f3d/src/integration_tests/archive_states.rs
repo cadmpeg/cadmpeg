@@ -150,27 +150,43 @@ fn least_decompression(bytes: &[u8]) -> u64 {
     decoded
 }
 
-/// The open of the archive expands and scans the root, and the composition
-/// expands and scans it again for the walk of its states.
+/// The open of the archive expands and scans the root's metadata, and the
+/// composition expands and scans its history BREPs again for the walk of its
+/// states.
 #[test]
 fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
     let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
     let alone = least_decompression(document);
     let archived = least_decompression(&deflated_archive("root.f3d", &[("root.f3d", document)]));
-    let scanned = {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(document, &arena, &policy).unwrap();
-        charged_at(ResourceDimension::DecompressedBytes, "expand_write", || {
-            crate::container::scan_member(&ctx, root, "root.f3d").map(|_| ())
-        })
-        .1
-    };
+    let scan_cost =
+        |scan: &dyn Fn(&DecodeContext<'_>, &DecodeArena, cadmpeg_core::decode::View<'_>)| {
+            let arena = DecodeArena::new();
+            let expand_arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, root) = DecodeContext::from_root_bytes(document, &arena, &policy).unwrap();
+            charged_at(ResourceDimension::DecompressedBytes, "expand_write", || {
+                scan(&ctx, &expand_arena, root);
+            })
+            .1
+        };
+    let full_scanned = scan_cost(&|ctx, _, root| {
+        crate::container::scan_member(ctx, root, "root.f3d").unwrap();
+    });
+    let metadata_scanned = scan_cost(&|ctx, _, root| {
+        crate::container::scan_member_metadata(ctx, root, "root.f3d").unwrap();
+    });
+    let history_scanned = scan_cost(&|ctx, expand_arena, root| {
+        crate::container::scan_member_history_breps(ctx, expand_arena, root, "root.f3d", 1)
+            .unwrap();
+    });
     let expanded = u64::try_from(document.len()).unwrap();
-    assert!(scanned > 0);
+    assert!(full_scanned > 0);
+    assert!(metadata_scanned > 0);
+    assert!(history_scanned > 0);
+    let expected = alone - full_scanned + metadata_scanned + history_scanned + 2 * expanded;
     assert!(
-        archived >= alone + scanned + 2 * expanded,
-        "{archived} < {alone} + {scanned} + 2 * {expanded}"
+        archived >= expected,
+        "{archived} < {alone} - {full_scanned} + {metadata_scanned} + {history_scanned} + 2 * {expanded}"
     );
 }
 

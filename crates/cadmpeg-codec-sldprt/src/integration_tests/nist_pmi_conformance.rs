@@ -49,6 +49,53 @@ fn depicted_names(ir: &CadIr) -> Vec<(Option<String>, Vec<String>)> {
         .collect()
 }
 
+/// The annotation of `ir` whose name is `name`.
+#[track_caller]
+fn annotation_named<'a>(ir: &'a CadIr, name: &str) -> &'a PmiAnnotation {
+    ir.model
+        .pmi
+        .iter()
+        .find(|annotation| annotation.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("missing {name} PMI"))
+}
+
+/// The position tolerance `name`, asserted to have `magnitude` inches, the
+/// datum references `datums` and `modifiers`.
+fn named_tolerance<'a>(
+    ir: &'a CadIr,
+    name: &str,
+    magnitude: f64,
+    datums: &[&str],
+    modifiers: &[ToleranceModifier],
+) -> &'a PmiAnnotation {
+    let annotation = annotation_named(ir, name);
+    let PmiDefinition::GeometricTolerance {
+        tolerance,
+        magnitude: Some(actual_magnitude),
+        datum_system,
+        modifiers: actual_modifiers,
+        ..
+    } = &annotation.definition
+    else {
+        panic!("{name} geometric tolerance")
+    };
+    assert_eq!(tolerance, &GeometricToleranceKind::Position);
+    assert!(
+        (actual_magnitude.get().value.get() - magnitude * MM_PER_INCH).abs() < VALUE_TOLERANCE,
+        "{name} magnitude"
+    );
+    assert_eq!(
+        datum_system
+            .as_ref()
+            .map(|system| datum_names(ir, system))
+            .unwrap_or_default(),
+        datums,
+        "{name} datum references"
+    );
+    assert_eq!(actual_modifiers, modifiers, "{name} modifiers");
+    annotation
+}
+
 fn assert_dimension(ir: &CadIr, kind: &DimensionKind, nominal: f64, deviation: f64) {
     assert!(
         ir.model.pmi.iter().any(|annotation| {
@@ -84,12 +131,7 @@ fn assert_named_dimension_targets(
     deviation: f64,
     target_count: usize,
 ) {
-    let annotation = ir
-        .model
-        .pmi
-        .iter()
-        .find(|annotation| annotation.name.as_deref() == Some(name))
-        .unwrap_or_else(|| panic!("missing {name} PMI"));
+    let annotation = annotation_named(ir, name);
     let PmiDefinition::Dimension(dimension) = &annotation.definition else {
         panic!("{name} dimension")
     };

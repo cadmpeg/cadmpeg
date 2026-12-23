@@ -7,8 +7,10 @@ use crate::records::{
     sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink},
 };
 use cadmpeg_asm::brep::attributes::attribute_key;
+#[cfg(test)]
+use cadmpeg_asm::brep::decode_with_purpose;
 use cadmpeg_asm::brep::records::BodyNativeKey;
-use cadmpeg_asm::brep::{decode_with_header, decode_with_purpose, AsmBrep, DecodePurpose};
+use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::bounded_len;
@@ -263,9 +265,28 @@ pub(crate) fn decode(
     stream: &str,
     format: IdFormat,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
+    decode_with_workers(ctx, records, bytes, stream, format, 1)
+}
+
+pub(crate) fn decode_with_workers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    stream: &str,
+    format: IdFormat,
+    workers: usize,
+) -> Result<Brep, cadmpeg_core::CodecError> {
     model_graph(
         ctx,
-        decode_with_purpose(ctx, records, bytes, stream, format, model_purpose(ctx))?,
+        cadmpeg_asm::brep::decode_with_purpose_workers(
+            ctx,
+            records,
+            bytes,
+            stream,
+            format,
+            model_purpose(ctx),
+            workers,
+        )?,
     )
 }
 
@@ -594,9 +615,25 @@ fn sketch_curve_link(attribute: &SourceAttribute) -> Option<SketchCurveLink> {
     })
 }
 
+/// One body group of a generic-tag attribute.
+pub(crate) struct BodyLinkGroup {
+    pub(crate) link: PersistentDesignLink,
+    /// Whether the first value of the group is the text length of its Design id.
+    pub(crate) states_length: bool,
+}
+
 pub(crate) fn persistent_design_links(
     attribute: &SourceAttribute,
 ) -> Result<Vec<PersistentDesignLink>, CodecError> {
+    Ok(body_link_groups(attribute)?
+        .into_iter()
+        .map(|group| group.link)
+        .collect())
+}
+
+pub(crate) fn body_link_groups(
+    attribute: &SourceAttribute,
+) -> Result<Vec<BodyLinkGroup>, CodecError> {
     let AttributeTarget::Body(_) = &attribute.target.entity else {
         return Ok(Vec::new());
     };
@@ -615,12 +652,12 @@ pub(crate) fn persistent_design_links(
     if group_count.checked_mul(group_width) != Some(rest.len()) {
         return Ok(Vec::new());
     }
-    let mut links = Vec::new();
+    let mut groups = Vec::new();
     for values in rest.chunks_exact(group_width) {
-        let (entity_kind, design_id, design_reference) = match values {
-            [Some(AttributeValue::Integer(entity_kind)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0))]
-            | [Some(AttributeValue::Integer(entity_kind)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0)), Some(AttributeValue::Integer(0))] => {
-                (*entity_kind, design_id, *design_reference)
+        let (id_length, design_id, design_reference) = match values {
+            [Some(AttributeValue::Integer(id_length)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0))]
+            | [Some(AttributeValue::Integer(id_length)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0)), Some(AttributeValue::Integer(0))] => {
+                (*id_length, design_id, *design_reference)
             }
             _ => return Ok(Vec::new()),
         };
@@ -630,10 +667,8 @@ pub(crate) fn persistent_design_links(
         else {
             return Ok(Vec::new());
         };
-        if entity_kind != 3 {
-            continue;
-        }
-        let ordinal = u32::try_from(links.len()).map_err(|_| {
+        let states_length = i64::try_from(design_id.as_str().len()).ok() == Some(id_length);
+        let ordinal = u32::try_from(groups.len()).map_err(|_| {
             CodecError::Malformed("F3D persistent design link ordinal overflows".into())
         })?;
         let link = PersistentDesignLink {
@@ -646,9 +681,12 @@ pub(crate) fn persistent_design_links(
             design_reference,
             ordinal,
         };
-        links.push(link);
+        groups.push(BodyLinkGroup {
+            link,
+            states_length,
+        });
     }
-    Ok(links)
+    Ok(groups)
 }
 
 fn persistent_subentity_tags(

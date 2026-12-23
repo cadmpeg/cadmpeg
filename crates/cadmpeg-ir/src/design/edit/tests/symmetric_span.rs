@@ -290,6 +290,30 @@ fn eval_snapshot(id_num: u32, pos: Position, topo: Topology) -> Evaluation {
     }
 }
 
+/// The timeline of `features`, sketched on the plane through `origin` with
+/// `normal`, whose feature 2 starts from `before` and leaves `after`.
+fn span_doc(
+    features: Vec<Feature>,
+    origin: Point3,
+    normal: UnitVector3,
+    before: Topology,
+    after: Topology,
+) -> CadIr {
+    let members = features
+        .iter()
+        .map(|extrude| Member::Feature(extrude.id.clone()))
+        .collect();
+    build_doc(
+        features,
+        vec![placed_sketch(1, feature(2), origin, normal)],
+        vec![
+            eval_snapshot(1, Position::Start(container_id(1)), before),
+            eval_snapshot(2, Position::After(Member::Feature(feature(2))), after),
+        ],
+        members,
+    )
+}
+
 #[test]
 fn resolves_total_and_per_side_from_cap_planes_with_same_positive_amount() {
     let limits = DecodeLimits::desktop();
@@ -317,7 +341,7 @@ fn resolves_total_and_per_side_from_cap_planes_with_same_positive_amount() {
         n,
         &[(10, -5.0), (11, 5.0)],
     );
-    let doc_total = build_doc(
+    let doc_total = span_doc(
         vec![symmetric_extrude_feature(
             2,
             Some("SymTotal"),
@@ -327,12 +351,10 @@ fn resolves_total_and_per_side_from_cap_planes_with_same_positive_amount() {
             None,
             Boolean::NewBody,
         )],
-        vec![placed_sketch(1, feature(2), origin, n)],
-        vec![
-            eval_snapshot(1, Position::Start(container_id(1)), before.clone()),
-            eval_snapshot(2, Position::After(Member::Feature(feature(2))), after_total),
-        ],
-        vec![Member::Feature(feature(2))],
+        origin,
+        n,
+        before.clone(),
+        after_total,
     );
     assert_eq!(
         doc_total.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
@@ -350,7 +372,7 @@ fn resolves_total_and_per_side_from_cap_planes_with_same_positive_amount() {
         n,
         &[(10, -10.0), (11, 10.0)],
     );
-    let doc_per_side = build_doc(
+    let doc_per_side = span_doc(
         vec![symmetric_extrude_feature(
             2,
             Some("SymPerSide"),
@@ -360,24 +382,14 @@ fn resolves_total_and_per_side_from_cap_planes_with_same_positive_amount() {
             None,
             Boolean::NewBody,
         )],
-        vec![placed_sketch(1, feature(2), origin, n)],
-        vec![
-            eval_snapshot(
-                1,
-                Position::Start(container_id(1)),
-                doc_total
-                    .resolved_evaluation_state(&eval_id(1), &limits)
-                    .unwrap()
-                    .records()
-                    .clone(),
-            ),
-            eval_snapshot(
-                2,
-                Position::After(Member::Feature(feature(2))),
-                after_per_side,
-            ),
-        ],
-        vec![Member::Feature(feature(2))],
+        origin,
+        n,
+        doc_total
+            .resolved_evaluation_state(&eval_id(1), &limits)
+            .unwrap()
+            .records()
+            .clone(),
+        after_per_side,
     );
     assert_eq!(
         doc_per_side.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
@@ -642,7 +654,7 @@ fn resolves_translated_body_with_transformed_surfaces_and_offset_origin() {
         &[(10, -5.0), (11, 5.0)],
     );
 
-    let doc = build_doc(
+    let doc = span_doc(
         vec![symmetric_extrude_feature(
             2,
             None,
@@ -654,12 +666,10 @@ fn resolves_translated_body_with_transformed_surfaces_and_offset_origin() {
             ))),
             Boolean::NewBody,
         )],
-        vec![placed_sketch(1, feature(2), sketch_origin, n)],
-        vec![
-            eval_snapshot(1, Position::Start(container_id(1)), Topology::default()),
-            eval_snapshot(2, Position::After(Member::Feature(feature(2))), after),
-        ],
-        vec![Member::Feature(feature(2))],
+        sketch_origin,
+        n,
+        Topology::default(),
+        after,
     );
     assert_eq!(
         doc.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
@@ -684,7 +694,7 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
         n,
         &[(10, -4.0), (11, 6.0)],
     );
-    let doc_off = build_doc(
+    let doc_off = span_doc(
         vec![symmetric_extrude_feature(
             2,
             None,
@@ -694,12 +704,10 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
             None,
             Boolean::NewBody,
         )],
-        vec![placed_sketch(1, feature(2), origin, n)],
-        vec![
-            eval_snapshot(1, Position::Start(container_id(1)), Topology::default()),
-            eval_snapshot(2, Position::After(Member::Feature(feature(2))), off_center),
-        ],
-        vec![Member::Feature(feature(2))],
+        origin,
+        n,
+        Topology::default(),
+        off_center,
     );
     assert_eq!(
         doc_off.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
@@ -717,7 +725,7 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
         n,
         &[(10, -5.0), (11, 5.0), (12, 7.0)],
     );
-    let doc_extra = build_doc(
+    let doc_extra = span_doc(
         vec![symmetric_extrude_feature(
             2,
             None,
@@ -727,12 +735,10 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
             None,
             Boolean::NewBody,
         )],
-        vec![placed_sketch(1, feature(2), origin, n)],
-        vec![
-            eval_snapshot(1, Position::Start(container_id(1)), Topology::default()),
-            eval_snapshot(2, Position::After(Member::Feature(feature(2))), extra_cap),
-        ],
-        vec![Member::Feature(feature(2))],
+        origin,
+        n,
+        Topology::default(),
+        extra_cap,
     );
     assert_eq!(
         doc_extra.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
@@ -750,7 +756,7 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
         n,
         &[(10, -5.0), (11, 5.0), (12, -10.0), (13, 10.0)],
     );
-    let doc_conflict = build_doc(
+    let doc_conflict = span_doc(
         vec![symmetric_extrude_feature(
             2,
             None,
@@ -763,12 +769,10 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
                 targets: None,
             },
         )],
-        vec![placed_sketch(1, feature(2), origin, n)],
-        vec![
-            eval_snapshot(1, Position::Start(container_id(1)), Topology::default()),
-            eval_snapshot(2, Position::After(Member::Feature(feature(2))), conflict),
-        ],
-        vec![Member::Feature(feature(2))],
+        origin,
+        n,
+        Topology::default(),
+        conflict,
     );
     assert_eq!(
         doc_conflict.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
@@ -793,7 +797,7 @@ fn explicit_measures_survive_unchanged_and_renaming_preserves_result() {
         n,
         &[(10, -10.0), (11, 10.0)],
     );
-    let doc_explicit = build_doc(
+    let doc_explicit = span_doc(
         vec![
             symmetric_extrude_feature(
                 2,
@@ -814,16 +818,10 @@ fn explicit_measures_survive_unchanged_and_renaming_preserves_result() {
                 Boolean::NewBody,
             ),
         ],
-        vec![placed_sketch(1, feature(2), origin, n)],
-        vec![
-            eval_snapshot(1, Position::Start(container_id(1)), Topology::default()),
-            eval_snapshot(
-                2,
-                Position::After(Member::Feature(feature(2))),
-                caps_per_side.clone(),
-            ),
-        ],
-        vec![Member::Feature(feature(2)), Member::Feature(feature(3))],
+        origin,
+        n,
+        Topology::default(),
+        caps_per_side.clone(),
     );
     assert_eq!(
         doc_explicit.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
@@ -845,7 +843,7 @@ fn explicit_measures_survive_unchanged_and_renaming_preserves_result() {
         n,
         &[(10, -10.0), (11, 10.0)],
     );
-    let doc_a = build_doc(
+    let doc_a = span_doc(
         vec![symmetric_extrude_feature(
             2,
             Some("TotalExtrudeFeatureName"),
@@ -855,22 +853,16 @@ fn explicit_measures_survive_unchanged_and_renaming_preserves_result() {
             None,
             Boolean::NewBody,
         )],
-        vec![placed_sketch(1, feature(2), origin, n)],
-        vec![
-            eval_snapshot(1, Position::Start(container_id(1)), Topology::default()),
-            eval_snapshot(
-                2,
-                Position::After(Member::Feature(feature(2))),
-                named_after.clone(),
-            ),
-        ],
-        vec![Member::Feature(feature(2))],
+        origin,
+        n,
+        Topology::default(),
+        named_after.clone(),
     );
     let mut renamed_after = named_after;
     for body in &mut renamed_after.bodies {
         body.name = Some("PerSideSpanGadget".to_owned());
     }
-    let doc_b = build_doc(
+    let doc_b = span_doc(
         vec![symmetric_extrude_feature(
             2,
             Some("RenamedHalfDistance"),
@@ -880,16 +872,10 @@ fn explicit_measures_survive_unchanged_and_renaming_preserves_result() {
             None,
             Boolean::NewBody,
         )],
-        vec![placed_sketch(1, feature(2), origin, n)],
-        vec![
-            eval_snapshot(1, Position::Start(container_id(1)), Topology::default()),
-            eval_snapshot(
-                2,
-                Position::After(Member::Feature(feature(2))),
-                renamed_after,
-            ),
-        ],
-        vec![Member::Feature(feature(2))],
+        origin,
+        n,
+        Topology::default(),
+        renamed_after,
     );
     assert_eq!(
         doc_a.resolve_symmetric_extrude_measure(&feature(2), None, &limits),

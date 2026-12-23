@@ -69,6 +69,9 @@ pub(super) struct Lineage {
     /// A pattern allocated bodies this writer does not list in `active_bodies`.
     /// A later pick must not fall back to the one body that is still listed.
     pub has_untracked_bodies: bool,
+    /// A feature that the writer left out made or changed a body, so the one
+    /// body in `active_bodies` can be another than an unread pick means.
+    pub omits_bodies: bool,
     /// Bodies each feature modifies, when the writer recorded them.
     pub feature_targets: BTreeMap<FeatureId, Vec<String>>,
 }
@@ -187,11 +190,22 @@ impl Lineage {
                 "SolidCraft body set is untracked after a pattern that allocates bodies",
             ));
         }
+        self.refuse_omitted_candidate()?;
         let [body] = self.active_bodies.as_slice() else {
             return Ok(None);
         };
         self.require_body(body)?;
         Ok(Some(body))
+    }
+
+    /// An unread body can be one that the writer left out.
+    pub(super) fn refuse_omitted_candidate(&self) -> Result<(), CodecError> {
+        if self.omits_bodies {
+            return Err(refuse(
+                "the target body is unread and an omitted component has a body that it can be",
+            ));
+        }
+        Ok(())
     }
 
     /// An emitted feature that does not name its bodies. `SolidCraft` then
@@ -715,9 +729,7 @@ pub(super) fn admit_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::design::configuration::{
         Arrangement, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     };
@@ -732,31 +744,11 @@ mod tests {
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_test_support::EditableDecodeResult;
-    use std::io::Cursor;
+    use cadmpeg_test_support::solidcraft::solidcraft_text;
     use std::num::NonZeroI8;
 
     fn ir() -> CadIr {
-        let document = crate::test_support::box_document("solidcraft/87");
-        let bytes = serde_json::to_vec(&document).unwrap();
-        let options = DecodeOptions {
-            demand: DecodeDepth::Design.into(),
-            ..DecodeOptions::default()
-        };
-        let result = crate::SolidcraftCodec
-            .decode(&mut Cursor::new(bytes), &options)
-            .unwrap();
-        EditableDecodeResult::from(result).ir().clone()
-    }
-
-    fn expression(text: &str) -> Expression {
-        Expression::Source {
-            dialect: ExpressionDialect::Native(
-                cadmpeg_core::text::NonBlankString::new("solidcraft").unwrap(),
-            ),
-            tokens: vec![ExpressionToken::Text(text.into())],
-            unplaced: Vec::new(),
-        }
+        crate::test_support::design_ir(&crate::test_support::box_document("solidcraft/87"))
     }
 
     fn opaque() -> Expression {
@@ -1074,7 +1066,7 @@ mod tests {
         overrides.parameters.insert(
             ir.design.parameters[0].id.clone(),
             ParameterOverride {
-                expression: Some(expression("30 mm")),
+                expression: Some(solidcraft_text("30 mm")),
                 value: None,
             },
         );
@@ -1141,17 +1133,7 @@ mod tests {
                 "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}
             }]}
         });
-        let options = DecodeOptions {
-            demand: DecodeDepth::Design.into(),
-            ..DecodeOptions::default()
-        };
-        let decoded = crate::SolidcraftCodec
-            .decode(
-                &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
-                &options,
-            )
-            .unwrap();
-        let ir = EditableDecodeResult::from(decoded).ir().clone();
+        let ir = crate::test_support::design_ir(&document);
         let lowered = lower(&ir).unwrap();
         assert!(lowered.features.iter().any(|feature| matches!(
             feature.feature.definition.operation,

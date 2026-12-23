@@ -88,7 +88,11 @@ impl Declarations {
                 let tokens = entry.as_ref().as_ref()?;
                 if let Some((named, header)) = tokens.impl_headers.iter().find_map(|header| {
                     Some((
-                        self.foreign_header_names_trait(header, trait_declaration, &names)?,
+                        self.foreign_stream_names_trait(
+                            &header.trait_stream,
+                            trait_declaration,
+                            &names,
+                        )?,
                         header,
                     ))
                 }) {
@@ -97,7 +101,7 @@ impl Declarations {
                 let (tree, named) = tokens.trees.iter().find_map(|tree| {
                     Some((
                         tree,
-                        self.foreign_tree_names_trait(tree, trait_declaration, &names)?,
+                        self.foreign_stream_names_trait(&tree.stream, trait_declaration, &names)?,
                     ))
                 })?;
                 let implementing = tree.kind == TreeKind::Call

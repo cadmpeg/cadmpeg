@@ -191,9 +191,7 @@
             "source_brep": "Body1.smbh"
           }
         ],
-        "body_visibilities": [],
         "construction_recipes": [],
-        "creation_timestamps": [],
         "design_body_members": [],
         "design_configurations": [],
         "design_entity_headers": [],
@@ -205,33 +203,12 @@
         "design_parameters": [],
         "design_record_headers": [],
         "design_types": [],
-        "edge_continuities": [],
-        "edge_ownerships": [],
-        "face_sidedness": [],
-        "lost_edge_references": [],
-        "mesh_surface_sentinels": [],
         "persistent_design_links": [],
-        "persistent_references": [],
         "persistent_subentity_tags": [],
         "sketch_curve_identities": [],
-        "sketch_curve_links": [],
         "sketch_points": [],
         "sketch_relations": [],
-        "sketch_texts": [],
-        "tolerant_coedge_parameters": [],
-        "tolerant_edge_tails": [],
-        "tolerant_vertex_tails": [],
-        "transform_hints": [],
-        "vertex_ownerships": [],
-        "wire_topologies": [
-          {
-            "id": "f3d:asm:wire-topology#4",
-            "free_vertex": "f3d:brep:entity#5",
-            "record_index": 4,
-            "shell": "f3d:brep:entity#3",
-            "side": "out"
-          }
-        ]
+        "sketch_texts": []
       }
     }
   },

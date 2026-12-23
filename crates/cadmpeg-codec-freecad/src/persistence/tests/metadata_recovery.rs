@@ -5,6 +5,14 @@ use crate::native::PropertyBody;
 use cadmpeg_core::serde_erase::json;
 use std::fmt::Write as _;
 
+fn parse_schema_four(
+    document: &str,
+) -> Result<crate::persistence::Graph, cadmpeg_core::CodecError> {
+    crate::test_support::with_service_context(document.as_bytes(), |ctx| {
+        super::parse(document.as_bytes(), "4", ctx)
+    })
+}
+
 #[test]
 fn missing_and_legacy_counts_retain_the_actual_population_and_report_losses() {
     for (schema, declarations, data, record) in [
@@ -28,10 +36,7 @@ fn missing_and_legacy_counts_retain_the_actual_population_and_report_losses() {
 #[test]
 fn an_absent_transient_count_records_no_loss() {
     let document = r#"<Document SchemaVersion="4"><Properties Count="1"><Property name="Note" type="App::PropertyString"><String value="note"/></Property><_Property name="Temporary" type="App::PropertyString"/></Properties><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
-    let graph = crate::test_support::with_service_context(document.as_bytes(), |ctx| {
-        super::parse(document.as_bytes(), "4", ctx)
-    })
-    .expect("a container without TransientCount");
+    let graph = parse_schema_four(document).expect("a container without TransientCount");
     assert_eq!(graph.properties.len(), 2);
     assert!(graph.losses.is_empty(), "{:?}", graph.losses);
 }
@@ -42,10 +47,7 @@ fn redundant_counts_do_not_own_xml_population() {
         let document = format!(
             r#"<Document SchemaVersion="4"><Properties Count="{declared}" TransientCount="{declared}"><Property name="Note" type="App::PropertyString"><String value="note"/></Property><_Property name="Temporary" type="App::PropertyString"/></Properties><Objects Count="{declared}"><Object type="Part::Feature" name="Body"/></Objects><ObjectData Count="{declared}"><Object name="Body"><Properties Count="0"/></Object></ObjectData></Document>"#
         );
-        let graph = crate::test_support::with_service_context(document.as_bytes(), |ctx| {
-            super::parse(document.as_bytes(), "4", ctx)
-        })
-        .expect("actual framed counts");
+        let graph = parse_schema_four(&document).expect("actual framed counts");
         assert_eq!(graph.objects.len(), 1);
         assert_eq!(graph.properties.len(), 2);
         assert_eq!(graph.losses.len(), 4);
@@ -64,10 +66,8 @@ fn dependency_and_extension_counts_do_not_own_framed_records() {
         let document = format!(
             r#"<Document SchemaVersion="4"><Objects Count="2" Dependencies="1"><ObjectDeps Name="A"{count}><Dep Name="B"/></ObjectDeps><ObjectDeps Name="B" Count="0"/><Object name="A" type="App::Feature"/><Object name="B" type="App::Feature"/></Objects><ObjectData Count="2"><Object name="A"><Extensions{count}><Extension name="Extra" type="Vendor::Extension"/></Extensions></Object><Object name="B"/></ObjectData></Document>"#
         );
-        let graph = crate::test_support::with_service_context(document.as_bytes(), |ctx| {
-            super::parse(document.as_bytes(), "4", ctx)
-        })
-        .expect("independently framed dependencies and extensions");
+        let graph =
+            parse_schema_four(&document).expect("independently framed dependencies and extensions");
         assert_eq!(graph.objects.len(), 2);
         assert_eq!(graph.objects[0].dependencies, ["fcstd:native:object#B"]);
         assert_eq!(graph.extensions.len(), 1);
@@ -82,10 +82,7 @@ fn malformed_unused_links_remain_explicitly_source_only() {
         let document = format!(
             r#"<Document SchemaVersion="4"><Properties Count="1"><Property name="Unused" type="App::PropertyLink">{payload}</Property></Properties><Objects Count="0"/><ObjectData Count="0"/></Document>"#
         );
-        let graph = crate::test_support::with_service_context(document.as_bytes(), |ctx| {
-            super::parse(document.as_bytes(), "4", ctx)
-        })
-        .expect("source-only link");
+        let graph = parse_schema_four(&document).expect("source-only link");
         assert!(matches!(
             graph.properties[0].body,
             PropertyBody::Unreadable(_)

@@ -9,7 +9,6 @@ use std::num::NonZeroI8;
 use cadmpeg_core::json;
 
 use super::fixtures::{self, feature, id, length, parameter_ref, picked};
-use super::{read_desktop, refuses, to_value};
 use crate::design::construction::SourceMode;
 use crate::design::dimension::Dimension;
 use crate::design::expr::{self, AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node};
@@ -26,6 +25,7 @@ use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
 use crate::geometry::{InlineCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point3, Vector3};
 use crate::scalar::Length;
+use crate::test_support::round_trip::{read_desktop, refuses, to_value};
 use crate::transform::Transform;
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;

@@ -465,15 +465,11 @@ fn the_parameters_that_hold_a_cycle_as_text_are_named_in_one_note() {
 
 #[test]
 fn the_names_a_relation_leaves_out_as_a_cycle_are_named_in_the_note() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x04r=a\0a=r\0theta=t*360\0z=1\0"
         .to_vec();
     let data = crate::test_support::build_prt("c", &[("DEPDB_DATA", payload)]);
-    let result = crate::CreoCodec
-        .decode(&mut std::io::Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let [r, a, _, _] = result.ir().design.parameters.as_slice() else {
         panic!("four curve-expression parameters");
     };
@@ -508,6 +504,15 @@ fn a_relation_that_states_every_dependency_has_no_note() {
 
 /// A section dimension takes its row in its definition's dimension table,
 /// and the dimensions of an owner fed by two tables state no position.
+/// The position the projection gives each of `parameters`.
+fn positions(parameters: &[Parameter]) -> Vec<Option<u32>> {
+    let (projected, _) = project_all(parameters, UnitSymbol::Mm);
+    projected
+        .iter()
+        .map(|parameter| parameter.position)
+        .collect()
+}
+
 #[test]
 fn a_section_dimension_is_placed_by_its_table_row() {
     let placed = |key, table, place| {
@@ -520,13 +525,6 @@ fn a_section_dimension_is_placed_by_its_table_row() {
             *row = place;
         }
         parameter
-    };
-    let positions = |parameters: &[Parameter]| {
-        let (projected, _) = project_all(parameters, UnitSymbol::Mm);
-        projected
-            .iter()
-            .map(|parameter| parameter.position)
-            .collect::<Vec<_>>()
     };
     assert_eq!(
         positions(&[placed(1, 7, 1), placed(2, 7, 0)]),
@@ -544,13 +542,6 @@ fn curve_assignments_keep_source_order_not_dependency_order() {
             assignment.offset = offset;
         }
         parameter
-    };
-    let positions = |parameters: &[Parameter]| {
-        let (projected, _) = project_all(parameters, UnitSymbol::Mm);
-        projected
-            .iter()
-            .map(|parameter| parameter.position)
-            .collect::<Vec<_>>()
     };
     assert_eq!(
         positions(&[placed(1, 20, 0), placed(2, 10, 1)]),

@@ -10,7 +10,12 @@ use crate::history_records::{
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use std::collections::HashMap;
 
-fn rectangle_cap(topology: &mut AsmHistoricalTopology, base: i64, left: f64, right: f64) {
+pub(super) fn rectangle_cap(
+    topology: &mut AsmHistoricalTopology,
+    base: i64,
+    left: f64,
+    right: f64,
+) {
     let corners = [(left, 0.0), (right, 0.0), (right, 3.0), (left, 3.0)];
     topology.faces.push(base);
     topology.face_surfaces.push(AsmHistoricalCarrierBinding {

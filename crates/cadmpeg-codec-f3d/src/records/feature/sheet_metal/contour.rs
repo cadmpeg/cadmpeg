@@ -1,3 +1,4 @@
+use super::DesignFlangeSide;
 use crate::layout::{
     sheet_metal_contour_expanded_prefix as expanded, sheet_metal_contour_short_prefix as short,
 };
@@ -46,6 +47,42 @@ pub(crate) struct DesignContourFlangeOperation {
         deserialize_with = "deserialize_rule"
     )]
     pub(crate) rule: Option<DesignContourRule>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_current"
+    )]
+    pub(crate) current: Option<DesignContourCurrentFrame>,
+}
+
+/// How the distances of a contour flange lie about the plane of its profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignContourExtent {
+    /// One distance on one side.
+    OneSide,
+    /// The same distance on each side.
+    Symmetric,
+    /// One distance on each side, each with its own owner.
+    TwoSides,
+}
+
+/// What only the version-7 frame of a contour flange stores.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignContourCurrentFrame {
+    pub(crate) extent: DesignContourExtent,
+    /// The side of the first profile curve that the material lies on.
+    pub(crate) side: DesignFlangeSide,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_against_owner"
+    )]
+    pub(crate) against_owner: Option<Located<u32>>,
+    pub(crate) profile_group: Located<u32>,
+    /// Whether the scope owns the record that binds a bend radius of its own.
+    pub(crate) bend_radius_override: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,7 +91,13 @@ pub(crate) struct DesignContourTravel {
     pub(crate) owner: Located<u32>,
     #[serde(default)]
     pub(crate) owner_role_assumed: bool,
-    pub(crate) direction: Located<NonzeroVector3>,
+    /// The stored unit vector, absent where the scope stores a zero vector.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_direction"
+    )]
+    pub(crate) direction: Option<Located<NonzeroVector3>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -89,6 +132,9 @@ cadmpeg_core::named_optional_field!(deserialize_k_factor, Located<FiniteReal>, "
 
 cadmpeg_core::named_optional_field!(deserialize_travel, DesignContourTravel, "travel");
 cadmpeg_core::named_optional_field!(deserialize_rule, DesignContourRule, "rule");
+cadmpeg_core::named_optional_field!(deserialize_current, DesignContourCurrentFrame, "current");
+cadmpeg_core::named_optional_field!(deserialize_against_owner, Located<u32>, "against_owner");
+cadmpeg_core::named_optional_field!(deserialize_direction, Located<NonzeroVector3>, "direction");
 rewrite_native_scalar!(DesignContourFlangeOperation);
 
 impl DesignContourFlangeOperation {
@@ -140,8 +186,24 @@ impl DesignContourFlangeOperation {
             && self.travel.as_ref().is_none_or(|travel| {
                 has_reference(travel.owner.value)
                     && within(travel.owner.offset, 11)
-                    && within(travel.direction.offset, 24)
-                    && travel.direction.offset.checked_add(25) == Some(travel.owner.offset)
+                    && match (&travel.direction, &self.current) {
+                        (None, current) => current.is_some(),
+                        (Some(direction), Some(_)) => within(direction.offset, 24),
+                        (Some(direction), None) => {
+                            within(direction.offset, 24)
+                                && direction.offset.checked_add(25) == Some(travel.owner.offset)
+                        }
+                    }
+            })
+            && self.current.as_ref().is_none_or(|current| {
+                current.against_owner.is_some() == (current.extent == DesignContourExtent::TwoSides)
+                    && current
+                        .against_owner
+                        .iter()
+                        .chain([&current.profile_group])
+                        .all(|reference| {
+                            has_reference(reference.value) && within(reference.offset, 11)
+                        })
             })
     }
 }

@@ -360,14 +360,8 @@ pub(super) fn base_definition() -> crate::feature::definitions::FeatureDefinitio
             ],
         )),
         segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 5,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![segment, arc, point, other_line, other_arc])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
             offset: 30,
+            ..crate::test_support::segment_table(vec![segment, arc, point, other_line, other_arc])
         }),
         trim_entities: None,
         trim_vertices: None,

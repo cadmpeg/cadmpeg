@@ -10,6 +10,7 @@ use crate::container::Container;
 use crate::container::MAGIC;
 use crate::loss::NxLossCode;
 use crate::test_support::extract_streams;
+use crate::test_support::test_bytes::with_byte;
 use crate::test_support::test_prt::single_part_prt;
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_core::dialect::DialectMatch;
@@ -203,10 +204,8 @@ fn splmsstr_version_byte_is_checked_before_container_construction() {
     assert_eq!(matched.admission(), &Admission::Admitted);
 
     for version in [0_u8, 1, 255] {
-        let mut invalid = valid.clone();
-        invalid[crate::layout::splmsstr_header::VERSION_TAG] = version;
         assert!(matches!(
-            crate::container::scan_bytes(invalid),
+            crate::container::scan_bytes(with_byte(&valid, crate::layout::splmsstr_header::VERSION_TAG, version)),
             Err(CodecError::Malformed(message)) if message.contains("version byte must be 0x06")
         ));
     }

@@ -68,7 +68,7 @@ pub(super) fn trim_loops_of(index: &ModelIndex<'_>, face: &Face) -> Option<Vec<V
     (!loops.is_empty()).then_some(loops)
 }
 
-impl Writer<'_> {
+impl Writer<'_, '_> {
     /// The loops of `face` as closed chains of parameter-space curves, the
     /// outer loop first: counterclockwise when outer and clockwise when
     /// inner. `None` when the face does not classify its loops, or when a

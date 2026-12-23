@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A shape that does not read or transfer costs only that shape.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
-
-use crate::test_support::test_archive::archive_entries;
-use crate::FcstdCodec;
+use crate::test_support::test_archive::decode_entries;
 
 #[test]
 fn gives_up_a_shape_whose_placed_vertex_position_overflows_to_non_finite() {
@@ -30,9 +25,7 @@ Ve 0.001 1.7e308 0 0 0 0 1001000 *
 Ve 0.001 1.7e308 0 0 0 0 1001000 *
 Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 1 -2 1 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let decoded = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("the shape is given up, not the document");
 
     let given_up = given_up_shapes(&decoded);
@@ -101,16 +94,14 @@ Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
 +1 0 *";
     let garbled = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations many";
-    let bytes = archive_entries(&[
+    let decoded = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Overflow.brp", overflow),
         ("Good.brp", good),
         ("Garbled.brp", garbled),
         ("Twice.brp", good),
-    ]);
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("one bad shape does not refuse the document");
+    ])
+    .expect("one bad shape does not refuse the document");
 
     // The element-map read also states its own loss for the two carriers.
     let mut given_up = given_up_shapes(&decoded);

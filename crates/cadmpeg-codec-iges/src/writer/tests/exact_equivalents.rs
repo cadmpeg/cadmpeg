@@ -2,11 +2,12 @@
 //! Documents that IGES states through an exact equivalent are written and
 //! read back.
 
-use std::io::Cursor;
-
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use super::positions;
+use super::written;
+use crate::test_support::decode;
+use cadmpeg_core::decode::DecodeArena;
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -14,17 +15,17 @@ use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMet
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeRecord;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{BodyKind, Face, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::losses::charged;
 
 use super::super::pcurve_entity;
 use super::super::records::TopologyIndex;
 use crate::test_support::decoded_with;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 const OPEN_SHELL: &[u8] = include_bytes!("../../../tests/golden/fixtures/explicit_open_shell.igs");
 const LINE: &[u8] = include_bytes!("../../../tests/golden/fixtures/line.igs");
@@ -37,32 +38,7 @@ const LOOPLESS_FACE: &[u8] =
     include_bytes!("../../../tests/golden/fixtures/parameter_domain_trimmed_surface.igs");
 
 fn decoded(bytes: &[u8]) -> CadIr {
-    IgesCodec
-        .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-        .expect("the file decodes")
-        .ir()
-        .clone()
-}
-
-fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
-    (losses, bytes)
-}
-
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    decode(bytes.to_vec()).ir().clone()
 }
 
 /// The (type, form) of each Directory Entry, in file order.
@@ -103,17 +79,6 @@ fn assert_rows_eq(actual: Option<Transform>, expected: [[f64; 4]; 3]) {
             "{actual} != {expected}"
         );
     }
-}
-
-fn positions(ir: &CadIr) -> Vec<[f64; 3]> {
-    ir.geometry
-        .points
-        .iter()
-        .map(|point| {
-            let position = point.position().get();
-            [position.x, position.y, position.z]
-        })
-        .collect()
 }
 
 fn transformed(rows: [[f64; 4]; 3], point: [f64; 3]) -> [f64; 3] {
@@ -631,15 +596,13 @@ fn a_solid_under_a_reflecting_non_uniform_map_reads_back_outward() {
 
 /// A file of one independent Type 104 hyperbola.
 fn hyperbola_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
-        entity_type: 104,
-        form: 2,
-        label: "HYPERBOL".into(),
-        status: "00000000",
-        parameters:
-            "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;"
-                .into(),
-    }])
+    owned_test_file(&[OwnedTestEntity::new(
+        104,
+        2,
+        "HYPERBOL",
+        "00000000",
+        "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
+    )])
 }
 
 /// The solved carrier and the parameter interval of each edge of `ir`.

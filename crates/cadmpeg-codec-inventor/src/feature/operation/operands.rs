@@ -86,6 +86,24 @@ pub(crate) enum FaceRead {
 pub(crate) struct FilletSet {
     pub(crate) edges: EdgeRead,
     pub(crate) radius: PositiveLength,
+    /// The position, radius, and radius parameter record of each station of a
+    /// variable radius.
+    pub(crate) stations: Vec<(FinitePoint3, NonNegativeLength, String)>,
+}
+
+impl FilletSet {
+    /// Whether each station is at an end of the one joined input edge.
+    pub(crate) fn stations_on_edge_ends(&self) -> bool {
+        const EPS_STATION_ENDPOINT_MM: f64 = 1.0e-5;
+        let [edge] = self.edges.input_edges() else {
+            return false;
+        };
+        self.stations.iter().all(|(point, _, _)| {
+            [edge.sample.start, edge.sample.end]
+                .iter()
+                .any(|end| point.as_raw().distance(*end.as_raw()) <= EPS_STATION_ENDPOINT_MM)
+        })
+    }
 }
 
 /// The stored values of a chamfer whose support side does not read. The first
@@ -143,6 +161,22 @@ pub(crate) struct BendRelief {
     pub(crate) depth: PositiveLength,
     pub(crate) minimum_remnant: NonNegativeLength,
     pub(crate) seam_gap: NonNegativeLength,
+}
+
+/// The relief of a bend, and the radius of its transition.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BendControls {
+    pub(crate) relief: BendRelief,
+    pub(crate) transition: NonNegativeLength,
+}
+
+/// A plate that stores no attachment selection, named by the bend that joins
+/// it to the sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UnattachedPlate {
+    pub(crate) plate: FeatureId,
+    /// The attachment control that the plate and the bend share.
+    pub(crate) attachment: String,
 }
 
 /// The bend between an attached plate and the sheet it attaches to.

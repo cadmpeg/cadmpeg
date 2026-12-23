@@ -1,108 +1,122 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::records::{
+    decal::DesignRecordHeader,
+    feature::{
+        assembly_features::{DesignComponentInsertConstruction, DesignComponentInsertMatrix},
+        scope::DesignParameterScope,
+    },
+    identity::Located,
+    sketch_placement::SketchPlacementMatrix,
+};
 use crate::test_support::native_fixture::f3d_native_mut;
+
+const STREAM: &str = "f3d:Design/BulkStream.dat";
+const SCOPE_ID: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#100";
+
+fn rejects_paired_frame(findings: &[cadmpeg_ir::report::check::Finding]) -> bool {
+    findings.iter().any(|finding| {
+        finding.entity.as_deref() == Some(SCOPE_ID)
+            && finding.message == "Fusion Design parameter scope has an invalid paired frame"
+    })
+}
+
+/// A `ComponentInsert` scope at record 169 with a construction and a matrix.
+fn constructed_insert_scope(
+    frame_length: u64,
+    reference_count_at: u64,
+    paired_tag: &str,
+    placement: DesignComponentInsertMatrix,
+) -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        SCOPE_ID,
+        crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
+        169,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = 100;
+            draft.class_tag = "451".to_owned().try_into().unwrap();
+            draft.frame_length = frame_length;
+            draft.reference_count_offset = reference_count_at;
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![167],
+                vec![reference_count_at + 5],
+                "reference_members",
+            )
+            .unwrap();
+            draft.kind_offset = reference_count_at + 23;
+            draft.paired_class_tag = paired_tag.to_owned().try_into().unwrap();
+            draft.paired_byte_offset = 100 + frame_length;
+            draft.feature_ordinal = std::num::NonZeroU32::MIN;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
+        scope.payload_mut()
+    {
+        slot.construction = Some(DesignComponentInsertConstruction {
+            relation_record_index: 167,
+            carrier_record_index: 166,
+            occurrence_identity: Some(17),
+            neutron_role: "cccccccc-dddd-eeee-ffff-000000000000".into(),
+            neutron_role_offset: 10,
+            occurrence_key: None,
+            placement: Some(placement),
+        });
+    }
+    scope
+}
+
+/// A unit cube that holds `scope` and the two record headers it names.
+fn constructed_insert_ir(scope: DesignParameterScope) -> cadmpeg_ir::CadIr {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    {
+        let mut native = f3d_native_mut(&mut ir);
+        native.design_record_headers.extend([
+            DesignRecordHeader {
+                id: format!("{STREAM}:design-record-header#167"),
+                record_index: 167,
+                class_tag: "310".to_owned().try_into().unwrap(),
+                byte_offset: 80,
+            },
+            DesignRecordHeader {
+                id: format!("{STREAM}:design-record-header#169"),
+                record_index: 169,
+                class_tag: "451".to_owned().try_into().unwrap(),
+                byte_offset: 100,
+            },
+        ]);
+        native.design_parameter_scopes.push(scope);
+    }
+    ir
+}
 
 #[test]
 fn validation_accepts_transformed_insert_frames_with_other_paired_tags() {
-    use crate::records::{
-        decal::DesignRecordHeader,
-        feature::{
-            assembly_features::{DesignComponentInsertConstruction, DesignComponentInsertMatrix},
-            scope::DesignParameterScope,
-        },
-        identity::Located,
-        sketch_placement::SketchPlacementMatrix,
-    };
-
-    let stream = "f3d:Design/BulkStream.dat";
-    let scope_id = format!("{stream}:design-parameter-scope#100");
     for (frame_length, paired_tag, transform_delta) in
         [(399, "260", 50), (381, "262", 49), (395, "259", 46)]
     {
-        let mut scope = DesignParameterScope::empty(
-            &scope_id,
-            crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
-            169,
+        let scope = constructed_insert_scope(
+            frame_length,
+            229,
+            paired_tag,
+            DesignComponentInsertMatrix {
+                scope: Located {
+                    value: SketchPlacementMatrix::IDENTITY,
+                    offset: 100 + transform_delta,
+                },
+                carrier_offset: Some(30),
+            },
         );
-        scope
-            .try_edit(|draft| {
-                draft.byte_offset = 100;
-                draft.class_tag = "451".to_owned().try_into().unwrap();
-                draft.frame_length = frame_length;
-                draft.reference_count_offset = 229;
-                draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                    vec![167],
-                    vec![234],
-                    "reference_members",
-                )
-                .unwrap();
-                draft.kind_offset = 252;
-                draft.paired_class_tag = paired_tag.to_owned().try_into().unwrap();
-                draft.paired_byte_offset = 100 + frame_length;
-                draft.feature_ordinal = std::num::NonZeroU32::MIN;
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
-            scope.payload_mut()
-        {
-            slot.construction = Some(DesignComponentInsertConstruction {
-                relation_record_index: 167,
-                carrier_record_index: 166,
-                occurrence_identity: Some(17),
-                neutron_role: "cccccccc-dddd-eeee-ffff-000000000000".into(),
-                neutron_role_offset: 10,
-                occurrence_key: None,
-                placement: Some(DesignComponentInsertMatrix {
-                    scope: Located {
-                        value: SketchPlacementMatrix::IDENTITY,
-                        offset: 100 + transform_delta,
-                    },
-                    carrier_offset: Some(30),
-                }),
-            });
-        }
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        {
-            let mut native = f3d_native_mut(&mut ir);
-            native.design_record_headers.extend([
-                DesignRecordHeader {
-                    id: format!("{stream}:design-record-header#167"),
-                    record_index: 167,
-                    class_tag: "310".to_owned().try_into().unwrap(),
-                    byte_offset: 80,
-                },
-                DesignRecordHeader {
-                    id: format!("{stream}:design-record-header#169"),
-                    record_index: 169,
-                    class_tag: "451".to_owned().try_into().unwrap(),
-                    byte_offset: 100,
-                },
-            ]);
-            native.design_parameter_scopes.push(scope);
-        }
-        let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, &ir).unwrap()
-        });
-        assert!(!findings.iter().any(|finding| {
-            finding.entity.as_deref() == Some(scope_id.as_str())
-                && finding.message == "Fusion Design parameter scope has an invalid paired frame"
-        }));
+        let findings = super::native_findings(&constructed_insert_ir(scope));
+        assert!(!rejects_paired_frame(&findings));
     }
 }
 
 #[test]
 fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
-    use crate::records::{
-        decal::DesignRecordHeader,
-        feature::{
-            assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope,
-        },
-    };
-
-    let stream = "f3d:Design/BulkStream.dat";
-    let scope_id = format!("{stream}:design-parameter-scope#100");
     let mut scope = DesignParameterScope::empty(
-        &scope_id,
+        SCOPE_ID,
         crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
         169,
     );
@@ -148,14 +162,14 @@ fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
         let mut native = f3d_native_mut(&mut ir);
         native.design_record_headers.extend([
             DesignRecordHeader {
-                id: format!("{stream}:design-record-header#167"),
+                id: format!("{STREAM}:design-record-header#167"),
                 record_index: 167,
                 class_tag: crate::records::references::DesignClassTag::try_from("310".to_owned())
                     .unwrap(),
                 byte_offset: 0,
             },
             DesignRecordHeader {
-                id: format!("{stream}:design-record-header#169"),
+                id: format!("{STREAM}:design-record-header#169"),
                 record_index: 169,
                 class_tag: crate::records::references::DesignClassTag::try_from("357".to_owned())
                     .unwrap(),
@@ -165,13 +179,8 @@ fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
         native.design_parameter_scopes.push(scope);
     }
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
-    assert!(!findings.iter().any(|finding| {
-        finding.entity.as_deref() == Some(scope_id.as_str())
-            && finding.message == "Fusion Design parameter scope has an invalid paired frame"
-    }));
+    let findings = super::native_findings(&ir);
+    assert!(!rejects_paired_frame(&findings));
 
     f3d_native_mut(&mut ir)
         .xref_references
@@ -187,7 +196,7 @@ fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
             placement_source: Some(crate::records::xref::XrefPlacementSource {
                 frame_bytes: Vec::new().into(),
                 occurrence_guid: None,
-                stream: stream.into(),
+                stream: STREAM.into(),
                 carrier_record_index: 166,
                 owner: None,
             }),
@@ -211,32 +220,14 @@ fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
             .as_mut()
             .unwrap()
             .carrier_record_index = carrier;
-        let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, &ir).unwrap()
-        });
-        assert_eq!(
-            findings.iter().any(|finding| {
-                finding.entity.as_deref() == Some(scope_id.as_str())
-                    && finding.message
-                        == "Fusion Design parameter scope has an invalid paired frame"
-            }),
-            rejected
-        );
+        let findings = super::native_findings(&ir);
+        assert_eq!(rejects_paired_frame(&findings), rejected);
     }
     f3d_native_mut(&mut ir).xref_references.clear();
 
-    let paired_frame_rejected = |ir: &cadmpeg_ir::CadIr| {
-        let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, ir).unwrap()
-        });
-        findings.iter().any(|finding| {
-            finding.entity.as_deref() == Some(scope_id.as_str())
-                && finding.message == "Fusion Design parameter scope has an invalid paired frame"
-        })
-    };
     f3d_native_mut(&mut ir).design_parameter_scopes[0].paired_class_tag =
         crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
-    assert!(!paired_frame_rejected(&ir));
+    assert!(!rejects_paired_frame(&super::native_findings(&ir)));
 }
 
 #[test]
@@ -261,10 +252,7 @@ fn component_insert_roles_accept_qualified_strings_within_the_utf16_bound() {
 #[test]
 fn partial_insert_validation_checks_its_matrix_location_and_relation_carrier() {
     use crate::records::feature::assembly_features::DesignComponentInsertPlacement;
-    use crate::records::feature::scope::{
-        DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-    };
-    let scope_id = "f3d:Design/BulkStream.dat:design-parameter-scope#100";
+    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
     // The relation is record 20; a carrier cannot be the relation itself.
     for (matrix_offset, carrier_record_index, rejected) in [
         (154, None, false),
@@ -273,7 +261,7 @@ fn partial_insert_validation_checks_its_matrix_location_and_relation_carrier() {
         (154, Some(20), true),
     ] {
         let mut scope =
-            DesignParameterScope::empty(scope_id, DesignFeatureKind::ComponentInsert, 30);
+            DesignParameterScope::empty(SCOPE_ID, DesignFeatureKind::ComponentInsert, 30);
         scope
             .try_edit(|draft| {
                 draft.byte_offset = 100;
@@ -321,16 +309,37 @@ fn partial_insert_validation_checks_its_matrix_location_and_relation_carrier() {
                 });
             native.design_parameter_scopes.push(scope);
         }
+        let findings = super::native_findings(&ir);
+        assert_eq!(rejects_paired_frame(&findings), rejected);
+    }
+}
+
+#[test]
+fn validation_reads_the_typed_insert_transform_at_its_fixed_offset() {
+    let transform = crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM;
+    // The 584-byte typed frame stores its transform at offset 86, whether
+    // the reference count stands at +293, after the 290-byte typed prefix, or
+    // at +297.
+    for reference_count_at in [393_u64, 397] {
+        let scope = constructed_insert_scope(
+            584,
+            reference_count_at,
+            "260",
+            DesignComponentInsertMatrix {
+                scope: Located {
+                    value: SketchPlacementMatrix::IDENTITY,
+                    offset: 100 + cadmpeg_core::decode::u64_from_index(transform),
+                },
+                carrier_offset: None,
+            },
+        );
+        let ir = constructed_insert_ir(scope);
         let findings = crate::test_support::with_decode_context(|ctx| {
             crate::validate::validate_native(ctx, &ir).unwrap()
         });
-        assert_eq!(
-            findings
-                .iter()
-                .any(|finding| finding.entity.as_deref() == Some(scope_id)
-                    && finding.message
-                        == "Fusion Design parameter scope has an invalid paired frame"),
-            rejected
+        assert!(
+            !rejects_paired_frame(&findings),
+            "reference count at {reference_count_at}"
         );
     }
 }

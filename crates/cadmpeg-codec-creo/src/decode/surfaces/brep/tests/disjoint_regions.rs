@@ -2,12 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::super::{
     disjoint_native_parameter_regions, NativeCurveEvidence, NativePcurveCandidates,
 };
+use super::{cylinder_boundaries, side_zero_loop, CylinderBoundaries};
 
 fn disjoint_native_parameter_regions_service<'a>(
     loops: &[&'a crate::topology::Loop],
@@ -34,26 +35,6 @@ fn disjoint_native_parameter_regions_service<'a>(
 
 #[test]
 fn native_parameter_regions_split_disjoint_cylindrical_loops_only() {
-    let surface = SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid CylinderSurface fixture"),
-    ));
-    let make_loop = |first_curve| {
-        crate::test_support::closed_loop(
-            std::num::NonZeroU32::new(5),
-            (0_u32..4)
-                .map(|index| crate::topology::HalfEdgeId {
-                    curve_id: first_curve + index,
-                    side: crate::topology::Side::Zero,
-                })
-                .collect(),
-        )
-    };
     let cases = [
         (
             [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
@@ -72,43 +53,14 @@ fn native_parameter_regions_split_disjoint_cylindrical_loops_only() {
         ),
     ];
     for (first_polygon, second_polygon, expected) in cases {
-        let first = make_loop(10);
-        let second = make_loop(20);
-        let mut bindings = Vec::new();
-        let mut solved_vertices = BTreeMap::new();
-        let mut native_pcurves = BTreeMap::<(u32, u32), Vec<([[f64; 2]; 2], usize)>>::new();
-        for (base_vertex, (lp, polygon)) in [
-            (1_u32, (&first, first_polygon)),
-            (5_u32, (&second, second_polygon)),
-        ] {
-            for index in 0..4 {
-                let half_edge = lp.half_edges()[index];
-                let offset = u32::try_from(index).expect("four boundary edges");
-                let next_offset = u32::try_from((index + 1) % 4).expect("four boundary edges");
-                let start_vertex_id = base_vertex + offset;
-                let end_vertex_id = base_vertex + next_offset;
-                let start_uv = polygon[index];
-                let end_uv = polygon[(index + 1) % 4];
-                let point = cadmpeg_ir::eval::decode::surface_point(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                    &surface,
-                    start_uv[0],
-                    start_uv[1],
-                )
-                .expect("analytic cylinder endpoint");
-                solved_vertices.insert(start_vertex_id, [point.x, point.y, point.z]);
-                bindings.push(crate::topology::HalfEdgeVertexIncidence {
-                    half_edge,
-                    start_vertex_id: std::num::NonZeroU32::new(start_vertex_id)
-                        .expect("one-based vertex fixture"),
-                    end_vertex_id: std::num::NonZeroU32::new(end_vertex_id),
-                });
-                native_pcurves
-                    .entry((half_edge.curve_id, 5))
-                    .or_default()
-                    .push(([start_uv, end_uv], 0));
-            }
-        }
+        let first = side_zero_loop(10..14);
+        let second = side_zero_loop(20..24);
+        let CylinderBoundaries {
+            surface,
+            bindings,
+            solved_vertices,
+            native_pcurves,
+        } = cylinder_boundaries([&first, &second], [first_polygon, second_polygon]);
         let incidence = bindings
             .iter()
             .map(|binding| (binding.half_edge, binding))
@@ -135,4 +87,401 @@ fn native_parameter_regions_split_disjoint_cylindrical_loops_only() {
         );
         assert_eq!(regions.map(|groups| groups.len()), expected);
     }
+}
+
+#[test]
+fn disjoint_cylinder_regions_sample_solved_curves_across_the_seam() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use std::num::NonZeroU32;
+
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("valid CylinderSurface fixture"),
+    ));
+    let line = |id: u32, start: [f64; 3], end: [f64; 3]| {
+        let direction = Point3::from(end)
+            .vector_from(Point3::from(start))
+            .unit()
+            .expect("direction");
+        Curve {
+            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::from(start), direction).expect("line"),
+            )),
+            parameter_range: None,
+            source_object: None,
+        }
+    };
+    let arc =
+        |id: u32, center: [f64; 3], axis: [f64; 3], reference: [f64; 3], range: [f64; 2]| Curve {
+            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::from(center),
+                    Vector3::from(axis),
+                    Vector3::from(reference),
+                    2.0,
+                )
+                .expect("circle"),
+            )),
+            parameter_range: IncreasingParameterInterval::new(range),
+            source_object: None,
+        };
+    let pi = std::f64::consts::PI;
+    let curves = vec![
+        arc(
+            10,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, pi],
+        ),
+        line(11, [-2.0, 0.0, 0.0], [-2.0, 0.0, 1.0]),
+        arc(
+            12,
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, pi],
+        ),
+        line(13, [2.0, 0.0, 1.0], [2.0, 0.0, 0.0]),
+        arc(
+            20,
+            [0.0, 0.0, 3.0],
+            [0.0, 0.0, 1.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, pi],
+        ),
+        line(21, [2.0, 0.0, 3.0], [2.0, 0.0, 4.0]),
+        arc(
+            22,
+            [0.0, 0.0, 4.0],
+            [0.0, 0.0, -1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, pi],
+        ),
+        line(23, [-2.0, 0.0, 4.0], [-2.0, 0.0, 3.0]),
+    ];
+    let vertices = BTreeMap::from([
+        (1, [2.0, 0.0, 0.0]),
+        (2, [-2.0, 0.0, 0.0]),
+        (3, [-2.0, 0.0, 1.0]),
+        (4, [2.0, 0.0, 1.0]),
+        (5, [-2.0, 0.0, 3.0]),
+        (6, [2.0, 0.0, 3.0]),
+        (7, [2.0, 0.0, 4.0]),
+        (8, [-2.0, 0.0, 4.0]),
+    ]);
+    let bindings: Vec<_> = [
+        (10, 1, 2),
+        (11, 2, 3),
+        (12, 3, 4),
+        (13, 4, 1),
+        (20, 5, 6),
+        (21, 6, 7),
+        (22, 7, 8),
+        (23, 8, 5),
+    ]
+    .into_iter()
+    .map(
+        |(curve_id, start, end)| crate::topology::HalfEdgeVertexIncidence {
+            half_edge: crate::topology::HalfEdgeId {
+                curve_id,
+                side: crate::topology::Side::Zero,
+            },
+            start_vertex_id: NonZeroU32::new(start).expect("vertex"),
+            end_vertex_id: NonZeroU32::new(end),
+        },
+    )
+    .collect();
+    let incidence = bindings
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect::<BTreeMap<_, _>>();
+    let half_edge = |curve_id| crate::topology::HalfEdgeId {
+        curve_id,
+        side: crate::topology::Side::Zero,
+    };
+    let first = crate::test_support::closed_loop(
+        NonZeroU32::new(5),
+        [10, 11, 12, 13].into_iter().map(half_edge).collect(),
+    );
+    let second = crate::test_support::closed_loop(
+        NonZeroU32::new(5),
+        [20, 21, 22, 23].into_iter().map(half_edge).collect(),
+    );
+    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+        curves.iter().map(|curve| curve.id.as_str()),
+        "creo:visibgeom:curve#",
+    );
+    let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let nonlinear = BTreeSet::new();
+    let curve_evidence = NativeCurveEvidence {
+        typed_nonlinear_curve_ids: &nonlinear,
+        model_curves: &curves,
+        curve_positions: &curve_positions,
+        source_carriers: &source_carriers,
+    };
+    let regions = disjoint_native_parameter_regions_service(
+        &[&first, &second],
+        5,
+        &surface,
+        &incidence,
+        &vertices,
+        &NativePcurveCandidates::new(),
+        curve_evidence,
+    )
+    .expect("separate the disconnected cylinder regions across the seam");
+    assert_eq!(regions.len(), 2);
+    assert_eq!(regions[0][0].half_edges()[0].curve_id, 10);
+    assert_eq!(regions[1][0].half_edges()[0].curve_id, 20);
+}
+
+#[test]
+fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
+    use crate::curve::TwoChartPcurveSamples;
+    use cadmpeg_ir::geometry::{analytic::PlaneSurface, SolvedSurfaceGeometry};
+
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane"),
+    ));
+    let make_loop = |first_curve: u32, first_vertex: u32, points: &[[f64; 2]]| {
+        let mut bindings = Vec::new();
+        let count = u32::try_from(points.len()).expect("small polygon");
+        for index in 0..count {
+            let curve_id = first_curve + index;
+            bindings.push(crate::topology::HalfEdgeVertexIncidence {
+                half_edge: crate::topology::HalfEdgeId {
+                    curve_id,
+                    side: crate::topology::Side::Zero,
+                },
+                start_vertex_id: std::num::NonZeroU32::new(first_vertex + index).expect("vertex"),
+                end_vertex_id: std::num::NonZeroU32::new(first_vertex + (index + 1) % count),
+            });
+        }
+        let lp = crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(5),
+            bindings.iter().map(|binding| binding.half_edge).collect(),
+        );
+        let vertices = points
+            .iter()
+            .enumerate()
+            .map(|(index, point)| {
+                (
+                    first_vertex + u32::try_from(index).expect("index"),
+                    [point[0], point[1], 0.0],
+                )
+            })
+            .collect::<Vec<_>>();
+        (lp, vertices, bindings)
+    };
+    let (first, first_vertices, first_bindings) =
+        make_loop(10, 1, &[[-3.0, 0.0], [3.0, 0.0], [0.0, 4.0]]);
+    let (second, second_vertices, second_bindings) = make_loop(
+        20,
+        11,
+        &[[-2.0, -2.0], [2.0, -2.0], [2.0, 0.5], [-2.0, 0.5]],
+    );
+    let mut vertices = BTreeMap::new();
+    vertices.extend(first_vertices);
+    vertices.extend(second_vertices);
+    let mut bindings = first_bindings;
+    bindings.extend(second_bindings);
+    let incidence = bindings
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect::<BTreeMap<_, _>>();
+    let chord_samples = vec![
+        [-3.0, 0.0],
+        [-2.4, 0.7],
+        [-1.5, 1.2],
+        [-0.5, 1.6],
+        [0.5, 1.6],
+        [1.5, 1.2],
+        [2.4, 0.7],
+        [3.0, 0.0],
+    ];
+    let make_record = |samples: Vec<[f64; 2]>| TwoChartPcurveSamples {
+        curve_id: 10,
+        faces: [5, 6],
+        samples: samples.into_iter().map(|uv| [uv, [0.0, 0.0]]).collect(),
+        offset: 0,
+    };
+    let loops = [&first, &second];
+    assert!(super::super::regions::disjoint_planar_regions(
+        &[],
+        &loops,
+        (5, &surface),
+        &incidence,
+        &vertices,
+    )
+    .is_none());
+    for samples in [
+        chord_samples.clone(),
+        chord_samples.into_iter().rev().collect(),
+    ] {
+        let groups = super::super::regions::disjoint_planar_regions(
+            &[make_record(samples)],
+            &loops,
+            (5, &surface),
+            &incidence,
+            &vertices,
+        )
+        .expect("sampled curved loop separates from the lower loop");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0][0].half_edges()[0].curve_id, 10);
+        assert_eq!(groups[1][0].half_edges()[0].curve_id, 20);
+    }
+}
+
+#[test]
+fn periodic_cylinder_regions_compare_unwrapped_u_bounds_modulo_one_turn() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use std::num::NonZeroU32;
+
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("valid CylinderSurface fixture"),
+    ));
+    let tau = std::f64::consts::TAU;
+    let point = |angle: f64, z: f64| [2.0 * angle.cos(), 2.0 * angle.sin(), z];
+    let arc = |id: u32, z: f64, range: [f64; 2]| Curve {
+        id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("circle"),
+        )),
+        parameter_range: IncreasingParameterInterval::new(range),
+        source_object: None,
+    };
+    let line = |id: u32, start: [f64; 3], end: [f64; 3]| {
+        let direction = Vector3::new(end[0] - start[0], end[1] - start[1], end[2] - start[2])
+            .unit()
+            .expect("direction");
+        Curve {
+            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::from(start), direction).expect("line"),
+            )),
+            parameter_range: None,
+            source_object: None,
+        }
+    };
+    let seam_start = 6.2_f64;
+    let seam_end = 0.1_f64 + tau;
+    let first_vertices = [
+        point(seam_start, 0.0),
+        point(seam_end, 0.0),
+        point(seam_end, 1.0),
+        point(seam_start, 1.0),
+    ];
+    let second_vertices = [
+        point(0.05, 0.5),
+        point(0.25, 0.5),
+        point(0.25, 1.5),
+        point(0.05, 1.5),
+    ];
+    let curves = vec![
+        arc(10, 0.0, [seam_start, seam_end]),
+        line(11, first_vertices[1], first_vertices[2]),
+        arc(12, 1.0, [seam_start, seam_end]),
+        line(13, first_vertices[3], first_vertices[0]),
+        arc(20, 0.5, [0.05, 0.25]),
+        line(21, second_vertices[1], second_vertices[2]),
+        arc(22, 1.5, [0.05, 0.25]),
+        line(23, second_vertices[3], second_vertices[0]),
+    ];
+    let mut vertices = BTreeMap::new();
+    for (index, point) in first_vertices.into_iter().enumerate() {
+        vertices.insert(u32::try_from(index + 1).expect("vertex"), point);
+    }
+    for (index, point) in second_vertices.into_iter().enumerate() {
+        vertices.insert(u32::try_from(index + 5).expect("vertex"), point);
+    }
+    let bindings: Vec<_> = [
+        (10, 1, 2),
+        (11, 2, 3),
+        (12, 3, 4),
+        (13, 4, 1),
+        (20, 5, 6),
+        (21, 6, 7),
+        (22, 7, 8),
+        (23, 8, 5),
+    ]
+    .into_iter()
+    .map(
+        |(curve_id, start, end)| crate::topology::HalfEdgeVertexIncidence {
+            half_edge: crate::topology::HalfEdgeId {
+                curve_id,
+                side: crate::topology::Side::Zero,
+            },
+            start_vertex_id: NonZeroU32::new(start).expect("vertex"),
+            end_vertex_id: NonZeroU32::new(end),
+        },
+    )
+    .collect();
+    let incidence = bindings
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect::<BTreeMap<_, _>>();
+    let half_edge = |curve_id| crate::topology::HalfEdgeId {
+        curve_id,
+        side: crate::topology::Side::Zero,
+    };
+    let first = crate::test_support::closed_loop(
+        NonZeroU32::new(5),
+        [10, 11, 12, 13].into_iter().map(half_edge).collect(),
+    );
+    let second = crate::test_support::closed_loop(
+        NonZeroU32::new(5),
+        [20, 21, 22, 23].into_iter().map(half_edge).collect(),
+    );
+    let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
+        curves.iter().map(|curve| curve.id.as_str()),
+        "creo:visibgeom:curve#",
+    );
+    let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let nonlinear = BTreeSet::new();
+    let curve_evidence = NativeCurveEvidence {
+        typed_nonlinear_curve_ids: &nonlinear,
+        model_curves: &curves,
+        curve_positions: &curve_positions,
+        source_carriers: &source_carriers,
+    };
+    let regions = disjoint_native_parameter_regions_service(
+        &[&first, &second],
+        5,
+        &surface,
+        &incidence,
+        &vertices,
+        &NativePcurveCandidates::new(),
+        curve_evidence,
+    );
+    assert!(regions.is_none());
 }

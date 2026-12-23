@@ -14,7 +14,8 @@ fn brep_shell_references_preserve_service_order() {
     };
     let shell_id = ShellId::compose(&crate::identity::VISIBGEOM_SHELL, 1);
     let mut face_shell_ids = BTreeMap::new();
-    let references = BrepShellReferences::from_shell(&shell, &shell_id, &mut face_shell_ids)
+    let scan = crate::test_support::empty_container_scan();
+    let references = BrepShellReferences::from_shell(&shell, &shell_id, &mut face_shell_ids, &scan)
         .expect("build the shell references");
     assert_eq!(face_shell_ids.get(&5.into()), Some(&shell_id));
     assert_eq!(references.edge_ids.len(), 1);

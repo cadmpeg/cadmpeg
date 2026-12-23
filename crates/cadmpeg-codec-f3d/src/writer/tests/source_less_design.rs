@@ -17,6 +17,7 @@ use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::round_trip::{self, write};
 use crate::F3dCodec;
 
 #[test]
@@ -111,11 +112,7 @@ fn generated_source_less_writes_design_type_metastream() {
     }];
 
     drop(native);
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less Design MetaStream encode");
+    let encoded = write(&source_less, "source-less Design MetaStream encode");
     let mut guid_module = source_less.clone();
     f3d_native_mut(&mut guid_module).design_types[2]
         .set_module("11111111-2222-3333-4444-555555555555".into());
@@ -208,14 +205,11 @@ fn decoded_design_types_keep_their_metastream_order() {
             .unwrap()
         })
         .collect();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less Design MetaStream encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less Design MetaStream round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less Design MetaStream encode",
+        "source-less Design MetaStream round trip",
+    );
 
     let types = &f3d_native(round_trip.ir()).design_types;
     let written = types
@@ -311,11 +305,7 @@ fn generated_source_less_writes_design_recipes_and_persistent_references() {
     .expect("valid lost-edge record layout")];
 
     drop(native);
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less Design BulkStream encode");
+    let encoded = write(&source_less, "source-less Design BulkStream encode");
     f3d_native_mut(&mut source_less).construction_recipes[0].recipe_index = 1;
     crate::test_support::assert_written_with_loss(
         &source_less,
@@ -384,9 +374,7 @@ fn generated_source_less_writes_design_recipes_and_persistent_references() {
             b"IntrinsicMetaTypeuint64"
         );
     }
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less Design BulkStream round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let native = f3d_native(round_trip.ir());
     assert_eq!(native.construction_recipes.len(), 5);
     let body_recipe = native
@@ -526,11 +514,7 @@ fn generated_source_less_writes_design_ownership_and_record_headers() {
     ];
 
     drop(native);
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less Design ownership encode");
+    let encoded = write(&source_less, "source-less Design ownership encode");
     {
         let mut native = f3d_native_mut(&mut source_less);
         native.design_entity_headers[0].registration =
@@ -922,14 +906,7 @@ fn source_less_sketch_curve_retains_construction() {
         native.sketch_curve_identities[0].construction = Some(true);
         native.sketch_curve_identities[1].construction = Some(false);
     }
-    let mut bytes = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&ir, None))
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("write the sketch");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("read the sketch");
+    let decoded = round_trip::write_and_decode(&ir, "write the sketch", "read the sketch");
     let native = f3d_native(decoded.ir());
     let curve = native
         .sketch_curve_identities
@@ -958,11 +935,7 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
         .map(|curve| curve.geometry.clone().unwrap())
         .collect::<Vec<_>>();
     drop(native);
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less sketch BulkStream encode");
+    let encoded = write(&source_less, "source-less sketch BulkStream encode");
     let mut extended_source_less = source_less.clone();
     {
         let mut archive = zip::ZipArchive::new(Cursor::new(&encoded)).expect("generated F3D ZIP");
@@ -1041,17 +1014,11 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
             })
             .unwrap();
     }
-    let mut variable_relation = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut variable_relation))
-        .expect("source-less variable-width sketch relation encode");
-    let variable_round_trip = F3dCodec
-        .decode(
-            &mut Cursor::new(variable_relation),
-            &DecodeOptions::default(),
-        )
-        .expect("source-less variable-width sketch relation round trip");
+    let variable_round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less variable-width sketch relation encode",
+        "source-less variable-width sketch relation round trip",
+    );
     assert_eq!(
         f3d_native(variable_round_trip.ir()).sketch_relations[0].member_indices(),
         vec![100, 600, 100, 600, 100, 600, 100, 600]
@@ -1221,17 +1188,11 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
             })
             .unwrap();
     }
-    let mut extended_encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&extended_source_less, None))
-        .and_then(|plan| plan.write_to(&mut extended_encoded))
-        .expect("source-less extended sketch point encode");
-    let extended_round_trip = F3dCodec
-        .decode(
-            &mut Cursor::new(extended_encoded),
-            &DecodeOptions::default(),
-        )
-        .expect("source-less extended sketch point round trip");
+    let extended_round_trip = round_trip::write_and_decode(
+        &extended_source_less,
+        "source-less extended sketch point encode",
+        "source-less extended sketch point round trip",
+    );
     let extended_native = f3d_native(extended_round_trip.ir());
     let extended_point = &extended_native.sketch_points[0];
     assert_eq!(extended_point.depth(), 7.5);
@@ -1301,17 +1262,11 @@ fn generated_source_less_writes_sketch_points_curves_and_constraints() {
             .unwrap();
         point.try_set_coordinates(Point2::new(-0.0, -0.0)).unwrap();
     }
-    let mut negative_zero_encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&negative_zero_marker, None))
-        .and_then(|plan| plan.write_to(&mut negative_zero_encoded))
-        .expect("source-less negative-zero sketch point encode");
-    let negative_zero_round_trip = F3dCodec
-        .decode(
-            &mut Cursor::new(negative_zero_encoded),
-            &DecodeOptions::default(),
-        )
-        .expect("source-less negative-zero sketch point round trip");
+    let negative_zero_round_trip = round_trip::write_and_decode(
+        &negative_zero_marker,
+        "source-less negative-zero sketch point encode",
+        "source-less negative-zero sketch point round trip",
+    );
     let negative_zero_native = f3d_native(negative_zero_round_trip.ir());
     let negative_zero_point = &negative_zero_native.sketch_points[0];
     assert_eq!(negative_zero_point.flags(), [0, 0, 0, 1, 1, 1, 0, 0]);

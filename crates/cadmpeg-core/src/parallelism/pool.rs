@@ -17,9 +17,11 @@ use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use std::any::Any;
 #[cfg(not(target_arch = "wasm32"))]
+use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
 use std::panic::AssertUnwindSafe;
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,7 +30,7 @@ use std::time::Instant;
 #[cfg(not(target_arch = "wasm32"))]
 use rayon_core::{ThreadPool, ThreadPoolBuilder};
 
-use super::parallelism;
+use super::process_parallelism;
 #[cfg(not(target_arch = "wasm32"))]
 use super::WORKER_STACK_BYTES;
 
@@ -74,6 +76,39 @@ struct Shared {
     idle_exit: Duration,
 }
 
+/// The number of the next call that spawns helpers.
+#[cfg(not(target_arch = "wasm32"))]
+static NEXT_CALL: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    /// The calls whose work has a frame on this thread's stack, with the
+    /// calls each of them is nested in.
+    static ACTIVE_CALLS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Records calls as active on this thread until it is dropped.
+#[cfg(not(target_arch = "wasm32"))]
+struct Entered(usize);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Entered {
+    fn new(calls: &[u64]) -> Self {
+        ACTIVE_CALLS.with_borrow_mut(|active| {
+            let len = active.len();
+            active.extend_from_slice(calls);
+            Self(len)
+        })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Entered {
+    fn drop(&mut self) {
+        ACTIVE_CALLS.with_borrow_mut(|active| active.truncate(self.0));
+    }
+}
+
 /// A set of up to `threads` worker threads.
 pub(crate) struct WorkerPool {
     #[cfg(not(target_arch = "wasm32"))]
@@ -111,12 +146,12 @@ fn reserve_helpers(free: &AtomicUsize, want: usize) -> usize {
 }
 
 impl WorkerPool {
-    /// The process's pool: up to [`parallelism`] workers, and none where
-    /// [`parallelism`] is 1 or the target has no threads.
+    /// The process's pool: up to [`process_parallelism`] workers, and none
+    /// where that is 1 or the target has no threads.
     pub(crate) fn global() -> &'static WorkerPool {
         static POOL: OnceLock<WorkerPool> = OnceLock::new();
         POOL.get_or_init(|| {
-            let threads = match parallelism() {
+            let threads = match process_parallelism() {
                 _ if cfg!(target_arch = "wasm32") => 0,
                 1 => 0,
                 threads => threads,
@@ -210,6 +245,11 @@ impl WorkerPool {
     /// worker took before `caller` returned do not run. A panic in a run of
     /// `task` resumes on the calling thread after that.
     ///
+    /// A thread that waits in a nested call takes queued copies of other
+    /// calls. It does not run a copy of a call that already has a frame on its
+    /// stack: that copy could block on the frame below it, for example on an
+    /// admission window the frame holds.
+    ///
     /// `task` is type-erased at this boundary so `rayon_core::Scope::spawn`
     /// monomorphizes once in `cadmpeg-core` instead of walking every caller's
     /// nested closure capture tree for `HeapJob: Job` / `Send` checks.
@@ -239,6 +279,10 @@ impl WorkerPool {
             return caller();
         };
         let active = ActiveGuard(&self.shared);
+        let call = NEXT_CALL.fetch_add(1, Ordering::Relaxed);
+        let mut calls = ACTIVE_CALLS.with_borrow(Clone::clone);
+        calls.push(call);
+        let calls_ref = calls.as_slice();
         let done = AtomicBool::new(false);
         let helper_panic: Mutex<Option<Panic>> = Mutex::new(None);
         let done_ref = &done;
@@ -249,10 +293,11 @@ impl WorkerPool {
                 &mut permits,
                 granted,
                 done_ref,
-                task,
+                (calls_ref, task),
                 helper_panic_ref,
             );
             let _mark_done = MarkDone(&done);
+            let _entered = Entered::new(&[call]);
             caller()
         });
         drop(permits);
@@ -285,7 +330,7 @@ fn spawn_helpers<'scope, 'p: 'scope>(
     permits: &mut ReleasePermits<'p>,
     granted: usize,
     done_ref: &'scope AtomicBool,
-    task: &'scope (dyn Fn() + Sync),
+    (calls, task): (&'scope [u64], &'scope (dyn Fn() + Sync)),
     helper_panic_ref: &'scope Mutex<Option<Panic>>,
 ) {
     for _ in 0..granted {
@@ -295,6 +340,13 @@ fn spawn_helpers<'scope, 'p: 'scope>(
             if done_ref.load(Ordering::Acquire) {
                 return;
             }
+            let reentered = calls
+                .last()
+                .is_some_and(|call| ACTIVE_CALLS.with_borrow(|active| active.contains(call)));
+            if reentered {
+                return;
+            }
+            let _entered = Entered::new(calls);
             let outcome = std::panic::catch_unwind(AssertUnwindSafe(task));
             if let Err(panic) = outcome {
                 lock(helper_panic_ref).get_or_insert(panic);

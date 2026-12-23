@@ -4,7 +4,8 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
-    format_feature_history_id, unique_offset_data_block_id, visit_feature_history_operation_records,
+    format_feature_history_id, try_visit_feature_history_operation_records,
+    unique_offset_data_block_id,
 };
 use crate::container::Container;
 use crate::om::branch_items::BranchItems;
@@ -174,62 +175,49 @@ pub(in crate::native) fn feature_surface_construction_branches(
 ) -> Result<Vec<FeatureSurfaceConstructionBranch>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
     let mut branches = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
-            let projected = (|| -> Result<(), cadmpeg_core::CodecError> {
-                let Some(group) = surface_feature_payload_branches(record.payload_view()) else {
-                    return Ok(());
+            let Some(group) = surface_feature_payload_branches(record.payload_view()) else {
+                return Ok(());
+            };
+            let family = group.family;
+            let header_code = group.header_code;
+            for (ordinal, branch) in group.into_branches().into_iter().enumerate() {
+                let Some(order) = u8::try_from(ordinal + 1).ok().and_then(NonZeroU8::new) else {
+                    continue;
                 };
-                let family = group.family;
-                let header_code = group.header_code;
-                for (ordinal, branch) in group.into_branches().into_iter().enumerate() {
-                    let Some(order) = u8::try_from(ordinal + 1).ok().and_then(NonZeroU8::new)
-                    else {
-                        continue;
-                    };
-                    let Some(references) = branch.resolve(entry_offset, |token| {
-                        unique_offset_data_block_id(&indexed, token.value())
-                    }) else {
-                        continue;
-                    };
-                    let id = format_feature_history_id(
-                        "surface-construction-branch",
-                        section_key,
-                        operation_ordinal,
-                        Some(ordinal),
-                    );
-                    let operation_label = format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    );
-                    ctx.charge_entities(1, "NX surface construction branch")?;
+                let Some(references) = branch.resolve(entry_offset, |token| {
+                    unique_offset_data_block_id(&indexed, token.value())
+                }) else {
+                    continue;
+                };
+                let id = format_feature_history_id(
+                    "surface-construction-branch",
+                    section_key,
+                    operation_ordinal,
+                    Some(ordinal),
+                );
+                let operation_label = format_feature_history_id(
+                    "operation-label",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                );
+                ctx.charge_entities(1, "NX surface construction branch")?;
 
-                    branches.push(FeatureSurfaceConstructionBranch {
-                        id,
-                        operation_label,
-                        order,
-                        family,
-                        header_code,
-                        references,
-                    });
-                }
-                Ok(())
-            })();
-            if let Err(error) = projected {
-                failure = Some(error);
+                branches.push(FeatureSurfaceConstructionBranch {
+                    id,
+                    operation_label,
+                    order,
+                    family,
+                    header_code,
+                    references,
+                });
             }
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(branches)
 }
 
@@ -248,12 +236,7 @@ mod tests {
             &[(&[0xff; 4], "SKIN", BRANCH_PAYLOAD.to_vec())],
             &store,
         );
-        let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            part,
-        )]);
-        let container =
-            crate::container::scan_bytes(file).expect("composed surface branch container");
+        let container = crate::test_support::test_prt::ug_part_container(part);
         let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
             super::feature_surface_construction_branches(ctx, &container)
         };
@@ -267,7 +250,7 @@ mod tests {
             .iter()
             .any(|(_, block)| block.is_some())));
 
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| {
                 configure(policy);

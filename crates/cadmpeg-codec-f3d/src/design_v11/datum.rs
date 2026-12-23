@@ -4,6 +4,7 @@
 use crate::design::decode::placement_construction::work_planes::{
     ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
+use cadmpeg_ir::design::construction::Construction;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -20,7 +21,7 @@ use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::body::{self, construction as built, Source};
+use super::body::{self, Source};
 use super::{read, selections};
 use crate::design::datum::{axis, position, Frame};
 use crate::loss::F3dLossCode;
@@ -94,7 +95,7 @@ pub(super) fn joint_origin(
     }
     let input = body::input(reference.unwrap_or_else(selections::unread), None);
     Some(datum(
-        DatumElement::Frame(built(vec![input], Some(resolved))),
+        DatumElement::Frame(Construction::new(vec![input], Some(resolved))),
         native_options,
     ))
 }
@@ -1407,7 +1408,7 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
         }
     };
     Some(datum(
-        DatumElement::Plane(built(inputs, resolved)),
+        DatumElement::Plane(Construction::new(inputs, resolved)),
         NativeOptions::new(),
     ))
 }
@@ -1422,7 +1423,7 @@ pub(super) fn axis(
         return Ok(None);
     }
     Ok(Some(datum(
-        DatumElement::Axis(built(axis.inputs, axis.line)),
+        DatumElement::Axis(Construction::new(axis.inputs, axis.line)),
         axis.native_options,
     )))
 }
@@ -1465,7 +1466,7 @@ pub(super) fn point(
         inputs
     };
     Some(datum(
-        DatumElement::Points(vec![built(inputs, Some(position))]),
+        DatumElement::Points(vec![Construction::new(inputs, Some(position))]),
         NativeOptions::new(),
     ))
 }

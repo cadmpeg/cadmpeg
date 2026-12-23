@@ -25,7 +25,8 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, Helix, HelixShape, Revolve, Rib, SpineLimits, Sweep, SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, SheetOutput, SolidOutput, Solidify, Targets,
+    BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SheetOutput, SolidOutput, Solidify,
+    Targets,
 };
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Selection};
@@ -73,13 +74,19 @@ fn feature_operation(
             datums::datum(DatumElement::Frame(unread_construction(at())), options)
         }
         Operation::Curve(kind) => curve(*kind, place),
-        Operation::Extrude { effect } => extrude(solid(*effect, place), place),
+        Operation::Extrude { effect, profile } => {
+            let profile = match profile {
+                Some(sketch) => selections::sketch_profile(sketch, place)?,
+                None => unread(place),
+            };
+            extrude(profile, solid(*effect, place))
+        }
         Operation::SurfaceExtrude => extrude(
+            unread(place),
             SolidOutput {
                 body: Some(BodyForm::Sheet),
                 boolean: Some(Boolean::NewBody),
             },
-            place,
         ),
         Operation::Revolve { effect } => FeatureOperation::Revolve(Box::new(Revolve {
             profile: unread(place),
@@ -149,7 +156,7 @@ fn feature_operation(
                 flip: None,
                 measure: None,
             }],
-            controls: blend_controls(),
+            controls: BlendControls::default(),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),
@@ -290,13 +297,10 @@ fn feature_operation(
 const PLACEHOLDER_CLASS: &str = "feature";
 
 fn native(class: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("catia"), class)
+    Ok(FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("catia"), class)
             .ok_or_else(|| CodecError::malformed("CATIA compact class name is blank"))?,
-        marker: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })
+    ))
 }
 
 const fn unread<O: MemberOrder>(place: Place<'_>) -> Selection<O> {
@@ -353,9 +357,9 @@ const fn solid(effect: Effect, place: Place<'_>) -> SolidOutput {
     }
 }
 
-fn extrude(output: SolidOutput, place: Place<'_>) -> FeatureOperation {
+fn extrude(profile: ProfileRef, output: SolidOutput) -> FeatureOperation {
     FeatureOperation::Extrude(Box::new(Extrude {
-        profile: unread(place),
+        profile,
         loops: None,
         direction: None,
         origin: None,
@@ -414,23 +418,10 @@ fn curve(kind: Curve, place: Place<'_>) -> FeatureOperation {
 fn fillet(set: FilletSet) -> FeatureOperation {
     FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: blend_controls(),
+        controls: BlendControls::default(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
-}
-
-const fn blend_controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
 }
 
 fn offset(result: OffsetResult, place: Place<'_>) -> FeatureOperation {

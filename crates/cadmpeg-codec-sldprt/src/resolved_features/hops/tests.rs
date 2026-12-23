@@ -239,6 +239,21 @@ fn face_id_list_builds_persistent_words_and_checks_own_width() {
 }
 
 #[test]
+fn a_wrapper_list_holds_its_own_words_before_the_wrapped_list() {
+    let inner = [36, 47, 5, 0];
+    let list = |class, words: &[u32]| super::wrapper_list(class, 20, 9, words, &inner);
+    let copy = |head: &[u32]| Some([head, &inner].concat());
+    assert_eq!(list("moShellSurfIdRep_c", &[]), copy(&[65, 20, 9, 0]));
+    // A word that the lane leaves out is zero, and a zero word past the own words is none.
+    let short = list("moCirPatternSurfIdRep2_c", &[3]);
+    assert_eq!(short, copy(&[124, 20, 9, 0, 3, 0]));
+    let long = list("moCirPatternSurfIdRep_c", &[3, 0]);
+    assert_eq!(long, copy(&[52, 20, 9, 0, 3]));
+    assert_eq!(list("moCirPatternSurfIdRep_c", &[3, 1]), None);
+    assert_eq!(list("moPunchSurfIdRep_c", &[1]), None);
+}
+
+#[test]
 fn inline_fr_declaration_and_extra_surface_offsets_resolve_hops() {
     let mut lane = EdgeLane::new().lane();
     let mut payload = Vec::new();

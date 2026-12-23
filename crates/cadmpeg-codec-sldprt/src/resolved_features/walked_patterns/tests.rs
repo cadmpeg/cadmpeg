@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+use crate::test_support::history::bare_feature;
+use crate::test_support::records::feature_lane;
+use crate::test_support::records::input_name;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
@@ -43,6 +45,7 @@ fn pattern(name: &str, angle: f64) -> PatternSeeds {
         body_sources: None,
         axis_line: false,
         axis_reference: None,
+        axis_entity: None,
         body_carrier: None,
         mirror_plane: None,
         reverse: None,
@@ -135,46 +138,29 @@ fn a_direction_of_other_than_unit_length_states_no_axis() {
 
 fn feature(name: &str, source: &str, class: &str, parameters: &[(&str, &str)]) -> Feature {
     Feature {
-        id: name.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: Some(FeatureSource::try_from(source).expect("test feature source id")),
-        ordinal: 0,
-        name: name.into(),
         kind: String::new(),
         input_class: Some(class.into()),
-        suppressed: false,
         parameters: parameters
             .iter()
             .map(|(key, value)| (NonBlankString::new(*key).unwrap(), (*value).to_owned()))
             .collect(),
-        dimension_properties: BTreeMap::default(),
-        properties: BTreeMap::default(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(name)
     }
 }
 
 /// A history of the seed `Cut-Extrude2` (source 41) and the circular pattern
 /// `CirPattern1` that lists `D1` and `D3`.
 fn history() -> [FeatureHistory; 1] {
-    [FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::default(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![
-            feature("Cut-Extrude2", "41", "moExtrusion_c", &[]),
-            feature(
-                "CirPattern1",
-                "86",
-                "moCirPattern_c",
-                &[("D1", "4"), ("D3", "360deg")],
-            ),
-        ],
-    }]
+    [crate::test_support::history::history(vec![
+        feature("Cut-Extrude2", "41", "moExtrusion_c", &[]),
+        feature(
+            "CirPattern1",
+            "86",
+            "moCirPattern_c",
+            &[("D1", "4"), ("D3", "360deg")],
+        ),
+    ])]
 }
 
 fn property<'a>(history: &'a [FeatureHistory; 1], key: &str) -> Option<&'a str> {
@@ -308,31 +294,16 @@ fn lane(between: &[u8]) -> FeatureInputLane {
     let mut payload = vec![0; 400];
     payload[120..120 + between.len()].copy_from_slice(between);
     let name = |value: &str, ordinal, offset, source| FeatureInputName {
-        id: format!("{value}-name"),
-        parent: "lane".into(),
         ordinal,
-        offset,
         object_id: ObjectId::from_value(source),
-        value: value.into(),
+        ..input_name(&format!("{value}-name"), "lane", offset, value)
     };
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![
             name("Cut-Extrude2", 0, 10, 41),
             name("CirPattern1", 1, 100, 86),
         ],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", payload)
     }
 }
 

@@ -21,6 +21,9 @@ use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::round_trip::{
+    assert_linear_curve, decode_smbh, into_source_less, set_line, write_and_decode,
+};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_mesh_surface_smbh;
 use crate::test_support::smbh_surfaces_fixture::{
     synthetic_comp_spl_sur_smbh, synthetic_exact_spl_sur_smbh, synthetic_helix_surface_smbh,
@@ -38,11 +41,8 @@ fn zero_payload_mesh_surface_is_typed_as_a_native_sentinel() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
     let source = f3d_with_smbh(&synthetic_geometry_with_mesh_surface_smbh());
-    let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-            .expect("mesh-surface decode"),
-    );
+    let result =
+        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&source));
 
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert!(matches!(
@@ -229,12 +229,10 @@ fn generated_ruled_spline_surfaces_decode_and_write_source_less() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
     for name in ["rule_sur", "rulesur"] {
-        let result = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_ruled_spl_sur_smbh(name, true))),
-                &DecodeOptions::default(),
-            )
-            .expect("ruled spline surface decode");
+        let result = decode_smbh(
+            &synthetic_ruled_spl_sur_smbh(name, true),
+            "ruled spline surface decode",
+        );
         let procedural = result.ir().geometry.procedural_surfaces.first().unwrap();
         assert_eq!(
             procedural
@@ -260,61 +258,29 @@ fn generated_ruled_spline_surfaces_decode_and_write_source_less() {
             .any(|curve| curve.id == *second));
         let profiles = [first.clone(), second.clone()];
 
-        let (mut source_less, _, _) = result.into_parts();
-        source_less.source = None;
-        source_less
-            .set_native_unknowns(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "f3d",
-                &[],
-            )
-            .unwrap();
+        let mut source_less = into_source_less(result);
         for (ordinal, profile) in profiles.into_iter().enumerate() {
-            source_less
-                .geometry
-                .curves
-                .iter_mut()
-                .find(|curve| curve.id == profile)
-                .expect("ruled profile")
-                .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    cadmpeg_ir::math::Point3::new(
-                        f64_from_index(ordinal).expect("fixture index is exact in f64"),
-                        2.0,
-                        3.0,
-                    ),
-                    cadmpeg_ir::math::Vector3::new(4.0, 1.0, -2.0)
-                        .unit()
-                        .unwrap(),
-                )
-                .unwrap(),
-            ));
+            let y = f64_from_index(ordinal).expect("fixture index is exact in f64");
+            set_line(
+                &mut source_less,
+                &profile,
+                [2.0, y, 3.0],
+                [4.0, 1.0, -2.0],
+                "ruled profile",
+            );
         }
-        let mut encoded = Vec::new();
-        F3dCodec
-            .plan(EncodeInput::new(&source_less, None))
-            .and_then(|plan| plan.write_to(&mut encoded))
-            .expect("source-less ruled surface encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less ruled surface round trip");
+        let round_trip = write_and_decode(
+            &source_less,
+            "source-less ruled surface encode",
+            "source-less ruled surface round trip",
+        );
         let ProceduralSurfaceDefinition::Ruled { first, second, .. } =
             &round_trip.ir().geometry.procedural_surfaces[0].definition()
         else {
             panic!("expected round-trip ruled surface")
         };
         for profile in [first, second] {
-            assert!(matches!(
-                round_trip
-                    .ir()
-                    .geometry
-                    .curves
-                    .iter()
-                    .find(|curve| curve.id == *profile)
-                    .map(|curve| &curve.geometry),
-                Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-            if curve.degree() == 1 && curve.knots().as_slice() == [0.0, 0.0, 1.0, 1.0]
-            ));
+            assert_linear_curve(round_trip.ir(), profile, [0.0, 1.0]);
         }
     }
 }
@@ -324,12 +290,10 @@ fn generated_sum_spline_surfaces_decode_and_write_source_less() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
     for name in ["sum_spl_sur", "sumsur"] {
-        let result = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_sum_spl_sur_smbh(name, true))),
-                &DecodeOptions::default(),
-            )
-            .expect("sum spline surface decode");
+        let result = decode_smbh(
+            &synthetic_sum_spl_sur_smbh(name, true),
+            "sum spline surface decode",
+        );
         let procedural = result.ir().geometry.procedural_surfaces.first().unwrap();
         let ProceduralSurfaceDefinition::Sum(definition_payload) = procedural.definition() else {
             panic!("expected sum surface construction")
@@ -355,44 +319,22 @@ fn generated_sum_spline_surfaces_decode_and_write_source_less() {
             .iter()
             .any(|curve| curve.id == *second));
 
-        let (mut source_less, _, _) = result.into_parts();
-        source_less.source = None;
-        source_less
-            .set_native_unknowns(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "f3d",
-                &[],
-            )
-            .unwrap();
+        let mut source_less = into_source_less(result);
         for (ordinal, source) in source_curves.into_iter().enumerate() {
-            source_less
-                .geometry
-                .curves
-                .iter_mut()
-                .find(|curve| curve.id == source)
-                .expect("sum source curve")
-                .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    cadmpeg_ir::math::Point3::new(
-                        1.0,
-                        f64_from_index(ordinal).expect("fixture index is exact in f64"),
-                        -1.0,
-                    ),
-                    cadmpeg_ir::math::Vector3::new(2.0, 3.0, 4.0)
-                        .unit()
-                        .unwrap(),
-                )
-                .unwrap(),
-            ));
+            let y = f64_from_index(ordinal).expect("fixture index is exact in f64");
+            set_line(
+                &mut source_less,
+                &source,
+                [1.0, y, -1.0],
+                [2.0, 3.0, 4.0],
+                "sum source curve",
+            );
         }
-        let mut encoded = Vec::new();
-        F3dCodec
-            .plan(EncodeInput::new(&source_less, None))
-            .and_then(|plan| plan.write_to(&mut encoded))
-            .expect("source-less sum surface encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("source-less sum surface round trip");
+        let round_trip = write_and_decode(
+            &source_less,
+            "source-less sum surface encode",
+            "source-less sum surface round trip",
+        );
         assert!(matches!(
             round_trip.ir().geometry.procedural_surfaces[0].definition(),
             ProceduralSurfaceDefinition::Sum(definition_payload)
@@ -1105,12 +1047,7 @@ fn generated_loft_surface_decodes_full_nested_graph() {
 fn generated_net_surface_decodes_and_writes_full_graph() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_net_spl_sur_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("net surface decode");
+    let decoded = decode_smbh(&synthetic_net_spl_sur_smbh(), "net surface decode");
     let ProceduralSurfaceDefinition::Net(definition_payload) =
         &decoded.ir().geometry.procedural_surfaces[0].definition()
     else {
@@ -1131,23 +1068,12 @@ fn generated_net_surface_decodes_and_writes_full_graph() {
         .all(|formula| matches!(formula, cadmpeg_ir::geometry::laws::LawFormula::Null {})));
     assert_eq!(construction.discontinuities[0], [0.25]);
 
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less net surface encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less net surface round trip");
+    let source_less = into_source_less(decoded);
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less net surface encode",
+        "source-less net surface round trip",
+    );
     assert!(matches!(
         round_trip.ir().geometry.procedural_surfaces[0].definition(),
         ProceduralSurfaceDefinition::Net(..)
@@ -1159,12 +1085,10 @@ fn generated_profile_first_sweep_decodes_and_writes_full_graph() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout;
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_profile_first_sweep_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("profile-first sweep decode");
+    let decoded = decode_smbh(
+        &synthetic_profile_first_sweep_smbh(),
+        "profile-first sweep decode",
+    );
     let ProceduralSurfaceDefinition::Sweep(definition_payload) =
         &decoded.ir().geometry.procedural_surfaces[0].definition()
     else {
@@ -1198,23 +1122,12 @@ fn generated_profile_first_sweep_decodes_and_writes_full_graph() {
         .all(|formula| matches!(formula, cadmpeg_ir::geometry::laws::LawFormula::Null {})));
     assert_eq!(native.discontinuities[0], [0.25]);
 
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less profile-first sweep encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less profile-first sweep round trip");
+    let source_less = into_source_less(decoded);
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less profile-first sweep encode",
+        "source-less profile-first sweep round trip",
+    );
     assert!(matches!(
         round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::Sweep(definition_payload) if matches!((definition_payload.native(),), (Some(_),))));
 }

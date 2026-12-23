@@ -17,6 +17,7 @@
 //! evaluating the model, so its joint stays in the retained document. A
 //! grounded occurrence is grounded in the design scope.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
@@ -41,7 +42,7 @@ use serde_json::{Map, Value};
 
 use super::make;
 use super::malformed;
-use super::sketch::{cross, dot, V3};
+use super::sketch::{self, dot, V3};
 use crate::loss::SolidcraftLossCode;
 
 /// How far from zero a frame axis may be and still be absent.
@@ -126,14 +127,6 @@ fn rows(matrix: &Value) -> Option<[[f64; 4]; 3]> {
     Some([0, 1, 2].map(|row| [x[row], y[row], z[row], t[row]]))
 }
 
-fn vector(value: Option<&Value>) -> Option<V3> {
-    let items = value?.as_array()?;
-    let [x, y, z] = items.as_slice() else {
-        return None;
-    };
-    Some([x.as_f64()?, y.as_f64()?, z.as_f64()?])
-}
-
 fn unit(v: V3) -> Option<V3> {
     let norm = dot(v, v).sqrt();
     (norm.is_finite() && norm > AXIS_EPSILON).then(|| v.map(|c| c / norm))
@@ -171,14 +164,14 @@ fn snap_frame(origin: &Value) -> Option<Snap> {
     let snap = origin.get("snap")?;
     match snap.get("type")?.as_str()? {
         "frame" => frame(
-            vector(snap.get("origin"))?,
-            vector(snap.get("z"))?,
-            vector(snap.get("x")),
+            sketch::numbers3(snap.get("origin"))?,
+            sketch::numbers3(snap.get("z"))?,
+            sketch::numbers3(snap.get("x")),
         ),
         "point" => frame(
-            vector(snap.get("point"))?,
-            vector(snap.get("z")).unwrap_or([0.0, 0.0, 1.0]),
-            vector(snap.get("x")),
+            sketch::numbers3(snap.get("point"))?,
+            sketch::numbers3(snap.get("z")).unwrap_or([0.0, 0.0, 1.0]),
+            sketch::numbers3(snap.get("x")),
         ),
         _ => None,
     }
@@ -195,12 +188,12 @@ fn connector(snap: &Snap, path: OccurrencePath) -> Option<JointConnector> {
     let placed = Transform::affine(
         [0, 1, 2].map(|row| [snap.x[row], y[row], snap.z[row], snap.origin[row]]),
     )?;
-    let input: ConstructionInput = make::coincident(reference);
+    let input: ConstructionInput = ConstructionInput::coincident(reference);
     Some(JointConnector::Frame(Construction {
         inputs: vec![input],
         after: vec![PostStep::Fixed(placed)],
         resolved: Some(resolved),
-        ..make::empty()
+        ..Construction::default()
     }))
 }
 

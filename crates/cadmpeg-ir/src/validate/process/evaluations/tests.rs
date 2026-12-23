@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, LimitScope, ResourceLimit};
+use crate::test_support::findings_under;
+use cadmpeg_core::decode::{DecodePolicy, LimitScope, ResourceLimit};
 use cadmpeg_core::CodecError;
 
 use crate::design::dimension::{Dimension, ParamRef};
 use crate::design::evaluation::{EvaluationStatus, StateBase};
 use crate::design::feature::FeatureOperation;
-use crate::document::CadIr;
 use crate::process::state::{ProcessBase, ProcessStateOf};
-use crate::report::check::{Check, Finding};
+use crate::report::check::Check;
 use crate::report::Severity;
 use crate::validate::design::fixture as design;
 use crate::validate::process::fixture::{
@@ -141,19 +141,6 @@ fn process_bases_resolve_to_states_with_content() {
     assert_error(&ir, "is an evaluation with no content");
 }
 
-/// The process findings of `ir` under `policy`, or the validation's refusal.
-fn findings_under(ir: &CadIr, policy: &DecodePolicy) -> Result<Vec<Finding>, CodecError> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
-    let report = crate::validate::validate_neutral_for_decode(&ctx, ir);
-    ctx.finish_session().unwrap();
-    Ok(report?
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == Check::Process)
-        .collect())
-}
-
 #[test]
 fn process_bases_form_a_forest_within_the_reader_ceiling() {
     let mut ir = document();
@@ -181,7 +168,7 @@ fn process_bases_form_a_forest_within_the_reader_ceiling() {
         chained.configuration = Some(design::id("configuration", &key(at)));
         ir.process.states.push(chained);
     }
-    let refusal = findings_under(&ir, &policy).unwrap_err();
+    let refusal = findings_under(&ir, &policy, Check::Process).unwrap_err();
     assert!(
         matches!(
             refusal,
@@ -194,7 +181,7 @@ fn process_bases_form_a_forest_within_the_reader_ceiling() {
         "{refusal:?}"
     );
     ir.process.states.pop();
-    assert!(findings_under(&ir, &policy).is_ok());
+    assert!(findings_under(&ir, &policy, Check::Process).is_ok());
 }
 
 #[test]

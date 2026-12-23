@@ -19,6 +19,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::operations::{self, Stated};
+use super::profiles::Profiles;
 use super::selections::{self, Place};
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
 use super::{classes, sketches};
@@ -33,6 +34,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     tree: Option<&Tree<'_>>,
+    profiles: &Profiles<'_>,
     constraints: &[ConstraintRecord],
     operations: &[OperationRecord],
     losses: &mut Vec<LossNote>,
@@ -47,6 +49,7 @@ pub(super) fn project(
         constraint_records: constraints,
         current: tree.and_then(|tree| tree.current.value()),
         tools: tree.map(|tree| &tree.tools),
+        profiles,
         rollback_stated: false,
         restated: BTreeSet::new(),
         features: Vec::new(),
@@ -172,6 +175,8 @@ struct Charges {
     rollbacks: Vec<String>,
     /// Sketches stated without their entities.
     sketches: Vec<String>,
+    /// Features that take their whole profile sketch.
+    profiles: Vec<String>,
 }
 
 impl Charges {
@@ -202,6 +207,11 @@ impl Charges {
                 CatiaLossCode::DesignSketchEntitiesUnread,
                 "sketch(es) are stated without their entities, which the decoder does not read",
             ),
+            (
+                self.profiles,
+                CatiaLossCode::DesignProfileContoursAssumed,
+                "extrude(s) take their whole profile sketch; the contours of the sketch that each uses are not read",
+            ),
         ] {
             if !records.is_empty() {
                 losses.push(code.note(format!(
@@ -224,6 +234,8 @@ struct Statements<'c, 'l> {
     current: Option<u32>,
     /// The tool set of each Boolean feature, by the Boolean's entity.
     tools: Option<&'l BooleanTools<'l>>,
+    /// The profile sketch of each operation, by the operation's entity.
+    profiles: &'l Profiles<'l>,
     /// Whether a stated body's rollback holds the in-work object.
     rollback_stated: bool,
     restated: BTreeSet<FeatureId>,
@@ -330,6 +342,10 @@ impl Statements<'_, '_> {
                     kind,
                     tool: self.boolean_tool(member.entity_id, place)?,
                 },
+                Operation::Extrude { effect, .. } => Operation::Extrude {
+                    effect,
+                    profile: self.profile(member.entity_id),
+                },
                 operation => operation,
             },
             Err(reason) => {
@@ -344,6 +360,16 @@ impl Statements<'_, '_> {
         };
         let stated = operations::design(&operation, place, NativeOptions::new())?;
         self.push(id, stated, native_ref)
+    }
+
+    /// The profile sketch of the extrude `entity_id`, with the charge for
+    /// taking all of it.
+    fn profile(&mut self, entity_id: u32) -> Option<Box<SketchRecord>> {
+        let sketch = *self.profiles.get(&entity_id)?;
+        self.charges
+            .profiles
+            .push(format!("entity {entity_id} ({})", sketch.id.as_str()));
+        Some(Box::new(sketch.clone()))
     }
 
     /// The body the Boolean `entity_id` absorbs, or the charge for it.

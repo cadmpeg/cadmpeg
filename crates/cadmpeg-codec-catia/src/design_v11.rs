@@ -26,6 +26,7 @@ mod datums;
 mod history;
 mod operations;
 mod parameters;
+mod profiles;
 mod selections;
 mod sketches;
 mod tree;
@@ -62,10 +63,21 @@ pub(crate) fn project(
     }
     let definition = root_definition(ctx, ir)?;
     parameters::project(ctx, ir, records.parameters, &definition, losses)?;
+    let profiles = tree
+        .as_ref()
+        .and_then(|tree| {
+            let graph = native
+                .object_graphs
+                .iter()
+                .find(|graph| graph.id == tree.root.object_graph)?;
+            Some(profiles::read(graph, tree, records.operations))
+        })
+        .unwrap_or_default();
     let roots = history::project(
         ctx,
         ir,
         tree.as_ref(),
+        &profiles,
         records.constraints,
         records.operations,
         losses,
@@ -132,33 +144,8 @@ pub(crate) fn mark_inferred_booleans(
 pub(crate) fn state_unproduced(ir: &mut CadIr) -> Option<LossNote> {
     let scope = ir.design.scopes.first()?;
     let spanned = ir.spanned_definitions(&scope.definition);
-    let current = scope
-        .current
-        .iter()
-        .flat_map(|state| &state.bodies)
-        .collect::<BTreeSet<_>>();
-    let geometry = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<BTreeSet<_>>();
-    let unproduced = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
-        .filter(|body| geometry.contains(body) && !current.contains(body))
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let unproduced =
+        ir.unproduced_bodies(scope, |definition| spanned.contains(definition.as_str()));
     if unproduced.is_empty() {
         return None;
     }

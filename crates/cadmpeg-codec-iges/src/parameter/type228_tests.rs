@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Type 228 parameter-table boundary tests.
 
-use crate::parameter::tests::directory_target_with_form;
+use crate::parameter::tests::{directory_target_with_form, integer_parameter_record};
 use std::collections::BTreeMap;
 
-use super::{entity_primary_end, ParameterRecord, Token, TokenValue};
+use super::entity_primary_end;
 
 #[test]
 fn type228_standard_and_implementor_forms_share_entity_table_boundary() {
@@ -12,21 +12,7 @@ fn type228_standard_and_implementor_forms_share_entity_table_boundary() {
         let association = directory_target_with_form(1, 212, 0);
         let source = directory_target_with_form(5, 228, form);
         let directory = BTreeMap::from([(1, &association), (5, &source)]);
-        let values = [228, 1, 1, 3, 1, 1, 1, 1, 0];
-        let record = ParameterRecord {
-            directory_sequence: 5,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token {
-                    value: TokenValue::Integer(value),
-                    span: 0..0,
-                })
-                .collect(),
-            parameter_end: values.len(),
-            comment: Vec::new(),
-        };
+        let record = integer_parameter_record(5, &[228, 1, 1, 3, 1, 1, 1, 1, 0]);
 
         assert_eq!(entity_primary_end(&record, &directory), Some(6));
         let analysis = super::analyze_trailing_pointer_groups_for_global_table(

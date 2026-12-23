@@ -3,18 +3,14 @@
 
 use super::{DesignParameterScope, DesignScopePayload};
 use crate::records::identity::{MaybeRecordedValue, ReferenceRun};
-use serde::ser::{SerializeMap, SerializeSeq};
+use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
 struct ReferenceValues<'a>(&'a ReferenceRun<u32>);
 
 impl Serialize for ReferenceValues<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for value in self.0.values() {
-            sequence.serialize_element(value)?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.values())
     }
 }
 
@@ -22,11 +18,7 @@ struct ReferenceOffsets<'a>(&'a ReferenceRun<u32>);
 
 impl Serialize for ReferenceOffsets<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.offsets().len()))?;
-        for offset in self.0.offsets() {
-            sequence.serialize_element(offset)?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.offsets())
     }
 }
 
@@ -95,6 +87,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("placed_occurrences", self.placed_occurrences.as_ref());
         emit_opt!("swept_selection", self.swept_selection.as_ref());
         emit_opt!("mesh_tessellation", self.mesh_tessellation.as_ref());
+        emit_opt!("mesh_operation", self.mesh_operation.as_ref());
         emit_opt!("form_evidence", self.form_evidence.as_ref());
         emit_opt!("decal_prefix", self.decal_prefix.as_ref());
         emit_opt!("product_owner", self.product_owner.as_ref());
@@ -110,6 +103,9 @@ impl Serialize for DesignParameterScope {
         emit_some!("input_states", self.input_states);
         emit_some!("output_bodies", self.output_bodies);
         emit_opt!("configured_suppression", self.configured_suppression);
+        emit_some!("linked_scopes", self.linked_scopes);
+        emit_some!("result_sketches", self.result_sketches);
+        emit_opt!("identity_history", self.identity_history.as_ref());
         emit_some!("profile_regions", self.profile_regions);
         emit_some!("group_profiles", self.group_profiles);
         emit!("id", &self.id);
@@ -267,6 +263,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("edge_flange_construction", self.edge_flange_construction());
         emit_opt!("hem_operation", self.hem_operation());
         emit_opt!("contour_flange_operation", self.contour_flange_operation());
+        emit_opt!("bend_operation", self.bend_operation());
         emit_opt!("unfold_operation", self.unfold_operation());
         emit_opt!("refold_operation", self.refold_operation());
         emit_opt!("fixed_fillet_parameters", self.fixed_fillet_parameters());

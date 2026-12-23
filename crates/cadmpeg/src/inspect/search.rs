@@ -185,11 +185,11 @@ pub(super) fn extract_strings(
 ) -> Vec<FoundString> {
     let min_len = min_len.get();
     let mut found = match encoding {
-        StringScan::Ascii => ascii_runs(bytes, min_len),
-        StringScan::Utf16le => utf16le_runs(bytes, min_len),
+        StringScan::Ascii => encoded_runs(bytes, min_len, StringEncoding::Ascii),
+        StringScan::Utf16le => encoded_runs(bytes, min_len, StringEncoding::Utf16le),
         StringScan::Both => {
-            let mut all = ascii_runs(bytes, min_len);
-            all.extend(utf16le_runs(bytes, min_len));
+            let mut all = encoded_runs(bytes, min_len, StringEncoding::Ascii);
+            all.extend(encoded_runs(bytes, min_len, StringEncoding::Utf16le));
             all
         }
     };
@@ -201,54 +201,32 @@ const fn is_printable(byte: u8) -> bool {
     byte.is_ascii_graphic() || byte == b' ' || byte == b'\t'
 }
 
-fn ascii_runs(bytes: &[u8], min_len: usize) -> Vec<FoundString> {
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    let mut run = String::new();
-    for (index, byte) in bytes.iter().enumerate() {
-        if is_printable(*byte) {
-            if run.is_empty() {
-                start = index;
-            }
-            run.push(char::from(*byte));
-        } else if long_enough(&run, min_len) {
-            out.push(FoundString {
-                offset: cadmpeg_core::decode::u64_from_index(start),
-                encoding: StringEncoding::Ascii,
-                text: std::mem::take(&mut run),
-            });
-        } else {
-            run.clear();
-        }
-    }
-    if long_enough(&run, min_len) {
-        out.push(FoundString {
-            offset: cadmpeg_core::decode::u64_from_index(start),
-            encoding: StringEncoding::Ascii,
-            text: run,
-        });
-    }
-    out
-}
-
-fn utf16le_runs(bytes: &[u8], min_len: usize) -> Vec<FoundString> {
+fn encoded_runs(bytes: &[u8], min_len: usize, encoding: StringEncoding) -> Vec<FoundString> {
+    // A code unit is one ASCII byte, then zero bytes up to the unit width.
+    let width = match encoding {
+        StringEncoding::Ascii => 1,
+        StringEncoding::Utf16le => 2,
+    };
     let mut out = Vec::new();
     let mut start = 0usize;
     let mut run = String::new();
     let mut index = 0usize;
-    while index + 1 < bytes.len() {
-        if is_printable(bytes[index]) && bytes[index + 1] == 0 {
+    while index < bytes.len() {
+        let unit = bytes
+            .get(index..index + width)
+            .filter(|unit| is_printable(unit[0]) && unit[1..].iter().all(|&byte| byte == 0));
+        if let Some(unit) = unit {
             if run.is_empty() {
                 start = index;
             }
-            run.push(char::from(bytes[index]));
-            index += 2;
+            run.push(char::from(unit[0]));
+            index += width;
             continue;
         }
         if long_enough(&run, min_len) {
             out.push(FoundString {
                 offset: cadmpeg_core::decode::u64_from_index(start),
-                encoding: StringEncoding::Utf16le,
+                encoding,
                 text: std::mem::take(&mut run),
             });
         } else {
@@ -259,7 +237,7 @@ fn utf16le_runs(bytes: &[u8], min_len: usize) -> Vec<FoundString> {
     if long_enough(&run, min_len) {
         out.push(FoundString {
             offset: cadmpeg_core::decode::u64_from_index(start),
-            encoding: StringEncoding::Utf16le,
+            encoding,
             text: run,
         });
     }
