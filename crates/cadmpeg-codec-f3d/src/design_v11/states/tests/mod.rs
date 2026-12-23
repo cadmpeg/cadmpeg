@@ -41,10 +41,10 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, bridged, contest, creates, held, history_owners, holding, inherited_bodies,
-    linked, mark_current, marked, omitted, parts, placed, plan, poses_assumed, project, resolve,
-    role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts, wants,
-    BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan,
-    Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
+    linked, mark_current, mark_removals, marked, omitted, parts, placed, plan, poses_assumed,
+    project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts,
+    wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves,
+    Plan, Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -56,6 +56,7 @@ mod independent_stops;
 mod linked_scopes;
 mod member_bindings;
 mod native_carry;
+mod removed_bodies;
 mod revision_changes;
 mod suppressed_groups;
 mod tail_states;
@@ -745,8 +746,9 @@ fn run_stopping(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).expect("a context");
     let histories = histories(stored);
-    let (entries, inferred) = walk(design, kinds, stored);
+    let (mut entries, inferred) = walk(design, kinds, stored);
     let heads = heads(&histories);
+    mark_removals(&mut entries, &heads, consumed);
     let Plan {
         planned,
         gaps,

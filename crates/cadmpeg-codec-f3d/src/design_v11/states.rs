@@ -42,7 +42,10 @@
 //! evaluation holds the state that each history has at it, and a loss
 //! names it. The evaluations before it take the current poses and
 //! membership, and a loss names them, unless the item only creates the
-//! occurrences that it places. Another item that stores no state id
+//! occurrences that it places. A body removal that stores no state id, and
+//! at which the stored states of the histories of its bodies meet, has an
+//! evaluation: the state that each history holds at it, without the bodies
+//! that it removes. Another item that stores no state id
 //! holds members and poses that the walk does not read: it has no
 //! evaluation, and a loss names it. An item that stores no scope tail, or
 //! a `RemoveBody` whose tail stores no state id,
@@ -739,6 +742,9 @@ enum Moves {
     /// As `Yes`, for an item with no state id, in a scope with histories: it leaves
     /// each history at the state the walk stands at.
     Holds,
+    /// It changes no occurrence. It removes bodies, stores no state id, and
+    /// leaves each history at the state the walk stands at.
+    Removes,
 }
 
 impl Moves {
@@ -768,7 +774,13 @@ impl Entry<'_> {
         self.state_of == StateOf::Item
             && !self.stateless
             && !self.current
-            && (matches!(self.kind, Kind::Bound { .. }) || self.moves == Moves::Holds)
+            && (matches!(self.kind, Kind::Bound { .. }) || self.keeps_states())
+    }
+
+    /// The item stores no state id, and its evaluation holds the state of
+    /// every history at it.
+    fn keeps_states(&self) -> bool {
+        matches!(self.moves, Moves::Holds | Moves::Removes)
     }
 
     /// The item changes a state that the walk does not read.
@@ -1307,7 +1319,7 @@ fn plan_histories(
             let mut removed = Vec::new();
             for (offset, mut item) in (from..).zip(planned.split_off(from)) {
                 let entry = &entries[item.entry];
-                if entry.moves == Moves::Holds
+                if entry.keeps_states()
                     || matches!(entry.kind, Kind::Bound { history, .. } if affected.contains(&history))
                 {
                     unread.push(entry.feature.clone());
@@ -1380,6 +1392,51 @@ fn plan_histories(
         },
         stopped,
     )
+}
+
+/// Marks each item of `entries` that stores no state id and removes a body
+/// of `consumed`, where the stored states show that it changes none of the
+/// histories of its bodies, whose heads are `heads`.
+fn mark_removals(entries: &mut [Entry<'_>], heads: &[Option<i64>], consumed: &[Consumed]) {
+    let removals = entries
+        .iter()
+        .enumerate()
+        .filter(|(index, entry)| {
+            let mut histories = consumed
+                .iter()
+                .zip(heads)
+                .enumerate()
+                .filter(|(_, (consumed, _))| consumed.leaves_at(entry.position))
+                .peekable();
+            entry.deletes()
+                && !entry.stateless
+                && histories.peek().is_some()
+                && histories.all(|(history, (_, head))| meet_at(entries, *index, history, *head))
+        })
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    for index in removals {
+        entries[index].moves = Moves::Removes;
+    }
+}
+
+/// Whether the history `history` with the head `head` stores no state between
+/// the last item of `entries` before the item `at` and the first one after
+/// it, or the head where none is after it.
+fn meet_at(entries: &[Entry<'_>], at: usize, history: usize, head: Option<i64>) -> bool {
+    let bound = |entry: &Entry<'_>| match entry.kind {
+        Kind::Bound {
+            history: found,
+            state,
+            previous,
+        } if found == history => Some((state, previous)),
+        _ => None,
+    };
+    let Some((state, _)) = entries[..at].iter().rev().find_map(bound) else {
+        return true;
+    };
+    let next = entries[at + 1..].iter().find_map(bound);
+    next.map_or(head, |(_, previous)| previous) == Some(state)
 }
 
 /// Marks the items of `entries` whose state is the current state: the item
@@ -1617,6 +1674,14 @@ impl Consumed {
         self.placed.retain(|key, _| !unowned.contains(key));
     }
 
+    /// Whether a body leaves the states at the item at the timeline index
+    /// `position`.
+    fn leaves_at(&self, position: usize) -> bool {
+        self.placed
+            .values()
+            .any(|consumer| *consumer == Some(position))
+    }
+
     /// The keys of every consumed body of the head.
     fn keys(&self) -> BTreeSet<u64> {
         self.placed.keys().chain(&self.unowned).copied().collect()
@@ -1805,7 +1870,9 @@ fn poses_assumed(
 ) -> Option<LossNote> {
     let movers = entries
         .iter()
-        .filter(|entry| entry.moves != Moves::No && !entry.stateless && !entry.creates)
+        .filter(|entry| {
+            matches!(entry.moves, Moves::Yes | Moves::Holds) && !entry.stateless && !entry.creates
+        })
         .collect::<Vec<_>>();
     let last = movers.iter().map(|entry| entry.position).max()?;
     let before = emitted
@@ -2452,6 +2519,7 @@ impl<'r> Reader<'r, '_> {
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
+        mark_removals(&mut entries, &heads, &consumed);
         let blobs = histories
             .iter()
             .map(|history| history.name)
