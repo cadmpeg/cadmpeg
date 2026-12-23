@@ -7,11 +7,12 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
+    Boolean, BooleanOp, LimitOffset, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::{Picked, SetSelection};
 use cadmpeg_ir::math::Point3;
@@ -24,14 +25,14 @@ use super::super::read::selections::Stored;
 use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
-use super::sizes::{ANGLE, LENGTH};
+use super::sizes::{Value, ANGLE, LENGTH};
 use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
 use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
-use crate::history::literals::{parse_vector3, valid_direction};
+use crate::history::literals::{parse_angle_rad, parse_vector3, valid_direction};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
@@ -314,7 +315,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);
     let mut native_options = NativeOptions::new();
-    let span = if spec.is_some()
+    let mut span = if spec.is_some()
         && termination.is_none()
         && record.properties.contains_key("EndCondition")
     {
@@ -335,17 +336,6 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         Some((feature, _)) if *feature == reader.feature.id);
     let walled = record.parameters.contains_key("D5") && !depth_is_sole;
     let solid = !sheet && !walled && !reader.thin();
-    if record.parameters.contains_key("D3") && !depth_is_sole {
-        reader.unread("the draft of an extrude");
-    }
-    if let Some(value) = reader.named_size("D3", &ANGLE, Angle::new) {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("sldprt:draft_angle"),
-            NativeOption::Angle(value),
-        );
-        let feature = reader.feature.id.clone();
-        reader.out.extrudes.draft_sense.push(feature);
-    }
     let sketch = reader.profile_sketch();
     let stored = spec
         .and_then(|spec| spec.travel)
@@ -443,6 +433,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     let profile = sketch
+        .clone()
         .and_then(|sketch| reader.profile(&sketch, solid, |out| &mut out.extrudes.profiles))
         .or_else(|| reader.profile_feature());
     let mut output = if new_body && !sheet {
@@ -457,13 +448,46 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the body form of an extrude");
         output.body = None;
     }
+    if termination.is_some() {
+        let travel = sketch
+            .as_ref()
+            .zip(direction.as_ref())
+            .and_then(|(sketch, direction)| reader.first_travel(sketch, direction));
+        reader.offset_limits(&mut span, travel, &mut native_options);
+    }
+    let drafted = record.parameters.contains_key("D3") && !depth_is_sole;
+    // The walls that a cut leaves bound the removed volume, and a cut outside its profile leaves
+    // the volume that the profile sweeps.
+    let adds_volume = match op {
+        _ if sheet => None,
+        Some(BooleanOp::Cut) => Some(cuts_outside),
+        Some(BooleanOp::Join) => Some(true),
+        None if new_body => Some(true),
+        _ => None,
+    };
+    let draft = adds_volume
+        .filter(|_| drafted)
+        .and_then(|adds| reader.draft(&span, sketch.as_ref(), direction.as_ref(), adds));
+    if draft.is_none() {
+        if drafted {
+            reader.unread("the draft of an extrude");
+        }
+        if let Some(value) = reader.named_size("D3", &ANGLE, Angle::new) {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("sldprt:draft_angle"),
+                NativeOption::Angle(value),
+            );
+            let feature = reader.feature.id.clone();
+            reader.out.extrudes.draft_sense.push(feature);
+        }
+    }
     FeatureOperation::Extrude(Box::new(Extrude {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
         loops: None,
         direction,
         origin,
         span: Some(span),
-        draft: None,
+        draft,
         fit: None,
         outside: cuts_outside.then_some(Dimension::Literal(true)),
         sheet_cut: None,
@@ -554,6 +578,90 @@ impl Reader<'_> {
             });
             vertex.resolved = point.and_then(model_point);
             ExtrudeOrigin::Point(vertex)
+        })
+    }
+
+    /// Gives each limit of `span` at an offset from a face its offset, which
+    /// `native_options` holds: along the travel of its direction, where the
+    /// points of the offset dimension, from the face to the end, lie on it.
+    /// `travel` is that of the first direction.
+    fn offset_limits(
+        &mut self,
+        span: &mut Span<Length>,
+        travel: Option<[f64; 3]>,
+        native_options: &mut NativeOptions,
+    ) {
+        let Span::Between { start, end } = span else {
+            return;
+        };
+        for (side, limit) in [end, start].into_iter().enumerate() {
+            let Some(NativeOption::Length(distance)) = native_options.get(&face_offset(side))
+            else {
+                continue;
+            };
+            let along = travel.and_then(|travel| {
+                let travel = if side == 0 {
+                    travel
+                } else {
+                    travel.map(|part| -part)
+                };
+                let measured = self.context.read.measured(self.record, DEPTHS[side][1]);
+                measured_along(&measured, travel)
+            });
+            let signed = along.and_then(|along| match distance.clone() {
+                distance if along => Some(distance),
+                Dimension::Literal(value) => Length::new(-value.get()).map(Dimension::Literal),
+                Dimension::Parameter(parameter) => Some(Dimension::Negated(parameter)),
+                Dimension::Negated(parameter) => Some(Dimension::Parameter(parameter)),
+            });
+            match (&mut **limit, signed) {
+                (Limit::ToGeometry { offset, .. }, Some(signed)) => {
+                    *offset = Some(LimitOffset::Translated(signed));
+                    native_options.remove(&face_offset(side));
+                }
+                _ => {
+                    self.out.extrudes.offset_sense.push(self.feature.id.clone());
+                    self.unread("the sense of an extrude's offset from its face");
+                }
+            }
+        }
+    }
+
+    /// The draft `D3` of an extrude of one direction, whose sense the solid
+    /// shows. `adds` states that the volume that the extrude sweeps is that of
+    /// its material.
+    fn draft(
+        &mut self,
+        span: &Span<Length>,
+        sketch: Option<&SketchId>,
+        direction: Option<&ExtrudeDirection>,
+        adds: bool,
+    ) -> Option<ExtrudeDraft> {
+        let Span::Between { start, .. } = span else {
+            return None;
+        };
+        if **start != Limit::AtOrigin {
+            return None;
+        }
+        let travel = self.first_travel(sketch?, direction?)?;
+        let angle = self.named_size("D3", &ANGLE, Angle::new)?;
+        let Value(read) = self.value("D3", &ANGLE, Angle::new)?;
+        let radians = read
+            .or_else(|| parse_angle_rad(&self.record.parameters["D3"]))?
+            .get();
+        let narrows = super::draft_witness::narrows(self, travel, radians, adds)?;
+        self.inferred("definition.operation.value.draft");
+        let end = match angle {
+            angle if narrows => angle,
+            Dimension::Literal(value) => Dimension::Literal(Angle::new(-value.get())?),
+            Dimension::Parameter(parameter) => Dimension::Negated(parameter),
+            Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+        };
+        Some(ExtrudeDraft {
+            end: Some(end),
+            start: None,
+            neutral: None,
+            holes: None,
         })
     }
 
@@ -973,14 +1081,7 @@ impl Reader<'_> {
                 .or_else(|| sole.then(|| self.sole_depth()).flatten());
             match offset {
                 Some(offset) => {
-                    let name = if side == 0 {
-                        cadmpeg_ir::codec_name!("sldprt:face_offset")
-                    } else {
-                        cadmpeg_ir::codec_name!("sldprt:second_face_offset")
-                    };
-                    native_options.insert(name, NativeOption::Length(offset));
-                    self.out.extrudes.offset_sense.push(self.feature.id.clone());
-                    self.unread("the sense of an extrude's offset from its face");
+                    native_options.insert(face_offset(side), NativeOption::Length(offset));
                 }
                 None => self.unread("the offset of an extrude from its face"),
             }
@@ -1193,6 +1294,34 @@ fn worded_termination(condition: &str, second: Option<&str>) -> Option<Terminati
     })
 }
 
+/// The native option that keeps the offset of the end of the direction `side`
+/// from its face.
+fn face_offset(side: usize) -> CodecName {
+    if side == 0 {
+        cadmpeg_ir::codec_name!("sldprt:face_offset")
+    } else {
+        cadmpeg_ir::codec_name!("sldprt:second_face_offset")
+    }
+}
+
+/// Whether the vector between the points of every one of `measured` runs along
+/// `travel`, or every one against it.
+fn measured_along(measured: &[([f64; 3], [f64; 3])], travel: [f64; 3]) -> Option<bool> {
+    let mut sides = measured.iter().map(|(start, end)| {
+        let vector = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+        let length = vector.iter().map(|part| part * part).sum::<f64>().sqrt();
+        let along = vector
+            .iter()
+            .zip(travel)
+            .map(|(part, travel)| part * travel)
+            .sum::<f64>();
+        (length > 0.0 && along.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length)
+            .then_some(along > 0.0)
+    });
+    let first = sides.next()??;
+    sides.all(|side| side == Some(first)).then_some(first)
+}
+
 /// The point at `point_m`, in metres, in the model's millimetres.
 fn model_point([x, y, z]: [f64; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0))
@@ -1234,6 +1363,23 @@ fn length(value: f64) -> Option<Length> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_points_of_an_offset_give_its_side_where_they_lie_on_the_travel() {
+        let up = [0.0, 0.0, 1.0];
+        let from = [0.01, 0.02, 0.03];
+        let to = |rise: f64| (from, [0.01, 0.02, 0.03 + rise]);
+        for (measured, along) in [
+            (vec![to(0.002)], Some(true)),
+            (vec![to(-0.002), to(-0.002)], Some(false)),
+            (vec![to(0.002), to(-0.002)], None),
+            (vec![(from, [0.011, 0.02, 0.032])], None),
+            (vec![to(0.0)], None),
+            (Vec::new(), None),
+        ] {
+            assert_eq!(measured_along(&measured, up), along);
+        }
+    }
 
     #[test]
     fn unread_termination_has_a_specific_loss() {

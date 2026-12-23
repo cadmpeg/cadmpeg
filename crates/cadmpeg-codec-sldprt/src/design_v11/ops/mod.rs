@@ -3,6 +3,7 @@
 
 mod body;
 pub(super) mod datum;
+mod draft_witness;
 mod dressup;
 mod extrude;
 mod hole;
