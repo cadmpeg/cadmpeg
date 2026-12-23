@@ -961,8 +961,8 @@ pub(crate) struct AssemblyJointProjection {
     pub(crate) joints: Vec<ScopeJoint>,
     pub(crate) losses: Vec<LossNote>,
     /// The losses of the values that the joint features of the design layer
-    /// state: an enabled rest position, and a motion that no joint form
-    /// states.
+    /// state or charge: an enabled rest position, a motion that no joint form
+    /// states, and the suppression, the lock, and the light bulb.
     design_stated: Vec<LossNote>,
 }
 
@@ -1272,7 +1272,7 @@ pub(crate) fn project_assembly_joints_with_paths(
         )));
     }
     if native_states != 0 {
-        losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
+        design_stated.push(F3dLossCode::AssemblyJointStateNative.note(format!(
             "{native_states} projected Design assembly joint(s) are suppressed, locked, or have their light bulb off: the assembly joint has no suppression, lock, or visibility field, and the native joint motion keeps the bytes."
         )));
     }
@@ -3342,7 +3342,13 @@ mod tests {
                     light_bulb: flag(light_bulb, 979),
                 },
             );
-            crate::test_support::loss_codes(&project(&[stated]).losses)
+            let at = |depth| {
+                let mut projection = project(std::slice::from_ref(&stated));
+                crate::test_support::loss_codes(&projection.take_losses(depth))
+            };
+            // From the design depth, the joint feature states or charges them.
+            assert!(at(DecodeDepth::Design).is_empty());
+            at(DecodeDepth::Geometry)
         };
         assert!(stated(false, false, true).is_empty());
         for (suppressed, locked, light_bulb) in [

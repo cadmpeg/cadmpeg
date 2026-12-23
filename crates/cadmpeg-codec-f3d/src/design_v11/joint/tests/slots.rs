@@ -7,6 +7,7 @@ use std::io::{Cursor, Write};
 
 use super::*;
 use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+use crate::records::feature::joint_motion::DesignJointActivation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
@@ -327,6 +328,53 @@ fn a_planar_joint_keeps_its_kind_where_two_of_its_freedoms_are_driven() {
         crate::test_support::loss_codes(&losses),
         [F3dLossCode::AssemblyJointDriveNative.kind()]
     );
+}
+
+#[test]
+fn a_locked_joint_and_a_joint_without_its_light_bulb_state_it_and_charge_it() {
+    let flag = |value| Located { value, offset: 0 };
+    let mut motions = motions(&[free(2)]);
+    let [motion] = motions.as_mut_slice() else {
+        panic!("one motion")
+    };
+    // The feature states the suppression itself.
+    for (suppressed, locked, light_bulb) in [
+        (false, Some(false), true),
+        (true, Some(false), true),
+        (false, None, true),
+        (false, Some(true), true),
+        (false, Some(false), false),
+        (false, None, false),
+        (true, Some(true), false),
+    ] {
+        motion.activation = Some(DesignJointActivation {
+            locked: locked.map(flag),
+            suppressed: flag(suppressed),
+            light_bulb: flag(light_bulb),
+        });
+        let (kind, options, losses) = projected_from(motion);
+        let JointKind::Motion { motion: stated, .. } = kind else {
+            panic!("a motion")
+        };
+        assert_eq!(stated, JointMotion::Revolute { axis: FrameAxis::Z });
+        let locked = locked == Some(true);
+        let option = |name| options.get(&codec_name(name).unwrap());
+        let literal = |value| NativeOption::Bool(Dimension::Literal(value));
+        assert_eq!(
+            option("joint_locked"),
+            locked.then(|| literal(true)).as_ref()
+        );
+        assert_eq!(
+            option("joint_light_bulb"),
+            (!light_bulb).then(|| literal(false)).as_ref()
+        );
+        let charged = if locked || !light_bulb {
+            vec![F3dLossCode::AssemblyJointStateNative.kind()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(crate::test_support::loss_codes(&losses), charged);
+    }
 }
 
 /// The maximum in the entry of the rotation and that of its lane differ; the

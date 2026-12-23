@@ -78,6 +78,21 @@ pub(super) struct Source<'a> {
     pub(super) ambiguous: bool,
 }
 
+impl Source<'_> {
+    /// Whether the joint is locked, and whether its light bulb is off.
+    fn locked_and_unlit(&self) -> (bool, bool) {
+        self.motion
+            .filter(|_| !self.as_built && !self.group)
+            .and_then(|motion| motion.activation)
+            .map_or((false, false), |state| {
+                (
+                    state.locked.is_some_and(|lock| lock.value),
+                    !state.light_bulb.value,
+                )
+            })
+    }
+}
+
 /// The occurrences a connector's context path walks.
 pub(super) struct Places<'a> {
     pub(super) occurrences: &'a [Occurrence],
@@ -372,6 +387,7 @@ pub(super) fn project(
     let mut unread_ranges = Vec::new();
     let mut assumed_ranges = Vec::new();
     let mut driven = Vec::new();
+    let mut native_states = Vec::new();
     for feature in features.iter_mut() {
         if !matches!(
             feature.definition.operation,
@@ -474,6 +490,11 @@ pub(super) fn project(
         if source.motion.is_some_and(is_driven) {
             driven.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
+        if matches!(operation, FeatureOperation::Joint(_))
+            && source.locked_and_unlit() != (false, false)
+        {
+            native_states.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
         if rigid && source.ambiguous {
             assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
@@ -546,6 +567,13 @@ pub(super) fn project(
             "{} Fusion joint feature(s) have a freedom that an expression drives to a value; the value of the joint's own motion record is a native option, and the expression stays in that record: {}",
             driven.len(),
             driven.join(", ")
+        )));
+    }
+    if !native_states.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
+            "{} Fusion joint feature(s) are locked or have their light bulb off; both states are native options: {}",
+            native_states.len(),
+            native_states.join(", ")
         )));
     }
     if !assumed.is_empty() {
@@ -826,6 +854,13 @@ impl<'a> Site<'_, 'a> {
         };
         if source.as_built {
             insert_text(&mut native_options, "joint_mode", "As-built".to_owned());
+        }
+        let (locked, unlit) = source.locked_and_unlit();
+        if locked {
+            insert_bool(&mut native_options, "joint_locked", true);
+        }
+        if unlit {
+            insert_bool(&mut native_options, "joint_light_bulb", false);
         }
         let connector = |index: usize| {
             let connector = &joint.connectors[index];
