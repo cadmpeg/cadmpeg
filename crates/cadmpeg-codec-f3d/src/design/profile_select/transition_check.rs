@@ -8,15 +8,14 @@ use super::{
     ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::geometry::{
-    boundary_use_carrier_indexed, boundary_use_samples_indexed, entities_share_carrier,
-    point_in_polygon, profile_nesting, sketch_geometry_parameter_range, BoundaryCarrier,
+    boundary_use_carrier_indexed, boundary_use_samples_indexed, detached_curves,
+    entities_share_carrier, point_in_polygon, profile_nesting, sketch_geometry_parameter_range,
+    BoundaryCarrier,
 };
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntityUse, SketchGeometry};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::sketch_profile::{
-    DesignSketchProfileOperand, DesignSketchProfileRegion,
-};
+use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -64,7 +63,7 @@ struct Stored {
     /// Whether `closed` is the whole profile.
     complete: bool,
     /// Whether the rings leave out a curve around the profile: a ring names a
-    /// curve that the Sketch does not state, or another member adds to it.
+    /// curve that [`current_curves`] leaves out, or another member adds to it.
     absent: bool,
 }
 
@@ -72,8 +71,52 @@ struct Stored {
 struct StoredRing<Id> {
     /// The stored identities of its curves.
     names: HashSet<Id>,
-    /// Its curves that the Sketch holds.
+    /// Its curves that the profile of the Sketch holds.
     held: HashSet<SketchEntityId>,
+}
+
+/// The curves of a stored `ring` that the profile of the Sketch still holds,
+/// and whether these are all. `None` stands for a curve that the Sketch lacks.
+/// Construction geometry bounds no profile. When the Sketch holds the whole
+/// ring, a curve that meets none of the others was moved away from it.
+fn current_curves<'a>(
+    ring: impl Iterator<Item = Option<&'a SketchEntityId>>,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> (HashSet<SketchEntityId>, bool) {
+    let mut whole = true;
+    let mut seen = HashSet::new();
+    let mut curves = Vec::new();
+    for id in ring {
+        let entity = id
+            .and_then(|id| resolution.profile_work.find_entity(resolution.entities, id))
+            .filter(|entity| !entity.construction);
+        match entity {
+            Some(entity) if seen.insert(entity.id()) => curves.push(entity),
+            Some(_) => {}
+            None => whole = false,
+        }
+    }
+    let detached = whole
+        .then(|| {
+            detached_curves(
+                sketch,
+                &curves,
+                resolution.linear_tolerance,
+                resolution.profile_work,
+            )
+        })
+        .flatten()
+        .filter(|detached| detached.contains(&false))
+        .unwrap_or_default();
+    whole &= !detached.contains(&true);
+    let held = curves
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| detached.get(*index) != Some(&true))
+        .map(|(_, entity)| entity.id().clone())
+        .collect();
+    (held, whole)
 }
 
 /// The rings of the first region of one selected region.
@@ -198,33 +241,18 @@ fn of_operand(
     };
     let mut selected_rings = Vec::new();
     for selected in regions.selected_regions() {
-        for (first, member) in selected
+        let mut region = StoredRegion {
+            exteriors: Vec::new(),
+            holes: Vec::new(),
+        };
+        for (first, ring) in selected
             .own
             .iter()
-            .map(|ring| (true, ring))
-            .chain(selected.atomic.iter().flatten().map(|ring| (false, ring)))
-            .flat_map(|(first, ring)| ring.members.iter().map(move |member| (first, member)))
+            .map(|ring| (true, *ring))
+            .chain(selected.atomic.iter().flatten().map(|ring| (false, *ring)))
         {
-            let Some(entity) = super::sketch_profile_member_entity(
-                stream,
-                owner,
-                member,
-                sketch,
-                selection.curve_identities,
-                resolution.entities,
-            ) else {
-                stored.absent = true;
-                continue;
-            };
-            if first {
-                stored.outline.insert(entity.clone());
-            }
-            stored.named.insert(entity.clone());
-        }
-        let held = |ring: &DesignSketchProfileRegion| {
-            ring.members
-                .iter()
-                .filter_map(|member| {
+            let (held, whole) = current_curves(
+                ring.members.iter().map(|member| {
                     super::sketch_profile_member_entity(
                         stream,
                         owner,
@@ -233,36 +261,31 @@ fn of_operand(
                         selection.curve_identities,
                         resolution.entities,
                     )
-                })
-                .cloned()
-                .collect::<HashSet<_>>()
-        };
-        let (holes, exteriors): (Vec<_>, Vec<_>) = selected.own.iter().partition(|ring| ring.hole);
-        let rings = |rings: &[&&DesignSketchProfileRegion]| {
-            rings
+                }),
+                sketch,
+                resolution,
+            );
+            stored.absent |= !whole;
+            stored.named.extend(held.iter().cloned());
+            if !ring.hole {
+                stored.exteriors.push(held.clone());
+            }
+            if !first {
+                continue;
+            }
+            stored.outline.extend(held.iter().cloned());
+            let names = ring
+                .members
                 .iter()
-                .map(|ring| StoredRing {
-                    names: ring
-                        .members
-                        .iter()
-                        .map(|member| (member.curve_primary_id, member.curve_secondary_id))
-                        .collect(),
-                    held: held(ring),
-                })
-                .collect::<Vec<_>>()
-        };
-        selected_rings.push(StoredRegion {
-            exteriors: rings(&exteriors),
-            holes: rings(&holes),
-        });
-        let further = selected.atomic.iter().flatten().filter(|ring| !ring.hole);
-        stored.exteriors.extend(
-            exteriors
-                .iter()
-                .copied()
-                .chain(further)
-                .map(|ring| held(ring)),
-        );
+                .map(|member| (member.curve_primary_id, member.curve_secondary_id))
+                .collect();
+            if ring.hole {
+                region.holes.push(StoredRing { names, held });
+            } else {
+                region.exteriors.push(StoredRing { names, held });
+            }
+        }
+        selected_rings.push(region);
         let parts = if selected.atomic.is_empty() {
             std::slice::from_ref(&selected.own)
         } else {
@@ -406,7 +429,22 @@ fn of_open_group(
                         names: HashSet::new(),
                         held: HashSet::new(),
                     };
-                    for (entry, curves) in stored_loop.entries.iter().zip(entries.by_ref()) {
+                    let named = entries
+                        .by_ref()
+                        .take(stored_loop.entries.len())
+                        .collect::<Vec<_>>();
+                    let (current, _) = current_curves(
+                        named.iter().flat_map(|curves| {
+                            curves
+                                .iter()
+                                .map(Some)
+                                .chain(curves.is_empty().then_some(None))
+                        }),
+                        sketch,
+                        resolution,
+                    );
+                    for (entry, mut curves) in stored_loop.entries.iter().zip(named) {
+                        curves.retain(|curve| current.contains(curve));
                         stored.absent |= curves.is_empty();
                         stored_ring
                             .names

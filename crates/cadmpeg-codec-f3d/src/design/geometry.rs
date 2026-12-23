@@ -46,7 +46,7 @@ mod nurbs_intersections;
 mod trimmed_region;
 
 pub(crate) use trimmed_region::{
-    trimmed_sketch_region, trimmed_sketch_region_cached, TrimmedSketchCache,
+    detached_curves, trimmed_sketch_region, trimmed_sketch_region_cached, TrimmedSketchCache,
 };
 
 /// Radians between the departure tangents of two arrangement edges at one
