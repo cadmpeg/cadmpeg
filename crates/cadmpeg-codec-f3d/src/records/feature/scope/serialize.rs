@@ -111,6 +111,9 @@ impl Serialize for DesignParameterScope {
         emit_some!("input_states", self.input_states);
         emit_some!("output_bodies", self.output_bodies);
         emit_opt!("configured_suppression", self.configured_suppression);
+        emit_some!("linked_scopes", self.linked_scopes);
+        emit_some!("result_sketches", self.result_sketches);
+        emit_opt!("identity_history", self.identity_history.as_ref());
         emit_some!("profile_regions", self.profile_regions);
         emit_some!("group_profiles", self.group_profiles);
         emit!("id", &self.id);

@@ -104,6 +104,8 @@ cadmpeg_core::named_optional_field!(
     "configured_suppression"
 );
 
+cadmpeg_core::named_optional_field!(deserialize_identity_history, String, "identity_history");
+
 cadmpeg_core::named_optional_field!(
     deserialize_decal_prefix,
     crate::records::decal::DesignDecalPrefix,
@@ -1289,6 +1291,18 @@ pub(crate) struct DesignParameterScope {
     /// for a feature whose own records state none and that makes no body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) configured_suppression: Option<bool>,
+    /// The scopes that the document links to this timeline item, in stored
+    /// order. The item holds the states that they commit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) linked_scopes: Vec<u32>,
+    /// The sketch containers that a result owner of this scope lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) result_sketches: Vec<u32>,
+    /// The BREP blob, one of several whose histories store the state of this
+    /// scope, whose history first holds a persistent identity of the scope at
+    /// that state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) identity_history: Option<String>,
     /// The regions that each sketch profile operand selects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
@@ -1452,6 +1466,16 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_configured_suppression"
     )]
     configured_suppression: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    linked_scopes: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    result_sketches: Vec<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_identity_history"
+    )]
+    identity_history: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3239,6 +3263,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let output_bodies = std::mem::take(&mut wire.output_bodies);
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
+        let linked_scopes = std::mem::take(&mut wire.linked_scopes);
+        let result_sketches = std::mem::take(&mut wire.result_sketches);
+        let identity_history = wire.identity_history.take();
         let profile_regions = std::mem::take(&mut wire.profile_regions);
         let group_profiles = std::mem::take(&mut wire.group_profiles);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
@@ -3454,6 +3481,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.output_bodies = output_bodies;
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
+        admitted.linked_scopes = linked_scopes;
+        admitted.result_sketches = result_sketches;
+        admitted.identity_history = identity_history;
         admitted.profile_regions = profile_regions;
         admitted.group_profiles = group_profiles;
         if wire.derived_base_owner.is_some_and(|owner| {
@@ -3524,6 +3554,9 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             output_bodies: scope.output_bodies,
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
+            linked_scopes: scope.linked_scopes,
+            result_sketches: scope.result_sketches,
+            identity_history: scope.identity_history,
             profile_regions: scope.profile_regions,
             group_profiles: scope.group_profiles,
             id: scope.id,
@@ -4190,6 +4223,9 @@ impl DesignParameterScope {
             output_bodies: Vec::new(),
             product_owner: None,
             configured_suppression: None,
+            linked_scopes: Vec::new(),
+            result_sketches: Vec::new(),
+            identity_history: None,
             profile_regions: Vec::new(),
             group_profiles: Vec::new(),
             payload: draft.payload,

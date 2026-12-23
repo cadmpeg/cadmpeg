@@ -497,6 +497,7 @@ fn tail(state: i64, previous: i64, history: Option<&'static str>) -> Tail<'stati
         previous: Some(previous),
         flags: None,
         history,
+        linked: &[],
     }
 }
 
