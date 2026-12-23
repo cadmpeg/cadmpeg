@@ -7,6 +7,7 @@ mod draft_witness;
 mod dressup;
 mod extrude;
 mod hole;
+mod offset_witness;
 mod pattern;
 mod picks;
 pub(super) mod revolve;

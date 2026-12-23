@@ -24,6 +24,7 @@ use super::super::profile_check::Unchecked;
 use super::super::read::selections::Stored;
 use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_unchecked, sketch_empty};
+use super::offset_witness;
 use super::picks::{coincident, named, text};
 use super::sizes::{Value, ANGLE, LENGTH};
 use super::swept::{source_boolean, Profiles, SourceBoolean};
@@ -582,9 +583,9 @@ impl Reader<'_> {
     }
 
     /// Gives each limit of `span` at an offset from a face its offset, which
-    /// `native_options` holds: along the travel of its direction, where the
-    /// points of the offset dimension, from the face to the end, lie on it.
-    /// `travel` is that of the first direction.
+    /// `native_options` holds, as the points of the offset dimension or the
+    /// solid show it ([`offset_witness`]). `travel` is that of the first
+    /// direction.
     fn offset_limits(
         &mut self,
         span: &mut Span<Length>,
@@ -599,24 +600,44 @@ impl Reader<'_> {
             else {
                 continue;
             };
-            let along = travel.and_then(|travel| {
+            let name = self.offset_name(side);
+            let read = self.context.read;
+            let points = name.map_or_else(Vec::new, |name| read.measured(self.record, name));
+            let shown = travel.zip(name).and_then(|(travel, name)| {
                 let travel = if side == 0 {
                     travel
                 } else {
                     travel.map(|part| -part)
                 };
-                let measured = self.context.read.measured(self.record, DEPTHS[side][1]);
-                measured_along(&measured, travel)
+                if !points.is_empty() {
+                    return offset_witness::measured(&points, travel);
+                }
+                let Limit::ToGeometry { target, .. } = &**limit else {
+                    return None;
+                };
+                let distance = read.stored_length(self.record, name)?;
+                offset_witness::solid(self, target, travel, distance * 1000.0)
             });
-            let signed = along.and_then(|along| match distance.clone() {
-                distance if along => Some(distance),
-                Dimension::Literal(value) => Length::new(-value.get()).map(Dimension::Literal),
-                Dimension::Parameter(parameter) => Some(Dimension::Negated(parameter)),
-                Dimension::Negated(parameter) => Some(Dimension::Parameter(parameter)),
+            if shown.is_some() && points.is_empty() {
+                // The solid shows the side, not the record.
+                self.inferred("definition.operation.value.span");
+            }
+            let signed = shown.and_then(|shown| {
+                let signed = match distance.clone() {
+                    distance if shown.beyond => distance,
+                    Dimension::Literal(value) => Dimension::Literal(Length::new(-value.get())?),
+                    Dimension::Parameter(parameter) => Dimension::Negated(parameter),
+                    Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+                };
+                Some(if shown.translated {
+                    LimitOffset::Translated(signed)
+                } else {
+                    LimitOffset::Distance(signed)
+                })
             });
             match (&mut **limit, signed) {
                 (Limit::ToGeometry { offset, .. }, Some(signed)) => {
-                    *offset = Some(LimitOffset::Translated(signed));
+                    *offset = Some(signed);
                     native_options.remove(&face_offset(side));
                 }
                 _ => {
@@ -625,6 +646,20 @@ impl Reader<'_> {
                 }
             }
         }
+    }
+
+    /// The name of the dimension that holds the offset of the end `side`: that
+    /// of its depth, else the one dimension of the record.
+    fn offset_name(&self, side: usize) -> Option<&str> {
+        let parameters = &self.record.parameters;
+        let depth = DEPTHS[side]
+            .into_iter()
+            .find(|name| parameters.contains_key(*name));
+        depth.or_else(|| {
+            let mut names = parameters.keys();
+            let name = names.next().filter(|_| names.next().is_none())?;
+            Some(name.as_str())
+        })
     }
 
     /// The draft `D3` of an extrude of one direction, whose sense the solid
@@ -1304,24 +1339,6 @@ fn face_offset(side: usize) -> CodecName {
     }
 }
 
-/// Whether the vector between the points of every one of `measured` runs along
-/// `travel`, or every one against it.
-fn measured_along(measured: &[([f64; 3], [f64; 3])], travel: [f64; 3]) -> Option<bool> {
-    let mut sides = measured.iter().map(|(start, end)| {
-        let vector = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
-        let length = vector.iter().map(|part| part * part).sum::<f64>().sqrt();
-        let along = vector
-            .iter()
-            .zip(travel)
-            .map(|(part, travel)| part * travel)
-            .sum::<f64>();
-        (length > 0.0 && along.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length)
-            .then_some(along > 0.0)
-    });
-    let first = sides.next()??;
-    sides.all(|side| side == Some(first)).then_some(first)
-}
-
 /// The point at `point_m`, in metres, in the model's millimetres.
 fn model_point([x, y, z]: [f64; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0))
@@ -1363,23 +1380,6 @@ fn length(value: f64) -> Option<Length> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_points_of_an_offset_give_its_side_where_they_lie_on_the_travel() {
-        let up = [0.0, 0.0, 1.0];
-        let from = [0.01, 0.02, 0.03];
-        let to = |rise: f64| (from, [0.01, 0.02, 0.03 + rise]);
-        for (measured, along) in [
-            (vec![to(0.002)], Some(true)),
-            (vec![to(-0.002), to(-0.002)], Some(false)),
-            (vec![to(0.002), to(-0.002)], None),
-            (vec![(from, [0.011, 0.02, 0.032])], None),
-            (vec![to(0.0)], None),
-            (Vec::new(), None),
-        ] {
-            assert_eq!(measured_along(&measured, up), along);
-        }
-    }
 
     #[test]
     fn unread_termination_has_a_specific_loss() {
