@@ -27,6 +27,7 @@ const EARLIER_FRAME: &str = "feature.hem-earlier-frame-assumed";
 const PLAIN: Hem = Hem {
     version: 7,
     other_type: false,
+    unclosed: false,
     position: AT_EDGE,
     flipped: false,
     form: OPEN,
@@ -94,6 +95,23 @@ fn a_hem_before_version_seven_states_its_form_under_a_loss() {
         let hem = Hem { version, ..PLAIN };
         assert_form(hem, "open", &[("length", 8.0), ("gap", 2.0)]);
     }
+}
+
+#[test]
+fn an_earlier_hem_whose_frame_closes_in_no_grammar_keeps_its_values() {
+    let open = Hem {
+        version: 6,
+        unclosed: true,
+        ..PLAIN
+    };
+    assert_form(open, "open", &[("length", 8.0), ("gap", 2.0)]);
+    let teardrop = Hem {
+        form: TEARDROP,
+        radius: Some(4.0),
+        ..open
+    };
+    let values = [("radius", 4.0), ("length", 8.0), ("gap", 2.0)];
+    assert_form(teardrop, "teardrop", &values);
 }
 
 #[test]

@@ -55,20 +55,22 @@ fn an_earlier_hem_whose_word_names_no_form_of_its_owners_takes_the_form_they_giv
         gap: length_mm(1.0),
     };
     let [rolled, teardrop] = rolled_and_teardrop().map(|(owners, form)| (owners, None, form));
-    for (owners, shown, expected) in [
-        rolled,
-        teardrop,
-        (GAP_LENGTH, Some(DesignHemGapForm::Open), open),
+    let gap_length = (GAP_LENGTH, Some(DesignHemGapForm::Open), open);
+    for ((owners, shown, expected), frame) in [
+        (rolled, DesignHemFrame::Earlier),
+        (teardrop, DesignHemFrame::Earlier),
+        (gap_length, DesignHemFrame::Fixed),
     ] {
         let mut document = hem_document(DesignHemForm::Unknown(5), owners, shown);
         let scope = &mut document.records.design_parameter_scopes[0];
         let DesignScopePayloadMut::Hem(Some(hem)) = scope.payload_mut() else {
             panic!("expected a hem scope")
         };
-        hem.frame_assumed = true;
+        hem.frame = frame;
         let stated = document.stated();
         assert_eq!(*hem_form(&stated), expected);
         assert!(stated.noted(F3dLossCode::HemFormAssumed));
+        assert!(stated.noted(F3dLossCode::HemEarlierFrameAssumed));
         assert_eq!(
             sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:hem_form")],
             NativeOption::Integer(Dimension::Literal(5))

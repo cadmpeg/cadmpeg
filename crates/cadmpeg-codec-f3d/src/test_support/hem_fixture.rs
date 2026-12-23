@@ -23,6 +23,9 @@ pub(crate) struct Hem {
     pub(crate) version: u32,
     /// Whether the scope is registered under another type.
     pub(crate) other_type: bool,
+    /// Whether the frame names its result and stores a zero separator, which
+    /// closes in no grammar.
+    pub(crate) unclosed: bool,
     pub(crate) position: u32,
     pub(crate) flipped: bool,
     pub(crate) form: u32,
@@ -96,11 +99,15 @@ pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
         body.extend_from_slice(&2_u32.to_le_bytes());
     }
     body.extend_from_slice(&[0; 6]);
-    // One null result, the separator, and the two groups.
+    // One result, the separator, and the two groups.
     body.extend_from_slice(&1_u32.to_le_bytes());
-    body.push(0);
+    if hem.unclosed {
+        push_reference_u64(&mut body, u64::from(WRAPPER));
+    } else {
+        body.push(0);
+    }
     body.extend_from_slice(&0_u32.to_le_bytes());
-    body.extend_from_slice(&1_u32.to_le_bytes());
+    body.extend_from_slice(&u32::from(!hem.unclosed).to_le_bytes());
     push_reference_u64(&mut body, u64::from(AGGREGATE_GROUP));
     body.extend_from_slice(&[0; 12]);
     body.extend_from_slice(&1_u32.to_le_bytes());

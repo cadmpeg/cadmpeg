@@ -40,7 +40,8 @@ use crate::records::feature::sheet_metal::fold::{DesignRefoldOperation, DesignUn
 use crate::records::feature::sheet_metal::{
     DesignBendPosition, DesignEdgeFlangeHeightExtent, DesignEdgeFlangeOperation,
     DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeSide, DesignHemForm,
-    DesignHemGapForm, DesignHemOperation, DesignSheetMetalHeightDatum, SheetMetalHemBendPosition,
+    DesignHemFrame, DesignHemGapForm, DesignHemOperation, DesignSheetMetalHeightDatum,
+    SheetMetalHemBendPosition,
 };
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
@@ -885,11 +886,13 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
             None => stored.form,
         }
     };
-    if stored.frame_assumed {
-        source.assume(
-            F3dLossCode::HemEarlierFrameAssumed,
-            "the scope is no version-7 record, and the operation after its form word is read in the layout of an edge flange before version 7 (DR-09A)",
-        );
+    let frame = match stored.frame {
+        DesignHemFrame::VersionSeven => None,
+        DesignHemFrame::Earlier => Some("the scope is no version-7 record, and the operation after its form word is read in the layout of an edge flange before version 7 (DR-09A)"),
+        DesignHemFrame::Fixed => Some("the frame closes in no known grammar of a hem, and its values are read at the places of an edge flange with one result before version 7 (DR-09A)"),
+    };
+    if let Some(assumed) = frame {
+        source.assume(F3dLossCode::HemEarlierFrameAssumed, assumed);
     }
     if form != stored.form {
         if let DesignHemForm::Unknown(code) = stored.form {
@@ -900,7 +903,7 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
         }
         source.assume(
             F3dLossCode::HemFormAssumed,
-            "the form word is 0, or it names no form of these parameters in a scope that is no version-7 record, and the form is taken from the parameters and the bends of the hem (DR-09A)",
+            "the form word is 0, or it names no form of these parameters in a frame that is assumed, and the form is taken from the parameters and the bends of the hem (DR-09A)",
         );
     }
     if shown.is_some() {

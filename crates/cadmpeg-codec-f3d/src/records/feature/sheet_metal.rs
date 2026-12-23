@@ -794,6 +794,25 @@ impl DesignHemParameterOwners {
     }
 }
 
+/// The layout that a `Hem` operation is read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignHemFrame {
+    /// The grammar of a version-7 record.
+    VersionSeven,
+    /// The grammar of an `EdgeFlange` before version 7.
+    Earlier,
+    /// The places of an [`Self::Earlier`] frame with one result, in a frame
+    /// that closes in neither grammar.
+    Fixed,
+}
+
+impl DesignHemFrame {
+    pub(crate) fn is_assumed(self) -> bool {
+        self != Self::VersionSeven
+    }
+}
+
 /// The form word of a sheet-metal `Hem` scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -873,9 +892,8 @@ pub(crate) struct DesignHemOperation {
     pub(crate) thickness_copy: PositiveReal,
     /// Byte offset of `thickness_copy`.
     pub(crate) thickness_copy_offset: u64,
-    /// Whether the frame is of no version-7 record, so its tail is read by
-    /// analogy with an `EdgeFlange`.
-    pub(crate) frame_assumed: bool,
+    /// The layout that the operation is read in.
+    pub(crate) frame: DesignHemFrame,
     /// The stored form.
     pub(crate) form: DesignHemForm,
     /// The form that the bends of its state show, where
@@ -916,8 +934,7 @@ struct DesignHemOperationWire {
     thickness_copy: f64,
     /// Byte offset of `thickness_copy`.
     thickness_copy_offset: u64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    frame_assumed: bool,
+    frame: DesignHemFrame,
     form: DesignHemForm,
     /// The form that the bends of its state show, for a gap-and-length hem
     /// that stores none.
@@ -933,7 +950,7 @@ impl DesignHemOperation {
     /// Whether the parameters and the bends of the hem select its form.
     pub(crate) fn form_is_derived(&self) -> bool {
         self.form
-            .is_derived(&self.parameter_owners, self.frame_assumed)
+            .is_derived(&self.parameter_owners, self.frame.is_assumed())
     }
 
     /// Whether the bends of the hem select its form: its word names none, and
@@ -978,7 +995,7 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
             thickness_copy: PositiveReal::new(wire.thickness_copy)
                 .ok_or("thickness_copy must be positive and finite")?,
             thickness_copy_offset: wire.thickness_copy_offset,
-            frame_assumed: wire.frame_assumed,
+            frame: wire.frame,
             form: wire.form,
             gap_form: wire.gap_form,
         };
@@ -1003,7 +1020,7 @@ impl From<DesignHemOperation> for DesignHemOperationWire {
             settings_record_index: record.settings_record_index,
             thickness_copy: record.thickness_copy.get(),
             thickness_copy_offset: record.thickness_copy_offset,
-            frame_assumed: record.frame_assumed,
+            frame: record.frame,
             form: record.form,
             gap_form: record.gap_form,
         }

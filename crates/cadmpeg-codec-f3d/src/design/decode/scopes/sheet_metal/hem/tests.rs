@@ -1,6 +1,7 @@
-use super::exact_hem_operation;
+use super::{exact_hem_operation, fixed_hem_operation};
 use crate::records::feature::sheet_metal::{
-    DesignHemForm, DesignHemOperation, DesignHemParameterOwners, SheetMetalHemBendPosition,
+    DesignHemForm, DesignHemFrame, DesignHemOperation, DesignHemParameterOwners,
+    SheetMetalHemBendPosition,
 };
 use cadmpeg_core::decode::View;
 
@@ -83,7 +84,28 @@ impl Hem {
         self.read_bytes(&self.bytes())
     }
 
+    /// Read `bytes`, filled up to the length `len` of the primary frame, by
+    /// that length.
+    fn read_fixed(self, bytes: &[u8], len: usize) -> Option<DesignHemOperation> {
+        let mut bytes = bytes.to_vec();
+        bytes.resize(len + self.header_shift, 0);
+        fixed_hem_operation(
+            View::over_retained(&bytes),
+            &self.references(),
+            &self.kinds(),
+        )
+    }
+
     fn read_bytes(self, bytes: &[u8]) -> Option<DesignHemOperation> {
+        exact_hem_operation(
+            View::over_retained(bytes),
+            Some(self.version),
+            &self.references(),
+            &self.kinds(),
+        )
+    }
+
+    fn references(self) -> Vec<u32> {
         let mut references = vec![
             AGGREGATE_GROUP,
             AGGREGATE_GROUP + 3,
@@ -94,16 +116,14 @@ impl Hem {
         ];
         references.extend(self.owners.into_iter().flatten());
         references.sort_unstable();
-        let has_kind = |record: u32, kind: &str| {
+        references
+    }
+
+    fn kinds(self) -> impl Fn(u32, &str) -> bool {
+        move |record, kind| {
             let slot = self.owners.iter().position(|owner| *owner == Some(record));
             slot.is_some_and(|slot| KINDS[slot] == kind)
-        };
-        exact_hem_operation(
-            View::over_retained(bytes),
-            Some(self.version),
-            &references,
-            &has_kind,
-        )
+        }
     }
 }
 
@@ -127,7 +147,7 @@ fn a_hem_reads_its_slots_under_each_version_shift_and_result_count() {
                 );
                 assert_eq!(operation.edge_group_record_index.get(), EDGE_GROUP);
                 assert_eq!(operation.form, DesignHemForm::Open);
-                assert_eq!(operation.frame_assumed, version != 7);
+                assert_eq!(operation.frame.is_assumed(), version != 7);
                 assert_eq!(operation.thickness_copy.get(), 0.25);
                 let bytes = hem.bytes();
                 let at = usize::try_from(operation.thickness_copy_offset).unwrap();
@@ -243,6 +263,40 @@ fn an_earlier_hem_whose_owners_disagree_with_its_word_leaves_the_form_to_them() 
         assert_eq!(operation.form, DesignHemForm::Unknown(form));
         assert!(operation.form_is_derived());
         assert_eq!(operation.takes_gap_form(), takes_gap_form);
+    }
+}
+
+#[test]
+fn a_hem_frame_of_a_fixed_length_reads_where_its_grammar_does_not_close() {
+    for header_shift in [0, 4] {
+        for (form, owners, len, thickness) in [
+            (1, OPEN.owners, 494, 71),
+            (2, [Some(301), None, None, Some(304), None], 494, 71),
+            (4, [None, Some(301), Some(304), Some(313), None], 515, 81),
+        ] {
+            let hem = Hem {
+                header_shift,
+                version: 6,
+                form,
+                owners,
+                ..OPEN
+            };
+            let bytes = hem.bytes();
+            let expected = DesignHemOperation {
+                frame: DesignHemFrame::Fixed,
+                ..hem.read_bytes(&bytes).expect("hem operation")
+            };
+            let base = super::OPERATION + header_shift + thickness;
+            // The zero run, the result count, the result trailer, the
+            // separator, the second zero run and the group count.
+            for offset in [8, 14, 29, 33, 48, 60] {
+                let mut other = bytes.clone();
+                other[base + offset] ^= 2;
+                assert!(hem.read_bytes(&other).is_none(), "{offset}");
+                assert_eq!(hem.read_fixed(&other, len), Some(expected), "{offset}");
+                assert!(hem.read_fixed(&other, len + 1).is_none());
+            }
+        }
     }
 }
 

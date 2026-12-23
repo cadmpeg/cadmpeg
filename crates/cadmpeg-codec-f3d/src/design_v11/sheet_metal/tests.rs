@@ -1008,7 +1008,7 @@ fn hem_document(
         settings_record_index: SETTINGS,
         thickness_copy: PositiveReal::new(0.25).unwrap(),
         thickness_copy_offset: 0,
-        frame_assumed: false,
+        frame: DesignHemFrame::VersionSeven,
         form,
         gap_form,
     })));

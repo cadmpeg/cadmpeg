@@ -75,7 +75,7 @@ fn hem_operand_indices_derive_from_groups_and_reject_wire_disagreement() {
     let wire = cadmpeg_core::json!({
         "edge_wrapper_record_index":1, "edge_group_record_index":2, "edge_operand_record_index":5,
         "aggregate_group_record_index":6, "aggregate_operand_record_index":9,
-        "parameter_owners":{"gap":10, "length":11}, "form":"open",
+        "parameter_owners":{"gap":10, "length":11}, "form":"open", "frame":"version_seven",
         "settings_record_index":12, "thickness_copy":0.25, "thickness_copy_offset":100,
         "bend_position": "adjacent", "flipped": false
     });
