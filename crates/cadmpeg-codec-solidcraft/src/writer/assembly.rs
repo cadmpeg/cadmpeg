@@ -627,7 +627,7 @@ mod tests {
         let mut occurrence = Occurrence::new(
             "test:model:occurrence#root".try_into().unwrap(),
             root,
-            cadmpeg_ir::transform::Transform::default(),
+            Some(cadmpeg_ir::transform::Transform::default()),
         );
         ir.model.occurrences.push(occurrence.clone());
         assert!(AssemblyPlan::build(&ir).is_ok());

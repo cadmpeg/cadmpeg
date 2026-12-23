@@ -1388,7 +1388,7 @@ fn a_nested_component_stays_where_another_placement_reaches_it() {
         .push(direct.clone());
     ir.model
         .occurrences
-        .push(Occurrence::new(direct, child, Transform::default()));
+        .push(Occurrence::new(direct, child, Some(Transform::default())));
     ir.model.occurrences[0].suppressed = Some(true);
     ir.model.occurrences[1].suppressed = Some(true);
     let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
