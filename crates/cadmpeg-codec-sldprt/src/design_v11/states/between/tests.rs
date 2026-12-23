@@ -237,6 +237,7 @@ fn try_replayed_on(
             features,
             solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
             caps: None,
+            corner_breaks: &BTreeMap::new(),
         };
         let at = after(&features[2]);
         let latest = named("fillet");
@@ -967,6 +968,7 @@ fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
             features: &features,
             solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
             caps: None,
+            corner_breaks: &BTreeMap::new(),
         };
         let at = after(&features[2]);
         let latest = BTreeMap::new();
@@ -1155,6 +1157,7 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
             features: &features,
             solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
             caps: None,
+            corner_breaks: &BTreeMap::new(),
         };
         let at = after(&features[2]);
         let latest = named("fillet");
@@ -1360,6 +1363,7 @@ fn ahead_refills_past_old_done_cap_and_matches_serial() {
             features: &features,
             solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
             caps: None,
+            corner_breaks: &BTreeMap::new(),
         };
         let at = after(&features[2]);
         let latest = named("fillet");

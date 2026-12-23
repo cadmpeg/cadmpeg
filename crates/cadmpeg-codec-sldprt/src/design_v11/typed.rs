@@ -26,7 +26,7 @@ use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{ops, sheet_metal, sketch, swept};
+use super::{break_corner, ops, sheet_metal, sketch, swept};
 use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
@@ -73,6 +73,8 @@ pub(super) struct Typed<'a> {
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
+    /// What the records of the break corners state.
+    pub(super) corner_breaks: break_corner::Stated,
 }
 
 impl Typed<'_> {
@@ -244,6 +246,7 @@ pub(super) fn project<'a>(
         .into_iter()
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
     operations.bound.extend(walls);
+    let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
@@ -417,6 +420,7 @@ pub(super) fn project<'a>(
         active,
         named,
         inferred: operations.inferred,
+        corner_breaks,
     })
 }
 
