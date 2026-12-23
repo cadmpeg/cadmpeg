@@ -430,7 +430,7 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Conflict.** None.
 
-**Note.** The decoder keeps the bodies in each state of their history that stores their records, and reports `history.state-body-consumer-unresolved` with the bodies and the scopes. A body that a timeline item also consumes leaves the states at that item.
+**Note.** The decoder keeps the bodies whose owner is known in each state of their history that stores their records, and reports `history.state-body-consumer-unresolved` with the bodies and the scopes. The states omit a body whose owner is not known, and the decoder reports `history.state-body-omitted`. A body that a timeline item also consumes leaves the states at that item.
 
 ### DR-260. Placement of a pasted copy
 

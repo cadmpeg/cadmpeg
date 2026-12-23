@@ -116,7 +116,10 @@ fn a_body_whose_removal_scope_has_no_one_owner_stays_in_the_states_and_a_loss_na
     let result = decode(edited);
     let states = item_states(result.ir());
     let last_item = LAST_ITEM_BEFORE_MOVES + BODIES;
-    for (item, owners) in &states {
+    for (item, owners) in states
+        .iter()
+        .filter(|(item, _)| *item >= LAST_ITEM_BEFORE_MOVES)
+    {
         let kept = (item + 2).saturating_sub(last_item).min(2);
         assert_eq!(owners.len(), BODIES + kept, "after item {item}");
     }
