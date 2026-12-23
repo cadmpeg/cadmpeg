@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Lookups by name in a decoded design, and checks against its native record.
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};

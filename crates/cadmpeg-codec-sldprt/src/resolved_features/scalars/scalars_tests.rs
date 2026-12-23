@@ -541,32 +541,32 @@ fn indexed_feature_objects_match_the_linear_scans() {
     };
     let lane = FeatureInputLane {
         names: (0u32..400)
-            .map(|index| FeatureInputName {
-                ordinal: index,
-                object_id: if next(4) == 0 {
+            .map(|index| {
+                let offset = u64::from(next(2_000));
+                let object_id = if next(4) == 0 {
                     None
                 } else {
                     ObjectId::from_value(next(600))
-                },
-                ..input_name(
-                    &format!("name#{index}"),
-                    "lane",
-                    u64::from(next(2_000)),
-                    &format!("F{}", next(400)),
-                )
+                };
+                let value = format!("F{}", next(400));
+                FeatureInputName {
+                    ordinal: index,
+                    object_id,
+                    ..input_name(&format!("name#{index}"), "lane", offset, &value)
+                }
             })
             .collect(),
         ..feature_lane("lane", vec![0; PAYLOAD_LEN])
     };
     let mut features = (0u32..300)
         .map(|index| Feature {
-            name: format!("F{}", next(500)),
             source_id: match next(4) {
                 0 => None,
                 1 => Some(FeatureSource::Reserved),
                 _ => FeatureSource::from_value(next(800)),
             },
             ordinal: index,
+            name: format!("F{}", next(500)),
             ..bare_feature(&format!("feature#{index}"))
         })
         .collect::<Vec<_>>();

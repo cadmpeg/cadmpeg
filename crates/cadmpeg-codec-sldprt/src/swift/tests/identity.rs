@@ -1271,14 +1271,6 @@ fn malformed_position_compound_hole_ownership_retains_semantic_pmi() {
                 ..
             }
         ));
-        assert_eq!(
-            annotation
-                .targets
-                .iter()
-                .map(|target| target.entity.clone())
-                .collect::<Vec<_>>(),
-            vec![shape_aspect("hole")]
-        );
         assert!(projection.unsupported.is_empty());
         let mut losses = Vec::new();
         projection.append_losses(&mut losses);

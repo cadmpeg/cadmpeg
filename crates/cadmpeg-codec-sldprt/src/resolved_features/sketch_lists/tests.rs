@@ -143,8 +143,6 @@ fn arc_parts(geometry: Option<SketchGeometry>) -> (Point2, f64, f64, f64) {
     )
 }
 
-/// A point record is a point, whatever its u32 at +17 (`1` here, a curve
-/// code in a marker's roster).
 /// The sample line reads by point-record position, from `(10,0)` to `(0,10)`.
 #[track_caller]
 fn assert_reads_point_record_line(sample: &Sample) {
@@ -161,6 +159,8 @@ fn assert_reads_point_record_line(sample: &Sample) {
     );
 }
 
+/// A point record is a point, whatever its u32 at +17 (`1` here, a curve
+/// code in a marker's roster).
 #[test]
 fn point_records_supply_points() {
     let sample = sample();

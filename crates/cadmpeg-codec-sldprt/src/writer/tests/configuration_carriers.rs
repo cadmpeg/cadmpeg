@@ -81,7 +81,6 @@ fn two_configuration_part() -> Vec<u8> {
     source
 }
 
-/// Reconstruct the writer's configuration reading from the native records and design.
 #[test]
 fn geometry_edit_replaces_each_generated_configuration_partition() {
     let source = two_configuration_part();

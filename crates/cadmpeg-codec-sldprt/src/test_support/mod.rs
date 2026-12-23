@@ -301,6 +301,7 @@ pub(crate) fn assert_edit_declined(
     assert!(error.contains(reason), "{error}");
 }
 
+#[track_caller]
 pub(crate) fn decode_bytes(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
@@ -346,6 +347,7 @@ pub(crate) fn set_dimension(ir: &mut CadIr, name: &str, value: f64, unit: UnitSy
 }
 
 /// Sets the dimension `name` to `millimetres` and writes the document back.
+#[track_caller]
 pub(crate) fn write_with_dimension(
     decoded: &mut cadmpeg_test_support::EditableDecodeResult,
     name: &str,
@@ -357,6 +359,7 @@ pub(crate) fn write_with_dimension(
 
 /// Moves the first point of the document to `moved` of its position and returns
 /// the document written with an authored native envelope.
+#[track_caller]
 pub(crate) fn write_with_moved_point(
     decoded: &mut cadmpeg_test_support::EditableDecodeResult,
     moved: impl FnOnce(cadmpeg_ir::math::Point3) -> cadmpeg_ir::math::Point3,

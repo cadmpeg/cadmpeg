@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 
 /// Writes at `marker` a compact edge vector whose one entry has the token
 /// `token`, a signature of `fill` bytes and the identifier `local_id`.
-fn put_face_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local_id: u32) {
+fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local_id: u32) {
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
     payload[marker + 18..marker + 22].copy_from_slice(&[token, 0x80, 0, 0]);
     payload[marker + 22..marker + 34].fill(fill);
@@ -145,7 +145,7 @@ fn compact_extrusion_to_face_requires_a_single_face_reference_child() {
     payload[35..46].copy_from_slice(&[0x2d, 0x80, 0x2b, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
     payload[88..92].copy_from_slice(&1u32.to_le_bytes());
     payload[92..96].copy_from_slice(&[0, 2, 0, 0]);
-    put_face_vector(&mut payload, 100, 0x32, 1, 7);
+    put_edge_vector(&mut payload, 100, 0x32, 1, 7);
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, 0, payload.len())
             .expect("parse the compact extrusion termination at a face"),
@@ -298,7 +298,7 @@ fn compact_extrusion_to_face_accepts_the_legacy_end_spec_token() {
     payload[35..46].copy_from_slice(&[0x2d, 0x80, 0x2b, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
     payload[88..92].copy_from_slice(&1u32.to_le_bytes());
     payload[92..96].copy_from_slice(&[0, 2, 0, 0]);
-    put_face_vector(&mut payload, 100, 0x32, 1, 7);
+    put_edge_vector(&mut payload, 100, 0x32, 1, 7);
 
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, 0, payload.len())
@@ -329,7 +329,7 @@ fn compact_extrusion_to_face_accepts_a_declared_width_two_child() {
     let marker = 160;
     payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
-    put_face_vector(&mut payload, marker, 0x32, 1, 7);
+    put_edge_vector(&mut payload, marker, 0x32, 1, 7);
 
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, 0, payload.len())
@@ -443,7 +443,7 @@ fn compact_extrusion_to_face_prefers_a_modern_marker_over_a_legacy_body_alias() 
     let marker = body + 140;
     payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
-    put_face_vector(&mut payload, marker, 0x33, 3, 9);
+    put_edge_vector(&mut payload, marker, 0x33, 3, 9);
 
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, anchor, payload.len())
@@ -470,7 +470,7 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
     for (marker, signature) in [(220usize, 1u8), (400, 2)] {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
-        put_face_vector(&mut payload, marker, 0x32, signature, 7);
+        put_edge_vector(&mut payload, marker, 0x32, signature, 7);
     }
     let feature = |id: &str, source_id: &str, kind: &str, input_class: &str| Feature {
         xml_tag: if kind == "Sketch" {
@@ -879,16 +879,12 @@ fn compact_extrusion_through_all_accepts_a_dimensioned_traversal_body() {
 
 #[test]
 fn compact_extrusion_mid_plane_requires_the_dimension_child() {
-    let dimension_tail = |payload: &mut Vec<u8>| {
-        push_child_block(payload);
-    };
-
     let mut payload = vec![0; 26];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     payload[4] = 1;
     payload[18] = 6;
     payload.extend_from_slice(&[0x6a, 0x81]);
-    dimension_tail(&mut payload);
+    push_child_block(&mut payload);
     assert!(compact_extrusion_mid_plane_at(&payload, 0));
 
     payload[18] = 5;
@@ -1101,10 +1097,6 @@ fn compact_extrusion_blind_requires_code_zero_and_the_dimension_child() {
 
 #[test]
 fn compact_extrusion_through_all_both_accepts_both_carriers() {
-    let dimension_tail = |payload: &mut Vec<u8>| {
-        push_child_block(payload);
-    };
-
     // Traversal carrier: first-direction code 1 with second-direction 1.
     let mut payload = vec![0; 104];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
@@ -1135,7 +1127,7 @@ fn compact_extrusion_through_all_both_accepts_both_carriers() {
     payload[18] = 9;
     payload[22] = 1;
     payload.extend_from_slice(&[0x6a, 0x81]);
-    dimension_tail(&mut payload);
+    push_child_block(&mut payload);
     assert!(compact_extrusion_through_all_both_at(&payload, 0));
     payload[22] = 0;
     assert!(!compact_extrusion_through_all_both_at(&payload, 0));
