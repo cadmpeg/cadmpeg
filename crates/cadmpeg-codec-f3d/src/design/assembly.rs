@@ -357,6 +357,7 @@ impl RigidGroupLocatorLayout {
         use crate::layout::assembly_ordinary_rigid_group_identity_locator as ordinary_identity;
         use crate::layout::assembly_typed_rigid_group_identity_locator as typed_identity;
         use crate::layout::assembly_typed_rigid_group_matrix_locator as typed_matrix;
+        use crate::layout::assembly_wide_null_identity_87 as wide_null_identity;
         use crate::layout::assembly_wide_null_matrix_locator as wide_null;
         use crate::layout::assembly_wide_operand_path_identity_locator as wide_identity;
         use crate::layout::assembly_wide_operand_path_locator as wide;
@@ -464,6 +465,16 @@ impl RigidGroupLocatorLayout {
                 wide_null::WRAPPER_REFERENCE,
                 wide_null::DISCRIMINATOR,
                 wide_null::ZERO_TAIL,
+            ),
+            (5, wide_null_identity::LEN) if assemble => (
+                false,
+                None,
+                wide_null_identity::IDENTITY_FLAG,
+                None,
+                wide_null_identity::SCOPE_BACKLINK,
+                wide_null_identity::WRAPPER_REFERENCE,
+                wide_null_identity::DISCRIMINATOR,
+                wide_null_identity::ZERO_TAIL,
             ),
             (5, wide_identity::LEN) => (
                 false,
@@ -1075,7 +1086,11 @@ pub(crate) fn project_assembly_joints_with_paths(
                 if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
                     || compact_placement_as_built_scope(scope)
                 {
-                    assumed_active += usize::from(activation.is_none()) + members.joints.len();
+                    // A feature that its scope or its configuration states as
+                    // suppressed is not assumed active.
+                    if scope.stated_suppression().or(scope.configured_suppression) != Some(true) {
+                        assumed_active += usize::from(activation.is_none()) + members.joints.len();
+                    }
                 }
                 if activation.is_some_and(|activation| {
                     activation.suppressed.value
@@ -1296,15 +1311,30 @@ enum JointMotionKind {
 pub(crate) fn conflicting_rotation_limits(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
-    matches!(motion.freedoms.as_slice(), [freedom] if matches!(freedom.value, 0..=2))
-        && motion.limits.as_ref().is_some_and(|lanes| {
+    match motion.freedoms.as_slice() {
+        [freedom] => conflicting_rotation_lane(
+            freedom.value,
+            motion.entry_words.first(),
+            motion.limits.as_ref(),
+        ),
+        _ => false,
+    }
+}
+
+/// Whether a rotation stores limits in its lane of the joint record and, in its
+/// freedom entry, a maximum that the maximum of the lane does not equal.
+pub(crate) fn conflicting_rotation_lane(
+    code: u32,
+    entry: Option<&crate::records::feature::joint_motion::DesignJointFreedomWord>,
+    lanes: Option<&crate::records::feature::joint_motion::DesignJointLimitLanes>,
+) -> bool {
+    matches!(code, 0..=2)
+        && lanes.is_some_and(|lanes| {
             lanes.first_flag == 1
                 && lanes.second_flag == 1
-                && motion
-                    .entry_words
-                    .iter()
-                    .filter_map(|entry| entry.maximum)
-                    .any(|maximum| maximum.to_bits() != lanes.maximum.to_bits())
+                && entry
+                    .and_then(|entry| entry.maximum)
+                    .is_some_and(|maximum| maximum.to_bits() != lanes.maximum.to_bits())
         })
 }
 
@@ -1981,6 +2011,13 @@ mod tests {
         assert_eq!(layout.transform, Some(58));
         assert!(layout.null_construction);
         assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 214).is_none());
+        assert!(super::RigidGroupLocatorLayout::admit(registered, 87).is_none());
+        let identity = super::RigidGroupLocatorLayout::admit_assemble(registered, 87).unwrap();
+        assert_eq!(identity.offsets(), (87, 59, 70, 81, 85));
+        assert_eq!((identity.identity_flag, identity.transform), (57, None));
+        assert!(identity.null_construction);
+        assert!(super::RigidGroupLocatorLayout::admit_assemble(registered, 77).is_none());
+        assert!(super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 87).is_none());
         assert_eq!(
             super::RigidGroupLocatorLayout::admit_assemble(Some((guid, 4)), 215)
                 .unwrap()
@@ -3149,6 +3186,7 @@ mod tests {
                     word: 1,
                     maximum: Some(0.0),
                     value: Some(0.0),
+                    expression: None,
                 },
             );
             let projected = project(&[zero_lane]);
