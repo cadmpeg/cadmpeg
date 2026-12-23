@@ -1602,7 +1602,7 @@ pub(crate) enum ChordConflict {
     /// The record's arc, placed in the sketch, ends off its endpoint point
     /// records.
     MissesChord,
-    /// The record has sense `1` or `-1` and selector bit 0 set (open item
+    /// The record has a line or arc sense and selector bit 0 set (open item
     /// EV-27).
     OpenSelector,
     /// The record has sense `1` or `-1`, no four i32 `-2` after its centre
@@ -1631,7 +1631,7 @@ impl std::fmt::Display for ChordConflict {
                 "states an arc that, placed in the sketch, ends off its endpoint point records",
             ),
             Self::OpenSelector => f.write_str(
-                "states an arc sense with selector bit 0 set, whose indices are open item EV-27",
+                "states a curve sense with selector bit 0 set, whose indices are open item EV-27",
             ),
             Self::Ellipse => f.write_str(
                 "states an ellipse: sense `1` or `-1` without the four i32 `-2` after its centre index",
@@ -1986,7 +1986,8 @@ pub(crate) fn unchecked_record_conflict(
 }
 
 /// The conflict of a curve record that [`curve_form`] does not read: `None`
-/// when the low half of its sense word is `0`, [`ChordConflict::Unchecked`]
+/// when the low half of its sense word is `0` and selector bit 0 is clear,
+/// [`ChordConflict::Unchecked`]
 /// for a spline that reads, [`ChordConflict::SplineUnread`] for one that does
 /// not ([`spline_failure`]), and otherwise by its sense word and selector.
 fn unread_form_conflict(
@@ -2000,7 +2001,8 @@ fn unread_form_conflict(
         return Some(ChordConflict::LineUnbounded);
     };
     if sense & LINE_TYPE_MASK == 0 {
-        return None;
+        return (record_selector(payload, offset)? & SELECTOR_OPEN_BIT != 0)
+            .then_some(ChordConflict::OpenSelector);
     }
     if spline_record(payload, offset, classes).is_some() {
         return Some(match spline_failure(payload, lists, offset, classes) {

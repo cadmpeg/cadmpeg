@@ -3,11 +3,13 @@
 mod spatial;
 
 use super::face_property_is_admitted;
+use crate::feature::tests::{reference_list, segment, test_header};
 use crate::feature::{
-    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, FACE_COLLECTION_TYPE,
-    FACE_ITEM_TYPE,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
+    PmDcPatternFeaturePayload, CIRCULAR_PATTERN_FEATURE_TYPE, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE,
 };
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList, PmDcU32List};
+use crate::record_identity::{Located, RecordTypeId};
 use cadmpeg_core::serde_erase::json;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -680,5 +682,58 @@ fn a_state_0x2000_reference_without_a_joined_occurrence_has_no_checked_count() -
         super::checked_declared_count(&reference(2, 0)?, &joined),
         Some(1)
     );
+    Ok(())
+}
+
+/// The native-link findings of a circular pattern whose last tail word is
+/// `word`, in a segment that has no record at ordinal 7.
+fn circular_pattern_link_findings(word: PmDcReference) -> TestResult<usize> {
+    let mut property_slots = vec![PmDcReference::from_packed(0); 6];
+    property_slots.push(word);
+    let pattern = Located::new(
+        PmDcPatternFeaturePayload {
+            save_version_major: 20,
+            header: test_header(),
+            state: -1,
+            outline_value: 0,
+            properties: reference_list(&[]),
+            value: 0,
+            participants: reference_list(&[5]),
+            family: PmDcPatternFamily::Circular,
+            property_slots,
+            control: 0,
+            extension_values: Vec::new(),
+        },
+        RecordTypeId::from_bytes(CIRCULAR_PATTERN_FEATURE_TYPE),
+        segment(),
+        20,
+    );
+    let mut data = super::NativeData::empty();
+    for ordinal in [4, 20] {
+        data.records.push(json::from_value(cadmpeg_core::json!({
+            "id": format!("inventor:rse:record#generated-{ordinal}"),
+            "token": "generated", "ordinal": ordinal, "selector": 0, "type_index": 0,
+            "type_id": pattern.identity.type_id.as_str(),
+            "payload_offset": 0, "payload_len": 0, "payload_sha256": "0".repeat(64),
+            "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0".repeat(64)
+        }))?);
+    }
+    data.pm_dc_pattern_features.push(pattern);
+    let mut findings = Vec::new();
+    super::validate_features(&data, &mut findings);
+    Ok(findings
+        .iter()
+        .filter(|finding| {
+            finding.message == "Inventor PmDc pattern-feature record or reference does not resolve"
+        })
+        .count())
+}
+
+#[test]
+fn a_circular_count_word_is_not_a_record_link() -> TestResult {
+    let value = PmDcReference::new(8, false).ok_or("count word")?;
+    let reference = PmDcReference::new(8, true).ok_or("record reference")?;
+    assert_eq!(circular_pattern_link_findings(value)?, 0);
+    assert_eq!(circular_pattern_link_findings(reference)?, 1);
     Ok(())
 }

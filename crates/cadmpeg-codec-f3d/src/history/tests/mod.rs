@@ -29,3 +29,4 @@ mod recipe_transitions;
 mod projection_reuse;
 
 mod topology_projection;
+mod two_clause_recipes;

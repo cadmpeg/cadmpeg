@@ -15,7 +15,7 @@
 //! The CADIR writer leaves a record past a bound out the same way, without
 //! the part (§3.4).
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -80,6 +80,18 @@ impl Arena {
                 field: "scopes",
             }
         )
+    }
+
+    /// Whether this is an arena of stored states, whose records hold deltas.
+    fn holds_states(&self) -> bool {
+        self.is_evaluations()
+            || matches!(
+                self,
+                Self::Home {
+                    home: "process",
+                    field: "states",
+                }
+            )
     }
 
     /// Whether this is the arena of the design's stored states.
@@ -920,6 +932,9 @@ struct Cascade {
 struct Lazy {
     /// The stored states whose delta names each id, by id.
     stated: OnceCell<HashMap<String, BTreeSet<String>>>,
+    /// The ids that the stored states name as their deltas stand, or `None`
+    /// where a delta can have changed since they were read.
+    stated_now: RefCell<Option<HashSet<String>>>,
     /// The entries of the name table whose entity or name holds each id, by
     /// id.
     names: OnceCell<HashMap<String, BTreeSet<EntityRef>>>,
@@ -927,6 +942,33 @@ struct Lazy {
     /// codec whose stubs do not read. A removal only takes links from a
     /// stub, so each id a stub links later is among these.
     stub_links: OnceCell<Vec<(String, Option<HashSet<String>>)>>,
+}
+
+impl Lazy {
+    /// Records that a record of `arena` changes or goes.
+    fn touch(&self, arena: &Arena) {
+        if arena.holds_states() {
+            self.stated_now.replace(None);
+        }
+    }
+
+    /// Removes from `ids` each id that a stored state of `ir` names.
+    fn unname_stated(&self, ir: &CadIr, ids: &mut Vec<(Arena, String)>) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut stated = self.stated_now.borrow_mut();
+        let stated = stated.get_or_insert_with(|| {
+            let mut named_ids = BTreeSet::new();
+            for (_, delta) in stored(ir) {
+                if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
+                    named(&delta, &mut named_ids);
+                }
+            }
+            named_ids.into_iter().collect()
+        });
+        ids.retain(|(_, id)| !stated.contains(id));
+    }
 }
 
 impl Cascade {
@@ -1020,6 +1062,7 @@ fn unstate(
         unreached,
         ..
     } = cascade;
+    lazy.touch(&seed.arena);
     references.release(&seed.arena, &seed.id, left_out);
     let mut released = Released::new(format!("{}/{}", seed.arena, seed.id));
     released.marked.insert(seed.id.clone());
@@ -1103,6 +1146,7 @@ fn remove(
     if copies == 0 {
         return Ok(None);
     }
+    lazy.touch(&seed.arena);
     let mut released = Released::new(format!("{}/{}", seed.arena, seed.id));
     for (_, record) in &owned {
         released
@@ -1274,7 +1318,8 @@ fn drop_orphans(
     released: &mut Released,
 ) -> Result<(), CodecError> {
     loop {
-        let orphans = orphans(ctx, ir, unreached)?;
+        let mut orphans = orphans(ctx, ir, unreached)?;
+        lazy.unname_stated(ir, &mut orphans);
         if orphans.is_empty() {
             return Ok(());
         }
@@ -1291,7 +1336,7 @@ fn drop_orphans(
 }
 
 /// Each carrier, edge, and vertex that [`unreached`] finds, other than those
-/// of `before` and those a stored state names.
+/// of `before`.
 fn orphans(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -1299,14 +1344,6 @@ fn orphans(
 ) -> Result<Vec<(Arena, String)>, CodecError> {
     let mut orphans = unreached(ctx, ir)?;
     orphans.retain(|id| !before.contains(id));
-    if orphans.is_empty() {
-        return Ok(Vec::new());
-    }
-    for (_, delta) in stored(ir) {
-        if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
-            unname(&delta, &mut orphans);
-        }
-    }
     let geometry = &ir.geometry;
     Ok(orphans
         .into_iter()
@@ -1553,27 +1590,6 @@ fn owned(ir: &CadIr, arena: &Arena, id: &str) -> Vec<(Arena, String)> {
         .collect()
 }
 
-/// Removes from `ids` each id `value` names, as a value or as a key.
-fn unname(value: &serde_json::Value, ids: &mut BTreeSet<String>) {
-    match value {
-        serde_json::Value::String(text) => {
-            ids.remove(text.as_str());
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                unname(item, ids);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            for (key, item) in map {
-                ids.remove(key.as_str());
-                unname(item, ids);
-            }
-        }
-        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
-    }
-}
-
 /// Marks each shell and body of `parents` the document holds: it no longer
 /// states each of its children (§5.6, Unstated children).
 pub(crate) fn mark_parents(ir: &mut CadIr, parents: &[String], marked: &mut BTreeSet<String>) {
@@ -1619,6 +1635,7 @@ fn release(
             drops.entry(arena).or_default().insert(id);
         }
         for (arena, id) in references.naming(&gone) {
+            lazy.touch(arena);
             let held = stated_ids(ir, arena, id);
             let unheld: BTreeSet<String>;
             let here = if held.is_empty() {
@@ -1669,6 +1686,7 @@ fn release(
         }
         let mut next = BTreeSet::new();
         for (arena, ids) in drops {
+            lazy.touch(&arena);
             let parents: Vec<String> = ids.iter().flat_map(|id| parents(ir, &arena, id)).collect();
             close_rings(ir, &arena, &ids);
             for id in &ids {

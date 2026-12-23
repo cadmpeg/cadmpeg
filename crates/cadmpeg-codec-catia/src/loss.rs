@@ -242,6 +242,8 @@ pub(crate) enum CatiaLossCode {
     DesignRollbackUnread,
     /// Sketches are stated without their entities.
     DesignSketchEntitiesUnread,
+    /// Extrudes take every contour of their profile sketch.
+    DesignProfileContoursAssumed,
     /// Sketch constraints of a kind other than native are not restated.
     DesignSketchConstraintsUnstated,
     /// Materials, unbound NURBS caches, and document metadata were not transferred.
@@ -403,6 +405,7 @@ impl CatiaLossCode {
             Self::DesignSetsUnlisted => "design.sets-unlisted",
             Self::DesignRollbackUnread => "design.rollback-unread",
             Self::DesignSketchEntitiesUnread => "design.sketch-entities-unread",
+            Self::DesignProfileContoursAssumed => "design.profile-contours-assumed",
             Self::DesignSketchConstraintsUnstated => "design.sketch-constraints-unstated",
             Self::AttributesMaterialsMetadataNotTransferred => {
                 "attributes.materials-metadata-not-transferred"
@@ -464,6 +467,7 @@ impl CatiaLossCode {
             | Self::TopologySheetComponentsInferred
             | Self::HistoryObjectListEndAssumed
             | Self::HistoryParameterLiteralAssumed
+            | Self::DesignProfileContoursAssumed
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingConstructionReadingInferred
             | Self::GeometryRollingOffsetReadingInferred
@@ -691,6 +695,7 @@ mod tests {
                 "design.sets-unlisted",
                 "design.rollback-unread",
                 "design.sketch-entities-unread",
+                "design.profile-contours-assumed",
                 "design.sketch-constraints-unstated",
                 "attributes.materials-metadata-not-transferred",
                 "attributes.dimension-quantity-unresolved",
