@@ -46,24 +46,26 @@ pub(super) fn operand_brep_history_state_pair<'a>(
 }
 
 /// One loss for each body-recipe operand whose history the BREP of its
-/// candidate faces selects.
+/// candidate faces selects, with the position of the operand.
 pub(crate) fn inferred_history_losses(
     operands: &[DesignBodyRecipeOperand],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
-) -> Vec<LossNote> {
+) -> Vec<(usize, LossNote)> {
     operands
         .iter()
-        .filter_map(|operand| {
+        .enumerate()
+        .filter_map(|(position, operand)| {
             let ((history, state, previous), inferred) =
                 super::body_recipe_operands::body_recipe_operand_history_pair(
                     operand, scopes, histories,
                 )?;
             inferred.then(|| {
-                F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
+                let loss = F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
                     "body-recipe operand {}: its state pair {} -> {} occurs in several histories; it reads {}, whose BREP holds every candidate face of the operand.",
                     operand.id, previous.state_id, state.state_id, history.id
-                ))
+                ));
+                (position, loss)
             })
         })
         .collect()

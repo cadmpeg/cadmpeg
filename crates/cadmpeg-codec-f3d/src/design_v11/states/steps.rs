@@ -51,7 +51,7 @@ pub(crate) type CompactStepPayload = (Box<StateDelta>, Target);
 /// Immutable context shared across segment workers to compact consecutive state
 /// deltas in parallel.
 pub(crate) struct StepCompactor<'a> {
-    head_records: &'a Topology,
+    head_sparse: &'a Topology,
     current_records: &'a Topology,
     versions: &'a Versions<'a>,
     names: &'a HashSet<&'a str>,
@@ -105,7 +105,7 @@ impl WalkStepCompactor for StepCompactor<'_> {
             before,
             &curr.records,
             Geometry {
-                head: self.head_records,
+                head: self.head_sparse,
                 current: self.current_records,
             },
             self.versions,
@@ -224,7 +224,9 @@ pub(crate) struct Stepper<'c, 'r> {
     repeated: Vec<bool>,
     revisions: BTreeMap<i64, Revisions>,
     revision_work: std::rc::Rc<cadmpeg_core::decode::WorkBudget>,
-    head_records: Topology,
+    head_records: Option<Topology>,
+    /// Records of the head that differ from their current-geometry version.
+    head_sparse: Topology,
     /// The sequence number of the head's records.
     head_sequence: u64,
     empty: Topology,
@@ -329,15 +331,46 @@ impl Sink for Stepper<'_, '_> {
     }
 
     fn head(&mut self, records: Topology, sequence: u64) {
-        self.head_sequence = sequence;
-        self.differs = !super::ids(&records)
+        self.head_records(StateRecords {
+            records,
+            projected_ends: 0,
+            unknowns: Vec::new(),
+            notes: Vec::new(),
+            helix_axes_assumed: 0,
+            sequence,
+            dirty: None,
+            prior: None,
+        });
+    }
+
+    fn head_records(&mut self, records: StateRecords) {
+        self.head_sequence = records.sequence;
+        self.differs = !super::ids(&records.records)
             .into_iter()
             .eq(self.current.ids_in(self.space));
-        self.versions = Versions::new(&records, self.current);
-        self.previous.1 = Held::Head;
-        self.first = self.target(&records, None);
+        let (versions, sparse) = Versions::new_sparse(&records.records, self.current);
+        self.versions = versions;
+        self.head_sparse = sparse;
+        self.first = self.target(&records.records, None);
         self.previous_named = Some(self.first.named.clone());
-        self.head_records = records;
+        let head_reused_later = self
+            .targets
+            .first()
+            .and_then(Option::as_ref)
+            .is_some_and(|head| {
+                self.targets
+                    .iter()
+                    .skip(1)
+                    .flatten()
+                    .any(|want| want == head)
+            });
+        if head_reused_later {
+            self.head_records = Some(records.records);
+            self.previous.1 = Held::Head;
+        } else {
+            self.head_records = None;
+            self.previous.1 = Held::State(Box::new(records));
+        }
     }
 
     /// No later state is used: the evaluations stop at or before the last
@@ -447,7 +480,7 @@ impl Sink for Stepper<'_, '_> {
             }
         }
         Some(Box::new(StepCompactor {
-            head_records: &self.head_records,
+            head_sparse: &self.head_sparse,
             current_records: self.current.records,
             versions: &self.versions,
             names: self.names,
@@ -562,7 +595,8 @@ impl<'c, 'r> Stepper<'c, 'r> {
             repeated,
             revisions: BTreeMap::new(),
             revision_work: std::rc::Rc::new(cadmpeg_core::decode::WorkBudget::new(usize::MAX)),
-            head_records: Topology::default(),
+            head_records: None,
+            head_sparse: Topology::default(),
             head_sequence: 0,
             empty: Topology::default(),
             versions: Versions::default(),
@@ -740,7 +774,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                         before,
                         self.records(&next),
                         Geometry {
-                            head: &self.head_records,
+                            head: &self.head_sparse,
                             current: self.current.records,
                         },
                         &self.versions,
@@ -763,7 +797,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                                 .unwrap_or_else(|| self.records(&self.previous.1)),
                             self.records(&next),
                             Geometry {
-                                head: &self.head_records,
+                                head: &self.head_sparse,
                                 current: self.current.records,
                             },
                             &self.versions,
@@ -914,7 +948,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
     fn records<'h>(&'h self, held: &'h Held) -> &'h Topology {
         match held {
             Held::Empty | Held::Released(_) => &self.empty,
-            Held::Head => &self.head_records,
+            Held::Head => self.head_records.as_ref().unwrap_or(&self.empty),
             Held::State(state) => &state.records,
         }
     }
@@ -980,14 +1014,23 @@ fn target_from(names: &HashSet<&str>, records: &Topology, source: Option<Source>
     }
 }
 
+/// Match between a head record and its current-geometry record.
+#[derive(Clone, Copy)]
+struct HeadMatch {
+    current: usize,
+    /// `usize::MAX` when the head record equals `current[current]`;
+    /// otherwise its index in the sparse head arena.
+    diff: usize,
+}
+
 macro_rules! versions {
     ($($field:ident $arm:ident),*) => {
         /// Of each id whose record the head and the current geometry both
-        /// hold, by arena, the position of the head's record and of the
-        /// current geometry's.
+        /// hold, by arena, its position in the current geometry and its
+        /// sparse head override index.
         #[derive(Default)]
         pub(super) struct Versions<'c> {
-            $($field: FastMap<&'c str, (usize, usize)>,)*
+            $($field: FastMap<&'c str, HeadMatch>,)*
         }
 
         /// Of each id of each arena of the current geometry, the position
@@ -998,18 +1041,37 @@ macro_rules! versions {
         }
 
         impl<'c> Versions<'c> {
+            #[cfg(test)]
             pub(super) fn new(head: &Topology, current: &Current<'c>) -> Self {
+                Self::new_sparse(head, current).0
+            }
+
+            pub(super) fn new_sparse(head: &Topology, current: &Current<'c>) -> (Self, Topology) {
                 let mut versions = Self::default();
+                let mut sparse = Topology::default();
                 $(
-                    for (at, record) in head.$field.iter().enumerate() {
+                    for record in &head.$field {
                         if let Some((id, found)) =
                             current.firsts.$field.get_key_value(record.record_identity())
                         {
-                            versions.$field.entry(*id).or_insert((at, *found));
+                            let entry = versions.$field.entry(*id);
+                            if matches!(entry, std::collections::hash_map::Entry::Vacant(_)) {
+                                let diff = if current.records.$field[*found] == *record {
+                                    usize::MAX
+                                } else {
+                                    let idx = sparse.$field.len();
+                                    sparse.$field.push(record.clone());
+                                    idx
+                                };
+                                entry.or_insert(HeadMatch {
+                                    current: *found,
+                                    diff,
+                                });
+                            }
                         }
                     }
                 )*
-                versions
+                (versions, sparse)
             }
         }
 
@@ -1067,7 +1129,7 @@ impl<'c> Current<'c> {
 /// record where the head holds `record` as it is.
 fn version<'t, R: ArenaRecord + PartialEq>(
     record: &'t R,
-    positions: &FastMap<&str, (usize, usize)>,
+    positions: &FastMap<&str, HeadMatch>,
     head: &[R],
     current: &'t [R],
     revisions: &RevisionDiff<'_>,
@@ -1076,7 +1138,14 @@ fn version<'t, R: ArenaRecord + PartialEq>(
         return record;
     }
     match positions.get(record.record_identity()) {
-        Some(&(held, found)) if head[held] == *record => &current[found],
+        Some(&HeadMatch {
+            current: found,
+            diff: usize::MAX,
+        }) if current[found] == *record => &current[found],
+        Some(&HeadMatch {
+            current: found,
+            diff,
+        }) if diff != usize::MAX && head[diff] == *record => &current[found],
         _ => record,
     }
 }
@@ -1428,15 +1497,20 @@ pub(super) fn step(
     after: &Topology,
     head: &Topology,
     current: &Topology,
-    versions: &Versions<'_>,
+    _versions: &Versions<'_>,
     dirty: Option<Dirty<'_>>,
     delta: &mut StateDelta,
 ) -> Result<(), String> {
+    let current_index = Current::new(current);
+    let (versions, sparse) = Versions::new_sparse(head, &current_index);
     step_with_revisions(
         before,
         after,
-        Geometry { head, current },
-        versions,
+        Geometry {
+            head: &sparse,
+            current,
+        },
+        &versions,
         &RevisionDiff::default(),
         dirty,
         delta,
