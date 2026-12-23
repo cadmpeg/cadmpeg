@@ -502,3 +502,20 @@ dependent records and trimmed walls. Save a base contour flange with an open
 profile of three lines and a copy with only the thickness side changed. Repeat
 both with the profile members listed in the reverse order. Compare the side of
 the thickness with the walk.
+
+### DR-4388. Extruded surface and curve construction operands
+
+**Question.** What do the other slots and forms of an extruded surface, an
+intersection curve and a smooth edge sequence proxy state?
+
+**Known.** §12.1 states the profile, kind, side and depth slots of an extruded
+surface for extent kind `13`, and the two face set proxies of an intersection
+curve. §5.3 states the construction identifier of a smooth edge sequence
+proxy. A sweep path is read as the edges that the proxy holds. Whether the
+sequence always covers the whole curve is not established.
+
+**Need.** Save an extruded surface with each extent kind and side, and one
+with a draft angle. Save an intersection curve between selected faces of two
+surfaces in place of all their faces, and one whose intersection has two
+separate runs. Sweep a protrusion along one run and along part of a run.
+Compare the slots, the proxy records and the construction bodies.

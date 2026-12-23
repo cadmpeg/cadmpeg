@@ -4347,6 +4347,138 @@ source = "spec"
 anchor = "stores the `ReferencePlaneObject` identifier 68 bytes after the end of its"
 
 [[record]]
+name = "construction_extrude_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
+section = "12.1"
+anchor = "A construction object with the counted ASCII function name"
+size = 160
+note = "Offsets start after the function name, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 72
+note = "Other fields."
+
+[[record.field]]
+name = "profile"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "| 72 | surface profile (§5.3) |"
+
+[[record.gap]]
+offset = 76
+size = 24
+note = "Other fields."
+
+[[record.field]]
+name = "kind"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "| 100 | surface extent kind `Double Value Object` |"
+
+[[record.gap]]
+offset = 104
+size = 24
+note = "Other fields."
+
+[[record.field]]
+name = "side"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "| 128 | surface side `Double Value Object` |"
+
+[[record.gap]]
+offset = 132
+size = 24
+note = "Other fields."
+
+[[record.field]]
+name = "depth"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "| 156 | surface depth dimension |"
+
+[[record]]
+name = "construction_intersection_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
+section = "12.1"
+anchor = "A construction object with the counted ASCII function name"
+size = 100
+note = "Offsets start after the function name, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other fields."
+
+[[record.field]]
+name = "first"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | first face set proxy |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other fields."
+
+[[record.field]]
+name = "second"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | second face set proxy |"
+
+[[record]]
+name = "all_faces_proxy"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
+section = "12.1"
+anchor = "A construction object with the counted ASCII function name"
+size = 26
+note = "Offsets start after the counted name `JMGetAllFacesOfFeature`, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 22
+note = "Other fields."
+
+[[record.field]]
+name = "feature"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "identifier at 22 bytes after that name"
+
+[[record]]
+name = "smooth_edge_proxy"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sweeps.rs"
+section = "5.3"
+anchor = "A trace identifier can name a topology proxy"
+size = 10
+note = "Offsets start after the counted name `JMGetSmoothEdgeSeq`, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 6
+note = "Other fields."
+
+[[record.field]]
+name = "feature"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "identifier at 6"
+
+[[record]]
 name = "construction_offset_slots"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
