@@ -28,11 +28,17 @@ fn typed(bytes: &mut [u8], at: usize, target: u64, guid: &str) {
 /// Two bodies: the runs of 55-byte entries, the expanded count, the repeated
 /// references, the flag, the metadata reference, the count and the results.
 fn frame(flag: u8) -> Vec<u8> {
+    frame_of_runs(flag, [(101, 0), (102, 3), (301, 0), (302, 0)])
+}
+
+/// The frame whose two runs hold the entries `runs`, each a target and its
+/// member. The repeated references are 301 and 302.
+fn frame_of_runs(flag: u8, runs: [(u64, u32); 4]) -> Vec<u8> {
     let mut bytes = vec![0u8; FRAME_LENGTH];
     bytes[19] = 1;
     bytes[20..24].copy_from_slice(&4u32.to_le_bytes());
     let mut at = 24;
-    for (target, member) in [(101u64, 0u32), (102, 3), (301, 0), (302, 0)] {
+    for (target, member) in runs {
         typed(&mut bytes, at, target, BODY_PRESENTATION_TYPE_GUID);
         bytes[at + 51..at + 55].copy_from_slice(&member.to_le_bytes());
         at += 55;
@@ -127,6 +133,24 @@ fn typed_result_bodies_read_runs_metadata_and_results() {
             .unwrap(),
         construction
     );
+}
+
+#[test]
+fn typed_result_bodies_name_the_run_that_the_repeat_omits() {
+    let bytes = frame_of_runs(0, [(301, 0), (302, 0), (101, 0), (102, 3)]);
+    let construction = exact_base_feature_construction(&bytes, &scope())
+        .unwrap()
+        .expect("typed result-body frame with the passive run first");
+    let DesignBaseFeatureConstruction::ResultBodies { bodies, .. } = &construction else {
+        panic!("typed result-body frame selected the wrong form");
+    };
+    assert!(construction.body_entity_suffixes().eq([101, 102]));
+    assert!(bodies.iter().map(|body| body.entity.offset).eq([135, 190]));
+    assert!(bodies
+        .iter()
+        .map(|body| (body.reference.value, body.reference.offset))
+        .eq([(301, 25), (302, 80)]));
+    assert!(bodies.iter().map(|body| body.result.value).eq([501, 502]));
 }
 
 #[test]
