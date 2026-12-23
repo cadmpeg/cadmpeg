@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face rings of decoded exact shapes run in traversal order.
 
-use crate::FcstdCodec;
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::topology::{LoopBoundary, Sense};
-use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
+use cadmpeg_ir::CadIr;
 use std::collections::HashMap;
-use std::io::Cursor;
+
 use std::path::Path;
 
 /// Rings whose coedges, with their senses applied, do not each end at the
@@ -71,8 +70,7 @@ fn every_corpus_face_ring_runs_in_traversal_order() {
         .any(|path| path.ends_with("geometry_topology.FCStd")));
     for path in paths {
         let bytes = std::fs::read(&path).expect("fixture bytes");
-        let result = FcstdCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        let result = crate::test_support::cached_full_decode(&bytes)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let discontinuous = discontinuous_rings(result.ir());
         assert!(

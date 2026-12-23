@@ -26,7 +26,7 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::pattern::has_role;
-use super::{read, selections};
+use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
     hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
@@ -483,8 +483,8 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
     }
 }
 
-/// A hole with extent control 0 and a saved depth ends on the face of its
-/// sole group of role 0x5 where it has no depth of its own. A hole with
+/// A hole with extent control 0 and a saved depth ends on the face or plane of
+/// its sole group of role 0x5 where it has no depth of its own. A hole with
 /// extent control 1 and only start-face operands is Through All, whether it
 /// keeps its depth in the saved-depth property or as a `HoleDepth` that does
 /// not bound it. A saved-depth Hole with a sole end-face member keeps that
@@ -500,12 +500,16 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
     let saved = extent.saved_non_distance_depth.is_some();
     Some(match (extent.extent_control, depth) {
         (Some(0), None) if saved => {
-            let face = source.group(DesignOperandRole::ROLE_0X5);
-            Limit::ToGeometry {
-                target: source.members(face, "the face of the extent"),
-                offset: None,
-                extend: None,
-                far: None,
+            const TARGET: &str = "the target of the extent";
+            let group = source.group(DesignOperandRole::ROLE_0X5);
+            match group.and_then(|group| extrude::travel_plane(group, TARGET, source)) {
+                Some(plane) => Limit::ToPlane(plane),
+                None => Limit::ToGeometry {
+                    target: source.members(group, TARGET),
+                    offset: None,
+                    extend: None,
+                    far: None,
+                },
             }
         }
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),

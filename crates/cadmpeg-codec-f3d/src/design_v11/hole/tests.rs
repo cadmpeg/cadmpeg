@@ -1121,6 +1121,42 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
     assert!(unread.noted(F3dLossCode::HoleTerminationUnresolved));
 }
 
+#[test]
+fn a_hole_to_a_construction_plane_ends_at_the_plane_that_its_selection_names() {
+    use crate::design_v11::body::tests::{entity, work_plane};
+    let build = |identity: u64, plane_entity: Option<u32>| {
+        let extent = DesignHoleExtent {
+            saved_non_distance_depth: Some(located(FiniteReal::new(1.0).unwrap())),
+            ..extent()
+        };
+        let mut plane = work_plane(40);
+        plane.work_plane_frame_mut().unwrap().work_plane_entity = plane_entity;
+        Document::new([hole_scope(extent), plane])
+            .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X5)])
+            .entities([entity(101, identity, None)])
+            .parameter("HoleDiameter", LENGTH, number(4.0))
+            .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
+            .stated()
+    };
+    let to_plane = build(39, Some(39));
+    assert!(!to_plane.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    let unreferenced = build(39, None);
+    assert!(unreferenced.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    assert_eq!(hole(&unreferenced).extent, hole(&to_plane).extent);
+    let Some(Limit::ToPlane(plane)) = &hole(&to_plane).extent else {
+        panic!("expected a plane: {:?}", hole(&to_plane).extent)
+    };
+    assert_eq!(names(reference(&plane.inputs[0])), [101]);
+    assert_eq!(
+        plane.resolved.as_ref().unwrap().origin.get(),
+        cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0)
+    );
+    assert!(matches!(
+        hole(&build(50, Some(39))).extent,
+        Some(Limit::ToGeometry { .. })
+    ));
+}
+
 fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConstruction {
     let mut thread: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
         "form": "standard_extended", "class": "6H", "designation_offset": 100,
