@@ -633,6 +633,12 @@ pub(crate) fn apply_removals(
         }
     }
     let mut suppressed = CappedNotes::default();
+    let mut stated = occurrences
+        .iter()
+        .enumerate()
+        .filter(|(_, occurrence)| occurrence.suppressed == Some(true))
+        .map(|(position, _)| position)
+        .collect::<BTreeSet<_>>();
     for (remove, (root, positions)) in applied.iter().zip(&placed) {
         let target = remove.target;
         if positions.is_empty() {
@@ -658,14 +664,14 @@ pub(crate) fn apply_removals(
         }
         let own = positions
             .iter()
-            .filter(|position| occurrences[**position].suppressed != Some(true))
-            .collect::<Vec<_>>();
-        let path_assumed = own
+            .filter(|position| stated.insert(**position))
+            .count();
+        let path_assumed = positions
             .iter()
             .filter(|position| {
                 remove.path_unread
                     && parents_of
-                        .get(&occurrences[***position].id)
+                        .get(&occurrences[**position].id)
                         .is_some_and(|parent| !roots.contains_key(parent))
             })
             .count();
@@ -673,28 +679,27 @@ pub(crate) fn apply_removals(
             String::new()
         } else {
             format!(
-                " {path_assumed} of them stand in a component of a stream that can store an occurrence path for the Remove; the Remove is read as acting on every placement of that component (open item DR-4344)."
+                " {path_assumed} of its occurrence record(s) stand in a component of a stream that can store an occurrence path for the Remove; the Remove is read as acting on every placement of that component (open item DR-4344)."
             )
         };
-        let stated_before = positions.len() - own.len();
-        if stated_before != 0 {
-            assumption.push_str(&format!(
-                " Another operation states {stated_before} further occurrence record(s) of it as suppressed."
-            ));
-        }
         if remove.timeline_unread {
             assumption.push_str(" A timeline of the stream is not decoded; the Remove is read as an item that it lists.");
         }
+        let count = positions.len();
+        let effect = if own == count {
+            format!("{count} occurrence record(s) of it are stated as suppressed")
+        } else {
+            format!("{own} of its {count} occurrence record(s) are stated as suppressed for this Remove, and the others are stated so for another operation")
+        };
         suppressed.push(remove.record.note(
             F3dLossCode::RemovedOccurrenceSuppressed,
             format_args!(
-                "the Remove takes the occurrence of the placement carrier {target} out of the design; {} occurrence record(s) of it are stated as suppressed, and no neutral operation states the Remove.{assumption}",
-                own.len()
+                "the Remove takes the occurrence of the placement carrier {target} out of the design; {effect}, and no neutral operation states the Remove.{assumption}"
             ),
         ), Reason::Suppressed {
             path_assumed: path_assumed != 0,
             timeline_assumed: remove.timeline_unread,
-            stated_before: stated_before != 0,
+            stated_before: own != count,
         });
     }
     for position in placed.iter().flat_map(|(_, positions)| positions) {

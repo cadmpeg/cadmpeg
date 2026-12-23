@@ -10319,9 +10319,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 76 | `occurrence_key` | `bytes[76]` | little | derived | Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32. |
-| 76 | 7 | `zero_run_7` | `bytes[7]` | little | derived | Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32. · value `[0, 0, 0, 0, 0, 0, 0]` |
-| 83 | 4 | `history_state` | `u32` | little | derived | Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32. |
+| 0 | 76 | `occurrence_key` | `bytes[76]` | little | derived | The run starts with this field. |
+| 76 | 7 | `zero_run_7` | `bytes[7]` | little | derived | Width of the preceding field, a 76-byte LP-UTF16 GUID. · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 83 | 4 | `history_state` | `u32` | little | derived | Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID and seven zero bytes. |
 | 87 | 4 | `kind_length` | `u32` | little | derived | Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32. |
 
 ## `unslotted_item_tail`

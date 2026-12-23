@@ -119,7 +119,7 @@ fn a_remove_and_an_unplaced_mirror_copy_each_suppress_their_own_occurrence() {
         panic!("one Remove: {removes:?}")
     };
     assert!(remove.contains(" 1 occurrence record(s) of it are stated"));
-    assert!(!remove.contains("Another operation"));
+    assert!(!remove.contains("another operation"));
     assert_eq!(
         messages(F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed).len(),
         1

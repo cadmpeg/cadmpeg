@@ -969,20 +969,27 @@ fn a_remove_counts_only_the_occurrences_that_no_other_operation_suppresses() {
     let parents = parents(&[("inside_first", "first"), ("inside_second", "second")]);
     occurrences[1].suppressed = Some(true);
     occurrences[2].suppressed = Some(true);
-    let losses = apply(&mut occurrences, &parents, &carriers, removes(&[10]));
+    let losses = apply(
+        &mut occurrences,
+        &parents,
+        &carriers,
+        removes(&[10, 20, 21, 20]),
+    );
     assert_eq!(
         codes(&losses),
-        [F3dLossCode::RemovedOccurrenceSuppressed.kind()]
+        vec![F3dLossCode::RemovedOccurrenceSuppressed.kind(); 4]
     );
-    for text in [
-        " 1 occurrence record(s) of it are stated",
-        " Another operation states 1 further occurrence record(s) of it as suppressed.",
-    ] {
-        assert!(losses[0].message.contains(text), "{}", losses[0].message);
+    for (loss, text) in losses.iter().zip([
+        "; 1 of its 2 occurrence record(s) are stated as suppressed for this Remove, and the others are stated so for another operation,",
+        "; 1 occurrence record(s) of it are stated as suppressed,",
+        "; 0 of its 1 occurrence record(s) are stated as suppressed for this Remove,",
+        "; 0 of its 1 occurrence record(s) are stated as suppressed for this Remove,",
+    ]) {
+        assert!(loss.message.contains(text), "{}", loss.message);
     }
     assert_eq!(
         suppressed(&occurrences),
-        vec![None, Some(true), Some(true), Some(true)]
+        vec![Some(true), Some(true), Some(true), Some(true)]
     );
 }
 

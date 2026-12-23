@@ -9028,6 +9028,8 @@ pub(crate) mod remove_instance_state_run {
 pub(crate) mod unslotted_item_tail {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 76;
+    /// Offset of `previous_history_state_id` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const PREVIOUS_HISTORY_STATE_ID: usize = 30;
 }
 
 /// Byte offsets for the `paste_context_owner_tail` record.
