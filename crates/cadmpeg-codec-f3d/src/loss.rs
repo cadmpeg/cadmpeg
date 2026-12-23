@@ -307,6 +307,9 @@ pub(crate) enum F3dLossCode {
     AssemblyAlignmentPartial,
     /// An `Assemble` copy differs from the solved `JointOrigin` carrier matrix.
     AssemblyJointOriginEnvelopeMatrixDiscarded,
+    /// A `JointOrigin` keeps another frame, or none, although its placement
+    /// carrier stores the identity marker.
+    AssemblyJointOriginIdentityMarkerDiscarded,
     /// Design assembly joints projected as fixed: their joint record's motion
     /// is not decoded, or, in a decode below the design depth, their freedom
     /// codes or limit lanes do not map to a joint kind.
@@ -1825,6 +1828,9 @@ impl F3dLossCode {
             Self::AssemblyJointOriginEnvelopeMatrixDiscarded => {
                 "assembly.joint-origin-envelope-matrix-discarded"
             }
+            Self::AssemblyJointOriginIdentityMarkerDiscarded => {
+                "assembly.joint-origin-identity-marker-discarded"
+            }
             Self::AssemblyLinkedMemberUnjoined => "assembly.linked-member-unjoined",
             Self::AssemblyJointUnprojected => "assembly.joint-unprojected",
             Self::AssemblyJointMotionUndecoded => "assembly.joint-motion-undecoded",
@@ -2940,6 +2946,7 @@ impl F3dLossCode {
             | Self::ComponentReferenceContextAssumed
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyJointOriginIdentityMarkerDiscarded
             | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
@@ -4072,6 +4079,7 @@ impl F3dLossCode {
             | Self::FeaturePatternInstanceSearchCapped
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyJointOriginIdentityMarkerDiscarded
             | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
@@ -4478,6 +4486,7 @@ mod tests {
                 "assembly.linked-member-unjoined",
                 "assembly.alignment-partial",
                 "assembly.joint-origin-envelope-matrix-discarded",
+                "assembly.joint-origin-identity-marker-discarded",
                 "assembly.joint-motion-undecoded",
                 "assembly.joint-rest-unprojected",
                 "assembly.design-joint-unprojected",
