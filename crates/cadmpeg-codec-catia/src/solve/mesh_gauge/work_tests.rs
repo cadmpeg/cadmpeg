@@ -94,6 +94,17 @@ fn signature_interning_orders_large_keys() {
     assert_eq!(colors, (0..1024).collect::<Vec<_>>());
 }
 
+fn edgeless_gauge() -> MeshCandidateGauge<'static> {
+    MeshCandidateGauge {
+        edge_rows: &[],
+        edge_faces: &[],
+        edge_geometry: &[],
+        edge_candidates: &[],
+        edge_identity_evidence: &[],
+        coordinate_gauge: None,
+    }
+}
+
 #[test]
 fn edgeless_relation_state_maps_unchanged() {
     let state = (
@@ -106,14 +117,7 @@ fn edgeless_relation_state_maps_unchanged() {
             2
         ]],
     );
-    let gauge = MeshCandidateGauge {
-        edge_rows: &[],
-        edge_faces: &[],
-        edge_geometry: &[],
-        edge_candidates: &[],
-        edge_identity_evidence: &[],
-        coordinate_gauge: None,
-    };
+    let gauge = edgeless_gauge();
     assert_eq!(
         crate::test_support::with_service_context(|ctx| {
             map_endpoint_relation_state(ctx, &state, gauge, &[])
@@ -175,14 +179,7 @@ fn relation_selection_naming_an_edge_twice_does_not_map() {
             edge_pairs: vec![(0, [0, 1]), (0, [0, 1])],
         }]],
     );
-    let gauge = MeshCandidateGauge {
-        edge_rows: &[],
-        edge_faces: &[],
-        edge_geometry: &[],
-        edge_candidates: &[],
-        edge_identity_evidence: &[],
-        coordinate_gauge: None,
-    };
+    let gauge = edgeless_gauge();
     assert!(crate::test_support::with_service_context(|ctx| {
         map_endpoint_relation_state(ctx, &state, gauge, &[0, 1])
     })
@@ -196,12 +193,8 @@ fn unassigned_endpoint_pairs_canonicalize_unchanged() {
         components: vec![vec![vec![0, 1], vec![1, 0]]],
     };
     let gauge = MeshCandidateGauge {
-        edge_rows: &[],
-        edge_faces: &[],
-        edge_geometry: &[],
-        edge_candidates: &[],
-        edge_identity_evidence: &[],
         coordinate_gauge: Some(&coordinate),
+        ..edgeless_gauge()
     };
     let pairs = vec![None; 128];
     assert_eq!(

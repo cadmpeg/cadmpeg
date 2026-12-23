@@ -1,3 +1,4 @@
+use super::open_selection_search;
 use crate::families::standard::topology::{
     solve_boundary_orientation_constraints, EdgeBoundaryLayout, EdgeRow, StandardTopologyDraft,
 };
@@ -5,8 +6,8 @@ use crate::solve::mesh_quotient::quotient::{initial_mesh_quotient, MeshQuotient}
 use crate::solve::mesh_quotient::selection_search::mesh_assignment_can_merge;
 use crate::solve::mesh_quotient::selection_state::{
     admit_orientation_option, deduplicate_mesh_quotient_assignments, orientation_fingerprint,
-    orientation_options_equivalent, possible_face_choices, possible_face_choices_within,
-    possible_face_equations, MeshSelectionSearch,
+    orientation_options_equivalent, possible_face_choices_within, possible_face_equations,
+    MeshSelectionSearch,
 };
 use crate::solve::mesh_quotient::{SearchOutcome, MAX_MESH_CONSTRAINT_OPERATIONS};
 use crate::solve::missing_edge::{
@@ -14,7 +15,6 @@ use crate::solve::missing_edge::{
 };
 use crate::solve::tests::repeated_domain;
 use cadmpeg_core::decode::WorkBudget;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -858,30 +858,12 @@ fn mesh_selection_rejects_an_odd_boundary_orientation_cycle() {
         }],
     ];
     let mut search = MeshSelectionSearch {
-        ctx: &ctx,
-        assignments: &assignments,
-        possible_face_equations: possible_face_equations(&assignments),
-        possible_face_choices: possible_face_choices(
-            &assignments,
-            &possible_face_equations(&assignments),
-        ),
-        face_work: vec![Some(1); 3],
-        edge_candidates: &[],
-        edge_rows: &[],
-        vertex_points: &[],
-        candidate_gauge: None,
-        port_identities: None,
-        fixed_face_directions: Vec::new(),
-        fixed_edge_orientations: Vec::new(),
-        edge_has_fixed_direction: Vec::new(),
         selected: vec![
             Some((0, vec![vec![false, false]])),
             Some((0, vec![vec![false, false]])),
             Some((0, vec![vec![false, false]])),
         ],
-        visited_states: HashSet::new(),
-        outcome: SearchOutcome::Open,
-        face_equation_cache: RefCell::default(),
+        ..open_selection_search(&ctx, &assignments, &[])
     };
 
     assert!(!search.selected_orientable());
@@ -967,30 +949,12 @@ fn mesh_selection_rejects_a_branch_with_no_orientable_remaining_face() {
     ];
     let edge_candidates = vec![Vec::new(); 3];
     let mut search = MeshSelectionSearch {
-        ctx: &ctx,
-        assignments: &assignments,
-        possible_face_equations: possible_face_equations(&assignments),
-        possible_face_choices: possible_face_choices(
-            &assignments,
-            &possible_face_equations(&assignments),
-        ),
-        face_work: vec![Some(1); 3],
-        edge_candidates: &edge_candidates,
-        edge_rows: &[],
-        vertex_points: &[],
-        candidate_gauge: None,
-        port_identities: None,
-        fixed_face_directions: Vec::new(),
-        fixed_edge_orientations: Vec::new(),
-        edge_has_fixed_direction: Vec::new(),
         selected: vec![
             Some((0, vec![vec![false, false]])),
             Some((0, vec![vec![false, false]])),
             None,
         ],
-        visited_states: HashSet::new(),
-        outcome: SearchOutcome::Open,
-        face_equation_cache: RefCell::default(),
+        ..open_selection_search(&ctx, &assignments, &edge_candidates)
     };
     assert!(!search.fixed_remaining_faces_are_orientable());
     search.selected[1] = Some((0, vec![vec![false, true]]));
@@ -1019,26 +983,8 @@ fn mesh_selection_checks_all_fixed_remaining_faces_together() {
     ];
     let edge_candidates = vec![Vec::new(); 3];
     let search = MeshSelectionSearch {
-        ctx: &ctx,
-        assignments: &assignments,
-        possible_face_equations: possible_face_equations(&assignments),
-        possible_face_choices: possible_face_choices(
-            &assignments,
-            &possible_face_equations(&assignments),
-        ),
-        face_work: vec![Some(1); 3],
-        edge_candidates: &edge_candidates,
-        edge_rows: &[],
-        vertex_points: &[],
-        candidate_gauge: None,
-        port_identities: None,
-        fixed_face_directions: Vec::new(),
-        fixed_edge_orientations: Vec::new(),
-        edge_has_fixed_direction: Vec::new(),
         selected: vec![Some((0, vec![vec![false, false]])), None, None],
-        visited_states: HashSet::new(),
-        outcome: SearchOutcome::Open,
-        face_equation_cache: RefCell::default(),
+        ..open_selection_search(&ctx, &assignments, &edge_candidates)
     };
 
     assert!(!search.fixed_remaining_faces_are_orientable());
@@ -1083,26 +1029,9 @@ fn partial_mesh_selection_survives_optional_deduction_exhaustion() {
     ];
     let vertex_points = vec![[0.0; 3], [1.0, 0.0, 0.0]];
     let search = MeshSelectionSearch {
-        ctx: &ctx,
-        assignments: &assignments,
-        possible_face_equations: possible_face_equations(&assignments),
-        possible_face_choices: possible_face_choices(
-            &assignments,
-            &possible_face_equations(&assignments),
-        ),
-        face_work: vec![Some(1)],
-        edge_candidates: &edge_candidates,
         edge_rows: &edge_rows,
         vertex_points: &vertex_points,
-        candidate_gauge: None,
-        port_identities: None,
-        fixed_face_directions: Vec::new(),
-        fixed_edge_orientations: Vec::new(),
-        edge_has_fixed_direction: Vec::new(),
-        selected: vec![None],
-        visited_states: HashSet::new(),
-        outcome: SearchOutcome::Open,
-        face_equation_cache: RefCell::default(),
+        ..open_selection_search(&ctx, &assignments, &edge_candidates)
     };
     let mut quotient = initial_mesh_quotient(&edge_candidates, 2, &[[0, 1], [2, 3]])
         .expect("build the initial mesh quotient")
@@ -1178,28 +1107,7 @@ fn remaining_merge_capacity_counts_distinct_quotient_equations() {
     };
     let assignments = vec![vec![assignment.clone()], vec![assignment]];
     let edge_candidates = vec![Vec::new(); 2];
-    let search = MeshSelectionSearch {
-        ctx: &ctx,
-        assignments: &assignments,
-        possible_face_equations: possible_face_equations(&assignments),
-        possible_face_choices: possible_face_choices(
-            &assignments,
-            &possible_face_equations(&assignments),
-        ),
-        face_work: vec![Some(1); 2],
-        edge_candidates: &edge_candidates,
-        edge_rows: &[],
-        vertex_points: &[],
-        candidate_gauge: None,
-        port_identities: None,
-        fixed_face_directions: Vec::new(),
-        fixed_edge_orientations: Vec::new(),
-        edge_has_fixed_direction: Vec::new(),
-        selected: vec![None; 2],
-        visited_states: HashSet::new(),
-        outcome: SearchOutcome::Open,
-        face_equation_cache: RefCell::default(),
-    };
+    let search = open_selection_search(&ctx, &assignments, &edge_candidates);
     let mut quotient = MeshQuotient::new(repeated_domain(HashSet::from([0, 1]), 4));
 
     assert_eq!(
@@ -1278,23 +1186,11 @@ fn selection_state_signature_copies_the_selected_choices() {
     let quotient = MeshQuotient::new(vec![Arc::new(HashSet::from([0]))]);
     let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         let search = MeshSelectionSearch {
-            ctx,
-            assignments: &assignments,
             possible_face_equations: Vec::new(),
             possible_face_choices: Vec::new(),
-            face_work: vec![Some(1)],
-            edge_candidates: &[],
-            edge_rows: &[],
-            vertex_points: &[],
-            candidate_gauge: None,
-            port_identities: None,
-            fixed_face_directions: Vec::new(),
             fixed_edge_orientations: vec![Some(true)],
-            edge_has_fixed_direction: Vec::new(),
             selected: vec![Some((0, vec![vec![true]]))],
-            visited_states: HashSet::new(),
-            outcome: SearchOutcome::Open,
-            face_equation_cache: RefCell::default(),
+            ..open_selection_search(ctx, &assignments, &[])
         };
         search.selection_state_signature(&quotient, false)
     };

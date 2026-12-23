@@ -18,32 +18,17 @@ fn inline_bytes_borrowed_wire_preserves_json_bytes() {
 
 #[test]
 fn inline_bytes_retained_limit_refuses_json_record() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        id: &'static str,
-        #[serde(flatten)]
-        value: &'a InlineBytes,
-    }
     let value = InlineBytes::try_from(vec![1, 2, 3]).expect("inline bytes");
 
-    let record = Record {
+    let record = crate::test_support::IdentifiedRecord {
         id: "catia:test:inline-bytes#0",
         value: &value,
     };
     let arena_name = "inline_values";
     let json_len = json::to_vec(&record).expect("inline JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(&record))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
     crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(&record))
-            .expect("store the native arena");
+        crate::test_support::store_record(ctx, arena_name, &record);
     });
 }
 use crate::test_support::test_object_graph::{catalog_stream, value_block_stream};

@@ -2,7 +2,7 @@
 //! b5-family synthetic topology stream builders.
 
 use crate::test_support::test_a5a8::{a8_surface_stream, a8_surface_tail};
-use crate::test_support::test_bytes::{le_f32, le_f64};
+use crate::test_support::test_bytes::{le_f32, le_f64, surface_line_payload};
 
 /// Admit a finite fixture point.
 pub(crate) fn point(coordinates: [f64; 3]) -> cadmpeg_ir::units::FinitePoint3 {
@@ -185,20 +185,15 @@ pub(crate) fn b5_analytic_line_pcurve_payload(
     direction: [f64; 2],
     interval: [f64; 2],
 ) -> Vec<u8> {
-    let mut payload = vec![0x81, 0x18];
-    payload.extend_from_slice(&surface.to_le_bytes());
-    payload.push(0x01);
-    for value in [
+    let scalars = [
         origin[0],
         origin[1],
         direction[0],
         direction[1],
         interval[0],
         interval[1],
-    ] {
-        payload.extend_from_slice(&le_f64(value));
-    }
-    payload
+    ];
+    surface_line_payload(surface, &[0x01], &scalars)
 }
 
 pub(crate) fn b5_isoparametric_line_pcurve_payload(
@@ -206,13 +201,8 @@ pub(crate) fn b5_isoparametric_line_pcurve_payload(
     constant_u: f64,
     interval_v: [f64; 2],
 ) -> Vec<u8> {
-    let mut payload = vec![0x81, 0x18];
-    payload.extend_from_slice(&surface.to_le_bytes());
-    payload.push(0x05);
-    for value in [constant_u, interval_v[0], interval_v[1]] {
-        payload.extend_from_slice(&le_f64(value));
-    }
-    payload
+    let scalars = [constant_u, interval_v[0], interval_v[1]];
+    surface_line_payload(surface, &[0x05], &scalars)
 }
 
 pub(crate) fn b5_transverse_isoparametric_line_pcurve_payload(
@@ -220,13 +210,8 @@ pub(crate) fn b5_transverse_isoparametric_line_pcurve_payload(
     constant_v: f64,
     interval_u: [f64; 2],
 ) -> Vec<u8> {
-    let mut payload = vec![0x81, 0x18];
-    payload.extend_from_slice(&surface.to_le_bytes());
-    payload.push(0x09);
-    for value in [constant_v, interval_u[0], interval_u[1]] {
-        payload.extend_from_slice(&le_f64(value));
-    }
-    payload
+    let scalars = [constant_v, interval_u[0], interval_u[1]];
+    surface_line_payload(surface, &[0x09], &scalars)
 }
 
 pub(crate) fn b5_plane_payload(origin: [f64; 3]) -> Vec<u8> {

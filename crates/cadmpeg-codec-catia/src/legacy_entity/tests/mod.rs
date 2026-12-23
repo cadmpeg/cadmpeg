@@ -35,6 +35,18 @@ fn identity_with_lead(bytes: &mut Vec<u8>, entity_id: u32, lead: u8) {
     bytes.extend_from_slice(&[0xfd, 0x8c]);
 }
 
+/// Identity 1 followed by its `name` field.
+fn named_identity(name: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    identity(&mut bytes, 1);
+    bytes.extend_from_slice(&[5, b'n', b'a', b'm', b'e', 0xd1, 8]);
+    bytes.extend_from_slice(TEXT_OPEN);
+    bytes.push(u8::try_from(name.len() + 1).expect("short name"));
+    bytes.extend_from_slice(name.as_bytes());
+    bytes.push(0xfe);
+    bytes
+}
+
 #[test]
 fn role_selector_boundary_rejects_offset_overflow() {
     let role = LegacyRoleSelector {
@@ -639,11 +651,7 @@ fn parses_finite_and_unset_scalar_packets() {
 
 #[test]
 fn binds_a_unique_co_owned_name_role_to_a_scalar() {
-    let mut bytes = Vec::new();
-    identity(&mut bytes, 1);
-    bytes.extend_from_slice(&[5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-    bytes.extend_from_slice(TEXT_OPEN);
-    bytes.extend_from_slice(&[8, b'L', b'e', b'n', b'g', b't', b'h', b'.', 0xfe]);
+    let mut bytes = named_identity("Length.");
     bytes.extend_from_slice(NAMED_SCALAR_OPEN);
     bytes.push(0xe6);
     bytes.extend_from_slice(&12.0_f64.to_bits().to_le_bytes());
@@ -658,13 +666,7 @@ fn binds_a_unique_co_owned_name_role_to_a_scalar() {
 
 #[test]
 fn parses_and_names_inclusive_length_string_values() {
-    let mut bytes = Vec::new();
-    identity(&mut bytes, 1);
-    bytes.extend_from_slice(&[5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-    bytes.extend_from_slice(TEXT_OPEN);
-    bytes.extend_from_slice(&[
-        12, b'R', b'e', b's', b'p', b'o', b'n', b's', b'i', b'b', b'l', b'e', 0xfe,
-    ]);
+    let mut bytes = named_identity("Responsible");
     bytes.extend_from_slice(STRING_OPEN);
     bytes.extend_from_slice(&[
         12, b'C', b'i', b'l', b'a', b's', b' ', b'E', b'v', b'a', b'n', b's',
@@ -721,11 +723,7 @@ fn evaluation_fields_bind_selected_role_names_to_typed_values() {
 
 #[test]
 fn parses_and_names_inline_and_wide_signed_integers() {
-    let mut bytes = Vec::new();
-    identity(&mut bytes, 1);
-    bytes.extend_from_slice(&[5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-    bytes.extend_from_slice(TEXT_OPEN);
-    bytes.extend_from_slice(&[6, b'C', b'o', b'u', b'n', b't', 0xfe]);
+    let mut bytes = named_identity("Count");
     bytes.extend_from_slice(INTEGER_OPEN);
     bytes.push(0x8c);
     identity(&mut bytes, 2);

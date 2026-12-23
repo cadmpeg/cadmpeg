@@ -8,9 +8,8 @@ use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
-use crate::test_support::test_container::standard_catpart;
 use crate::test_support::test_object_graph::{
-    catalog_stream, object_graph_stream, value_block_stream,
+    catpart_with_catalog, object_graph_stream, value_block_stream,
 };
 use crate::CatiaCodec;
 
@@ -21,16 +20,7 @@ fn colored_part() -> Vec<u8> {
     stream.extend(value_block_stream(&[
         0x8e, 0xec, 0x84, 3, 0x14, 0x3d, 0xe0, 0xff, 0x8e, 0xec, 0x84, 3, 0xd1, 0x1a, 0x1f, 0xff,
     ]));
-    stream.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "VPGlobal",
-    ]));
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, stream);
-    file
+    catpart_with_catalog(stream, &["VPGlobal"])
 }
 
 fn decode(depth: DecodeDepth) -> EditableDecodeResult {

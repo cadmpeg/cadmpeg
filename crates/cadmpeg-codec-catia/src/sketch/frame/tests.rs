@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{frame_program, placement, FrameProgram};
-use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
+use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::{
     CatiaDesignObject, CatiaObjectEntity, CatiaObjectOwner, CatiaObjectRecord,
     CatiaObjectRecordReference, CatiaObjectRecordReferenceSource,
@@ -18,29 +18,12 @@ const PROGRAM: [u8; 18] = [
 
 fn entity(payload: &[u8], id: u32) -> CatiaEntityRecord {
     CatiaEntityRecord {
-        id: format!("entity-{id}"),
-        object_graph: "graph".to_string(),
-        object_record: format!("field-{id}"),
-        ordinal: 0,
-        byte_offset: 0,
-        lead: 0,
-        body: CatiaEntityRecordBody::Nested {
-            definition_prefix: Vec::new(),
-            definition_suffix: Vec::new(),
-            value_payload: payload.to_vec(),
-            record_suffix: Vec::new(),
-        },
-        definition_schema_selections: Vec::new(),
-        compact_class: None,
-        entity_id: id,
-        value_schema_selections: Vec::new(),
-        object_production: None,
-        value_production: None,
-        range_interval: None,
-        reference_signature: None,
-        suffix: None,
-        suffix_schema_selection: None,
-        cached_value_views: crate::native::entity_record::CachedValueViews::default(),
+        body: crate::test_support::test_object_graph::nested_value_body(payload.to_vec()),
+        ..crate::test_support::test_object_graph::bare_entity_record(
+            &format!("entity-{id}"),
+            &format!("field-{id}"),
+            id,
+        )
     }
 }
 

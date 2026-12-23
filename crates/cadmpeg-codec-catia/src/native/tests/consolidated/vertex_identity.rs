@@ -10,6 +10,19 @@ use super::{
 };
 use cadmpeg_core::serde_erase::json;
 
+/// Asserts that `namespace` stops loading once `arena_name` is empty.
+#[track_caller]
+fn assert_load_requires_arena(mut namespace: cadmpeg_ir::NativeNamespace, arena_name: &str) {
+    namespace
+        .set_arena::<()>(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            arena_name,
+            &[],
+        )
+        .expect("empty the arena");
+    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+}
+
 #[test]
 fn successor_relative_endpoints_do_not_share_unresolved_vertex_identities() {
     let face = [0xb2, 3, 0x5f, 4, 5, 0x82, 0x1d, 3, 5];
@@ -300,16 +313,9 @@ fn native_namespace_retains_resolved_consolidated_edge_supports_and_loci() {
             .map(|loci| [loci[0], loci[loci.len() - 1]])
     );
 
-    let mut namespace = crate::test_support::assert_native_round_trip(&native);
+    let namespace = crate::test_support::assert_native_round_trip(&native);
 
-    namespace
-        .set_arena(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "consolidated_cylinders",
-            &Vec::<crate::native::CatiaConsolidatedCylinder>::new(),
-        )
-        .expect("remove retained cylinders");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    assert_load_requires_arena(namespace, "consolidated_cylinders");
 }
 
 fn plane_bound_edge_stream(second_selector: u8) -> Vec<u8> {
@@ -346,7 +352,7 @@ fn native_namespace_retains_resolved_consolidated_plane_supports() {
         .all(|binding| matches!(binding, Some(CatiaConsolidatedSupportBinding::Plane { .. }))));
     assert_eq!(run.shared_loci.as_ref().map(Vec::len), Some(2));
 
-    let mut namespace = crate::test_support::assert_native_round_trip(&native);
+    let namespace = crate::test_support::assert_native_round_trip(&native);
 
     let mut invalid = native.clone();
     let unknown_offset = invalid
@@ -361,14 +367,7 @@ fn native_namespace_retains_resolved_consolidated_plane_supports() {
         });
     crate::test_support::assert_native_load_refuses(&invalid);
 
-    namespace
-        .set_arena(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "consolidated_plane_carriers",
-            &Vec::<crate::native::CatiaConsolidatedPlaneCarrier>::new(),
-        )
-        .expect("remove retained plane carriers");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    assert_load_requires_arena(namespace, "consolidated_plane_carriers");
 }
 
 #[test]
@@ -398,16 +397,9 @@ fn native_namespace_retains_resolved_consolidated_torus_supports() {
         .all(|binding| matches!(binding, Some(CatiaConsolidatedSupportBinding::Torus { .. }))));
     assert_eq!(run.shared_loci.as_ref().map(Vec::len), Some(2));
 
-    let mut namespace = crate::test_support::assert_native_round_trip(&native);
+    let namespace = crate::test_support::assert_native_round_trip(&native);
 
-    namespace
-        .set_arena(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "consolidated_tori",
-            &Vec::<crate::native::CatiaConsolidatedTorus>::new(),
-        )
-        .expect("remove retained tori");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    assert_load_requires_arena(namespace, "consolidated_tori");
 }
 
 #[test]
@@ -424,16 +416,9 @@ fn native_namespace_retains_resolved_consolidated_sphere_supports() {
     )));
     assert_eq!(run.shared_loci.as_ref().map(Vec::len), Some(2));
 
-    let mut namespace = crate::test_support::assert_native_round_trip(&native);
+    let namespace = crate::test_support::assert_native_round_trip(&native);
 
-    namespace
-        .set_arena(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "consolidated_spheres",
-            &Vec::<crate::native::CatiaConsolidatedSphere>::new(),
-        )
-        .expect("remove retained spheres");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    assert_load_requires_arena(namespace, "consolidated_spheres");
 }
 
 #[test]

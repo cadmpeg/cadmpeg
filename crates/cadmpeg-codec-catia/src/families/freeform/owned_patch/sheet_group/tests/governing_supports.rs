@@ -1,17 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
+use crate::test_support::test_b2::append_b2_frame;
 use crate::wire::records::consolidated_records_in_sources;
 
-fn frame(bytes: &mut Vec<u8>, class: u8, data: &[u8]) {
-    bytes.extend([
-        0xb2,
-        3,
-        class,
-        u8::try_from(data.len()).expect("short frame"),
-        5,
-    ]);
-    bytes.extend(data);
-}
 fn backward(distance: usize) -> u8 {
     u8::try_from(4 * distance + 1).expect("compact distance")
 }
@@ -23,22 +14,22 @@ fn square() -> (Vec<u8>, usize, usize, usize) {
     ] {
         plane.extend(value.to_le_bytes());
     }
-    frame(&mut bytes, 0x27, &plane);
+    append_b2_frame(&mut bytes, 0x27, &plane);
     for _ in 0..4 {
-        frame(&mut bytes, 0x5d, &[1]);
+        append_b2_frame(&mut bytes, 0x5d, &[1]);
     }
     let root = bytes.len();
     bytes.extend(super::governing_roots::group(3));
     let shell = bytes.len();
-    frame(&mut bytes, 0x61, &[0x81, 3, 0, 0x13, 3]);
+    append_b2_frame(&mut bytes, 0x61, &[0x81, 3, 0, 0x13, 3]);
     let face = bytes.len();
-    frame(&mut bytes, 0x5f, &[0x82, backward(7), 3, 3]);
+    append_b2_frame(&mut bytes, 0x5f, &[0x82, backward(7), 3, 3]);
     let mut owner = vec![0x89];
     for i in 0..4 {
         owner.extend([4 * (2 * i) + 3, 4 * (2 * i + 1) + 3]);
     }
     owner.extend([backward(8), 0x84, 0x41, 0, 0, 1]);
-    frame(&mut bytes, 0x62, &owner);
+    append_b2_frame(&mut bytes, 0x62, &owner);
     let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     for i in 0..4 {
         let a = corners[i];
@@ -47,9 +38,9 @@ fn square() -> (Vec<u8>, usize, usize, usize) {
         for value in [0.0_f64, 1.0, a[0], a[1], b[0] - a[0], b[1] - a[1]] {
             line.extend(value.to_le_bytes());
         }
-        frame(&mut bytes, 0x18, &line);
+        append_b2_frame(&mut bytes, 0x18, &line);
         let edge = 10 + 2 * i;
-        frame(
+        append_b2_frame(
             &mut bytes,
             0x5e,
             &[
@@ -154,8 +145,8 @@ fn governing_support_scope_stays_in_the_selected_source() {
 #[test]
 fn governing_roster_selects_members_without_claiming_unlisted_faces() {
     let mut bytes = vec![0xb2, 3, 0x61, 5, 5, 0x81, 3, 0, 0x13, 3];
-    frame(&mut bytes, 0x5f, &[]);
-    frame(&mut bytes, 0x5f, &[]);
+    append_b2_frame(&mut bytes, 0x5f, &[]);
+    append_b2_frame(&mut bytes, 0x5f, &[]);
     let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
     assert!(alloc.faces(&bytes, &[0], false).is_none());
     assert_eq!(alloc.faces(&bytes, &[0], true), Some(vec![(0, 1, true)]));
@@ -202,14 +193,14 @@ fn reference(from: usize, to: usize) -> u8 {
 }
 fn shared_support_quad(bytes: &mut Vec<u8>, base: usize, support: usize) {
     bytes.extend(super::governing_roots::group(3));
-    frame(bytes, 0x61, &[0x81, 3, 0, 0x13, 3]);
-    frame(bytes, 0x5f, &[0x82, reference(base + 2, support), 3, 3]);
+    append_b2_frame(bytes, 0x61, &[0x81, 3, 0, 0x13, 3]);
+    append_b2_frame(bytes, 0x5f, &[0x82, reference(base + 2, support), 3, 3]);
     let mut owner = vec![0x89];
     for i in 0..4 {
         owner.extend([4 * (2 * i) + 3, 4 * (2 * i + 1) + 3]);
     }
     owner.extend([reference(base + 3, support), 0x84, 0x41, 0, 0, 1]);
-    frame(bytes, 0x62, &owner);
+    append_b2_frame(bytes, 0x62, &owner);
     let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     for i in 0..4 {
         let a = corners[i];
@@ -218,9 +209,9 @@ fn shared_support_quad(bytes: &mut Vec<u8>, base: usize, support: usize) {
         for value in [0.0_f64, 1.0, a[0], a[1], b[0] - a[0], b[1] - a[1]] {
             line.extend(value.to_le_bytes());
         }
-        frame(bytes, 0x18, &line);
+        append_b2_frame(bytes, 0x18, &line);
         let edge = base + 5 + 2 * i;
-        frame(
+        append_b2_frame(
             bytes,
             0x5e,
             &[
@@ -234,7 +225,7 @@ fn shared_support_quad(bytes: &mut Vec<u8>, base: usize, support: usize) {
         );
     }
     for _ in 0..4 {
-        frame(bytes, 0x5d, &[1]);
+        append_b2_frame(bytes, 0x5d, &[1]);
     }
 }
 #[test]
@@ -305,7 +296,7 @@ fn local_and_governing_groups_decode_a_shared_tensor_and_its_diagnostics_once() 
 fn governing_sheet_decodes_only_listed_faces_when_the_run_has_an_extra_face() {
     let (mut data, _, _, face) = square();
     let unlisted_face = data.len();
-    frame(&mut data, 0x5f, &[]);
+    append_b2_frame(&mut data, 0x5f, &[]);
     let sources = vec![vec![
         SourceExtent::within(&data, 0, data.len()).expect("source")
     ]];
@@ -329,7 +320,7 @@ fn multi_slot_square(wide: usize, tagged: bool, end_references: bool, counted: b
         };
         payload.extend(if tagged { vec![0x06, 0] } else { vec![3] });
         payload.push(3);
-        frame(&mut replacement, 0x5f, &payload);
+        append_b2_frame(&mut replacement, 0x5f, &payload);
         bytes.splice(face, replacement);
     }
     let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));

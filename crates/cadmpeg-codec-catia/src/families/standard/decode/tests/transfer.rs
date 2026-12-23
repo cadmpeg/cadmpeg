@@ -35,8 +35,8 @@ use crate::test_support::test_b2::{
 };
 use crate::test_support::test_bytes::{be_f32, le_f64};
 use crate::test_support::test_container::{
-    fbb_only_catpart, main_stream, standard_catpart, standard_catpart_from_streams, surf_stream,
-    tetrahedron_topology_catpart,
+    fbb_only_catpart, main_stream, standard_catpart, standard_catpart_from_streams,
+    standard_catpart_with_outer_body, surf_stream, tetrahedron_topology_catpart,
 };
 use crate::variant::Variant;
 use crate::CatiaCodec;
@@ -103,8 +103,7 @@ fn decode_over_a5_surface_domain(
     ];
     let mut payload = surface_bytes;
     payload.extend_from_slice(&stream_for(domain));
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, payload);
+    let file = standard_catpart_with_outer_body(payload);
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("standard decode");
@@ -188,8 +187,7 @@ fn standard_decode_retains_native_surface_carrier_tags() {
 fn standard_decode_distinguishes_consolidated_surface_frames() {
     let mut payload = a5_surface_stream();
     payload.extend_from_slice(&a5_surface_stream());
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, payload);
+    let file = standard_catpart_with_outer_body(payload);
 
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
@@ -677,8 +675,7 @@ fn decode_fbb_only_without_parseable_counted_table_transfers_only_carriers() {
 
 #[test]
 fn decode_standard_does_not_promote_unbound_consolidated_pcurve() {
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, a5_pcurve_stream());
+    let file = standard_catpart_with_outer_body(a5_pcurve_stream());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode consolidated pcurve");
@@ -748,8 +745,7 @@ fn standard_decode_transfers_resolved_consolidated_cylinder_surface_curve() {
         }
     }
     records.extend_from_slice(&a5_native_edge_run_stream(6, 139, 142));
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, records);
+    let file = standard_catpart_with_outer_body(records);
 
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
@@ -784,8 +780,7 @@ fn standard_decode_transfers_resolved_consolidated_cone_surface_curve() {
             );
         }
     }
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, records);
+    let file = standard_catpart_with_outer_body(records);
 
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
@@ -903,8 +898,7 @@ fn decode_standard_transfers_construction_use_offset() {
 
 #[test]
 fn decode_standard_transfers_exact_rolling_ball_jet() {
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, a5_freeform_curve_stream());
+    let file = standard_catpart_with_outer_body(a5_freeform_curve_stream());
 
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
@@ -957,8 +951,7 @@ fn decode_standard_transfers_exact_rolling_ball_jet() {
 
 #[test]
 fn standard_decode_transfers_consolidated_guide_curve() {
-    let mut bytes = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut bytes, a5_guide_curve_stream());
+    let bytes = standard_catpart_with_outer_body(a5_guide_curve_stream());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode guide fixture");

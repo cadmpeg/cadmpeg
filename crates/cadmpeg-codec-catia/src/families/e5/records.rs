@@ -882,6 +882,7 @@ use super::graph::E5Edge;
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::test_e5::append_nurbs_axis;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -955,16 +956,6 @@ mod tests {
         assert_close(actual.x, expected.x);
         assert_close(actual.y, expected.y);
         assert_close(actual.z, expected.z);
-    }
-
-    fn append_nurbs_axis(payload: &mut Vec<u8>, degree: u32) {
-        payload.extend_from_slice(&degree.to_le_bytes());
-        payload.extend_from_slice(&[0; 8]);
-        payload.extend_from_slice(&2_u32.to_le_bytes());
-        payload.extend_from_slice(&[0; 4]);
-        payload.extend_from_slice(&[0.0_f64.to_le_bytes(), 1.0_f64.to_le_bytes()].concat());
-        payload.extend_from_slice(&2_u32.to_le_bytes());
-        payload.extend_from_slice(&2_u32.to_le_bytes());
     }
 
     #[test]

@@ -75,11 +75,8 @@ fn native_class24_domain_relation_retains_exact_frame_and_wire() {
 
 #[test]
 fn unresolved_class24_relation_creates_no_neutral_geometry() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let input = crate::test_support::test_container::standard_catpart_from_streams(&stream(), &[]);
-    let decoded = crate::CatiaCodec
-        .decode(&mut std::io::Cursor::new(input), &DecodeOptions::default())
-        .expect("decode unresolved relation");
+    let decoded = crate::test_support::decode_catpart(input);
     assert!(decoded.ir().geometry.curves.is_empty());
     assert!(decoded.ir().geometry.procedural_curves.is_empty());
     assert!(decoded.ir().geometry.edges.is_empty());
@@ -248,28 +245,13 @@ fn a8_class25_payload_never_enters_b_family_parameter_map_arena() {
 
 #[test]
 fn unresolved_class25_maps_create_no_neutral_geometry() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
     for bytes in [
         crate::test_support::test_class25::affine_stream(),
         crate::test_support::test_class25::sampled_stream(),
     ] {
-        let input = crate::test_support::test_container::standard_catpart_from_streams(&bytes, &[]);
-        let decoded = crate::CatiaCodec
-            .decode(&mut std::io::Cursor::new(input), &DecodeOptions::default())
-            .expect("decode unresolved class25 map");
-        let geometry = &decoded.ir().geometry;
-        assert!(geometry.curves.is_empty() && geometry.procedural_curves.is_empty());
-        assert!(geometry.surfaces.is_empty() && geometry.procedural_surfaces.is_empty());
-        assert!(geometry.edges.is_empty() && geometry.faces.is_empty());
-        assert_eq!(
-            decoded
-                .ir()
-                .native
-                .namespace_any("catia")
-                .expect("native namespace")
-                .arenas()["consolidated_domain_relations"]
-                .len(),
-            1
+        crate::test_support::assert_decodes_without_neutral_geometry(
+            &bytes,
+            "consolidated_domain_relations",
         );
     }
 }

@@ -17,6 +17,17 @@ pub(crate) fn le_f64(v: f64) -> [u8; 8] {
     v.to_le_bytes()
 }
 
+/// A line payload on `surface`: the surface reference, `tag`, then `scalars`.
+pub(crate) fn surface_line_payload(surface: u16, tag: &[u8], scalars: &[f64]) -> Vec<u8> {
+    let mut payload = vec![0x81, 0x18];
+    payload.extend_from_slice(&surface.to_le_bytes());
+    payload.extend_from_slice(tag);
+    for value in scalars {
+        payload.extend_from_slice(&le_f64(*value));
+    }
+    payload
+}
+
 pub(super) fn compact_uint_bytes(value: u32) -> Vec<u8> {
     if value <= 63 {
         return vec![u8::try_from(value * 4 + 1).expect("single-byte compact integer")];

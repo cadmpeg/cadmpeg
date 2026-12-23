@@ -1,26 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
+use crate::test_support::test_b2::b2_frame;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
 fn graph(fitted: bool, duplicate: bool) -> Vec<u8> {
-    let frame = |kind, body: Vec<u8>| {
-        let mut bytes = vec![
-            0xb2,
-            3,
-            kind,
-            u8::try_from(body.len()).expect("small record"),
-            5,
-        ];
-        bytes.extend(body);
-        bytes
-    };
     let mut line = vec![5, 2];
     for v in [0.0_f64, 0.0, 1.0] {
         line.extend(v.to_le_bytes());
     }
-    let mut bytes = frame(0x18, line.clone());
-    bytes.extend(frame(0x18, line));
+    let mut bytes = b2_frame(0x18, 5, &line.clone());
+    bytes.extend(b2_frame(0x18, 5, &line));
     let mut map = vec![
         0x82,
         9,
@@ -43,7 +33,7 @@ fn graph(fitted: bool, duplicate: bool) -> Vec<u8> {
     if fitted {
         map.extend(0.004_f64.to_le_bytes());
     }
-    bytes.extend(frame(0x25, map));
+    bytes.extend(b2_frame(0x25, 5, &map));
     bytes
 }
 

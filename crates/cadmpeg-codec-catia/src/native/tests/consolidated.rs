@@ -33,7 +33,8 @@ use crate::test_support::test_b2::{
 };
 use crate::test_support::test_bytes::le_f64;
 use crate::test_support::test_container::{
-    grouped_surface_alias_stream, standard_catpart, surface_alias_stream,
+    grouped_surface_alias_stream, standard_catpart, standard_catpart_with_outer_body,
+    surface_alias_stream,
 };
 use crate::CatiaCodec;
 
@@ -275,8 +276,7 @@ fn native_namespace_retains_all_consolidated_plane_carrier_layouts() {
 
     crate::test_support::assert_native_round_trip(&native);
 
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, plane_stream);
+    let file = standard_catpart_with_outer_body(plane_stream);
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode CATIA plane carrier coverage");
@@ -383,21 +383,10 @@ fn consolidated_circle_retained_limit_refuses_json_record() {
     };
     let json_len = json::to_vec(circle).expect("circle JSON").len();
     let arena_name = "consolidated_circles";
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(circle))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, circle, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(circle))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, circle),
     );
 }
 
@@ -423,21 +412,10 @@ fn consolidated_parameter_point_retained_limit_refuses_json_record() {
         .expect("parameter point");
     let arena_name = "consolidated_parameter_points";
     let json_len = json::to_vec(point).expect("parameter point JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(point))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, point, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(point))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, point),
     );
 }
 
@@ -463,21 +441,10 @@ fn consolidated_plane_carrier_retained_limit_refuses_json_record() {
         .expect("plane carrier");
     let arena_name = "consolidated_plane_carriers";
     let json_len = canonical_record_json_len(arena_name, carrier);
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(carrier))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, carrier, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(carrier))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, carrier),
     );
 }
 
@@ -503,21 +470,10 @@ fn consolidated_cylinder_retained_limit_refuses_json_record() {
     let cylinder = native.consolidated_cylinders.first().expect("cylinder");
     let arena_name = "consolidated_cylinders";
     let json_len = canonical_record_json_len(arena_name, cylinder);
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(cylinder))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, cylinder, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(cylinder))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, cylinder),
     );
 }
 
@@ -550,21 +506,10 @@ fn consolidated_owner_packet_retained_limit_refuses_json_record() {
         .expect("owner packet");
     let arena_name = "consolidated_owner_packets";
     let json_len = canonical_record_json_len(arena_name, packet);
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(packet))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, packet, json_len);
     crate::test_support::with_retained_limit(
         u64::try_from(json_len).expect("exact JSON size"),
-        |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(packet))
-                .expect("store the native arena");
-        },
+        |ctx| crate::test_support::store_record(ctx, arena_name, packet),
     );
 }
 
@@ -730,8 +675,7 @@ fn native_namespace_retains_two_support_chamfers() {
     let mixed = crate::native::CatiaNative::decode(&mixed);
     assert_eq!(mixed.consolidated_chamfers[0].parameter_points.len(), 4);
 
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, b2_chamfer_contact_stream());
+    let file = standard_catpart_with_outer_body(b2_chamfer_contact_stream());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode CATIA chamfer");
@@ -1429,8 +1373,7 @@ fn native_namespace_retains_consolidated_historical_edge_runs() {
         ["catia:consolidated:edge-node#0"]
     );
 
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, bytes.clone());
+    let file = standard_catpart_with_outer_body(bytes.clone());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode consolidated edge-run coverage");
@@ -1552,6 +1495,33 @@ fn compact_owner_does_not_type_unresolved_edge_references_as_vertices() {
     );
 }
 
+/// Two edge nodes whose endpoints are `records`, in that order, name the same
+/// two vertex identities.
+#[track_caller]
+fn assert_edge_pair_shares_vertex_identities(
+    native: &crate::native::CatiaNative,
+    records: [u64; 2],
+) {
+    assert_eq!(native.consolidated_edge_nodes.len(), 2);
+    assert_eq!(native.consolidated_vertex_identities.len(), 2);
+    assert_eq!(
+        native.consolidated_edge_nodes[0].endpoint_records,
+        Some(records)
+    );
+    assert_eq!(
+        native.vertex_identity_ids(&native.consolidated_edge_nodes[0]),
+        native.vertex_identity_ids(&native.consolidated_edge_nodes[1])
+    );
+    assert_eq!(
+        native
+            .consolidated_vertex_identities
+            .iter()
+            .map(|identity| identity.endpoint_record)
+            .collect::<Vec<_>>(),
+        records.map(Some)
+    );
+}
+
 #[test]
 fn compact_vertex_identity_uses_resolved_endpoint_records() {
     let first_edge = [
@@ -1569,27 +1539,10 @@ fn compact_vertex_identity_uses_resolved_endpoint_records() {
     bytes.extend_from_slice(&second_edge);
 
     let native = crate::native::CatiaNative::decode(&bytes);
-    assert_eq!(native.consolidated_edge_nodes.len(), 2);
-    assert_eq!(native.consolidated_vertex_identities.len(), 2);
-    assert_eq!(
-        native.consolidated_edge_nodes[0].endpoint_records,
-        Some([first_vertex_pos, second_vertex_pos])
-    );
+    assert_edge_pair_shares_vertex_identities(&native, [first_vertex_pos, second_vertex_pos]);
     assert_eq!(
         native.consolidated_edge_nodes[1].endpoint_records,
         Some([first_vertex_pos, second_vertex_pos])
-    );
-    assert_eq!(
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[0]),
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[1])
-    );
-    assert_eq!(
-        native
-            .consolidated_vertex_identities
-            .iter()
-            .map(|identity| identity.endpoint_record)
-            .collect::<Vec<_>>(),
-        vec![Some(first_vertex_pos), Some(second_vertex_pos)]
     );
 }
 
@@ -1627,24 +1580,7 @@ fn width_coded_forward_endpoints_merge_by_class18_record_identity() {
     bytes.extend_from_slice(&endpoint);
 
     let native = crate::native::CatiaNative::decode(&bytes);
-    assert_eq!(native.consolidated_edge_nodes.len(), 2);
-    assert_eq!(native.consolidated_vertex_identities.len(), 2);
-    assert_eq!(
-        native.consolidated_edge_nodes[0].endpoint_records,
-        Some([first_endpoint, second_endpoint])
-    );
-    assert_eq!(
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[0]),
-        native.vertex_identity_ids(&native.consolidated_edge_nodes[1])
-    );
-    assert_eq!(
-        native
-            .consolidated_vertex_identities
-            .iter()
-            .map(|identity| identity.endpoint_record)
-            .collect::<Vec<_>>(),
-        [Some(first_endpoint), Some(second_endpoint)]
-    );
+    assert_edge_pair_shares_vertex_identities(&native, [first_endpoint, second_endpoint]);
 }
 
 mod vertex_identity;

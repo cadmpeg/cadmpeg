@@ -337,18 +337,17 @@ fn unique_design_objects(native: &CatiaNative) -> UniqueIndex<&str, &CatiaDesign
 #[cfg(test)]
 mod tests {
     use super::transfer_constraint_ranges;
-    use crate::native::entity_record::CatiaEntityRecord;
     use crate::native::CatiaConstraintRange;
     use crate::native::CatiaNative;
     use crate::native::CatiaObjectRecord;
     use crate::operation::{Operation, Record};
     use crate::sketch::record::SketchRecord;
+    use crate::test_support::test_object_graph::bare_entity_record;
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::ids::SketchId;
     use std::collections::HashSet;
 
     use crate::design_feature::DesignFeatureTransfer;
-    use crate::native::entity_record::CatiaEntityRecordBody;
     use crate::native::{
         CatiaConstraintRangeFraming, CatiaEntityEvaluation, CatiaEntityIncomingReference,
         CatiaEntitySchemaValue, CatiaObjectGraph, CatiaObjectOwner, CatiaObjectRecordReference,
@@ -379,30 +378,6 @@ mod tests {
         }
     }
 
-    fn entity_record(id: &str, object_record: &str, entity_id: u32) -> CatiaEntityRecord {
-        CatiaEntityRecord {
-            id: id.to_string(),
-            object_graph: "graph".to_string(),
-            object_record: object_record.to_string(),
-            ordinal: 0,
-            byte_offset: 0,
-            lead: 0,
-            body: CatiaEntityRecordBody::empty_nested(),
-            definition_schema_selections: Vec::new(),
-            compact_class: None,
-            entity_id,
-            value_schema_selections: Vec::new(),
-            range_interval: None,
-            object_production: None,
-            value_production: None,
-
-            reference_signature: None,
-            suffix: None,
-            suffix_schema_selection: None,
-            cached_value_views: crate::native::entity_record::CachedValueViews::default(),
-        }
-    }
-
     fn feature(id: FeatureId, native_ref: &str, operation: Operation) -> Record {
         Record {
             id,
@@ -420,7 +395,8 @@ mod tests {
         DesignFeatureTransfer,
         crate::decode::ModelingGraphScope,
     ) {
-        let mut range_entity = entity_record("catia:outer:entity-record#range", "range-record", 10);
+        let mut range_entity =
+            bare_entity_record("catia:outer:entity-record#range", "range-record", 10);
         range_entity.value_production = Some(
             crate::native::entity_record::CatiaEntityValueProduction::ConstraintRange(
                 CatiaConstraintRange {
@@ -515,7 +491,7 @@ mod tests {
             ],
             entity_records: vec![
                 range_entity,
-                entity_record("catia:outer:entity-record#source", "source-record", 11),
+                bare_entity_record("catia:outer:entity-record#source", "source-record", 11),
             ],
             object_graphs: vec![CatiaObjectGraph {
                 id: "graph".to_string(),
