@@ -239,14 +239,12 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     }
     note_edge_zero_runs(r, edge_at, &runs);
     let word = end(r)?;
-    if let (V::Str(name), Some(flag), Some(Some(WalkedEntity::Edge(edge)))) =
-        (n.get("name"), flag, first)
-    {
+    if let (V::Str(name), Some(Some(WalkedEntity::Edge(edge)))) = (n.get("name"), first) {
         r.chamfers.push(WalkedChamfer {
             name: name.clone(),
             selected,
             edge,
-            reference: usize::from(flag == 0),
+            reference: flag.map(|flag| usize::from(flag == 0)),
         });
     }
     n.set("word", V::from(word));

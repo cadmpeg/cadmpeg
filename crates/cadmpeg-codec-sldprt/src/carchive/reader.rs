@@ -759,8 +759,8 @@ pub(crate) struct WalkedChamfer {
     /// The faces of the edge after its dimensions, on which its first dimension is measured.
     pub(crate) edge: Vec<Vec<u32>>,
     /// Which of the first two faces of that edge the distance runs along, by the flag byte
-    /// before the edge.
-    pub(crate) reference: usize,
+    /// before the edge, where its lead has one.
+    pub(crate) reference: Option<usize>,
 }
 
 /// One `moFromEndSpec_c` object read inside an archive walk whose start type names a face, a
