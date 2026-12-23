@@ -1107,9 +1107,9 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections assume that an inserted region's holes belong to the selected
     /// profile.
     FeatureProfileRegionHoleInferred,
-    /// Extrude profile selections assume that a whole-loop region also
-    /// covers the sketch loops inside it that its hole list does not name, and
-    /// divide it into the atomic regions of the loop nesting.
+    /// Extrude profile selections assume that a whole-loop region, whose
+    /// stored rings do not state its loops with their pieces, also covers the
+    /// sketch loops inside it that its hole list does not name.
     FeatureProfileRegionDivisionAssumed,
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
