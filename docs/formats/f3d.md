@@ -2318,29 +2318,34 @@ A `Fillet` scope without a decoded radius carrier supplies no neutral radius dim
 
 A fixed `Fillet` has no indexed parameter owners and exactly one construction-operand group, or the edge group and the face group of one selection set. Its fixed scalar lanes follow owner-local ordinal order. A single lane is a nonnegative constant radius with no explicit tangency weight. A multi-lane sequence starts with a positive dimensionless tangency weight. It then carries either one nonnegative constant radius or two endpoint radii followed by zero or more alternating intermediate-radius and intermediate-parameter pairs. Intermediate parameters are strictly increasing and lie in `(0, 1)`. The first and second radii apply at parameters zero and one; each following radius applies at its paired intermediate parameter. Radii use centimetre storage, and at least one radius is positive.
 
-A parameter-owned `Fillet` scope names its fillet sets in a prefix. Offsets are relative to the primary indexed header. The prefix stores nine zero bytes at offsets 11 through 19 and a prologue byte at offset 20. Prologue byte `0` ends the prologue at offset 21; prologue byte `1` is followed by `u32 0` and ends it at offset 25. Then follow `u32 N` with `N >= 1`, `N` fillet-set references, a u32 compatibility word, a flag run, `u32 N`, and `N` edge-group references. The flag run is the current form, a rolling-ball corner byte followed by `00 01` and nine zero bytes, or the compact form `01 01` followed by nine bytes, of which the first is zero and the last eight are unset. The rolling-ball corner byte is `1` when corners where fillet edges meet are rolling-ball corners and `0` when they are setback corners. Each reference is `u8 1 + u32 record_index + six zero bytes`, and the references within each list are distinct. The `u32 36` code-unit count of the entity GUID follows the last edge-group reference. The compatibility word is `1` for the singleton asymmetric form without weight below and `0` for the other forms. Fillet set `i` treats edge group `i`. Every edge-group reference is a construction-operand group of the scope and a member of its reference table.
+A parameter-owned `Fillet` scope names its fillet sets in a prefix. Offsets are relative to the primary indexed header. The prefix stores nine zero bytes at offsets 11 through 19 and a prologue byte at offset 20. Prologue byte `0` ends the prologue at offset 21; prologue byte `1` is followed by `u32 0` and ends it at offset 25. Then follow `u32 N` with `N >= 1`, `N` fillet-set references, a u32 compatibility word, a flag run, a u32 group count, and that many edge-group references. The group count is the number of sets that name an edge group. The flag run is the current form, a rolling-ball corner byte followed by `00 01` and nine padding bytes, or the compact form `01 01` followed by nine bytes, of which the first is zero and the last eight are unset. The rolling-ball corner byte is `1` when corners where fillet edges meet are rolling-ball corners and `0` when they are setback corners. Each reference is `u8 1 + u32 record_index + six zero bytes`, and the references within each list are distinct. The `u32 36` code-unit count of the entity GUID follows the last edge-group reference. The compatibility word is `1` for the singleton asymmetric form without weight below and `0` for the other forms below. Where every set names an edge group, fillet set `i` treats edge group `i`. Every edge-group reference is a construction-operand group of the scope and a member of its reference table.
 
-A fillet set is one indexed record. Its frame ends at the next indexed header and has one of the forms below. Offsets are relative to the set's indexed header. Every byte that the form does not name is zero. The four-byte fields at `+70` and `+89` of the compact constant form are unset.
+A fillet set is one indexed record. Its frame ends at the next indexed header and has the current form or one of the forms in the table below. [DR-4212](f3d-open-items.md#dr-4212-fillet-sets-of-faces-rules-and-full-rounds) records the sets of rules and full rounds. Offsets are relative to the set's indexed header. Every byte that the form does not name is zero. The four-byte fields at `+70` and `+89` of the compact constant form are unset.
 
 The writer does not assign an unset field. Its bytes are what the memory of the writer held: zero, one half of an address, part of a text, or an unrelated number. The two fields of one compact constant set can hold the two halves of one eight-byte word. An unset field states no property of the Fillet, and no other field of the scope or the set tells whether its bytes are zero.
 
+The current set form stores ten zero bytes at offsets 11 through 20, six flag bytes of value `0` or `1`, and a zero byte at offset 27. The flags are `+21` two offsets, `+22` chord length, `+23` constant radius, `+24` offset reversal, `+25` curvature continuity, and `+26` tangent chain. At most one of the first three flags is `1`. The offset-reversal flag is `1` only in a two-offset set. A nullable reference is a zero byte or a marked reference. In stored order the form continues with a nullable ChordLen owner reference, a nullable edge-group reference, a zero byte, nullable EdgeOffset1 and EdgeOffset2 owner references, a zero u32, a counted run of MidParams owner references, a zero u32, a counted run of radius owner references, a zero u32, a nullable Radius owner reference, four padding bytes, the u32 set ordinal, the TangencyWeight owner reference, and four padding bytes. The padding bytes hold any value ([DR-4212B](f3d-open-items.md#dr-4212b-padding-bytes-of-the-current-fillet-set-form)). A set of selected edges names its edge group. A set of selected faces stores a null edge-group reference, which makes its frame ten bytes shorter than the length in the table. The law of the set decides which members are present:
+
+| Law | Flag | Frame length with an edge group | Present members |
+| --- | --- | ---: | --- |
+| constant | `+23` | 97 | Radius owner |
+| chordal | `+22` | 97 | ChordLen owner |
+| two offsets | `+21` | 107 | EdgeOffset1 and EdgeOffset2 owners |
+| variable with `M` midpoints | none of `+21`, `+22`, and `+23` | 109 + 22 × `M` | `M` MidParams owners; `M + 2` radius owners: StartRadius, EndRadius, then the MidRadius owners |
+
 | Form | Frame length | Fields |
 | --- | ---: | --- |
-| constant | 97 | `+23: u8 1`; `+25: u8 curvature continuity`; `+26: u8 tangent chain`; `+29: edge-group reference`; `+63: Radius owner reference`; `+78: u32 set ordinal`; `+82: TangencyWeight owner reference` |
-| chordal | 97 | `+22: u8 1`; `+26: u8 flag`; `+28: ChordLen owner reference`; `+39: edge-group reference`; `+78: u32 set ordinal`; `+82: TangencyWeight owner reference` |
 | compact constant | 93 | `+22: u8 1`; `+24: u8 flag`; `+27: edge-group reference`; `+59: Radius owner reference`; `+70: four bytes`; `+74: u32 set ordinal`; `+78: TangencyWeight owner reference`; `+89: four bytes` |
 | short constant | 80 | `+22: u8 1`, `+26: edge-group reference`, `+57: Radius owner reference` |
 | asymmetric without weight | 97 | `+21: u8 1`; `+27: u32 1`; `+31: EdgeOffset1 owner reference`; `+42: EdgeOffset2 owner reference`; `+72: edge-group reference`; `+84: u32 2`; `+93: u32 3` |
-| asymmetric | 107 | `+21: u8 1`; `+22: u8 distance reversal`; `+26: u8 flag`; `+29: edge-group reference`; `+41: EdgeOffset1 owner reference`; `+52: EdgeOffset2 owner reference`; `+92: TangencyWeight owner reference` |
-| variable with two midpoint controls | 153 | `+29: edge-group reference`; `+47: u32 2`; `+51: first MidParams owner reference`; `+62: second MidParams owner reference`; `+77: u32 4`; `+81: StartRadius owner reference`; `+92: EndRadius owner reference`; `+103: first MidRadius owner reference`; `+114: second MidRadius owner reference`; `+138: TangencyWeight owner reference` |
 
-The two asymmetric forms and the variable form each occupy a singleton set list with implicit ordinal zero. Each asymmetric form stores two offsets; the 97-byte form omits a tangency weight. The distance-reversal and flag bytes of the 107-byte form are `0` or `1`. In the variable form, midpoint radii and positions pair by their index in their respective lists. The two endpoint radii precede the midpoint radii.
+The asymmetric form without a weight occupies a singleton set list with implicit ordinal zero. In the current form, midpoint radii and positions pair by their index in their respective runs.
 
-A two-offset set gives one offset to each support face of each of its edges. The offset on the face whose loop traverses the edge in the edge's own direction is `EdgeOffset1`, and the offset on the other face is `EdgeOffset2`. A distance-reversal byte `1` exchanges the two. A set without that byte keeps the stored order. This side assignment and the meaning of the reversal byte are open (DR-1279), and a two-offset set reports `feature.fillet-offset-side-assumed`.
+A two-offset set gives one offset to each support face of each of its edges. The offset on the face whose loop traverses the edge in the edge's own direction is `EdgeOffset1`, and the offset on the other face is `EdgeOffset2`. An offset-reversal byte `1` exchanges the two. Whether a set without that byte can exchange them is open ([DR-1279](f3d-open-items.md#dr-1279-support-face-of-each-offset-of-a-two-offset-fillet-set-without-a-reversal-byte)); the decoder keeps the stored order and reports `feature.fillet-offset-side-assumed`.
 
 The short constant form uses its position in the compact set list as its ordinal. Its referenced edge group starts at the next indexed header. The set applies its Radius parameter to that group. In a list of short constant sets, one unclaimed dimensionless `TangencyWeight` parameter per edge group pairs by increasing owner-local ordinal and scope-reference group order. Each weight ordinal and group reference occurs once.
 
-For forms with a stored ordinal, the set ordinals of a prefix's `N` sets are the integers `0` through `N - 1`, each used once. List order and ordinal order can differ. The edge-group reference equals the prefix's edge-group reference at the set's list position. Each owner reference names an indexed parameter owner of the scope. That owner references exactly one Design parameter, and the parameter references the owner back. The parameter's source kind is the kind the form names. The set's radius-law and `TangencyWeight` parameters apply to its edge group. In the constant form, the tangent-chain byte is `1` when the set extends its edges along tangent edges and `0` otherwise, and the curvature-continuity byte is `1` when the set has curvature (G2) continuity and `0` for tangent continuity. A constant-form set whose tangent-chain byte is `1` stores one edge operand for each edge of the chain, including the picked edge, and its edge group has that many members. The flag byte of the chordal and compact forms is `0` or `1`.
+For forms with a stored ordinal, the set ordinals of a prefix's `N` sets are the integers `0` through `N - 1`, each used once. List order and ordinal order can differ. Where every set names an edge group, the edge-group reference equals the prefix's edge-group reference at the set's list position. Each owner reference names an indexed parameter owner of the scope. That owner references exactly one Design parameter, and the parameter references the owner back. The parameter's source kind is the kind the form names. The set's radius-law and `TangencyWeight` parameters apply to its edge group. In the current form, the tangent-chain byte is `1` when the set extends its edges along tangent edges and `0` otherwise, and the curvature-continuity byte of a constant, chordal, or variable set is `1` when the set has curvature (G2) continuity and `0` for tangent continuity. [DR-4212A](f3d-open-items.md#dr-4212a-curvature-continuity-flag-of-a-two-offset-fillet-set) records the curvature-continuity byte of a two-offset set. A current-form set whose tangent-chain byte is `1` stores one edge operand for each edge of the chain, including the picked edge, and its edge group has that many members. The flag byte of the compact form is `0` or `1`.
 
 For a constant-radius Fillet group whose output-state blends establish the complete input-edge set, the endpoint clauses of the member recipes give the edges of the unresolved members. Each member takes the group's single radius law. Resolved members keep their distinct edges in that set, and the number of remaining distinct edges equals the number of unresolved members. An unresolved member takes a remaining edge that its clauses bind. A member whose clauses bind no edge can take any remaining edge. When exactly one assignment gives each unresolved member a distinct edge, that assignment is the selection in member order. When the clauses allow several assignments, the unresolved members take the first free edges that their clauses allow, in increasing stable-slot order. When the clauses allow no such order, the members take the remaining edges in increasing stable-slot order. These two orders are assumed. The selection is then marked inferred and reports `feature.fillet-member-edge-order-assumed` (DR-4065I). This order preserves the geometry because every member has the same radius. Variable-radius groups and groups with unequal member radii retain their unresolved member selections.
 
@@ -2799,7 +2804,16 @@ locator envelope. Its counted wrapper joins consecutive version-4 occurrence
 paths of type GUID `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. A path over
 records `N+1` through `N+n` after the locator at index `N` has its wrapper at
 index `N+n+1`. When `n` is greater than one, each of these records is a
-version-4 typed path record with four identity GUIDs. The ordered
+version-4 typed path record with four identity GUIDs. In scope version 3, a
+path of one such record with two or more keys can have its version-1 wrapper at
+index `N+3`: the type table registers no record at index `N+2`, and the wrapper
+directly follows the path record. This form has locator version 2 or 3. A
+scope with such a path is read with this grammar also when it has one of the
+fixed spans below or one of the class pairs 283/264 and 347/260. A joint with
+such a path names its operands only when the keys of each connector select a
+projected occurrence or the root completely. In each other case the operand containers are open (DR-490): the joint keeps
+native operands, and `assembly.connector-operands-assumed` and
+`assembly.motion-binding-assumed` are reported. The ordered
 occurrence GUIDs traverse child occurrences within the selected insertion,
 including child occurrences that insert another document. The scope
 connector belongs to the innermost occurrence in that path.
@@ -3094,14 +3108,18 @@ matrix is at offset 68, zero separator at 196, scope backlink at 197, wrapper
 reference at 208, discriminator at 219, and two zero tail bytes at 223.
 
 An `As-built` joint of two members without freedoms has the scope layout of a
-two-member rigid group. The kind code of a version-5 or version-6 joint record
-tells them apart. A joint record of type version 5 or 6 stores, after its
-indexed header, eight zero bytes, a parent-run presence byte, the u32 parent
-count and that many parents, each a reference and a u32, when the presence byte
-is `1`, a property-block presence byte, u32 zero when that byte is `1`, and six
-u32 freedom slots. When the six slots are zero, the u32 kind code follows them.
-The code `0` is a joint and the code `11` is a rigid group. A joint record of
-type version 4 stores no kind code after its freedom slots. A scope with more
+two-member rigid group. The kind code of the joint record tells them
+apart: `11` is a rigid group, and `0` is a joint in type versions 4 to 6. A
+joint record stores, after its indexed header, eight zero bytes and the parent
+run, the property block, the version fields, and the six freedom slots of
+"**Joint freedoms.**". In type
+versions 5 and 6 the u32 kind code follows six zero slots. In type versions 3
+and 4 the u32 connector count follows the slots. Each connector is an identity
+flag byte, a 128-byte row-major matrix where that flag is `0`, a u32 path count,
+that many references to occurrences, and a reference to the component where the
+path starts. The u32 kind code follows the last connector. An LP-UTF16 name, a
+zero byte, and a reference to the joint list of the component, or a null
+reference, end the version-3 or version-4 record. A scope with more
 than two members is a rigid group.
 
 A rigid-group scope has no parameter owners and stores the kind `As-built`.
