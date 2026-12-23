@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode_prt;
+use crate::test_support::test_bytes::with_byte;
+use crate::test_support::test_bytes::zlib_compress;
+use crate::test_support::test_bytes::zlib_compress_at_level;
+use crate::test_support::test_streams::display_jt_compressed_document;
+use crate::test_support::test_wire::assert_borrowed_matches_owned;
+use crate::test_support::test_wire::assert_borrowed_wire;
+use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 
 fn with_jt_context<T>(
     container: &crate::container::Container,
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    crate::test_support::with_decode_context_over(container.data.as_ref(), |_| {}, run)
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        container.data.as_ref(),
+        |_| {},
+        run,
+    )
 }
 
 /// The high-degree lanes among the topology packets of `representation`.
@@ -114,12 +126,11 @@ fn jt_range_limits_native_limit_refuses_before_owned_wire_conversion() {
         id: "nx:jt:range-limits#0",
         limits: &limits,
     };
-    super::JT_RANGE_LIMITS_INTO_WIRE_COUNT.with(|count| count.set(0));
-    cadmpeg_test_support::native_serialization::assert_native_limit(
+    crate::test_support::test_wire::assert_native_limit_without_copy(
         &record,
         cadmpeg_core::json!({"id":"nx:jt:range-limits#0", "limits":[0.0,1.0,2.0]}),
+        &super::JT_RANGE_LIMITS_INTO_WIRE_COUNT,
     );
-    super::JT_RANGE_LIMITS_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
 }
 
 #[test]
@@ -130,19 +141,19 @@ fn compression_wire_checks_constants_and_length_without_changing_evidence() {
     });
     let value: super::DisplayJtCompression = json::from_value(valid.clone()).unwrap();
     assert_eq!(json::to_value(&value).unwrap(), valid);
-    assert_eq!(
-        json::to_vec(&value).unwrap(),
-        json::to_vec(&super::DisplayJtCompressionWire::from(value.clone())).unwrap()
-    );
+    assert_borrowed_matches_owned::<_, super::DisplayJtCompressionWire>(&value);
     for (field, invalid) in [
         ("flag", 0),
         ("algorithm", 1),
         ("compressed_data_byte_len", 3),
         ("compressed_byte_len", u32::MAX),
     ] {
-        let mut wire = valid.clone();
-        wire[field] = invalid.into();
-        assert!(json::from_value::<super::DisplayJtCompression>(wire).is_err());
+        assert!(json::from_value::<super::DisplayJtCompression>(with_member(
+            &valid,
+            field,
+            invalid.into()
+        ))
+        .is_err());
     }
 }
 
@@ -162,12 +173,11 @@ fn jt_compression_native_limit_refuses_before_owned_wire_conversion() {
         id: "nx:jt:compression#0",
         compression: &value,
     };
-    super::JT_COMPRESSION_INTO_WIRE_COUNT.with(|count| count.set(0));
-    cadmpeg_test_support::native_serialization::assert_native_limit(
+    crate::test_support::test_wire::assert_native_limit_without_copy(
         &record,
         cadmpeg_core::json!({"id":"nx:jt:compression#0", "compression": value}),
+        &super::JT_COMPRESSION_INTO_WIRE_COUNT,
     );
-    super::JT_COMPRESSION_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
 }
 
 #[test]
@@ -179,13 +189,15 @@ fn jt_shape_lod_element_borrowed_wire_and_native_limit() {
         "body_sha256": cadmpeg_ir::hash::sha256_hex(b"body"), "source_offset": 10
     });
     let value: super::DisplayJtShapeLodElement = json::from_value(wire.clone()).unwrap();
-    assert_eq!(
-        json::to_vec(&value).unwrap(),
-        json::to_vec(&super::DisplayJtShapeLodElementWire::from(value.clone())).unwrap()
+    crate::test_support::test_wire::assert_borrowed_matches_owned::<
+        _,
+        super::DisplayJtShapeLodElementWire,
+    >(&value);
+    crate::test_support::test_wire::assert_native_limit_without_copy(
+        &value,
+        wire,
+        &super::JT_SHAPE_LOD_INTO_WIRE_COUNT,
     );
-    super::JT_SHAPE_LOD_INTO_WIRE_COUNT.with(|count| count.set(0));
-    cadmpeg_test_support::native_serialization::assert_native_limit(&value, wire);
-    super::JT_SHAPE_LOD_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
 }
 
 #[test]
@@ -198,13 +210,15 @@ fn jt_compressed_element_borrowed_wire_and_native_limit() {
         "inflated_offset": 0, "source_offset": 10
     });
     let value: super::DisplayJtCompressedElement = json::from_value(wire.clone()).unwrap();
-    assert_eq!(
-        json::to_vec(&value).unwrap(),
-        json::to_vec(&super::DisplayJtCompressedElementWire::from(value.clone())).unwrap()
+    crate::test_support::test_wire::assert_borrowed_matches_owned::<
+        _,
+        super::DisplayJtCompressedElementWire,
+    >(&value);
+    crate::test_support::test_wire::assert_native_limit_without_copy(
+        &value,
+        wire,
+        &super::JT_COMPRESSED_ELEMENT_INTO_WIRE_COUNT,
     );
-    super::JT_COMPRESSED_ELEMENT_INTO_WIRE_COUNT.with(|count| count.set(0));
-    cadmpeg_test_support::native_serialization::assert_native_limit(&value, wire);
-    super::JT_COMPRESSED_ELEMENT_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
 }
 
 #[test]
@@ -217,16 +231,15 @@ fn jt_compressed_sequence_borrowed_wire_and_native_limit() {
         "source_offset": 10
     });
     let value: super::DisplayJtCompressedElementSequence = json::from_value(wire.clone()).unwrap();
-    assert_eq!(
-        json::to_vec(&value).unwrap(),
-        json::to_vec(&super::DisplayJtCompressedElementSequenceWire::from(
-            value.clone()
-        ))
-        .unwrap()
+    crate::test_support::test_wire::assert_borrowed_matches_owned::<
+        _,
+        super::DisplayJtCompressedElementSequenceWire,
+    >(&value);
+    crate::test_support::test_wire::assert_native_limit_without_copy(
+        &value,
+        wire,
+        &super::JT_COMPRESSED_SEQUENCE_INTO_WIRE_COUNT,
     );
-    super::JT_COMPRESSED_SEQUENCE_INTO_WIRE_COUNT.with(|count| count.set(0));
-    cadmpeg_test_support::native_serialization::assert_native_limit(&value, wire);
-    super::JT_COMPRESSED_SEQUENCE_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
 }
 
 #[test]
@@ -235,10 +248,7 @@ fn index_wire_preserves_count_and_rejects_invalid_rows() {
     let index: super::DisplayJtIndex = serde_json::from_str(wire).unwrap();
     assert_eq!(index.declared_count(), 1);
     assert_eq!(json::to_string(&index).unwrap(), wire);
-    assert_eq!(
-        json::to_vec(&index).unwrap(),
-        json::to_vec(&super::DisplayJtIndexWire::from(index.clone())).unwrap()
-    );
+    assert_borrowed_matches_owned::<_, super::DisplayJtIndexWire>(&index);
     for (invalid, field) in [
         (
             wire.replace("\"declared_count\":1", "\"declared_count\":7"),
@@ -260,12 +270,11 @@ fn index_wire_preserves_count_and_rejects_invalid_rows() {
 fn index_native_limit_refuses_before_clone() {
     let wire = r#"{"id":"nx:jt:index#1","version":9,"declared_count":1,"rows":[{"id":"nx:jt:row#1","ordinal":0,"header_offset":28,"value":100,"source_offset":8}],"source_offset":0}"#;
     let index: super::DisplayJtIndex = serde_json::from_str(wire).unwrap();
-    super::JT_INDEX_CLONE_COUNT.with(|count| count.set(0));
-    cadmpeg_test_support::native_serialization::assert_native_limit(
+    crate::test_support::test_wire::assert_native_limit_without_copy(
         &index,
         serde_json::from_str::<serde_json::Value>(wire).unwrap(),
+        &super::JT_INDEX_CLONE_COUNT,
     );
-    super::JT_INDEX_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
 }
 
 #[test]
@@ -279,13 +288,13 @@ fn document_wire_derives_version_numbers_and_rejects_disagreement() {
     });
     let document: super::DisplayJtDocument = json::from_value(wire.clone()).unwrap();
     assert_eq!(json::to_value(&document).unwrap(), wire);
-    assert_eq!(
-        json::to_vec(&document).unwrap(),
-        json::to_vec(&super::DisplayJtDocumentWire::from(document.clone())).unwrap()
-    );
-    let mut invalid = wire.clone();
-    invalid["byte_order"] = cadmpeg_core::json!(1);
-    assert!(json::from_value::<super::DisplayJtDocument>(invalid).is_err());
+    assert_borrowed_matches_owned::<_, super::DisplayJtDocumentWire>(&document);
+    assert!(json::from_value::<super::DisplayJtDocument>(with_member(
+        &wire,
+        "byte_order",
+        cadmpeg_core::json!(1)
+    ))
+    .is_err());
     wire["format_minor"] = cadmpeg_core::json!(6);
     assert!(json::from_value::<super::DisplayJtDocument>(wire).is_err());
 }
@@ -300,23 +309,20 @@ fn document_native_limit_refuses_before_clone() {
         "physical_byte_len": 105, "source_offset": 0
     });
     let document: super::DisplayJtDocument = json::from_value(wire.clone()).unwrap();
-    super::JT_DOCUMENT_CLONE_COUNT.with(|count| count.set(0));
-    cadmpeg_test_support::native_serialization::assert_native_limit(&document, wire);
-    super::JT_DOCUMENT_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
+    crate::test_support::test_wire::assert_native_limit_without_copy(
+        &document,
+        wire,
+        &super::JT_DOCUMENT_CLONE_COUNT,
+    );
 }
 
 #[test]
 fn string_property_wire_derives_exact_utf16_and_rejects_disagreement() {
     let wire = r#"{"id":"atom","element":"element","object_id":1,"code_units":[78,88,55357,56960],"value":"NX🚀","source_offset":0}"#;
-    let record: super::DisplayJtStringPropertyAtom = serde_json::from_str(wire).unwrap();
-    assert_eq!(json::to_string(&record).unwrap(), wire);
-    assert_eq!(
-        json::to_vec(&record).unwrap(),
-        json::to_vec(&super::DisplayJtStringPropertyAtomWire::from(
-            record.clone()
-        ))
-        .unwrap()
-    );
+    assert_borrowed_wire::<
+        super::DisplayJtStringPropertyAtom,
+        super::DisplayJtStringPropertyAtomWire,
+    >(wire);
     let inconsistent = wire.replace("[78,88,55357,56960]", "[78,88,55357]");
     assert!(serde_json::from_str::<super::DisplayJtStringPropertyAtom>(&inconsistent).is_err());
 }
@@ -329,15 +335,12 @@ fn jt_string_property_native_limit_refuses_before_code_unit_allocation() {
         "value": "NX🚀", "source_offset": 0
     });
     let record: super::DisplayJtStringPropertyAtom = json::from_value(wire.clone()).unwrap();
-    super::JT_STRING_PROPERTY_INTO_WIRE_COUNT.with(|count| count.set(0));
-    cadmpeg_test_support::native_serialization::assert_native_limit(&record, wire);
-    super::JT_STRING_PROPERTY_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
+    crate::test_support::test_wire::assert_native_limit_without_copy(
+        &record,
+        wire,
+        &super::JT_STRING_PROPERTY_INTO_WIRE_COUNT,
+    );
 }
-
-use std::io::Write;
-
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
 
 use super::{DisplayJtMaterialAttribute, DisplayJtPartitionBounds, FiniteBinary32, UnitBinary32};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -366,40 +369,10 @@ fn display_jt_index_requires_every_declared_header() {
         inflated.extend_from_slice(&16_u32.to_le_bytes());
         inflated.extend_from_slice(&[0xff; 16]);
         inflated.extend_from_slice(&[6, 5]);
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-        encoder.write_all(&inflated).expect("required invariant");
-        let compressed = encoder.finish().expect("required invariant");
+        let compressed = zlib_compress_at_level(&inflated, 1);
         let segment_byte_len =
             24 + 9 + u32::try_from(compressed.len()).expect("fixture value fits u32");
-        let mut data = Vec::new();
-        data.extend_from_slice(&9_u32.to_le_bytes());
-        data.extend_from_slice(&1_u32.to_le_bytes());
-        data.extend_from_slice(&0_u32.to_le_bytes());
-        data.extend_from_slice(&100_u32.to_le_bytes());
-        data.extend_from_slice(&0_u32.to_le_bytes());
-        data.extend_from_slice(&28_u32.to_le_bytes());
-        data.extend_from_slice(&[0; 4]);
-        let mut version = [b' '; 80];
-        version[..14].copy_from_slice(b"Version 9.4 JT");
-        data.extend_from_slice(&version);
-        data.push(0);
-        data.extend_from_slice(&0_u32.to_le_bytes());
-        data.extend_from_slice(&105_u32.to_le_bytes());
-        data.extend_from_slice(&[1; 16]);
-        data.extend_from_slice(&1_u32.to_le_bytes());
-        data.extend_from_slice(&[2; 16]);
-        data.extend_from_slice(&137_u32.to_le_bytes());
-        data.extend_from_slice(&segment_byte_len.to_le_bytes());
-        data.extend_from_slice(&1_u32.to_be_bytes());
-        data.extend_from_slice(&[2; 16]);
-        data.extend_from_slice(&1_u32.to_le_bytes());
-        data.extend_from_slice(&segment_byte_len.to_le_bytes());
-        data.extend_from_slice(&2_u32.to_le_bytes());
-        data.extend_from_slice(
-            &(u32::try_from(compressed.len()).expect("fixture value fits u32") + 1).to_le_bytes(),
-        );
-        data.push(2);
-        data.extend_from_slice(&compressed);
+        let data = display_jt_compressed_document(1, &compressed);
         let data_len = cadmpeg_core::decode::u64_from_index(data.len());
         let container = Container {
             data: data.clone().into(),
@@ -666,9 +639,7 @@ fn display_jt_shape_lod_binding_resolves_property_table_segment_reference() {
     inflated.extend_from_slice(&3_u32.to_le_bytes());
     inflated.extend_from_slice(&0_u32.to_le_bytes());
 
-    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&inflated).expect("required invariant");
-    let compressed = encoder.finish().expect("required invariant");
+    let compressed = zlib_compress(&inflated);
     let mut data = vec![0; 33];
     data.extend_from_slice(&compressed);
     let data_len = cadmpeg_core::decode::u64_from_index(data.len());
@@ -1099,17 +1070,22 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         node
     );
     for level in [0.0, 1.0] {
-        let mut wire = node_wire.clone();
-        wire["compression_level"] = cadmpeg_core::json!(level);
-        assert!(json::from_value::<DisplayJtTriStripShapeNode>(wire).is_ok());
+        assert!(json::from_value::<DisplayJtTriStripShapeNode>(with_member(
+            &node_wire,
+            "compression_level",
+            cadmpeg_core::json!(level)
+        ))
+        .is_ok());
     }
     for level in [-0.25, 1.25] {
-        let mut wire = node_wire.clone();
-        wire["compression_level"] = cadmpeg_core::json!(level);
-        assert!(json::from_value::<DisplayJtTriStripShapeNode>(wire)
-            .unwrap_err()
-            .to_string()
-            .contains("compression_level"));
+        assert!(json::from_value::<DisplayJtTriStripShapeNode>(with_member(
+            &node_wire,
+            "compression_level",
+            cadmpeg_core::json!(level)
+        ))
+        .unwrap_err()
+        .to_string()
+        .contains("compression_level"));
     }
     for level in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         assert!(super::UnitBinary32::try_from(level).is_err());
@@ -1320,7 +1296,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
             .sum::<usize>();
     let both_copies = cadmpeg_core::decode::u64_from_index(2 * copy);
     for (limit, admitted) in [(both_copies, true), (both_copies - 1, false)] {
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| policy.limits.max_retained_bytes = limit,
             |ctx| match super::display_jt_tessellations(ctx, &inputs, &mut Vec::new()) {
@@ -1368,7 +1344,7 @@ fn jt9_topology_bounds_variable_high_degree_lane_count() {
 fn jt9_topology_lookahead_returns_packet_nesting_refusal() {
     let representation = vec![0; 21 * 4];
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &representation,
         |policy| {
             policy.limits.max_recursion_depth = 0;
@@ -1546,9 +1522,7 @@ fn display_jt9_tri_strip_shape_node_requires_exact_shape_data() {
     let mut malformed = body.clone();
     malformed[60..64].copy_from_slice(&(-1.0_f32).to_le_bytes());
     assert!(super::parse_jt9_tri_strip_shape_node_body(&malformed).is_none());
-    let mut malformed = body.clone();
-    malformed[109] = 25;
-    assert!(super::parse_jt9_tri_strip_shape_node_body(&malformed).is_none());
+    assert!(super::parse_jt9_tri_strip_shape_node_body(&with_byte(&body, 109, 25)).is_none());
     body.truncate(body.len() - 8);
     assert!(super::parse_jt9_tri_strip_shape_node_body(&body).is_none());
 }
@@ -1881,7 +1855,6 @@ fn display_jt_lane_above_the_arithmetic_work_bound_reports_its_loss() {
         display_jt_shape_lod_stream_with_representation, jt_arithmetic_packet_above_the_work_bound,
         partition_stream,
     };
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
     let file = crate::test_support::test_prt::prt_with_named_payloads(&[
         (
@@ -1895,9 +1868,7 @@ fn display_jt_lane_above_the_arithmetic_work_bound_reports_its_loss() {
             ),
         ),
     ]);
-    let result = crate::NxCodec
-        .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
-        .expect("a bounded JT lane is not a decode error");
+    let result = decode_prt(file);
 
     let namespace = result.ir().native.namespace_any("nx").expect("NX records");
     assert!(!namespace.arenas()["display_jt_shape_lod_elements"].is_empty());

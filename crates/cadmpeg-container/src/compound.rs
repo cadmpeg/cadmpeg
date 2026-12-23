@@ -2393,6 +2393,43 @@ mod tests {
         use_context(&ctx)
     }
 
+    /// A root entry whose child is `child` in slot 1; `grandchild` fills slot 2.
+    /// A storage `child` owns slot 2.
+    fn nested_directory(child: (&str, u8), grandchild: (&str, u8)) -> [u8; 384] {
+        let mut directory = [0_u8; 384];
+        let owned = if child.1 == 1 { 2 } else { NO_STREAM };
+        for (index, (name, kind), owned) in [
+            (0, ("Root Entry", 5), 1),
+            (1, child, owned),
+            (2, grandchild, NO_STREAM),
+        ] {
+            directory_entry(
+                &mut directory,
+                index,
+                name,
+                kind,
+                NO_STREAM,
+                NO_STREAM,
+                owned,
+                END_OF_CHAIN,
+                0,
+            );
+        }
+        directory
+    }
+
+    /// The fixture's allocation tables with `directory` as its directory.
+    fn fixture_state_with(directory: &[u8]) -> CompoundState {
+        let file = fixture();
+        let mut state = with_context(&file, &DecodePolicy::service(), |ctx| {
+            CompoundState::parse(ctx, &file).expect("allocation tables")
+        });
+        state.directory = with_context(directory, &DecodePolicy::service(), |ctx| {
+            parse_directory(ctx, directory, CompoundVersion::V3).expect("directory")
+        });
+        state
+    }
+
     struct CountingReader {
         inner: &'static [u8],
         bytes_read: usize,
@@ -2462,47 +2499,7 @@ mod tests {
 
     #[test]
     fn nested_storages_refuse_the_callers_depth_limit() {
-        let file = fixture();
-        let mut state = with_context(&file, &DecodePolicy::service(), |ctx| {
-            CompoundState::parse(ctx, &file).expect("allocation tables parse")
-        });
-        let mut directory = [0_u8; 384];
-        directory_entry(
-            &mut directory,
-            0,
-            "Root Entry",
-            5,
-            NO_STREAM,
-            NO_STREAM,
-            1,
-            END_OF_CHAIN,
-            0,
-        );
-        directory_entry(
-            &mut directory,
-            1,
-            "A",
-            1,
-            NO_STREAM,
-            NO_STREAM,
-            2,
-            END_OF_CHAIN,
-            0,
-        );
-        directory_entry(
-            &mut directory,
-            2,
-            "B",
-            1,
-            NO_STREAM,
-            NO_STREAM,
-            NO_STREAM,
-            END_OF_CHAIN,
-            0,
-        );
-        state.directory = with_context(&directory, &DecodePolicy::service(), |ctx| {
-            parse_directory(ctx, &directory, CompoundVersion::V3).expect("directory parses")
-        });
+        let state = fixture_state_with(&nested_directory(("A", 1), ("B", 1)));
         with_context(&[], &DecodePolicy::service(), |ctx| {
             assert_eq!(
                 state
@@ -2598,48 +2595,8 @@ mod tests {
 
     #[test]
     fn storage_parent_path_prefixes_child_paths() {
-        let file = fixture();
-        let mut state = with_context(&file, &DecodePolicy::service(), |ctx| {
-            CompoundState::parse(ctx, &file).expect("allocation tables")
-        });
-        let mut directory = [0_u8; 384];
         let name = "A".repeat(31);
-        directory_entry(
-            &mut directory,
-            0,
-            "Root Entry",
-            5,
-            NO_STREAM,
-            NO_STREAM,
-            1,
-            END_OF_CHAIN,
-            0,
-        );
-        directory_entry(
-            &mut directory,
-            1,
-            &name,
-            1,
-            NO_STREAM,
-            NO_STREAM,
-            2,
-            END_OF_CHAIN,
-            0,
-        );
-        directory_entry(
-            &mut directory,
-            2,
-            "B",
-            2,
-            NO_STREAM,
-            NO_STREAM,
-            NO_STREAM,
-            END_OF_CHAIN,
-            0,
-        );
-        state.directory = with_context(&directory, &DecodePolicy::service(), |ctx| {
-            parse_directory(ctx, &directory, CompoundVersion::V3).expect("directory")
-        });
+        let state = fixture_state_with(&nested_directory((&name, 1), ("B", 2)));
         let entries = with_context(&[], &DecodePolicy::service(), |ctx| {
             state.build_entries(ctx, 1).expect("entries")
         });
@@ -3483,40 +3440,7 @@ mod tests {
     #[test]
     fn empty_live_directory_names_are_refused_before_path_construction() {
         for kind in [1, 2] {
-            let mut directory = [0_u8; 384];
-            directory_entry(
-                &mut directory,
-                0,
-                "Root Entry",
-                5,
-                NO_STREAM,
-                NO_STREAM,
-                1,
-                END_OF_CHAIN,
-                0,
-            );
-            directory_entry(
-                &mut directory,
-                1,
-                "",
-                kind,
-                NO_STREAM,
-                NO_STREAM,
-                if kind == 1 { 2 } else { NO_STREAM },
-                END_OF_CHAIN,
-                0,
-            );
-            directory_entry(
-                &mut directory,
-                2,
-                "Child",
-                2,
-                NO_STREAM,
-                NO_STREAM,
-                NO_STREAM,
-                END_OF_CHAIN,
-                0,
-            );
+            let directory = nested_directory(("", kind), ("Child", 2));
             let error = with_context(&directory, &DecodePolicy::service(), |ctx| {
                 parse_directory(ctx, &directory, CompoundVersion::V3)
             })

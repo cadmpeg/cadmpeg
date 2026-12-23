@@ -2,11 +2,11 @@
 //! configuration tables and end specifications.
 
 use super::super::Status;
-use super::{cstring, stream, walk_with, walk_with_known};
-use crate::test_support::carchive::{
-    inline_declaration, name_body, put_u32, reader_over, NODE_NAME,
-};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use super::{stream, walk_with, walk_with_known};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::{inline_declaration, name_body, put_u32, NODE_NAME};
+use crate::test_support::cstring;
+use cadmpeg_core::decode::DecodePolicy;
 use std::collections::BTreeMap;
 
 /// A feature's named header (its `moNodeName_c` at class index 1) and a
@@ -205,11 +205,9 @@ fn null_end_spec_extrusion() -> Vec<u8> {
 #[test]
 fn a_null_end_specification_ends_an_extrusion_without_an_end_block() {
     let bytes = null_end_spec_extrusion();
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    reader.open.push((std::sync::Arc::from("moExtrusion_c"), 3));
-    super::super::rules::feature::extrusion(&mut reader, "moExtrusion_c").expect("extrusion");
-    assert_eq!(reader.p, bytes.len() - 2);
+    read_with(&bytes, None, |reader| {
+        reader.open.push((std::sync::Arc::from("moExtrusion_c"), 3));
+        super::super::rules::feature::extrusion(reader, "moExtrusion_c").expect("extrusion");
+        assert_eq!(reader.p, bytes.len() - 2);
+    });
 }

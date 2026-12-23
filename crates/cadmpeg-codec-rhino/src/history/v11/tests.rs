@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::disallowed_methods)]
 
+use crate::test_support::test_dump::units_record;
 use std::collections::HashMap;
 use std::io::Cursor;
 
@@ -13,14 +14,13 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::report::check::Check;
-use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::design::design_errors;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::super::{
     EvaluationParameter, HistoryRecord, HistoryValue, InstanceReference, ObjectReference,
-    RecordType, SubdEdgeChain, Value, ANONYMOUS, HISTORY_CLASS,
+    RecordType, SubdEdgeChain, Value, HISTORY_CLASS,
 };
 use super::{project, Design, ObjectBodies, Source};
 use crate::chunks::ArchiveVersion;
@@ -66,13 +66,6 @@ fn point_object(object: Uuid, point: [f64; 3]) -> Vec<u8> {
     )
 }
 
-fn versioned(minor: i32, body: &[u8]) -> Vec<u8> {
-    let mut payload = 1_i32.to_le_bytes().to_vec();
-    payload.extend(minor.to_le_bytes());
-    payload.extend(body);
-    crc_chunk(ARCHIVE, ANONYMOUS, &payload)
-}
-
 fn uuid_list(ids: &[Uuid]) -> Vec<u8> {
     let mut body = i32::try_from(ids.len())
         .expect("fixture count")
@@ -91,7 +84,7 @@ fn integers_value(value_id: i32, values: &[i32]) -> Vec<u8> {
     for value in values {
         body.extend(value.to_le_bytes());
     }
-    versioned(0, &body)
+    anonymous_chunk(ARCHIVE, 0, &body)
 }
 
 fn history_record(
@@ -116,17 +109,12 @@ fn history_record(
     body.extend(anonymous_chunk(ARCHIVE, 0, &values_body));
     body.extend(1_i32.to_le_bytes());
     body.push(0);
-    let class = class_wrapper(ARCHIVE, HISTORY_CLASS.to_wire(), &versioned(2, &body));
+    let class = class_wrapper(
+        ARCHIVE,
+        HISTORY_CLASS.to_wire(),
+        &anonymous_chunk(ARCHIVE, 2, &body),
+    );
     crc_chunk(ARCHIVE, 0x2000_807b, &class)
-}
-
-fn units() -> Vec<u8> {
-    let mut body = 100_i32.to_le_bytes().to_vec();
-    body.extend(2_i32.to_le_bytes());
-    body.extend(0.01_f64.to_le_bytes());
-    body.extend(0.1_f64.to_le_bytes());
-    body.extend(0.001_f64.to_le_bytes());
-    crc_chunk(ARCHIVE, 0x2000_8031, &body)
 }
 
 fn decode(objects: &[Vec<u8>], history: &[Vec<u8>]) -> EditableDecodeResult {
@@ -134,7 +122,7 @@ fn decode(objects: &[Vec<u8>], history: &[Vec<u8>]) -> EditableDecodeResult {
         "50",
         &[
             table(ARCHIVE, 0x1000_0014, &[]),
-            table(ARCHIVE, 0x1000_0015, &[units()]),
+            table(ARCHIVE, 0x1000_0015, &[units_record(ARCHIVE, 2)]),
             table(ARCHIVE, 0x1000_0013, objects),
             crc_table(ARCHIVE, 0x1000_0026, history),
         ],
@@ -153,16 +141,6 @@ fn bodies_of(ir: &CadIr, object: Uuid) -> Vec<BodyId> {
         .iter()
         .filter(|body| body.id.as_str().contains(&key))
         .map(|body| body.id.clone())
-        .collect()
-}
-
-fn design_errors(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
-        .expect("validation")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == Check::Design && finding.severity == Severity::Error)
-        .map(|finding| finding.message)
         .collect()
 }
 
@@ -986,7 +964,7 @@ fn a_polyedge_states_each_segment_field_the_minor_stores() {
         reference.extend(value.to_le_bytes());
     }
     reference.extend(0_i32.to_le_bytes());
-    let reference = versioned(0, &reference);
+    let reference = anonymous_chunk(ARCHIVE, 0, &reference);
 
     for minor in [0, 1] {
         let mut proxy = reference.clone();
@@ -1000,13 +978,13 @@ fn a_polyedge_states_each_segment_field_the_minor_stores() {
             }
         }
         let mut edge = 1_i32.to_le_bytes().to_vec();
-        edge.extend(versioned(minor, &proxy));
+        edge.extend(anonymous_chunk(ARCHIVE, minor, &proxy));
         edge.extend(2_i32.to_le_bytes());
         for value in [0.0_f64, 1.0] {
             edge.extend(value.to_le_bytes());
         }
         edge.extend(3_i32.to_le_bytes());
-        let bytes = versioned(0, &edge);
+        let bytes = anonymous_chunk(ARCHIVE, 0, &edge);
         let (edge, next) = super::super::poly_edge(&bytes, 0, bytes.len(), ARCHIVE)
             .expect("source-shaped history polyedge");
         assert_eq!(next, bytes.len());

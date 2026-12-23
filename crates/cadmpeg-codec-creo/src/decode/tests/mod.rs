@@ -12,6 +12,13 @@ use crate::decode::sketch::radii::{
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use crate::decode::sweep::nurbs::extruded_geometry_surface;
 use crate::decode::sweep::surfaces::placed_section_geometry_curve;
+use crate::feature::definitions::{
+    FeatureDefinition, FeatureRelationTable, FeatureRelationTriple, FeatureSegment,
+    FeatureSegmentKind, FeatureSkamp, FeatureSolverTableHeader, FeatureVariableRow,
+    FeatureVariableTable, SolverSubtable,
+};
+use crate::test_support::feature_entity_table;
+use crate::test_support::{blank_definition, feature_segment, surface_row, table_entry};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
 use std::collections::BTreeMap;
@@ -35,6 +42,68 @@ mod section_solver_constraints_require_complete_unique_semantics;
 mod sketch_curve;
 mod transfer_coverage;
 mod zero_orientation;
+
+/// A parsed schema-40 definition carrying an equation body and its variable rows.
+pub(super) fn equation_definition(body: &[u8], rows: Vec<FeatureVariableRow>) -> FeatureDefinition {
+    FeatureDefinition {
+        body: body.to_vec(),
+        variables: Some(FeatureVariableTable {
+            declared_count: u32::try_from(rows.len()).expect("variable count"),
+            entity_ref: None,
+            rows,
+            rows_end: 0,
+            offset: 0,
+        }),
+        ..blank_definition(40, None)
+    }
+}
+
+/// A segment whose byte offset is its external identity.
+pub(super) fn indexed_segment(kind: FeatureSegmentKind, external_id: u32) -> FeatureSegment {
+    let offset = usize::try_from(external_id).expect("fixture index fits usize");
+    feature_segment(kind, external_id, offset)
+}
+
+/// A relation table whose only skamp is unsatisfied and joins to `equation_id`.
+pub(super) fn disabling_relations(equation_id: u32) -> FeatureRelationTable {
+    FeatureRelationTable {
+        rows_end: None,
+        declared_count: 1,
+        entity_ref: None,
+        rows: Vec::new(),
+        skamps: Some(SolverSubtable::Declared {
+            rows_end: None,
+            header: FeatureSolverTableHeader {
+                declared_count: 1,
+                entity_ref: 901,
+                offset: 900,
+            },
+            rows: vec![FeatureSkamp {
+                id: 900,
+                kind: 0,
+                flags: 0,
+                status: 0,
+                items: Vec::new(),
+                offset: 900,
+            }],
+        }),
+        triples: Some(SolverSubtable::Declared {
+            rows_end: None,
+            header: FeatureSolverTableHeader {
+                declared_count: 1,
+                entity_ref: 903,
+                offset: 902,
+            },
+            rows: vec![FeatureRelationTriple {
+                relation_id: None,
+                equation_id: Some(equation_id),
+                skamp_id: Some(900),
+                offset: 902,
+            }],
+        }),
+        offset: 899,
+    }
+}
 
 pub(super) fn synchronize_skamp_count(
     definition: &mut crate::feature::definitions::FeatureDefinition,
@@ -73,69 +142,37 @@ fn parameter_slot(value: f64) -> crate::surface::SurfaceParameterScalar {
     }
 }
 
-pub(super) fn surface_row(
-    id: u32,
-    feature_id: u32,
-    kind: crate::surface::SurfaceKind,
-) -> crate::surface::SurfaceRow {
-    crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }
-}
-
 fn simple_drilled_recipe_table(feature_id: u32) -> crate::feature::entity::FeatureEntityTable {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let entries = vec![
-        entry(21, 204, None),
-        entry(22, 203, None),
-        entry(19, 200, None),
-        entry(11, 200, Some(1)),
-        entry(13, 200, Some(2)),
-        entry(15, 200, Some(3)),
-        entry(17, 200, Some(4)),
-        entry(23, 204, None),
-        entry(24, 203, None),
-        entry(12, 200, Some(1)),
-        entry(14, 200, Some(2)),
-        entry(16, 200, Some(3)),
-        entry(18, 200, Some(4)),
-        entry(31, 204, None),
-        entry(32, 203, None),
-        entry(33, 200, Some(1)),
-        entry(34, 200, Some(2)),
-        entry(35, 200, Some(3)),
-        entry(36, 200, Some(4)),
+        table_entry(21, 204, None),
+        table_entry(22, 203, None),
+        table_entry(19, 200, None),
+        table_entry(11, 200, Some(1)),
+        table_entry(13, 200, Some(2)),
+        table_entry(15, 200, Some(3)),
+        table_entry(17, 200, Some(4)),
+        table_entry(23, 204, None),
+        table_entry(24, 203, None),
+        table_entry(12, 200, Some(1)),
+        table_entry(14, 200, Some(2)),
+        table_entry(16, 200, Some(3)),
+        table_entry(18, 200, Some(4)),
+        table_entry(31, 204, None),
+        table_entry(32, 203, None),
+        table_entry(33, 200, Some(1)),
+        table_entry(34, 200, Some(2)),
+        table_entry(35, 200, Some(3)),
+        table_entry(36, 200, Some(4)),
     ];
-    crate::feature::entity::FeatureEntityTable::new(
-        feature_id,
-        29,
-        entries,
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([11, 12, 13, 14])
+    feature_entity_table(feature_id, 29, entries).with_surface_ids([11, 12, 13, 14])
 }
 
 fn simple_drilled_recipe_surface_rows(feature_id: u32) -> Vec<crate::surface::SurfaceRow> {
     vec![
-        surface_row(11, feature_id, crate::surface::SurfaceKind::Cone),
-        surface_row(12, feature_id, crate::surface::SurfaceKind::Cone),
-        surface_row(13, feature_id, crate::surface::SurfaceKind::Cylinder),
-        surface_row(14, feature_id, crate::surface::SurfaceKind::Cylinder),
+        surface_row(11, crate::surface::SurfaceKind::Cone, feature_id, 0),
+        surface_row(12, crate::surface::SurfaceKind::Cone, feature_id, 0),
+        surface_row(13, crate::surface::SurfaceKind::Cylinder, feature_id, 0),
+        surface_row(14, crate::surface::SurfaceKind::Cylinder, feature_id, 0),
     ]
 }
 
@@ -198,6 +235,63 @@ fn section_skamp_constraints(
         section_skamp_constraints_for_geometry(ctx, definition, sketch, None)
     })
     .expect("test section solve")
+}
+
+pub(in crate::decode) fn service_feature_plane_equations(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+) -> Option<Vec<([f64; 3], [f64; 3])>> {
+    crate::decode::sweep::planes::feature_plane_equations(scan, ir, source_carriers, feature_id)
+        .map(|planes| {
+            planes
+                .into_iter()
+                .map(|plane| (plane.origin, plane.normal))
+                .collect::<Vec<_>>()
+        })
+}
+
+/// The radius a round feature holds constant, under a service context and default unit carriers.
+#[track_caller]
+pub(in crate::decode) fn service_constant_radius(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    feature_id: u32,
+) -> Option<f64> {
+    crate::decode::with_service_context(|ctx| {
+        crate::decode::feature_history::round::round_constant_radius(
+            ctx,
+            scan,
+            ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            feature_id,
+        )
+    })
+    .expect("round constant radius")
+}
+
+/// The operation a feature schema resolves to under a service context and default unit carriers.
+#[track_caller]
+pub(in crate::decode) fn service_schema_operation(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    feature_id: u32,
+    schema_class: Option<crate::feature::schema::SchemaClass>,
+    kind: &str,
+) -> crate::decode::operation::Operation {
+    crate::decode::with_service_context(|ctx| {
+        crate::decode::feature_history::draft::schema_operation(
+            ctx,
+            scan,
+            ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            feature_id,
+            schema_class,
+            kind,
+        )
+    })
+    .expect("valid test fixture")
 }
 
 pub(super) fn opaque(external_id: u32) -> crate::feature::definitions::FeatureOpaqueSegment {

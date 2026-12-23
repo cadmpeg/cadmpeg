@@ -9,15 +9,15 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::{
-    construction_marker_positions, is_periodic, marker_at, marker_positions, read_control_points,
-    read_knots, take_tagged_int, BsplineMarker, KnotLayout, ReadPoles3, INT_WIDTHS, LEN_TO_MM,
+    collect_poles, construction_marker_positions, is_periodic, marker_at, marker_positions,
+    read_control_points, read_knots, take_tagged_int, BsplineMarker, KnotLayout, ReadPoles3,
+    INT_WIDTHS, LEN_TO_MM,
 };
 use crate::nurbs::subtypes;
 use crate::nurbs::toks;
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
-use cadmpeg_ir::math::Point3;
 
 use crate::nurbs::toks::take_knot_table as knots;
 
@@ -36,22 +36,7 @@ macro_rules! propagate_resource {
 /// Read `count` control points in the marker-selected form, scaling positions to
 /// millimetres. Token-space counterpart of [`read_control_points`].
 fn control_points(cur: &mut Cur<'_>, count: usize, marker: BsplineMarker) -> Option<ReadPoles3> {
-    let mut poles = ReadPoles3::with_capacity(marker.rational(), count);
-    for _ in 0..count {
-        let mut comps = [0.0f64; 4];
-        for comp in comps.iter_mut().take(marker.cp_dims()) {
-            *comp = cur.take_f64()?;
-        }
-        poles.push(
-            Point3::new(
-                comps[0] * LEN_TO_MM,
-                comps[1] * LEN_TO_MM,
-                comps[2] * LEN_TO_MM,
-            ),
-            comps[3],
-        )?;
-    }
-    Some(poles)
+    collect_poles(count, marker, || cur.take_f64())
 }
 
 /// Decode a surface `nubs`/`nurbs` block at token `marker_pos`, returning the
@@ -733,15 +718,12 @@ mod tests {
             .is_none());
     }
 
-    #[test]
-    fn untyped_spline_surface_cache_keeps_its_stored_fit_in_model_units() {
-        use crate::sab::{Record, Token};
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        let mut definition = vec![
+    /// An open `subtype` scope with a degree-1 `nubs` surface of 2x2 poles.
+    fn bilinear_surface_scope(subtype: &str) -> Vec<crate::sab::Token> {
+        use crate::sab::Token;
+        let mut tokens = vec![
             Token::SubtypeOpen,
-            Token::Ident("undecoded_spl_sur".into()),
+            Token::Ident(subtype.into()),
             Token::Ident("nubs".into()),
             Token::Long(1),
             Token::Long(1),
@@ -753,7 +735,7 @@ mod tests {
             Token::Long(2),
         ];
         for _ in 0..2 {
-            definition.extend([
+            tokens.extend([
                 Token::Double(0.0),
                 Token::Long(1),
                 Token::Double(1.0),
@@ -761,8 +743,18 @@ mod tests {
             ]);
         }
         for point in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]] {
-            definition.extend(point.map(Token::Double));
+            tokens.extend(point.map(Token::Double));
         }
+        tokens
+    }
+
+    #[test]
+    fn untyped_spline_surface_cache_keeps_its_stored_fit_in_model_units() {
+        use crate::sab::{Record, Token};
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let mut definition = bilinear_surface_scope("undecoded_spl_sur");
         definition.extend([Token::Double(0.025), Token::SubtypeClose]);
         let table = SubtypeTable::from_records(&[Record {
             index: 0,
@@ -795,30 +787,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        let mut tokens = vec![
-            Token::SubtypeOpen,
-            Token::Ident("exact_spl_sur".into()),
-            Token::Ident("nubs".into()),
-            Token::Long(1),
-            Token::Long(1),
-            Token::Enum(0),
-            Token::Enum(0),
-            Token::Enum(0),
-            Token::Enum(0),
-            Token::Long(2),
-            Token::Long(2),
-        ];
-        for _ in 0..2 {
-            tokens.extend([
-                Token::Double(0.0),
-                Token::Long(1),
-                Token::Double(1.0),
-                Token::Long(1),
-            ]);
-        }
-        for point in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]] {
-            tokens.extend(point.map(Token::Double));
-        }
+        let mut tokens = bilinear_surface_scope("exact_spl_sur");
         tokens.push(Token::SubtypeClose);
         let record = Record {
             index: 0,

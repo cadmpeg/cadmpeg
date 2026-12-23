@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
 use crate::test_support::test_a5a8::a5_freeform_curve_stream;
+use crate::test_support::test_b2::append_b2_frame;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
@@ -20,23 +21,13 @@ fn jet(radius: f64, second_rail_error: f64) -> Vec<u8> {
     }
     bytes
 }
-fn frame(bytes: &mut Vec<u8>, class: u8, payload: &[u8]) {
-    bytes.extend([
-        0xb2,
-        3,
-        class,
-        u8::try_from(payload.len()).expect("short payload"),
-        5,
-    ]);
-    bytes.extend(payload);
-}
 fn construction(bytes: &mut Vec<u8>, reference: u8, radius: f64) {
     let mut p = vec![0x85, reference, 5, 5, 5, 5, 0x11, 5];
     p.extend(radius.to_le_bytes());
     p.extend([3, 5]);
     p.extend([0; 8]);
     p.extend([1, 5]);
-    frame(bytes, 0x37, &p);
+    append_b2_frame(bytes, 0x37, &p);
 }
 fn with_carrier<T>(
     bytes: &[u8],
@@ -96,7 +87,7 @@ fn result_stream(bounds: [[f64; 2]; 2]) -> Vec<u8> {
     for f in bounds.into_iter().flatten() {
         p.extend(f.to_le_bytes());
     }
-    frame(&mut bytes, 0x30, &p);
+    append_b2_frame(&mut bytes, 0x30, &p);
     bytes
 }
 
@@ -231,7 +222,7 @@ fn nested_offset_stream(inner_radius: f64) -> Vec<u8> {
         for value in [0.0_f64, 1.0, 0.0, 2.0] {
             p.extend(value.to_le_bytes());
         }
-        frame(&mut bytes, 0x30, &p);
+        append_b2_frame(&mut bytes, 0x30, &p);
     }
     bytes
 }

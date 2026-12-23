@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_archive::archive_entries;
-use crate::FcstdCodec;
+use crate::test_support::test_archive::decode_entries;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::{Codec, DecodeOptions};
-use std::io::Cursor;
 
 const EPS_SAME_POINT: f64 = 1.0e-12;
 
@@ -63,9 +60,7 @@ Co 1001000 +2 {face_location} *
             last_y = last.y,
             last_z = last.z,
         );
-        let bytes = archive_entries(&[("Document.xml", document), ("Shape.brp", brep.as_bytes())]);
-        let result = FcstdCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        let result = decode_entries(&[("Document.xml", document), ("Shape.brp", brep.as_bytes())])
             .expect("trimmed sphere with unrestricted pcurve support");
         let ir = result.ir();
         let index = cadmpeg_ir::index::ModelIndex::build(ir);

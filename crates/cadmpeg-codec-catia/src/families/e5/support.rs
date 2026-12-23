@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete E5 boundary and equivalent-parameter support programs.
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonZeroReal};
 use serde::{Deserialize, Serialize};
+
+use super::{finite_f64_le, read_lane};
 
 const MAP_ARITHMETIC_ULPS: f64 = 32.0;
 
@@ -200,21 +202,8 @@ fn within(values: &[FiniteReal], limits: [FiniteReal; 2]) -> bool {
         })
 }
 
-fn finite(view: &mut View<'_>) -> Option<FiniteReal> {
-    FiniteReal::new(view.f64_le()?)
-}
 fn range(view: &mut View<'_>) -> Option<[FiniteReal; 2]> {
-    Some([finite(view)?, finite(view)?])
-}
-
-fn sample_lane(view: &mut View<'_>, count: usize) -> Option<Vec<FiniteReal>> {
-    view.counted(u64_from_index(count), 8)?;
-    let mut values = Vec::new();
-    for _ in 0..count {
-        let value = finite(view)?;
-        values.push(value);
-    }
-    Some(values)
+    Some([finite_f64_le(view)?, finite_f64_le(view)?])
 }
 
 /// Admit the complete payload. Unknown or malformed modes remain native-only.
@@ -264,7 +253,8 @@ pub(crate) fn parse(class: u8, payload: &[u8]) -> Option<E5CurveSupport> {
     let (map_accuracy, co_domain) =
         (|| Some((NonNegativeLength::new(view.f64_le()?)?, range(&mut view)?)))()?;
     let program = if mode == 3 {
-        let (scale, offset) = (|| Some((NonZeroReal::new(view.f64_le()?)?, finite(&mut view)?)))()?;
+        let (scale, offset) =
+            (|| Some((NonZeroReal::new(view.f64_le()?)?, finite_f64_le(&mut view)?)))()?;
         E5ParameterProgram::Affine { scale, offset }
     } else {
         let count = view
@@ -272,8 +262,8 @@ pub(crate) fn parse(class: u8, payload: &[u8]) -> Option<E5CurveSupport> {
             .and_then(|v| v.checked_sub(0x80))
             .map(usize::from)
             .filter(|n| *n >= 2)?;
-        let reference_parameters = sample_lane(&mut view, count)?;
-        let co_parameters = sample_lane(&mut view, count)?;
+        let reference_parameters = read_lane(&mut view, count, 8, finite_f64_le)?;
+        let co_parameters = read_lane(&mut view, count, 8, finite_f64_le)?;
         E5ParameterProgram::Sampled {
             reference_parameters,
             co_parameters,

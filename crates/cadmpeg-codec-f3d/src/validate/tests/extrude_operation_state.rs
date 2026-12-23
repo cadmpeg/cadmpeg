@@ -56,18 +56,12 @@ fn extrude(
 }
 
 fn conflicts(native: &crate::native::F3dNative) -> bool {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::extrude_operands::validate_extrude_parameter_operands(&ctx, &mut findings);
-        findings.iter().any(|finding| finding.message == CONFLICT)
-    })
+    super::findings_of(
+        native,
+        super::super::extrude_operands::validate_extrude_parameter_operands,
+    )
+    .iter()
+    .any(|finding| finding.message == CONFLICT)
 }
 
 #[test]

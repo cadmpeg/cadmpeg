@@ -4,9 +4,8 @@
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::fixtures::plane;
-use super::{assert_valid, decode};
-use crate::chunks::{ArchiveVersion, TCODE_CRC};
-use crate::test_support::test_archive as support;
+use super::{assert_valid, decode_object};
+use crate::chunks::ArchiveVersion;
 use crate::test_support::test_dump::utf16_bytes;
 use crate::wire::Uuid;
 
@@ -71,27 +70,12 @@ fn text_userdata(archive: ArchiveVersion, payload: &[u8]) -> Vec<u8> {
 }
 
 fn text_record(archive: ArchiveVersion, userdata: &[u8]) -> Vec<u8> {
-    let object_type = crate::test_support::test_dump::short_chunk(archive, 0x8200_0071, 0x20);
-    let legacy_text_wire = Uuid::from_canonical(LEGACY_TEXT).to_wire();
-    let mut uuid_body = legacy_text_wire.to_vec();
-    uuid_body.extend(crc32fast::hash(&legacy_text_wire).to_le_bytes());
-    let class_uuid = crate::test_support::test_dump::long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crate::test_support::test_dump::crc_chunk(
+    crate::test_support::test_dump::object_record_with_class_userdata(
         archive,
-        0x0002_fffc,
+        0x20,
+        Uuid::from_canonical(LEGACY_TEXT).to_wire(),
         &legacy_text_payload(archive),
-    );
-    let class_end = crate::test_support::test_dump::short_chunk(archive, 0x8002_7fff, 0);
-    let class = crate::test_support::test_dump::long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata.to_vec(), class_end].concat(),
-    );
-    let object_end = crate::test_support::test_dump::short_chunk(archive, 0x8200_007f, 0);
-    crate::test_support::test_dump::nested_crc_chunk(
-        archive,
-        0x2000_8070 | TCODE_CRC,
-        &[object_type, class, object_end].concat(),
+        userdata,
     )
 }
 
@@ -120,11 +104,7 @@ fn current_v5_text_extra_reaches_annotation_native_fields() {
     let archive = ArchiveVersion::V5;
     let userdata = text_userdata(archive, &versioned_text_extra_payload(archive, 1, true));
     let record = text_record(archive, &userdata);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     let annotation = assert_text_and_retention(&result, &record);
     let extra = annotation
@@ -148,11 +128,7 @@ fn future_v5_text_extra_keeps_annotation_and_drops_carrier() {
     let archive = ArchiveVersion::V5;
     let userdata = text_userdata(archive, &versioned_text_extra_payload(archive, 2, false));
     let record = text_record(archive, &userdata);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     let annotation = assert_text_and_retention(&result, &record);
     assert!(annotation.field("v5_text_extra").is_none());
@@ -167,11 +143,7 @@ fn malformed_v5_text_extra_keeps_annotation_and_drops_carrier() {
     let archive = ArchiveVersion::V5;
     let userdata = text_userdata(archive, &versioned_text_extra_payload(archive, 1, false));
     let record = text_record(archive, &userdata);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     let annotation = assert_text_and_retention(&result, &record);
     assert!(annotation.field("v5_text_extra").is_none());

@@ -405,8 +405,23 @@ fn take_line(input: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((&input[..ending_at], &input[ending_at + ending_len..]))
 }
 
+/// Index of the `H` that ends the Hollerith count starting at `start`.
+pub(crate) fn hollerith_marker(bytes: &[u8], start: usize) -> Option<usize> {
+    let digit_count = bytes
+        .get(start..)?
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    let marker = start + digit_count;
+    (digit_count > 0 && matches!(bytes.get(marker), Some(b'H' | b'h'))).then_some(marker)
+}
+
 fn sequence(card: &[u8]) -> Option<u32> {
-    let field = card.get(73..80)?;
+    right_justified_number(card.get(73..80)?)
+}
+
+/// Positive value of a space-padded, right-justified decimal card field.
+pub(crate) fn right_justified_number(field: &[u8]) -> Option<u32> {
     let first_digit = field.iter().position(|byte| *byte != b' ')?;
     let digits = &field[first_digit..];
     if digits.iter().any(|byte| !byte.is_ascii_digit()) {

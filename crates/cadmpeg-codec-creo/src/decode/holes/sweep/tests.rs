@@ -1,37 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::feature_entity_table;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
+use crate::test_support::two_cap_hole_scan;
 #[test]
 fn compact_simple_hole_rejects_duplicate_materialized_roster_id() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         107,
         29,
         vec![
-            entry(109, 204, None),
-            entry(112, 203, None),
-            entry(115, 200, Some(0)),
-            entry(117, 200, None),
+            table_entry(109, 204, None),
+            table_entry(112, 203, None),
+            table_entry(115, 200, Some(0)),
+            table_entry(117, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([117]);
     let row = crate::surface::SurfaceRow {
-        id: 117,
-        kind: crate::surface::SurfaceKind::Cylinder,
-        feature_id: 107,
         reversed: true,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
+        ..crate::test_support::surface_row(117, crate::surface::SurfaceKind::Cylinder, 107, 0)
     };
 
     assert_eq!(
@@ -59,15 +48,13 @@ fn compact_simple_hole_rejects_duplicate_materialized_roster_id() {
 
 #[test]
 fn circular_sweep_requires_an_exact_materialized_surface_roster() {
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         40,
         29,
         vec![
             crate::feature::entity::dummy_table_entry(46),
             crate::feature::entity::dummy_table_entry(51),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([46, 51]);
 
@@ -139,90 +126,23 @@ fn extrusion_span_keeps_the_first_offset_in_a_near_duplicate_pair() {
 
 #[test]
 fn simple_hole_geometry_resolves_from_cylinder_rows() {
-    let mut scan = crate::test_support::empty_container_scan();
-    let entry = |entity_id| crate::feature::entity::dummy_table_entry(entity_id);
-    scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            7,
-            29,
-            vec![entry(11), entry(12), entry(13), entry(14)],
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([11, 12, 13, 14]),
-    );
-    for (id, z) in [(11, 0.0), (12, 2.0)] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 7,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
-        scan.planes.outlines.push(crate::surface::OutlinePlane {
-            surface_id: id,
-            origin: [0.0, 0.0, z],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
-        scan.planes
-            .envelopes
-            .push(crate::surface::PlaneEnvelopeRecord {
-                surface_id: id,
-                body: Vec::new(),
-                envelope: crate::surface::PlaneEnvelope::Standard {
-                    bounds_2d: [[None; 2]; 2],
-                    corners_3d: [
-                        [Some(-1.0), Some(-1.0), Some(z)],
-                        [Some(1.0), Some(1.0), Some(z)],
-                    ],
-                },
-                corner_coordinate_equal: [Some(false), Some(false), Some(true)],
-                scalar_tokens: Vec::new(),
-                row_offset: 0,
-                offset: 0,
-            });
-    }
-    for id in [13, 14] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 7,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
-    }
+    let scan = two_cap_hole_scan();
     assert!(super::simple_hole_geometry(&scan, 7).is_some());
 }
 
 #[test]
 fn compact_hole_geometry_resolves_from_cylinder_row() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             107,
             29,
             vec![
-                entry(109, 204, None),
-                entry(112, 203, None),
-                entry(115, 200, Some(0)),
-                entry(117, 200, None),
+                table_entry(109, 204, None),
+                table_entry(112, 203, None),
+                table_entry(115, 200, Some(0)),
+                table_entry(117, 200, None),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([117]),
     );
@@ -235,14 +155,8 @@ fn compact_hole_geometry_resolves_from_cylinder_row() {
         next_surface: 0,
         offset: 0,
     });
-    let frame = crate::surface::PositionalCylinderFrame::new(
-        [0.0; 3],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        0.75,
-        Some(2.0),
-    )
-    .expect("cylinder frame");
+    let frame =
+        positional_cylinder_frame([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.75, Some(2.0));
     scan.surfaces
         .parameters
         .push(crate::surface::SurfaceParameterRecord {
@@ -267,39 +181,28 @@ fn compact_hole_geometry_resolves_from_cylinder_row() {
 
 fn circular_sweep_scan(two_cap: bool) -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-    let table = crate::feature::entity::FeatureEntityTable::new(
+    let table = feature_entity_table(
         40,
         29,
         vec![
-            entry(43, 204, None),
-            entry(46, 203, None),
-            entry(49, 200, Some(4)),
-            entry(51, 200, None),
+            table_entry(43, 204, None),
+            table_entry(46, 203, None),
+            table_entry(49, 200, Some(4)),
+            table_entry(51, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     );
     scan.features.entity_tables.push(if two_cap {
         table.with_surface_ids([43, 46, 51])
     } else {
         table.with_surface_ids([46, 51])
     });
-    let row = |id, kind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 40,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id, kind| {
+        surface_row(
+            id,
+            kind,
+            40,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     if two_cap {
         scan.surfaces

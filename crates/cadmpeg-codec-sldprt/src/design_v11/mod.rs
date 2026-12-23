@@ -16,6 +16,7 @@
 //! and no configuration has a stated state.
 
 mod base_flange;
+mod break_corner;
 mod configurations;
 mod convert;
 mod driven;
@@ -52,7 +53,7 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{
     ConfigurationId, ContainerId, FeatureId, SketchConstraintId, SketchEntityId, SketchId,
 };
@@ -76,6 +77,7 @@ use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
+use crate::sole::sole;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
@@ -206,20 +208,55 @@ fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
     )))
 }
 
+/// The one feature of `features` that the record `native_ref` names.
+fn sole_feature_of_record<'a>(
+    features: &'a mut [Feature],
+    native_ref: &str,
+) -> Option<&'a mut Feature> {
+    sole(features.iter_mut().filter(|feature| {
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(native_ref)
+    }))
+}
+
+/// Restate a native `operation` as a stored one of `origin` that keeps its
+/// native values. `false` for another operation.
+fn keep_stored(operation: &mut FeatureOperation, origin: impl FnOnce() -> StoredOrigin) -> bool {
+    let FeatureOperation::Native {
+        native_options,
+        source_settings,
+        ..
+    } = operation
+    else {
+        return false;
+    };
+    *operation = FeatureOperation::Stored {
+        bodies: None,
+        tessellations: Vec::new(),
+        origin: origin(),
+        native_options: std::mem::take(native_options),
+        source_settings: std::mem::take(source_settings),
+    };
+    true
+}
+
 /// The loss for helper point records that stay points of the sketch
 /// ([`sketch::LeftOut::stated`]): the stored list holds no point for them.
 fn sketch_helper_point_stated_note(stated: &[SketchEntityId]) -> Option<LossNote> {
-    if stated.is_empty() {
-        return None;
-    }
-    Some(SldprtLossCode::DesignSketchHelperPointStated.note(format!(
-        "{} helper point records stay points of their sketch, which holds no separate sketch \
-         point for them: a relation with a value or another part of the design names them, a \
-         relation without a value names them together with an entity that stays, or a feature \
-         that picks their sketch as a whole keeps their point type: {}",
-        stated.len(),
-        typed::listed(stated.iter().map(|id| id.as_str().to_owned())),
-    )))
+    typed::counted_note(
+        SldprtLossCode::DesignSketchHelperPointStated,
+        stated,
+        format_args!(
+            "helper point records stay points of their sketch, which holds no separate sketch \
+             point for them: a relation with a value or another part of the design names them, a \
+             relation without a value names them together with an entity that stays, or a \
+             feature that picks their sketch as a whole keeps their point type"
+        ),
+        |id| id.as_str().to_owned(),
+    )
 }
 
 /// The loss for helper curves that stay curves of the sketch: the entity list
@@ -846,6 +883,7 @@ pub(crate) fn project(
                         names: &table,
                         evaluations: &mut states.evaluations,
                         caps: Some(&caps),
+                        corner_breaks: &typed.corner_breaks.operations,
                     },
                     &names,
                     sources,
@@ -1057,7 +1095,16 @@ pub(crate) fn project(
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
     imported::project(&mut features, histories, losses);
     mirrored::project(&mut features, histories, losses);
-    sheet_native::project(&mut features, histories, losses);
+    let mut corners_unproven = typed.corner_breaks.missing;
+    for feature in typed.corner_breaks.operations.into_keys() {
+        let reason = between
+            .corners_unproven
+            .get(&feature)
+            .copied()
+            .unwrap_or("the states of its active configuration are not read");
+        corners_unproven.insert(feature, reason);
+    }
+    sheet_native::project(&mut features, histories, &corners_unproven, losses);
     native_values::project(
         &mut features,
         &parameters,

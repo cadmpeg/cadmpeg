@@ -12,10 +12,10 @@ use cadmpeg_ir::CadIr;
 
 use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, outer_header};
-use crate::test_support::parasolid::sequence::{
-    face_fields, loopless_nodes, sequence_of, F, NULL_REAL,
-};
+use crate::test_support::parasolid::sequence::loopless_nodes;
+use crate::test_support::parasolid::sequence::node_fields;
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::sequence::{face_fields, sequence_of, F, NULL_REAL};
 
 type Nodes = Vec<(u16, u16, Vec<F>)>;
 
@@ -269,11 +269,7 @@ fn native_roles_survive_independent_cavity_evidence_failures() {
 fn an_unread_front_chain_leaves_its_shell_role_unresolved() {
     let mut nodes = two_sphere_shells(true);
     nodes[3].2[13] = F::P(1);
-    nodes
-        .iter_mut()
-        .find(|(kind, attr, _)| (*kind, *attr) == (13, 33))
-        .unwrap()
-        .2[8] = F::P(1);
+    node_fields(&mut nodes, 13, 33)[8] = F::P(1);
     let (ir, messages) = decode(&nodes);
     let [region] = ir.geometry.regions.as_slice() else {
         panic!("one solid region: {messages:#?}");
@@ -293,11 +289,7 @@ fn an_unread_front_chain_leaves_its_shell_role_unresolved() {
 #[test]
 fn a_cut_shell_chain_marks_its_missing_member_beside_proved_roles() {
     let mut nodes = two_sphere_shells(true);
-    nodes
-        .iter_mut()
-        .find(|(kind, attr, _)| (*kind, *attr) == (13, 7))
-        .unwrap()
-        .2[3] = F::P(99);
+    node_fields(&mut nodes, 13, 7)[3] = F::P(99);
     let (ir, messages) = decode(&nodes);
     let [region] = ir.geometry.regions.as_slice() else {
         panic!("one solid region: {messages:#?}");
@@ -342,11 +334,7 @@ fn a_region_with_unclassified_shells_follows_the_stored_chain() {
     let mut nodes = two_sphere_shells(false);
     nodes[1].2[5] = F::P(7);
     nodes[2].2[3] = F::P(1);
-    nodes
-        .iter_mut()
-        .find(|(kind, attr, _)| (*kind, *attr) == (13, 7))
-        .unwrap()
-        .2[3] = F::P(4);
+    node_fields(&mut nodes, 13, 7)[3] = F::P(4);
     let (ir, messages) = decode(&nodes);
     let [region] = ir.geometry.regions.as_slice() else {
         panic!("one solid region: {messages:#?}");

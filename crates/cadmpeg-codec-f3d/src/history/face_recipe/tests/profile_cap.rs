@@ -1,59 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::FaceRecipeIndex;
-use crate::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
-};
+use crate::history_records::AsmHistoricalTopology;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
-
-fn cylinder(cap: i64, wall: i64, opposite: i64) -> AsmHistoricalTopology {
-    let mut topology = AsmHistoricalTopology {
-        faces: vec![wall, opposite, cap],
-        edges: vec![10, 20],
-        vertices: vec![1, 2],
-        edge_vertices: [(10, 1), (20, 2)]
-            .into_iter()
-            .map(|(edge, vertex)| AsmHistoricalEdge {
-                edge,
-                start_vertex: vertex,
-                end_vertex: vertex,
-            })
-            .collect(),
-        ..Default::default()
-    };
-    for (face, loops) in [
-        (wall, vec![100, 200]),
-        (opposite, vec![300]),
-        (cap, vec![400]),
-    ] {
-        topology.face_loops.push(AsmHistoricalRelation {
-            owner_ref: face,
-            member_refs: loops,
-        });
-    }
-    for (loop_, edge, radial_next) in [
-        (100, 10, 400),
-        (200, 20, 300),
-        (300, 20, 200),
-        (400, 10, 100),
-    ] {
-        topology.loop_coedges.push(AsmHistoricalRelation {
-            owner_ref: loop_,
-            member_refs: vec![loop_],
-        });
-        topology.coedge_topology.push(AsmHistoricalCoedge {
-            coedge: loop_,
-            owner_loop: loop_,
-            edge,
-            next: loop_,
-            previous: loop_,
-            radial_next,
-        });
-    }
-    topology
-}
+use crate::test_support::history::cylinder_topology;
+use crate::test_support::history::four_face_bounded_operand;
 
 fn cap_operand(cap: i64, wall: i64) -> DesignFaceOperand {
-    let mut operand = super::operand();
+    let mut operand = four_face_bounded_operand();
     operand.recipe_references.truncate(2);
     for (reference, face) in operand.recipe_references.iter_mut().zip([cap, wall]) {
         reference.candidate_faces = vec![crate::ids::brep_face_id(face)];
@@ -83,7 +36,7 @@ fn cap_operand(cap: i64, wall: i64) -> DesignFaceOperand {
 #[test]
 fn closed_profile_boundary_selects_cap_with_changed_wall_candidate() {
     for (cap, wall, opposite) in [(42, 9, 13), (7, 90, 130)] {
-        let mut topology = cylinder(cap, wall, opposite);
+        let mut topology = cylinder_topology(cap, wall, opposite);
         let operand = cap_operand(cap, wall);
         assert_eq!(
             crate::design::face_resolve::resolve_face_operand_history_candidates(&operand),
@@ -98,7 +51,7 @@ fn closed_profile_boundary_selects_cap_with_changed_wall_candidate() {
 
 #[test]
 fn closed_profile_boundary_requires_the_complete_cap_and_incident_pair() {
-    let mut topology = cylinder(42, 9, 13);
+    let mut topology = cylinder_topology(42, 9, 13);
     let operand = cap_operand(42, 9);
     topology
         .face_loops
@@ -108,7 +61,7 @@ fn closed_profile_boundary_requires_the_complete_cap_and_incident_pair() {
         .push(300);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
 
-    let topology = cylinder(42, 9, 13);
+    let topology = cylinder_topology(42, 9, 13);
     let operand = cap_operand(13, 9);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(13));
     let operand = cap_operand(42, 13);
@@ -127,7 +80,7 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
     use std::collections::HashMap;
 
     let mut operand = cap_operand(42, 9);
-    let mut preceding = cylinder(42, 9, 13);
+    let mut preceding = cylinder_topology(42, 9, 13);
     for (reference, face) in operand.recipe_references.iter_mut().zip([42, 9]) {
         reference.design_reference += 401;
         preceding
@@ -198,7 +151,7 @@ fn extrude_history_binding_replaces_changed_wall_with_selected_cap() {
         None,
         false,
         vec![
-            state(47, cylinder(7, 9, 13), result_versions),
+            state(47, cylinder_topology(7, 9, 13), result_versions),
             state(45, preceding, preceding_versions),
         ],
     );

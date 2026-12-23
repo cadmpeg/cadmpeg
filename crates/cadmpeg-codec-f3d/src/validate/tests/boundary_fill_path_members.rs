@@ -142,10 +142,7 @@ fn nested_frame_findings(optional_references: usize) -> usize {
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(vec![100, 101]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     {
@@ -184,9 +181,7 @@ fn nested_frame_findings(optional_references: usize) -> usize {
         }];
         native.design_body_recipe_operands = vec![operand()];
     }
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = super::native_findings(&ir);
     findings
         .iter()
         .filter(|finding| {

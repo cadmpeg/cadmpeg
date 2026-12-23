@@ -21,7 +21,7 @@ use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
 };
 use crate::records::feature::scope_joint::{Connector, JointForm, Operand, ScopeJoint};
-use crate::records::xref::{XrefCurrentPose, XrefPlacementSource, XrefReference};
+use crate::records::xref::{XrefCurrentPose, XrefReference};
 use crate::test_support::own_path_fixture::{listed_pose, own_pose};
 use crate::test_support::rigid_group_fixture::rigid_scope;
 use crate::xref::operation_pose::OperationPose;
@@ -106,33 +106,15 @@ fn local_carrier(rec: u32, with_current_pose: bool) -> DesignComponentOccurrence
 
 fn xref_record(idx: u32, with_pose: bool) -> XrefReference {
     let idx_u64 = u64::from(idx);
-    XrefReference {
-        id: format!("f3d:xref:reference#{idx}-occurrence-0"),
-        ordinal: idx,
-        occurrence_ordinal: 0,
-        placement_source: Some(XrefPlacementSource {
-            frame_bytes: Vec::new().into(),
-            occurrence_guid: None,
-            stream: STREAM.into(),
-            carrier_record_index: 500 + idx_u64,
-            owner: None,
-        }),
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: format!("part-{idx}.f3d").try_into().unwrap(),
-        neutron_role: "role".to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
+    let mut reference = crate::test_support::placed_xref_reference(idx, STREAM, 500 + idx_u64);
+    reference.relative_path = format!("part-{idx}.f3d").try_into().unwrap();
+    reference.current_pose = with_pose.then(|| XrefCurrentPose {
+        carrier_record_index: 600 + idx_u64,
+        frame_bytes: Vec::new().into(),
         transform: None,
-        current_pose: with_pose.then(|| XrefCurrentPose {
-            carrier_record_index: 600 + idx_u64,
-            frame_bytes: Vec::new().into(),
-            transform: None,
-            superseded: false,
-        }),
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
-    }
+        superseded: false,
+    });
+    reference
 }
 
 fn assert_transform_close(actual: Transform, expected: Transform) {

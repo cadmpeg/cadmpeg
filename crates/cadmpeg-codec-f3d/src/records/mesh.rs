@@ -56,7 +56,7 @@ impl DesignGuidText {
 impl TryFrom<String> for DesignGuidText {
     type Error = String;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !crate::bytes::is_guid_hyphenated(&value) {
+        if !cadmpeg_core::text::is_guid_hyphenated(&value) {
             return Err("GUID must be 36 hyphenated hexadecimal characters".into());
         }
         Ok(Self(value))

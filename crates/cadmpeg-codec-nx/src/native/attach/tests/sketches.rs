@@ -1,8 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::attach::AnnotationBuilder;
-use crate::native::operation::SketchEntityKind;
+use crate::native::operation::{SketchEntityKind, SketchEntityRecord};
 use cadmpeg_ir::annotations::StreamHandle;
+
+/// The one entity of the sketch graph that `label` retains from `sources`.
+#[track_caller]
+fn single_sketch_entity(
+    label: &crate::native::features::FeatureOperationLabel,
+    sources: &super::super::SketchSources<'_>,
+) -> SketchEntityRecord {
+    let id = super::super::sketch_id(label).unwrap();
+    let sketch = super::super::attach_sketch_graph(
+        &id,
+        label,
+        sources,
+        &mut AnnotationBuilder::new(),
+        &StreamHandle::new(cadmpeg_ir::stream_name!("nx:container")),
+    )
+    .expect("one complete source retains a native sketch graph");
+    let [entity] = sketch.entities.as_slice() else {
+        panic!("one entity");
+    };
+    entity.clone()
+}
 
 #[test]
 fn sketch_coordinate_pairs_are_retained_as_native_entities_without_roles() {
@@ -38,38 +59,25 @@ fn sketch_coordinate_pairs_are_retained_as_native_entities_without_roles() {
         source_offset: 51,
     };
     let coordinate_pairs = [&pair];
-    let mut annotations = AnnotationBuilder::new();
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
 
-    ({
-        let id = super::super::sketch_id(&label).unwrap();
-        let sketch = super::super::attach_sketch_graph(
-            &id,
-            &label,
-            &super::super::SketchSources {
-                point_uses: &[],
-                point_groups: &[],
-                points: &[],
-                payload_scalars: &[],
-                fixed_points: &[],
-                coordinate_pairs: &coordinate_pairs,
-            },
-            &mut annotations,
-            &stream,
-        )
-        .expect("one complete coordinate pair retains a native sketch graph");
-
-        let [entity] = sketch.entities.as_slice() else {
-            panic!("one entity");
-        };
-        assert_eq!(
-            entity.id.as_str(),
-            "nx:feature-history:sketch-entity#coordinate-pair-section-9-0000000000"
-        );
-        assert!(cadmpeg_ir::ids::is_valid_identity(entity.id.as_str()));
-        assert_eq!(entity.native_ref, pair.id);
-        assert_eq!(entity.kind, SketchEntityKind::CoordinatePair);
-    });
+    let entity = single_sketch_entity(
+        &label,
+        &super::super::SketchSources {
+            point_uses: &[],
+            point_groups: &[],
+            points: &[],
+            payload_scalars: &[],
+            fixed_points: &[],
+            coordinate_pairs: &coordinate_pairs,
+        },
+    );
+    assert_eq!(
+        entity.id.as_str(),
+        "nx:feature-history:sketch-entity#coordinate-pair-section-9-0000000000"
+    );
+    assert!(cadmpeg_ir::ids::is_valid_identity(entity.id.as_str()));
+    assert_eq!(entity.native_ref, pair.id);
+    assert_eq!(entity.kind, SketchEntityKind::CoordinatePair);
 }
 
 #[test]
@@ -93,35 +101,22 @@ fn sketch_fixed_points_are_retained_as_native_entities_without_roles() {
         source_offset: 91,
     };
     let fixed_points = [&point];
-    let mut annotations = AnnotationBuilder::new();
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
 
-    ({
-        let id = super::super::sketch_id(&label).unwrap();
-        let sketch = super::super::attach_sketch_graph(
-            &id,
-            &label,
-            &super::super::SketchSources {
-                point_uses: &[],
-                point_groups: &[],
-                points: &[],
-                payload_scalars: &[],
-                fixed_points: &fixed_points,
-                coordinate_pairs: &[],
-            },
-            &mut annotations,
-            &stream,
-        )
-        .expect("one complete fixed point retains a native sketch graph");
-
-        let [entity] = sketch.entities.as_slice() else {
-            panic!("one entity");
-        };
-        assert_eq!(
-            entity.id.as_str(),
-            "nx:feature-history:sketch-entity#fixed-point-section-11-0000000000"
-        );
-        assert_eq!(entity.native_ref, point.id);
-        assert_eq!(entity.kind, SketchEntityKind::FixedPoint);
-    });
+    let entity = single_sketch_entity(
+        &label,
+        &super::super::SketchSources {
+            point_uses: &[],
+            point_groups: &[],
+            points: &[],
+            payload_scalars: &[],
+            fixed_points: &fixed_points,
+            coordinate_pairs: &[],
+        },
+    );
+    assert_eq!(
+        entity.id.as_str(),
+        "nx:feature-history:sketch-entity#fixed-point-section-11-0000000000"
+    );
+    assert_eq!(entity.native_ref, point.id);
+    assert_eq!(entity.kind, SketchEntityKind::FixedPoint);
 }

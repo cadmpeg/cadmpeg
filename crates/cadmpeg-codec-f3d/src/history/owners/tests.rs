@@ -1,24 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::test_support::{placed_sketch, synthetic_feature_timelines};
+use crate::design::test_support::{
+    component_naming_space, placed_sketch, synthetic_feature_timelines,
+};
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
 use crate::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_core::serde_erase::json;
 
 mod inputs;
-
-fn space(record: u64, uuid: &str) -> DesignComponentNamingSpace {
-    DesignComponentNamingSpace {
-        id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
-        byte_offset: 0,
-        component_record_index: record,
-        context_uuid: uuid.to_owned().try_into().unwrap(),
-        context_uuid_offset: 0,
-        name: None,
-        name_offset: None,
-    }
-}
 
 fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
     let id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}");
@@ -50,8 +40,8 @@ impl Document {
             .collect::<Vec<_>>();
         let native = F3dNative {
             design_component_naming_spaces: vec![
-                space(10, "11111111-1111-1111-1111-111111111111"),
-                space(30, "22222222-2222-2222-2222-222222222222"),
+                component_naming_space(10, "11111111-1111-1111-1111-111111111111"),
+                component_naming_space(30, "22222222-2222-2222-2222-222222222222"),
             ],
             design_feature_timelines: synthetic_feature_timelines(&scopes),
             design_parameter_scopes: scopes,
@@ -235,7 +225,7 @@ fn a_naming_space_without_one_definition_is_reported() {
     assert_eq!(losses[0].code, F3dLossCode::ScopeOwnerUnresolved.kind());
     assert!(losses[0].message.contains("missing-definition"));
     assert!(document.feature(&owned, 20).owner.is_none());
-    let second = space(30, "33333333-3333-3333-3333-333333333333");
+    let second = component_naming_space(30, "33333333-3333-3333-3333-333333333333");
     document.definitions.push(definition(&second));
     document.native.design_component_naming_spaces.push(second);
     let (owned, losses) = document.read();
@@ -341,7 +331,10 @@ fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
     ] {
         let mut document = partly_bound(DesignFeatureKind::Assemble);
         if defined {
-            let mut definition = definition(&space(30, "22222222-2222-2222-2222-222222222222"));
+            let mut definition = definition(&component_naming_space(
+                30,
+                "22222222-2222-2222-2222-222222222222",
+            ));
             definition.id = record.clone();
             document.definitions.push(definition);
         }
@@ -366,7 +359,7 @@ fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
 #[test]
 fn a_definition_record_without_a_naming_space_is_told_apart() {
     let stream = "f3d:Design/BulkStream.dat";
-    let bound = space(10, "11111111-1111-1111-1111-111111111111");
+    let bound = component_naming_space(10, "11111111-1111-1111-1111-111111111111");
     let mut components = StreamComponents {
         root_entities: [10].into(),
         ..Default::default()
@@ -587,10 +580,7 @@ fn tabulate(document: &mut Document, table: Vec<u32>) {
         .scope(20)
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(table);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
 }
