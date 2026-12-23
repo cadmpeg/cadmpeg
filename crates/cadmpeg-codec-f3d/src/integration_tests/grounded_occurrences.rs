@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::ids::ProductDefinitionId;
+
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive, XREF_ROLE};
 use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
@@ -265,27 +267,25 @@ fn an_attributed_frame_states_the_grounding_of_its_occurrence() {
     let [scope] = ir.design.scopes.as_slice() else {
         panic!("one design scope: {:#?}", ir.design.scopes)
     };
-    let stated = ir
+    let inside = |id: &ProductDefinitionId| {
+        let definitions = &ir.model.product_definitions;
+        let definition = definitions.iter().find(|definition| definition.id == *id);
+        &definition.expect("the component").occurrences
+    };
+    let [outer] = inside(&scope.definition).as_slice() else {
+        panic!("one occurrence in the root component")
+    };
+    let placed = ir
         .model
         .occurrences
         .iter()
-        .filter_map(|occurrence| {
-            let name = ir
-                .model
-                .product_definitions
-                .iter()
-                .find(|definition| definition.id == occurrence.prototype)
-                .expect("the component of the occurrence")
-                .source_name
-                .clone()?;
-            let design = scope.occurrences.get(&occurrence.id);
-            Some((name, design.and_then(|design| design.grounded)))
-        })
-        .collect::<BTreeMap<_, _>>();
-    let expected = (1..=11)
-        .map(|ordinal| (format!("Component{ordinal}"), Some(ordinal <= 2)))
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(stated, expected);
-    // The root occurrence places a component without a name.
-    assert_eq!(ir.model.occurrences.len(), expected.len() + 1);
+        .find(|placed| placed.id == *outer);
+    let nested = inside(&placed.expect("the first occurrence").prototype);
+    assert_eq!(nested.len(), 10);
+    let stated = std::iter::once(outer).chain(nested).map(|id| {
+        let design = scope.occurrences.get(id);
+        design.and_then(|design| design.grounded)
+    });
+    let expected = (0..11).map(|at| Some(at < 2));
+    assert_eq!(stated.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
 }
