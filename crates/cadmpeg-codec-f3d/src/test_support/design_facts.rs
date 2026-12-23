@@ -70,6 +70,20 @@ pub(crate) fn pick_records(selection: &Value) -> Vec<Vec<u64>> {
         .collect()
 }
 
+/// The one body that each pick of `selection` resolves to.
+pub(crate) fn resolved_bodies(selection: &Value) -> Vec<String> {
+    picks(selection)
+        .iter()
+        .map(|pick| {
+            let [entity] = rows(&pick["resolved"]) else {
+                panic!("one resolved entity: {pick}");
+            };
+            assert_eq!(entity["kind"], "body", "{pick}");
+            entity["value"].as_str().expect("body").to_owned()
+        })
+        .collect()
+}
+
 /// The history graph that binds scope records to their body states.
 pub(crate) fn history_graph(
     native: &crate::native::F3dNative,

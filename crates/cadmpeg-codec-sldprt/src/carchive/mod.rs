@@ -72,6 +72,8 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// What each component of a reference names, with the position after it, in stream order.
+    pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     /// The edge references whose every entry has a list, by the place of their marker.
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     /// Every `moEndSpec_c` object read, in stream order.
@@ -444,6 +446,7 @@ fn read<'b>(
         face_refs: r.face_refs,
         end_specs: r.end_specs,
         edge_refs: r.edge_refs,
+        entities: r.entity_reads,
         contexts: r.contexts.iter().map(|context| context.at).collect(),
         threads: r.threads,
         starts: r.starts,

@@ -974,6 +974,30 @@ sha256 = "07690dbbec0bb8bd77b31937795eaa5cacc89b7f1feab7ca6a8980a1ad573576"
 notes = "CC0 Fusion API save. Extrude of two separate selected regions in one profile-region selection."
 
 [[file]]
+filename = "f3d/region_loop_added_later.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "ca103fdf986a644ebc27b57b32d949cf880cf766c4f8ba7699077ebaa22adbaf"
+notes = "CC0 Fusion API save. Extrude of a rectangle without a circle by 5 mm; then a larger circle around the first one is added to the Sketch. Fusion lists both regions between the rectangle and the first circle as the profiles of the Extrude."
+
+[[file]]
+filename = "f3d/region_three_of_four_cells.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "09a0b04ff6cac3f022f3fa5e3227fa9f78fc2656f373d13824e007866d1edd93"
+notes = "CC0 Fusion API save. Extrude of three cells of a two-by-two grid by 5 mm. The region group lists its outline and then each picked cell."
+
+[[file]]
 filename = "f3d/strip_cut.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -4244,6 +4268,18 @@ acquisition_date = "2026-11-30"
 license = "CC0-1.0"
 sha256 = "4a09c082cad06bbd4cb886989bdcccd1af835d57e9ce9953d8b99c3f0f12c141"
 notes = "CC0 Fusion save, created by me with AI assistance. A linked sub-assembly of three 20 mm cube components a, b and c is inserted twice into the root: at the origin with b hidden from the root's browser inside it, and at x 100 mm with nothing hidden. A linked single-part design is inserted twice, at y -60 mm and at (50, -60) mm, and the second insertion is hidden whole."
+
+[[file]]
+filename = "f3d/hole_participants_edited.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "fb5674daa29f9c229f8b5aef90bac68bc6a154c84feee1b390df6b055db1cd64"
+notes = "CC0 Fusion API save. Three box bodies and a simple Hole made with participant bodies P1 and P2, then edited to P1, P2 and P3; the hole does not reach P3, and Fusion lists 3 bodies."
 
 [[file]]
 filename = "f3d/occurrence_carriers_gating_attributes.f3z"

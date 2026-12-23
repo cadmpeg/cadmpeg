@@ -52,3 +52,45 @@ fn a_span_gives_the_one_face_of_this_part_that_its_references_name() {
     assert_eq!(exact.sole_face("lane", &(100..180)), None);
     assert_eq!(exact.sole_face("lane", &(390..500)), None);
 }
+
+/// The bodies of a feature are the first run of body components in its object, each once.
+#[test]
+fn a_span_gives_the_first_run_of_its_bodies() {
+    use crate::carchive::reader::WalkedEntity;
+
+    let body = |producer: u32| Some(WalkedEntity::Body(Some(vec![81, producer, 7, 0])));
+    let mut exact = ExactProfiles::default();
+    exact.insert_entities(
+        "lane",
+        vec![
+            (20, Some(WalkedEntity::Face(vec![81, 1, 7, 0]))),
+            (25, None),
+            (30, body(5)),
+            (40, body(6)),
+            (45, body(5)),
+            (50, Some(WalkedEntity::Datum(3))),
+            (60, body(8)),
+            (120, body(9)),
+            (130, Some(WalkedEntity::Body(None))),
+        ],
+    );
+    let producers = |span: std::ops::Range<usize>| {
+        let bodies = exact.bodies("lane", &span)?;
+        Some(bodies.iter().map(|list| list[1]).collect::<Vec<_>>())
+    };
+    assert_eq!(producers(10..100), Some(vec![5, 6]));
+    assert_eq!(producers(50..100), Some(vec![8]));
+    // A span with no body, and one with a body that the walk does not name.
+    assert_eq!(producers(10..29), None);
+    assert_eq!(producers(100..200), None);
+
+    // A walk that stopped before the end of the span can lack bodies of it.
+    let stop = |at| Some(crate::carchive::WalkStop { at, counter: 1 });
+    exact.insert_walk_stop("lane", stop(48));
+    assert!(exact.bodies("lane", &(10..100)).is_none());
+    exact.insert_walk_stop("lane", stop(100));
+    assert_eq!(
+        exact.bodies("lane", &(10..100)).map(|run| run.len()),
+        Some(2)
+    );
+}
