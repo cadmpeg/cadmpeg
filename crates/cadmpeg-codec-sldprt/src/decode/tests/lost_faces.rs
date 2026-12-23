@@ -5,9 +5,12 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{BodyKind, RegionUnstated, Unstated};
 use cadmpeg_ir::CadIr;
 
+use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, outer_header};
 use crate::test_support::parasolid::sequence::{
     face_fields, loopless_nodes, sequence_of, F, NULL_REAL,
@@ -17,6 +20,11 @@ use crate::SldprtCodec;
 type Nodes = Vec<(u16, u16, Vec<F>)>;
 
 fn decode(nodes: &Nodes) -> (CadIr, Vec<String>) {
+    let (ir, losses) = decode_losses(nodes);
+    (ir, losses.into_iter().map(|loss| loss.message).collect())
+}
+
+fn decode_losses(nodes: &Nodes) -> (CadIr, Vec<LossNote>) {
     let (payload, _) = sequence_of(nodes);
     let mut file = outer_header();
     file.extend_from_slice(&make_block(0x20, "Contents/Config-0-Partition", &payload));
@@ -26,13 +34,7 @@ fn decode(nodes: &Nodes) -> (CadIr, Vec<String>) {
     assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
-    let messages = result
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.message.clone())
-        .collect();
-    (result.ir().clone(), messages)
+    (result.ir().clone(), result.report().losses.clone())
 }
 
 fn ids<'a>(ids: impl IntoIterator<Item = &'a cadmpeg_ir::ids::ShellId>) -> Vec<&'a str> {
@@ -513,5 +515,71 @@ fn a_derived_hierarchy_whose_body_no_region_names_says_so() {
             .iter()
             .any(|message| message.starts_with("No body record names a region;")),
         "{messages:#?}"
+    );
+}
+
+fn faces_not_emitted(losses: &[LossNote]) -> Vec<&LossNote> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::TopologyFacesNotEmitted.kind())
+        .collect()
+}
+
+/// A SHELL that names an attribute list emits the hierarchy that the same
+/// SHELL with a null `attributes` field emits.
+#[test]
+fn a_shell_that_names_an_attribute_list_emits_its_faces() {
+    let plain = loopless_nodes(53);
+    let mut attributed = loopless_nodes(53);
+    attributed[2].2[1] = F::P(40);
+    let (expected, _) = decode_losses(&plain);
+    let (ir, losses) = decode_losses(&attributed);
+    assert_eq!(ir.geometry.faces.len(), 1, "{losses:#?}");
+    assert_eq!(ir.geometry.bodies[0].id.as_str(), "sldprt:brep:body#2");
+    assert_eq!(ir.geometry.bodies, expected.geometry.bodies);
+    assert_eq!(ir.geometry.regions, expected.geometry.regions);
+    assert_eq!(ir.geometry.shells, expected.geometry.shells);
+    assert_eq!(ir.geometry.faces, expected.geometry.faces);
+    assert!(faces_not_emitted(&losses).is_empty(), "{losses:#?}");
+}
+
+/// A SHELL with attributes that names one BODY while its REGION names another
+/// binds its faces to neither, and the decode says so.
+#[test]
+fn a_shell_with_attributes_and_a_contradicting_owner_binds_to_neither_body() {
+    let mut nodes = loopless_nodes(53);
+    nodes[2].2[1] = F::P(40);
+    nodes[1].2[2] = F::P(9);
+    let mut other = nodes[0].clone();
+    other.1 = 9;
+    other.2[0] = F::I(90);
+    nodes.push(other);
+    let (ir, losses) = decode_losses(&nodes);
+    let [body] = ir.geometry.bodies.as_slice() else {
+        panic!("one body: {losses:#?}");
+    };
+    assert_eq!(body.id.as_str(), "sldprt:brep:body#0");
+    assert_eq!(ir.geometry.faces.len(), 1, "{losses:#?}");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == SldprtLossCode::TopologyBodyHierarchyDerived.kind()),
+        "{losses:#?}"
+    );
+}
+
+#[test]
+fn a_stream_with_a_face_and_no_shell_reports_the_lost_face_as_an_error() {
+    let mut nodes = loopless_nodes(53);
+    nodes.retain(|(kind, _, _)| *kind != 13);
+    let (ir, losses) = decode_losses(&nodes);
+    assert!(ir.geometry.faces.is_empty());
+    let [loss] = faces_not_emitted(&losses)[..] else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(loss.severity, Severity::Error);
+    assert_eq!(
+        loss.message,
+        "no face is emitted for 1 FACE record(s): the stream holds no SHELL record"
     );
 }
