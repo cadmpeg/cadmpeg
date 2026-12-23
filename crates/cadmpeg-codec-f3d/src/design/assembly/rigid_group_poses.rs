@@ -36,7 +36,7 @@ const POSE_ROTATION: f64 = 1.0e-7;
 /// A connector on the origin of the component that owns the group is an anchor
 /// at the pose of that component ([`origin_placement`]). Where several
 /// occurrences place the component, the connector of `joints` keeps the
-/// occurrence.
+/// occurrence. In a group of an archive member, that connector is no anchor.
 ///
 /// Where the anchors disagree, the members that share a frame carry along each
 /// member outside it ([`majority_targets`]).
@@ -166,10 +166,11 @@ pub(crate) fn state_member_poses(
             }
             Some(DesignScopeOwner::Document) | None => OriginPlacement::root(),
         };
+        let origin_pose = origin.pose.filter(|_| scope_member.is_none());
         if connectors.iter().any(|connector| connector.names_origin()) {
             if let Some(occurrence) = origin.occurrence {
                 if origin.assumed {
-                    charge_assumed_origin(scope_id, occurrence, origin.pose.is_some(), losses);
+                    charge_assumed_origin(scope_id, occurrence, origin_pose.is_some(), losses);
                 }
                 origins.insert(scope_id.to_owned(), occurrence.clone());
             }
@@ -180,7 +181,7 @@ pub(crate) fn state_member_poses(
         let mut resolved = Vec::with_capacity(connectors.len());
         for (connector, occ_id) in connectors.iter().copied().zip(reached) {
             if connector.names_origin() {
-                let Some(pose) = origin.pose else {
+                let Some(pose) = origin_pose else {
                     continue;
                 };
                 resolved.push(ResolvedMember {
@@ -285,7 +286,7 @@ pub(crate) fn state_member_poses(
         }
         if let Some(occ) = ir.model.occurrences.get_mut(idx) {
             if is_identity(occ.transform.unwrap_or(identity)) && !is_identity(first) {
-                if crate::xref::is_document_definition(&occ.prototype) {
+                if crate::xref::is_document_definition(&occ.prototype) && in_host_document(occ) {
                     left_identity += 1;
                 }
                 occ.transform = Some(first);
@@ -305,7 +306,10 @@ pub(crate) fn state_member_poses(
             continue;
         }
         if let Some(occ) = ir.model.occurrences.get_mut(idx) {
-            if is_identity(occ.transform.unwrap_or(identity)) && places_linked_design(occ) {
+            if is_identity(occ.transform.unwrap_or(identity))
+                && places_linked_design(occ)
+                && in_host_document(occ)
+            {
                 left_identity += 1;
             }
             occ.transform = Some(local);
@@ -519,6 +523,12 @@ fn reaches_into(
 fn places_linked_design(occurrence: &Occurrence) -> bool {
     crate::xref::is_document_definition(&occurrence.prototype)
         || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
+}
+
+/// Whether the host document holds `occurrence`. The host's note on
+/// joint-placed occurrences does not count those of an archive member.
+fn in_host_document(occurrence: &Occurrence) -> bool {
+    crate::ids::member_key(occurrence.id.as_str()).is_none()
 }
 
 /// Where the origin of the component that owns a group stands.
