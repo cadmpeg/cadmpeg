@@ -11,7 +11,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::HolePositions;
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, Planar, PlanarCurve, SketchConstraint, SketchEntity, SketchRelation,
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchConstraint, SketchEntity,
+    SketchRelation,
 };
 use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
 use cadmpeg_ir::document::Design;
@@ -58,6 +59,7 @@ pub(super) fn repeats(
     constraints: &mut Vec<SketchConstraint<Planar>>,
 ) -> Vec<Repeated> {
     let mut repeated = Vec::new();
+    let mut index = super::RelationNames::default();
     let mut tied = HashSet::new();
     for dropped in entities {
         let id = dropped.id();
@@ -81,18 +83,16 @@ pub(super) fn repeats(
         }) else {
             continue;
         };
-        let naming = constraints
+        let naming = index.naming(constraints, id);
+        if !naming
             .iter()
-            .filter(|constraint| super::names(&constraint.relation, id))
-            .collect::<Vec<_>>();
-        if !naming.iter().all(|constraint| {
-            bare(&constraint.relation) && super::names(&constraint.relation, kept.id())
-        }) {
+            .all(|&at| bare(&constraints[at].relation) && index.names(at, kept.id()))
+        {
             continue;
         }
         let ties = naming
             .iter()
-            .map(|constraint| constraint.id.clone())
+            .map(|&at| constraints[at].id.clone())
             .collect::<Vec<_>>();
         tied.extend(ties.iter().cloned());
         repeated.push(Repeated {
@@ -125,6 +125,7 @@ pub(super) fn built_lines(
         _ => None,
     };
     let mut built = Vec::new();
+    let mut index = super::RelationNames::default();
     for dropped in entities {
         let id = dropped.id();
         let Some([start, end]) = ends(dropped) else {
@@ -149,17 +150,12 @@ pub(super) fn built_lines(
         let (Some((kept, along)), None) = (stored.next(), stored.next()) else {
             continue;
         };
-        let naming = constraints
-            .iter()
-            .enumerate()
-            .filter(|(_, constraint)| super::names(&constraint.relation, id))
-            .map(|(at, _)| at)
-            .collect::<Vec<_>>();
+        let naming = index.naming(constraints, id);
         let moved = naming
             .iter()
             .map(|&at| {
                 let relation = &constraints[at].relation;
-                if super::names(relation, kept.id())
+                if index.names(at, kept.id())
                     || (!along && matches!(relation, SketchRelation::Angle { .. }))
                 {
                     return None;
@@ -173,6 +169,7 @@ pub(super) fn built_lines(
         let mut relations = Vec::with_capacity(naming.len());
         for (at, relation) in naming.into_iter().zip(moved) {
             constraints[at].relation = relation;
+            index.refresh(at, &constraints[at].relation);
             relations.push(constraints[at].id.clone());
         }
         built.push(BuiltLine {
@@ -371,7 +368,8 @@ pub(in crate::design_v11) struct LeftOut {
 /// type 6 or 8 where an operation that keeps the type picks its sketch as a
 /// whole ([`keeps`]), and for a line, arc or circle record where an operation
 /// that can take open profile curves picks its sketch as a whole
-/// ([`takes_open_curves`]).
+/// ([`takes_open_curves`]). A copy of a helper that a block instance makes leaves and stays with
+/// the helper.
 pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -> LeftOut {
     let mut left = LeftOut::default();
     if helpers.records.is_empty() {
@@ -466,6 +464,25 @@ pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -
         .map(|entity| entity.id.as_str())
         .filter(|id| listed.contains(id) && !named.contains(*id))
         .collect::<HashSet<_>>();
+    // A block instance's copy of an entity leaves with that entity, and keeps it where something
+    // names the copy.
+    let copies = design
+        .sketch_entities
+        .iter()
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Defined { form, .. } => match form.as_ref() {
+                EntityForm::Instanced { of, .. } => Some((entity.id.as_str(), of.as_str())),
+                _ => None,
+            },
+            EntityDefinition::Free(_) => None,
+        })
+        .collect::<Vec<_>>();
+    let copied = copies
+        .iter()
+        .filter(|(copy, of)| gone.contains(of) && !named.contains(*copy))
+        .map(|(copy, _)| *copy)
+        .collect::<Vec<_>>();
+    gone.extend(copied);
     let mut dropped = HashSet::new();
     loop {
         dropped.clear();
@@ -484,6 +501,12 @@ pub(in crate::design_v11) fn leave_out(design: &mut Design, helpers: &Helpers) -
         }
         let before = gone.len();
         gone.retain(|id| !kept.contains(id));
+        for (copy, of) in &copies {
+            if gone.contains(copy) != gone.contains(of) {
+                gone.remove(copy);
+                gone.remove(of);
+            }
+        }
         if gone.len() == before {
             break;
         }
@@ -927,6 +950,54 @@ mod tests {
         assert_eq!(kept, [entity_id("kept"), entity_id("helper-b")]);
         assert!(design.sketch_entities[0].roles.is_empty());
         assert_eq!(design.sketch_constraints.len(), 1);
+    }
+
+    /// A block instance's copy of a helper leaves with the helper. A relation that keeps one copy
+    /// keeps the helper and its other copies.
+    #[test]
+    fn copies_of_a_helper_leave_and_stay_with_it() {
+        let copy = |id: &str, of: &str| {
+            let mut copy = point(id, Vec::new());
+            let EntityDefinition::Free(solved) = copy.definition.clone() else {
+                panic!("a free point")
+            };
+            copy.definition = EntityDefinition::Defined {
+                form: Box::new(EntityForm::Instanced {
+                    instance: entity_id("instance"),
+                    of: entity_id(of),
+                }),
+                solved: Some(solved),
+            };
+            copy
+        };
+        let mut design = Design {
+            sketch_entities: vec![
+                point("kept", Vec::new()),
+                point("helper-a", Vec::new()),
+                point("helper-b", Vec::new()),
+                copy("a1", "helper-a"),
+                copy("b1", "helper-b"),
+                copy("b2", "helper-b"),
+            ],
+            sketch_constraints: vec![distance("b1", "kept")],
+            ..Default::default()
+        };
+        let helpers = Helpers {
+            records: vec![entity_id("helper-a"), entity_id("helper-b")],
+            point_types: Vec::new(),
+            curves: HashSet::new(),
+            selector_zero: HashSet::new(),
+            derived: Vec::new(),
+            relations: Vec::new(),
+        };
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(left.records, [entity_id("helper-a")]);
+        let kept = design
+            .sketch_entities
+            .iter()
+            .map(|entity| entity.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(kept, ["kept", "helper-b", "b1", "b2"].map(entity_id));
     }
 
     fn distance(a: &str, b: &str) -> SketchConstraint<Planar> {

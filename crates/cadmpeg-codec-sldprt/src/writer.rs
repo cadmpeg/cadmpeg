@@ -39,13 +39,15 @@ use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::{BodyKind, Color};
 use cadmpeg_ir::Annotations;
 use cadmpeg_parasolid::precision;
@@ -263,8 +265,12 @@ impl<'a> SourceInput<'a> {
             .map_err(|error| error.clone().into())
     }
 
-    pub(crate) fn baseline(&self, ctx: &DecodeContext<'_>) -> Result<&RetainedSource, CodecError> {
-        self.image(ctx)?.baseline(ctx)
+    pub(crate) fn baseline(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+    ) -> Result<&RetainedSource, CodecError> {
+        self.image(ctx)?.baseline(ctx, token)
     }
 }
 
@@ -321,17 +327,22 @@ impl RetainedImage<'_> {
             .map_err(Into::into)
     }
 
-    pub(crate) fn baseline(&self, ctx: &DecodeContext<'_>) -> Result<&RetainedSource, CodecError> {
+    pub(crate) fn baseline(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+    ) -> Result<&RetainedSource, CodecError> {
         self.baseline
             .get_or_init(|| {
                 let arena = DecodeArena::new();
-                let (mut decoded, read) =
-                    ctx.with_arena(&arena, |ctx| crate::decode::decode_retained(ctx, self))?;
+                let (mut decoded, read) = ctx.with_arena(&arena, |ctx| {
+                    crate::decode::decode_retained(ctx, token, self)
+                })?;
                 sort_arenas(&mut decoded.ir);
                 let native = decoded
                     .ir
                     .native
-                    .namespace("sldprt")
+                    .own(token)
                     .map(|namespace| {
                         SldprtNative::load_in(ctx, namespace, decoded.ir.tolerances.linear)
                     })
@@ -354,15 +365,17 @@ impl RetainedImage<'_> {
 /// decode recorded, and `source_image` is the retained source image.
 pub(crate) fn write_semantic_with_records(
     patch: patch::Patch,
-    annotations: &Annotations,
-    digests: &CodecDigests,
+    (annotations, digests): (&Annotations, &CodecDigests),
     retained_records: &[SourceRecord<'_>],
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     source_image: Option<&RetainedImage<'_>>,
     writer: &mut dyn Write,
 ) -> Result<SemanticOutput, CodecError> {
     let synthesized = retained_records.is_empty();
-    let source = source_image.map(|image| image.baseline(ctx)).transpose()?;
+    let source = source_image
+        .map(|image| image.baseline(ctx, token))
+        .transpose()?;
     let patch::Patch {
         ir: patched,
         read,
@@ -408,11 +421,11 @@ pub(crate) fn write_semantic_with_records(
     if !assigned.is_empty() {
         content_losses.push(
             crate::loss::SldprtLossCode::WriterConfigurationIdentityAssigned.note(format!(
-            "{} configuration name(s) or partition index(es) SLDPRT cannot store as stated are \
+                "{} configuration name(s) or partition index(es) SLDPRT cannot store as stated are \
              written as the writer assigned them: {}",
-            assigned.len(),
-            assigned.join("; ")
-        )),
+                assigned.len(),
+                assigned.join("; ")
+            )),
         );
     }
     let source_scan = source_image.map(|image| &image.scan);
@@ -628,14 +641,32 @@ pub(crate) fn write_semantic_with_records(
         }
     }
     if let Some(units) = units {
-        losses.push(crate::loss::SldprtLossCode::WriterUnitsMemberGenerated.note(
-            "the document's linear unit code is written as SW_UnitsLinear in a generated Units \
+        losses.push(
+            crate::loss::SldprtLossCode::WriterUnitsMemberGenerated.note(
+                "the document's linear unit code is written as SW_UnitsLinear in a generated Units \
              member, a member no SolidWorks file is known to hold; SolidWorks files state it as \
              SW_UnitsLinear of the default saved-property carrier",
-        ));
+            ),
+        );
         members.push(&mut sections, &mut unwritten, "Units".into(), units);
     }
-    if !ir.model.tessellations.is_empty() {
+    for mesh in &ir.model.tessellations {
+        if matches!(
+            mesh.of,
+            cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+        ) {
+            losses.push(
+                crate::loss::SldprtLossCode::WriterPmiMeshOmitted
+                    .note(format!("PMI mesh '{}' was not written", mesh.id)),
+            );
+        }
+    }
+    if ir.model.tessellations.iter().any(|mesh| {
+        !matches!(
+            mesh.of,
+            cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+        )
+    }) {
         if let Some(retained) =
             retained_display_sections(ir, source.map(|source| &source.decoded), source_scan)
         {
@@ -804,6 +835,7 @@ pub(crate) fn write_semantic_with_records(
             source: source_image,
             member_reads: &saved_properties,
             ctx,
+            token,
         },
     )?;
     losses.extend(opaque.kept_edits);
@@ -1062,8 +1094,7 @@ fn native_skeleton_losses(
 /// withheld records, respectively.
 /// `curves` is `Reported` unless `retained_brep` is true because
 /// `WriterSphereSeamCurvesOmitted` accounts for withheld degenerate sphere-seam curves.
-/// `tessellations` stays `Written`: every mesh is written, and
-/// `WriterTessellationMetadataOmitted` charges only fields of written meshes.
+/// `tessellations` is `Reported`: PMI meshes are omitted and named.
 fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let brep_carried = if retained_brep { Written } else { Omitted };
@@ -1087,7 +1118,7 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
         product_definitions: Omitted,
         occurrences: Omitted,
         drawings: Omitted,
-        tessellations: Written,
+        tessellations: Reported,
         point_clouds: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
@@ -1549,6 +1580,12 @@ pub(crate) fn configuration_partitions(
     let mut configurations = configurations.iter().collect::<Vec<_>>();
     configurations.sort_by_key(|configuration| configuration.ordinal);
     let mut generated = Generated::default();
+    let body_ids = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
@@ -1564,7 +1601,7 @@ pub(crate) fn configuration_partitions(
             ))
         })?;
         let mut bodies = configuration.bodies.as_deref().unwrap_or_default().to_vec();
-        bodies.retain(|body| ir.geometry.bodies.iter().any(|row| row.id == *body));
+        bodies.retain(|body| body_ids.contains(body));
         match stored {
             Some(state) => {
                 stored_partition(
@@ -1577,7 +1614,7 @@ pub(crate) fn configuration_partitions(
             }
             None if !bodies.is_empty() => {
                 let section = partition(
-                    &body_subset(ir, &bodies)?,
+                    &partition_document(ir, &bodies)?,
                     index,
                     length_scale,
                     linear_resolution,
@@ -1724,134 +1761,168 @@ fn bodiless_partition(
     Ok((section, payload))
 }
 
+/// `ir` with the geometry of the `selected` bodies only.
 fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr, CodecError> {
-    let selected = selected.iter().cloned().collect::<HashSet<_>>();
-    if let Some(id) = selected
+    let geometry = geometry_subset(&ir.geometry, selected)?;
+    let selected = selected.iter().collect::<HashSet<_>>();
+    let mut subset = ir.clone();
+    subset.geometry = geometry;
+    for definition in &mut subset.model.product_definitions {
+        definition.bodies.retain(|body| selected.contains(body));
+    }
+    subset.finalize();
+    Ok(subset)
+}
+
+/// A document of what [`partition`] reads of the `selected` bodies: their
+/// geometry, the document tolerances, and the tessellations that a MESH record
+/// can state.
+fn partition_document(
+    ir: &CadIr,
+    selected: &[cadmpeg_ir::ids::BodyId],
+) -> Result<CadIr, CodecError> {
+    let mut document = CadIr::empty();
+    document.tolerances = ir.tolerances;
+    document.geometry = geometry_subset(&ir.geometry, selected)?;
+    let polygonal = document
+        .geometry
+        .surfaces
         .iter()
-        .find(|id| !ir.geometry.bodies.iter().any(|body| &body.id == *id))
-    {
+        .filter(|surface| {
+            matches!(
+                surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_))
+            )
+        })
+        .map(|surface| &surface.id)
+        .collect::<HashSet<_>>();
+    if !polygonal.is_empty() {
+        let faces = document
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| polygonal.contains(&face.surface))
+            .map(|face| &face.id)
+            .collect::<HashSet<_>>();
+        document.model.tessellations = ir
+            .model
+            .tessellations
+            .iter()
+            .filter(|tessellation| {
+                matches!(&tessellation.of, Meshed::Body { faces: covered, .. }
+                    if !covered.is_empty() && covered.iter().all(|face| faces.contains(face)))
+            })
+            .cloned()
+            .collect();
+    }
+    document.finalize();
+    Ok(document)
+}
+
+/// The `selected` bodies of `geometry` with the topology and carriers that they
+/// reach. Subdivision surfaces and procedural constructions stay whole.
+fn geometry_subset(
+    geometry: &Topology,
+    selected: &[cadmpeg_ir::ids::BodyId],
+) -> Result<Topology, CodecError> {
+    fn kept<T: Clone>(records: &[T], keep: impl Fn(&T) -> bool) -> Vec<T> {
+        records
+            .iter()
+            .filter(|record| keep(record))
+            .cloned()
+            .collect()
+    }
+
+    let selected = selected.iter().collect::<HashSet<_>>();
+    let body_ids = geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .collect::<HashSet<_>>();
+    if let Some(id) = selected.iter().find(|id| !body_ids.contains(*id)) {
         return Err(CodecError::malformed(format_args!(
             "configuration references missing body {}",
             id.as_str()
         )));
     }
-    let mut subset = ir.clone();
-    subset
-        .geometry
-        .bodies
-        .retain(|body| selected.contains(&body.id));
-    for definition in &mut subset.model.product_definitions {
-        definition.bodies.retain(|body| selected.contains(body));
-    }
-    subset
-        .geometry
-        .regions
-        .retain(|region| selected.contains(&region.body));
-    let shells = subset
-        .geometry
-        .regions
+    let bodies = kept(&geometry.bodies, |body| selected.contains(&body.id));
+    let regions = kept(&geometry.regions, |region| selected.contains(&region.body));
+    let shell_ids = regions
         .iter()
-        .flat_map(|region| region.stated_shells().cloned())
+        .flat_map(cadmpeg_ir::topology::Region::stated_shells)
         .collect::<HashSet<_>>();
-    subset
-        .geometry
-        .shells
-        .retain(|shell| shells.contains(&shell.id));
-    subset
-        .geometry
-        .faces
-        .retain(|face| shells.contains(&face.shell));
-    let loops = subset
-        .geometry
-        .faces
+    let shells = kept(&geometry.shells, |shell| shell_ids.contains(&shell.id));
+    let faces = kept(&geometry.faces, |face| shell_ids.contains(&face.shell));
+    let loop_ids = faces
         .iter()
-        .flat_map(|face| face.loops.stated().cloned())
+        .flat_map(|face| face.loops.stated())
         .collect::<HashSet<_>>();
-    subset
-        .geometry
-        .loops
-        .retain(|loop_| loops.contains(&loop_.id));
-    let coedges = subset
-        .geometry
-        .loops
+    let loops = kept(&geometry.loops, |loop_| loop_ids.contains(&loop_.id));
+    let coedge_ids = loops
         .iter()
-        .flat_map(|loop_| loop_.coedges().iter().cloned())
+        .flat_map(cadmpeg_ir::topology::Loop::coedges)
         .collect::<HashSet<_>>();
-    subset
-        .geometry
-        .coedges
-        .retain(|coedge| coedges.contains(&coedge.id));
-    let mut edges = subset
-        .geometry
-        .coedges
+    let coedges = kept(&geometry.coedges, |coedge| coedge_ids.contains(&coedge.id));
+    let mut edge_ids = coedges
         .iter()
-        .map(|coedge| coedge.edge.clone())
+        .map(|coedge| &coedge.edge)
         .collect::<HashSet<_>>();
-    for shell in &subset.geometry.shells {
-        edges.extend(shell.wire_edges().cloned());
-    }
-    subset
-        .geometry
-        .edges
-        .retain(|edge| edges.contains(&edge.id));
-    let mut vertices = subset
-        .geometry
-        .edges
+    edge_ids.extend(
+        shells
+            .iter()
+            .flat_map(cadmpeg_ir::topology::Shell::wire_edges),
+    );
+    let edges = kept(&geometry.edges, |edge| edge_ids.contains(&edge.id));
+    let mut vertex_ids = edges
         .iter()
-        .flat_map(|edge| edge.vertices().cloned())
+        .flat_map(cadmpeg_ir::topology::Edge::vertices)
         .collect::<HashSet<_>>();
-    for shell in &subset.geometry.shells {
-        vertices.extend(shell.free_vertices().cloned());
-    }
-    for loop_ in &subset.geometry.loops {
-        vertices.extend(loop_.vertices().cloned());
-    }
-    subset
-        .geometry
-        .vertices
-        .retain(|vertex| vertices.contains(&vertex.id));
-    let points = subset
-        .geometry
-        .vertices
+    vertex_ids.extend(
+        shells
+            .iter()
+            .flat_map(cadmpeg_ir::topology::Shell::free_vertices),
+    );
+    vertex_ids.extend(loops.iter().flat_map(cadmpeg_ir::topology::Loop::vertices));
+    let vertices = kept(&geometry.vertices, |vertex| vertex_ids.contains(&vertex.id));
+    let point_ids = vertices
         .iter()
-        .map(|vertex| vertex.point.clone())
+        .map(|vertex| &vertex.point)
         .collect::<HashSet<_>>();
-    subset
-        .geometry
-        .points
-        .retain(|point| points.contains(&point.id));
-    let surfaces = subset
-        .geometry
-        .faces
+    let points = kept(&geometry.points, |point| point_ids.contains(&point.id));
+    let surface_ids = faces
         .iter()
-        .map(|face| face.surface.clone())
+        .map(|face| &face.surface)
         .collect::<HashSet<_>>();
-    subset
-        .geometry
-        .surfaces
-        .retain(|surface| surfaces.contains(&surface.id));
-    let curves = subset
-        .geometry
-        .edges
+    let surfaces = kept(&geometry.surfaces, |surface| {
+        surface_ids.contains(&surface.id)
+    });
+    let curve_ids = edges
         .iter()
-        .filter_map(|edge| edge.curve().cloned())
+        .filter_map(|edge| edge.curve())
         .collect::<HashSet<_>>();
-    subset
-        .geometry
-        .curves
-        .retain(|curve| curves.contains(&curve.id));
-    let pcurves = subset
-        .geometry
-        .coedges
+    let curves = kept(&geometry.curves, |curve| curve_ids.contains(&curve.id));
+    let pcurve_ids = coedges
         .iter()
-        .flat_map(|coedge| coedge.pcurves.iter().map(|use_| use_.pcurve.clone()))
+        .flat_map(|coedge| coedge.pcurves.iter().map(|use_| &use_.pcurve))
         .collect::<HashSet<_>>();
-    subset
-        .geometry
-        .pcurves
-        .retain(|pcurve| pcurves.contains(&pcurve.id));
-    subset.finalize();
-    Ok(subset)
+    let pcurves = kept(&geometry.pcurves, |pcurve| pcurve_ids.contains(&pcurve.id));
+    Ok(Topology {
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        pcurves,
+        subds: geometry.subds.clone(),
+        procedural_surfaces: geometry.procedural_surfaces.clone(),
+        procedural_curves: geometry.procedural_curves.clone(),
+    })
 }
 
 /// The bytes of each retained source block of `section`, `None` for a block
@@ -1891,6 +1962,7 @@ struct RetainedBlockPatches<'a> {
     source: Option<&'a RetainedImage<'a>>,
     member_reads: &'a default_properties::PropertyReads,
     ctx: &'a DecodeContext<'a>,
+    token: NativeToken,
 }
 
 /// The retained blocks the output holds as stored, and the retained blocks it
@@ -1977,6 +2049,7 @@ fn opaque_blocks(
                 &mut payload,
                 &|id| patches.edited_parameters.contains(id),
                 patches.ctx,
+                patches.token,
             )?);
         }
         if let Some(active_name) = active_name {
@@ -2128,12 +2201,16 @@ fn patch_retained_swobjects_metadata(
     attributes.sort_by(|left, right| (&left.0, Reverse(left.1)).cmp(&(&right.0, Reverse(right.1))));
 
     let mut written = BTreeMap::<String, Vec<String>>::new();
+    let mut payloads = HashMap::new();
+    if !attributes.is_empty() {
+        payloads.reserve(sections.len());
+        for (name, payload) in sections.iter_mut() {
+            payloads.entry(name.as_str()).or_insert(payload);
+        }
+    }
     for (stream, offset, attribute) in attributes {
         let id = attribute.id.as_str();
-        let Some(payload) = sections
-            .iter_mut()
-            .find_map(|(candidate, payload)| (*candidate == stream).then_some(payload))
-        else {
+        let Some(payload) = payloads.get_mut(stream.as_str()) else {
             unwritten.record(id, Unwritten::OwnerUnavailable, Held::Nothing);
             continue;
         };
@@ -3202,6 +3279,14 @@ fn retained_display_sections(
     let (Some(baseline), Some(scan)) = (baseline, scan) else {
         return None;
     };
+    if ir.model.tessellations.iter().any(|mesh| {
+        matches!(
+            mesh.of,
+            cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+        )
+    }) {
+        return None;
+    }
     let mut original = baseline.ir.model.tessellations.iter().collect::<Vec<_>>();
     let mut current = ir.model.tessellations.iter().collect::<Vec<_>>();
     original.sort_by(|left, right| left.id.cmp(&right.id));
@@ -3318,12 +3403,12 @@ pub(crate) fn validate_feature_graph(
                         Some(None) => {
                             return Err(CodecError::Malformed(
                                 "feature parent source id names more than one feature".into(),
-                            ))
+                            ));
                         }
                         None => {
                             return Err(CodecError::Malformed(
                                 "feature references missing parent".into(),
-                            ))
+                            ));
                         }
                     }
                 }
@@ -3348,6 +3433,12 @@ fn tessellation_payload(
         .model
         .tessellations
         .iter()
+        .filter(|mesh| {
+            !matches!(
+                mesh.of,
+                cadmpeg_ir::tessellation::Meshed::Presentation { .. }
+            )
+        })
         .map(sequential_tessellation)
         .collect::<Result<Vec<_>, _>>()?;
     let mut omitted = Vec::new();

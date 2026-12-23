@@ -158,15 +158,18 @@ pub(super) fn transfer_closed_face_topology(
 
         let mut face_ordinals = HashSet::new();
 
+        let mut surfaces = HashMap::new();
+        for surface in &ir.geometry.surfaces {
+            surfaces.entry(surface.id.as_str()).or_insert(&surface.geometry);
+        }
+        let mut curves = HashMap::new();
+        for (index, curve) in ir.geometry.curves.iter().enumerate() {
+            curves.entry(curve.id.as_str().to_owned()).or_insert(index);
+        }
         for run in support_runs {
             let face = run.face.as_ref()?;
             let surface_id = surface_ids_by_position.get(&run.carrier_pos)?;
-            let surface_geometry = ir
-                .geometry
-                .surfaces
-                .iter()
-                .find(|surface| surface.id == *surface_id)
-                .map(|surface| &surface.geometry)?;
+            let surface_geometry = *surfaces.get(surface_id.as_str())?;
             let face_id = admitted!(crate::resource::compose_u32_id(
                 &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "topology-face"),
                 face.record_ordinal,
@@ -199,12 +202,7 @@ pub(super) fn transfer_closed_face_topology(
                     let support = *supports_by_ordinal.get(&support_record_ordinal)?;
                     let curve =
                         copied_id!(support_curve_ids.get(&support_record_ordinal)?, CurveId);
-                    if !ir
-                        .geometry
-                        .curves
-                        .iter()
-                        .any(|candidate| candidate.id == curve)
-                    {
+                    if !curves.contains_key(curve.as_str()) {
                         return None;
                     }
                     let raw_endpoints = support.model_endpoints?;
@@ -262,12 +260,8 @@ pub(super) fn transfer_closed_face_topology(
         }
 
         for occurrence in &mut occurrences {
-            let curve_geometry = ir
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == occurrence.curve)
-                .map(|curve| curve.geometry.clone())?;
+            let curve_index = *curves.get(occurrence.curve.as_str())?;
+            let curve_geometry = &ir.geometry.curves[curve_index].geometry;
             let source_range = occurrence
                 .model_parameters
                 .and_then(increasing_range)
@@ -279,7 +273,7 @@ pub(super) fn transfer_closed_face_topology(
                 });
             let source_range = match source_range {
                 Some(range) => canonical_model_curve_range(
-                    &curve_geometry,
+                    curve_geometry,
                     range,
                     refusal,
                     "zero-entity edge curve source parameter range",
@@ -305,7 +299,7 @@ pub(super) fn transfer_closed_face_topology(
                 match source_range {
                     Some(range) => match curve_orientation(
                         admission.context(),
-                        &curve_geometry,
+                        curve_geometry,
                         range,
                         occurrence.raw_endpoints.map(FinitePoint3::get),
                     ) {
@@ -326,16 +320,12 @@ pub(super) fn transfer_closed_face_topology(
                         )
                     {
                         let reversed_geometry = crate::nurbs::reverse_curve_geometry(
-                            &curve_geometry,
+                            curve_geometry,
                             parameter_range,
                             refusal,
                             "zero-entity edge curve reversed onto its coedge",
                         );
-                        let curve = ir
-                            .geometry
-                            .curves
-                            .iter_mut()
-                            .find(|curve| curve.id == occurrence.curve)?;
+                        let curve = &mut ir.geometry.curves[curve_index];
                         match reversed_geometry {
                             Some((geometry, parameter_range)) => {
                                 let canonical_range = canonical_model_curve_range(
@@ -383,11 +373,7 @@ pub(super) fn transfer_closed_face_topology(
                             .as_ref()
                             .map(|pcurve| pcurve.parameter_range)
                     })?;
-                    let curve = ir
-                        .geometry
-                        .curves
-                        .iter_mut()
-                        .find(|curve| curve.id == occurrence.curve)?;
+                    let curve = &mut ir.geometry.curves[curve_index];
                     if !matches!(
                         &curve.geometry,
                         cadmpeg_ir::geometry::CurveGeometry::Procedural { .. }

@@ -252,24 +252,54 @@ fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
         .min(segment_distance(p, c, a))
 }
 
-fn lower_bound(p: Point3, triangle: [Point3; 3]) -> f64 {
-    let coordinates = |p: Point3| [p.x, p.y, p.z];
-    let p = coordinates(p);
-    let [a, b, c] = triangle.map(coordinates);
-    let delta = |i: usize| {
-        (a[i].min(b[i]).min(c[i]) - p[i])
-            .max(0.0)
-            .max(p[i] - a[i].max(b[i]).max(c[i]))
-    };
-    delta(0).hypot(delta(1)).hypot(delta(2))
-}
-
 fn directed(a: &Mesh, b: &Mesh) -> f64 {
+    let mut boxes: Vec<_> = b
+        .triangles
+        .iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle.map(|p| [p.x, p.y, p.z]);
+            let bounds: [(f64, f64); 3] =
+                std::array::from_fn(|i| (a[i].min(b[i]).min(c[i]), a[i].max(b[i]).max(c[i])));
+            (bounds, triangle)
+        })
+        .collect();
+    boxes.sort_unstable_by(|(a, _), (b, _)| a[0].0.total_cmp(&b[0].0));
+    let mut max_x = f64::NEG_INFINITY;
+    let prefix: Vec<_> = boxes
+        .iter()
+        .map(|(bounds, _)| {
+            max_x = max_x.max(bounds[0].1);
+            max_x
+        })
+        .collect();
     let mut farthest = 0.0_f64;
     for &point in &a.points {
         let mut nearest = f64::INFINITY;
-        for &triangle in &b.triangles {
-            if lower_bound(point, triangle) < nearest {
+        let mut left = boxes.partition_point(|(bounds, _)| bounds[0].0 < point.x);
+        let mut right = left;
+        loop {
+            let west = if left > 0 {
+                point.x - prefix[left - 1]
+            } else {
+                f64::INFINITY
+            };
+            let east = boxes
+                .get(right)
+                .map_or(f64::INFINITY, |(bounds, _)| bounds[0].0 - point.x);
+            if west.min(east) >= nearest {
+                break;
+            }
+            let index = if west < east {
+                left -= 1;
+                left
+            } else {
+                right += 1;
+                right - 1
+            };
+            let (bounds, &triangle) = boxes[index];
+            let delta = |i: usize, x: f64| (bounds[i].0 - x).max(0.0).max(x - bounds[i].1);
+            let dx = delta(0, point.x);
+            if dx < nearest && dx.hypot(delta(1, point.y)).hypot(delta(2, point.z)) < nearest {
                 nearest = nearest.min(triangle_distance(point, triangle));
                 if nearest <= farthest {
                     break;

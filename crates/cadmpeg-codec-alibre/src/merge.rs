@@ -16,6 +16,7 @@ use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::document::EntityRewrite;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{Identity, UnknownId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::{CadIr, NativeRecord, SourceFidelity};
@@ -215,11 +216,9 @@ fn merge_design(
             $(for entity in $field {
                 target.$field.push(rescope_design_record(rewrite, &entity)?);
             })*
-            let mut combined = target.names.entries().clone();
-            for (entity, name) in names.entries() {
-                let (entity, name) = rescope_design_record(rewrite, &(entity, name))?;
-                combined.insert(entity, name);
-            }
+            let additions = names.entries().iter().map(|(entity,name)| rescope_design_record(rewrite,&(entity,name))).collect::<Result<Vec<_>,_>>()?;
+            let mut combined = std::mem::take(&mut target.names).into_entries();
+            combined.extend(additions);
             target.names = combined.into();
         }};
     }
@@ -271,6 +270,7 @@ pub(crate) struct Merged {
 /// assembly's occurrences place; `document` names the file it came from.
 pub(crate) fn merge_component(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     parent: &mut CadIr,
     fidelity: &mut SourceFidelity,
     child: cadmpeg_ir::codec::Decoded,
@@ -315,8 +315,8 @@ pub(crate) fn merge_component(
         .model
         .extend_rewritten(child_ir.model, &mut rewrite)?;
     merge_design(&mut parent.design, child_ir.design, &mut rewrite)?;
-    if let Some(mut namespace) = child_ir.native.0.remove("alibre") {
-        let target = parent.native.namespace_mut(cadmpeg_ir::codec_id!("alibre"));
+    if let Some(mut namespace) = child_ir.native.own_remove(token) {
+        let target = parent.native.own_mut(token);
         for (name, records) in std::mem::take(namespace.arenas_mut()) {
             let arena = target.arenas_mut().entry(name).or_default();
             for record in &records {

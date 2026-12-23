@@ -187,7 +187,9 @@ fn fixture_native_envelope_context(
         cadmpeg_ir::RetainedSourceRecord::from_bytes(
             "fixture-native-envelope",
             0,
-            cadmpeg_ir::source_fidelity::RetainedBytes::Inline { data: source },
+            cadmpeg_ir::source_fidelity::RetainedBytes::Inline {
+                data: source.into(),
+            },
         )
         .expect("authored source image extent"),
     )?;
@@ -329,15 +331,25 @@ pub(crate) fn write_records(
         .map(crate::writer::SourceInput::new);
     let image = input.as_ref().map(|input| input.image(ctx)).transpose()?;
     let patch = match image {
-        Some(image) => crate::writer::patch::patch(ctx, ir, image)?,
-        None => crate::writer::patch::unpatched(ctx, ir, records.is_empty())?,
+        Some(image) => crate::writer::patch::patch(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+            ir,
+            image,
+        )?,
+        None => crate::writer::patch::unpatched(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+            ir,
+            records.is_empty(),
+        )?,
     };
     crate::writer::write_semantic_with_records(
         patch,
-        &fidelity.annotations,
-        &fidelity.codec_digests,
+        (&fidelity.annotations, &fidelity.codec_digests),
         records,
         ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         image,
         writer,
     )

@@ -773,7 +773,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         let ModelDraft {
             staged,
             accounting,
-            insertion_index,
+            mut insertion_index,
         } = draft;
         let mut annotations_admitted = self
             .state
@@ -781,19 +781,22 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .as_ref()
             .is_some_and(|state| state.annotations_admitted);
         let annotation_owners = if annotations_admitted && !accounting.exactness.is_empty() {
-            Some(index_model_identities(&staged))
+            if insertion_index.is_none() {
+                insertion_index = index_model_identities(&staged).ok();
+            }
+            insertion_index.as_ref()
         } else {
             None
         };
         for (key, exactness) in accounting.exactness {
-            if let Some(Ok(owners)) = &annotation_owners {
+            if let Some(owners) = annotation_owners {
                 annotations_admitted &= identity_index_contains(
                     &staged,
                     owners,
                     identity_hash(key.as_str()),
                     key.as_str(),
                 );
-            } else if annotation_owners.is_some() {
+            } else {
                 annotations_admitted = false;
             }
             transaction.exactness(key, exactness);
@@ -1210,19 +1213,12 @@ fn stage_committed_identities(
                 }
 
                 let arena_hash = identity_hash(arena.as_str());
-                let mut start = 0;
-                for (existing_format, existing_namespace) in &base.native.0 {
-                    if existing_format != format {
-                        continue;
-                    }
-                    for (existing_arena, existing_records) in existing_namespace.arenas() {
-                        if existing_arena == arena {
-                            start = existing_records.len();
-                            break;
-                        }
-                    }
-                    break;
-                }
+                let start = base
+                    .native
+                    .0
+                    .get(format)
+                    .and_then(|namespace| namespace.arenas().get(arena))
+                    .map_or(0, Vec::len);
                 for (offset, record) in records.iter().enumerate() {
                     let record_position = start + offset;
                     staged.push((
@@ -1672,7 +1668,7 @@ mod tests {
         let identity = "test:native:record#1";
         let mut ir = CadIr::empty();
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("records"),

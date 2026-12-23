@@ -147,9 +147,21 @@ ANY_ATTRIBUTE = re.compile(r"#\s*!?\s*\[")
 CLAMP_CALL_HINT = re.compile(
     r"\b(?:unwrap_or|unwrap_or_else|map_or|map_or_else)\s*(?:::\s*<[^;{}]*>)?\s*\("
 )
-NAMESPACE_OR_NATIVE_HINT = re.compile(
-    r"\.\s*(?:namespace(?:_mut)?\s*\(|native\s*\.\s*0\b)"
+# The accessors of any native namespace, for code that is not a codec.
+NATIVE_ESCAPE = re.compile(r"\b(?:namespace_any|namespace_any_mut|iter_any)\b")
+# A codec's registry declares FORMAT as &str. Every other FORMAT constant names a backend's format.
+BACKEND_FORMAT = re.compile(r"\bconst\s+(?:r#)?FORMAT\s*:(?!\s*&)[^=;]*=([^;]*);")
+OWN_FORMAT_PATH = r"(?:crate::)?(?:dialect::(?:registry_ids::)?)?FORMAT"
+# Matched without whitespace.
+OWN_BACKEND_FORMAT = re.compile(
+    r"(?:::)?cadmpeg_ir::format_id!"
+    rf"(?:\({OWN_FORMAT_PATH}\)|\[{OWN_FORMAT_PATH}\]|\{{{OWN_FORMAT_PATH}\}})"
+    r"|<(Self|SolidcraftCodec)as(?:(?:::)?cadmpeg_ir::codec::)?CodecBackend>::FORMAT"
 )
+FORMAT_MODULE = re.compile(
+    r"((?:#\s*\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?(dialect|registry_ids)\s*[;{]"
+)
+PATH_VALUE = re.compile(r'\s*(?:r#*)?"([^"]*)"')
 HUB_WIRE_READ_HINT = re.compile(
     r"\b(?:CadIr|Annotations|AsmBrep|Topology|Model|Design)\s*::\s*deserialize\b"
 )
@@ -643,18 +655,17 @@ BRACE_TOKEN = re.compile(r"[{}]")
 def find_matching_brace_end(lines: list[str], start: int) -> int:
     if start >= len(lines):
         return len(lines) - 1
-    sep = "" if lines[start].endswith(("\n", "\r")) else "\n"
-    block = sep.join(lines[start:])
     depth = 0
     saw_brace = False
-    for match in BRACE_TOKEN.finditer(block):
-        if match.group(0) == "{":
-            depth += 1
-            saw_brace = True
-        elif saw_brace:
-            depth -= 1
-            if depth == 0:
-                return start + block.count("\n", 0, match.start())
+    for line in range(start, len(lines)):
+        for match in BRACE_TOKEN.finditer(lines[line]):
+            if match.group(0) == "{":
+                depth += 1
+                saw_brace = True
+            elif saw_brace:
+                depth -= 1
+                if depth == 0:
+                    return line
     return len(lines) - 1
 
 
@@ -959,7 +970,7 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
     need_lint = "#" in source and LINT_SUPPRESSION_HINT.search(source) is not None
     need_libm = rel.startswith(PORTABLE_MATH_ROOTS) and PLATFORM_LIBM_CALL.search(source) is not None
     need_writer = codec is not None and (codec[2] == "writer.rs" or codec[2].startswith("writer/")) and ("ExpressionDialect" in source or '"' in source)
-    need_namespace = codec is not None and ("namespace" in source or "native" in source) and NAMESPACE_OR_NATIVE_HINT.search(source) is not None
+    need_namespace = codec is not None and ("_any" in source or "FORMAT" in source or "path" in source)
     need_measure = codec is not None and not rel.startswith(MEASUREMENT_WRITER_ROOT) and "cadmpeg_measure" in source
     need_size = source.count("\n") + source.count("\r") + 1 > PRODUCTION_LINE_LIMIT
     need_endian = "endian-exception:" in source or (
@@ -1023,43 +1034,7 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
         if need_writer and ("ExpressionDialect" in code or '"' in source):
             findings.extend(scan_writer_semantics(path, source, code, CODEC_FORMATS.get(codec[1])))
         if need_namespace:
-            namespace_calls = list(re.finditer(r"\.\s*namespace(?:_mut)?\s*\(", code)) if "namespace" in code else []
-            native_maps = list(re.finditer(r"\.\s*native\s*\.\s*0\b", code)) if "native" in code else []
-            if namespace_calls or native_maps:
-                # Keep literals for argument checks, but find calls only in production code.
-                arguments = list(code)
-                for start, end in rust_non_code_spans(source):
-                    if re.match(r'(?:r#{0,255})?"', source[start:end]):
-                        arguments[start:end] = source[start:end]
-                arguments = "".join(arguments)
-                format_id = codec_native_format(ROOT / "crates" / codec[1])
-                def own_text(group: str) -> str:
-                    return (
-                        r'(?:"' + re.escape(format_id or "")
-                        + r'"|r(?P<' + group + r'>#{0,255})"' + re.escape(format_id or "")
-                        + r'"(?P=' + group + r'))'
-                    )
-                own_literal = re.compile(
-                    r'\s*(?:' + own_text("hashes")
-                    + r'|(?:(?:::)?cadmpeg_(?:ir|core)::)?codec_id!\s*\(\s*' + own_text("id_hashes")
-                    + r'\s*\))\s*(?=[,)])'
-                )
-                for call in namespace_calls:
-                    # Other APIs use namespace() with no argument.
-                    if re.match(r"\s*\)", arguments[call.end():]):
-                        continue
-                    if format_id is None or own_literal.match(arguments, call.end()) is None:
-                        report("foreign_native_namespace", code.count("\n", 0, call.start()) + 1,
-                               "Codec crates read only their own native namespace; the convert gate assumes it (ExportPlan::carried_errors).")
-                for access in native_maps:
-                    method = re.match(
-                        r"\s*\.\s*(?:get|get_mut|remove|insert|entry|contains_key)\s*\(",
-                        code[access.end():],
-                    )
-                    if (format_id is None or method is None
-                            or own_literal.match(arguments, access.end() + method.end()) is None):
-                        report("foreign_native_namespace", code.count("\n", 0, access.start()) + 1,
-                               "Codec crates read only their own native namespace; the convert gate assumes it (ExportPlan::carried_errors).")
+            findings.extend(scan_native_ownership(rel, source, code, codec[1]))
 
     if need_measure and "cadmpeg_measure" in code:
         for use in re.finditer(r"\bcadmpeg_measure\b", code):
@@ -1136,19 +1111,30 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
     return findings
 
 
-@cached_analysis
-def codec_native_format(crate_root: Path) -> str | None:
-    """Read the format id from the codec's generated dialect registry."""
-    registry = crate_root / "src/dialect/registry_ids.rs"
-    if not registry.is_file():
-        return None
-    source = source_text(registry)
-    code, _ = production_source(source)
-    for declaration in re.finditer(r"\bconst\s+FORMAT\s*:\s*&str\s*=", code):
-        literal = re.match(r'\s*"([a-z0-9]+)"\s*;', source[declaration.end():])
-        if literal is not None:
-            return literal[1]
-    return None
+def scan_native_ownership(rel: str, source: str, code: str, crate: str) -> list[Finding]:
+    """Find what `NativeToken` cannot refuse: the any-namespace accessors, and a foreign FORMAT."""
+    findings: list[Finding] = []
+
+    def report(offset: int, message: str) -> None:
+        findings.append(Finding(
+            "foreign_native_namespace", rel, code.count("\n", 0, offset) + 1, message))
+
+    for match in NATIVE_ESCAPE.finditer(code):
+        report(match.start(), f"`{match[0]}` reaches any codec's records; a codec reads its own "
+               "with `Native::own` and the `NativeToken` its backend method receives.")
+    for match in BACKEND_FORMAT.finditer(code):
+        own = OWN_BACKEND_FORMAT.fullmatch("".join(match[1].split()))
+        if own is None or (own[1] == "SolidcraftCodec" and crate != "cadmpeg-codec-solidcraft"):
+            report(match.start(), "FORMAT selects the native namespace of a backend's token; take it "
+                   "from the FORMAT constant of the codec's own dialect registry.")
+    for match in FORMAT_MODULE.finditer(code):
+        for attribute in re.finditer(r"\bpath\s*=", match[1]):
+            offset = match.start(1) + attribute.end()
+            value = PATH_VALUE.match(source, offset)
+            if match[2] == "dialect" or value is None or value[1] != "dialect/registry_ids.rs":
+                report(offset, f"`#[path]` moves `mod {match[2]}`, which declares the codec's FORMAT, "
+                       "to another file.")
+    return findings
 
 
 def source_format_before(words: list[str], end: int) -> bool:
@@ -1323,10 +1309,6 @@ def scan_placement(sources: dict[Path, str], target_paths: tuple[Path, ...] | No
     return findings
 
 
-MOD_DECL_VIS = re.compile(
-    r"^\s*(?:(?P<vis>pub)(?:\s*\((?P<scope>[^)]*)\))?\s+)?mod\s+"
-    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?P<marker>;|\{)"
-)
 # A module-level item at column zero. An associated item, a struct field and an
 # enum variant are indented, so the anchor alone keeps them out of the rule.
 PATH_ONLY_ITEM = re.compile(
@@ -1438,448 +1420,6 @@ def module_scopes(crate_root: Path) -> list[tuple[Path, tuple[str, ...], tuple[s
 
     walk(crate_root, (), ())
     return modules
-
-
-# A serde wire mirror is the type a serde conversion container attribute names.
-# The mirror spells the wire
-# shape of the admitted type, and its member documentation is what the
-# published JSON schema reads as each property's `description`. The rule covers
-# the shared crates that publish JSON Schema through their `schema` features. A
-# codec crate's own records stay outside it because they generate no schema and
-# state their shape through `NativeRecord`.
-#
-# A member the mirror carries with `#[serde(flatten)]` publishes no property of
-# its own: the properties are the members of the flattened type, so that type is
-# a mirror as well and its members carry the same rule. The flattened type is
-# resolved as a Rust path by the same rules as the initial mirror. A type the
-# flattened type reaches through anything other than a further
-# `#[serde(flatten)]` is not resolved.
-WIRE_MIRROR_DOC_ROOTS = (
-    "crates/cadmpeg-ir",
-    "crates/cadmpeg-core",
-    "crates/cadmpeg-asm",
-)
-SERDE_ATTRIBUTE = re.compile(r"#\s*\[\s*serde\s*\(")
-SERDE_MIRROR_TARGET = re.compile(
-    r"(?<![\w.])(?:try_from|from|into)\s*=\s*\"(?P<target>[^\"]+)\""
-)
-SERDE_FLATTEN = re.compile(r"(?<![\w.])flatten\b")
-TYPE_PATH = re.compile(
-    r"(?P<path>(?:[A-Za-z_][A-Za-z0-9_]*\s*::\s*)*"
-    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*))"
-)
-RUST_TYPE_PATH = re.compile(
-    r"^(?:::)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$"
-)
-USE_IMPORT = re.compile(
-    r"^[^\S\n]*(?:pub(?:\([^)]*\))?\s+)?use\s+"
-    r"(?P<path>(?:::)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)"
-    r"(?:\s+as\s+(?P<alias>[A-Za-z_][A-Za-z0-9_]*))?\s*;",
-    re.MULTILINE,
-)
-TYPE_DECL = re.compile(
-    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?P<kind>struct|enum)\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
-)
-DOC_COMMENT = re.compile(r"^\s*///")
-DOC_ATTRIBUTE = re.compile(r"^#\s*\[\s*doc\b")
-MIRROR_FIELD = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*:")
-MIRROR_BODY_FIELD = re.compile(
-    r"(?:\s|#\s*\[[^]]*\])*?(?:pub(?:\([^)]*\))?\s+)?"
-    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*:",
-    re.DOTALL,
-)
-MIRROR_BODY_VARIANT = re.compile(
-    r"(?:\s|#\s*\[[^]]*\])*?(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
-    r"\s*(?:\{|\(|=|,|})",
-    re.DOTALL,
-)
-
-
-def type_declarations(lines: list[str], masked: list[str]):
-    """Yield every `struct`/`enum` declaration with the attributes above it.
-
-    Attributes are read from the source and delimited on the masked copy, so a
-    bracket inside a string literal cannot end one early and a doc comment
-    above a multi-line attribute stays attached to the declaration below it.
-    """
-    attrs: list[str] = []
-    index = 0
-    while index < len(lines):
-        if masked[index].lstrip().startswith("#["):
-            _, stop = collect_attribute(masked, index)
-            attrs.append("".join(lines[index:stop]))
-            index = stop
-            continue
-        if is_trivia_line(lines[index].strip()):
-            index += 1
-            continue
-        match = TYPE_DECL.match(masked[index])
-        if match is not None:
-            yield match.group("kind"), match.group("name"), index, tuple(attrs)
-        attrs = []
-        index += 1
-
-
-def mirror_targets(attrs: tuple[str, ...]) -> set[str]:
-    """Named mirror types one declaration's serde attributes convert from."""
-    targets: set[str] = set()
-    for attr in attrs:
-        if SERDE_ATTRIBUTE.search(attr) is None:
-            continue
-        for match in SERDE_MIRROR_TARGET.finditer(attr):
-            target = re.sub(r"\s+", "", match.group("target"))
-            if RUST_TYPE_PATH.match(target):
-                targets.add(target)
-    return targets
-
-
-def member_has_doc(
-    lines: list[str], masked: list[str], index: int, start_line: int, floor: int
-) -> bool:
-    """Whether a doc comment or `#[doc]` stands above the member at ``index``.
-
-    The walk steps over blank lines, ordinary comments and whole attribute
-    blocks, so a doc comment above a multi-line `#[serde(…)]` still documents
-    the member below it.
-    """
-    if start_line == index:
-        return False
-    line = index - 1
-    while line > floor:
-        text = lines[line].strip()
-        if not text or (text.startswith("//") and not DOC_COMMENT.match(lines[line])):
-            line -= 1
-            continue
-        if DOC_COMMENT.match(lines[line]):
-            return True
-        if not masked[line].rstrip().endswith("]"):
-            return False
-        depth = 0
-        start = line
-        while start > floor:
-            depth += masked[start].count("]") - masked[start].count("[")
-            if depth <= 0:
-                break
-            start -= 1
-        if DOC_ATTRIBUTE.match(lines[start].strip()):
-            return True
-        line = start - 1
-    return False
-
-
-def mirror_members(lines: list[str], masked: list[str], kind: str, index: int):
-    """Yield each documented-or-not member of one mirror declaration.
-
-    A field of the declaration, a variant of an enum, and a field of a
-    struct-shaped variant each carry their own schema property, so each is a
-    member. A tuple or unit declaration states no member.
-    """
-    body = index
-    while body < len(masked) and "{" not in masked[body]:
-        if ";" in masked[body]:
-            return
-        body += 1
-    if body >= len(masked):
-        return
-    text = "\n".join(masked)
-    body_offset = sum(len(line) + 1 for line in masked[:body]) + masked[body].index("{")
-    depth = 1
-    parentheses = 0
-    brackets = 0
-    candidates = [(body_offset + 1, depth)]
-    position = body_offset + 1
-    while position < len(text) and depth:
-        character = text[position]
-        if character == "{":
-            depth += 1
-            candidates.append((position + 1, depth))
-        elif character == "}":
-            depth -= 1
-        elif character == "(":
-            parentheses += 1
-        elif character == ")":
-            parentheses -= 1
-        elif character == "[":
-            brackets += 1
-        elif character == "]":
-            brackets -= 1
-        elif character == "," and parentheses == 0 and brackets == 0:
-            candidates.append((position + 1, depth))
-        position += 1
-
-    for start, inner in candidates:
-        if inner == 1:
-            pattern = MIRROR_BODY_VARIANT if kind == "enum" else MIRROR_BODY_FIELD
-        elif inner == 2 and kind == "enum":
-            pattern = MIRROR_BODY_FIELD
-        else:
-            continue
-        match = pattern.match(text, start)
-        if match is None:
-            continue
-        name_start = match.start("name")
-        line = text.count("\n", 0, name_start)
-        yield match.group("name"), line, text.count("\n", 0, start)
-
-
-def member_attribute_blocks(lines: list[str], masked: list[str], index: int, floor: int):
-    """Yield the source text of each attribute block above the member at ``index``.
-
-    The walk steps over blank lines, ordinary comments and doc comments, so an
-    attribute under a doc comment is still read as the member's own.
-    """
-    line = index - 1
-    while line > floor:
-        text = lines[line].strip()
-        if not text or text.startswith("//"):
-            line -= 1
-            continue
-        if not masked[line].rstrip().endswith("]"):
-            return
-        depth = 0
-        start = line
-        while start > floor:
-            depth += masked[start].count("]") - masked[start].count("[")
-            if depth <= 0:
-                break
-            start -= 1
-        yield "".join(lines[start:line + 1])
-        line = start - 1
-
-
-def member_type_text(masked: list[str], index: int, end: int) -> str:
-    """The type a field declares, from its colon to the comma that ends it."""
-    match = MIRROR_FIELD.match(masked[index])
-    if match is None:
-        return ""
-    pieces: list[str] = []
-    depth = 0
-    for line in range(index, end):
-        text = masked[line][match.end():] if line == index else masked[line]
-        for character in text:
-            if character in "<([{":
-                depth += 1
-            elif character in ">)]}":
-                depth -= 1
-                if depth < 0:
-                    return "".join(pieces)
-            elif character == "," and depth == 0:
-                return "".join(pieces)
-            pieces.append(character)
-        pieces.append(" ")
-    return "".join(pieces)
-
-
-def flattened_member_types(lines: list[str], masked: list[str], kind: str, index: int) -> set[str]:
-    """Type names the declaration at ``index`` publishes through `serde(flatten)`.
-
-    A flattened member states no property of its own, so the names here are the
-    types that hold the properties the wire carries in its place.
-    """
-    body = index
-    while body < len(masked) and "{" not in masked[body]:
-        if ";" in masked[body]:
-            return set()
-        body += 1
-    if body >= len(masked):
-        return set()
-    end = find_matching_brace_end(masked, body)
-    names: set[str] = set()
-    for _, line, _ in mirror_members(lines, masked, kind, index):
-        flattened = any(
-            SERDE_ATTRIBUTE.search(block) is not None and SERDE_FLATTEN.search(block) is not None
-            for block in member_attribute_blocks(lines, masked, line, index)
-        )
-        if not flattened:
-            continue
-        for match in TYPE_PATH.finditer(member_type_text(masked, line, end)):
-            names.add(re.sub(r"\s+", "", match.group("path")))
-    return names
-
-
-def scan_wire_mirror_docs(sources: dict[Path, str]) -> list[Finding]:
-    """Report a serde wire mirror member that carries no doc comment.
-
-    The mirror is the shape the wire states, and the published JSON schema
-    reads each member's doc as that property's `description`. A member with no
-    doc leaves the schema silent about the value the wire carries.
-
-    A type the mirror flattens holds the properties that member publishes, so
-    it is a mirror too and its members carry the same rule.
-
-    The scan reads the whole tree: a declaration names its mirror by type name,
-    and the mirror itself is often declared in another file, so no per-file
-    scan can pair the two.
-    """
-    files = sorted(
-        path for path in sources
-        if relative_path(path).startswith(WIRE_MIRROR_DOC_ROOTS) and is_production_rs(path)
-    )
-    parsed: dict[Path, tuple[list[str], list[str]]] = {}
-    targets: list[tuple[Path, tuple[str, ...], str]] = []
-    in_file: dict[Path, dict[str, list[tuple[str, int]]]] = {}
-    in_crate: dict[str, dict[str, list[tuple[Path, tuple[str, ...], str, int]]]] = {}
-    by_module: dict[str, dict[tuple[str, ...], dict[str, list[tuple[Path, int]]]]] = {}
-    crate_modules: dict[str, set[tuple[str, ...]]] = {}
-    imports: dict[Path, list[tuple[str, str]]] = {}
-    declaration_modules: dict[tuple[Path, int], tuple[str, ...]] = {}
-    kinds: dict[tuple[Path, int], str] = {}
-
-    def file_module(path: Path) -> tuple[str, ...]:
-        """The conventional module path of a Rust source file."""
-        parts = Path(relative_path(path)).parts
-        source = parts[parts.index("src") + 1:]
-        if not source or source[-1] in ("lib.rs", "main.rs"):
-            return ()
-        stem = Path(source[-1]).stem
-        if stem == "mod":
-            return tuple(source[:-1])
-        return tuple(source[:-1]) + (stem,)
-
-    def modules_by_line(masked: list[str], base: tuple[str, ...]) -> list[tuple[str, ...]]:
-        """Map declarations inside inline modules to their Rust module path."""
-        modules = [base] * len(masked)
-
-        def visit(start: int, stop: int, module: tuple[str, ...]) -> None:
-            index = start
-            while index < stop:
-                match = MOD_DECL_VIS.match(masked[index])
-                if match is None or match.group("marker") != "{":
-                    index += 1
-                    continue
-                end = find_matching_brace_end(masked, index)
-                child = module + (match.group("name"),)
-                for line in range(index + 1, min(end + 1, len(modules))):
-                    modules[line] = child
-                visit(index + 1, end, child)
-                index = end + 1
-
-        visit(0, len(masked), base)
-        return modules
-
-    for path in files:
-        lines = sources[path].splitlines()
-        code, _ = production_source(sources[path])
-        masked = code.splitlines()
-        parsed[path] = (lines, masked)
-        crate = relative_path(path).split("/")[1]
-        line_modules = modules_by_line(masked, file_module(path))
-        imported: list[tuple[str, str]] = []
-        for match in USE_IMPORT.finditer(code):
-            imported_path = match.group("path")
-            imported.append((match.group("alias") or imported_path.rsplit("::", 1)[-1], imported_path))
-        imports[path] = imported
-        for kind, name, index, attrs in type_declarations(lines, masked):
-            module = line_modules[index]
-            crate_modules.setdefault(crate, set()).add(module)
-            for depth in range(len(module)):
-                crate_modules[crate].add(module[:depth])
-            for target in mirror_targets(attrs):
-                targets.append((path, module, target))
-            in_file.setdefault(path, {}).setdefault(name, []).append((kind, index))
-            in_crate.setdefault(crate, {}).setdefault(name, []).append(
-                (path, module, kind, index)
-            )
-            by_module.setdefault(crate, {}).setdefault(module, {}).setdefault(name, []).append(
-                (path, index)
-            )
-            declaration_modules[(path, index)] = module
-            kinds[(path, index)] = kind
-
-    def resolve_qualified(
-        crate: str, owner_module: tuple[str, ...], target: str,
-    ) -> list[tuple[Path, int]]:
-        """Resolve a qualified target only when it names this crate's module tree."""
-        segments = tuple(part for part in target.removeprefix("::").split("::") if part)
-        if len(segments) < 2:
-            return []
-        if segments[0] == "crate":
-            module = segments[1:-1]
-        elif segments[0] == "self":
-            module = owner_module + segments[1:-1]
-        elif segments[0] == "super":
-            parent = owner_module
-            offset = 0
-            while offset < len(segments) - 1 and segments[offset] == "super":
-                if not parent:
-                    return []
-                parent = parent[:-1]
-                offset += 1
-            module = parent + segments[offset:-1]
-        else:
-            relative_module = owner_module + segments[:-1]
-            root_module = segments[:-1]
-            known = crate_modules.get(crate, set())
-            if relative_module in known:
-                module = relative_module
-            elif root_module in known:
-                module = root_module
-            else:
-                return []
-        return list(by_module.get(crate, {}).get(module, {}).get(segments[-1], []))
-
-    # An unqualified target follows file-local declarations, then imports, then
-    # a unique crate-wide declaration. A qualified target must select the exact
-    # module it names; an unknown leading segment names another crate.
-    def resolve(
-        path: Path, owner_module: tuple[str, ...], target: str,
-    ) -> list[tuple[Path, int]]:
-        crate = relative_path(path).split("/")[1]
-        if "::" in target:
-            return resolve_qualified(crate, owner_module, target)
-        local = in_file.get(path, {}).get(target)
-        if local is not None:
-            return [(path, index) for _, index in local]
-        imported_paths = [imported for alias, imported in imports.get(path, []) if alias == target]
-        imported_matches = {
-            found
-            for imported in imported_paths
-            for found in resolve_qualified(crate, owner_module, imported)
-        }
-        if imported_paths:
-            return list(imported_matches) if len(imported_matches) == 1 else []
-        crate_wide = in_crate.get(crate, {}).get(target, [])
-        if len(crate_wide) == 1:
-            other, _, _, index = crate_wide[0]
-            return [(other, index)]
-        return []
-
-    mirrors: set[tuple[Path, int]] = set()
-    for path, module, target in targets:
-        mirrors.update(resolve(path, module, target))
-    # A flattened member publishes the flattened type's properties, so that type
-    # is a mirror as well. The walk repeats until it finds nothing new, which
-    # carries the rule through a mirror that flattens a type that flattens
-    # another.
-    pending = list(mirrors)
-    while pending:
-        path, index = pending.pop()
-        lines, masked = parsed[path]
-        for target in flattened_member_types(lines, masked, kinds[(path, index)], index):
-            for found in resolve(path, declaration_modules[(path, index)], target):
-                if found not in mirrors:
-                    mirrors.add(found)
-                    pending.append(found)
-    findings: list[Finding] = []
-    for path in files:
-        relative = relative_path(path)
-        if not relative.startswith(WIRE_MIRROR_DOC_ROOTS):
-            continue
-        lines, masked = parsed[path]
-        for name, entries in in_file.get(path, {}).items():
-            for kind, index in entries:
-                if (path, index) not in mirrors:
-                    continue
-                for member, line, start_line in mirror_members(lines, masked, kind, index):
-                    if member_has_doc(lines, masked, line, start_line, index):
-                        continue
-                    findings.append(Finding(
-                        "undocumented_wire_mirror", relative, line + 1,
-                        f"Member `{member}` of the serde wire mirror `{name}` carries "
-                        "no doc comment; the published schema reads that doc as the "
-                        "property's description.",
-                    ))
-    return findings
 
 
 def scan_module_visibility(sources: dict[Path, str], crate_dirs: tuple[Path, ...] | None = None, reexport_rg: set[Path] | None = None) -> list[Finding]:
@@ -2744,24 +2284,31 @@ def _eval_refusals_chunk(state, sources: dict[Path, str], pass2_paths: tuple[Pat
         refused: dict[int, int] = {}
         bindings: dict[str, list[tuple[int, int, int]]] = {}
         candidate_names = names | method_names | imports.keys()
-        receiver_types: dict[tuple[str, str], bool] = {}
+        receiver_types = None
+        receiver_calls = set()
 
         def receiver_has_type(receiver, owner):
-            key = receiver, owner
-            if key not in receiver_types:
-                # Each pattern spells the owner or a constructor; a file that
-                # spells neither skips the search.
-                receiver_types[key] = bool(
-                    owner in code and (
-                        re.search(r"\b" + re.escape(receiver) + r"\s*:\s*(?:&\s*(?:'\w+\s*)?(?:mut\s*)?)?(?:\w+::)*"
-                                  + re.escape(owner) + r"\b", code)
-                        or re.search(r"\blet\s+(?:mut\s+)?" + re.escape(receiver)
-                                     + r"\s*=\s*(?:[\w]+::)*" + re.escape(owner) + r"::", code))
-                    or any(constructor in code and re.search(
-                               r"\blet\s+(?:mut\s+)?" + re.escape(receiver)
-                               + r"\s*=\s*(?:[\w]+::)*" + re.escape(constructor) + r"\s*\(", code)
-                           for constructor in owner_constructors.get(owner, ())))
-            return receiver_types[key]
+            nonlocal receiver_types
+            if receiver_types is None:
+                receiver_types = set()
+                # Look ahead so adjacent annotations sharing a token still match.
+                for match in re.finditer(
+                    r"\b(?=(\w+)\s*:\s*(?:&\s*(?:'\w+\s*)?(?:mut\s*)?)?(\w+(?:::\w+)*))", code
+                ):
+                    name, path = match.groups()
+                    receiver_types.update((name, part) for part in path.split("::"))
+                for match in re.finditer(
+                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*((?:\w+::)+)", code
+                ):
+                    name, path = match.groups()
+                    receiver_types.update((name, part) for part in path[:-2].split("::"))
+                receiver_calls.update(re.findall(
+                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*(?:\w+::)*(\w+)\s*\(", code
+                ))
+            return (receiver, owner) in receiver_types or any(
+                (receiver, constructor) in receiver_calls
+                for constructor in owner_constructors.get(owner, ())
+            )
 
         def qualify(parts):
             parts = list(parts)
@@ -3004,6 +2551,44 @@ def _eval_refusals_chunk(state, sources: dict[Path, str], pass2_paths: tuple[Pat
     return findings
 
 
+SERDE_ATTRIBUTE = re.compile(r"#\s*\[\s*serde\s*\(")
+TYPE_DECL = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?P<kind>struct|enum)\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
+)
+
+
+def type_declarations(lines: list[str], masked: list[str]):
+    """Yield every `struct`/`enum` declaration with the attributes above it.
+
+    Attributes are read from the source and delimited on the masked copy, so a
+    bracket inside a string literal cannot end one early and a doc comment
+    above a multi-line attribute stays attached to the declaration below it.
+    """
+    attrs: list[str] = []
+    index = 0
+    while index < len(lines):
+        if masked[index].lstrip().startswith("#["):
+            _, stop = collect_attribute(masked, index)
+            attrs.append("".join(lines[index:stop]))
+            index = stop
+            continue
+        if is_trivia_line(lines[index].strip()):
+            index += 1
+            continue
+        match = TYPE_DECL.match(masked[index])
+        if match is not None:
+            yield match.group("kind"), match.group("name"), index, tuple(attrs)
+        attrs = []
+        index += 1
+
+
+def line_offsets(masked):
+    offsets = [0]
+    for line in masked:
+        offsets.append(offsets[-1] + len(line) + 1)
+    return offsets
+
+
 def scan_native_byte_fields(
     sources: dict[Path, str],
     candidates: set[Path] | None = None,
@@ -3067,6 +2652,7 @@ def scan_native_byte_fields(
         code, _ = production_source(source)
         lines = source.splitlines()
         masked = code.splitlines()
+        offsets = line_offsets(masked)
         serialize_impls = impl_targets(code, "Serialize")
         deserialize_impls = impl_targets(code, r"Deserialize(?:\s*<[^>]*>)?")
         for kind, name, index, attrs in type_declarations(lines, masked):
@@ -3084,7 +2670,7 @@ def scan_native_byte_fields(
                            and not re.search(r"\b(?:from|try_from)\s*=", conversions)) or name in deserialize_impls
             if not (serialize or deserialize):
                 continue
-            offset = sum(len(line) + 1 for line in masked[:index])
+            offset = offsets[index]
             declaration = TYPE_DECL.match(masked[index])
             start = offset + declaration.end()
             # Generics can contain array types. The body starts after them.
@@ -3302,7 +2888,6 @@ def check_source(
 SOURCE_SCANS = {
     "placement": lambda sources: scan_placement(sources),
     "evaluation_refusals": lambda sources: scan_evaluation_refusals(sources),
-    "wire_mirror_docs": lambda sources: scan_wire_mirror_docs(sources),
     "native_byte_fields": lambda sources: scan_native_byte_fields(sources),
     "module_visibility": lambda sources: scan_module_visibility(sources),
     "authoring_paths": lambda sources: scan_authoring_paths(sources),

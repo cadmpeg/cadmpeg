@@ -381,29 +381,9 @@ struct ReportProbe {
     #[serde(default)]
     edit: Option<BTreeMap<String, SectionShape>>,
     /// Top-level sections this probe does not read, one shape per key.
-    #[serde(skip)]
+    #[serde(flatten)]
     other_sections: BTreeMap<String, SectionShape>,
 }
-
-/// Top-level report keys that [`ReportProbe`] reads, and the envelope keys.
-const READ_REPORT_KEYS: &[&str] = &[
-    "ir_version",
-    "command",
-    "generator",
-    "status",
-    "refusal",
-    "summary",
-    "decode_report",
-    "read_report",
-    "sidecar_stale",
-    "inputs",
-    "check_report",
-    "export",
-    "measure",
-    "dry_run",
-    "planned_outputs",
-    "edit",
-];
 
 /// The shape of one JSON value, read without materializing it.
 enum SectionShape {
@@ -691,6 +671,8 @@ struct LossProbe {
     message: Option<String>,
     #[serde(default)]
     count: Option<u64>,
+    #[serde(default)]
+    entity: Option<String>,
 }
 
 /// Wire loss code: `{ kind: "namespaced", value: { namespace, code, kind } }`
@@ -1199,10 +1181,7 @@ fn detect(bytes: &[u8], path: &Path) -> Result<Artifact> {
         ArtifactKind::Report => {
             let mut report: ReportProbe = json::from_slice(bytes)
                 .with_context(|| format!("parsing the command report {}", path.display()))?;
-            let mut sections: BTreeMap<String, SectionShape> = json::from_slice(bytes)
-                .with_context(|| format!("parsing the command report {}", path.display()))?;
-            sections.retain(|key, _| !READ_REPORT_KEYS.contains(&key.as_str()));
-            report.other_sections = sections;
+            report.other_sections.remove("ir_version");
             Ok(Artifact::Report(Box::new(report)))
         }
         ArtifactKind::Cadir => {
@@ -1513,13 +1492,12 @@ fn summary_document(
         rows.push((format!("{name}_arenas"), matched.len().to_string().into()));
         rows.push((format!("{name}_entities"), entities.to_string().into()));
     }
-    for (codec, namespace) in &ir.native.0 {
+    for (codec, namespace) in ir.native.iter_any() {
         let arenas = namespace.arenas();
         let entities = arenas
             .values()
             .map(|records| cadmpeg_core::decode::u64_from_index(records.len()))
             .sum::<u64>();
-        let codec = codec.as_str();
         rows.push((
             format!("native.{codec}.arenas"),
             arenas.len().to_string().into(),
@@ -1944,6 +1922,9 @@ fn losses(artifact: &Artifact, json_output: bool) -> Result<()> {
                 });
                 if let Some(count) = loss.count {
                     row["count"] = count.into();
+                }
+                if let Some(entity) = &loss.entity {
+                    row["entity"] = entity.as_str().into();
                 }
                 row
             })

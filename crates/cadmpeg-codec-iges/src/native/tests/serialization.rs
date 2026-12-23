@@ -38,7 +38,7 @@ fn optional_cards_keep_exact_bytes() {
         .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let first = &result.ir().native.namespace("iges").unwrap().arenas()["cards"][0];
+    let first = &result.ir().native.namespace_any("iges").unwrap().arenas()["cards"][0];
     let payload = first.field("payload").unwrap();
     let hex = payload.as_str().unwrap();
     assert_eq!(hex.len(), 160);

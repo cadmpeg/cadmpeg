@@ -126,6 +126,19 @@ impl AssemblyPlan {
         }
         let mut occurrences = BTreeMap::new();
         let mut occurrence_records = Vec::new();
+        let grounded_ids: std::collections::BTreeSet<_> = ir
+            .design
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.occurrences.iter())
+            .filter_map(|(id, state)| (state.grounded == Some(true)).then_some(id))
+            .collect();
+        let mut first_parent = BTreeMap::new();
+        for occurrence in &ir.model.occurrences {
+            first_parent
+                .entry(&occurrence.prototype)
+                .or_insert_with(|| owners.get(&occurrence.id).copied().unwrap_or(0));
+        }
         let mut has_grounded_occurrence = false;
         let mut edges_by_parent = BTreeMap::<u64, Vec<OccurrenceEdge>>::new();
         for occurrence in &ir.model.occurrences {
@@ -168,12 +181,7 @@ impl AssemblyPlan {
                     if column == 3 { 1.0 } else { 0.0 },
                 ]
             });
-            let grounded = ir
-                .design
-                .scopes
-                .iter()
-                .filter_map(|scope| scope.occurrences.get(&occurrence.id))
-                .any(|state| state.grounded == Some(true));
+            let grounded = grounded_ids.contains(&occurrence.id);
             has_grounded_occurrence |= grounded;
             occurrence_records.push(json!({"id": id, "component": component, "parent": parent, "name": occurrence.name.as_deref().unwrap_or("Occurrence"), "transform": matrix, "grounded": grounded}));
         }
@@ -187,7 +195,7 @@ impl AssemblyPlan {
         let component_records = ir.model.product_definitions.iter().filter_map(|product| {
             let id = *components.get(&product.id)?;
             if id == 0 { return None; }
-            let parent = ir.model.occurrences.iter().find(|occurrence| occurrence.prototype == product.id).and_then(|occurrence| owners.get(&occurrence.id)).copied().unwrap_or(0);
+            let parent=first_parent.get(&product.id).copied().unwrap_or(0);
             Some(json!({"id": id, "name": product.label.as_deref().or(product.source_name.as_deref()).unwrap_or("Component"), "parent": parent}))
         }).collect();
         Ok(Self {

@@ -846,7 +846,8 @@ fn historical_edge_positions_require_a_complete_state_chain() {
             edge: 7,
             start_vertex: 8,
             end_vertex: 9,
-        }],
+        }]
+        .into(),
         vertex_points: vec![
             crate::history_records::AsmHistoricalCarrierBinding {
                 entity: 8,
@@ -856,7 +857,8 @@ fn historical_edge_positions_require_a_complete_state_chain() {
                 entity: 9,
                 carrier: 19,
             },
-        ],
+        ]
+        .into(),
         point_positions: vec![
             crate::history_records::AsmHistoricalPoint {
                 point: 18,
@@ -866,7 +868,8 @@ fn historical_edge_positions_require_a_complete_state_chain() {
                 point: 19,
                 position: Point3::new(4.0, 5.0, 6.0),
             },
-        ],
+        ]
+        .into(),
         ..crate::history_records::AsmHistoricalTopology::default()
     };
     assert_eq!(
@@ -897,11 +900,13 @@ fn historical_region_faces_follow_complete_ownership_hierarchy() {
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![2],
-        }],
+        }]
+        .into(),
         region_shells: vec![AsmHistoricalRelation {
             owner_ref: 2,
             member_refs: vec![3, 4],
-        }],
+        }]
+        .into(),
         shell_faces: vec![
             AsmHistoricalRelation {
                 owner_ref: 3,
@@ -911,7 +916,8 @@ fn historical_region_faces_follow_complete_ownership_hierarchy() {
                 owner_ref: 4,
                 member_refs: vec![6, 7],
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
 
@@ -1785,5 +1791,141 @@ fn boundary_and_outside_witness_points_leave_region_selection_unresolved() {
         )
         .unwrap();
         assert!(outside.is_none());
+    });
+}
+
+#[test]
+fn closed_nonperiodic_nurbs_loop_resolves_its_region() {
+    let sketch_id = SketchId::mint("synthetic:test:id#closed-nurbs").unwrap();
+    let nurbs = |name: &str, degree: u32, knots: Vec<f64>, poles: Vec<(f64, f64)>| {
+        SketchEntity::new(
+            SketchEntityId::mint(name).unwrap(),
+            sketch_id.clone(),
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
+                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    degree,
+                    knots,
+                    poles.into_iter().map(|(u, v)| Point2::new(u, v)).collect(),
+                    None,
+                    false,
+                )
+                .unwrap(),
+            )),
+        )
+    };
+    let line = |name: &str, a: (f64, f64), b: (f64, f64), construction: bool| {
+        SketchEntity::new(
+            SketchEntityId::mint(name).unwrap(),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
+        )
+        .with_construction(construction)
+    };
+    let closed_a = nurbs(
+        "synthetic:test:id#loop-a",
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+        vec![(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 0.0)],
+    );
+    let closed_b = nurbs(
+        "synthetic:test:id#loop-b",
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+        vec![(10.0, 0.0), (12.0, 0.0), (12.0, 2.0), (10.0, 0.0)],
+    );
+    // Construction control-frame chord sitting inside loop-a must not split it.
+    let frame_chord = line("synthetic:test:id#frame", (0.0, 0.0), (2.0, 0.0), true);
+    let sketch = Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        origin: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+    let work = local_profile_work();
+    let tolerance = 1.0e-5;
+    crate::test_support::with_decode_context(|ctx| {
+        use super::arrangement_region_matching_curve_program;
+        let two_loops = vec![closed_a.clone(), closed_b.clone(), frame_chord];
+        let matched = arrangement_region_matching_curve_program(
+            &sketch,
+            &two_loops,
+            &[closed_a.id().clone()],
+            tolerance,
+            &work,
+            ctx,
+        )
+        .unwrap()
+        .expect("single closed nonperiodic NURBS loop should resolve");
+        let crate::design::profiles::SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        } = &matched.region
+        else {
+            panic!("expected trimmed region");
+        };
+        assert!(hole_boundaries.is_empty());
+        assert_eq!(outer_boundary.len(), 2);
+        assert!(outer_boundary
+            .iter()
+            .all(|use_| use_.entity == *closed_a.id()));
+        // Open NURBS curve alone bounds no region.
+        let open = nurbs(
+            "synthetic:test:id#open",
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)],
+        );
+        assert!(arrangement_region_matching_curve_program(
+            &sketch,
+            std::slice::from_ref(&open),
+            &[open.id().clone()],
+            tolerance,
+            &work,
+            ctx,
+        )
+        .unwrap()
+        .is_none());
+        // Multi-curve NURBS + line loop with a control-frame construction chord.
+        let cap = line("synthetic:test:id#cap", (2.0, 0.0), (0.0, 0.0), false);
+        let frame = line("synthetic:test:id#ctrl", (0.0, 0.0), (1.0, 2.0), true);
+        let mixed = vec![open.clone(), cap.clone(), frame];
+        let mixed_region = arrangement_region_matching_curve_program(
+            &sketch,
+            &mixed,
+            &[open.id().clone(), cap.id().clone()],
+            tolerance,
+            &work,
+            ctx,
+        )
+        .unwrap()
+        .expect("NURBS+line loop should ignore construction control frame");
+        let crate::design::profiles::SketchProfileRegion::Trimmed {
+            outer_boundary: mixed_outer,
+            hole_boundaries: mixed_holes,
+        } = &mixed_region.region
+        else {
+            panic!("expected trimmed mixed region");
+        };
+        assert!(mixed_holes.is_empty());
+        assert_eq!(mixed_outer.len(), 2);
+        // Selecting only one curve of a two-curve loop matches no region.
+        assert!(arrangement_region_matching_curve_program(
+            &sketch,
+            &mixed,
+            &[open.id().clone()],
+            tolerance,
+            &work,
+            ctx,
+        )
+        .unwrap()
+        .is_none());
     });
 }

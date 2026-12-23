@@ -114,13 +114,12 @@ pub(super) fn state_pcurves<'ir>(
         return Ok(Cow::Borrowed(ir));
     }
     let mut stated = ir.clone();
+    let mut coedges = BTreeMap::new();
+    for coedge in &mut stated.geometry.coedges {
+        coedges.entry(coedge.id.clone()).or_insert(coedge);
+    }
     for (coedge_id, pcurves) in computed {
-        if let Some(coedge) = stated
-            .geometry
-            .coedges
-            .iter_mut()
-            .find(|coedge| coedge.id == coedge_id)
-        {
+        if let Some(coedge) = coedges.get_mut(&coedge_id) {
             coedge.pcurves = pcurves
                 .iter()
                 .map(|pcurve| PcurveUse {
@@ -811,13 +810,17 @@ fn forward_nurbs(nurbs: &NurbsSurface) -> Option<NurbsSurface> {
 /// ([`forward_normals`]).
 pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
     let geometry = &ir.geometry;
+    if !geometry
+        .faces
+        .iter()
+        .any(|face| face.sense == Sense::Reversed)
+    {
+        return Cow::Borrowed(ir);
+    }
+    let index = TopologyIndex::new(ir);
     let mut changed = BTreeMap::<&str, (&Surface, Vec<Exchange<'_>>)>::new();
     for face in &geometry.faces {
-        let Some(surface) = geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == face.surface)
-        else {
+        let Some(surface) = index.surfaces.get(face.surface.as_str()).copied() else {
             continue;
         };
         if !matches!(
@@ -829,8 +832,8 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
             continue;
         }
         let exchanged = face.sense == Sense::Reversed;
-        let admitted =
-            !exchanged || face_pcurves(ir, face).all(|pcurve| exchanged_pcurve(pcurve).is_some());
+        let admitted = !exchanged
+            || face_pcurves(&index, face).all(|pcurve| exchanged_pcurve(pcurve).is_some());
         changed
             .entry(surface.id.as_str())
             .or_insert_with(|| (surface, Vec::new()))
@@ -846,6 +849,10 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
         return Cow::Borrowed(ir);
     }
     let mut restated = ir.clone();
+    let mut positions = BTreeMap::new();
+    for (position, surface) in geometry.surfaces.iter().enumerate() {
+        positions.entry(surface.id.as_str()).or_insert(position);
+    }
     let mut moved = BTreeMap::new();
     let mut senses = BTreeMap::new();
     for (id, (surface, faces)) in &changed {
@@ -857,14 +864,7 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
         ) else {
             continue;
         };
-        let Some(record) = restated
-            .geometry
-            .surfaces
-            .iter_mut()
-            .find(|record| record.id.as_str() == *id)
-        else {
-            continue;
-        };
+        let record = &mut restated.geometry.surfaces[positions[id]];
         if all {
             record.geometry = exchanged;
         } else {
@@ -901,7 +901,7 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
                 .get(face.id.as_str())
                 .is_some_and(|(_, exchanged)| *exchanged)
         })
-        .flat_map(|face| face_pcurves(ir, face))
+        .flat_map(|face| face_pcurves(&index, face))
         .map(|pcurve| pcurve.id.as_str())
         .collect::<BTreeSet<_>>();
     for face in &mut restated.geometry.faces {
@@ -932,13 +932,12 @@ struct Exchange<'ir> {
 
 /// The parameter curves on the loops of `face`.
 fn face_pcurves<'ir>(
-    ir: &'ir CadIr,
+    index: &'ir TopologyIndex<'ir>,
     face: &'ir cadmpeg_ir::topology::Face,
 ) -> impl Iterator<Item = &'ir Pcurve> + 'ir {
-    let geometry = &ir.geometry;
     face.loops
         .stated()
-        .filter_map(|id| geometry.loops.iter().find(|loop_| loop_.id == *id))
+        .filter_map(|id| index.loops.get(id.as_str()).copied())
         .flat_map(|loop_| {
             let vertex_uses = match &loop_.boundary {
                 cadmpeg_ir::topology::LoopBoundary::Vertex { pcurves, .. } => pcurves.clone(),
@@ -951,16 +950,11 @@ fn face_pcurves<'ir>(
             loop_
                 .coedges()
                 .iter()
-                .filter_map(|id| geometry.coedges.iter().find(|coedge| coedge.id == *id))
+                .filter_map(|id| index.coedges.get(id.as_str()).copied())
                 .flat_map(|coedge| coedge.pcurves.clone())
                 .chain(vertex_uses)
         })
-        .filter_map(|use_| {
-            geometry
-                .pcurves
-                .iter()
-                .find(|pcurve| pcurve.id == use_.pcurve)
-        })
+        .filter_map(|use_| index.pcurves.get(use_.pcurve.as_str()).copied())
 }
 
 /// The plane or B-spline support with its normal flag folded, and with its

@@ -2,8 +2,6 @@
 //! The `DESIGN_PARAMETER_DATA` stream: a second copy of the names, unit codes,
 //! and values of the part parameters (`alibre.md` §4.4.2).
 
-use std::collections::BTreeSet;
-
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -91,19 +89,20 @@ pub(crate) fn is_carried(stream: View<'_>, parameters: &[DesignParameter]) -> bo
     let Some(entries) = parse(stream) else {
         return false;
     };
-    let mut names = BTreeSet::new();
+    let mut named = std::collections::BTreeMap::new();
+    for parameter in parameters {
+        if let Some(name) = &parameter.name {
+            named
+                .entry(name.as_str().to_ascii_uppercase())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(parameter));
+        }
+    }
     entries.iter().all(|entry| {
-        let mut named = parameters.iter().filter(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|name| name.as_str().eq_ignore_ascii_case(entry.name))
-        });
-        names.insert(entry.name.to_ascii_uppercase())
-            && matches!(
-                (named.next(), named.next()),
-                (Some(parameter), None) if holds(parameter, entry.value)
-            )
+        named
+            .remove(&entry.name.to_ascii_uppercase())
+            .flatten()
+            .is_some_and(|parameter| holds(parameter, entry.value))
     })
 }
 

@@ -944,3 +944,88 @@ fn body_display_mesh_does_not_replace_the_body_geometry() {
         == UsdLossCode::ExportDisplayMeshNotWritten.kind()
         && loss.message.contains(&mesh_id)));
 }
+
+#[test]
+fn body_mesh_is_written_for_faced_and_faceless_bodies() {
+    use cadmpeg_ir::tessellation::Meshed;
+
+    // Body with faces keeps its authored mesh without reporting it omitted.
+    let source = decode(&format!(
+        "#usda 1.0\ndef NurbsPatch \"Sheet\" {{\n{PATCH}\n}}\ndef Mesh \"Marker\" {{\n{TRIANGLE}\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model.tessellations[0].of = Meshed::Body {
+        body,
+        faces: Vec::new(),
+    };
+    let (text, report) = encode(&ir);
+    let written = decode(&text);
+    assert!(!written.ir().geometry.faces.is_empty());
+    assert_eq!(written.ir().model.tessellations.len(), 1);
+    assert!(!emitted(
+        &report.losses,
+        UsdLossCode::ExportDisplayMeshNotWritten
+    ));
+
+    // Faceless body with a stored Meshed::Body tessellation keeps its mesh.
+    let mesh_source = decode(&mesh(TRIANGLE));
+    let mut faceless_ir = mesh_source.ir().clone();
+    let body_id = cadmpeg_ir::ids::BodyId::mint("synthetic:test:body#faceless").unwrap();
+    faceless_ir
+        .geometry
+        .bodies
+        .push(cadmpeg_ir::topology::Body {
+            id: body_id.clone(),
+            kind: cadmpeg_ir::topology::BodyKind::General,
+            transform: None,
+            name: None,
+            color: None,
+            visible: None,
+            unstated: None,
+        });
+    faceless_ir.model.tessellations[0].of = Meshed::Body {
+        body: body_id,
+        faces: Vec::new(),
+    };
+    let (text, report) = encode(&faceless_ir);
+    let decoded = decode(&text);
+    assert_eq!(decoded.ir().model.tessellations.len(), 1, "{text}");
+    assert_eq!(
+        decoded.ir().model.tessellations[0].triangle_count(),
+        faceless_ir.model.tessellations[0].triangle_count()
+    );
+    assert!(!emitted(
+        &report.losses,
+        UsdLossCode::ExportDisplayMeshNotWritten
+    ));
+}
+
+#[test]
+fn pmi_mesh_is_not_written_as_geometry() {
+    let source = decode(&mesh(TRIANGLE));
+    let mut ir = source.ir().clone();
+    let pmi = cadmpeg_ir::ids::PmiId::mint("synthetic:test:pmi#note").unwrap();
+    ir.model.pmi.push(cadmpeg_ir::PmiAnnotation::new(
+        pmi.clone(),
+        Vec::new(),
+        cadmpeg_ir::PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation {
+            form: None,
+            text: None,
+            placement: None,
+            anchor: None,
+            text_style: None,
+            semantics: Vec::new(),
+            curves: Vec::new(),
+            assets: Vec::new(),
+        }),
+    ));
+    ir.model.tessellations[0].of =
+        cadmpeg_ir::tessellation::Meshed::Presentation { presentation: pmi };
+    let (text, report) = encode(&ir);
+    assert!(decode(&text).ir().model.tessellations.is_empty());
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code == UsdLossCode::ExportDisplayMeshNotWritten.kind()));
+}

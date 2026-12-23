@@ -15,6 +15,7 @@ mod version;
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
@@ -62,21 +63,57 @@ fn jt_tessellation_id(
         .map_err(|error| CodecError::malformed(format_args!("display-jt tessellation: {error}")))
 }
 
-fn inflate_display_jt(
+// Scoped to a single immutable container; overlapping segments can differ in length.
+pub(super) type DisplayJtInflations = BTreeMap<(u64, usize), DisplayJtInflation>;
+
+pub(super) struct DisplayJtInflation {
+    bytes: Vec<u8>,
+    charges: cadmpeg_core::decode::DecodeTrace,
+    sequence: OnceCell<Option<(Vec<ParsedJtElement>, usize)>>,
+}
+
+impl DisplayJtInflation {
+    fn elements(&self) -> Option<(&[ParsedJtElement], usize)> {
+        self.sequence
+            .get_or_init(|| parse_jt_element_sequence(&self.bytes))
+            .as_ref()
+            .map(|(elements, end)| (elements.as_slice(), *end))
+    }
+}
+
+fn inflate_display_jt<'a>(
+    cache: &'a mut DisplayJtInflations,
+    offset: u64,
     ctx: &DecodeContext<'_>,
     member: View<'_>,
-) -> Result<Option<Vec<u8>>, CodecError> {
-    let (buffer, consumed) =
-        match inflate_zlib_member_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown) {
-            Ok(output) => output,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => return Ok(None),
-        };
+) -> Result<Option<&'a DisplayJtInflation>, CodecError> {
+    let key = (offset, member.window().len());
+    let entry = match cache.entry(key) {
+        std::collections::btree_map::Entry::Occupied(hit)
+            if ctx.accept_trace(&hit.get().charges) =>
+        {
+            return Ok(Some(hit.into_mut()));
+        }
+        // Replay is transactional. Run the original operation for its exact refusal.
+        entry => entry,
+    };
+    let (result, charges) = ctx.record_trace(|| {
+        inflate_zlib_member_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
+    });
+    let (buffer, consumed) = match result {
+        Ok(output) => output,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(None),
+    };
     if consumed != member.window().len() {
         return Ok(None);
     }
 
-    Ok(Some(buffer))
+    Ok(Some(entry.or_insert(DisplayJtInflation {
+        bytes: buffer,
+        charges,
+        sequence: OnceCell::new(),
+    })))
 }
 
 /// Outer index of the embedded JT display-model stream.
@@ -2225,15 +2262,15 @@ pub(super) struct DisplayJtRangeLodNode {
 }
 
 #[derive(Debug)]
-struct ParsedJtElement<'a> {
+struct ParsedJtElement {
     offset: usize,
     object_type_id: [u8; 16],
     object_id: u32,
     object_base_type: u8,
-    body: &'a [u8],
+    body: std::ops::Range<usize>,
 }
 
-fn parse_jt_element_sequence(payload: &[u8]) -> Option<(Vec<ParsedJtElement<'_>>, usize)> {
+fn parse_jt_element_sequence(payload: &[u8]) -> Option<(Vec<ParsedJtElement>, usize)> {
     const END_OBJECT_TYPE: [u8; 16] = [0xff; 16];
     let mut elements = Vec::new();
     let mut view = View::over_retained(payload);
@@ -2256,7 +2293,7 @@ fn parse_jt_element_sequence(payload: &[u8]) -> Option<(Vec<ParsedJtElement<'_>>
             object_type_id,
             object_id,
             object_base_type,
-            body,
+            body: view.position() - body.len()..view.position(),
         });
     }
 }
@@ -2315,83 +2352,110 @@ fn parse_jt9_tri_strip_lod_header(body: &[u8]) -> Option<(u64, u16, u32, u16, &[
     ))
 }
 
+/// The value count, codec, and byte length of one framed integer packet.
+type PacketFrame = (u32, u8, usize);
+
+/// The integer packets that follow each other from the start of a
+/// representation, each framed once.
+struct PacketChain<'a> {
+    representation: &'a [u8],
+    frames: Vec<PacketFrame>,
+    /// The end offset of each framed packet.
+    ends: Vec<usize>,
+    /// Whether the bytes after the last framed packet are not a packet.
+    broken: bool,
+}
+
+impl<'a> PacketChain<'a> {
+    fn new(representation: &'a [u8]) -> Self {
+        Self {
+            representation,
+            frames: Vec::new(),
+            ends: Vec::new(),
+            broken: false,
+        }
+    }
+
+    /// The end offset of packet `index`, or `None` when the chain breaks
+    /// before it.
+    fn end_of(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        work_bound: &ArithmeticWorkBound,
+        index: usize,
+    ) -> Result<Option<usize>, CodecError> {
+        while self.ends.len() <= index && !self.broken {
+            let start = self.ends.last().copied().unwrap_or(0);
+            let frame = match self.representation.get(start..) {
+                Some(bytes) => crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)?,
+                None => None,
+            };
+            match frame.and_then(|frame| Some((frame, start.checked_add(frame.2)?))) {
+                Some((frame, end)) => {
+                    self.frames.push(frame);
+                    self.ends.push(end);
+                }
+                None => self.broken = true,
+            }
+        }
+        Ok(self.ends.get(index).copied())
+    }
+}
+
+/// The topology packets before the high-degree lanes.
+const PREFIX_PACKET_COUNT: usize = 21;
+/// The split-face packets after the high-degree lanes.
+const SPLIT_PACKET_COUNT: usize = 2;
+
+/// The frames of the topology packets of `representation`, whose high-degree
+/// lane count the vertex records after them prove.
+///
 /// The search frames packets past the last topology lane, where the bytes are
 /// not packets. A probe there that passes [`crate::jt::MAX_ARITHMETIC_WORK`]
 /// drops no lane, so its bound counts only when no lane count is found.
-fn jt9_topology_high_degree_lane_count(
+fn jt9_topology_packet_frames(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     representation: &[u8],
     expected_vertex_bindings: u64,
-) -> Result<Option<usize>, CodecError> {
+) -> Result<Option<Vec<PacketFrame>>, CodecError> {
     let probe = ArithmeticWorkBound::default();
-    let lane_count = jt9_topology_high_degree_lane_search(
-        ctx,
-        &probe,
-        representation,
-        expected_vertex_bindings,
-    )?;
-    if lane_count.is_none() {
+    let mut chain = PacketChain::new(representation);
+    let lane_count =
+        jt9_topology_high_degree_lane_search(ctx, &probe, &mut chain, expected_vertex_bindings)?;
+    let Some(lane_count) = lane_count else {
         work_bound.include(&probe);
-    }
-    Ok(lane_count)
+        return Ok(None);
+    };
+    let mut frames = chain.frames;
+    frames.truncate(PREFIX_PACKET_COUNT + lane_count + SPLIT_PACKET_COUNT);
+    Ok(Some(frames))
 }
 
 fn jt9_topology_high_degree_lane_search(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
-    representation: &[u8],
+    chain: &mut PacketChain<'_>,
     expected_vertex_bindings: u64,
 ) -> Result<Option<usize>, CodecError> {
-    const PREFIX_PACKET_COUNT: usize = 21;
-    let mut prefix_end = 0usize;
-    for _ in 0..PREFIX_PACKET_COUNT {
-        let Some(bytes) = representation.get(prefix_end..) else {
-            return Ok(None);
-        };
-        let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)? else {
-            return Ok(None);
-        };
-        let Some(end) = prefix_end.checked_add(byte_len) else {
-            return Ok(None);
-        };
-        prefix_end = end;
-    }
+    let representation = chain.representation;
+    let Some(mut cursor) = chain.end_of(ctx, work_bound, PREFIX_PACKET_COUNT - 1)? else {
+        return Ok(None);
+    };
     let mut match_count = 0usize;
     let mut matched_lane_count = 0usize;
-    let mut cursor = prefix_end;
-    let mut lane_count = 1usize;
+    let mut lane_count = 0usize;
     while cursor < representation.len() {
-        let Some(bytes) = representation.get(cursor..) else {
+        lane_count += 1;
+        let last_lane = PREFIX_PACKET_COUNT + lane_count - 1;
+        let Some(end) = chain.end_of(ctx, work_bound, last_lane)? else {
             break;
-        };
-        let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)? else {
-            break;
-        };
-        let Some(end) = cursor.checked_add(byte_len) else {
-            return Ok(None);
         };
         cursor = end;
-        let mut candidate_end = cursor;
-        let mut split_packets_valid = true;
-        for _ in 0..2 {
-            let Some(bytes) = representation.get(candidate_end..) else {
-                split_packets_valid = false;
-                break;
-            };
-            let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)?
-            else {
-                split_packets_valid = false;
-                break;
-            };
-            let Some(end) = candidate_end.checked_add(byte_len) else {
-                return Ok(None);
-            };
-            candidate_end = end;
-        }
-        if !split_packets_valid {
+        let Some(candidate_end) = chain.end_of(ctx, work_bound, last_lane + SPLIT_PACKET_COUNT)?
+        else {
             continue;
-        }
+        };
         let Some(header_end) = candidate_end.checked_add(20) else {
             continue;
         };
@@ -2424,10 +2488,6 @@ fn jt9_topology_high_degree_lane_search(
             match_count += 1;
             matched_lane_count = lane_count;
         }
-        let Some(next_lane_count) = lane_count.checked_add(1) else {
-            return Ok(None);
-        };
-        lane_count = next_lane_count;
     }
     Ok((match_count == 1).then_some(matched_lane_count))
 }
@@ -3091,6 +3151,7 @@ pub(super) fn display_jt_documents(
 
 /// Decode every segment declared by complete embedded JT documents.
 pub(super) fn display_jt_segments(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     documents: &[DisplayJtDocument],
@@ -3173,12 +3234,18 @@ pub(super) fn display_jt_segments(
                 else {
                     return Ok(Vec::new());
                 };
-                let Some(inflated) = inflate_display_jt(ctx, member)? else {
+                let Some(inflated) = inflate_display_jt(
+                    cache,
+                    document.source_offset + u64::from(entry.segment_offset),
+                    ctx,
+                    member,
+                )?
+                else {
                     return Ok(Vec::new());
                 };
                 Some(DisplayJtCompression {
                     envelope,
-                    inflated_sha256: Sha256Digest::digest(&inflated),
+                    inflated_sha256: Sha256Digest::digest(&inflated.bytes),
                 })
             } else {
                 None
@@ -3235,7 +3302,7 @@ pub(super) fn display_jt_shape_lod_elements(
                 object_id: element.object_id,
                 body_byte_len: u32::try_from(element.body.len())
                     .map_err(|_| CodecError::malformed("DisplayJT count exceeds u32"))?,
-                body_sha256: Sha256Digest::digest(element.body),
+                body_sha256: Sha256Digest::digest(&payload[element.body]),
                 source_offset: segment.source_offset
                     + 24
                     + cadmpeg_core::decode::u64_from_index(element.offset),
@@ -3364,11 +3431,13 @@ pub(super) fn display_jt_topology_packet_sequences(
     work_bound: &ArithmeticWorkBound,
     container: &Container,
     elements: &[DisplayJtShapeLodElement],
+    initial_degrees: &[DisplayJtInitialFaceDegreeSymbols],
 ) -> Result<DisplayJtTopologyArrays, CodecError> {
     const TRI_STRIP_LOD_TYPE: [u8; 16] = [
         0xab, 0x10, 0xdd, 0x10, 0xc8, 0x2a, 0xd1, 0x11, 0x9b, 0x6b, 0x00, 0x80, 0xc7, 0xbb, 0x59,
         0x97,
     ];
+    let initial_degrees = first_by_key(initial_degrees, |initial| initial.element.as_str());
     let mut sequences = Vec::new();
     let mut headers = Vec::new();
     let mut coordinate_headers = Vec::new();
@@ -3390,15 +3459,12 @@ pub(super) fn display_jt_topology_packet_sequences(
             return Ok(DisplayJtTopologyArrays::default());
         };
         let mut cursor = 0usize;
-        let Some(high_degree_lane_count) = jt9_topology_high_degree_lane_count(
-            ctx,
-            work_bound,
-            representation,
-            lod_vertex_bindings,
-        )?
+        let Some(frames) =
+            jt9_topology_packet_frames(ctx, work_bound, representation, lod_vertex_bindings)?
         else {
             return Ok(DisplayJtTopologyArrays::default());
         };
+        let high_degree_lane_count = frames.len() - PREFIX_PACKET_COUNT - SPLIT_PACKET_COUNT;
         let roles = TopologyContext::ALL
             .map(TopologyPacketRole::FaceDegrees)
             .into_iter()
@@ -3419,15 +3485,23 @@ pub(super) fn display_jt_topology_packet_sequences(
                 TopologyPacketRole::SplitFaceSymbols,
                 TopologyPacketRole::SplitFacePositions,
             ]);
+        // The first packet holds the initial face degrees, whose residuals are
+        // the symbols themselves.
+        let mut first_packet = initial_degrees.get(element.id.as_str()).map(|initial| {
+            (
+                initial.degrees.clone(),
+                cadmpeg_core::decode::index_from_u32(initial.packet_byte_len),
+            )
+        });
         let mut packets = Vec::new();
-        for role in roles {
+        for (role, (value_count, codec, byte_len)) in roles.zip(frames) {
             let Some(remaining) = representation.get(cursor..) else {
                 return Ok(DisplayJtTopologyArrays::default());
             };
-            let Some((value_count, codec, byte_len)) =
-                crate::jt::frame_int32_cdp2(ctx, work_bound, remaining)?
-            else {
-                return Ok(DisplayJtTopologyArrays::default());
+            // Unsupported symbols can still have a valid packet boundary.
+            let decoded = match first_packet.take() {
+                Some(decoded) => Some(decoded),
+                None => crate::jt::decode_int32_cdp2(ctx, work_bound, remaining)?,
             };
             let Some(packet_end) = cursor.checked_add(byte_len) else {
                 return Ok(DisplayJtTopologyArrays::default());
@@ -3440,7 +3514,7 @@ pub(super) fn display_jt_topology_packet_sequences(
             else {
                 return Ok(DisplayJtTopologyArrays::default());
             };
-            let values = match crate::jt::decode_int32_cdp2(ctx, work_bound, packet)? {
+            let values = match decoded {
                 Some((residuals, decoded_byte_len)) if decoded_byte_len == packet.len() => {
                     let predictor = match role {
                         TopologyPacketRole::VertexFlags | TopologyPacketRole::SplitFaceSymbols => {
@@ -4114,6 +4188,7 @@ pub(super) fn display_jt_vertex_flags(
 
 /// Decode element framing and exact post-marker tails from compressed segments.
 pub(super) fn display_jt_compressed_element_sequences(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4150,14 +4225,14 @@ pub(super) fn display_jt_compressed_element_sequences(
         else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let Some((parsed, framed_end)) = parse_jt_element_sequence(&inflated) else {
+        let Some((parsed, framed_end)) = inflated.elements() else {
             return Ok((Vec::new(), Vec::new()));
         };
         let mut element_ids = Vec::new();
-        for (ordinal, element) in parsed.into_iter().enumerate() {
+        for (ordinal, element) in parsed.iter().enumerate() {
             let id = format!("{}-inflated-element-{ordinal}", segment.id);
             element_ids.push(id.clone());
             elements.push(
@@ -4172,7 +4247,7 @@ pub(super) fn display_jt_compressed_element_sequences(
                     object_base_type: element.object_base_type,
                     body_byte_len: u32::try_from(element.body.len())
                         .map_err(|_| display_jt_framing_error("body_byte_len exceeds u32"))?,
-                    body_sha256: Sha256Digest::digest(element.body),
+                    body_sha256: Sha256Digest::digest(&inflated.bytes[element.body.clone()]),
                     inflated_offset: u32::try_from(element.offset)
                         .map_err(|_| display_jt_framing_error("inflated_offset exceeds u32"))?,
                     source_offset: segment.source_offset + 24,
@@ -4180,7 +4255,7 @@ pub(super) fn display_jt_compressed_element_sequences(
                 .map_err(display_jt_framing_error)?,
             );
         }
-        let tail = &inflated[framed_end..];
+        let tail = &inflated.bytes[framed_end..];
         sequences.push(
             DisplayJtCompressedElementSequence::try_from(DisplayJtCompressedElementSequenceWire {
                 id: format!("{}-inflated-sequence", segment.id),
@@ -4208,6 +4283,7 @@ fn display_jt_framing_error(message: &str) -> cadmpeg_core::CodecError {
 
 /// Decode all string property atoms from complete type-31 segment sequences.
 pub(super) fn display_jt_string_property_atoms(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4241,18 +4317,20 @@ pub(super) fn display_jt_string_property_atoms(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok(Vec::new());
         };
-        let Some((elements, _)) = parse_jt_element_sequence(&inflated) else {
+        let Some((elements, _)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        for (ordinal, element) in elements.into_iter().enumerate() {
+        for (ordinal, element) in elements.iter().enumerate() {
             if element.object_type_id != STRING_PROPERTY_ATOM_TYPE || element.object_base_type != 5
             {
                 return Ok(Vec::new());
             }
-            let Some(value) = parse_jt_string_property_atom_body(ctx, element.body)? else {
+            let Some(value) =
+                parse_jt_string_property_atom_body(ctx, &inflated.bytes[element.body.clone()])?
+            else {
                 return Ok(Vec::new());
             };
 
@@ -4271,6 +4349,7 @@ pub(super) fn display_jt_string_property_atoms(
 }
 /// Resolve JT 9 logical shape nodes to their late-loaded type-7 LOD segments.
 pub(super) fn display_jt_shape_lod_bindings(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4284,6 +4363,13 @@ pub(super) fn display_jt_shape_lod_bindings(
         0x54,
     ];
     const SHAPE_IMPLEMENTATION_KEY: &str = "JT_LLPROP_SHAPEIMPL";
+    let mut targets = BTreeMap::new();
+    for segment in segments.iter().filter(|s| s.segment_type == 7) {
+        targets
+            .entry((segment.document.as_str(), segment.segment_id.into_inner()))
+            .and_modify(|target| *target = None)
+            .or_insert(Some(segment));
+    }
     let mut bindings = Vec::new();
     for scene_segment in segments.iter().filter(|segment| segment.segment_type == 1) {
         let Some(bytes) = container.bounded_entry_bytes(
@@ -4307,47 +4393,48 @@ pub(super) fn display_jt_shape_lod_bindings(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, scene_segment.source_offset, ctx, member)?
+        else {
             return Ok(Vec::new());
         };
-        let Some((_, scene_end)) = parse_jt_element_sequence(&inflated) else {
+        let Some((_, scene_end)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        let tail = &inflated[scene_end..];
+        let tail = &inflated.bytes[scene_end..];
         let Some((property_atoms, property_table_offset)) = parse_jt_element_sequence(tail) else {
             return Ok(Vec::new());
         };
         let mut strings = BTreeMap::new();
         let mut late_loaded = BTreeMap::new();
         for atom in property_atoms {
+            let body = &tail[atom.body];
             if atom.object_type_id == STRING_PROPERTY_ATOM_TYPE && atom.object_base_type == 5 {
-                let Some(value) = parse_jt_string_property_atom_body(ctx, atom.body)? else {
+                let Some(value) = parse_jt_string_property_atom_body(ctx, body)? else {
                     return Ok(Vec::new());
                 };
                 strings.insert(atom.object_id, value);
             } else if atom.object_type_id == LATE_LOADED_PROPERTY_ATOM_TYPE
                 && atom.object_base_type == 8
             {
-                if atom.body.len() != 36 || View::u16_le_at(atom.body, 0) != Some(1) {
+                if body.len() != 36 || View::u16_le_at(body, 0) != Some(1) {
                     return Ok(Vec::new());
                 }
-                let Some(state_flags) = View::u32_le_at(atom.body, 2) else {
+                let Some(state_flags) = View::u32_le_at(body, 2) else {
                     return Ok(Vec::new());
                 };
-                let Some(property_version) = View::u16_le_at(atom.body, 6) else {
+                let Some(property_version) = View::u16_le_at(body, 6) else {
                     return Ok(Vec::new());
                 };
-                let Ok(segment_id) = <[u8; 16]>::try_from(&atom.body[8..24]) else {
+                let Ok(segment_id) = <[u8; 16]>::try_from(&body[8..24]) else {
                     return Ok(Vec::new());
                 };
-                let Some(segment_type) = View::u32_le_at(atom.body, 24) else {
+                let Some(segment_type) = View::u32_le_at(body, 24) else {
                     return Ok(Vec::new());
                 };
-                let Some(payload_object_id) = View::u32_le_at(atom.body, 28) else {
+                let Some(payload_object_id) = View::u32_le_at(body, 28) else {
                     return Ok(Vec::new());
                 };
-                let Some(reserved_value) =
-                    View::u32_le_at(atom.body, 32).filter(|value| *value != 0)
+                let Some(reserved_value) = View::u32_le_at(body, 32).filter(|value| *value != 0)
                 else {
                     return Ok(Vec::new());
                 };
@@ -4400,15 +4487,12 @@ pub(super) fn display_jt_shape_lod_bindings(
                     else {
                         return Ok(Vec::new());
                     };
-                    let mut targets = segments.iter().filter(|segment| {
-                        segment.document == scene_segment.document
-                            && segment.segment_id == (*segment_id)
-                            && segment.segment_type == *segment_type
-                    });
-                    let Some(target) = targets.next() else {
+                    let Some(Some(target)) =
+                        targets.get(&(scene_segment.document.as_str(), *segment_id))
+                    else {
                         return Ok(Vec::new());
                     };
-                    if targets.next().is_some() || target.segment_type != 7 {
+                    if *segment_type != 7 {
                         return Ok(Vec::new());
                     }
                     ctx.charge_entities(1, "store DisplayJT shape LOD binding")?;
@@ -4442,6 +4526,7 @@ pub(super) fn display_jt_shape_lod_bindings(
 }
 /// Decode the common node-data header from every type-1 segment element.
 pub(super) fn display_jt_base_node_data(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4478,19 +4563,20 @@ pub(super) fn display_jt_base_node_data(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok(Vec::new());
         };
-        let Some((elements, _)) = parse_jt_element_sequence(&inflated) else {
+        let Some((elements, _)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        for (ordinal, element) in elements.into_iter().enumerate() {
+        for (ordinal, element) in elements.iter().enumerate() {
             if element.object_base_type > 2 {
                 continue;
             }
-            let Some((version, flags, attribute_object_ids, family_data)) =
-                parse_jt_base_node_body(element.body, document.version.major())
-            else {
+            let Some((version, flags, attribute_object_ids, family_data)) = parse_jt_base_node_body(
+                &inflated.bytes[element.body.clone()],
+                document.version.major(),
+            ) else {
                 return Ok(Vec::new());
             };
             let attribute_object_ids = read_jt_object_ids(attribute_object_ids);
@@ -4516,6 +4602,7 @@ pub(super) fn display_jt_base_node_data(
 }
 /// Decode common group-node data from every JT 9 group-derived scene node.
 pub(super) fn display_jt_group_node_data(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4552,18 +4639,18 @@ pub(super) fn display_jt_group_node_data(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok(Vec::new());
         };
-        let Some((elements, _)) = parse_jt_element_sequence(&inflated) else {
+        let Some((elements, _)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        for (ordinal, element) in elements.into_iter().enumerate() {
+        for (ordinal, element) in elements.iter().enumerate() {
             if element.object_base_type != 1 {
                 continue;
             }
             let Some((version, child_object_ids, family_data)) =
-                parse_jt9_group_node_body(element.body)
+                parse_jt9_group_node_body(&inflated.bytes[element.body.clone()])
             else {
                 return Ok(Vec::new());
             };
@@ -4591,6 +4678,7 @@ pub(super) fn display_jt_group_node_data(
 }
 /// Decode complete JT 9 instance nodes from logical scene-graph segments.
 pub(super) fn display_jt_instance_nodes(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4631,20 +4719,21 @@ pub(super) fn display_jt_instance_nodes(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok(Vec::new());
         };
-        let Some((elements, _)) = parse_jt_element_sequence(&inflated) else {
+        let Some((elements, _)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        for (ordinal, element) in elements.into_iter().enumerate() {
+        for (ordinal, element) in elements.iter().enumerate() {
             if element.object_type_id != INSTANCE_NODE_TYPE {
                 continue;
             }
             if element.object_base_type != 0 {
                 return Ok(Vec::new());
             }
-            let Some((version, child_object_id)) = parse_jt9_instance_node_body(element.body)
+            let Some((version, child_object_id)) =
+                parse_jt9_instance_node_body(&inflated.bytes[element.body.clone()])
             else {
                 return Ok(Vec::new());
             };
@@ -4665,6 +4754,7 @@ pub(super) fn display_jt_instance_nodes(
 }
 /// Decode JT 9 geometric-transform attributes from logical scene-graph segments.
 pub(super) fn display_jt_geometric_transform_attributes(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4705,13 +4795,13 @@ pub(super) fn display_jt_geometric_transform_attributes(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok(Vec::new());
         };
-        let Some((elements, _)) = parse_jt_element_sequence(&inflated) else {
+        let Some((elements, _)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        for (ordinal, element) in elements.into_iter().enumerate() {
+        for (ordinal, element) in elements.iter().enumerate() {
             if element.object_type_id != GEOMETRIC_TRANSFORM_TYPE {
                 continue;
             }
@@ -4719,7 +4809,7 @@ pub(super) fn display_jt_geometric_transform_attributes(
                 return Ok(Vec::new());
             }
             let Some((state_flags, field_inhibit_flags, stored_values_mask, matrix)) =
-                parse_jt9_geometric_transform_body(element.body)
+                parse_jt9_geometric_transform_body(&inflated.bytes[element.body.clone()])
             else {
                 return Ok(Vec::new());
             };
@@ -4742,6 +4832,7 @@ pub(super) fn display_jt_geometric_transform_attributes(
 }
 /// Decode JT 9 material attributes from logical scene-graph segments.
 pub(super) fn display_jt_material_attributes(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4782,13 +4873,13 @@ pub(super) fn display_jt_material_attributes(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok(Vec::new());
         };
-        let Some((elements, _)) = parse_jt_element_sequence(&inflated) else {
+        let Some((elements, _)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        for (ordinal, element) in elements.into_iter().enumerate() {
+        for (ordinal, element) in elements.iter().enumerate() {
             if element.object_type_id != MATERIAL_ATTRIBUTE_TYPE {
                 continue;
             }
@@ -4796,7 +4887,7 @@ pub(super) fn display_jt_material_attributes(
                 return Ok(Vec::new());
             }
             let Some((state_flags, field_inhibit_flags, version, data_flags, colors, shininess)) =
-                parse_jt9_material_body(element.body)
+                parse_jt9_material_body(&inflated.bytes[element.body.clone()])
             else {
                 return Ok(Vec::new());
             };
@@ -4825,6 +4916,7 @@ pub(super) fn display_jt_material_attributes(
 }
 /// Decode complete JT 9 partition nodes from logical scene-graph segments.
 pub(super) fn display_jt_partition_nodes(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4865,17 +4957,19 @@ pub(super) fn display_jt_partition_nodes(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok(Vec::new());
         };
-        let Some((elements, _)) = parse_jt_element_sequence(&inflated) else {
+        let Some((elements, _)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        for (ordinal, element) in elements.into_iter().enumerate() {
+        for (ordinal, element) in elements.iter().enumerate() {
             if element.object_type_id != PARTITION_NODE_TYPE {
                 continue;
             }
-            let Some(node) = parse_jt9_partition_node_body(ctx, element.body)? else {
+            let Some(node) =
+                parse_jt9_partition_node_body(ctx, &inflated.bytes[element.body.clone()])?
+            else {
                 return Ok(Vec::new());
             };
 
@@ -4902,6 +4996,7 @@ pub(super) fn display_jt_partition_nodes(
 }
 /// Decode complete JT 9 range-LOD nodes from logical scene-graph segments.
 pub(super) fn display_jt_range_lod_nodes(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -4942,17 +5037,18 @@ pub(super) fn display_jt_range_lod_nodes(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok(Vec::new());
         };
-        let Some((elements, _)) = parse_jt_element_sequence(&inflated) else {
+        let Some((elements, _)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        for (ordinal, element) in elements.into_iter().enumerate() {
+        for (ordinal, element) in elements.iter().enumerate() {
             if element.object_type_id != RANGE_LOD_NODE_TYPE {
                 continue;
             }
-            let Some(node) = parse_jt9_range_lod_node_body(element.body) else {
+            let Some(node) = parse_jt9_range_lod_node_body(&inflated.bytes[element.body.clone()])
+            else {
                 return Ok(Vec::new());
             };
 
@@ -4978,6 +5074,7 @@ pub(super) fn display_jt_range_lod_nodes(
 }
 /// Decode complete JT 9 tri-strip shape nodes from logical scene-graph segments.
 pub(super) fn display_jt_tri_strip_shape_nodes(
+    cache: &mut DisplayJtInflations,
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
@@ -5018,20 +5115,22 @@ pub(super) fn display_jt_tri_strip_shape_nodes(
         else {
             return Ok(Vec::new());
         };
-        let Some(inflated) = inflate_display_jt(ctx, member)? else {
+        let Some(inflated) = inflate_display_jt(cache, segment.source_offset, ctx, member)? else {
             return Ok(Vec::new());
         };
-        let Some((elements, _)) = parse_jt_element_sequence(&inflated) else {
+        let Some((elements, _)) = inflated.elements() else {
             return Ok(Vec::new());
         };
-        for (ordinal, element) in elements.into_iter().enumerate() {
+        for (ordinal, element) in elements.iter().enumerate() {
             if element.object_type_id != TRI_STRIP_SHAPE_NODE_TYPE {
                 continue;
             }
             if element.object_base_type != 2 {
                 return Ok(Vec::new());
             }
-            let Some(node) = parse_jt9_tri_strip_shape_node_body(element.body) else {
+            let Some(node) =
+                parse_jt9_tri_strip_shape_node_body(&inflated.bytes[element.body.clone()])
+            else {
                 return Ok(Vec::new());
             };
 

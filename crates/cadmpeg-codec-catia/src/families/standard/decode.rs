@@ -5285,12 +5285,23 @@ fn admit_relaxed_surface_edge_endpoints<'a>(
             relaxed_surface_edges[edge] = true;
         }
     }
+    let mut edges_by_face = HashMap::<usize, Vec<usize>>::new();
+    if !newly_admitted_memberships.is_empty() {
+        for (edge, support) in supports.iter().enumerate() {
+            let [a, b] = support.faces;
+            edges_by_face.entry(a).or_default().push(edge);
+            if a != b {
+                edges_by_face.entry(b).or_default().push(edge);
+            }
+        }
+    }
     for (face, pi) in newly_admitted_memberships {
         let Some(pos) = points.get(pi).map(|point| point.position().get()) else {
             continue;
         };
-        for (edge, support) in supports.iter().enumerate() {
-            if !support.faces.contains(&face) || endpoint_candidates[edge].contains(&pi) {
+        for &edge in edges_by_face.get(&face).into_iter().flatten() {
+            let support = &supports[edge];
+            if endpoint_candidates[edge].contains(&pi) {
                 continue;
             }
             let other_face = if support.faces[0] == face {
@@ -8594,45 +8605,29 @@ fn resolve_standard_endpoint_pairs_within_tolerance(
 fn standard_curve_edge_classes(
     supports: &[crate::families::standard::records::StandardCurveSupport],
 ) -> Vec<usize> {
-    let mut classes = Vec::new();
+    let mut classes = Vec::with_capacity(supports.len());
+    let mut first = HashMap::new();
 
     for (edge, support) in supports.iter().enumerate() {
         let mut support_faces = support.faces;
         support_faces.sort_unstable_by(Ord::cmp);
-        let mut found = None;
-        for (index, candidate) in supports[..edge].iter().enumerate() {
-            let mut candidate_faces = candidate.faces;
-            candidate_faces.sort_unstable_by(Ord::cmp);
-            if candidate_faces == support_faces
-                && match (&candidate.geometry, &support.geometry) {
-                    (
-                        crate::families::standard::records::StandardCurveGeometry::Circle {
-                            center: left_center,
-                            radius: left_radius,
-                        },
-                        crate::families::standard::records::StandardCurveGeometry::Circle {
-                            center: right_center,
-                            radius: right_radius,
-                        },
-                    ) => {
-                        left_center.x.to_bits() == right_center.x.to_bits()
-                            && left_center.y.to_bits() == right_center.y.to_bits()
-                            && left_center.z.to_bits() == right_center.z.to_bits()
-                            && left_radius.get().to_bits() == right_radius.get().to_bits()
-                    }
-                    (
-                        crate::families::standard::records::StandardCurveGeometry::Line,
-                        crate::families::standard::records::StandardCurveGeometry::Line,
-                    ) => true,
-                    _ => false,
-                }
-            {
-                found = Some(index);
-                break;
+        let geometry = match &support.geometry {
+            crate::families::standard::records::StandardCurveGeometry::Circle {
+                center,
+                radius,
+            } => Some([
+                center.x.to_bits(),
+                center.y.to_bits(),
+                center.z.to_bits(),
+                radius.get().to_bits(),
+            ]),
+            crate::families::standard::records::StandardCurveGeometry::Line => None,
+            crate::families::standard::records::StandardCurveGeometry::Bspline => {
+                classes.push(edge);
+                continue;
             }
-        }
-        let class = found.map_or(edge, |candidate| classes[candidate]);
-        classes.push(class);
+        };
+        classes.push(*first.entry((support_faces, geometry)).or_insert(edge));
     }
     classes
 }
@@ -11044,7 +11039,7 @@ mod circle_axis_tests {
 
     #[test]
     fn refine_planar_circle_intersection_vertices_marks_derived_and_charges_loss() {
-        use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey, FieldName};
+        use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey};
         use cadmpeg_ir::document::CadIr;
         use cadmpeg_ir::geometry::Surface;
         use cadmpeg_ir::ids::SurfaceId;
@@ -11124,7 +11119,7 @@ mod circle_axis_tests {
                 .get(&key)
                 .and_then(|note| note
                     .fields()
-                    .get(&FieldName::from_static("position"))
+                    .get(&cadmpeg_ir::field_name!("position"))
                     .copied()),
             Some(Exactness::Derived)
         );

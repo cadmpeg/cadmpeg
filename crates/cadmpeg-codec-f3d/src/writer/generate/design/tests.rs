@@ -215,9 +215,7 @@ fn write_bytes_as(ir: &CadIr, missing_states: MissingStateForm) -> (ExportReport
         .plan(EncodeInput::new(ir, None).with_missing_states(missing_states))
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("the writer writes the design scope");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     crate::test_support::assert_decodes_back(&report, decoded.report());
     (report, decoded.into_parts().0, bytes)
 }
@@ -1649,12 +1647,14 @@ fn a_base_feature_design_checks_a_body_visibility_before_it_rekeys_the_bodies() 
                 entity_suffix: 42,
                 browser_node_entity: 43,
                 visible: true,
+                display: None,
             },
         )
         .unwrap()];
     let mut bytes = Cursor::new(Vec::new());
     super::super::attempt(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &ir,
         &super::super::AttemptForm {
             write_design: false,

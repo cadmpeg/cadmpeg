@@ -49,6 +49,10 @@ fn bounded_rotation_reads_angular_literals_in_angular_slots() {
         assert!((actual - expected).abs() < 1.0e-12);
     }
     assert_eq!(consumed, body.len());
+    body.extend_from_slice(&[0xf7, 0x17]);
+    let (_, _, consumed) = super::bounded_rotation_envelope(&body, &scalar::ScalarCache::default())
+        .expect("bounded rotation envelope with entity reference");
+    assert_eq!(consumed, body.len());
 }
 
 #[test]
@@ -326,9 +330,14 @@ fn numerical_followup_radial_sample_must_match_encoded_radius() {
 }
 
 #[test]
-fn coordinate_axis_admission_requires_an_exact_coordinate_axis() {
+fn coordinate_axis_admission_tolerates_roundoff_only() {
     assert_eq!(super::exact_coordinate_axis([-1.0, 0.0, 0.0]), Some(0));
     assert_eq!(super::exact_coordinate_axis([0.0, 1.0, 0.0]), Some(1));
-    assert_eq!(super::exact_coordinate_axis([-1.0, -1.0e-15, 0.0]), None);
+    // Stored rotation components carry floating-point roundoff: a residue
+    // within the surface-agreement tolerance still names the coordinate axis.
+    assert_eq!(super::exact_coordinate_axis([-1.0, -1.0e-15, 0.0]), Some(0));
+    assert_eq!(super::exact_coordinate_axis([0.0, 1.0, 1.0e-12]), Some(1));
+    // A residue beyond the tolerance, or a tilted axis, names no axis.
+    assert_eq!(super::exact_coordinate_axis([-1.0, -1.0e-7, 0.0]), None);
     assert_eq!(super::exact_coordinate_axis([0.5, 0.5, 0.707]), None);
 }

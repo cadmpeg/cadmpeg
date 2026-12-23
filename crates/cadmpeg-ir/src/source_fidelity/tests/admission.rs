@@ -284,7 +284,9 @@ fn complete_sidecar_admission_checks_inline_and_digest_extents() {
     assert!(RetainedSourceRecord::from_bytes(
         SourceOwner::Root,
         u64::MAX,
-        crate::source_fidelity::RetainedBytes::Inline { data: vec![1] }
+        crate::source_fidelity::RetainedBytes::Inline {
+            data: vec![1].into(),
+        }
     )
     .is_err());
     assert!(RetainedSourceRecord::from_bytes(
@@ -459,7 +461,7 @@ fn failed_existing_native_admission_leaves_both_destinations_unchanged() {
         .expect("test context");
     let mut ir = CadIr::empty();
     ir.native
-        .namespace_mut(crate::codec_id!("synthetic"))
+        .namespace_any_mut(crate::codec_id!("synthetic"))
         .set_arena(
             &crate::native::test_ctx(),
             "unknowns",

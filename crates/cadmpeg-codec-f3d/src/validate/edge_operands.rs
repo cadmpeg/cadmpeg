@@ -22,24 +22,35 @@ pub(super) fn validate_edge_operands<'a>(
     let records_by_index = &ctx.records_by_index;
     let recipes_by_id = &ctx.recipes_by_id;
     let scopes_by_index = &ctx.scopes_by_index;
-    let historical_candidates_retained = history::projection_was_finalized(&native.asm_histories)
-        || ctx.ir.fragment && native.asm_histories.is_empty();
+    let without_histories = ctx.ir.fragment && native.asm_histories.is_empty();
     let mut edge_operand_slots = HashSet::new();
     let mut edge_operand_records = HashSet::new();
-    let mut expected_edge_operands =
-        reload_native_arena(ctx.decode, ctx.ir, "design_edge_operands")?;
-    let expected_face_boundaries =
-        history::edge_operand_history::bind_edge_operand_history_candidates(
-            &mut expected_edge_operands,
-            &native.design_parameter_scopes,
-            &native.construction_recipes,
-            history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-            scope_histories,
-        )?;
+    let mut expected_face_boundaries = Vec::new();
+    let expected_edge_operands = ctx.documents.bind(
+        reload_native_arena::<records::topology::edge_identity::DesignEdgeOperand>(
+            ctx.decode,
+            ctx.token,
+            ctx.ir,
+            "design_edge_operands",
+        )?,
+        |operand| &operand.id,
+        |operands, histories| {
+            expected_face_boundaries.extend(
+                history::edge_operand_history::bind_edge_operand_history_candidates(
+                    operands,
+                    &native.design_parameter_scopes,
+                    &native.construction_recipes,
+                    history::binding_histories::BindingHistories::Shared(histories),
+                    scope_histories,
+                )?,
+            );
+            Ok::<_, CodecError>(())
+        },
+    )?;
     validate_face_boundaries(
         ctx,
         findings,
-        (!historical_candidates_retained).then_some(expected_face_boundaries.as_slice()),
+        (!without_histories).then_some(expected_face_boundaries.as_slice()),
     );
     let expected_edge_operands = expected_edge_operands
         .iter()
@@ -47,6 +58,8 @@ pub(super) fn validate_edge_operands<'a>(
         .collect::<std::collections::HashMap<_, _>>();
     for operand in &native.design_edge_operands {
         let native_stream = design_stream(&operand.id);
+        let historical_candidates_retained =
+            without_histories || ctx.documents.is_finalized(&operand.id);
         let scope = scopes_by_index.get(&(native_stream, operand.scope_record_index));
         let header = records_by_index.get(&(native_stream, operand.record_index()));
         let recipe = recipes_by_id.get(operand.recipe_id.as_str());
@@ -91,6 +104,14 @@ pub(super) fn validate_edge_operands<'a>(
                     && group.scope_record_index == operand.scope_record_index
                     && group.members().last().map(|member| &member.value)
                         == Some(&operand.record_index())
+            })
+            || scope.is_some_and(|scope| {
+                scope
+                    .rectangular_pattern_construction()
+                    .and_then(|construction| construction.directions().last())
+                    .is_some_and(|direction| {
+                        direction.selection_record_index == operand.record_index()
+                    })
             });
         let valid = scope.is_some_and(|scope| {
             design::decode::operands::edge_operands::has_edge_recipe_operands(&scope.kind())
@@ -101,11 +122,16 @@ pub(super) fn validate_edge_operands<'a>(
         }) && header.is_some_and(|header| {
             header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
         }) && (operand
-            .record_index()
-            .checked_add(scope.map_or(4, |scope| {
-                design::decode::operands::edge_operands::edge_recipe_terminal_delta(&scope.kind())
-            }))
-            .is_some_and(|expected_offset| operand.next_record_index == expected_offset)
+            .next_record_index
+            .checked_sub(operand.record_index())
+            .is_some_and(|delta| {
+                scope.map_or(delta == 4, |scope| {
+                    design::decode::operands::edge_operands::edge_recipe_terminal_delta_admitted(
+                        &scope.kind(),
+                        delta,
+                    )
+                })
+            })
             || terminal_group_member)
             && operand
                 .recipe_prefix_offset()
@@ -156,8 +182,8 @@ pub(super) fn validate_edge_operands<'a>(
 /// that state and its face slot, and is named by at least one reference
 /// context. Each context names result-state boundaries of its result faces and
 /// preceding-state boundaries of its preceding and support faces, in face
-/// order. `expected` holds the boundaries re-derived from retained historical
-/// topology, when the projection still retains it.
+/// order. `expected` holds the boundaries re-derived from the historical
+/// topology of each document that still retains it.
 pub(super) fn validate_face_boundaries<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -265,9 +291,10 @@ pub(super) fn validate_face_boundaries<'a>(
             AsmFaceBoundary::identity(&state.id, state.byte_offset, boundary.face_slot).as_deref()
                 == Some(boundary.id.as_str())
         }) && referenced.contains(boundary.id.as_str())
-            && expected
-                .as_ref()
-                .is_none_or(|expected| expected.get(boundary.id.as_str()) == Some(&boundary));
+            && expected.as_ref().is_none_or(|expected| {
+                ctx.documents.is_finalized(&boundary.id)
+                    || expected.get(boundary.id.as_str()) == Some(&boundary)
+            });
         if !valid {
             push_constant_finding(
                 findings,
@@ -285,19 +312,29 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
     scope_histories: &HashMap<String, String>,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
-    let mut expected = reload_native_arena::<
-        records::feature::work_geometry::DesignEdgeTreatmentVertexOperand,
-    >(ctx.decode, ctx.ir, "design_edge_treatment_vertex_operands")?;
+    let mut expected =
+        reload_native_arena::<records::feature::work_geometry::DesignEdgeTreatmentVertexOperand>(
+            ctx.decode,
+            ctx.token,
+            ctx.ir,
+            "design_edge_treatment_vertex_operands",
+        )?;
     for operand in &mut expected {
         for reference in &mut operand.recipe.recipe_references {
             ctx.recipe_tags.bind(reference, &operand.id);
         }
     }
-    history::vertex_recipes::bind_edge_treatment_vertex_history(
-        &mut expected,
-        &native.design_parameter_scopes,
-        &native.asm_histories,
-        scope_histories,
+    let expected = ctx.documents.bind(
+        expected,
+        |operand| &operand.id,
+        |operands, histories| {
+            history::vertex_recipes::bind_edge_treatment_vertex_history(
+                operands,
+                &native.design_parameter_scopes,
+                histories,
+                scope_histories,
+            )
+        },
     )?;
     let expected = expected
         .iter()
@@ -354,7 +391,8 @@ pub(super) fn validate_edge_treatment_vertex_operands<'a>(
 
 /// Report Fillet/Chamfer edge groups with incomplete selection operands. The
 /// groups are design-intent records, so a document without them has nothing
-/// to check.
+/// to check. An unclosed group stands for the selection group; each closed
+/// group must still be backed.
 pub(super) fn validate_edge_treatment_groups<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
@@ -382,7 +420,8 @@ pub(super) fn validate_edge_treatment_groups<'a>(
                     && group.scope_record_index == scope.record_index
             })
             .peekable();
-        let complete = groups.peek().is_some()
+        let complete = (groups.peek().is_some()
+            || !scope.unclosed_construction_operand_groups.is_empty())
             && groups.all(|group| {
                 let recipe_backed =
                     group

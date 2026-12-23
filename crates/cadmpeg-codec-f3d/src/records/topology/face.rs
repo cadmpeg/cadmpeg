@@ -17,6 +17,9 @@ use crate::records::serde_column::SliceColumn;
 use cadmpeg_ir::ids::FaceId;
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
+use std::hash::Hash;
 
 cadmpeg_core::named_optional_field!(deserialize_placement_face_slot, i64, "placement_face_slot");
 cadmpeg_core::named_optional_field!(
@@ -70,6 +73,8 @@ pub(crate) struct DesignFaceOperand {
     pub(crate) recipe_program: Vec<i32>,
     /// Ordered nodes partitioning the program after its three-word header.
     pub(crate) recipe_nodes: Vec<DesignFaceRecipeNode>,
+    /// Decode-only diagnostic, omitted from the wire representation.
+    pub(crate) recipe_search_exhaustions: u32,
     /// Active solved faces carrying the recipe's persistent Design reference.
     pub(crate) candidate_faces: Vec<FaceId>,
     /// Candidate faces not explicitly named as topology context by a prefix
@@ -141,6 +146,7 @@ impl Clone for DesignFaceOperand {
             recipe_program_offset: self.recipe_program_offset,
             recipe_program: self.recipe_program.clone(),
             recipe_nodes: self.recipe_nodes.clone(),
+            recipe_search_exhaustions: self.recipe_search_exhaustions,
             candidate_faces: self.candidate_faces.clone(),
             unreferenced_candidate_faces: self.unreferenced_candidate_faces.clone(),
             alternate_selector_candidate_faces: self.alternate_selector_candidate_faces.clone(),
@@ -300,6 +306,7 @@ impl DesignFaceOperand {
             recipe_program_offset: draft.recipe_program_offset,
             recipe_program: draft.recipe_program,
             recipe_nodes: draft.recipe_nodes,
+            recipe_search_exhaustions: 0,
             candidate_faces: draft.candidate_faces,
             unreferenced_candidate_faces: draft.unreferenced_candidate_faces,
             alternate_selector_candidate_faces: draft.alternate_selector_candidate_faces,
@@ -986,30 +993,55 @@ pub(crate) struct DesignFaceRecipeStructure {
 /// The zero-based prefix-operand ordinal of each recipe reference, or `None`
 /// when a packed-token reference has no preceding operand to extend.
 pub(crate) fn prefix_operand_ordinals(references: &[DesignRecipeReference]) -> Option<Vec<usize>> {
-    let mut fields = Vec::<((u64, u64), usize)>::new();
-    let mut ordinals = Vec::new();
-    let mut operand_count = 0;
-    for reference in references {
+    #[cfg(test)]
+    PREFIX_NUMBERING_COUNT.set(PREFIX_NUMBERING_COUNT.get() + 1);
+    field_ordinals(references.iter().map(|reference| {
         // The names of one counted operand share its ordinal.
         let field = reference.operand_offset.map_or(
             (reference.selector_offset, reference.token_offset),
             |offset| (offset, offset),
         );
-        let ordinal = if let Some((_, ordinal)) = fields.iter().find(|(other, _)| *other == field) {
-            *ordinal
-        } else {
-            let ordinal = if reference.has_packed_token() {
+        (field, reference.has_packed_token())
+    }))
+}
+
+/// Number `(field, packed)` pairs: a repeated field keeps its ordinal, a new
+/// packed field takes the preceding ordinal, and any other field the next one.
+fn field_ordinals<K: Eq + Hash>(fields: impl Iterator<Item = (K, bool)>) -> Option<Vec<usize>> {
+    let mut known = HashMap::new();
+    let mut ordinals = Vec::new();
+    let mut operand_count = 0;
+    for (field, packed) in fields {
+        let ordinal = match known.entry(field) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => *entry.insert(if packed {
                 *ordinals.last()?
             } else {
                 operand_count += 1;
                 operand_count - 1
-            };
-            fields.push((field, ordinal));
-            ordinal
+            }),
         };
         ordinals.push(ordinal);
     }
     Some(ordinals)
+}
+
+/// The number of prefix operands that `ordinals` numbers.
+pub(crate) fn prefix_operand_count(ordinals: &[usize]) -> usize {
+    ordinals.iter().max().map_or(0, |ordinal| ordinal + 1)
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static PREFIX_NUMBERING_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often `work` numbers the prefix operands of a recipe on this thread.
+#[cfg(test)]
+pub(crate) fn count_prefix_numberings(work: impl FnOnce()) -> usize {
+    let before = PREFIX_NUMBERING_COUNT.get();
+    work();
+    PREFIX_NUMBERING_COUNT.get() - before
 }
 
 impl DesignFaceRecipeNode {
@@ -1033,10 +1065,20 @@ impl DesignFaceRecipeStructure {
         &self,
         references: &[DesignRecipeReference],
     ) -> bool {
-        let Some(ordinals) = prefix_operand_ordinals(references) else {
-            return false;
-        };
-        let operand_count = ordinals.iter().max().map_or(0, |ordinal| ordinal + 1);
+        prefix_operand_ordinals(references).is_some_and(|ordinals| {
+            self.has_boundary_edge_ordinals_below(prefix_operand_count(&ordinals))
+        })
+    }
+
+    /// `has_valid_operand_ordinals` for a recipe of `operand_count` prefix
+    /// operands.
+    pub(crate) fn has_operand_ordinals_below(&self, operand_count: usize) -> bool {
+        self.sides.len() == 2 && self.has_boundary_edge_ordinals_below(operand_count)
+    }
+
+    /// `has_valid_boundary_edge_ordinals` for a recipe of `operand_count`
+    /// prefix operands.
+    pub(crate) fn has_boundary_edge_ordinals_below(&self, operand_count: usize) -> bool {
         let in_range =
             |value: i32| usize::try_from(value).is_ok_and(|ordinal| ordinal < operand_count);
         matches!(self.prelude[1], 1 | 2)

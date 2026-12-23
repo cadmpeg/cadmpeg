@@ -310,6 +310,8 @@ struct Builder<'s, 'l, 'c, 'a> {
     appearances: BTreeSet<String>,
     /// Material prims written as physical materials.
     physical_materials: BTreeSet<String>,
+    colliders: BTreeSet<cadmpeg_ir::ids::ColliderId>,
+    assets: BTreeSet<cadmpeg_ir::assets::AssetId>,
     /// Definitions that own a body.
     bodied: BTreeSet<String>,
     /// Definitions whose geometry is a mesh.
@@ -353,6 +355,8 @@ pub(crate) fn build<'a>(
         prototypes: BTreeMap::new(),
         appearances: BTreeSet::new(),
         physical_materials: BTreeSet::new(),
+        colliders: BTreeSet::new(),
+        assets: BTreeSet::new(),
         bodied: BTreeSet::new(),
         meshed: BTreeSet::new(),
         pending_joints: Vec::new(),
@@ -653,6 +657,11 @@ impl Builder<'_, '_, '_, '_> {
                 }
             }
         }
+        if let Some(owner) = owner {
+            if self.primitive_collider(prim, owner, &placement)? {
+                return Ok(false);
+            }
+        }
         let definition = self.definition_key(prim);
         let visibility = crate::schema::token(prim, "visibility", &mut self.issues);
         let purpose = crate::schema::token(prim, "purpose", &mut self.issues);
@@ -722,8 +731,12 @@ impl Builder<'_, '_, '_, '_> {
             self.admit("usd_occurrence")?;
         }
         for child in prim.children.clone() {
-            if folded {
-                break;
+            if folded
+                && !stage.prims.get(child).is_some_and(|child| {
+                    crate::schema::physics::is_primitive_collider(child, &mut self.issues)
+                })
+            {
+                continue;
             }
             self.prim(child, Some(&definition), &world)?;
         }
@@ -781,26 +794,24 @@ impl Builder<'_, '_, '_, '_> {
         let bodies = match (role, self.folded.get(&prim.path).copied()) {
             (Role::Group, Some(source)) => {
                 let stage = self.stage;
-                let fallbacks: Vec<usize> = prim
-                    .children
-                    .iter()
-                    .copied()
-                    .filter(|child| *child != source)
-                    .collect();
+                let mut fallbacks = Vec::new();
+                for child in prim.children.iter().copied() {
+                    let primitive = stage.prims.get(child).is_some_and(|child| {
+                        crate::schema::physics::is_primitive_collider(child, &mut self.issues)
+                    });
+                    if child != source && !primitive {
+                        fallbacks.push(child);
+                    }
+                }
                 match stage.prims.get(source) {
                     Some(source_prim) => {
+                        let start = self.ir.geometry.bodies.len();
                         let bodies = self.brep_array(source_prim, &fallbacks, key, true)?;
                         let local = local_transform(source_prim, &mut self.issues)
                             .ok()
                             .filter(|local| local.matrix != IDENTITY)
                             .and_then(|local| self.transform(&local.matrix));
-                        for body in self
-                            .ir
-                            .geometry
-                            .bodies
-                            .iter_mut()
-                            .filter(|body| bodies.contains(&body.id))
-                        {
+                        for body in &mut self.ir.geometry.bodies[start..] {
                             body.transform = local;
                             body.name = Some(definition_name(prim, key).to_owned());
                         }
@@ -1333,7 +1344,7 @@ impl Builder<'_, '_, '_, '_> {
                 }
             };
             let asset = crate::ids::asset(&identity);
-            if !self.ir.model.assets.iter().any(|known| known.id == asset) {
+            if self.assets.insert(asset.clone()) {
                 let content = match resource {
                     Resource::Embedded { package, name, .. } => {
                         let bytes = package.snapshot.open(self.ctx, &name)?.window().to_vec();

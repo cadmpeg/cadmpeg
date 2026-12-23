@@ -9,9 +9,20 @@ fn with_jt_context<T>(
     crate::test_support::with_decode_context_over(container.data.as_ref(), |_| {}, run)
 }
 
+/// The high-degree lanes among the topology packets of `representation`.
+fn bounded_lane_count(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    work_bound: &crate::jt::ArithmeticWorkBound,
+    representation: &[u8],
+    bindings: u64,
+) -> Result<Option<usize>, cadmpeg_core::CodecError> {
+    let frames = super::jt9_topology_packet_frames(ctx, work_bound, representation, bindings)?;
+    Ok(frames.map(|frames| frames.len() - 23))
+}
+
 fn high_degree_lane_count(representation: &[u8], bindings: u64) -> Option<usize> {
     crate::test_support::with_decode_context(|ctx| {
-        super::jt9_topology_high_degree_lane_count(
+        bounded_lane_count(
             ctx,
             &crate::jt::ArithmeticWorkBound::default(),
             representation,
@@ -428,7 +439,12 @@ fn display_jt_index_requires_every_declared_header() {
         );
         assert_eq!(documents[0].toc_entries[0].attributes, [0, 0, 0, 1]);
         let segments = with_jt_context(&container, |ctx| {
-            super::display_jt_segments(ctx, &container, &documents)
+            super::display_jt_segments(
+                &mut super::DisplayJtInflations::new(),
+                ctx,
+                &container,
+                &documents,
+            )
         })
         .unwrap();
         assert_eq!(segments.len(), 1);
@@ -468,6 +484,7 @@ fn display_jt_index_requires_every_declared_header() {
         });
         assert!(
             with_jt_context(&cross_entry, |ctx| super::display_jt_segments(
+                &mut super::DisplayJtInflations::new(),
                 ctx,
                 &cross_entry,
                 &documents
@@ -477,7 +494,12 @@ fn display_jt_index_requires_every_declared_header() {
         );
 
         let (compressed_elements, sequences) = with_jt_context(&container, |ctx| {
-            super::display_jt_compressed_element_sequences(ctx, &container, &segments)
+            super::display_jt_compressed_element_sequences(
+                &mut super::DisplayJtInflations::new(),
+                ctx,
+                &container,
+                &segments,
+            )
         })
         .unwrap();
         assert_eq!(compressed_elements.len(), 1);
@@ -496,6 +518,7 @@ fn display_jt_index_requires_every_declared_header() {
         );
         assert!(
             with_jt_context(&malformed_compression, |ctx| super::display_jt_segments(
+                &mut super::DisplayJtInflations::new(),
                 ctx,
                 &malformed_compression,
                 &documents
@@ -687,7 +710,12 @@ fn display_jt_shape_lod_binding_resolves_property_table_segment_reference() {
         source_offset: 0,
     };
     let bindings = with_jt_context(&container, |ctx| {
-        super::display_jt_shape_lod_bindings(ctx, &container, &[scene, shape])
+        super::display_jt_shape_lod_bindings(
+            &mut super::DisplayJtInflations::new(),
+            ctx,
+            &container,
+            &[scene, shape],
+        )
     })
     .unwrap();
     assert_eq!(bindings.len(), 1);
@@ -1346,7 +1374,7 @@ fn jt9_topology_lookahead_returns_packet_nesting_refusal() {
             policy.limits.max_recursion_depth = 0;
         },
         |ctx| {
-            let error = super::jt9_topology_high_degree_lane_count(
+            let error = bounded_lane_count(
                 ctx,
                 &crate::jt::ArithmeticWorkBound::default(),
                 &representation,
@@ -1385,15 +1413,11 @@ fn jt9_lane_search_probes_past_the_lanes_mark_the_bound_only_on_failure() {
         assert!(probe.reached());
 
         let bound = crate::jt::ArithmeticWorkBound::default();
-        let lane_count =
-            super::jt9_topology_high_degree_lane_count(ctx, &bound, &representation, bindings)
-                .unwrap();
+        let lane_count = bounded_lane_count(ctx, &bound, &representation, bindings).unwrap();
         assert_eq!(lane_count, Some(1));
         assert!(!bound.reached());
 
-        let lane_count =
-            super::jt9_topology_high_degree_lane_count(ctx, &bound, &representation, bindings + 1)
-                .unwrap();
+        let lane_count = bounded_lane_count(ctx, &bound, &representation, bindings + 1).unwrap();
         assert_eq!(lane_count, None);
         assert!(bound.reached());
     });
@@ -1838,6 +1862,7 @@ fn jt9_topology_packets_retain_decoded_primal_values() {
             &crate::jt::ArithmeticWorkBound::default(),
             &container,
             &elements,
+            &[],
         )
         .expect("compute the display JT topology packet sequences")
     })
@@ -1874,7 +1899,7 @@ fn display_jt_lane_above_the_arithmetic_work_bound_reports_its_loss() {
         .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
         .expect("a bounded JT lane is not a decode error");
 
-    let namespace = result.ir().native.namespace("nx").expect("NX records");
+    let namespace = result.ir().native.namespace_any("nx").expect("NX records");
     assert!(!namespace.arenas()["display_jt_shape_lod_elements"].is_empty());
     assert!(namespace
         .arenas()

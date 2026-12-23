@@ -104,24 +104,24 @@ pub(crate) fn bind_scalar_operands_beside(
                 "Sketch geometry after a picture object uses the enclosing feature interval (EV-165).",
             ));
         }
-        for (index, &(start, feature_id)) in starts.iter().enumerate() {
-            let end = starts.get(index + 1).map(|next| next.0);
-            for entity in lane.sketch_entities.iter_mut().filter(|entity| {
-                entity.offset() > start && end.is_none_or(|end| entity.offset() < end)
-            }) {
-                entity.feature_ref = Some(feature_id.to_owned());
+        let owner = |offset| {
+            let after = starts.partition_point(|&(start, _)| start <= offset);
+            let &(start, id) = starts.get(after.checked_sub(1)?)?;
+            (start < offset).then(|| id.to_owned())
+        };
+        for entity in &mut lane.sketch_entities {
+            if let Some(id) = owner(entity.offset()) {
+                entity.feature_ref = Some(id);
             }
-            for reference in lane.references.iter_mut().filter(|reference| {
-                reference.offset > start && end.is_none_or(|end| reference.offset < end)
-            }) {
-                reference.feature_ref = Some(feature_id.to_owned());
+        }
+        for reference in &mut lane.references {
+            if let Some(id) = owner(reference.offset) {
+                reference.feature_ref = Some(id);
             }
-            for scalar in lane
-                .scalars
-                .iter_mut()
-                .filter(|scalar| scalar.offset > start && end.is_none_or(|end| scalar.offset < end))
-            {
-                scalar.feature_ref = Some(feature_id.to_owned());
+        }
+        for scalar in &mut lane.scalars {
+            if let Some(id) = owner(scalar.offset) {
+                scalar.feature_ref = Some(id);
             }
         }
         bind_detached_legacy_sketch_objects(ctx, histories, &represented_sketches, lane)?;
@@ -144,8 +144,7 @@ pub(crate) fn bind_scalar_operands_beside(
                 continue;
             }
             let child_end = starts
-                .iter()
-                .find(|(offset, _)| offset > child_start)
+                .get(starts.partition_point(|(offset, _)| offset <= child_start))
                 .map(|(offset, _)| *offset);
             for scalar in lane.scalars.iter_mut().filter(|scalar| {
                 scalar.offset > *child_start

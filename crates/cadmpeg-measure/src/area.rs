@@ -273,6 +273,12 @@ fn crease_shift(
         };
         let period = nurbs.periods[axis];
         let distance = |values: &[f64], x: f64| {
+            let values = if period.is_none() {
+                let mid = values.partition_point(|&v| v < x);
+                &values[mid.max(1) - 1..(mid + 1).min(values.len())]
+            } else {
+                values
+            };
             values
                 .iter()
                 .map(|value| {
@@ -286,7 +292,7 @@ fn crease_shift(
         for t in piece.knot_crossings(eval, chart, axis)? {
             let sample = piece.sample(eval, chart, t)?;
             let off = distance(&creases, sample.uv[axis]);
-            if off > distance(&knots, sample.uv[axis]) {
+            if off > distance(knots, sample.uv[axis]) {
                 continue;
             }
             let offset = off + sample.uncertainty[axis];
@@ -398,13 +404,13 @@ fn inner(
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<(f64, f64)> {
-    let column = Column::new_with_bases(eval, chart, u, span_bases)?;
+    let column = Column::new_with_bases_in_range(eval, chart, u, span_bases, Some([from, to]))?;
     if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
         return Ok((value, error));
     }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.v_breaks(), nurbs.width(0)),
-        _ => (Vec::new(), 1.0),
+        _ => (&[][..], 1.0),
     };
     let mut charge = |units| eval.charge(units);
     let mut eval_panel = |a: f64, b: f64| eval_gk15_normals(eval, &column, a, b);
@@ -413,7 +419,7 @@ fn inner(
         &mut eval_panel,
         from,
         to,
-        &breaks,
+        breaks,
         Target::inner([scale * scale / width]),
     )?;
     if !integral.converged {
@@ -436,13 +442,13 @@ fn inner_across(
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<(f64, f64)> {
-    let row = Column::across_with_bases(eval, chart, v, span_bases)?;
+    let row = Column::across_with_bases_in_range(eval, chart, v, span_bases, Some([from, to]))?;
     if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
         return Ok((value, error));
     }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-        _ => (Vec::new(), 1.0),
+        _ => (&[][..], 1.0),
     };
     let mut charge = |units| eval.charge(units);
     let mut eval_panel = |a: f64, b: f64| eval_gk15_normals(eval, &row, a, b);
@@ -451,7 +457,7 @@ fn inner_across(
         &mut eval_panel,
         from,
         to,
-        &breaks,
+        breaks,
         Target::inner([scale * scale / width]),
     )?;
     if !integral.converged {
@@ -560,13 +566,13 @@ fn inner_coarse(
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<Option<(f64, f64)>> {
-    let column = Column::new_with_bases(eval, chart, u, span_bases)?;
+    let column = Column::new_with_bases_in_range(eval, chart, u, span_bases, Some([from, to]))?;
     if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
         return Ok(Some((value, error)));
     }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.v_breaks(), nurbs.width(0)),
-        _ => (Vec::new(), 1.0),
+        _ => (&[][..], 1.0),
     };
     let mut charge = |units| eval.charge(units);
     let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, &column, a, b);
@@ -575,7 +581,7 @@ fn inner_coarse(
         &mut eval_panel,
         from,
         to,
-        &breaks,
+        breaks,
         Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
         COARSE_INNER_PANELS,
     )?;
@@ -592,13 +598,13 @@ fn inner_across_coarse(
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<Option<(f64, f64)>> {
-    let row = Column::across_with_bases(eval, chart, v, span_bases)?;
+    let row = Column::across_with_bases_in_range(eval, chart, v, span_bases, Some([from, to]))?;
     if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
         return Ok(Some((value, error)));
     }
     let (breaks, width) = match chart {
         Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-        _ => (Vec::new(), 1.0),
+        _ => (&[][..], 1.0),
     };
     let mut charge = |units| eval.charge(units);
     let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, &row, a, b);
@@ -607,7 +613,7 @@ fn inner_across_coarse(
         &mut eval_panel,
         from,
         to,
-        &breaks,
+        breaks,
         Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
         COARSE_INNER_PANELS,
     )?;
@@ -772,7 +778,7 @@ pub(crate) fn domain_area(eval: &Eval<'_, '_>, chart: &Chart<'_>, scale: f64) ->
         &mut integrand,
         u0,
         u1,
-        &nurbs.u_breaks(),
+        nurbs.u_breaks(),
         Target::outer([scale * scale, scale * scale]),
     )?;
     let numeric_error = integral.error[0] + integral.value[1].abs();

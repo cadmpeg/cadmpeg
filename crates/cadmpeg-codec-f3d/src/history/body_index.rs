@@ -152,15 +152,18 @@ mod tests {
             body_regions: vec![AsmHistoricalRelation {
                 owner_ref: 1,
                 member_refs: vec![2],
-            }],
+            }]
+            .into(),
             region_shells: vec![AsmHistoricalRelation {
                 owner_ref: 2,
                 member_refs: vec![3],
-            }],
+            }]
+            .into(),
             shell_faces: vec![AsmHistoricalRelation {
                 owner_ref: 3,
                 member_refs: vec![face],
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         let first = topology(10);

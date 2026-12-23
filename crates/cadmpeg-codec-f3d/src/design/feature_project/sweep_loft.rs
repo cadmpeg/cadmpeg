@@ -6,6 +6,7 @@ use crate::design::sketches::{
 };
 
 use crate::design::feature_project::unique_feature_match;
+use crate::history_records::fast_map::FastSet;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -13,11 +14,25 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
-use std::collections::HashSet;
+
+/// The roles a group that a Loft section-list entry names can have.
+pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
+    DesignOperandRole::PROFILE,
+    DesignOperandRole::ROLE_0X43,
+    DesignOperandRole::ROLE_0X5,
+    DesignOperandRole::ROLE_0X21,
+];
+
+/// The roles of a group that a Loft rail-list entry or the centerline reference
+/// names.
+pub(crate) const LOFT_RAIL_ROLES: [DesignOperandRole; 2] =
+    [DesignOperandRole::ROLE_0X5, DesignOperandRole::ROLE_0X7];
 
 pub(crate) struct LoftGroups<'a> {
     pub(crate) sections: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) rails: Vec<&'a DesignConstructionOperandGroup>,
+    /// The group that the marked reference before the scope body names.
+    pub(crate) centerline: Option<&'a DesignConstructionOperandGroup>,
 }
 
 pub(crate) fn loft_groups<'a>(
@@ -38,13 +53,7 @@ pub(crate) fn loft_groups<'a>(
             .checked_add(1)
             .and_then(group)
             .ok_or("a section-list entry names no construction-operand group of the scope")?;
-        if !matches!(
-            section.role(),
-            DesignOperandRole::PROFILE
-                | DesignOperandRole::ROLE_0X43
-                | DesignOperandRole::ROLE_0X5
-                | DesignOperandRole::ROLE_0X21
-        ) {
+        if !LOFT_SECTION_ROLES.contains(&section.role()) {
             return Err("a section group has a role outside the section roles");
         }
         sections.push(section);
@@ -52,34 +61,34 @@ pub(crate) fn loft_groups<'a>(
     if sections.len() < 2 {
         return Err("the section list names fewer than two sections");
     }
-    let reference_rail = construction
+    let centerline = construction
         .reference_target
         .map(u32::try_from)
         .transpose()
         .map_err(|_| "the offset-33 reference target is not a record index")?;
-    let mut rails = Vec::new();
-    for record in construction
+    let guide = |record: u32| {
+        let guide = group(record)
+            .ok_or("a rail or centerline names no construction-operand group of the scope")?;
+        if LOFT_RAIL_ROLES.contains(&guide.role()) {
+            Ok(guide)
+        } else {
+            Err("a rail or centerline group has a role outside the rail roles")
+        }
+    };
+    let rails = construction
         .rail_groups
         .iter()
         .copied()
-        .chain(reference_rail)
-    {
-        let rail =
-            group(record).ok_or("a rail entry names no construction-operand group of the scope")?;
-        if !matches!(
-            rail.role(),
-            DesignOperandRole::ROLE_0X5 | DesignOperandRole::ROLE_0X7
-        ) {
-            return Err("a rail group has a role outside the rail roles");
-        }
-        rails.push(rail);
-    }
+        .map(guide)
+        .collect::<Result<Vec<_>, _>>()?;
+    let centerline = centerline.map(guide).transpose()?;
     let named = sections
         .iter()
         .chain(&rails)
+        .chain(&centerline)
         .map(|group| group.record_index)
-        .collect::<HashSet<_>>();
-    if named.len() != sections.len() + rails.len() {
+        .collect::<FastSet<_>>();
+    if named.len() != sections.len() + rails.len() + usize::from(centerline.is_some()) {
         return Err("two list entries name one group");
     }
     let bodies = groups
@@ -98,7 +107,11 @@ pub(crate) fn loft_groups<'a>(
             "the groups that neither list names are not the existing-body group of the operation",
         );
     }
-    Ok(LoftGroups { sections, rails })
+    Ok(LoftGroups {
+        sections,
+        rails,
+        centerline,
+    })
 }
 
 pub(super) fn spatial_sketch_entity_endpoints(
@@ -194,7 +207,7 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
         }
     }
     let close = |a: Point3, b: Point3| (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z) <= tolerance;
-    let mut unused = HashSet::new();
+    let mut unused = FastSet::default();
     for index in 0..edges.len() {
         unused.insert(index);
     }

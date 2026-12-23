@@ -213,6 +213,10 @@ fn decode_stream(
                 sketch_reference: parsed.sketch,
                 source_reference: parsed.source,
                 results,
+                resolved_source: None,
+                resolved_sketch_source: None,
+                sibling_candidates: Vec::new(),
+                sibling_occurrence_records: Vec::new(),
             })
         })();
         match decoded {

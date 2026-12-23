@@ -77,6 +77,7 @@ pub(crate) fn bind_sketch_profiles(
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let headers = indexed_operand_headers(headers);
     let mut losses = Vec::new();
+    let entity_index = OnceCell::new();
     let mut record_offsets = HashMap::<_, OnceCell<_>>::new();
     for scope in scopes.iter_mut().filter(|scope| {
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
@@ -102,23 +103,32 @@ pub(crate) fn bind_sketch_profiles(
             else {
                 continue;
             };
-            let profile =
-                parse_sketch_profile(bytes, stream, ordinal, header, entities).or_else(|| {
-                    if scope.legacy_class_330_profile_member_ordinal() != Some(ordinal) {
-                        return None;
-                    }
-                    parse_sketch_profile_frame(
-                        bytes,
-                        stream,
-                        ordinal,
-                        header,
-                        entities,
-                        Some((
-                            scope.record_index,
-                            record_offsets.entry(entry.name.as_str()).or_default(),
-                        )),
-                    )
-                });
+            let profile = parse_indexed_frame(
+                bytes,
+                stream,
+                ordinal,
+                header,
+                entities,
+                &entity_index,
+                None,
+            )
+            .or_else(|| {
+                if scope.legacy_class_330_profile_member_ordinal() != Some(ordinal) {
+                    return None;
+                }
+                parse_indexed_frame(
+                    bytes,
+                    stream,
+                    ordinal,
+                    header,
+                    entities,
+                    &entity_index,
+                    Some((
+                        scope.record_index,
+                        record_offsets.entry(entry.name.as_str()).or_default(),
+                    )),
+                )
+            });
             let Some(profile) = profile else {
                 continue;
             };
@@ -238,6 +248,29 @@ pub(super) fn parse_sketch_profile_frame(
     entities: &[DesignEntityHeader],
     legacy: Option<(u32, &OnceCell<IndexedRecordOffsets>)>,
 ) -> Option<DesignSketchProfileOperand> {
+    parse_indexed_frame(
+        bytes,
+        stream,
+        scope_reference_ordinal,
+        header,
+        entities,
+        &OnceCell::new(),
+        legacy,
+    )
+}
+type EntityIndex<'a> = (
+    HashMap<(&'a str, u64), Option<&'a str>>,
+    HashMap<&'a str, Option<&'a str>>,
+);
+fn parse_indexed_frame<'a>(
+    bytes: &[u8],
+    stream: &str,
+    scope_reference_ordinal: u32,
+    header: &DesignRecordHeader,
+    entities: &'a [DesignEntityHeader],
+    index: &OnceCell<EntityIndex<'a>>,
+    legacy: Option<(u32, &OnceCell<IndexedRecordOffsets>)>,
+) -> Option<DesignSketchProfileOperand> {
     if legacy.is_some() && header.class_tag.as_str() != "272" {
         return None;
     }
@@ -353,36 +386,34 @@ pub(super) fn parse_sketch_profile_frame(
             bytes[tail + nested_one_at - 1] != 0,
         ]);
     }
-    let mut matches = entities.iter().filter(|entity| {
-        native_stream(&entity.id) == Some(stream)
-            && entity.in_sketch_module()
-            && entity.entity_id.suffix() == entity_suffix
-    });
-    let (entity_id_text, sketch_absent) = match matches.next() {
-        Some(entity) => {
-            if matches.next().is_some() {
-                return None;
-            }
-            (entity.entity_id.as_str().to_owned(), false)
+    let (ids, prefixes) = index.get_or_init(|| {
+        let mut ids = HashMap::new();
+        let mut prefixes = HashMap::new();
+        for e in entities.iter().filter(|e| e.in_sketch_module()) {
+            let Some(key) = native_stream(&e.id) else {
+                continue;
+            };
+            let id = e.entity_id.as_str();
+            ids.entry((key, e.entity_id.suffix()))
+                .and_modify(|v| *v = None)
+                .or_insert(Some(id));
+            let prefix = id.rsplit_once('_').map(|(p, _)| p);
+            prefixes
+                .entry(key)
+                .and_modify(|v| {
+                    if *v != prefix {
+                        *v = None;
+                    }
+                })
+                .or_insert(prefix);
         }
+        (ids, prefixes)
+    });
+    let (entity_id_text, sketch_absent) = match ids.get(&(stream, entity_suffix)) {
+        Some(Some(id)) => ((*id).to_owned(), false),
+        Some(None) => return None,
         None => {
-            // No Sketch entity carries the suffix. The profile keeps the
-            // stream's one Sketch entity prefix with the stored suffix.
-            let mut prefixes = entities
-                .iter()
-                .filter(|entity| native_stream(&entity.id) == Some(stream))
-                .filter(|entity| entity.in_sketch_module())
-                .map(|entity| {
-                    entity
-                        .entity_id
-                        .as_str()
-                        .rsplit_once('_')
-                        .map(|(prefix, _)| prefix)
-                });
-            let prefix = prefixes.next()??;
-            if prefixes.any(|other| other != Some(prefix)) {
-                return None;
-            }
+            let prefix = prefixes.get(stream).copied().flatten()?;
             (format!("{prefix}_{entity_suffix}"), true)
         }
     };
@@ -718,6 +749,30 @@ pub(crate) fn decode_profile_curve_selections(
     Ok(out)
 }
 
+/// The typed entry kind that is read as the kind `2`, by assumption.
+const ASSUMED_ENTRY_KIND: u32 = 0;
+/// Entry kinds of a typed-reference profile identity record.
+const TYPED_ENTRY_KINDS: &[u32] = &[ASSUMED_ENTRY_KIND, 2];
+/// Entry kinds of a compact-reference profile identity record.
+const COMPACT_ENTRY_KINDS: &[u32] = &[3];
+
+/// The loss of each selection with an entry whose kind is read by assumption.
+pub(crate) fn profile_entry_kind_losses(
+    selections: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
+) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
+    selections.iter().filter_map(|selection| {
+        let kind = selection
+            .regions()
+            .flatten()
+            .flat_map(|loop_| &loop_.entries)
+            .find_map(|entry| entry.assumed_kind)?;
+        Some(crate::loss::F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
+            "Profile selection {} stores curve entries of kind {kind}, which are read as entries of kind 2 (DR-124).",
+            selection.id
+        )))
+    })
+}
+
 pub(super) fn parse_profile_curve_selection_prefix(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -728,7 +783,7 @@ pub(super) fn parse_profile_curve_selection_prefix(
     crate::records::topology::entity_selection::DesignProfileCurveSelection,
     usize,
     usize,
-    u32,
+    &'static [u32],
 )> {
     use crate::records::topology::entity_selection::DesignProfileCurveSelection;
     let Ok(start) = usize::try_from(header.byte_offset) else {
@@ -856,7 +911,11 @@ pub(super) fn parse_profile_curve_selection_prefix(
         },
         identity_end,
         groups_start,
-        if typed { 2 } else { 3 },
+        if typed {
+            TYPED_ENTRY_KINDS
+        } else {
+            COMPACT_ENTRY_KINDS
+        },
     ))
 }
 
@@ -966,12 +1025,12 @@ pub(super) fn parse_profile_curve_selection(
     Option<crate::records::topology::entity_selection::DesignProfileCurveSelection>,
     CodecError,
 > {
-    let Some((mut selection, end, groups_start, entry_kind)) =
+    let Some((mut selection, end, groups_start, entry_kinds)) =
         parse_profile_curve_selection_prefix(bytes, records, group, ordinal, header)
     else {
         return Ok(None);
     };
-    if entry_kind == 3 {
+    if entry_kinds == COMPACT_ENTRY_KINDS {
         let Some(paired_at) = usize::try_from(selection.byte_offset)
             .ok()
             .and_then(|start| start.checked_add(indexed_header::LEN))
@@ -987,7 +1046,7 @@ pub(super) fn parse_profile_curve_selection(
             return Ok(None);
         }
     }
-    let Some(groups) = parse_profile_region_groups(ctx, bytes, groups_start, end, entry_kind)?
+    let Some(groups) = parse_profile_region_groups(ctx, bytes, groups_start, end, entry_kinds)?
     else {
         return Ok(None);
     };
@@ -1002,7 +1061,7 @@ pub(super) const MIN_PROFILE_REGION_BYTES: usize = 49;
 pub(super) fn parse_profile_region(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     view: &mut View<'_>,
-    entry_kind: u32,
+    entry_kinds: &[u32],
 ) -> Result<
     Option<Vec<crate::records::topology::entity_selection::DesignProfileCurveLoop>>,
     CodecError,
@@ -1040,7 +1099,8 @@ pub(super) fn parse_profile_region(
             "F3D profile curve entries",
         )?;
         for entry in &mut loop_.entries {
-            if view.u32_le() != Some(entry_kind) {
+            let kind = field!(view.u32_le());
+            if !entry_kinds.contains(&kind) {
                 return Ok(None);
             }
             let primary_id_offset = cadmpeg_core::decode::u64_from_index(view.position());
@@ -1053,6 +1113,7 @@ pub(super) fn parse_profile_region(
                     field!(view.u32_le()),
                     field!(view.u32_le()),
                 ],
+                assumed_kind: (kind == ASSUMED_ENTRY_KIND).then_some(kind),
             };
             if view.take(8) != Some(&[0; 8][..]) {
                 return Ok(None);
@@ -1072,7 +1133,7 @@ pub(super) fn parse_profile_region_groups(
     bytes: &[u8],
     start: usize,
     end: usize,
-    entry_kind: u32,
+    entry_kinds: &[u32],
 ) -> Result<
     Option<Vec<crate::records::topology::entity_selection::DesignProfileRegionGroup>>,
     CodecError,
@@ -1099,12 +1160,12 @@ pub(super) fn parse_profile_region_groups(
         "F3D profile region groups",
     )?;
     for group in &mut groups {
-        group.region = field!(parse_profile_region(ctx, &mut view, entry_kind)?);
+        group.region = field!(parse_profile_region(ctx, &mut view, entry_kinds)?);
         let count = field!(view.u32_le());
         let count = field!(view.counted(u64::from(count), MIN_PROFILE_REGION_BYTES)).get();
         group.further = ctx.alloc_filled(count, Vec::new(), "F3D profile regions")?;
         for region in &mut group.further {
-            *region = field!(parse_profile_region(ctx, &mut view, entry_kind)?);
+            *region = field!(parse_profile_region(ctx, &mut view, entry_kinds)?);
         }
     }
     Ok((view.remaining() == 0).then_some(groups))

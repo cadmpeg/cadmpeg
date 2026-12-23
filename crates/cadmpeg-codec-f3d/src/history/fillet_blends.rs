@@ -3,8 +3,8 @@
 //! and the binding of `Fillet` and `Chamfer` edges from their transitions.
 
 use super::blend_spine::{
-    blend_spines, cylinder_axes, edge_ends, edge_geometry, edge_points, plane_rows, same_surface,
-    BlendSpine, CylinderAxis, EdgeGeometry,
+    blend_spines, cylinder_axes, edge_ends, edge_geometry, edge_points, plane_rows, BlendSpine,
+    CylinderAxis, EdgeGeometry, SurfaceIndex,
 };
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
@@ -339,6 +339,7 @@ pub(super) fn treatment_faces(
     let input_faces = input.faces.iter().copied().collect::<HashSet<_>>();
     let listed = inserted.iter().copied().collect::<HashSet<_>>();
     let preceding_carriers = super::treatment_candidates::unique_face_carriers(input);
+    let mut surfaces = None;
     for face in &output.faces {
         let carrier = carriers.get(face).copied().flatten()?;
         if !input_surfaces.contains(&carrier)
@@ -351,7 +352,12 @@ pub(super) fn treatment_faces(
                     .get(face)
                     .copied()
                     .flatten()
-                    .is_some_and(|before| same_surface((input, before), (output, carrier)));
+                    .is_some_and(|before| {
+                        let (old, new) = surfaces.get_or_insert_with(|| {
+                            (SurfaceIndex::new(input), SurfaceIndex::new(output))
+                        });
+                        old.matches(before, new, carrier)
+                    });
             if rerecorded {
                 continue;
             }
@@ -861,29 +867,102 @@ pub(crate) fn bind_treatment_edges(
             }
         })
         .collect::<Vec<_>>();
-    let mut gates = states
-        .iter()
-        .enumerate()
-        .filter_map(|(position, state)| {
-            state.map(|state| (state.history, state.previous, (position, None)))
-        })
-        .collect::<Vec<_>>();
-    for (position, states) in candidates.iter().enumerate() {
-        for (candidate, state) in states.iter().enumerate() {
-            gates.push((state.history, state.previous, (position, Some(candidate))));
+    let histories = &*histories;
+    let mut jobs = Vec::new();
+    for (position, (state, candidate_states)) in states.iter().zip(&candidates).enumerate() {
+        if let Some(state) = state {
+            jobs.push((state.history, state.previous, (position, None, *state)));
+        } else {
+            for (candidate, state) in candidate_states.iter().enumerate() {
+                jobs.push((
+                    state.history,
+                    state.previous,
+                    (position, Some(candidate), *state),
+                ));
+            }
         }
     }
-    let mut available = HashSet::new();
-    super::binding_histories::visit_states_oldest_first(
-        histories,
-        gates,
-        |history, previous, job| {
-            if history.topology(previous).is_some() {
-                available.insert(job);
+    let treatments_ref: &[Treatment<'_>] = treatments;
+    let batches = super::binding_histories::visit_histories_with_topology(
+        super::binding_histories::BindingHistories::Shared(histories),
+        jobs,
+        true,
+        |all,
+         history_index,
+         previous_index,
+         input,
+         group,
+         out: &mut Vec<(usize, Option<usize>, _, Vec<LossNote>, GroupBinding)>| {
+            let Some(history) = all.get(history_index) else {
+                return;
+            };
+            let Some(previous_state) = history.states().get(previous_index) else {
+                return;
+            };
+            let mut stepped_outputs: crate::history_records::fast_map::FastMap<
+                usize,
+                Option<AsmHistoricalTopology>,
+            > = crate::history_records::fast_map::FastMap::default();
+            for (position, candidate, state) in group {
+                let Some(output_state) = history.states().get(state.state) else {
+                    continue;
+                };
+                let Some(transition) = output_state.transition.as_ref() else {
+                    continue;
+                };
+                let held_arc;
+                let output = if transition.previous_state_id == Some(previous_state.state_id) {
+                    let entry = stepped_outputs.entry(state.state).or_insert_with(|| {
+                        let mut next = input.clone();
+                        transition
+                            .apply_topology_without_envelopes(&mut next)
+                            .ok()?;
+                        (history.topology_scope
+                            != crate::history_records::AsmTopologyScope::Retained
+                            || next.has_retained_rows())
+                        .then_some(next)
+                    });
+                    let Some(next) = entry.as_ref() else {
+                        continue;
+                    };
+                    next
+                } else {
+                    let Some(arc) = history.topology(output_state) else {
+                        continue;
+                    };
+                    held_arc = arc;
+                    held_arc.as_ref()
+                };
+                let mut bound = treatments_ref[position].clone();
+                let mut local_notes = Vec::new();
+                let binding = bind_treatment_groups(
+                    &mut bound,
+                    state.previous_state_id,
+                    (transition, input, output),
+                    &mut local_notes,
+                );
+                out.push((position, candidate, bound.sets, local_notes, binding));
             }
         },
     );
-    let histories = &*histories;
+    let mut primary_results: crate::history_records::fast_map::FastMap<usize, _> =
+        crate::history_records::fast_map::FastMap::default();
+    let mut candidate_results = crate::history_records::fast_map::FastMap::default();
+    for batch in batches {
+        for (position, candidate, sets, local_notes, binding) in batch {
+            match candidate {
+                None => {
+                    primary_results.insert(position, (sets, local_notes));
+                }
+                Some(idx) => {
+                    candidate_results
+                        .entry(position)
+                        .or_insert_with(Vec::new)
+                        .push((idx, sets, local_notes, binding));
+                }
+            }
+        }
+    }
     let mut notes = Vec::new();
     let mut inferred_scope_histories = Vec::new();
     for (position, ((treatment, state), candidates)) in treatments
@@ -892,49 +971,34 @@ pub(crate) fn bind_treatment_edges(
         .zip(candidates)
         .enumerate()
     {
-        if let Some(state) = state.filter(|_| available.contains(&(position, None))) {
-            let Some((transition, input, output)) = fillet_states(histories, &state) else {
-                continue;
-            };
-            bind_treatment_groups(
-                treatment,
-                state.previous_state_id,
-                (transition, &input, &output),
-                &mut notes,
-            );
+        if state.is_some() {
+            if let Some((sets, mut primary_notes)) = primary_results.remove(&position) {
+                treatment.sets = sets;
+                notes.append(&mut primary_notes);
+            }
             continue;
         }
         // An unbound scope whose state pair several histories hold takes the
         // one history whose blends bind a group and leave every group
         // historical, ranking histories that bind through the covering
         // reading below the others.
+        let mut results_for_pos = candidate_results.remove(&position).unwrap_or_default();
+        results_for_pos.sort_unstable_by_key(|(idx, ..)| *idx);
         let mut resolved = Vec::new();
-        for (candidate, state) in candidates.iter().enumerate() {
-            if !available.contains(&(position, Some(candidate))) {
-                continue;
-            }
-            let Some((transition, input, output)) = fillet_states(histories, state) else {
+        for (candidate, sets, candidate_notes, binding) in results_for_pos {
+            let Some(state) = candidates.get(candidate) else {
                 continue;
             };
-            let mut bound = treatment.clone();
-            let mut candidate_notes = Vec::new();
-            let binding = bind_treatment_groups(
-                &mut bound,
-                state.previous_state_id,
-                (transition, &input, &output),
-                &mut candidate_notes,
-            );
             if binding == GroupBinding::BoundOverlapping {
                 continue;
             }
-            let every_set_historical = bound
-                .sets
+            let every_set_historical = sets
                 .iter()
                 .all(|set| matches!(set.edges, GroupEdges::State { .. }));
             if binding != GroupBinding::Unbound && every_set_historical {
                 resolved.push((
                     state.history,
-                    bound.sets,
+                    sets,
                     candidate_notes,
                     binding == GroupBinding::BoundCovering,
                 ));
@@ -987,25 +1051,6 @@ pub(crate) fn bind_treatment_edges(
         equal_radius_blend_groups,
         inferred_scope_histories,
     }
-}
-
-/// The transition, input topology and output topology of a fillet state.
-pub(super) fn fillet_states<'a>(
-    histories: &'a [AsmHistory],
-    state: &super::face_selections::FaceSelectionState,
-) -> Option<(
-    &'a AsmHistoricalTransition,
-    std::sync::Arc<AsmHistoricalTopology>,
-    std::sync::Arc<AsmHistoricalTopology>,
-)> {
-    let history = histories.get(state.history)?;
-    let output_state = history.states().get(state.state)?;
-    let input_state = history.states().get(state.previous)?;
-    Some((
-        output_state.transition.as_ref()?,
-        history.topology(input_state)?,
-        history.topology(output_state)?,
-    ))
 }
 
 /// Bind the sets of a fillet or chamfer from the blends or bevels of its

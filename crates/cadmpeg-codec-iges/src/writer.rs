@@ -36,6 +36,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, FaceId, PointId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
     loss::LossNote,
@@ -245,9 +246,9 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
     }
 };
 
-fn counts_for_ir(ir: &CadIr) -> BTreeMap<String, usize> {
+fn counts_for_ir(token: NativeToken, ir: &CadIr) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
-    if let Some(namespace) = ir.native.namespace("iges") {
+    if let Some(namespace) = ir.native.own(token) {
         if let Some(records) = namespace.arenas().get("entities") {
             for record in records {
                 if let Some(entity_type) =
@@ -328,11 +329,19 @@ enum DirectoryColor {
     Definition(usize),
 }
 
-fn body_presentation(ir: &CadIr, body: &cadmpeg_ir::topology::Body) -> Presentation {
+fn body_presentation(
+    token: NativeToken,
+    ir: &CadIr,
+    body: &cadmpeg_ir::topology::Body,
+) -> Presentation {
     let name = body.name.as_deref().filter(|name| writable_name(name));
     let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
-    let (color, color_definition) =
-        directory_color(ir, &AppearanceTarget::Body(body.id.clone()), body.color);
+    let (color, color_definition) = directory_color(
+        token,
+        ir,
+        &AppearanceTarget::Body(body.id.clone()),
+        body.color,
+    );
     Presentation {
         label: label.map(str::to_owned),
         name: name.map(str::to_owned),
@@ -346,9 +355,17 @@ fn body_presentation(ir: &CadIr, body: &cadmpeg_ir::topology::Body) -> Presentat
 
 /// The Directory colour and the name of a face, on the Type 510 that writes
 /// it, as [`body_presentation`] states them for a body.
-fn face_presentation(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> Presentation {
-    let (color, color_definition) =
-        directory_color(ir, &AppearanceTarget::Face(face.id.clone()), face.color);
+fn face_presentation(
+    token: NativeToken,
+    ir: &CadIr,
+    face: &cadmpeg_ir::topology::Face,
+) -> Presentation {
+    let (color, color_definition) = directory_color(
+        token,
+        ir,
+        &AppearanceTarget::Face(face.id.clone()),
+        face.color,
+    );
     let name = face.name.as_deref().filter(|name| writable_name(name));
     let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
     Presentation {
@@ -367,14 +384,19 @@ fn face_presentation(ir: &CadIr, face: &cadmpeg_ir::topology::Face) -> Presentat
 /// sheet body that a decode generates for it, so it states the face colour
 /// where the face has one.
 fn trimmed_face_presentation(
+    token: NativeToken,
     ir: &CadIr,
     body: &cadmpeg_ir::topology::Body,
     face: &cadmpeg_ir::topology::Face,
 ) -> Presentation {
-    let mut presentation = body_presentation(ir, body);
+    let mut presentation = body_presentation(token, ir, body);
     if face.color.is_some() {
-        let (color, color_definition) =
-            directory_color(ir, &AppearanceTarget::Face(face.id.clone()), face.color);
+        let (color, color_definition) = directory_color(
+            token,
+            ir,
+            &AppearanceTarget::Face(face.id.clone()),
+            face.color,
+        );
         presentation.color = color;
         presentation.color_definition = color_definition;
     }
@@ -386,6 +408,7 @@ fn trimmed_face_presentation(
 /// standard colour number, or a Type 314 for every other colour and for a
 /// colour that a binding of the whole of `target` names by a source Type 314.
 fn directory_color(
+    token: NativeToken,
     ir: &CadIr,
     target: &AppearanceTarget,
     color: Option<Color>,
@@ -404,7 +427,7 @@ fn directory_color(
         (1.0, 1.0, 1.0) => 8,
         _ => 0,
     };
-    let definition = bound_color_definition(ir, target, color);
+    let definition = bound_color_definition(token, ir, target, color);
     if number == 0 || definition.is_some() {
         (DirectoryColor::Custom(color), definition)
     } else {
@@ -417,6 +440,7 @@ fn directory_color(
 /// name is written when every byte is printable ASCII, and the written Type
 /// 314 then states the appearance.
 fn bound_color_definition(
+    token: NativeToken,
     ir: &CadIr,
     target: &AppearanceTarget,
     color: Color,
@@ -443,7 +467,7 @@ fn bound_color_definition(
         name: name.filter(|_| writable),
         restates: writable.then(|| appearance.id.as_str().to_owned()),
         source: writable
-            .then(|| source_color(ir, appearance.id.as_str(), color))
+            .then(|| source_color(token, ir, appearance.id.as_str(), color))
             .flatten(),
     })
 }
@@ -451,12 +475,17 @@ fn bound_color_definition(
 /// The percentages and the standard Directory colour number of the source
 /// Type 314 whose appearance is `appearance`, when its colour definition
 /// record states the red, green, and blue of `color`.
-fn source_color(ir: &CadIr, appearance: &str, color: Color) -> Option<SourceColor> {
+fn source_color(
+    token: NativeToken,
+    ir: &CadIr,
+    appearance: &str,
+    color: Color,
+) -> Option<SourceColor> {
     let sequence = dispositions::color_definition_sequence(appearance)?;
     let id = format!("iges:presentation:color#D{sequence}");
     let record = ir
         .native
-        .namespace("iges")?
+        .own(token)?
         .arenas()
         .get("colors")?
         .iter()
@@ -647,6 +676,7 @@ fn append_name_properties(
 
 fn synthesize(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, Unwritten> {
@@ -724,7 +754,7 @@ fn synthesize(
     let ir = oriented.as_ref();
     let index = TopologyIndex::new(ir);
     reject_unsupported_model(ir)?;
-    reject_owned_wire_topology(ir)?;
+    reject_owned_wire_topology(&index)?;
     let unbounded_analytic = validate_analytic_surface_context(ir)?;
     let mut losses = partial_losses;
     losses.extend(metadata_losses);
@@ -733,7 +763,7 @@ fn synthesize(
     losses.extend(unbounded_losses);
     losses.extend(placement_losses);
     losses.extend(unbounded_analytic);
-    losses.extend(procedural_reduction_losses(ir)?);
+    losses.extend(procedural_reduction_losses(&index)?);
     for body in ir
         .geometry
         .bodies
@@ -755,8 +785,8 @@ fn synthesize(
             );
         }
     }
-    if has_brep_topology(ir) || has_trimmed_sheet_topology(ir) {
-        let ignored = ignored_carrier_geometry(ctx, ir)?;
+    let ignored = if has_brep_topology(ir) || has_trimmed_sheet_topology(ir) {
+        let ignored = ignored_carrier_geometry(ctx, &index)?;
         let used_edges = ir
             .geometry
             .coedges
@@ -789,20 +819,27 @@ fn synthesize(
                 "{count} free vertex record(s) were not written on the topology path"
             )));
         }
-    }
+        ignored
+    } else {
+        IgnoredCarrierGeometry::default()
+    };
     let mut presentations = BTreeMap::new();
 
     let mut entities = if has_brep_topology(ir) {
         brep_entities(
             ctx,
-            validate_brep_topology(ctx, &index, version, &mut losses)?,
+            token,
+            validate_brep_topology(ctx, &index, &ignored, version, &mut losses)?,
+            &ignored,
             &mut presentations,
             &mut losses,
         )?
     } else if has_trimmed_sheet_topology(ir) {
         topology_entities(
             ctx,
-            validate_trimmed_sheet_topology(ctx, &index, version, &mut losses)?,
+            token,
+            validate_trimmed_sheet_topology(ctx, &index, &ignored, version, &mut losses)?,
+            &ignored,
             &seam_cuts,
             &mut presentations,
             &mut losses,
@@ -824,7 +861,7 @@ fn synthesize(
                 ),
             )));
         }
-        let ownership = ownership::SourceOwnership::build(ir);
+        let ownership = ownership::SourceOwnership::build(token, ir);
         let mut entities = Vec::new();
         let mut consumed_points = std::collections::BTreeSet::new();
         let mut consumed_curves = BTreeSet::<String>::new();
@@ -887,6 +924,7 @@ fn synthesize(
 
         append_unowned_curves(
             ctx,
+            token,
             UnownedCurves {
                 ir,
                 version,
@@ -938,7 +976,7 @@ fn synthesize(
         &presentations,
         version,
         minimum_resolution,
-        &source_global::GlobalRestatement::of(ir, version),
+        &source_global::GlobalRestatement::of(token, ir, version),
         &mut losses,
     )?;
     Ok(Synthesis {
@@ -1142,7 +1180,8 @@ fn write_free_record(
     }
 }
 
-fn reject_owned_wire_topology(ir: &CadIr) -> Result<(), Unwritten> {
+fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten> {
+    let ir = index.ir;
     if !ir
         .geometry
         .bodies
@@ -1180,11 +1219,10 @@ fn reject_owned_wire_topology(ir: &CadIr) -> Result<(), Unwritten> {
                     .into());
                 }
                 for shell_id in region_shells {
-                    let shell = ir
-                        .geometry
+                    let shell = index
                         .shells
-                        .iter()
-                        .find(|shell| shell.id == *shell_id)
+                        .get(shell_id.as_str())
+                        .copied()
                         .ok_or_else(|| {
                             CodecError::malformed(format_args!(
                                 "IGES wire region {} references missing shell {}",
@@ -1206,24 +1244,14 @@ fn reject_owned_wire_topology(ir: &CadIr) -> Result<(), Unwritten> {
                             ))
                             .into());
                         }
-                        let edge = ir
-                            .geometry
-                            .edges
-                            .iter()
-                            .find(|edge| edge.id == *edge_id)
-                            .ok_or_else(|| {
-                                CodecError::malformed(format_args!(
-                                    "IGES wire shell {} references missing edge {}",
-                                    shell.id, edge_id
-                                ))
-                            })?;
+                        let edge = index.edges.get(edge_id.as_str()).copied().ok_or_else(|| {
+                            CodecError::malformed(format_args!(
+                                "IGES wire shell {} references missing edge {}",
+                                shell.id, edge_id
+                            ))
+                        })?;
                         for vertex_id in edge.vertices() {
-                            if !ir
-                                .geometry
-                                .vertices
-                                .iter()
-                                .any(|vertex| vertex.id == *vertex_id)
-                            {
+                            if !index.vertices.contains_key(vertex_id.as_str()) {
                                 return Err(CodecError::malformed(format_args!(
                                     "IGES wire edge {} references missing vertex {}",
                                     edge.id, vertex_id
@@ -1269,12 +1297,7 @@ fn reject_owned_wire_topology(ir: &CadIr) -> Result<(), Unwritten> {
     let mut free_vertices = BTreeSet::new();
     for shell in &ir.geometry.shells {
         for vertex_id in shell.free_vertices() {
-            if !ir
-                .geometry
-                .vertices
-                .iter()
-                .any(|vertex| vertex.id == *vertex_id)
-            {
+            if !index.vertices.contains_key(vertex_id.as_str()) {
                 return Err(naming(shell.id.as_str())(CodecError::malformed(
                     format_args!(
                         "IGES shell {} references missing free vertex {}",
@@ -1583,7 +1606,9 @@ fn edge_ends(
     })
 }
 
-fn procedural_reduction_losses(ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {
+fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote>, CodecError> {
+    let ir = index.ir;
+    let mut surface_count = 0;
     for procedural in &ir.geometry.procedural_surfaces {
         if matches!(
             procedural.definition(),
@@ -1600,17 +1625,12 @@ fn procedural_reduction_losses(ir: &CadIr) -> Result<Vec<LossNote>, CodecError> 
                     procedural.id
                 ))
             })?;
-        let surface = ir
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == *owner)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "IGES procedural surface {} references missing solved surface {}",
-                    procedural.id, owner
-                ))
-            })?;
+        let surface = index.surfaces.get(owner.as_str()).copied().ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "IGES procedural surface {} references missing solved surface {}",
+                procedural.id, owner
+            ))
+        })?;
         if is_native_surface_construction(
             &surface.geometry,
             &procedural.id,
@@ -1618,6 +1638,7 @@ fn procedural_reduction_losses(ir: &CadIr) -> Result<Vec<LossNote>, CodecError> 
         ) {
             continue;
         }
+        surface_count += 1;
         if !matches!(
             surface.geometry.solved(),
             Some(
@@ -1645,17 +1666,12 @@ fn procedural_reduction_losses(ir: &CadIr) -> Result<Vec<LossNote>, CodecError> 
                     procedural.id
                 ))
             })?;
-        let curve = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == *owner)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "IGES procedural curve {} references missing solved curve {}",
-                    procedural.id, owner
-                ))
-            })?;
+        let curve = index.curves.get(owner.as_str()).copied().ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "IGES procedural curve {} references missing solved curve {}",
+                procedural.id, owner
+            ))
+        })?;
         let geometry = flatten_curve(solved_curve(curve)?)?;
         if !matches!(
             geometry,
@@ -1675,33 +1691,6 @@ fn procedural_reduction_losses(ir: &CadIr) -> Result<Vec<LossNote>, CodecError> 
             )));
         }
     }
-    let surface_count = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .filter(|procedural| {
-            if matches!(
-                procedural.definition(),
-                ProceduralSurfaceDefinition::CurveBounded { .. }
-            ) {
-                return false;
-            }
-            let owner = ir.geometry.procedural_surface_owner(&procedural.id);
-            let Some(surface) = owner.and_then(|owner| {
-                ir.geometry
-                    .surfaces
-                    .iter()
-                    .find(|surface| surface.id == *owner)
-            }) else {
-                return true;
-            };
-            !is_native_surface_construction(
-                &surface.geometry,
-                &procedural.id,
-                procedural.definition(),
-            )
-        })
-        .count();
     let curve_count = ir.geometry.procedural_curves.len();
     if surface_count == 0 && curve_count == 0 {
         return Ok(Vec::new());
@@ -1769,6 +1758,7 @@ fn retain_used<'a, T, U: Ord + std::borrow::Borrow<str>>(
 fn validate_brep_topology<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
+    ignored_carriers: &IgnoredCarrierGeometry,
     version: crate::IgesVersion,
     losses: &mut Vec<LossNote>,
 ) -> Result<ValidatedTopology<'a>, Unwritten> {
@@ -2129,7 +2119,6 @@ fn validate_brep_topology<'a>(
         })?;
     }
 
-    let ignored_carriers = ignored_carrier_geometry(ctx, ir)?;
     let mut admitted_edges = used_edges.clone();
     admitted_edges.extend(ignored_carriers.edges.iter().cloned());
     let mut admitted_vertices = used_vertices.clone();
@@ -2272,15 +2261,16 @@ fn validate_brep_topology<'a>(
 
 fn brep_entities(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     topology: ValidatedTopology<'_>,
+    ignored_carriers: &IgnoredCarrierGeometry,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
-    let ownership = ownership::SourceOwnership::build(ir);
+    let ownership = ownership::SourceOwnership::build(token, ir);
     let version = topology.version;
-    let ignored_carriers = ignored_carrier_geometry(ctx, ir)?;
     let mut topology_point_ids = std::collections::BTreeSet::new();
     for coedge in topology.coedges.values() {
         let Some(edge) = index.edges.get(coedge.edge.as_str()).copied() else {
@@ -2393,6 +2383,7 @@ fn brep_entities(
     )?;
     let ignored_curves = append_unowned_curves(
         ctx,
+        token,
         UnownedCurves {
             ir,
             version,
@@ -2818,7 +2809,7 @@ fn brep_entities(
                     restates: vec![face_id.as_str().to_owned()],
                     spline_claims: None,
                 });
-                presentations.insert(index, face_presentation(ir, face));
+                presentations.insert(index, face_presentation(token, ir, face));
                 face_indices.insert(face_id.as_str().to_owned(), index);
             }
 
@@ -2881,7 +2872,7 @@ fn brep_entities(
                         spline_claims: None,
                     });
                     if body.kind == BodyKind::Sheet {
-                        presentations.insert(index, body_presentation(ir, body));
+                        presentations.insert(index, body_presentation(token, ir, body));
                     }
                     shell_indices.insert(shell.id.as_str(), index);
                 }
@@ -2926,7 +2917,7 @@ fn brep_entities(
                     restates: vec![body.id.as_str().to_owned()],
                     spline_claims: None,
                 });
-                presentations.insert(index, body_presentation(ir, body));
+                presentations.insert(index, body_presentation(token, ir, body));
             }
             Ok(())
         })?;
@@ -3104,6 +3095,7 @@ fn report_unowned_topology(
     }
 }
 
+#[derive(Default)]
 struct IgnoredCarrierGeometry {
     edges: std::collections::BTreeSet<String>,
     curves: std::collections::BTreeSet<String>,
@@ -3131,20 +3123,23 @@ impl IgnoredCarrierGeometry {
 
 fn ignored_carrier_geometry(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &TopologyIndex<'_>,
 ) -> Result<IgnoredCarrierGeometry, CodecError> {
+    let ir = index.ir;
     let topology_edge_ids = ir
         .geometry
         .coedges
         .iter()
         .map(|coedge| coedge.edge.as_str().to_owned())
         .collect::<std::collections::BTreeSet<_>>();
-    let topology_edges = ir
-        .geometry
-        .edges
-        .iter()
-        .filter(|edge| topology_edge_ids.contains(edge.id.as_str()))
-        .collect::<Vec<_>>();
+    let mut by_curve = BTreeMap::<&str, Vec<&Edge>>::new();
+    for edge in &ir.geometry.edges {
+        if topology_edge_ids.contains(edge.id.as_str()) {
+            if let Some(curve) = edge.curve() {
+                by_curve.entry(curve.as_str()).or_default().push(edge);
+            }
+        }
+    }
     let mut ignored = IgnoredCarrierGeometry {
         edges: std::collections::BTreeSet::new(),
         curves: std::collections::BTreeSet::new(),
@@ -3157,12 +3152,7 @@ fn ignored_carrier_geometry(
         }
         for region in ir.geometry.stated_body_regions(&body.id) {
             for shell_id in region.stated_shells() {
-                let Some(shell) = ir
-                    .geometry
-                    .shells
-                    .iter()
-                    .find(|shell| shell.id == *shell_id)
-                else {
+                let Some(shell) = index.shells.get(shell_id.as_str()) else {
                     continue;
                 };
                 ignored.vertices.extend(
@@ -3180,12 +3170,10 @@ fn ignored_carrier_geometry(
         let Some(curve_id) = edge.curve() else {
             continue;
         };
-        let Some(curve) = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == *curve_id)
-        else {
+        let topology_edges = by_curve
+            .get(curve_id.as_str())
+            .map_or(&[][..], Vec::as_slice);
+        let Some(curve) = index.curves.get(curve_id.as_str()) else {
             continue;
         };
         let matching_topology_tolerance = topology_edges
@@ -3199,7 +3187,7 @@ fn ignored_carrier_geometry(
                             same_range(topology_range.get(), edge_range.get())
                         })
             })
-            .map(|topology_edge| topology_edge_explicit_tolerance(ir, topology_edge))
+            .map(|topology_edge| topology_edge_explicit_tolerance(index, topology_edge))
             .fold(0.0, f64::max);
         let is_model_carrier = topology_edges.iter().any(|topology_edge| {
             topology_edge.curve() == Some(curve_id)
@@ -3211,24 +3199,27 @@ fn ignored_carrier_geometry(
                     })
                 && topology_edge
                     .start()
-                    .and_then(|vertex| vertex_position(ir, vertex))
-                    .zip(edge.start().and_then(|vertex| vertex_position(ir, vertex)))
+                    .and_then(|vertex| vertex_position(index, vertex))
+                    .zip(
+                        edge.start()
+                            .and_then(|vertex| vertex_position(index, vertex)),
+                    )
                     .is_some_and(|(topology_start, edge_start)| {
                         same_point_with_tolerance(
                             topology_start.get(),
                             edge_start.get(),
-                            topology_edge_explicit_tolerance(ir, topology_edge),
+                            topology_edge_explicit_tolerance(index, topology_edge),
                         )
                     })
                 && topology_edge
                     .end()
-                    .and_then(|vertex| vertex_position(ir, vertex))
-                    .zip(edge.end().and_then(|vertex| vertex_position(ir, vertex)))
+                    .and_then(|vertex| vertex_position(index, vertex))
+                    .zip(edge.end().and_then(|vertex| vertex_position(index, vertex)))
                     .is_some_and(|(topology_end, edge_end)| {
                         same_point_with_tolerance(
                             topology_end.get(),
                             edge_end.get(),
-                            topology_edge_explicit_tolerance(ir, topology_edge),
+                            topology_edge_explicit_tolerance(index, topology_edge),
                         )
                     })
         });
@@ -3250,7 +3241,8 @@ fn ignored_carrier_geometry(
                 range[0],
             ))?;
             let (Some(start), Some(evaluated_start)) = (
-                edge.start().and_then(|vertex| vertex_position(ir, vertex)),
+                edge.start()
+                    .and_then(|vertex| vertex_position(index, vertex)),
                 evaluated_start,
             ) else {
                 continue;
@@ -3268,7 +3260,7 @@ fn ignored_carrier_geometry(
                 range[1],
             ))?;
             let (Some(end), Some(evaluated_end)) = (
-                edge.end().and_then(|vertex| vertex_position(ir, vertex)),
+                edge.end().and_then(|vertex| vertex_position(index, vertex)),
                 evaluated_end,
             ) else {
                 continue;
@@ -3342,16 +3334,17 @@ fn same_float(left: f64, right: f64) -> bool {
 
 fn topology_entities(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     topology: ValidatedTopology<'_>,
+    ignored_carriers: &IgnoredCarrierGeometry,
     seam_cuts: &rational_support::SeamCuts,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
-    let ownership = ownership::SourceOwnership::build(ir);
+    let ownership = ownership::SourceOwnership::build(token, ir);
     let version = topology.version;
-    let ignored_carriers = ignored_carrier_geometry(ctx, ir)?;
     let topology_edge_ids = topology
         .coedges
         .values()
@@ -3537,6 +3530,7 @@ fn topology_entities(
     )?;
     let ignored_curves = append_unowned_curves(
         ctx,
+        token,
         UnownedCurves {
             ir,
             version,
@@ -3686,7 +3680,7 @@ fn topology_entities(
                 restates: vec![face.id.as_str().to_owned()],
                 spline_claims: None,
             });
-            presentations.insert(index, trimmed_face_presentation(ir, body, face));
+            presentations.insert(index, trimmed_face_presentation(token, ir, body, face));
             Ok(())
         })?;
     }
@@ -3712,6 +3706,7 @@ fn topology_entities(
 fn validate_trimmed_sheet_topology<'a>(
     ctx: &DecodeContext<'_>,
     index: &'a TopologyIndex<'a>,
+    ignored_carriers: &IgnoredCarrierGeometry,
     version: crate::IgesVersion,
     losses: &mut Vec<LossNote>,
 ) -> Result<ValidatedTopology<'a>, Unwritten> {
@@ -3851,7 +3846,6 @@ fn validate_trimmed_sheet_topology<'a>(
     let mut used_edges = std::collections::BTreeSet::new();
     let mut used_vertices = std::collections::BTreeSet::new();
     let mut used_pcurves = std::collections::BTreeSet::new();
-    let ignored_carriers = ignored_carrier_geometry(ctx, ir)?;
     for face in &ir.geometry.faces {
         named(face.id.as_str(), || {
             if face.sense != Sense::Forward {
@@ -7591,6 +7585,7 @@ struct UnownedCurves<'a, 'ir> {
 /// curve consumes is withheld with a loss.
 fn append_unowned_curves(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     request: UnownedCurves<'_, '_>,
     entities: &mut Vec<Entity>,
     consumed: &mut BTreeSet<String>,
@@ -7604,7 +7599,7 @@ fn append_unowned_curves(
     } = request;
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
     curves.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
-    let line_forms = source_line_forms(ir);
+    let line_forms = source_line_forms(token, ir);
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
@@ -7694,9 +7689,9 @@ fn source_sequence(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Opti
 }
 
 /// The form of each native Type 110 entity, by Directory sequence.
-fn source_line_forms(ir: &CadIr) -> BTreeMap<u32, i64> {
+fn source_line_forms(token: NativeToken, ir: &CadIr) -> BTreeMap<u32, i64> {
     ir.native
-        .namespace("iges")
+        .own(token)
         .and_then(|namespace| namespace.arenas().get("entities"))
         .into_iter()
         .flatten()

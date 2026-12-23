@@ -4,19 +4,14 @@ use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
-use crate::F3dCodec;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
 use std::io::{Cursor, Write};
 
 #[test]
 fn decode_transfers_generated_protein_appearance() {
     let f3d = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let mut cur = Cursor::new(f3d);
-    let result = F3dCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
 
     assert_eq!(result.ir().model.appearances.len(), 1);
     let appearance = &result.ir().model.appearances[0];
@@ -590,9 +585,7 @@ fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materi
         &protein,
     );
 
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .expect("decode two-body RGBA body presentation archive");
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
     let model = &result.ir().model;
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_eq!(model.appearance_bindings.len(), 2);
@@ -671,12 +664,11 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         }],
         &protein,
     );
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_missing_body),
-            &DecodeOptions::default(),
-        )
-        .expect("decode unresolved RGBA owner archive");
+    let result = crate::test_support::native_fixture::decode_full_with_options(
+        &f3d_missing_body,
+        &DecodeOptions::default(),
+    )
+    .expect("decode unresolved RGBA owner archive");
     assert!(result.ir().model.appearance_bindings.is_empty());
     assert!(result.ir().model.physical_materials.is_empty());
     assert!(result.ir().model.mass_properties.is_empty());
@@ -706,9 +698,7 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         }],
         &protein,
     );
-    let result_no_map = F3dCodec
-        .decode(&mut Cursor::new(f3d_no_map), &DecodeOptions::default())
-        .expect("decode unmapped RGBA owner archive");
+    let result_no_map = crate::test_support::native_fixture::decode_full(&f3d_no_map);
     assert!(result_no_map.ir().model.appearance_bindings.is_empty());
     assert!(result_no_map.ir().model.physical_materials.is_empty());
     assert!(result_no_map.ir().model.mass_properties.is_empty());
@@ -723,4 +713,39 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
+}
+
+/// Two body-map entries with the entity of one body-presentation record do not
+/// say which body it describes.
+#[test]
+fn an_owner_with_two_body_map_entries_charges_loss_and_binds_nothing() {
+    let vis = "11111111-2222-3333-4444-555555555511";
+    let phys = "22222222-2222-3333-4444-555555555511";
+    let aspect = "33333333-2222-3333-4444-555555555511";
+    let protein = synthetic_rgba_protein_zip(
+        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
+        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
+    );
+    let f3d = synthetic_rgba_f3d(
+        &[(42, 985), (43, 985)],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: phys,
+            phys_token: "PrismMaterial-018",
+            body_name: "LeftPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let model = &result.ir().model;
+    assert!(model.appearance_bindings.is_empty());
+    assert!(model.physical_materials.is_empty());
+    let bodies = &result.ir().geometry.bodies;
+    assert!(bodies.iter().all(|body| body.name.is_none()));
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()
+            && loss.message.contains("1 body entity or entities")
+    }));
 }

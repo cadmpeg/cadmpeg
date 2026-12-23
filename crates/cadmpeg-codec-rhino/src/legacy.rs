@@ -2,6 +2,7 @@
 //! Rhino V1 flat geometry and direct-record decoding.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeToken;
 
 use std::collections::BTreeMap;
 
@@ -1705,12 +1706,13 @@ fn append_legacy_brep(
             ],
         );
     }
+    let mut next_global = 0;
     for (face_index, face) in brep.faces.iter().enumerate() {
         for (loop_index, loop_record) in face.loops.iter().enumerate() {
-            let start = trim_paths
-                .iter()
-                .enumerate()
-                .find_map(|(global, path)| (*path == (face_index, loop_index, 0)).then_some(global))
+            let start = next_global;
+            next_global += loop_record.trims.len();
+            let start = (trim_paths.get(start) == Some(&(face_index, loop_index, 0)))
+                .then_some(start)
                 .ok_or_else(|| CodecError::malformed("V1 loop has no indexed trim"))?;
 
             let mut globals = Vec::new();
@@ -1752,15 +1754,13 @@ fn append_legacy_brep(
     })?;
     let mut endpoint_parents = Vec::new();
     endpoint_parents.extend(0..endpoint_count);
+    let mut next_global = 0;
     for (face_index, face) in brep.faces.iter().enumerate() {
         for (loop_index, loop_record) in face.loops.iter().enumerate() {
-            let start = face_trim_indices[face_index]
-                .iter()
-                .position(|global| {
-                    let (_, candidate_loop, candidate_trim) = trim_paths[*global];
-                    candidate_loop == loop_index && candidate_trim == 0
-                })
-                .map(|position| face_trim_indices[face_index][position])
+            let start = next_global;
+            next_global += loop_record.trims.len();
+            let start = (trim_paths.get(start) == Some(&(face_index, loop_index, 0)))
+                .then_some(start)
                 .ok_or_else(|| CodecError::Malformed("V1 loop has no indexed trim".to_string()))?;
 
             let mut globals = Vec::new();
@@ -2565,7 +2565,11 @@ fn evaluate_nurbs(curve: &NurbsCurve, parameter: f64) -> Result<Point3, CodecErr
 }
 
 /// Decodes the V1 flat geometry stream.
-pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded, CodecError> {
+pub(crate) fn decode_v1(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    data: &[u8],
+) -> Result<Decoded, CodecError> {
     let header = parse_header(data).map_err(|error| match error {
         FramingError::Resource(limit) => CodecError::ResourceLimit(limit),
         other => malformed(&other),
@@ -3041,7 +3045,7 @@ pub(crate) fn decode_v1(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<Decoded,
         offset = chunk.next_offset();
     }
     if !direct_records.is_empty() {
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
+        let namespace = ir.native.own_mut(token);
         namespace
             .set_arena(ctx, "legacy_v1_records", &direct_records)
             .map_err(CodecError::malformed)?;
@@ -3189,7 +3193,11 @@ mod tests {
             &arena,
             &cadmpeg_core::decode::DecodePolicy::service(),
         )?;
-        super::decode_v1(&ctx, data)
+        super::decode_v1(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            data,
+        )
     }
 
     fn v1_nurbs_curve_data(
@@ -3230,8 +3238,12 @@ mod tests {
         policy.limits.max_entities = 4;
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&data, &arena, &policy)
             .expect("V1 input fits service input limit");
-        let refusal = super::decode_v1(&ctx, &data)
-            .expect_err("five topology entities exceed the four-entity limit");
+        let refusal = super::decode_v1(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &data,
+        )
+        .expect_err("five topology entities exceed the four-entity limit");
         assert!(
             matches!(refusal, cadmpeg_core::CodecError::ResourceLimit(limit)
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities)
@@ -3309,7 +3321,7 @@ mod tests {
                 .expect("decode the version 1 archive")
                 .ir
                 .native
-                .namespace("rhino")
+                .namespace_any("rhino")
                 .expect("Rhino namespace")
                 .arenas()
                 .get("legacy_v1_records")
@@ -3454,7 +3466,7 @@ mod tests {
                 .expect("decode the version 1 archive")
                 .ir
                 .native
-                .namespace("rhino")
+                .namespace_any("rhino")
                 .expect("Rhino namespace")
                 .arenas()
                 .get("legacy_v1_records")
@@ -3904,8 +3916,12 @@ mod tests {
         policy.limits.max_entities = 8;
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&data, &arena, &policy)
             .expect("V1 curve fits service input limit");
-        let refusal = super::decode_v1(&ctx, &data)
-            .expect_err("nine curve entities exceed the eight-entity limit");
+        let refusal = super::decode_v1(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &data,
+        )
+        .expect_err("nine curve entities exceed the eight-entity limit");
         assert!(
             matches!(refusal, cadmpeg_core::CodecError::ResourceLimit(limit)
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities)
@@ -3929,8 +3945,12 @@ mod tests {
         policy.limits.max_entities = 1;
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&data, &arena, &policy)
             .expect("V1 Brep fits service input limit");
-        let refusal =
-            super::decode_v1(&ctx, &data).expect_err("Brep entities exceed the one-entity limit");
+        let refusal = super::decode_v1(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &data,
+        )
+        .expect_err("Brep entities exceed the one-entity limit");
         assert!(
             matches!(refusal, cadmpeg_core::CodecError::ResourceLimit(limit)
             if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities)
@@ -4190,7 +4210,7 @@ mod tests {
         let namespace = result
             .ir()
             .native
-            .namespace("rhino")
+            .namespace_any("rhino")
             .expect("Rhino native namespace");
         let records = namespace
             .arenas()

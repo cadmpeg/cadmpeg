@@ -383,6 +383,13 @@ fn profile_selection(
         return Ok(json!({"type": "all"}));
     }
     let mut loops = Vec::new();
+    let entities: std::collections::BTreeMap<_, _> = ir
+        .design
+        .sketch_entities
+        .iter()
+        .rev()
+        .map(|e| (&e.id, e))
+        .collect();
     for index in taken.into_iter().flatten() {
         let face = faces
             .faces()
@@ -398,11 +405,9 @@ fn profile_selection(
                 .get(&usage.entity)
                 .and_then(|entry| entry.curve_id.as_ref())
                 .ok_or_else(|| refuse("region curve has not been written"))?;
-            let entity = ir
-                .design
-                .sketch_entities
-                .iter()
-                .find(|e| e.id == usage.entity)
+            let entity = entities
+                .get(&usage.entity)
+                .copied()
                 .ok_or_else(|| refuse("region entity is missing"))?;
             let geometry = match &entity.definition {
                 EntityDefinition::Free(curve) => Some(curve),

@@ -57,7 +57,7 @@ fn equation_loss_distinguishes_refused_cache_from_no_cache() {
         &[],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )

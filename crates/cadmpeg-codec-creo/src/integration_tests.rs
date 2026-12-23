@@ -41,7 +41,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(result.ir().native.namespace("creo").is_some());
+    assert!(result.ir().native.namespace_any("creo").is_some());
 }
 
 /// One decode of the part serves every check of its B-rep.
@@ -54,7 +54,7 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
         cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
             .expect("validate the model and fidelity");
     assert!(fidelity.is_ok(), "{fidelity:#?}");
-    assert!(result.ir().native.namespace("creo").is_some());
+    assert!(result.ir().native.namespace_any("creo").is_some());
     nist_ctc_01_surface_frames_and_boundary_vertex_match_source(&result);
     nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(&result);
     nist_ctc_01_cylinder_intersections_have_surface_curves(&result);
@@ -582,7 +582,7 @@ fn featdefs_pipeline_retains_solver_relations_and_resolved_dimension_inputs() {
           \xf1\xf7\x6d\xe2\xf6\x09\x05\xe2",
     );
     let result = decode(build_prt("integration", &[("FeatDefs", payload)]));
-    let sketches = &result.ir().native.namespace("creo").unwrap().arenas()["sketches"];
+    let sketches = &result.ir().native.namespace_any("creo").unwrap().arenas()["sketches"];
     assert_eq!(sketches.len(), 1);
     let fields = sketches[0].fields().unwrap();
     let headers = fields["table_headers"].as_array().unwrap();
@@ -762,7 +762,7 @@ fn compact_rotation_cylinder_decode_and_validation_share_admission() {
             let native = result
                 .ir()
                 .native
-                .namespace("creo")
+                .namespace_any("creo")
                 .expect("retained native topology");
             let promoted = native
                 .arenas()
@@ -928,14 +928,38 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
             let tiny = if section == "ActDatums" { 0x32 } else { 0x19 };
             let mut matrix = vec![tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x0f, 0x18, 0xe5, 0x10, 0x10];
             matrix.extend_from_slice(&[tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x18]);
-            if refusal == 5 {
-                matrix = vec![tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x0f];
-                matrix.extend_from_slice(&[tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x18, 0x18, 0x10, 0x10]);
-                matrix.extend_from_slice(&[tiny, 0x90, 0, 0, 0, 0, 0, 0, 0x18]);
-            }
-            if refusal == 6 {
-                // An off-axis component of the rotation axis refuses the carrier.
-                matrix.splice(9..10, [tiny, 0x90, 0, 0, 0, 0, 0, 0x01]);
+            if refusal == 5 || refusal == 6 {
+                // A rotation whose axis tilts by 0.5 rad refuses the carrier:
+                // neither the coordinate-axis production (the axis is no
+                // coordinate axis) nor the complete-rotation production (the
+                // tilted carrier disagrees with the stored corners) admits
+                // it. Columns u=(cos,sin,0), v=(0,0,1), n=(sin,-cos,0) in
+                // row-major slots, tilted in opposite directions.
+                let (sin, cos) = if refusal == 5 {
+                    (-0.5_f64).sin_cos()
+                } else {
+                    0.5_f64.sin_cos()
+                };
+                let token = |value: f64| -> Vec<u8> {
+                    match value {
+                        0.0 => vec![0x18],
+                        1.0 => vec![0x0f],
+                        x if x > 0.0 => {
+                            let mut bytes = vec![0x28];
+                            bytes.extend_from_slice(&x.to_be_bytes()[1..]);
+                            bytes
+                        }
+                        x => {
+                            let mut bytes = vec![0x45];
+                            bytes.extend_from_slice(&x.to_be_bytes()[1..7]);
+                            bytes
+                        }
+                    }
+                };
+                matrix = [cos, 0.0, sin, sin, 0.0, -cos, 0.0, 1.0, 0.0]
+                    .into_iter()
+                    .flat_map(token)
+                    .collect();
             }
             matrix.extend_from_slice(&[0x2f, 0x20, 0, 0x2f, 0x1c, 0, 0x48, 0x18, 0]);
             let radius = [0x2f, if refusal == 3 { 0x08 } else { 0x10 }, 0];
@@ -974,7 +998,11 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
                     }
                     None
                 });
-                assert_eq!(cylinder.is_some(), refusal == 0);
+                assert_eq!(
+                    cylinder.is_some(),
+                    refusal == 0,
+                    "section={section} refusal={refusal} id={id}"
+                );
                 if let Some(cylinder) = cylinder {
                     assert_eq!(cylinder.origin().get(), [8.0, 7.0, -6.0].into());
                     assert_eq!(*cylinder.frame().axis().as_raw(), [0.0, -1.0, 0.0].into());
@@ -1026,7 +1054,11 @@ fn subunit_rotation_pipeline_uses_the_shared_frame_gate() {
             &[("ND:0:VisibGeom:0", payload), ("ND:0:ActDatums:0", active)],
         ));
         assert_valid(&result);
-        let native = result.ir().native.namespace("creo").expect("native Creo");
+        let native = result
+            .ir()
+            .native
+            .namespace_any("creo")
+            .expect("native Creo");
         let parameter = native.arenas()["surface_parameters"]
             .iter()
             .find(|record| record.id() == "creo:visibgeom:surface_parameter#7")
@@ -1212,7 +1244,7 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
             bytes.push(raw[1] - 0x2d);
             bytes.extend_from_slice(&raw[2..]);
         } else {
-            bytes.push(if raw[0] == 0x3f { 0x41 } else { 0x2d });
+            bytes.push(if raw[0] == 0x3f { 0x28 } else { 0x2d });
             bytes.extend_from_slice(&raw[1..]);
         }
     }
@@ -1303,7 +1335,11 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
                 // frame bytes stay in the native parameter body. The flat
                 // envelope still yields its axis-aligned plane; neither
                 // chart's reference direction is used.
-                let native = result.ir().native.namespace("creo").expect("native Creo");
+                let native = result
+                    .ir()
+                    .native
+                    .namespace_any("creo")
+                    .expect("native Creo");
                 let local_system = native.arenas()["plane_local_systems"]
                     .first()
                     .expect("retained local system");
@@ -1336,7 +1372,7 @@ fn positive_lower_bend_pipeline_reconciles_named_and_inline_carriers() {
             return;
         }
         let raw = value.to_be_bytes();
-        bytes.push(if raw[0] == 0x3f { 0x41 } else { 0x2d });
+        bytes.push(if raw[0] == 0x3f { 0x28 } else { 0x2d });
         bytes.extend_from_slice(&raw[1..]);
     }
     let lower = 0.7_f64;
@@ -1764,7 +1800,10 @@ fn nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(result: &Editab
     };
     assert!(matches!(&body.kind, BodyKind::Solid));
 
-    let native = ir.native.namespace("creo").expect("native Creo records");
+    let native = ir
+        .native
+        .namespace_any("creo")
+        .expect("native Creo records");
     let surface_rows = native.arenas().get("surface_rows").expect("surface rows");
     let surface_parameters = native
         .arenas()

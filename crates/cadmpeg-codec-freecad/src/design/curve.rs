@@ -11,7 +11,6 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{Links, ReadSelection};
 use super::PropertyRecord;
-use crate::native::EntryRecord;
 
 /// A curve object that links no other object, in its own frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,7 +48,7 @@ pub(super) fn read(
     ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
-    entries: &[EntryRecord],
+    entries: &std::collections::HashMap<&str, &[u8]>,
 ) -> Result<Option<ReadCurve>, CodecError> {
     let scalar = |name: &str| super::scalar_named(ctx, properties, name);
     let point = |names: [&str; 3]| -> Result<Option<FinitePoint3>, CodecError> {

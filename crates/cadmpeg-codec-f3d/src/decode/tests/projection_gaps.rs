@@ -44,28 +44,59 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
     })).unwrap());
     crate::test_support::with_decode_context(|ctx| {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", &[&mass, &other])
             .unwrap();
         let mut losses = vec![F3dLossCode::ParameterUnitUntyped.note("two untyped units")];
-        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        super::super::refresh_parameter_unit_loss(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            &mut losses,
+        )
+        .unwrap();
         assert_eq!(losses.len(), 1);
         assert!(losses[0].message.starts_with("1 decoded Design parameter"));
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", std::slice::from_ref(&mass))
             .unwrap();
-        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        super::super::refresh_parameter_unit_loss(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            &mut losses,
+        )
+        .unwrap();
         assert!(losses.is_empty());
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", &[&mass, &other])
             .unwrap();
         losses.push(F3dLossCode::ParameterUnitUntyped.note("two untyped units"));
         ir.design.parameters.clear();
-        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        super::super::refresh_parameter_unit_loss(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            &mut losses,
+        )
+        .unwrap();
         assert!(losses[0].message.starts_with("2 decoded Design parameter"));
     });
+}
+
+#[test]
+fn a_parameter_in_no_units_has_a_settled_quantity_kind() {
+    use crate::design::decode::parameters::parse_design_parameter_record;
+    use crate::design::parameters::untyped_parameter_unit_count;
+    use crate::design::test_support::parameter_record;
+    let count = |unit| {
+        let record = parameter_record(None, "4", "User Parameter", Some(unit), "Steps", 4.0);
+        untyped_parameter_unit_count(&[parse_design_parameter_record(&record).unwrap()])
+    };
+    assert_eq!(count("No Units"), 0);
+    assert_eq!(count("custom"), 1);
 }
 
 use crate::records::{
@@ -207,13 +238,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
         ));
-    super::super::report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &native,
-        &sketches,
-    )
-    .unwrap();
+    super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
     let named = report
         .losses
         .iter()
@@ -371,13 +396,7 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
         ));
-    super::super::report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &native,
-        &sketches,
-    )
-    .unwrap();
+    super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
     let named = report
         .losses
         .iter()
@@ -512,13 +531,7 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
         ));
-    super::super::report_design_projection_gaps(
-        &mut report,
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &native,
-        &sketches,
-    )
-    .unwrap();
+    super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
     let named = report
         .losses
         .iter()
@@ -1023,6 +1036,79 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
         0
     );
 
+    let framed = |typed: bool| {
+        let mut framed = native.clone();
+        framed.design_dimension_annotation_frames.push(
+            crate::design::test_support::annotation_frame(
+                &crate::design::test_support::AnnotationFrameSpec {
+                    stream,
+                    typed,
+                    container: 99,
+                    governed_companion: 30,
+                    governing_owner: 29,
+                    sketch: 1,
+                    member: 40,
+                },
+            ),
+        );
+        framed
+    };
+    let count = |native: &F3dNative, sketches: &Sketches| {
+        unresolved_dimension_companion_count(
+            &DimensionCompanionSources::from_native(native),
+            sketches,
+        )
+    };
+    assert_eq!(count(&framed(false), &sketches), 0);
+    let typed = framed(true);
+    assert_eq!(count(&typed, &sketches), 1);
+    let frame = typed
+        .design_dimension_annotation_frames
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    sketches
+        .constraints
+        .push(crate::design::sketches::SketchConstraint {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+                "f3d:model:sketch-constraint#typed",
+            )
+            .unwrap(),
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#1").unwrap(),
+            definition: crate::design::sketches::SketchConstraintDefinition::Radius {
+                entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
+                    "f3d:model:sketch-entity#first",
+                )
+                .unwrap(),
+                parameter: cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#1")
+                    .unwrap(),
+            },
+            driving: None,
+            native_ref: Some(frame.clone()),
+        });
+    assert_eq!(count(&typed, &sketches), 0);
+    sketches.constraints.clear();
+    sketches
+        .spatial_constraints
+        .push(crate::design::sketches::SpatialSketchConstraint {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+                "f3d:model:sketch-constraint#typed",
+            )
+            .unwrap(),
+            sketch: cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#1")
+                .unwrap(),
+            definition: crate::design::sketches::SpatialSketchConstraintDefinition::Fixed {
+                entity: cadmpeg_ir::design::ids::SpatialSketchEntityId::mint(
+                    "f3d:model:spatial-sketch-entity#first",
+                )
+                .unwrap(),
+            },
+            native_ref: Some(frame),
+        });
+    assert_eq!(count(&typed, &sketches), 0);
+    sketches.spatial_constraints.clear();
+
     native.design_dimension_locus_pairs = vec![DesignDimensionLocusPair::try_new(
         crate::records::dimensions::DesignDimensionLocusPairDraft {
             id: format!("{stream}:design-dimension-locus-pair#278"),
@@ -1217,7 +1303,7 @@ fn fixture_pattern_states_have_a_distinct_native_retention_loss_count() {
 }
 
 #[test]
-fn design_projection_gaps_count_canvas_images_with_a_cleared_flag() {
+fn design_projection_gaps_omit_a_modern_canvas_with_a_cleared_flag() {
     let mut native = F3dNative::default();
     native
         .design_canvas_images
@@ -1234,6 +1320,6 @@ fn design_projection_gaps_count_canvas_images_with_a_cleared_flag() {
         .push(json::from_value(cleared).unwrap());
     assert_eq!(
         design_projection_gaps(&native).assumed_reference_image_flags,
-        1
+        0
     );
 }

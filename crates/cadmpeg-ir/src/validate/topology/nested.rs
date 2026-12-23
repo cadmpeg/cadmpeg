@@ -53,6 +53,7 @@ pub(in crate::validate) fn check_with_schedule(
     schedule: Option<cadmpeg_core::parallelism::Schedule>,
 ) -> Result<Vec<Finding>, CodecError> {
     let _depth = ctx.enter_nested("nested topology validation")?;
+    let _running = crate::validate::Running::enter(None);
     let mut alone = CadIr::empty();
     alone.fragment = document.ir.fragment;
     alone.tolerances = document.ir.tolerances;
@@ -66,9 +67,9 @@ pub(in crate::validate) fn check_with_schedule(
     }
     match rules {
         NestRules::Admission => {
-            super::graphs::check_coedge_pairing(&alone, &mut findings)?;
-            super::graphs::check_shell_connectivity(&index, &mut findings);
-            super::graphs::check_wire_topology(&alone, &mut findings);
+            super::graphs::check_coedge_pairing(&alone, &mut findings, None)?;
+            super::graphs::check_shell_connectivity(&index, &mut findings, None);
+            super::graphs::check_wire_topology(&alone, &mut findings, None);
             check_edge_endpoint_consistency(ctx, &index, &mut findings, None)?;
         }
         NestRules::All { caches } => {

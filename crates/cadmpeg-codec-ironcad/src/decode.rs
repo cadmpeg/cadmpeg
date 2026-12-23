@@ -13,6 +13,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -40,7 +41,11 @@ use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::PositiveReal;
 
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let snapshot = container::open(ctx, root)?;
     let mut layers = dialect::layers();
     let mut streams = container::Streams::default();
@@ -127,7 +132,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         optional_last(ctx, &snapshot, &mut decoded)?;
         return Ok(decoded);
     }
-    let mut decoded = transfer(ctx, ir, bodies, scene, losses, digest)?;
+    let mut decoded = transfer(ctx, token, ir, bodies, scene, losses, digest)?;
     optional_last(ctx, &snapshot, &mut decoded)?;
     Ok(decoded)
 }
@@ -192,6 +197,7 @@ enum PendingBody {
 /// retained kernel records into the document.
 fn transfer(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     mut ir: CadIr,
     bodies: Bodies<'_>,
     scene: Scene,
@@ -215,7 +221,7 @@ fn transfer(
         undecoded_procedural_curve_edges: _,
         approximated_procedural_curve_edges: _,
     } = match brep {
-        Some(brep) => transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!("ironcad"), brep)?.1,
+        Some(brep) => transfer_into_ir(ctx, &mut ir, token, brep)?.1,
         None => AsmTransferRemainder {
             unknowns: Vec::new(),
             stats: cadmpeg_asm::brep::stats::Stats::default(),
@@ -711,6 +717,7 @@ fn property_losses(records: &[SceneRecord], losses: &mut Vec<LossNote>) {
 /// record holds before its matrix.
 fn embedded_set(
     ir: &mut CadIr,
+    body_positions: &std::collections::HashMap<BodyId, usize>,
     record: &SceneRecord,
     bodies: &[BodyId],
     losses: &mut Vec<LossNote>,
@@ -722,7 +729,10 @@ fn embedded_set(
     if let ([body], true) = (bodies, *class == placement::BODY_SET_CLASS) {
         if let Some((_, PropertyValue::Text(name))) = set.iter().find(|(key, _)| key == "PartName")
         {
-            if let Some(target) = ir.geometry.bodies.iter_mut().find(|item| item.id == *body) {
+            if let Some(target) = body_positions
+                .get(body)
+                .and_then(|&at| ir.geometry.bodies.get_mut(at))
+            {
                 target.name = Some(name.clone());
                 named = Some("PartName");
             }
@@ -906,6 +916,10 @@ fn place(
         "IronCAD part and assembly definitions and occurrences",
     )?;
     matrix_losses(scene, losses);
+    let mut body_positions = std::collections::HashMap::new();
+    for (at, body) in ir.geometry.bodies.iter().enumerate() {
+        body_positions.entry(body.id.clone()).or_insert(at);
+    }
     let mut part_owners: Vec<Option<usize>> = vec![None; results.len()];
     let mut assembly_owners: Vec<Option<usize>> = vec![None; tree_assemblies.len()];
     for (position, (record, place)) in scene.iter().zip(places).enumerate() {
@@ -970,7 +984,8 @@ fn place(
                     Some(id) => id.clone(),
                     None => {
                         let owner = part_owners[result].map_or(record, |position| &scene[position]);
-                        let id = part_definition(ir, owner, result, bodies, losses);
+                        let id =
+                            part_definition(ir, &body_positions, owner, result, bodies, losses);
                         definitions[result] = Some(id.clone());
                         id
                     }
@@ -1011,6 +1026,7 @@ fn place(
 /// described by `record`.
 fn part_definition(
     ir: &mut CadIr,
+    body_positions: &std::collections::HashMap<BodyId, usize>,
     record: &SceneRecord,
     result: usize,
     bodies: &[BodyId],
@@ -1024,7 +1040,7 @@ fn part_definition(
     let mut definition = ProductDefinition::new(definition_id.clone(), Storage::Embedded);
     definition.kind = Some(ProductDefinitionKind::Part);
     definition.source_name = Some(record.name.clone());
-    embedded_set(ir, record, bodies, losses);
+    embedded_set(ir, body_positions, record, bodies, losses);
     definition.bodies = bodies.to_vec();
     part_properties(record, &mut definition);
     if let Some(mass) = mass_properties(record, &definition_id, key) {

@@ -43,7 +43,7 @@ members = [
 exclude = ["crates/cadmpeg-fuzz"]
 
 [workspace.package]
-version = "0.7.11"
+version = "0.7.13"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/cadmpeg/cadmpeg"
@@ -51,37 +51,37 @@ homepage = "https://github.com/cadmpeg/cadmpeg"
 rust-version = "1.89"
 
 [workspace.dependencies]
-cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.11" }
-cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.11" }
-cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.11" }
-cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.11" }
-cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.11" }
-cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.11" }
-cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.11" }
-cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.11", default-features = false }
-cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.11" }
+cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.13" }
+cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.13" }
+cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.13" }
+cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.13" }
+cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.13" }
+cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.13" }
+cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.13" }
+cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.13", default-features = false }
+cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.13" }
 cadmpeg-test-support = { path = "crates/cadmpeg-test-support" }
-cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.11" }
-cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.11" }
-cadmpeg-codec-solidedge = { path = "crates/cadmpeg-codec-solidedge", version = "=0.7.11" }
-cadmpeg-codec-ironcad = { path = "crates/cadmpeg-codec-ironcad", version = "=0.7.11" }
-cadmpeg-codec-inventor = { path = "crates/cadmpeg-codec-inventor", version = "=0.7.11" }
-cadmpeg-codec-freecad = { path = "crates/cadmpeg-codec-freecad", version = "=0.7.11" }
-cadmpeg-codec-sldprt = { path = "crates/cadmpeg-codec-sldprt", version = "=0.7.11" }
-cadmpeg-codec-catia = { path = "crates/cadmpeg-codec-catia", version = "=0.7.11" }
-cadmpeg-codec-creo = { path = "crates/cadmpeg-codec-creo", version = "=0.7.11" }
-cadmpeg-codec-nx = { path = "crates/cadmpeg-codec-nx", version = "=0.7.11" }
-cadmpeg-codec-rhino = { path = "crates/cadmpeg-codec-rhino", version = "=0.7.11" }
-cadmpeg-codec-iges = { path = "crates/cadmpeg-codec-iges", version = "=0.7.11" }
-cadmpeg-codec-step = { path = "crates/cadmpeg-codec-step", version = "=0.7.11" }
-cadmpeg-codec-sat = { path = "crates/cadmpeg-codec-sat", version = "=0.7.11" }
-cadmpeg-codec-pvz = { path = "crates/cadmpeg-codec-pvz", version = "=0.7.11" }
-cadmpeg-codec-edrawings = { path = "crates/cadmpeg-codec-edrawings", version = "=0.7.11" }
-cadmpeg-codec-alibre = { path = "crates/cadmpeg-codec-alibre", version = "=0.7.11" }
-cadmpeg-codec-xt = { path = "crates/cadmpeg-codec-xt", version = "=0.7.11" }
-cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.11" }
-cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.11" }
-cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.11" }
+cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.13" }
+cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.13" }
+cadmpeg-codec-solidedge = { path = "crates/cadmpeg-codec-solidedge", version = "=0.7.13" }
+cadmpeg-codec-ironcad = { path = "crates/cadmpeg-codec-ironcad", version = "=0.7.13" }
+cadmpeg-codec-inventor = { path = "crates/cadmpeg-codec-inventor", version = "=0.7.13" }
+cadmpeg-codec-freecad = { path = "crates/cadmpeg-codec-freecad", version = "=0.7.13" }
+cadmpeg-codec-sldprt = { path = "crates/cadmpeg-codec-sldprt", version = "=0.7.13" }
+cadmpeg-codec-catia = { path = "crates/cadmpeg-codec-catia", version = "=0.7.13" }
+cadmpeg-codec-creo = { path = "crates/cadmpeg-codec-creo", version = "=0.7.13" }
+cadmpeg-codec-nx = { path = "crates/cadmpeg-codec-nx", version = "=0.7.13" }
+cadmpeg-codec-rhino = { path = "crates/cadmpeg-codec-rhino", version = "=0.7.13" }
+cadmpeg-codec-iges = { path = "crates/cadmpeg-codec-iges", version = "=0.7.13" }
+cadmpeg-codec-step = { path = "crates/cadmpeg-codec-step", version = "=0.7.13" }
+cadmpeg-codec-sat = { path = "crates/cadmpeg-codec-sat", version = "=0.7.13" }
+cadmpeg-codec-pvz = { path = "crates/cadmpeg-codec-pvz", version = "=0.7.13" }
+cadmpeg-codec-edrawings = { path = "crates/cadmpeg-codec-edrawings", version = "=0.7.13" }
+cadmpeg-codec-alibre = { path = "crates/cadmpeg-codec-alibre", version = "=0.7.13" }
+cadmpeg-codec-xt = { path = "crates/cadmpeg-codec-xt", version = "=0.7.13" }
+cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.13" }
+cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.13" }
+cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.13" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
@@ -247,13 +247,15 @@ missing_docs = "warn"
 # `unreachable_pub` is allow-by-default, so the blanket `warnings` deny above does
 # not reach it. A `pub` item that no `pub mod`/`pub use` chain carries to the crate
 # root is not public API; it spells more reach than any reader needs.
-unreachable_pub = "deny"
+unreachable_pub = "forbid"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 
 # A discarded `Result` is a dropped refusal. Propagate it; never `#[allow]`,
-# `drop(...)` or `.ok()` it away.
+# `drop(...)` or `.ok()` it away. `clap` derives emit
+# `allow(clippy::pedantic, clippy::restriction)`, which `forbid` rejects, so
+# the lints of those groups stay at `deny`.
 let_underscore_must_use = "deny"
 
 # Numeric conversions use checked conversion functions, From or TryFrom.

@@ -588,6 +588,18 @@ struct Composer<'c, 'a, 'l, 'p> {
     tally: Tally,
 }
 
+/// The sites of one prim under one choice of its variants.
+#[derive(Default)]
+struct Expansion<'l> {
+    /// The sites, in strength order.
+    sites: Vec<Site<'l>>,
+    /// The variants that no selection chooses.
+    unselected: usize,
+    /// The arc targets already expanded, by layer stack, path, and whether the
+    /// target keeps targets outside its root.
+    visited: BTreeSet<(usize, String, bool)>,
+}
+
 /// The kind of a composition arc to a prim of a layer stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArcKind {
@@ -679,7 +691,7 @@ pub(crate) fn compose<'l>(
             continue;
         };
         for prim in &loaded.layer.prims {
-            if !root_names.contains(&prim.name.as_str()) {
+            if !root_sites.contains_key(prim.name.as_str()) {
                 root_names.push(&prim.name);
             }
             root_sites
@@ -754,15 +766,16 @@ fn local_site<'l>(spec: &'l PrimSpec, path: &str, layer: usize) -> Site<'l> {
 
 /// `names` in the order a reorder list states (§5.2).
 fn reorder<'n>(names: Vec<&'n str>, order: &[String]) -> Vec<&'n str> {
+    if order.is_empty() {
+        return names;
+    }
+    let available: BTreeSet<_> = names.iter().copied().collect();
+    let listed: BTreeSet<_> = order.iter().map(String::as_str).collect();
     let mut ordered: Vec<&'n str> = order
         .iter()
-        .filter_map(|name| names.iter().copied().find(|candidate| candidate == name))
+        .filter_map(|name| available.get(name.as_str()).copied())
         .collect();
-    ordered.extend(
-        names
-            .into_iter()
-            .filter(|name| !order.iter().any(|kept| kept == name)),
-    );
+    ordered.extend(names.into_iter().filter(|name| !listed.contains(*name)));
     ordered
 }
 
@@ -890,7 +903,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 order = site.body.child_orders.last().map(Vec::as_slice);
             }
             for child in &site.body.children {
-                if !names.contains(&child.name) {
+                if !seeds.contains_key(&child.name) {
                     names.push(child.name.clone());
                 }
                 let spec_path = format!("{}/{}", site.spec_path, child.name);
@@ -933,34 +946,26 @@ impl<'l> Composer<'_, '_, 'l, '_> {
     /// selections until they settle.
     fn expand_all(&mut self, path: &str, seeds: &[Site<'l>]) -> Result<Vec<Site<'l>>, CodecError> {
         let mut chosen: BTreeMap<String, String> = BTreeMap::new();
-        let mut sites = Vec::new();
+        let mut expansion = Expansion::default();
         for _ in 0..SELECTION_PASSES {
-            sites.clear();
-            let mut unselected = 0;
+            expansion = Expansion::default();
             for seed in seeds {
                 let mut stack = vec![(0, path.to_owned())];
-                self.expand(
-                    seed.clone(),
-                    path,
-                    &chosen,
-                    &mut stack,
-                    &mut sites,
-                    &mut unselected,
-                )?;
+                self.expand(seed.clone(), path, &chosen, &mut stack, &mut expansion)?;
             }
             let mut next = BTreeMap::new();
-            for site in &sites {
+            for site in &expansion.sites {
                 for (set, choice) in selections(site.metadata) {
                     next.entry(set).or_insert(choice);
                 }
             }
             if next == chosen {
-                self.tally.unselected_variants += unselected;
-                return Ok(sites);
+                self.tally.unselected_variants += expansion.unselected;
+                return Ok(expansion.sites);
             }
             chosen = next;
         }
-        Ok(sites)
+        Ok(expansion.sites)
     }
 
     /// Appends `site` and, in strength order, the sites its arcs add
@@ -972,8 +977,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         stage_path: &str,
         chosen: &BTreeMap<String, String>,
         stack: &mut Vec<StackPath>,
-        out: &mut Vec<Site<'l>>,
-        unselected: &mut usize,
+        out: &mut Expansion<'l>,
     ) -> Result<(), CodecError> {
         let _depth = self.ctx.enter_nested("usd_compose_arc")?;
         let metadata = site.metadata;
@@ -981,7 +985,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         let anchor = site.spec_path.clone();
         let (from, to, origin) = (site.from.clone(), site.to.clone(), site.origin);
         let (layer, layer_stack, keeps_outside) = (site.layer, site.stack, site.keeps_outside);
-        out.push(site);
+        out.sites.push(site);
         for target in class_paths(metadata, "inherits") {
             self.arc_site(
                 (
@@ -994,14 +998,13 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 chosen,
                 stack,
                 out,
-                unselected,
             )?;
         }
         for set in &body.variant_sets {
             let choice = chosen.get(&set.name);
             for variant in &set.variants {
                 if Some(&variant.name) != choice {
-                    *unselected += 1;
+                    out.unselected += 1;
                     continue;
                 }
                 let variant_site = Site {
@@ -1017,7 +1020,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                     stack: layer_stack,
                     keeps_outside,
                 };
-                self.expand(variant_site, stage_path, chosen, stack, out, unselected)?;
+                self.expand(variant_site, stage_path, chosen, stack, out)?;
             }
         }
         for key in ["references", "payload"] {
@@ -1037,7 +1040,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                         chosen,
                         stack,
                         out,
-                        unselected,
                     )?;
                     continue;
                 }
@@ -1055,7 +1057,6 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                     chosen,
                     stack,
                     out,
-                    unselected,
                 )?;
             }
         }
@@ -1071,22 +1072,21 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 chosen,
                 stack,
                 out,
-                unselected,
             )?;
         }
         Ok(())
     }
 
     /// Expands the prim specifications at layer path `target` of a layer
-    /// stack as arc sites of the stage prim at `stage_path`.
+    /// stack as arc sites of the stage prim at `stage_path`. A target that a
+    /// stronger arc reached adds no opinion.
     fn arc_site(
         &mut self,
         (target_stack, target, keeps_outside, arc): (usize, &str, bool, ArcKind),
         stage_path: &str,
         chosen: &BTreeMap<String, String>,
         stack: &mut Vec<StackPath>,
-        out: &mut Vec<Site<'l>>,
-        unselected: &mut usize,
+        out: &mut Expansion<'l>,
     ) -> Result<(), CodecError> {
         let target = match target.split_once(['.', '{']) {
             Some((prim, _)) => prim,
@@ -1115,6 +1115,12 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             }
             return Ok(());
         }
+        if !out
+            .visited
+            .insert((target_stack, target.to_owned(), keeps_outside))
+        {
+            return Ok(());
+        }
         stack.push((target_stack, target.to_owned()));
         for (layer, spec) in specs {
             let site = Site {
@@ -1130,7 +1136,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 stack: target_stack,
                 keeps_outside,
             };
-            if let Err(error) = self.expand(site, stage_path, chosen, stack, out, unselected) {
+            if let Err(error) = self.expand(site, stage_path, chosen, stack, out) {
                 stack.pop();
                 return Err(error);
             }

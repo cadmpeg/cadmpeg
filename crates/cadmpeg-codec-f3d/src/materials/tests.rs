@@ -176,9 +176,7 @@ fn protein_rejections_preserve_valid_records_and_give_up_the_rejected_record() {
         .unwrap();
     archive.write_all(&protein).unwrap();
     let bytes = archive.finish().unwrap().into_inner();
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes.clone());
     assert_eq!(
         decoded
             .ir()
@@ -291,9 +289,7 @@ fn a_zstandard_protein_archive_decodes_and_patches() {
         .unwrap();
     archive.write_all(&protein).unwrap();
     let bytes = archive.finish().unwrap().into_inner();
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode an F3D carrying a Zstandard Protein archive");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     assert_eq!(
         decoded
             .ir()
@@ -425,14 +421,10 @@ fn definition_catalog_uses_asset_and_schema_identity() {
 }
 
 #[test]
-fn material_owner_rejects_more_than_one_pair_for_its_entity_suffix() {
+fn material_owner_with_more_than_one_pair_for_its_entity_suffix_is_unbound() {
     let body_map = [raw_body_map_pair(25, 100), raw_body_map_pair(41, 100)];
-    let Err(error) = super::unique_body_map_pair(&body_map, 100, "material assignment") else {
-        panic!("one Design entity must not select two map pairs")
-    };
-    assert!(error
-        .to_string()
-        .contains("matches multiple body-map pairs"));
+    let index = super::index_body_map(&body_map);
+    assert!(super::unique_body_map_pair_indexed(&index, 100).is_none());
 }
 
 #[test]
@@ -486,6 +478,7 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         &[assignment],
         &std::collections::HashMap::new(),
         &super::index_body_bindings(&[first, second]),
+        &mut super::BodySelections::default(),
     )
     .expect("blob-qualified material binding");
     let [binding] = projected.as_slice() else {
@@ -495,6 +488,17 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         binding.target,
         cadmpeg_ir::appearance::AppearanceTarget::Body(second_body).into()
     );
+}
+
+/// The appearance that `assignment` selects from `appearance` alone.
+fn selected<'a>(
+    appearance: &'a cadmpeg_ir::appearance::Appearance,
+    assignment: &crate::records::references::DesignMaterialAssignment,
+) -> Option<&'a cadmpeg_ir::appearance::Appearance> {
+    let appearances = std::slice::from_ref(appearance);
+    super::AppearanceIndex::new(appearances)
+        .assignment(appearances, assignment)
+        .appearance()
 }
 
 #[test]
@@ -532,20 +536,12 @@ fn presetless_assignment_matches_only_its_visual_guid() {
         visual_preset: None,
     };
 
-    assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("valid preset-less assignment")
-            .is_none()
-    );
+    assert!(selected(&appearance, &assignment).is_none());
 
     assignment.visual_guid =
         crate::records::references::DesignVisualToken::try_from(appearance_guid.to_owned())
             .unwrap();
-    assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("exact visual-token assignment")
-            .is_some()
-    );
+    assert!(selected(&appearance, &assignment).is_some());
 
     assignment.visual_guid = crate::records::references::DesignVisualToken::try_from(
         "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE".to_owned(),
@@ -556,92 +552,7 @@ fn presetless_assignment_matches_only_its_visual_guid() {
         offset: 0,
     });
     appearance.name = Some("Prism-017".into());
-    assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("present preset-name fallback")
-            .is_some()
-    );
-}
-
-#[test]
-fn complete_visual_token_selects_one_revision_record() {
-    let base_token = "11111111-2222-3333-4444-555555555555";
-    let revised_token = "11111111-2222-3333-4444-555555555555_Post2015";
-    let appearance = |id: &str, token: &str| cadmpeg_ir::appearance::Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint(id).expect("identity grammar"),
-        name: None,
-        asset_guid: Some(token.into()),
-        library_id: None,
-        visual_guid: Some(token.into()),
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: None,
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    };
-    let appearances = [
-        appearance("f3d:test:appearance#base", base_token),
-        appearance("f3d:test:appearance#revised", revised_token),
-    ];
-
-    let selected = super::AppearanceIndex::new(&appearances)
-        .visual_token(
-            &appearances,
-            &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
-                .unwrap(),
-            None,
-        )
-        .expect("unique complete visual token")
-        .expect("revised appearance exists");
-    assert_eq!(selected.id.as_str(), "f3d:test:appearance#revised");
-
-    let duplicates = [
-        appearance("f3d:test:appearance#first", revised_token),
-        appearance("f3d:test:appearance#second", revised_token),
-    ];
-    assert!(matches!(
-        super::AppearanceIndex::new(&duplicates).visual_token(
-            &duplicates,
-            &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
-                .unwrap(),
-            None
-        ),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
-}
-
-#[test]
-fn visual_preset_fallback_requires_one_record() {
-    let appearance = |id: &str| cadmpeg_ir::appearance::Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint(id).expect("identity grammar"),
-        name: Some("Prism-017".into()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: None,
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    };
-    let appearances = [
-        appearance("f3d:test:appearance#first"),
-        appearance("f3d:test:appearance#second"),
-    ];
-
-    assert!(matches!(
-        super::AppearanceIndex::new(&appearances).visual_token(
-            &appearances,
-            &crate::records::references::DesignVisualToken::try_from(
-                "11111111-2222-3333-4444-555555555555".to_owned()
-            )
-            .unwrap(),
-            Some("Prism-017"),
-        ),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert!(selected(&appearance, &assignment).is_some());
 }
 
 #[test]
@@ -1116,9 +1027,7 @@ fn invalid_instance_property_page_framing_gives_up_the_protein_entry() {
     properties[STREAM_HEADER_LEN + 4] ^= 1;
     let f3d = f3d_with_smbh_and_instance_properties(&synthetic_geometry_smbh(), &[properties]);
 
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(f3d.clone()), &DecodeOptions::default())
-        .expect("a permissive decode gives the Protein entry up");
+    let decoded = crate::test_support::native_fixture::decode_full(&f3d.clone());
     crate::test_support::charged_part(
         decoded.ir(),
         &decoded.report().losses,
@@ -1152,9 +1061,7 @@ fn a_protein_entry_that_is_no_archive_is_given_up() {
     archive.write_all(b"these bytes open no archive").unwrap();
     let bytes = archive.finish().unwrap().into_inner();
 
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("a permissive decode gives the Protein entry up");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     crate::test_support::charged_part(
         decoded.ir(),
         &decoded.report().losses,
@@ -1169,9 +1076,7 @@ fn a_protein_entry_that_is_no_archive_is_given_up() {
 #[test]
 fn generated_act_native_validation_rejects_structural_drift() {
     let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated ACT decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
 
     let mut colliding_root = decoded.ir().clone();
     update_f3d_native(&mut colliding_root, |native| {
@@ -1200,9 +1105,7 @@ fn generated_act_native_validation_rejects_structural_drift() {
 fn decode_binds_revision_suffixed_protein_visual_guid() {
     let visual = "11111111-2222-3333-4444-555555555555_Post2015_Post2015";
     let f3d = f3d_with_smbh_and_protein_guids(&synthetic_geometry_smbh(), &[visual]);
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .expect("revision-suffixed Protein decode");
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
 
     assert_eq!(result.ir().model.appearances.len(), 1);
     assert_eq!(
@@ -1219,10 +1122,7 @@ fn decode_binds_revision_suffixed_protein_visual_guid() {
 #[test]
 fn decode_transfers_generated_custom_attribute() {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_attribute_smbh());
-    let mut cur = Cursor::new(f3d);
-    let result = F3dCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
 
     assert_eq!(result.ir().model.attributes.len(), 2);
     let attribute = result
@@ -1314,9 +1214,7 @@ fn source_less_tolerant_vertex_retains_custom_attribute_ownership() {
         .plan(EncodeInput::new(&source, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less tolerant vertex encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less tolerant vertex decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
 
     let tolerant_vertex = round_trip
         .ir()
@@ -1355,9 +1253,7 @@ fn source_less_tolerant_vertex_retains_custom_attribute_ownership() {
 #[test]
 fn generated_f3d_rewrites_creation_timestamp() {
     let source = f3d_with_smbh(&synthetic_geometry_with_attribute_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated timestamp decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected = 1_704_067_200_000_009.0;
     update_f3d_native(&mut edited, |native| {
@@ -1369,9 +1265,7 @@ fn generated_f3d_rewrites_creation_timestamp() {
     let mut regenerated = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("timestamp regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated timestamp decode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
     assert_eq!(
         f3d_native(round_trip.ir()).creation_timestamps[0]
             .unix_microseconds
@@ -1385,9 +1279,7 @@ fn decode_transfers_generated_sketch_curve_link() {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(
         SketchLinkForm::Tagged("113 0 1 0 2 3"),
     ));
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
 
     let link = f3d_native(result.ir())
         .sketch_curve_links
@@ -1410,9 +1302,7 @@ fn decoded_sketch_link(
     form: SketchLinkForm<'_>,
 ) -> Option<crate::records::sketch_links::SketchCurveLink> {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(form));
-    let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
     f3d_native(result.ir()).sketch_curve_links.first().cloned()
 }
 
@@ -1466,9 +1356,7 @@ fn an_unconstrained_sketch_link_sense_round_trips_in_its_source_spelling() {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(
         SketchLinkForm::Tagged("113 0 4294967295 0 2 3"),
     ));
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
-        .unwrap();
+    let decoded = crate::test_support::native_fixture::decode_full(&f3d);
     assert_eq!(
         f3d_native(decoded.ir()).sketch_curve_links[0]
             .sense
@@ -1498,9 +1386,7 @@ fn an_unconstrained_sketch_link_sense_round_trips_in_its_source_spelling() {
             .any(|window| window == b"113 0 4294967295 0 2 3"),
         "the writer must re-emit the disabled sense in its source spelling"
     );
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less sketch-link round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let link = &f3d_native(round_trip.ir()).sketch_curve_links[0];
     assert_eq!(
         (link.sketch_curve_id, link.sense.map(i64::from)),
@@ -1733,14 +1619,14 @@ fn material_losses(report: &cadmpeg_ir::codec::DecodeBody) -> Vec<&str> {
         .collect()
 }
 
-/// The candidate window is the strings between the appearance marker and the
+/// The candidate window is the strings between the library identifier and the
 /// visual token, and the token itself is outside it.
 #[test]
 fn a_body_node_candidate_reads_the_strings_between_the_marker_and_the_visual_token() {
-    const APPEARANCE_MARKER: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
+    const LIBRARY: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
     let strings = vec![
         (0usize, "prefix".to_string()),
-        (1, APPEARANCE_MARKER.to_string()),
+        (1, LIBRARY.to_string()),
         (2, "node-a".to_string()),
         (3, "node-b".to_string()),
         (4, "visual".to_string()),
@@ -1749,21 +1635,66 @@ fn a_body_node_candidate_reads_the_strings_between_the_marker_and_the_visual_tok
         ("node-a".to_string(), 7u64),
         ("node-b".to_string(), 9u64),
     ]);
+    let mut window = crate::materials::BodyNodeWindow::new(&strings, &nodes);
     assert_eq!(
-        crate::materials::body_node_candidate(&strings, 3, &nodes),
-        Some(7),
-        "the window ends before the visual token"
-    );
-    assert_eq!(
-        crate::materials::body_node_candidate(&strings, 2, &nodes),
+        window.candidate(2),
         None,
         "a window with no candidate names no entity"
     );
     assert_eq!(
-        crate::materials::body_node_candidate(&strings, 4, &nodes),
+        window.candidate(3),
+        Some(7),
+        "the window ends before the visual token"
+    );
+    assert_eq!(
+        window.candidate(4),
         None,
         "two candidates that disagree name no entity"
     );
+}
+
+/// Each sequence of up to six strings over the standard library, another
+/// library with its material token, two nodes and an unnamed string, read at
+/// every token by one window and by a direct scan.
+#[test]
+fn a_moving_body_node_window_reads_the_strings_of_each_token() {
+    const STANDARD: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
+    const OTHER: &str = "11111111-2222-3333-4444-555555555555";
+    const MATERIAL: &str = "PrismMaterial-018";
+    const VALUES: [&str; 6] = [STANDARD, OTHER, MATERIAL, "Node-A", "node-b", "unnamed"];
+    const LENGTH: usize = 6;
+    let nodes = std::collections::HashMap::from([
+        ("node-a".to_string(), 7u64),
+        ("node-b".to_string(), 9u64),
+    ]);
+    let places = u32::try_from(LENGTH).unwrap();
+    for case in 0..VALUES.len().pow(places) {
+        let values = (0..places)
+            .map(|place| VALUES[case / VALUES.len().pow(place) % VALUES.len()])
+            .collect::<Vec<_>>();
+        let strings = values
+            .iter()
+            .map(|value| (0usize, (*value).to_string()))
+            .collect::<Vec<_>>();
+        let mut window = crate::materials::BodyNodeWindow::new(&strings, &nodes);
+        for token in 0..LENGTH {
+            let read = &values[..=token];
+            let library = read
+                .iter()
+                .rposition(|value| *value == STANDARD)
+                .or_else(|| read.windows(2).position(|pair| pair == [OTHER, MATERIAL]));
+            let named = library
+                .map(|library| {
+                    values[library.saturating_sub(3)..token]
+                        .iter()
+                        .filter_map(|value| nodes.get(&value.to_lowercase()).copied())
+                        .collect::<std::collections::BTreeSet<_>>()
+                })
+                .unwrap_or_default();
+            let expected = named.first().copied().filter(|_| named.len() == 1);
+            assert_eq!(window.candidate(token), expected, "{values:?} at {token}");
+        }
+    }
 }
 
 #[test]

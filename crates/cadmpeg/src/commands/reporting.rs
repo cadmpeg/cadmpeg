@@ -815,6 +815,7 @@ mod tests {
         fn plan_resolved(
             &self,
             _: &cadmpeg_core::decode::DecodeContext<'_>,
+            _token: cadmpeg_ir::native::NativeToken,
             input: cadmpeg_ir::codec::write::EncodeInput<'_>,
             (): (),
         ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
@@ -933,7 +934,9 @@ mod tests {
                     RetainedSourceRecord::from_bytes(
                         StreamName::try_from("part".to_owned()).unwrap(),
                         0,
-                        RetainedBytes::Inline { data: vec![1] },
+                        RetainedBytes::Inline {
+                            data: vec![1].into(),
+                        },
                     )
                     .unwrap()
                     .with_untyped(classes.iter().copied()),

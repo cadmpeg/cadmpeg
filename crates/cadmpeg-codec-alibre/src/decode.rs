@@ -13,6 +13,7 @@ use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::DecodeParts;
 
@@ -36,12 +37,17 @@ use cadmpeg_asm::nurbs::reader::LEN_TO_MM as HEADER_SCALE_TO_MM;
 /// difference passes this bound.
 const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
 
-pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode<'a>(
+    ctx: &DecodeContext<'a>,
+    token: NativeToken,
+    root: View<'a>,
+) -> Result<Decoded, CodecError> {
     let container = AlibreContainer::open(ctx, root)?;
     match container.kind() {
-        DocumentKind::Part => decode_part(ctx, root, &container),
+        DocumentKind::Part => decode_part(ctx, token, root, &container),
         DocumentKind::Assembly => crate::expand::decode_assembly(
             ctx,
+            token,
             root,
             &container,
             None,
@@ -53,8 +59,22 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
 /// Decodes a part: the ACIS body of `SAB_DATA`.
 pub(crate) fn decode_part<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     root: View<'a>,
     container: &AlibreContainer<'a>,
+) -> Result<Decoded, CodecError> {
+    decode_part_with_datums(ctx, token, root, container, None)
+}
+
+pub(crate) fn decode_part_with_datums<'a>(
+    ctx: &DecodeContext<'a>,
+    token: NativeToken,
+    root: View<'a>,
+    container: &AlibreContainer<'a>,
+    mut datums: Option<(
+        &mut crate::assembly::Datums,
+        &mut std::collections::BTreeSet<String>,
+    )>,
 ) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
     let sab = container.stream(ctx, SAB_STREAM)?;
@@ -98,7 +118,12 @@ pub(crate) fn decode_part<'a>(
     let undecoded_at = losses.len();
     let step = container.stream(ctx, STEP_STREAM)?;
     let history =
-        match read_history(ctx, step.window()) {
+        match crate::part21::parse(ctx, step.window()).and_then(|part| {
+            if let Some((values, _)) = &mut datums {
+                **values = crate::assembly::datums(&part);
+            }
+            crate::history::read(&part)
+        }) {
             Ok(Some(history)) => Some(history),
             Ok(None) => {
                 losses.push(AlibreLossCode::HistoryStreamUnread.note(
@@ -114,19 +139,26 @@ pub(crate) fn decode_part<'a>(
             }
             Err(error) => return Err(error),
         };
-    let autograph = container
-        .stream(ctx, AUTOGRAPH_STREAM)
-        .ok()
-        .and_then(|stream| Autograph::parse(stream));
+    let autograph = match container.stream(ctx, AUTOGRAPH_STREAM) {
+        Ok(stream) => Autograph::parse(stream),
+        Err(error @ CodecError::ResourceLimit(_)) if datums.is_some() => return Err(error),
+        Err(_) => None,
+    };
+    let face_source = datums.is_some().then(|| autograph.clone()).flatten();
     let mut decoded = from_kernel(
         ctx,
+        token,
         classification,
-        &kernel,
-        brep,
+        (&kernel, brep),
         losses,
         digest,
         history.as_ref().map(|history| (history, autograph)),
     )?;
+    if let (Some((values, split)), Some(source)) = (datums, face_source) {
+        let (faces, pieces) = crate::faces::datums(&decoded.ir, &source);
+        values.extend(faces);
+        *split = pieces;
+    }
     let parameters_carried = container
         .stream(ctx, PARAMETER_STREAM)
         .ok()
@@ -139,10 +171,6 @@ pub(crate) fn decode_part<'a>(
         decoded.body.losses.push(note);
     }
     Ok(decoded)
-}
-
-fn read_history(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<History>, CodecError> {
-    crate::history::read(&crate::part21::parse(ctx, bytes)?)
 }
 
 pub(crate) fn decode_kernel_stream(
@@ -228,9 +256,9 @@ fn new_ir(
 
 fn from_kernel(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     classification: Classification,
-    kernel: &KernelStream,
-    brep: AsmBrep,
+    (kernel, brep): (&KernelStream, AsmBrep),
     mut losses: Vec<LossNote>,
     digest: Sha256Digest,
     history: Option<(&History, Option<Autograph>)>,
@@ -274,7 +302,7 @@ fn from_kernel(
             undecoded_procedural_curve_edges: _,
             approximated_procedural_curve_edges: _,
         },
-    ) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!(FORMAT), brep)?;
+    ) = transfer_into_ir(ctx, &mut ir, token, brep)?;
     for face in &unbounded_faces {
         losses.push(AlibreLossCode::TopologyFaceBoundaryUnstated.note(format!(
             "face record {} states no loop on a {}, which no face covers whole: face {} is stated partial",
@@ -496,9 +524,9 @@ mod tests {
             brep.stats.helix_axes_assumed = assumed;
             let decoded = from_kernel(
                 &ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::AlibreCodec),
                 classify(Some(&kernel)),
-                &kernel,
-                brep,
+                (&kernel, brep),
                 Vec::new(),
                 Sha256Digest::digest(bytes),
                 None,

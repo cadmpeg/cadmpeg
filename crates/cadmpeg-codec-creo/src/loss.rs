@@ -148,6 +148,9 @@ pub(crate) enum CreoLossCode {
     CrossSectionCurveBodyOpaque,
     /// A generated round entry has no independently owned surface carrier.
     RoundCarrierOwnerUnresolved,
+    /// A face absent from the surface rows takes the analytic carrier,
+    /// orientation and body owner of its periodic seam partner.
+    PeriodicTwinCarrierAssumed,
     /// A surface carrier of the non-visible geometry namespace states no
     /// visibility: it has no color for an appearance binding to hold it.
     NonVisibleCarrierVisibilityNotStated,
@@ -175,6 +178,8 @@ pub(crate) enum CreoLossCode {
     CarrierVisibGeomPlanes,
     /// Model-space planes transferred from topology-bound constructions.
     CarrierTopologyBoundPlanes,
+    /// Model-space cylinders transferred from topology-bound constructions.
+    CarrierTopologyBoundCylinders,
     /// First-instance ND analytic or interpolation-spline carriers transferred.
     CarrierFirstInstancePrototypes,
     /// Sphere carriers transferred from complementary hemisphere envelopes.
@@ -215,8 +220,10 @@ pub(crate) enum CreoLossCode {
     CarrierTorusParameterRetention,
     /// Remaining topology components lack complete face, curve, or vertex data.
     TopologyIncompleteComponents,
-    /// A face component whose faces have no visible surface row stays native.
+    /// A face component whose faces have no visible surface row or non-body row stays native.
     TopologyUnownedComponent,
+    /// A face component whose faces name a quilt or only non-visible/active-datum rows stays native.
+    TopologyNonBodyComponent,
     /// A visible face row with a null body and quilt owner stays native.
     TopologyExplicitUnownedSurface,
     /// A half-edge orbit is past the stated topological vertex identifier width.
@@ -241,6 +248,8 @@ pub(crate) enum CreoLossCode {
     FeatureRecognizedIncomplete,
     /// Chamfers whose setback is the one distance dimension that the model's dimension table states for the feature.
     FeatureChamferDistanceAssumed,
+    /// The stored axis sign of a compact simple hole is read as its drilling direction.
+    FeatureHoleDirectionAssumed,
     /// Shell wall direction follows linked planar surface offsets.
     FeatureShellDirectionInferred,
     /// A shell wall dimension, direction, or removed-face selection is unread.
@@ -409,6 +418,7 @@ impl CreoLossCode {
             Self::VisibGeomCurveUntransferred => "geometry.visibgeom-curve-untransferred",
             Self::CrossSectionCurveBodyOpaque => "curve.cross-section-body-opaque",
             Self::RoundCarrierOwnerUnresolved => "geometry.round-carrier-owner-unresolved",
+            Self::PeriodicTwinCarrierAssumed => "geometry.periodic-twin-carrier-assumed",
             Self::GeneralToleranceUnresolved => "product.general-tolerance-unresolved",
             Self::NonVisibleCarrierVisibilityNotStated => {
                 "presentation.non-visible-carrier-visibility-not-stated"
@@ -422,6 +432,7 @@ impl CreoLossCode {
             Self::SectionSegmentGeometryUnresolved => "geometry.section-segment-unresolved",
             Self::CarrierVisibGeomPlanes => "carrier.visibgeom-planes",
             Self::CarrierTopologyBoundPlanes => "carrier.topology-bound-planes",
+            Self::CarrierTopologyBoundCylinders => "carrier.topology-bound-cylinders",
             Self::CarrierFirstInstancePrototypes => "carrier.first-instance-prototypes",
             Self::CarrierPairedEnvelopeSpheres => "carrier.paired-envelope-spheres",
             Self::CarrierSweepEnvelopeReplays => "carrier.sweep-envelope-replays",
@@ -444,6 +455,7 @@ impl CreoLossCode {
             Self::CarrierTorusParameterRetention => "carrier.torus-parameter-retention",
             Self::TopologyIncompleteComponents => "topology.incomplete-components",
             Self::TopologyUnownedComponent => "topology.unowned-component",
+            Self::TopologyNonBodyComponent => "topology.non-body-component",
             Self::TopologyExplicitUnownedSurface => "topology.explicit-unowned-surface",
             Self::TopologyVertexIdentifierUnstatable => "topology.vertex-identifier-unstatable",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
@@ -456,6 +468,7 @@ impl CreoLossCode {
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
             Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
+            Self::FeatureHoleDirectionAssumed => "feature.hole-direction-assumed",
             Self::FeatureShellDirectionInferred => "feature.shell-direction-inferred",
             Self::FeatureShellDefinitionIncomplete => "feature.shell-definition-incomplete",
             Self::FeatureNativeSemantics => "feature.native-semantics",
@@ -508,6 +521,7 @@ impl CreoLossCode {
             | Self::VisibGeomCurveAmbiguous
             | Self::CarrierVisibGeomPlanes
             | Self::CarrierTopologyBoundPlanes
+            | Self::CarrierTopologyBoundCylinders
             | Self::CarrierFirstInstancePrototypes
             | Self::CarrierPairedEnvelopeSpheres
             | Self::CarrierSweepEnvelopeReplays
@@ -535,6 +549,7 @@ impl CreoLossCode {
             | Self::GeometryInstanceCarriersGated
             | Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
+            | Self::TopologyNonBodyComponent
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::ExtrusionBodyRejected => Severity::Blocking,
@@ -600,6 +615,7 @@ impl CreoLossCode {
             | Self::VisibGeomCurveUntransferred
             | Self::CrossSectionCurveBodyOpaque
             | Self::RoundCarrierOwnerUnresolved
+            | Self::PeriodicTwinCarrierAssumed
             | Self::LegacySurfaceCarrierUnresolved
             | Self::NurbsBoundaryCarrierUnresolved
             | Self::SectionSegmentGeometryUnresolved
@@ -612,6 +628,7 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
@@ -659,6 +676,7 @@ impl CreoLossCode {
             Self::ContainerCensus
             | Self::CarrierVisibGeomPlanes
             | Self::CarrierTopologyBoundPlanes
+            | Self::CarrierTopologyBoundCylinders
             | Self::CarrierFirstInstancePrototypes
             | Self::CarrierPairedEnvelopeSpheres
             | Self::CarrierSweepEnvelopeReplays
@@ -753,9 +771,12 @@ impl CreoLossCode {
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
             | Self::PlaneSupportVariantsCapped => LossTaxonomy::GeometryNotTransferred,
-            Self::CountFramedCurveCarrierUnverified => LossTaxonomy::CarrierAxisInferred,
+            Self::CountFramedCurveCarrierUnverified | Self::PeriodicTwinCarrierAssumed => {
+                LossTaxonomy::CarrierAxisInferred
+            }
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
+            | Self::TopologyNonBodyComponent
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::TopologyFaceBoundaryUnstated
@@ -769,6 +790,7 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
@@ -935,6 +957,7 @@ mod tests {
                 "geometry.visibgeom-curve-untransferred",
                 "curve.cross-section-body-opaque",
                 "geometry.round-carrier-owner-unresolved",
+                "geometry.periodic-twin-carrier-assumed",
                 "presentation.non-visible-carrier-visibility-not-stated",
                 "product.general-tolerance-unresolved",
                 "geometry.legacy-surface-carrier-unresolved",
@@ -946,6 +969,7 @@ mod tests {
                 "geometry.section-segment-unresolved",
                 "carrier.visibgeom-planes",
                 "carrier.topology-bound-planes",
+                "carrier.topology-bound-cylinders",
                 "carrier.first-instance-prototypes",
                 "carrier.paired-envelope-spheres",
                 "carrier.positional-tori",
@@ -968,6 +992,7 @@ mod tests {
                 "carrier.torus-parameter-retention",
                 "topology.incomplete-components",
                 "topology.unowned-component",
+                "topology.non-body-component",
                 "topology.explicit-unowned-surface",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
@@ -980,6 +1005,7 @@ mod tests {
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
                 "feature.chamfer-distance-assumed",
+                "feature.hole-direction-assumed",
                 "feature.shell-direction-inferred",
                 "feature.shell-definition-incomplete",
                 "feature.native-semantics",
@@ -1066,6 +1092,14 @@ mod tests {
             assert!(note.provenance.is_none());
         }
     }
+    #[test]
+    fn hole_direction_loss_has_a_stable_code() {
+        assert_eq!(
+            super::CreoLossCode::FeatureHoleDirectionAssumed.code(),
+            "feature.hole-direction-assumed"
+        );
+    }
+
     #[test]
     fn shell_losses_have_stable_codes() {
         assert_eq!(

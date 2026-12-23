@@ -3,7 +3,7 @@
 //! projected as one timeline of features that state their operation family
 //! and no operands.
 
-mod part_copy;
+pub(crate) mod part_copy;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,14 +25,17 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::layout::{folder_object, function_object, group_feature_object, navigator_prefix};
 use crate::loss::SolidEdgeLossCode;
+use crate::parts_lite::DesignEntries;
 use crate::psm::{Cluster, Object, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
 
 /// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
 /// The class of a feature stored as a mirror copy or pattern.
-const GROUP_CLASS: &str = "CLSID_JMGroup";
+pub(crate) const GROUP_CLASS: &str = "CLSID_JMGroup";
 /// The class of a feature-tree folder.
 const FOLDER_CLASS: &str = "CLSID_JMFeatureGroup";
+/// The class of a feature that creates a construction body.
+const CONSTRUCTION_CLASS: &str = "CLSID_JMConstruction";
 /// The class of the object that owns the part's features.
 const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 
@@ -121,7 +124,9 @@ pub(crate) enum Kind {
 /// The navigator of `cluster`, with the kind of each feature it lists.
 pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
     let mut candidates = false;
+    let mut damaged = false;
     for object in cluster.objects() {
+        candidates |= types.class_name(object.form, object.flags) == Some("Feature Navigator View");
         if object
             .bytes
             .get(navigator_prefix::GUID..navigator_prefix::GUID + NAVIGATOR_GUID.len())
@@ -132,7 +137,7 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         if !names_navigator(object.bytes) {
             continue;
         }
-        candidates = true;
+        damaged = true;
         if let Some(entries) = entries(object.bytes) {
             let Entries {
                 last, opaque_tail, ..
@@ -146,11 +151,268 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
             });
         }
     }
-    if candidates {
+    if damaged && !types.has_legacy_feature_storage() {
+        return Navigator::Unread;
+    }
+    if let Ok(order) = chain_order(cluster, types) {
+        if let Some(listed) = listed(cluster, types, &order) {
+            let last = match owner_last_feature(cluster, types) {
+                Some(0) => order.last().copied().unwrap_or(0),
+                Some(last) => last,
+                None => 0,
+            };
+            return Navigator::Features {
+                last,
+                listed,
+                opaque_tail: false,
+            };
+        }
+    }
+    if candidates || damaged {
         Navigator::Unread
     } else {
         Navigator::Absent
     }
+}
+
+/// The last built feature that the part owner states, or 0 where no feature is
+/// rolled back (§4.3).
+fn owner_last_feature(cluster: &Cluster<'_>, types: &TypeTable) -> Option<u32> {
+    use crate::layout::part_owner_rollback;
+    const NAME: &[u8] = b"JMTransmigrateAssocFunction\0";
+    let mut stated = cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some("CLSID_JMPartOwner"))
+        .filter_map(|object| {
+            let at = object
+                .bytes
+                .windows(NAME.len())
+                .position(|window| window == NAME)?;
+            let word = |after: usize| {
+                View::u32_le_at(
+                    object.bytes,
+                    at.checked_add(NAME.len())?.checked_add(after)?,
+                )
+            };
+            (word(part_owner_rollback::MARKER)? == 16
+                && word(part_owner_rollback::FLAGS)? == 0x8000_0000)
+                .then(|| word(part_owner_rollback::LAST_FEATURE))?
+        });
+    let last = stated.next()?;
+    stated.next().is_none().then_some(last)
+}
+
+fn chain_order(cluster: &Cluster<'_>, types: &TypeTable) -> Result<Vec<u32>, &'static str> {
+    let mut predecessors = BTreeMap::new();
+    let mut carriers = BTreeMap::new();
+    for group in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(GROUP_CLASS))
+    {
+        let candidates = carrier_candidates(cluster, types, &group);
+        if candidates.len() > 1 {
+            return Err("a group names more than one carrier");
+        }
+        let Some(carrier) = candidates.into_iter().next() else {
+            continue;
+        };
+        if carriers.insert(carrier, group.id).is_some() {
+            return Err("two groups name the same carrier");
+        }
+    }
+    for object in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(PART_CLASS))
+    {
+        let (_, end) = function_span(&object).ok_or("a part function does not read")?;
+        let previous = View::u32_le_at(
+            object.bytes,
+            end.checked_add(crate::layout::feature_predecessor::PREVIOUS)
+                .ok_or("the predecessor offset overflows")?,
+        )
+        .ok_or("a part has no predecessor slot")?;
+        predecessors.insert(object.id, previous);
+    }
+    follow_constructions(cluster, types, &mut predecessors);
+    for previous in predecessors.values_mut() {
+        if let Some((&carrier, _)) = carriers.iter().find(|(_, group)| **group == *previous) {
+            *previous = carrier;
+        }
+    }
+    placed_chain(&predecessors, &carriers)
+}
+
+/// Add each construction object that a predecessor link reaches to
+/// `predecessors`. A construction object with no readable predecessor slot
+/// starts the chain (§4.2).
+fn follow_constructions(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    predecessors: &mut BTreeMap<u32, u32>,
+) {
+    let mut pending: Vec<u32> = predecessors.values().copied().collect();
+    while let Some(id) = pending.pop() {
+        if predecessors.contains_key(&id) {
+            continue;
+        }
+        let Some(object) = cluster.object(id).filter(|object| {
+            types.class_name(object.form, object.flags) == Some(CONSTRUCTION_CLASS)
+        }) else {
+            continue;
+        };
+        let previous = construction_predecessor(object.bytes).unwrap_or(0);
+        predecessors.insert(id, previous);
+        pending.push(previous);
+    }
+}
+
+/// The predecessor of a construction object: the slot after its only counted
+/// `JM` function name (§4.2).
+fn construction_predecessor(bytes: &[u8]) -> Option<u32> {
+    let mut ends = bytes
+        .windows(2)
+        .enumerate()
+        .filter(|(_, window)| *window == b"JM")
+        .filter_map(|(start, _)| {
+            let count = View::u32_le_at(bytes, start.checked_sub(4)?)?;
+            let end = start.checked_add(usize::try_from(count).ok()?)?;
+            let (terminator, name) = bytes.get(start..end)?.split_last()?;
+            (*terminator == 0 && name.iter().all(u8::is_ascii_alphanumeric)).then_some(end)
+        });
+    let end = ends.next()?;
+    if ends.next().is_some() {
+        return None;
+    }
+    View::u32_le_at(
+        bytes,
+        end.checked_add(crate::layout::feature_predecessor::PREVIOUS)?,
+    )
+}
+
+/// The assumptions of a feature order read from the predecessor chain.
+fn chain_assumption(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed]) -> String {
+    let mut text =
+        "feature order uses the predecessor chain and unique mirror or pattern carriers".to_owned();
+    if listed
+        .iter()
+        .any(|entry| matches!(&entry.kind, Kind::Other(class) if class == CONSTRUCTION_CLASS))
+    {
+        text.push_str(
+            "; the chain passes through construction objects, whose predecessor is read after \
+             their function name; one with no readable predecessor starts the chain",
+        );
+    }
+    let placed: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let unplaced = cluster
+        .objects()
+        .filter(|object| {
+            matches!(
+                types.class_name(object.form, object.flags),
+                Some(GROUP_CLASS | CONSTRUCTION_CLASS)
+            ) && !placed.contains(&object.id)
+        })
+        .count();
+    if unplaced > 0 {
+        let note = format!(
+            "; {unplaced} group or construction object(s) have no place in the chain and are not \
+             stated"
+        );
+        text.push_str(&note);
+    }
+    text
+}
+
+const GROUP_CARRIER_SLOTS: [usize; 3] = [106, 107, 125];
+
+pub(crate) fn group_carrier(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    group: &Object<'_>,
+) -> Option<u32> {
+    let mut candidates = carrier_candidates(cluster, types, group).into_iter();
+    let first = candidates.next()?;
+    candidates.next().is_none().then_some(first)
+}
+
+fn carrier_candidates(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    group: &Object<'_>,
+) -> BTreeSet<u32> {
+    GROUP_CARRIER_SLOTS
+        .iter()
+        .filter_map(|&at| {
+            let id = View::u32_le_at(group.bytes, at)?;
+            let part = cluster.object(id)?;
+            if types.class_name(part.form, part.flags) != Some(PART_CLASS) {
+                return None;
+            }
+            let (function, _) = function_span(&part)?;
+            matches!(
+                function.as_str(),
+                "JMMirrorCopyFunction"
+                    | "JMUserDefinedPatternFunction"
+                    | "JMFastPatternFunction"
+                    | "JMSmartPatternFunction"
+                    | "JMFastMirrorFunction"
+                    | "JMGroupDummyFastPatternFunction"
+            )
+            .then_some(id)
+        })
+        .collect()
+}
+
+fn placed_chain(
+    predecessors: &BTreeMap<u32, u32>,
+    carriers: &BTreeMap<u32, u32>,
+) -> Result<Vec<u32>, &'static str> {
+    if carriers.keys().any(|id| !predecessors.contains_key(id)) {
+        return Err("a carrier is absent from the predecessor chain");
+    }
+    ordered_chain(predecessors).map(|order| {
+        order
+            .into_iter()
+            .map(|id| carriers.get(&id).copied().unwrap_or(id))
+            .collect()
+    })
+}
+
+fn ordered_chain(predecessors: &BTreeMap<u32, u32>) -> Result<Vec<u32>, &'static str> {
+    if predecessors.is_empty() {
+        return Err("the cluster has no part functions");
+    }
+    if predecessors.contains_key(&0) {
+        return Err("a part uses the null object identifier");
+    }
+    let mut successors = BTreeMap::new();
+    for (&object, &previous) in predecessors {
+        if previous != 0 && !predecessors.contains_key(&previous) {
+            return Err("a predecessor target is absent from the part chain");
+        }
+        if successors.insert(previous, object).is_some() {
+            return Err(if previous == 0 {
+                "the chain has more than one root"
+            } else {
+                "the predecessor chain branches"
+            });
+        }
+    }
+    if !successors.contains_key(&0) {
+        return Err("the predecessor chain has no root");
+    }
+    let mut order = Vec::new();
+    let mut current = 0;
+    while let Some(&next) = successors.get(&current) {
+        if order.len() == predecessors.len() {
+            return Err("the predecessor chain contains a cycle");
+        }
+        order.push(next);
+        current = next;
+    }
+    if order.len() != predecessors.len() {
+        return Err("the predecessor chain has a disconnected cycle");
+    }
+    Ok(order)
 }
 
 /// Whether the cluster holds an object of a feature class.
@@ -374,7 +636,7 @@ pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
 fn function_family(function: &str) -> Option<OperationFamily> {
     Some(match function {
         "JMProtrusionFunction" | "JMCutoutFunction" => OperationFamily::Extrude,
-        "JMRevolvedProtrusionFunction" => OperationFamily::Revolve,
+        "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" => OperationFamily::Revolve,
         "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
         "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
@@ -646,7 +908,13 @@ fn rollback(
     members: &[Member],
     losses: &mut Vec<LossNote>,
 ) -> Option<Rollback> {
-    match objects.iter().position(|object| *object == last) {
+    let positions = objects
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, &id)| (id, i))
+        .collect::<BTreeMap<_, _>>();
+    match positions.get(&last).copied() {
         Some(at) => match at.checked_add(1).and_then(|next| members.get(next)) {
             Some(next) => Some(Rollback::Before(next.clone())),
             None => Some(Rollback::End),
@@ -662,7 +930,7 @@ fn rollback(
                 return Some(
                     listed[at + 1..]
                         .iter()
-                        .find_map(|entry| objects.iter().position(|object| *object == entry.object))
+                        .find_map(|entry| positions.get(&entry.object).copied())
                         .map_or(Rollback::End, |next| {
                             Rollback::Before(members[next].clone())
                         }),
@@ -740,11 +1008,12 @@ fn assembly_copies(
     if features.is_empty() {
         return;
     }
+    let objects = listed
+        .iter()
+        .map(|entry| (feature_id(entry.object), entry.object))
+        .collect::<BTreeMap<_, _>>();
     for feature in &mut features {
-        let Some(object) = cluster
-            .objects()
-            .find(|object| feature_id(object.id) == feature.id)
-        else {
+        let Some(object) = objects.get(&feature.id).and_then(|&id| cluster.object(id)) else {
             continue;
         };
         let Some((name, reference, plane)) = copy_header(object.bytes) else {
@@ -822,6 +1091,31 @@ fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
     ))
 }
 
+/// Whether the cluster holds an object of an older operand class that the
+/// decoder reads with an assumed layout, and `read` accepts that layout's class.
+pub(crate) fn holds_assumed_class(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    read: impl Fn(&str) -> bool,
+) -> bool {
+    cluster.objects().any(|object| {
+        types
+            .assumed_class(object.form, object.flags)
+            .is_some_and(&read)
+    })
+}
+
+/// Charge `feature.legacy-operands-assumed` once for the document.
+pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
+    let note = SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(
+        "older class names use the corresponding profile, curve, axis, pattern, dimension, \
+         hole-property and topology-proxy layouts, and the current suppression bit",
+    );
+    if losses.iter().all(|loss| loss.code != note.code) {
+        losses.push(note);
+    }
+}
+
 /// Read the feature order of the document and state it as one timeline on
 /// `definition`. A stream that does not parse adds `feature.storage-unread`.
 /// A document with feature objects and no navigator adds
@@ -832,7 +1126,7 @@ pub(crate) fn project<'a>(
     snapshot: &DocStreams<'_, 'a>,
     cluster: View<'a>,
     definition: &ProductDefinitionId,
-    body_keys: &BTreeMap<u32, cadmpeg_ir::ids::BodyId>,
+    stored: &crate::brep::StoredBodies,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -840,6 +1134,9 @@ pub(crate) fn project<'a>(
         snapshot.stream(SPACE_MAP_STREAM),
         snapshot.stream(TYPE_TABLE_STREAM),
     ) else {
+        losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
+            "the PSM space map or type table is absent; the feature order is not transferred",
+        ));
         return Ok(());
     };
     let streams = match (snapshot.open(ctx, map), snapshot.open(ctx, types)) {
@@ -904,11 +1201,30 @@ pub(crate) fn project<'a>(
         Navigator::Unread => {
             losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
                 "the feature navigator does not parse ({}); the feature order is not transferred",
-                unread_form(&cluster),
+                if types.has_legacy_feature_storage() {
+                    chain_order(&cluster, &types)
+                        .err()
+                        .unwrap_or("the listed chain does not read")
+                        .to_owned()
+                } else {
+                    unread_form(&cluster)
+                },
             )));
             return Ok(());
         }
     };
+    if !cluster
+        .objects()
+        .any(|object| names_navigator(object.bytes) && entries(object.bytes).is_some())
+    {
+        losses.push(
+            SolidEdgeLossCode::FeatureChainAssumed
+                .note(chain_assumption(&cluster, &types, &listed)),
+        );
+    }
+    if types.has_legacy_feature_storage() || holds_assumed_class(&cluster, &types, |_| true) {
+        charge_legacy_operands(losses);
+    }
     let mut notes = Vec::new();
     let wanted: BTreeSet<u32> = listed
         .iter()
@@ -916,13 +1232,17 @@ pub(crate) fn project<'a>(
         .map(|entry| entry.object)
         .collect();
     let mut names = BTreeMap::new();
-    if !wanted.is_empty() {
-        if let Some(entry) = snapshot.stream(NAMES_STREAM) {
-            match snapshot.open(ctx, entry) {
-                Ok(stream) => names = item_names(stream.window(), &wanted),
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => {}
+    let mut design_entries = DesignEntries::Absent;
+    if let Some(entry) = snapshot.stream(NAMES_STREAM) {
+        match snapshot.open(ctx, entry) {
+            Ok(stream) => {
+                if !wanted.is_empty() {
+                    names = item_names(stream.window(), &wanted);
+                }
+                design_entries = crate::parts_lite::design_entries(stream.window());
             }
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => design_entries = DesignEntries::Unproved,
         }
     }
     let Some(Timeline {
@@ -994,6 +1314,13 @@ pub(crate) fn project<'a>(
             unstated,
         });
     }
+    let targets_at_end = matches!(
+        container,
+        Container::Ordered {
+            rollback: Some(Rollback::End),
+            ..
+        }
+    );
     ir.design.containers.push(container);
     ir.design.features.extend(features);
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
@@ -1012,9 +1339,20 @@ pub(crate) fn project<'a>(
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
     crate::construction_features::project(&cluster, &types, &listed, ir, losses);
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
-    crate::scale::project(&cluster, &types, &listed, body_keys, ir, losses);
+    crate::scale::project(&cluster, &types, &listed, &stored.keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
+    if targets_at_end {
+        let one_design_body = match design_entries {
+            DesignEntries::Sole => true,
+            DesignEntries::Absent => stored.sole,
+            DesignEntries::Unproved => false,
+        };
+        if one_design_body {
+            let record = crate::body_records::sole_design_body(&cluster, &types);
+            crate::body_targets::project(&listed, record.as_ref(), ir, losses);
+        }
+    }
     let pending = ir
         .design
         .features

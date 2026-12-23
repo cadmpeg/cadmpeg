@@ -10,6 +10,7 @@ use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::design::configuration::PartNumber;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -212,6 +213,7 @@ impl<'a> Destination<'a> {
 
     pub(in crate::writer) fn read_back(
         &self,
+        token: NativeToken,
         policy: &DecodePolicy,
         archive: &[u8],
         target: &CadIr,
@@ -236,11 +238,12 @@ impl<'a> Destination<'a> {
                     )?;
                     self.compare_wire(&decoded.documents).losses
                 } else {
-                    let decoded = crate::f3z::decode_input(&local, root)?;
+                    let scan = crate::container::scan_for_write(&local, root)?;
+                    let decoded = crate::f3z::decode_scanned(&local, token, &scan)?;
                     let read = decoded.ir;
                     let documents = read
                         .native
-                        .namespace("f3d")
+                        .own(token)
                         .map(|namespace| {
                             namespace.arena_as_for_decode(&local, "design_configurations")
                         })

@@ -5,13 +5,15 @@ use super::cache::SnapshotCache;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::{
-    prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
+    prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+mod mixed_nodes;
+
 // resource-cap: MAX_FACE_RECIPE_MATCH_WORK = 4
-const MAX_FACE_RECIPE_MATCH_WORK: usize = 1 << 22;
+pub(super) const MAX_FACE_RECIPE_MATCH_WORK: usize = 1 << 22;
 const FAN_MATCH_PASSES: usize = 6;
 
 pub(super) fn bind_operation_operand<'a>(
@@ -33,19 +35,28 @@ pub(super) fn bind_operation_operand<'a>(
         return None;
     }
     let index = indices.get(topology, FaceRecipeIndex::new);
-    let face = if matches!(kind, DesignFeatureKind::Shell) {
-        match index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK)) {
-            Ok(face) => face,
-            Err(BudgetExhausted) => {
-                operand.resolved_face_slots.clear();
-                return Some(crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+    let resolved = if matches!(kind, DesignFeatureKind::Shell) {
+        index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+    } else {
+        let direct = index.resolve(operand);
+        if direct.is_none()
+            && matches!(kind, DesignFeatureKind::OffsetFaces)
+            && FaceRecipeIndex::counted(operand).is_some()
+        {
+            index.resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+        } else {
+            Ok(direct)
+        }
+    };
+    let face = match resolved {
+        Ok(face) => face,
+        Err(BudgetExhausted) => {
+            operand.resolved_face_slots.clear();
+            return Some(crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
                     "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({MAX_FACE_RECIPE_MATCH_WORK}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
                     operand.id
                 )));
-            }
         }
-    } else {
-        index.resolve(operand)
     };
     operand.resolved_face_slots = face.into_iter().collect();
     None
@@ -53,8 +64,32 @@ pub(super) fn bind_operation_operand<'a>(
 
 struct Corner {
     face: i64,
+    /// The edge of the coedge that ends at the vertex, then the edge of the
+    /// coedge that starts there.
     edges: [i64; 2],
+    /// Whether the loop states that order. A loop of two edges does not, and
+    /// neither does a corner at which one edge meets itself.
+    ordered: bool,
 }
+
+/// The faces around one end of an edge.
+struct Fan {
+    faces: Vec<i64>,
+    /// Whether `faces` runs against the coedges of the loops, or `None` when
+    /// the loops do not state one direction.
+    against_loops: Option<bool>,
+}
+
+/// The direction in which an endpoint clause lists the faces around a vertex.
+#[derive(Clone, Copy)]
+enum ClauseDirection {
+    /// Not known.
+    Either,
+    /// Against the coedges of the loops of the faces.
+    AgainstLoops,
+}
+
+const BOTH_DIRECTIONS: &[bool] = &[false, true];
 
 /// Which faces of the topology one prefix operand of a recipe supplies.
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +130,52 @@ fn members_by_owner<'a>(
             .ok()?;
         Some(&relations[index].member_refs)
     }
+}
+
+/// The vertices at which each edge of a loop meets the next edge. That is one
+/// vertex, except in a loop of two edges between two vertices: its first edge
+/// gives both and its second edge gives none.
+///
+/// Two consecutive edges that share both vertices, such as the two uses of an
+/// edge that ends inside the face, meet at the end that the loop reaches by
+/// the first of them.
+fn loop_corner_vertices(
+    edges: &[i64],
+    endpoints: &HashMap<i64, Option<[i64; 2]>>,
+) -> Option<Vec<Vec<i64>>> {
+    let ends = edges
+        .iter()
+        .map(|edge| *endpoints.get(edge)?)
+        .collect::<Option<Vec<_>>>()?;
+    let count = ends.len();
+    let mut vertices = Vec::with_capacity(count);
+    for (ordinal, ends_here) in ends.iter().enumerate() {
+        let next = ends[(ordinal + 1) % count];
+        let shared = ends_here
+            .iter()
+            .copied()
+            .filter(|vertex| next.contains(vertex))
+            .collect::<BTreeSet<_>>();
+        vertices.push(match (shared.len(), count) {
+            (0, _) => return None,
+            (2, 2) if ordinal == 1 => return Some(vec![shared.into_iter().collect(), Vec::new()]),
+            (1, _) => shared.into_iter().collect(),
+            _ => Vec::new(),
+        });
+    }
+    let first = vertices
+        .iter()
+        .position(|shared: &Vec<i64>| !shared.is_empty())?;
+    for ordinal in (first + 1..first + count).map(|ordinal| ordinal % count) {
+        if vertices[ordinal].is_empty() {
+            let reached = vertices[(ordinal + count - 1) % count][0];
+            let vertex = ends[ordinal]
+                .into_iter()
+                .find(|vertex| *vertex != reached)?;
+            vertices[ordinal].push(vertex);
+        }
+    }
+    Some(vertices)
 }
 
 impl FaceRecipeIndex {
@@ -143,31 +224,20 @@ impl FaceRecipeIndex {
                     }
                     edges.push(row.edge);
                 }
-                for (ordinal, &edge) in edges.iter().enumerate() {
+                let Some(vertices) = loop_corner_vertices(&edges, &endpoints) else {
+                    return false;
+                };
+                for (ordinal, vertices) in vertices.into_iter().enumerate() {
+                    let edge = edges[ordinal];
                     let next = edges[(ordinal + 1) % edges.len()];
-                    let (Some(Some(left)), Some(Some(right))) =
-                        (endpoints.get(&edge), endpoints.get(&next))
-                    else {
-                        return false;
-                    };
-                    let shared: BTreeSet<_> = left
-                        .iter()
-                        .filter(|vertex| right.contains(vertex))
-                        .copied()
-                        .collect();
-                    let shared: Vec<_> = shared.into_iter().collect();
-                    let vertices = match shared.as_slice() {
-                        [vertex] => std::slice::from_ref(vertex),
-                        [_, _] if edges.len() == 2 && ordinal == 0 => shared.as_slice(),
-                        [_, _] if edges.len() == 2 => continue,
-                        _ => return false,
-                    };
-                    for &vertex in vertices {
+                    let ordered = edge != next && vertices.len() == 1;
+                    for vertex in vertices {
                         face_corners.push((
                             vertex,
                             Corner {
                                 face,
                                 edges: [edge, next],
+                                ordered,
                             },
                         ));
                     }
@@ -208,46 +278,86 @@ impl FaceRecipeIndex {
         })
     }
 
-    fn fan(&self, edge: i64, vertex: i64, first_face: i64) -> Option<Vec<i64>> {
+    fn fan(&self, edge: i64, vertex: i64, first_face: i64) -> Option<Fan> {
         let corners = self.corners.get(&vertex)?;
         let mut current_edge = edge;
         let mut previous = None;
         let mut visited = HashSet::new();
-        let mut fan = Vec::new();
+        let mut faces = Vec::new();
+        let mut directions = BTreeSet::new();
         loop {
             let mut matches = corners.iter().enumerate().filter(|(index, corner)| {
                 Some(*index) != previous
                     && corner.edges.contains(&current_edge)
-                    && (!fan.is_empty() || corner.face == first_face)
+                    && (!faces.is_empty() || corner.face == first_face)
             });
             let (index, corner) = matches.next()?;
             if matches.next().is_some() || !visited.insert(index) {
                 return None;
             }
-            fan.push(corner.face);
+            faces.push(corner.face);
+            if corner.ordered {
+                directions.insert(corner.edges[1] == current_edge);
+            }
             current_edge = if corner.edges[0] == current_edge {
                 corner.edges[1]
             } else {
                 corner.edges[0]
             };
             if current_edge == edge {
-                return (visited.len() == corners.len()).then_some(fan);
+                return (visited.len() == corners.len()).then(|| Fan {
+                    faces,
+                    against_loops: directions
+                        .first()
+                        .copied()
+                        .filter(|_| directions.len() == 1),
+                });
             }
             previous = Some(index);
         }
     }
 
-    /// The face fan at the one vertex of a closed edge: the two faces that
-    /// the edge bounds, when no other edge meets that vertex.
+    /// The faces around the one vertex of the closed `edge`: the corners of
+    /// one side of the edge, then those of the other side, each against the
+    /// coedges of the loops. A seam edge of a face that meets the vertex gives
+    /// that face two corners.
     fn closed_edge_fan(&self, edge: i64, vertex: i64) -> Option<Vec<i64>> {
         let corners = self.corners.get(&vertex)?;
-        let [first, second] = corners.as_slice() else {
+        if !self.corners_cover_vertex_edges(vertex, corners)
+            || corners
+                .iter()
+                .any(|corner| !corner.ordered && corner.edges[0] != corner.edges[1])
+        {
             return None;
+        }
+        let leaving_by = |edge: i64| {
+            corners
+                .iter()
+                .enumerate()
+                .filter(move |(_, corner)| corner.edges[1] == edge)
+                .map(|(index, _)| index)
         };
-        (first.edges == [edge, edge]
-            && second.edges == [edge, edge]
-            && self.corners_cover_vertex_edges(vertex, corners))
-        .then(|| vec![first.face, second.face])
+        let mut faces = Vec::new();
+        let mut visited = HashSet::new();
+        for start in leaving_by(edge) {
+            let mut index = start;
+            loop {
+                if !visited.insert(index) {
+                    return None;
+                }
+                faces.push(corners[index].face);
+                let arriving = corners[index].edges[0];
+                if arriving == edge {
+                    break;
+                }
+                let mut following = leaving_by(arriving);
+                index = following.next()?;
+                if following.next().is_some() {
+                    return None;
+                }
+            }
+        }
+        (leaving_by(edge).count() == 2 && visited.len() == corners.len()).then_some(faces)
     }
 
     fn branching_fan_matches(
@@ -305,7 +415,7 @@ impl FaceRecipeIndex {
         })
     }
 
-    fn node_matches(
+    fn node_incident_matches(
         &self,
         node: &DesignFaceRecipeStructure,
         edge: i64,
@@ -317,13 +427,6 @@ impl FaceRecipeIndex {
         let [left, right] = faces.as_slice() else {
             return false;
         };
-        let Some(Some(vertices)) = self.endpoints.get(&edge) else {
-            return false;
-        };
-        let closed = vertices[0] == vertices[1];
-        if closed != (node.sides.len() == 1) || node.sides.is_empty() {
-            return false;
-        }
         let Some(root) = usize::try_from(node.root).ok().and_then(|i| lanes.get(i)) else {
             return false;
         };
@@ -333,9 +436,42 @@ impl FaceRecipeIndex {
         else {
             return false;
         };
-        if !(root.contains(left) && other.contains(right)
-            || root.contains(right) && other.contains(left))
-        {
+        root.contains(left) && other.contains(right) || root.contains(right) && other.contains(left)
+    }
+
+    /// The edges of `edges` that `node` binds: the faces of `lanes` that its
+    /// incident pair names bound the edge, and the faces around the ends of
+    /// the edge match its endpoint clauses in the stored direction.
+    pub(super) fn node_edges(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        lanes: &[BTreeSet<i64>],
+        edges: &[i64],
+    ) -> Vec<i64> {
+        edges
+            .iter()
+            .copied()
+            .filter(|&edge| self.node_matches(node, edge, lanes, ClauseDirection::AgainstLoops))
+            .collect()
+    }
+
+    fn node_matches(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        edge: i64,
+        lanes: &[BTreeSet<i64>],
+        direction: ClauseDirection,
+    ) -> bool {
+        if !self.node_incident_matches(node, edge, lanes) {
+            return false;
+        }
+        let faces = &self.edge_faces[&edge];
+        let left = faces[0];
+        let Some(Some(vertices)) = self.endpoints.get(&edge) else {
+            return false;
+        };
+        let closed = vertices[0] == vertices[1];
+        if closed != (node.sides.len() == 1) || node.sides.is_empty() {
             return false;
         }
         let ordinals = |side: usize| {
@@ -350,15 +486,22 @@ impl FaceRecipeIndex {
                 .is_some_and(|fan| fan_matches(&ordinals(0), &fan, lanes));
         }
         let fans = [
-            self.fan(edge, vertices[0], *left),
-            self.fan(edge, vertices[1], *left),
+            self.fan(edge, vertices[0], left),
+            self.fan(edge, vertices[1], left),
         ];
         let matches = |side: usize, endpoint: usize| {
             let ordinals = ordinals(side);
-            match fans[endpoint].as_deref() {
-                Some(fan) => fan_matches(&ordinals, fan, lanes),
+            match &fans[endpoint] {
+                Some(fan) => {
+                    let reversed = match (direction, fan.against_loops) {
+                        (ClauseDirection::AgainstLoops, Some(true)) => &[false],
+                        (ClauseDirection::AgainstLoops, Some(false)) => &[true],
+                        _ => BOTH_DIRECTIONS,
+                    };
+                    fan_matches_in(&ordinals, &fan.faces, lanes, reversed)
+                }
                 None => {
-                    self.branching_fan_matches(edge, vertices[endpoint], *left, &ordinals, lanes)
+                    self.branching_fan_matches(edge, vertices[endpoint], left, &ordinals, lanes)
                 }
             }
         };
@@ -418,7 +561,7 @@ impl FaceRecipeIndex {
     /// ordinals the recipe holds. The index answers no other operand, so a
     /// caller builds it only for one that passes.
     pub(super) fn reads(operand: &DesignFaceOperand) -> bool {
-        Self::counted(operand).is_some()
+        Self::counted(operand).is_some() || mixed_nodes::has_mixed_counted_recipe(operand)
     }
 
     /// The reference ordinals and node structures of a counted bounded-face
@@ -444,9 +587,10 @@ impl FaceRecipeIndex {
             .iter()
             .map(|node| node.recipe_structure.as_ref())
             .collect::<Option<Vec<_>>>()?;
+        let operand_count = prefix_operand_count(&ordinals);
         if nodes
             .iter()
-            .any(|node| !node.has_valid_boundary_edge_ordinals(&operand.recipe_references))
+            .any(|node| !node.has_boundary_edge_ordinals_below(operand_count))
         {
             return None;
         }
@@ -543,10 +687,9 @@ impl FaceRecipeIndex {
                 }
                 let mut covered = HashSet::new();
                 let complete = nodes.iter().all(|node| {
-                    let mut matches = boundary
-                        .iter()
-                        .copied()
-                        .filter(|edge| self.node_matches(node, *edge, lanes));
+                    let mut matches = boundary.iter().copied().filter(|edge| {
+                        self.node_matches(node, *edge, lanes, ClauseDirection::Either)
+                    });
                     let Some(edge) = matches.next() else {
                         return false;
                     };
@@ -560,7 +703,18 @@ impl FaceRecipeIndex {
         resolved
     }
 
-    fn resolve_loop_program(
+    pub(super) fn resolve_boundary_program(
+        &self,
+        operand: &DesignFaceOperand,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        if let Some(recipe) = self.prepare(operand, Lanes::Any) {
+            return self.resolve_program_ranges(&recipe, false, true, work);
+        }
+        mixed_nodes::resolve_mixed_boundary_program(self, operand, work)
+    }
+
+    pub(super) fn resolve_loop_program(
         &self,
         operand: &DesignFaceOperand,
         work: &WorkBudget,
@@ -568,12 +722,30 @@ impl FaceRecipeIndex {
         let Some(recipe) = self.prepare(operand, Lanes::Any) else {
             return Ok(None);
         };
+        self.resolve_program_ranges(&recipe, true, false, work)
+    }
+
+    fn resolve_program_ranges(
+        &self,
+        recipe: &BoundaryRecipe<'_>,
+        single_loop: bool,
+        veto_missing_boundary: bool,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
         let mut resolved = None;
-        for face in recipe.candidates {
-            let (Some(boundary), Some(ranges)) =
-                (self.boundaries.get(&face), self.loops.get(&face))
+        for &face in &recipe.candidates {
+            let (Some(boundary), Some(loops)) = (self.boundaries.get(&face), self.loops.get(&face))
             else {
+                if veto_missing_boundary {
+                    return Ok(None);
+                }
                 continue;
+            };
+            let whole = 0..boundary.len();
+            let ranges = if single_loop {
+                loops.as_slice()
+            } else {
+                std::slice::from_ref(&whole)
             };
             for range in ranges {
                 let boundary = &boundary[range.clone()];
@@ -604,11 +776,17 @@ impl FaceRecipeIndex {
         for node in nodes {
             let mut edges = Vec::new();
             for &edge in boundary {
+                if !work.charge() {
+                    return Err(BudgetExhausted);
+                }
+                if !self.node_incident_matches(node, edge, lanes) {
+                    continue;
+                }
                 let cost = self.match_work(edge).ok_or(BudgetExhausted)?;
                 if !work.charge_by(cost) {
                     return Err(BudgetExhausted);
                 }
-                if self.node_matches(node, edge, lanes) {
+                if self.node_matches(node, edge, lanes, ClauseDirection::Either) {
                     edges.push(edge);
                 }
             }
@@ -724,10 +902,22 @@ fn corner_walk_matches(
     false
 }
 
+/// Whether `ordinals` names the faces of `fan` from any start, in either
+/// direction.
 fn fan_matches(ordinals: &[i32], fan: &[i64], lanes: &[BTreeSet<i64>]) -> bool {
+    fan_matches_in(ordinals, fan, lanes, BOTH_DIRECTIONS)
+}
+
+/// [`fan_matches`] in the directions of `reversed` alone.
+fn fan_matches_in(
+    ordinals: &[i32],
+    fan: &[i64],
+    lanes: &[BTreeSet<i64>],
+    reversed: &[bool],
+) -> bool {
     ordinals.len() == fan.len()
         && (0..fan.len()).any(|start| {
-            [false, true].into_iter().any(|reverse| {
+            reversed.iter().any(|&reverse| {
                 ordinals.iter().enumerate().all(|(offset, ordinal)| {
                     let index = if reverse {
                         (start + fan.len() - offset) % fan.len()

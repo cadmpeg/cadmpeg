@@ -10,6 +10,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::native::NativeToken;
 
 use crate::decode;
 use crate::loss::F3dLossCode;
@@ -23,22 +24,22 @@ pub(super) mod parameters;
 pub(crate) mod records;
 mod user_knots;
 use edits::{
-    validate_act_appearance_bindings, validate_act_entity_edits, validate_act_guid_edits,
-    validate_act_link_edits, validate_act_registry_channel_edits, validate_body_color_edits,
-    validate_body_member_edits, validate_body_native_key_edits, validate_body_transform_edits,
-    validate_body_visibility_edits, validate_coedge_sense_edits, validate_configuration_edits,
-    validate_construction_recipe_edits, validate_creation_timestamp_edits, validate_curve_edits,
-    validate_design_type_edits, validate_edge_continuity_edits, validate_edge_ownership_edits,
-    validate_edge_range_edits, validate_entity_header_edits, validate_face_color_edits,
-    validate_face_sense_edits, validate_face_sidedness_edits, validate_history_state_edits,
-    validate_lost_edge_edits, validate_material_assignment_appearances,
-    validate_material_assignment_edits, validate_pcurve_edits, validate_persistent_reference_edits,
-    validate_procedural_curve_edits, validate_procedural_surface_edits,
-    validate_procedural_surface_fit_edits, validate_sketch_curve_edits,
-    validate_sketch_point_edits, validate_sketch_relation_edits, validate_surface_edits,
-    validate_tolerant_coedge_edits, validate_tolerant_edge_edits, validate_tolerant_vertex_edits,
-    validate_transform_hint_edits, validate_vertex_ownership_edits, validate_wire_topology_edits,
-    NurbsCurveEdit, NurbsSurfaceEdit, PatchNatives,
+    assumed_body_display_loss, validate_act_appearance_bindings, validate_act_entity_edits,
+    validate_act_guid_edits, validate_act_link_edits, validate_act_registry_channel_edits,
+    validate_body_color_edits, validate_body_member_edits, validate_body_native_key_edits,
+    validate_body_transform_edits, validate_body_visibility_edits, validate_coedge_sense_edits,
+    validate_configuration_edits, validate_construction_recipe_edits,
+    validate_creation_timestamp_edits, validate_curve_edits, validate_design_type_edits,
+    validate_edge_continuity_edits, validate_edge_ownership_edits, validate_edge_range_edits,
+    validate_entity_header_edits, validate_face_color_edits, validate_face_sense_edits,
+    validate_face_sidedness_edits, validate_history_state_edits, validate_lost_edge_edits,
+    validate_material_assignment_appearances, validate_material_assignment_edits,
+    validate_pcurve_edits, validate_persistent_reference_edits, validate_procedural_curve_edits,
+    validate_procedural_surface_edits, validate_procedural_surface_fit_edits,
+    validate_sketch_curve_edits, validate_sketch_point_edits, validate_sketch_relation_edits,
+    validate_surface_edits, validate_tolerant_coedge_edits, validate_tolerant_edge_edits,
+    validate_tolerant_vertex_edits, validate_transform_hint_edits, validate_vertex_ownership_edits,
+    validate_wire_topology_edits, NurbsCurveEdit, NurbsSurfaceEdit, PatchNatives,
 };
 use geometry::patch_geometry;
 use records::{
@@ -68,6 +69,7 @@ use records::{
 /// because the question is whether an unsupported field moved at all.
 pub(crate) fn write_semantic(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     target: &CadIr,
     source_image: &[u8],
     writer: &mut dyn Write,
@@ -76,7 +78,7 @@ pub(crate) fn write_semantic(
 ) -> Result<Vec<design::Dropped>, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let source = &ctx.with_arena(&arena, |ctx| {
-        super::RetainedArchive::read(ctx, source_image)
+        super::RetainedArchive::read(ctx, token, source_image)
     })?;
     let baseline = &source.decoded;
     let mut projected_target =
@@ -101,8 +103,21 @@ pub(crate) fn write_semantic(
             "F3D semantic patching refuses a source whose design intent was not decoded".into(),
         ));
     }
-    let baseline_native = f3d_native(ctx, baseline.ir())?;
-    let target_native = f3d_native(ctx, target)?;
+    let baseline_native = f3d_native(ctx, token, baseline.ir())?;
+    let target_was_compacted = match (baseline_native.as_ref(), target.native.own(token)) {
+        (Some(baseline), Some(namespace)) => {
+            crate::native::F3dNative::is_source_image_compacted(baseline, namespace)
+        }
+        _ => false,
+    };
+    let mut target_native = f3d_native(ctx, token, target)?;
+    if target_was_compacted {
+        if let (Some(baseline), Some(target_native)) =
+            (baseline_native.as_ref(), target_native.as_mut())
+        {
+            target_native.merge_missing_source_backed(baseline);
+        }
+    }
     let (edits, dropped) = design::edits(baseline.ir(), target)?;
     let mut rebased = if edits.is_empty() {
         None
@@ -174,6 +189,12 @@ pub(crate) fn write_semantic(
     }
     let edited_curves =
         validate_curve_edits(&baseline.ir().geometry.curves, &target.geometry.curves)?;
+    let mut before_curves = BTreeMap::new();
+    for item in &baseline.ir().geometry.curves {
+        if edited_curves.contains(item.id.as_str()) {
+            before_curves.entry(item.id.as_str()).or_insert(item);
+        }
+    }
     let nurbs_curve_edits = target
         .geometry
         .curves
@@ -182,12 +203,7 @@ pub(crate) fn write_semantic(
             Some(SolvedCurveGeometry::Nurbs(nurbs))
                 if edited_curves.contains(curve.id.as_str()) =>
             {
-                let before = baseline
-                    .ir()
-                    .geometry
-                    .curves
-                    .iter()
-                    .find(|before| before.id == curve.id)?;
+                let before = before_curves.get(curve.id.as_str())?;
                 let Some(SolvedCurveGeometry::Nurbs(before)) = before.geometry.solved() else {
                     return None;
                 };
@@ -200,9 +216,9 @@ pub(crate) fn write_semantic(
                 Some((
                     curve.id.as_str().to_owned(),
                     NurbsCurveEdit {
-                        curve: nurbs.clone(),
                         periodic: (before.periodic() != nurbs.periodic())
                             .then_some(nurbs.periodic()),
+                        curve: nurbs,
                     },
                 ))
             }
@@ -212,6 +228,12 @@ pub(crate) fn write_semantic(
     let pcurve_edits = validate_pcurve_edits(&baseline.ir().geometry, &target.geometry)?;
     let edited_surfaces =
         validate_surface_edits(&baseline.ir().geometry.surfaces, &target.geometry.surfaces)?;
+    let mut before_surfaces = BTreeMap::new();
+    for item in &baseline.ir().geometry.surfaces {
+        if edited_surfaces.contains(item.id.as_str()) {
+            before_surfaces.entry(item.id.as_str()).or_insert(item);
+        }
+    }
     let nurbs_surface_edits = target
         .geometry
         .surfaces
@@ -220,12 +242,7 @@ pub(crate) fn write_semantic(
             Some(SolvedSurfaceGeometry::Nurbs(nurbs))
                 if edited_surfaces.contains(surface.id.as_str()) =>
             {
-                let before = baseline
-                    .ir()
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|before| before.id == surface.id)?;
+                let before = before_surfaces.get(surface.id.as_str())?;
                 let Some(SolvedSurfaceGeometry::Nurbs(before)) = before.geometry.solved() else {
                     return None;
                 };
@@ -294,6 +311,7 @@ pub(crate) fn write_semantic(
     let body_transform_edits =
         validate_body_transform_edits(&baseline.ir().geometry.bodies, &target.geometry.bodies)?;
     let body_visibility_edits = validate_body_visibility_edits(natives, baseline.ir(), target)?;
+    table_losses.extend(assumed_body_display_loss(&body_visibility_edits));
     let body_native_key_edits = validate_body_native_key_edits(natives)?;
     let transform_hint_edits = validate_transform_hint_edits(natives)?;
     let mut entity_color_edits =
@@ -306,34 +324,32 @@ pub(crate) fn write_semantic(
         validate_edge_range_edits(&baseline.ir().geometry.edges, &target.geometry.edges)?;
     // IR line-edge parameters are millimeter arc lengths; the native stream
     // stores centimeters. Conic parameters are angles in both.
+    let mut edge_curves = BTreeMap::new();
+    let mut lines = std::collections::BTreeSet::new();
+    if !edge_range_edits.is_empty() {
+        for edge in &target.geometry.edges {
+            edge_curves
+                .entry(edge.id.as_str())
+                .or_insert_with(|| edge.curve());
+        }
+        for curve in &target.geometry.curves {
+            if matches!(
+                curve.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+            ) {
+                lines.insert(curve.id.as_str());
+            }
+        }
+    }
     for (edge_id, range) in &mut edge_range_edits {
-        let is_line = target
-            .geometry
-            .edges
-            .iter()
-            .find(|edge| edge.id.as_str() == edge_id)
-            .and_then(|edge| edge.curve())
-            .is_some_and(|curve_id| {
-                target.geometry.curves.iter().any(|curve| {
-                    curve.id == *curve_id
-                        && matches!(
-                            curve.geometry,
-                            CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-                        )
-                })
-            });
-        if is_line {
+        let Some(&Some(curve)) = edge_curves.get(edge_id.as_str()) else {
+            continue;
+        };
+        if lines.contains(curve.as_str()) {
             range[0] /= LEN_TO_MM;
             range[1] /= LEN_TO_MM;
         }
-        if let Some(shift) = target
-            .geometry
-            .edges
-            .iter()
-            .find(|edge| edge.id.as_str() == edge_id)
-            .and_then(|edge| edge.curve())
-            .and_then(|curve| native_subset_shift(target, curve))
-        {
+        if let Some(shift) = native_subset_shift(target, curve) {
             range[0] += shift;
             range[1] += shift;
         }
@@ -375,13 +391,12 @@ pub(crate) fn write_semantic(
         .geometry
         .pcurves
         .clone_from(&target.geometry.pcurves);
+    let mut bodies = BTreeMap::new();
+    for body in &target.geometry.bodies {
+        bodies.entry(body.id.as_str()).or_insert(body);
+    }
     for body in &mut supported_target.geometry.bodies {
-        if let Some(candidate) = target
-            .geometry
-            .bodies
-            .iter()
-            .find(|candidate| candidate.id == body.id)
-        {
+        if let Some(candidate) = bodies.get(body.id.as_str()) {
             body.transform = candidate.transform;
             body.color = candidate.color;
             body.visible = candidate.visible;
@@ -501,14 +516,20 @@ pub(crate) fn write_semantic(
         supported
             .wire_topologies
             .clone_from(&target_native.wire_topologies);
-        supported.store(
-            ctx,
-            supported_target
-                .native
-                .namespace_mut(cadmpeg_ir::codec_id!("f3d")),
-        )?;
+        supported.store(ctx, supported_target.native.own_mut(token))?;
+        if target_was_compacted {
+            crate::decode::compact_root_source_backed(token, &mut supported_target, target);
+        }
     }
     let mut stated = target.clone();
+    if target_was_compacted {
+        if let Some(namespace) = stated.native.own_get_mut(token) {
+            namespace.arenas_mut().retain(|name, records| {
+                !crate::native::F3dNative::is_source_backed_arena(name.as_str())
+                    || !records.is_empty()
+            });
+        }
+    }
     for document in [&mut supported_target, &mut stated] {
         document.design = cadmpeg_ir::document::Design::default();
     }
@@ -893,13 +914,17 @@ pub(crate) fn write_semantic(
         .finish()
         .map_err(|error| CodecError::malformed(format_args!("cannot finish F3D ZIP: {error}")))?
         .into_inner();
-    parameter_edits.verify(ctx, &output, table_target, &mut table_losses)?;
+    parameter_edits.verify(ctx, token, &output, table_target, &mut table_losses)?;
     parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {
         table_losses.extend(tables.losses);
-        tables
-            .destination
-            .read_back(ctx.policy(), &output, table_target, &mut table_losses);
+        tables.destination.read_back(
+            token,
+            ctx.policy(),
+            &output,
+            table_target,
+            &mut table_losses,
+        );
     }
     writer.write_all(&output)?;
     losses.extend(table_losses);

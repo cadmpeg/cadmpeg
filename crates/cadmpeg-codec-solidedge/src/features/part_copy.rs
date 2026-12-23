@@ -6,12 +6,14 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::DefinitionRef;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -29,6 +31,13 @@ pub(super) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let feature_indices = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for entry in listed {
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
             continue;
@@ -49,11 +58,9 @@ pub(super) fn project(
         if types.class_name(source.form, source.flags) != Some("CLSID_JMPartReference") {
             continue;
         }
-        let Some(feature) = ir
-            .design
-            .features
-            .iter_mut()
-            .find(|f| f.id == feature_id(entry.object))
+        let Some(feature) = feature_indices
+            .get(&feature_id(entry.object))
+            .and_then(|&i| ir.design.features.get_mut(i))
         else {
             continue;
         };
@@ -96,7 +103,6 @@ pub(super) fn project(
             "associativity",
             "link health",
             "mirror controls",
-            "separate result body",
         ];
         if document.is_none() {
             unread.push("external document");
@@ -146,22 +152,73 @@ pub(super) fn project(
         };
         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         losses.push(SolidEdgeLossCode::FeaturePartCopyAssumed.note("part copy is read as a linked stored body; the first three double slots are assumed to be x, y and z scale factors; equal positive factors state uniform scale"));
-        losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(format!(
-            "part-copy operands unread: {}; the feature has no separate result body",
-            unread.join(", ")
-        )));
+        losses.push(
+            SolidEdgeLossCode::FeaturePartCopyUnread
+                .note(format!("part-copy operands unread: {}", unread.join(", "))),
+        );
     }
     for entry in listed {
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
             continue;
         }
-        if let Some(feature) = ir.design.features.iter_mut().find(|f| {
-            f.id == feature_id(entry.object)
-                && matches!(f.definition.operation, FeatureOperation::Native { .. })
-        }) {
+        if let Some(feature) = feature_indices
+            .get(&feature_id(entry.object))
+            .and_then(|&i| ir.design.features.get_mut(i))
+            .filter(|f| matches!(f.definition.operation, FeatureOperation::Native { .. }))
+        {
             feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             losses.push(SolidEdgeLossCode::FeatureKindUnknown.note("part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native"));
         }
     }
     Ok(())
+}
+
+/// State the result body of an unsuppressed part copy that is the only feature
+/// that can change a body, when the document has one design body and the
+/// timeline is built to its end.
+pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut Vec<LossNote>) {
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root());
+    let sole_body = match root.map(|definition| definition.bodies.as_slice()) {
+        Some([body]) if designed.contains(body) => Some(body.clone()),
+        _ => None,
+    };
+    let built = ir.design.containers.iter().all(|container| {
+        !matches!(container, Container::Ordered { rollback, .. } if *rollback != Some(Rollback::End))
+    });
+    let mut changing = ir
+        .design
+        .features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| {
+            feature.suppressed != Some(Dimension::Literal(true))
+                && !feature.definition.operation.cannot_change_state()
+        });
+    let sole_feature = match (changing.next(), changing.next()) {
+        (Some((position, _)), None) => Some(position),
+        _ => None,
+    };
+    for (position, feature) in ir.design.features.iter_mut().enumerate() {
+        let active = feature.suppressed == Some(Dimension::Literal(false));
+        if let FeatureOperation::Stored {
+            bodies,
+            origin: StoredOrigin::Linked(_),
+            ..
+        } = &mut feature.definition.operation
+        {
+            *bodies = sole_body
+                .clone()
+                .filter(|_| built && active && sole_feature == Some(position))
+                .map(|body| vec![body]);
+            if bodies.is_none() {
+                losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(
+                    "part-copy result body is unresolved: the copy is not built, another feature can change a body, or the document does not store one design body",
+                ));
+            }
+        }
+    }
 }

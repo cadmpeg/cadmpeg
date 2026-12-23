@@ -502,11 +502,41 @@ pub(crate) fn bind(
         identities,
         equal_radius_blend_groups,
     } = *inputs;
+    if groups.is_empty() {
+        return;
+    }
+    let mut by_scope = HashMap::new();
+    for scope in scopes {
+        by_scope
+            .entry((native_stream(&scope.id), scope.record_index))
+            .or_insert(scope);
+    }
+    let mut operand_index = HashMap::new();
+    for operand in operands {
+        operand_index
+            .entry((
+                native_stream(&operand.id),
+                operand.scope_record_index,
+                operand.record_index(),
+            ))
+            .or_insert(operand);
+    }
+    let mut identity_index = HashMap::new();
+    for identity in identities {
+        identity_index
+            .entry((
+                native_stream(&identity.id),
+                identity.scope_record_index,
+                identity.group_record_index,
+                identity.record_index(),
+            ))
+            .or_insert(identity);
+    }
+    let operands = &operand_index;
+    let identities = &identity_index;
     for group in groups {
         let stream = native_stream(&group.id);
-        let scope = scopes.iter().find(|scope| {
-            native_stream(&scope.id) == stream && scope.record_index == group.scope_record_index
-        });
+        let scope = by_scope.get(&(stream, group.scope_record_index)).copied();
         let is_treatment = scope.is_some_and(|scope| {
             matches!(
                 scope.payload(),
@@ -522,7 +552,18 @@ pub(crate) fn bind(
             }) => {
                 let members = members(group, operands, identities);
                 let whole = unresolved.is_empty();
-                let peeled = if whole && members.iter().any(Option::is_none) {
+                let has_member_conflict = group.members().iter().any(|member| {
+                    matches!(
+                        (
+                            find_group_operand(group, member.value, operands)
+                                .and_then(super::resolved_edge_operand),
+                            find_group_identity(group, member.value, identities)
+                                .and_then(|identity| identity.resolved_edge_slot),
+                        ),
+                        (Some(recipe), Some(identity)) if recipe != identity
+                    )
+                });
+                let peeled = if !has_member_conflict && members.iter().any(Option::is_none) {
                     let group_operands = group
                         .members()
                         .iter()
@@ -540,22 +581,41 @@ pub(crate) fn bind(
                 } else {
                     None
                 };
-                let assumed =
-                    if peeled.is_none() && whole && equal_radius_blend_groups.contains(&group.id) {
-                        blend_member_slots(&members, slots)
-                    } else {
-                        None
-                    };
+                let (bound, assumed) = if peeled.is_none()
+                    && whole
+                    && equal_radius_blend_groups.contains(&group.id)
+                {
+                    let clause_edges = group
+                        .members()
+                        .iter()
+                        .map(|member| {
+                            find_group_operand(group, member.value, operands)
+                                .map_or(&[][..], |operand| operand.clause_edge_slots.as_slice())
+                        })
+                        .collect::<Vec<_>>();
+                    match clause_member_slots(&members, &clause_edges, slots) {
+                        Some(bound) => (Some(bound), None),
+                        None => (
+                            None,
+                            blend_member_slots(&members, &clause_edges, slots).or_else(|| {
+                                blend_member_slots(&members, &vec![&[][..]; members.len()], slots)
+                            }),
+                        ),
+                    }
+                } else {
+                    (None, None)
+                };
                 if assumed.is_some() {
                     losses.push(crate::loss::F3dLossCode::FeatureFilletMemberEdgeOrderAssumed.note(
                         format!(
-                            "Group {} takes its edges from the output state's blends at one constant radius; unresolved members take the remaining edges in increasing stable-slot order. The member order is assumed.",
+                            "Group {} takes its edges from the output state's blends at one constant radius; unresolved members take the remaining edges in increasing stable-slot order, and the endpoint clauses of their recipes allow several orders or none. The member order is assumed.",
                             group.id
                         ),
                     ));
                 }
                 let member_order_assumed = assumed.is_some();
                 let member_slots = peeled
+                    .or(bound)
                     .or(assumed)
                     .unwrap_or_else(|| member_slots(&members, slots, whole));
                 let member_evidence =
@@ -594,6 +654,7 @@ pub(crate) fn bind(
                                 .iter()
                                 .any(|state| state.state_id == state_id)
                     })
+                    .take(2)
                     .count();
                 if matching_histories != 1 {
                     continue;
@@ -617,37 +678,39 @@ pub(crate) fn bind(
     }
 }
 
+type OperandIndex<'a> = HashMap<(Option<&'a str>, u32, u32), &'a DesignEdgeOperand>;
+type IdentityIndex<'a> = HashMap<(Option<&'a str>, u32, u32, u32), &'a DesignEdgeIdentityOperand>;
 fn find_group_operand<'a>(
     group: &DesignConstructionOperandGroup,
     member_value: u32,
-    operands: &'a [DesignEdgeOperand],
+    operands: &OperandIndex<'a>,
 ) -> Option<&'a DesignEdgeOperand> {
     let stream = native_stream(&group.id);
-    operands.iter().find(|operand| {
-        native_stream(&operand.id) == stream
-            && operand.scope_record_index == group.scope_record_index
-            && operand.record_index() == member_value
-    })
+    operands
+        .get(&(stream, group.scope_record_index, member_value))
+        .copied()
 }
 
 fn find_group_identity<'a>(
     group: &DesignConstructionOperandGroup,
     member_value: u32,
-    identities: &'a [DesignEdgeIdentityOperand],
+    identities: &IdentityIndex<'a>,
 ) -> Option<&'a DesignEdgeIdentityOperand> {
     let stream = native_stream(&group.id);
-    identities.iter().find(|identity| {
-        native_stream(&identity.id) == stream
-            && identity.scope_record_index == group.scope_record_index
-            && identity.group_record_index == group.record_index
-            && identity.record_index() == member_value
-    })
+    identities
+        .get(&(
+            stream,
+            group.scope_record_index,
+            group.record_index,
+            member_value,
+        ))
+        .copied()
 }
 
 fn has_edge_evidence_members(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> bool {
     !group.lost_edge_references.is_empty()
         || group.members().iter().any(|member| {
@@ -658,7 +721,7 @@ fn has_edge_evidence_members(
 
 fn fallback_recipe_state_id(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
+    operands: &OperandIndex<'_>,
 ) -> Option<i64> {
     let mut states = group
         .members()
@@ -674,8 +737,8 @@ fn member_evidence(
     state_id: i64,
     member_slots: &[Option<i64>],
     whole: bool,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> Vec<Option<DesignMemberEvidence>> {
     let mut seen_slots = HashSet::new();
     let mut out = Vec::with_capacity(group.members().len());
@@ -776,25 +839,15 @@ fn member_evidence(
 /// The edge that the operand records of each member state alone.
 fn members(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
 ) -> Vec<Option<i64>> {
-    let stream = native_stream(&group.id);
     group
         .members()
         .iter()
         .map(|member| {
-            let operand = operands.iter().find(|operand| {
-                native_stream(&operand.id) == stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == member.value
-            });
-            let identity = identities.iter().find(|identity| {
-                native_stream(&identity.id) == stream
-                    && identity.scope_record_index == group.scope_record_index
-                    && identity.group_record_index == group.record_index
-                    && identity.record_index() == member.value
-            });
+            let operand = find_group_operand(group, member.value, operands);
+            let identity = find_group_identity(group, member.value, identities);
             let stated = [
                 operand.and_then(resolved_edge_operand),
                 identity.and_then(|identity| identity.resolved_edge_slot),
@@ -819,7 +872,9 @@ fn member_slots(members: &[Option<i64>], slots: &[i64], whole: bool) -> Vec<Opti
         .collect()
 }
 
-fn blend_member_slots(members: &[Option<i64>], slots: &[i64]) -> Option<Vec<Option<i64>>> {
+/// The edges that no member states, when they are as many as the members that
+/// state no edge.
+fn unstated_edges(members: &[Option<i64>], slots: &[i64]) -> Option<BTreeSet<i64>> {
     let stated = members.iter().flatten().copied().collect::<BTreeSet<_>>();
     let selected = slots.iter().copied().collect::<BTreeSet<_>>();
     let unresolved = members.iter().filter(|member| member.is_none()).count();
@@ -830,17 +885,72 @@ fn blend_member_slots(members: &[Option<i64>], slots: &[i64]) -> Option<Vec<Opti
     {
         return None;
     }
-    let remaining = selected.difference(&stated).copied().collect::<Vec<_>>();
-    if remaining.len() != unresolved {
-        return None;
-    }
-    let mut remaining = remaining.into_iter();
-    Some(
-        members
+    let remaining = selected
+        .difference(&stated)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    (remaining.len() == unresolved).then_some(remaining)
+}
+
+/// Whether a member whose endpoint clauses bind `clause` can take `edge`. A
+/// member whose clauses bind no edge can take any edge.
+fn clause_allows(clause: &[i64], edge: i64) -> bool {
+    clause.is_empty() || clause.contains(&edge)
+}
+
+/// The one assignment of the unstated edges that the endpoint clauses of the
+/// member recipes allow. `None` when they allow no assignment or several.
+fn clause_member_slots(
+    members: &[Option<i64>],
+    clause_edges: &[&[i64]],
+    slots: &[i64],
+) -> Option<Vec<Option<i64>>> {
+    let mut remaining = unstated_edges(members, slots)?;
+    let mut assigned = members.to_vec();
+    // A unique assignment always leaves a member with one free edge.
+    while !remaining.is_empty() {
+        let (position, edge) = assigned
             .iter()
-            .map(|member| member.or_else(|| remaining.next()))
-            .collect(),
-    )
+            .zip(clause_edges)
+            .enumerate()
+            .filter(|(_, (own, _))| own.is_none())
+            .find_map(|(position, (_, clause))| {
+                let mut free = remaining
+                    .iter()
+                    .copied()
+                    .filter(|edge| clause_allows(clause, *edge));
+                let edge = free.next()?;
+                free.next().is_none().then_some((position, edge))
+            })?;
+        assigned[position] = Some(edge);
+        remaining.remove(&edge);
+    }
+    Some(assigned)
+}
+
+/// The members with the unstated edges in increasing slot order. Each member
+/// takes the first free edge that its endpoint clauses allow.
+fn blend_member_slots(
+    members: &[Option<i64>],
+    clause_edges: &[&[i64]],
+    slots: &[i64],
+) -> Option<Vec<Option<i64>>> {
+    let mut remaining = unstated_edges(members, slots)?;
+    members
+        .iter()
+        .zip(clause_edges)
+        .map(|(own, clause)| {
+            if own.is_some() {
+                return Some(*own);
+            }
+            let edge = remaining
+                .iter()
+                .copied()
+                .find(|edge| clause_allows(clause, *edge))?;
+            remaining.remove(&edge);
+            Some(Some(edge))
+        })
+        .collect()
 }
 
 #[cfg(test)]

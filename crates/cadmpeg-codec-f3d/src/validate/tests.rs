@@ -29,7 +29,9 @@ mod act_document_root;
 mod arithmetic;
 mod assemble_operand_paths;
 mod body_ownership;
+mod boundary_fill_path_members;
 mod chamfer_sets;
+mod compaction;
 mod component_insert;
 mod component_occurrences;
 mod configurations;
@@ -37,6 +39,7 @@ mod construction_group;
 mod construction_identity;
 mod copy_paste_bodies;
 mod edge_identity;
+mod edge_treatment_group;
 mod edge_treatment_vertex;
 mod entity_bindings;
 mod extrude_extent;
@@ -51,6 +54,7 @@ mod face_group_members;
 mod face_operand;
 mod fillet_group;
 mod history_transitions;
+mod inline_meshes;
 mod joint_activation;
 mod move_transform;
 mod operand_group_carrier;
@@ -58,6 +62,8 @@ mod parameter_owner;
 mod parameter_scope;
 mod repro_fragments;
 mod revolve_target_roles;
+mod ruled_surface;
+mod shape_target_ordinal;
 mod split_face;
 mod stored_flags;
 mod sweep_body_roles;
@@ -426,7 +432,7 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
     native
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
     let findings = crate::test_support::with_decode_context(|ctx| {
@@ -455,7 +461,7 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
     duplicate_type_owner
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
     assert!(crate::test_support::with_decode_context(|ctx| {
@@ -495,7 +501,7 @@ fn validation_requires_timeline_items_to_resolve_through_the_type_table() {
     native
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
     assert!(crate::test_support::with_decode_context(|ctx| {
@@ -939,6 +945,7 @@ fn validation_checks_generic_sweep_group_carriers() {
     {
         let value = Some(DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::NewBody,
                 operation_offset: 0,
                 values: crate::test_support::reals([0.0; 6]).to_vec(),
@@ -1809,7 +1816,7 @@ fn validation_accepts_unindexed_construction_identity_terminal() {
     native
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
 
@@ -1825,7 +1832,7 @@ fn validation_accepts_unindexed_construction_identity_terminal() {
 
     let mut native = crate::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        ir.native.namespace("f3d").unwrap(),
+        ir.native.namespace_any("f3d").unwrap(),
     )
     .unwrap();
     native.design_record_headers.push(DesignRecordHeader {
@@ -1837,7 +1844,7 @@ fn validation_accepts_unindexed_construction_identity_terminal() {
     native
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
     assert!(crate::test_support::with_decode_context(|ctx| {
@@ -1978,5 +1985,6 @@ mod work_plane;
 
 mod loft_lists;
 mod sketch_point_frames;
+mod unclosed_operand_group;
 
 mod profile_curves;

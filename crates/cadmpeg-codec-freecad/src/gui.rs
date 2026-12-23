@@ -71,13 +71,18 @@ enum Assignment<T> {
 
 impl AppearancePlan {
     fn apply(self, ir: &mut CadIr) {
-        for update in self.body_updates {
-            if let Some(body) = ir
+        if !self.body_updates.is_empty() {
+            let mut bodies = ir
                 .geometry
                 .bodies
                 .iter_mut()
-                .find(|body| body.id == update.id)
-            {
+                .rev()
+                .map(|body| (body.id.clone(), body))
+                .collect::<HashMap<_, _>>();
+            for update in self.body_updates {
+                let Some(body) = bodies.get_mut(&update.id) else {
+                    continue;
+                };
                 if let Assignment::Set(visible) = update.visible {
                     body.visible = visible;
                 }
@@ -493,7 +498,21 @@ fn transfer_schema_one(
                 || values.contains_key("PointColor")
                 || lists[..3].iter().any(|name| values.contains_key(name))
             {
-                let counts = unbound_topology(ctx, sources, shape, indexed)?;
+                let counts = match unbound_topology(ctx, sources, shape, indexed) {
+                    Ok(counts) => counts,
+                    Err(error) if crate::brep::pipeline::costs_one_shape(&error) => {
+                        let record = crate::native::native_child_id(
+                            "shape-payload",
+                            &shape.id,
+                            "appearance",
+                        );
+                        losses.push(crate::brep::pipeline::shape_given_up(
+                            record, shape, &error,
+                        )?);
+                        HashMap::new()
+                    }
+                    Err(error) => return Err(error),
+                };
                 lookups.unbound.insert(object_id, counts);
             }
         }
@@ -1034,16 +1053,12 @@ fn append_native_provider(
             property_nodes.len()
         )));
     }
+    let mut seen_names = std::collections::HashSet::new();
     for (property_order, property) in property_nodes.into_iter().enumerate() {
         let property_name = property.attribute("name").ok_or_else(|| {
             CodecError::malformed(format_args!("ViewProvider {name} property has no name"))
         })?;
-        if properties
-            .iter()
-            .rev()
-            .take(property_order)
-            .any(|record| record.owner == id && record.name == property_name)
-        {
+        if !seen_names.insert(property_name) {
             return Err(CodecError::Malformed(
                 "ViewProvider has duplicate property names".into(),
             ));
@@ -1639,7 +1654,7 @@ fn validate_gui_enumeration(
         _ => {
             return Err(CodecError::malformed(format_args!(
                 "GUI property {property_name} has an invalid custom enumeration envelope"
-            )))
+            )));
         }
     };
     let count = custom_list
@@ -3540,15 +3555,22 @@ fn transfer_shape_appearances(
                 continue;
             }
             if materials.len() != mapped_count {
-                push_gui_appearance_loss(losses, FreecadLossCode::AppearanceTopologyColorCountMismatch, format_args!(
+                push_gui_appearance_loss(
+                    losses,
+                    FreecadLossCode::AppearanceTopologyColorCountMismatch,
+                    format_args!(
                         "FCStd provider {} ShapeAppearance material count {} does not match {} mapped Face subelements; native material list retained and neutral face override withheld",
-                        provider.name, materials.len(), mapped_count
-                    ), SourceProvenance::in_stream(
+                        provider.name,
+                        materials.len(),
+                        mapped_count
+                    ),
+                    SourceProvenance::in_stream(
                         "fcstd",
                         cadmpeg_ir::stream_name!("GuiDocument.xml"),
                         property.xml.start(),
                     )
-                    .with_tag(property.id.clone()));
+                    .with_tag(property.id.clone()),
+                );
                 continue;
             }
         }
@@ -4061,10 +4083,15 @@ fn transfer_topology_colors(
         return Ok(());
     }
     if count != 1 && mapped_count != count {
-        push_gui_appearance_loss(losses, FreecadLossCode::AppearanceTopologyColorCountMismatch, format_args!(
+        push_gui_appearance_loss(
+            losses,
+            FreecadLossCode::AppearanceTopologyColorCountMismatch,
+            format_args!(
                 "FCStd provider {provider_name} {} color count {count} does not match {mapped_count} mapped subelements; native color list retained and neutral override withheld",
                 kind.name()
-            ), provenance);
+            ),
+            provenance,
+        );
         return Ok(());
     }
     let default_appearance = match kind {

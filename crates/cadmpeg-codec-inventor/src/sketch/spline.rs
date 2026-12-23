@@ -95,11 +95,8 @@ fn reals(
     let count = cursor.view().counted(u64::from(count), 8).ok_or_else(|| {
         CodecError::malformed("Inventor spline scalar count exceeds remaining payload")
     })?;
-    let mut values = ctx.alloc_filled(
-        count.get(),
-        FiniteReal::ZERO,
-        "read Inventor spline scalars",
-    )?;
+    let mut values =
+        ctx.alloc_filled_bounded(count, FiniteReal::ZERO, "read Inventor spline scalars")?;
     for value in &mut values {
         *value = cursor.f64("spline scalar")?;
     }
@@ -139,11 +136,8 @@ fn curve(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineCurve
         .ok_or_else(|| {
             CodecError::malformed("Inventor spline pole count exceeds remaining payload")
         })?;
-    let mut poles = ctx.alloc_filled(
-        count.get(),
-        [FiniteReal::ZERO; 2],
-        "read Inventor spline poles",
-    )?;
+    let mut poles =
+        ctx.alloc_filled_bounded(count, [FiniteReal::ZERO; 2], "read Inventor spline poles")?;
     for pole in &mut poles {
         *pole = super::point2(cursor, "spline pole")?;
     }
@@ -352,8 +346,7 @@ impl SplineRecord {
     /// listed points that equal its end poles. The order list gives the order
     /// of the listed points along the curve; its first and last entries select
     /// the end points, which lie at the end poles within the kernel linear
-    /// tolerance. A record that lists several points selects two distinct end
-    /// points.
+    /// tolerance. One point at both ends requires equal end poles.
     fn stored_curve(
         &self,
         entity: &PmDcSketchEntity,
@@ -375,7 +368,7 @@ impl SplineRecord {
         let first = usize::try_from(order[0]).map_err(|_| CurveRefusal::EndpointJoin)?;
         let last =
             usize::try_from(order[order.len() - 1]).map_err(|_| CurveRefusal::EndpointJoin)?;
-        if references.len() > 1 && first == last {
+        if references[first] == references[last] && !curve.periodic() {
             return Err(CurveRefusal::EndpointJoin);
         }
         let poles = [
@@ -681,17 +674,11 @@ fn polynomial_at(degree: usize, knots: &[f64], points: &[Point2], t: f64) -> Opt
     if upper < degree {
         return None;
     }
-    let mut span = degree;
-    if t >= knots[upper + 1] {
-        span = upper;
+    let span = if t >= knots[degree] && t < knots[upper + 1] {
+        degree + knots[degree + 1..=upper].partition_point(|&knot| knot <= t)
     } else {
-        while span < upper && !(knots[span] <= t && t < knots[span + 1]) {
-            span += 1;
-        }
-    }
-    if span < degree {
-        return None;
-    }
+        upper
+    };
     let mut window = Vec::with_capacity(degree + 1);
     for index in span - degree..=span {
         window.push(*points.get(index)?);

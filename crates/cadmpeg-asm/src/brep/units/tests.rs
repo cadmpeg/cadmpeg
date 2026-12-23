@@ -610,4 +610,94 @@ fn decode_delta_with_workers_matches_serial_across_full_and_delta() {
     let serial = run(1);
     let parallel = run(4);
     assert_eq!(parallel, serial);
+    assert_eq!(serial.0, 0);
+}
+
+#[test]
+fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
+    use super::super::carriers::StreamCarriers;
+    use super::{Source, StreamUnits, TableDelta};
+    use crate::nurbs::toks::SubtypeTable;
+    use crate::sab::{Record, Token};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let records = vec![
+        Record {
+            index: 1,
+            name: "body".into(),
+            tokens: vec![Token::Ref(2), Token::Long(42)].into(),
+            offset: 0,
+            len: 1,
+        },
+        Record {
+            index: 2,
+            name: "lump".into(),
+            tokens: vec![Token::Ref(3), Token::Ref(1)].into(),
+            offset: 1,
+            len: 1,
+        },
+        Record {
+            index: 3,
+            name: "shell".into(),
+            tokens: vec![Token::Ref(4), Token::Ref(2)].into(),
+            offset: 2,
+            len: 1,
+        },
+        Record {
+            index: 4,
+            name: "face".into(),
+            tokens: vec![Token::Long(7), Token::Ref(3)].into(),
+            offset: 3,
+            len: 1,
+        },
+        Record {
+            index: 5,
+            name: "string_attrib-name_attrib-gen-attrib".into(),
+            tokens: vec![
+                Token::Ref(1),
+                Token::Str("name".into()),
+                Token::Str("b".into()),
+            ]
+            .into(),
+            offset: 4,
+            len: 1,
+        },
+    ];
+    let table = SubtypeTable::from_records(&records);
+    let carriers = StreamCarriers::new(&table);
+    let arena = DecodeArena::new();
+    let bytes = [0_u8; 16];
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+    let mut units = StreamUnits::new();
+    let decoded = units
+        .decode_delta_with_workers(
+            &ctx,
+            &records,
+            TableDelta::Full,
+            Source {
+                bytes: &bytes,
+                header: None,
+                carriers: &carriers,
+                stream: "unit_slim",
+                format: crate::asm_format!("f3d"),
+            },
+            1,
+        )
+        .unwrap();
+    let g = &decoded.graph;
+    assert_eq!(g.bodies.len(), 1);
+    assert_eq!(g.body_native_keys.len(), 1);
+    assert!(g.attributes.is_empty());
+    assert!(g.edge_continuities.is_empty());
+    assert!(g.edge_ownerships.is_empty());
+    assert!(g.vertex_ownerships.is_empty());
+    assert!(g.face_sidedness.is_empty());
+    assert!(g.face_native_keys.is_empty());
+    assert!(g.tolerant_coedge_parameters.is_empty());
+    assert!(g.tolerant_edge_tails.is_empty());
+    assert!(g.tolerant_vertex_tails.is_empty());
+    assert!(g.mesh_surface_sentinels.is_empty());
+    assert!(g.wire_topologies.is_empty());
+    assert!(g.transform_hints.is_empty());
 }

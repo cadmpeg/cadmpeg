@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::super::{
+use super::super::helix::{
     helix_flag, helix_table, skip_helix_zeros, HELIX_RECORD_HEAD, HELIX_TABLE_MARK,
 };
 use crate::carchive::reader::{Reader, Stop};

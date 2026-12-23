@@ -101,7 +101,7 @@ fn a_non_integer_directory_field_quarantines_the_two_card_pair() {
 
     let result = decode(bytes.clone());
 
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["entities"].len(), 1);
     assert_eq!(
         native.arenas()["entities"][0].id(),
@@ -190,7 +190,7 @@ fn v4_blank_no_default_directory_fields_quarantine_the_record() {
     for (card_index, field) in [(2, 0), (2, 1), (3, 0), (3, 3)] {
         let bytes = corrupt_field(&v4_two_point_file(), card_index, field, *b"        ");
         let result = decode(bytes);
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         assert_eq!(
             native.arenas()["entities"].len(),
             1,
@@ -229,7 +229,7 @@ fn an_unpaired_trailing_directory_card_is_quarantined_on_its_own() {
 
     let result = decode(bytes);
 
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["entities"].len(), 2);
     assert_eq!(
         given_up_part_bytes(&result, ("directory-entry", 5)),

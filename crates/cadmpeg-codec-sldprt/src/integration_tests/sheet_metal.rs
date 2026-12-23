@@ -8,6 +8,19 @@ use crate::test_support::history::sldprt_with_keyword_classes;
 
 const ROOT: &str = "sldprt:model:product-definition#root";
 
+/// The source kind of a sheet-metal operation that no stored file settles (`cadir-v11.md` §6.6).
+fn source_kind(operation: &FeatureOperation) -> Option<&str> {
+    match operation {
+        FeatureOperation::SheetMetal(sheet) => match &sheet.kind {
+            cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::Native(kind) => {
+                Some(kind.as_str())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 #[test]
 fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
     let decoded = super::decode(sldprt_with_keyword_classes(
@@ -59,15 +72,12 @@ fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
         cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::ApplyRule { rule: id, bodies: None }
         if id == &rule.id
     ));
-    for name in ["D1", "Thickness"] {
-        assert!(
-            sheet
-                .native_options
-                .keys()
-                .any(|key| key.as_str().ends_with(name)),
-            "template value {name} is stated"
-        );
-    }
+    // The rule states both values, so the operation does not repeat them.
+    assert!(
+        sheet.native_options.is_empty(),
+        "{:?}",
+        sheet.native_options
+    );
     // `D2` has no unit without a readable allowance form.
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::SldprtLossCode::DesignNativeValueOmitted.kind()
@@ -91,10 +101,7 @@ fn a_template_without_defaults_states_no_rule() {
     let ir = decoded.ir();
     assert!(ir.design.sheet_metal_rules.is_empty());
     assert!(ir.design.features.iter().all(|feature| {
-        !matches!(
-            feature.definition.operation,
-            FeatureOperation::SheetMetal(_)
-        )
+        source_kind(&feature.definition.operation) == Some("sldprt:sheet_metal")
     }));
 }
 
@@ -158,19 +165,116 @@ fn flat_pattern_is_typed_in_a_separate_root_without_a_current_state() {
     }));
 }
 
+fn assert_flat_pattern_records(body: bool, classless: bool) {
+    use cadmpeg_ir::design::container::{Container, OrderedKind};
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    use cadmpeg_ir::design::refs::{Member, Position};
+
+    let mut xml = String::from(
+        "<Keywords><Feature Name=\"Before\" Type=\"Sheet-Metal\" id=\"31\"/><Feature Name=\"Template\" Type=\"FlatPattern\" id=\"32\"/><Feature Name=\"Middle\" Type=\"Sheet-Metal\" id=\"33\"/>",
+    );
+    let mut classes = vec![
+        ("moTemplateSheetMetal_c", "Before", 31),
+        ("moTemplateFlatPattern_c", "Template", 32),
+        ("moTemplateSheetMetal_c", "Middle", 33),
+    ];
+    let mut flat_names = vec!["Template"];
+    if body {
+        xml.push_str("<Feature Name=\"BodyFlat\" Type=\"FlatPattern\" id=\"34\"/>");
+        classes.push(("moFlatPattern_c", "BodyFlat", 34));
+        flat_names.push("BodyFlat");
+    }
+    if classless {
+        xml.push_str("<Feature Name=\"Classless\" Type=\"FlatPattern\" id=\"35\"/>");
+        flat_names.push("Classless");
+    }
+    xml.push_str("<Feature Name=\"After\" Type=\"Sheet-Metal\" id=\"36\"/></Keywords>");
+    classes.push(("moTemplateSheetMetal_c", "After", 36));
+    let decoded = super::decode(sldprt_with_keyword_classes(xml.as_bytes(), &classes));
+    let ir = decoded.ir();
+    let members = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| {
+                let feature = ir
+                    .design
+                    .features
+                    .iter()
+                    .find(|f| f.name.as_deref() == Some(*name))
+                    .expect("feature");
+                Member::Feature(feature.id.clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    let folded = members(&["Before", "Middle", "After"]);
+    let flat = members(&flat_names);
+    for name in &flat_names {
+        let feature = ir
+            .design
+            .features
+            .iter()
+            .find(|f| f.name.as_deref() == Some(*name))
+            .unwrap();
+        assert!(
+            matches!(&feature.definition.operation, FeatureOperation::SheetMetal(sheet)
+            if matches!(sheet.kind, SheetMetalKind::FlatPattern { fixed: None }))
+        );
+    }
+    let scope = &ir.design.scopes[0];
+    assert_eq!(scope.roots.len(), 2);
+    for expected in [&folded, &flat] {
+        assert!(ir.design.containers.iter().any(|container| {
+            matches!(container, Container::Ordered { id, kind: OrderedKind::Timeline, members, .. }
+                if members == expected && scope.roots.contains(id))
+        }));
+    }
+    assert_eq!(scope.current.len(), 1);
+    let folded_id = ir
+        .design
+        .containers
+        .iter()
+        .find_map(|container| match container {
+            Container::Ordered {
+                id,
+                members,
+                rollback: None,
+                ..
+            } if members == &folded => Some(id),
+            _ => None,
+        })
+        .expect("folded timeline with unstated rollback");
+    assert_eq!(
+        scope.current[0].at,
+        Position::After(Member::Container(folded_id.clone()))
+    );
+    assert_eq!(scope.current[0].bodies.len(), ir.geometry.bodies.len());
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code == crate::loss::SldprtLossCode::DesignFlatPatternFixedUnread.kind()
+            })
+            .count(),
+        flat_names.len()
+    );
+    crate::design_v11::tests::assert_no_design_findings(ir);
+}
+
 #[test]
-fn flat_pattern_template_stays_native_in_the_folded_timeline() {
-    let decoded = super::decode(sldprt_with_keyword_classes(
-        br#"<Keywords><Feature Name="Template" Type="FlatPattern" id="41"/></Keywords>"#,
-        &[("moTemplateFlatPattern_c", "Template", 41)],
-    ));
-    assert_eq!(decoded.ir().design.scopes[0].roots.len(), 1);
-    assert!(decoded.ir().design.features.iter().all(|feature| {
-        !matches!(
-            &feature.definition.operation,
-            FeatureOperation::SheetMetal(_)
-        )
-    }));
+fn flat_pattern_template_is_typed_outside_the_folded_timeline() {
+    assert_flat_pattern_records(false, false);
+}
+
+#[test]
+fn flat_pattern_template_and_body_keep_the_folded_result() {
+    assert_flat_pattern_records(true, false);
+}
+
+#[test]
+fn flat_pattern_classless_record_is_typed_outside_the_folded_timeline() {
+    assert_flat_pattern_records(true, true);
 }
 
 #[test]
@@ -200,7 +304,7 @@ fn wall_losses(decoded: &cadmpeg_test_support::EditableDecodeResult) -> usize {
 }
 
 #[test]
-fn a_base_flange_with_no_stated_side_stays_native_with_a_loss() {
+fn a_base_flange_with_no_stated_side_states_its_source_kind_with_a_loss() {
     let decoded = super::decode(sldprt_with_keyword_classes(
         br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Flange" Type="Base-Flange" id="32"/></Keywords>"#,
         &[
@@ -215,10 +319,10 @@ fn a_base_flange_with_no_stated_side_stays_native_with_a_loss() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Flange"))
         .expect("the base flange is a design feature");
-    assert!(matches!(
-        flange.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
+    assert_eq!(
+        source_kind(&flange.definition.operation),
+        Some("sldprt:base_flange")
+    );
     assert_eq!(wall_losses(&decoded), 1);
 }
 
@@ -440,7 +544,7 @@ fn wall_messages(decoded: &cadmpeg_test_support::EditableDecodeResult) -> Vec<St
 }
 
 #[test]
-fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_native() {
+fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_unsettled() {
     let decoded = super::decode(sheet_part(0.0013, 0.002));
     let flange = decoded
         .ir()
@@ -449,17 +553,17 @@ fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_native() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Flange"))
         .expect("the base flange is a design feature");
-    assert!(matches!(
-        flange.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
+    assert_eq!(
+        source_kind(&flange.definition.operation),
+        Some("sldprt:base_flange")
+    );
     let messages = wall_messages(&decoded);
     assert_eq!(messages.len(), 1);
     assert!(messages[0].contains("DR-1261"), "{}", messages[0]);
 }
 
-/// The fixture states no side of the flange's thickness, so the flange stays
-/// native either way: the equal body thickness is not what stops it, and the
+/// The fixture states no side of the flange's thickness, so the flange keeps
+/// its source kind either way: the equal body thickness is not what stops it, and the
 /// flange reaches the step after the thickness comparison (`sldprt.md` §2,
 /// sheet metal, open item DR-1261).
 #[test]
@@ -472,10 +576,10 @@ fn a_body_thickness_equal_to_the_templates_does_not_mark_the_flange() {
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Flange"))
         .expect("the base flange is a design feature");
-    assert!(matches!(
-        flange.definition.operation,
-        FeatureOperation::Native { .. }
-    ));
+    assert_eq!(
+        source_kind(&flange.definition.operation),
+        Some("sldprt:base_flange")
+    );
     let messages = wall_messages(&decoded);
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(messages[0].contains(flange.id.as_str()), "{}", messages[0]);
@@ -526,6 +630,35 @@ fn competing_template_thickness_names_bind_thickness_and_charge_the_conflict() {
 }
 
 #[test]
+fn a_template_value_the_rule_does_not_state_stays_an_option() {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Thickness">1.3mm</Dimension><Dimension Name="D9">2.5mm</Dimension></Feature></Keywords>"#,
+        &[("moTemplateSheetMetal_c", "Rule", 31)],
+    ));
+    let ir = decoded.ir();
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Rule"))
+        .unwrap();
+    let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation else {
+        panic!("typed template");
+    };
+    assert!(matches!(&sheet.kind, SheetMetalKind::ApplyRule { .. }));
+    let options = sheet
+        .native_options
+        .keys()
+        .map(cadmpeg_ir::design::names::CodecName::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(options, ["sldprt:D9"]);
+    // Every dimension is still a parameter of the design.
+    assert_eq!(ir.design.parameters.len(), 3);
+}
+
+#[test]
 fn a_body_restatement_applies_the_template_rule_and_reports_unread_settings() {
     use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 
@@ -552,4 +685,35 @@ fn a_body_restatement_applies_the_template_rule_and_reports_unread_settings() {
             && loss.message.contains("body sheet-metal record")
     }));
     crate::design_v11::tests::assert_no_design_findings(ir);
+}
+
+#[test]
+fn bends_unfolds_and_folds_state_their_source_kind() {
+    for (class, kind, source) in [
+        ("moOneBend_c", "SketchBend", "sldprt:bend"),
+        ("moSM3dBend_c", "SketchBend", "sldprt:sketched_bend_3d"),
+        ("moSketchBend_c", "SketchBend", "sldprt:sketched_bend"),
+        ("moUnFold_c", "UnFold", "sldprt:unfold"),
+        ("moFold_c", "Fold", "sldprt:fold"),
+    ] {
+        let keywords = format!(
+            r#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Step" Type="{kind}" id="32"/></Keywords>"#
+        );
+        let decoded = super::decode(sldprt_with_keyword_classes(
+            keywords.as_bytes(),
+            &[("moTemplateSheetMetal_c", "Rule", 31), (class, "Step", 32)],
+        ));
+        let step = decoded
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some("Step"))
+            .unwrap_or_else(|| panic!("{class} is a design feature"));
+        assert_eq!(
+            source_kind(&step.definition.operation),
+            Some(source),
+            "{class}"
+        );
+    }
 }

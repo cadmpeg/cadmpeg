@@ -1619,7 +1619,7 @@ pub(crate) fn neutralizes_symmetric_locus_distance_and_point_on_object_constrain
     );
     let properties = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

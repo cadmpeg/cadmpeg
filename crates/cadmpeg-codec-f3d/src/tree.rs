@@ -16,6 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, NestedOverride, Occurrence, ProductDefinition, Storage,
 };
@@ -38,13 +39,14 @@ pub(crate) fn file_root_id() -> ProductDefinitionId {
 
 pub(crate) fn state_root_definition(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::new();
     if ctx.container_only() {
         return Ok(losses);
     }
-    let design = match ir.native.namespace("f3d") {
+    let design = match ir.native.own(token) {
         Some(namespace) => namespace
             .arena_iter_as_for_decode::<crate::records::xref::XrefDesign>(ctx, "xref_designs")
             .next()
@@ -214,31 +216,32 @@ pub(crate) fn is_top_level(definitions: &[ProductDefinition], occurrence: &Occur
     cadmpeg_ir::products::owner(definitions, occurrence).is_none_or(ProductDefinition::is_root)
 }
 
+fn owners(definitions: &[ProductDefinition]) -> HashMap<&OccurrenceId, &ProductDefinition> {
+    let mut owners = HashMap::new();
+    for definition in definitions {
+        for child in &definition.occurrences {
+            owners.entry(child).or_insert(definition);
+        }
+    }
+    owners
+}
+
 /// The occurrence `occurrence` sits in, or `None` at the top level. Where
 /// the owning definition has several placements, the placement is the one
 /// whose identity `occurrence` extends, or whose archive member instance
 /// scope (`instance_scopes`) `occurrence` is in.
 fn parent<'m>(
-    definitions: &[ProductDefinition],
-    occurrences: &'m [Occurrence],
+    owner: &ProductDefinition,
+    candidates: &[&'m Occurrence],
     occurrence: &OccurrenceId,
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Option<&'m Occurrence> {
-    let owner = cadmpeg_ir::products::owner(definitions, occurrence)?;
     if owner.is_root() {
         return None;
     }
-    let mut placements = occurrences
-        .iter()
-        .filter(|candidate| candidate.prototype == owner.id);
-    let first = placements.next()?;
-    let Some(second) = placements.next() else {
-        return Some(first);
-    };
-    let candidates = std::iter::once(first)
-        .chain(std::iter::once(second))
-        .chain(placements)
-        .collect::<Vec<_>>();
+    if let [only] = candidates {
+        return Some(*only);
+    }
     candidates
         .iter()
         .copied()
@@ -276,11 +279,25 @@ pub(crate) fn parent_ids_in_members(
     occurrences: &[Occurrence],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
+    let owners = owners(definitions);
+    let mut placements = HashMap::<_, Vec<_>>::new();
+    for occurrence in occurrences {
+        placements
+            .entry(&occurrence.prototype)
+            .or_default()
+            .push(occurrence);
+    }
     occurrences
         .iter()
         .filter_map(|occurrence| {
-            parent(definitions, occurrences, &occurrence.id, instance_scopes)
-                .map(|parent| (occurrence.id.clone(), parent.id.clone()))
+            let owner = owners.get(&occurrence.id)?;
+            parent(
+                owner,
+                placements.get(&owner.id)?,
+                &occurrence.id,
+                instance_scopes,
+            )
+            .map(|parent| (occurrence.id.clone(), parent.id.clone()))
         })
         .collect()
 }
@@ -321,7 +338,7 @@ fn instance_scope(id: &str) -> Option<&str> {
 
 /// Whether `occurrence` is the identity occurrence the component projection
 /// gives a Design stream's root component.
-fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
+pub(crate) fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
     let Some((_, key)) = occurrence.id.as_str().split_once('#') else {
         return false;
     };
@@ -351,6 +368,14 @@ struct Node {
     transparent: bool,
 }
 
+/// What [`own_once`] states beside the products.
+pub(crate) struct Owned {
+    pub(crate) losses: Vec<LossNote>,
+    /// The id that states each definition folded into another, by the id
+    /// that no definition has afterwards.
+    pub(crate) folded: HashMap<String, String>,
+}
+
 /// What [`own_once`] could not state exactly.
 #[derive(Default)]
 struct OwnLosses {
@@ -378,11 +403,12 @@ struct OwnLosses {
 /// expanded occurrence names its occurrence afterwards.
 pub(crate) fn own_once(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     joints: &mut Vec<ScopeJoint>,
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
-) -> Result<Vec<LossNote>, CodecError> {
+) -> Result<Owned, CodecError> {
     use crate::records::feature::assembly_features::DesignComponentOccurrence;
 
     let model = &ir.model;
@@ -394,7 +420,10 @@ pub(crate) fn own_once(
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     if roots.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Owned {
+            losses: Vec::new(),
+            folded: HashMap::new(),
+        });
     }
     let definitions = &model.product_definitions;
     let occurrences = &model.occurrences;
@@ -687,17 +716,23 @@ pub(crate) fn own_once(
             identity_map.insert(from.to_owned(), to.to_owned());
         }
     }
+    let mut folded = HashMap::new();
     for (&from, &(into, _)) in &folds {
         let (lost, kept) = if folded_id[&from] == from {
             (into, from)
         } else {
             (from, into)
         };
-        identity_map.insert(
+        folded.insert(
             definitions[lost].id.as_str().to_owned(),
             definitions[kept].id.as_str().to_owned(),
         );
     }
+    identity_map.extend(
+        folded
+            .iter()
+            .map(|(lost, kept)| (lost.clone(), kept.clone())),
+    );
     let mut scope_placements = BTreeMap::new();
     let mut ambiguous_scope_placements = Vec::new();
     for scope in scopes {
@@ -779,7 +814,7 @@ pub(crate) fn own_once(
 
     if !joints.is_empty() {
         let mut native_keys = BTreeMap::new();
-        if let Some(namespace) = ir.native.namespace("f3d") {
+        if let Some(namespace) = ir.native.own(token) {
             for carrier in namespace.arena_iter_as_for_decode::<DesignComponentOccurrence>(
                 ctx,
                 "design_component_occurrences",
@@ -902,18 +937,37 @@ pub(crate) fn own_once(
     let mut old = std::mem::take(&mut ir.model);
     old.product_definitions.clear();
     old.occurrences.clear();
+    // The path of a binding names one instance, so a shared occurrence in it
+    // loses nothing.
+    let mut placed_bindings = Vec::new();
+    for (position, binding) in std::mem::take(&mut old.appearance_bindings)
+        .into_iter()
+        .enumerate()
+    {
+        if binding.target.path.is_some() {
+            placed_bindings.push((position, binding));
+        } else {
+            old.appearance_bindings.push(binding);
+        }
+    }
     ir.model.extend_rewritten(old, &mut rewrite)?;
+    let shared_references = rewrite.count;
+    for (position, binding) in placed_bindings {
+        let binding = rewrite.rewrite(binding)?;
+        ir.model.appearance_bindings.insert(position, binding);
+    }
+    rewrite.count = shared_references;
     *joints = std::mem::take(joints)
         .into_iter()
         .map(|joint| rewrite.rewrite(joint))
         .collect::<Result<_, _>>()?;
     losses.shared_references = rewrite.count;
-    rename_bound(ctx, ir, &identity_map)?;
+    rename_bound(ctx, token, ir, &identity_map)?;
     ir.model.product_definitions = product_definitions;
     ir.model.occurrences = stated;
 
-    if !scope_placements.is_empty() && ir.native.namespace("f3d").is_some() {
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    if !scope_placements.is_empty() && ir.native.own(token).is_some() {
+        let namespace = ir.native.own_mut(token);
         if let Some((_, arena)) = namespace
             .arenas_mut()
             .iter_mut()
@@ -952,7 +1006,10 @@ pub(crate) fn own_once(
             losses.shared_references
         )));
     }
-    Ok(notes)
+    Ok(Owned {
+        losses: notes,
+        folded,
+    })
 }
 
 /// The namespace and key of an occurrence identity.
@@ -1178,6 +1235,7 @@ pub(crate) fn expand(
             placements[definition].push(index);
         }
     }
+    let owners = owners(definitions);
     let mut assigned = BTreeMap::new();
     for (definition, row) in definitions.iter().enumerate() {
         if placements[definition].len() < 2 {
@@ -1254,7 +1312,8 @@ pub(crate) fn expand(
             copy.suppressed = entry.suppressed.or(copy.suppressed);
         }
         if pending.parent.is_some() {
-            if let Some(&owner) = cadmpeg_ir::products::owner(definitions, &occurrence.id)
+            if let Some(&owner) = owners
+                .get(&occurrence.id)
                 .and_then(|owner| definition_at.get(owner.id.as_str()))
             {
                 expanded.definitions[owner]
@@ -1300,7 +1359,15 @@ pub(crate) fn stated(
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    own_once(&ctx, &mut ir, &mut Vec::new(), &mut [], &BTreeMap::new()).expect("own once");
+    own_once(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &mut Vec::new(),
+        &mut [],
+        &BTreeMap::new(),
+    )
+    .expect("own once");
     ir.model
 }
 
@@ -1367,10 +1434,11 @@ pub(crate) fn owned_by(
 /// occurrence names that occurrence.
 pub(crate) fn rename_bound<S: std::hash::BuildHasher>(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     renamed: &std::collections::HashMap<String, String, S>,
 ) -> Result<(), CodecError> {
-    let Some(native) = ir.native.namespace("f3d") else {
+    let Some(native) = ir.native.own(token) else {
         return Ok(());
     };
     let mut rows: Vec<DisplayPose> = native.arena_as_for_decode(ctx, "display_poses")?;
@@ -1386,7 +1454,7 @@ pub(crate) fn rename_bound<S: std::hash::BuildHasher>(
     }
     if changed {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .own_mut(token)
             .set_arena(ctx, "display_poses", &rows)?;
     }
     Ok(())

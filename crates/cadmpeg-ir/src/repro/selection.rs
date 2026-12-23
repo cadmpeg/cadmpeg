@@ -91,47 +91,43 @@ impl<'a> Graph<'a> {
             .filter_map(|index| self.owner(*index))
             .collect();
         let whole_body = roots.iter().any(|index| self.nodes[*index].0 == "bodies");
+        let mut incoming = vec![Vec::new(); self.nodes.len()];
+        for (index, targets) in self.edges.iter().enumerate() {
+            if !bodies.is_empty()
+                && self
+                    .owner(index)
+                    .is_some_and(|owner| !bodies.contains(&owner))
+            {
+                continue;
+            }
+            for target in targets {
+                if matches!(
+                    (self.nodes[index].0, self.nodes[*target].0),
+                    ("coedges", "edges")
+                        | ("loops", "coedges")
+                        | ("faces", "loops")
+                        | ("shells", "faces")
+                        | ("regions", "shells")
+                        | ("bodies", "regions")
+                ) {
+                    incoming[*target].push(index);
+                }
+            }
+        }
+        let mut pending: Vec<_> = roots.iter().copied().collect();
         let mut keep = roots;
-        loop {
-            let before = keep.len();
-            for index in keep.clone() {
-                for target in &self.edges[index] {
-                    if !whole_body
-                        && matches!(
-                            (self.nodes[index].0, self.nodes[*target].0),
-                            ("bodies", "regions") | ("regions", "shells")
-                        )
-                    {
-                        continue;
-                    }
-                    keep.insert(*target);
+        while let Some(index) = pending.pop() {
+            let outgoing = self.edges[index].iter().filter(|&&target| {
+                whole_body
+                    || !matches!(
+                        (self.nodes[index].0, self.nodes[target].0),
+                        ("bodies", "regions") | ("regions", "shells")
+                    )
+            });
+            for &target in outgoing.chain(&incoming[index]) {
+                if keep.insert(target) {
+                    pending.push(target);
                 }
-            }
-            for (index, targets) in self.edges.iter().enumerate() {
-                if !bodies.is_empty()
-                    && self
-                        .owner(index)
-                        .is_some_and(|owner| !bodies.contains(&owner))
-                {
-                    continue;
-                }
-                if targets.iter().any(|target| {
-                    keep.contains(target)
-                        && matches!(
-                            (self.nodes[index].0, self.nodes[*target].0),
-                            ("coedges", "edges")
-                                | ("loops", "coedges")
-                                | ("faces", "loops")
-                                | ("shells", "faces")
-                                | ("regions", "shells")
-                                | ("bodies", "regions")
-                        )
-                }) {
-                    keep.insert(index);
-                }
-            }
-            if keep.len() == before {
-                break;
             }
         }
         keep.into_iter()
@@ -188,28 +184,17 @@ pub fn select(
         .collect();
     streams.extend(companions);
     let mut native_bytes = 0usize;
+    let mut row_count = selected.entity_count();
     for (codec, namespace) in &document.native.0 {
         for (arena, records) in namespace.arenas() {
             let mut rows = Vec::new();
             for record in records.iter().filter(|record| {
-                streams.iter().any(|scope| {
-                    record
-                        .id()
-                        .strip_prefix(scope)
-                        .is_some_and(|tail| tail.starts_with(':'))
-                })
+                let id = record.id();
+                id.match_indices(':')
+                    .nth(1)
+                    .is_some_and(|(end, _)| streams.contains(&id[..end]))
             }) {
-                if selected.entity_count()
-                    + selected
-                        .native
-                        .0
-                        .values()
-                        .flat_map(|ns| ns.arenas().values())
-                        .map(Vec::len)
-                        .sum::<usize>()
-                    + rows.len()
-                    >= options.max_rows
-                {
+                if row_count >= options.max_rows {
                     return Ok(None);
                 }
                 let Some(bytes) = native_bytes
@@ -219,12 +204,13 @@ pub fn select(
                     return Ok(None);
                 };
                 native_bytes = bytes;
+                row_count += 1;
                 rows.push(record.clone());
             }
             if !rows.is_empty() {
                 selected
                     .native
-                    .namespace_mut(codec.clone())
+                    .namespace_any_mut(codec.clone())
                     .arenas_mut()
                     .insert(arena.clone(), rows);
             }
@@ -268,19 +254,17 @@ pub fn select(
         }
     }
     drop(graph);
-    if let Err(error) = super::projection_size(&selected, options) {
-        match &error {
-            CodecError::Malformed(message) | CodecError::InvalidInput(message)
-                if message.contains("fragment byte limit exceeded")
-                    || message.contains("fragment row limit exceeded") =>
-            {
-                return Ok(None)
-            }
-            _ => return Err(error),
+    let projection = match super::project(&selected, options) {
+        Ok(projection) => String::from_utf8(projection).map_err(CodecError::malformed)?,
+        Err(CodecError::Malformed(message) | CodecError::InvalidInput(message))
+            if message.contains("fragment byte limit exceeded")
+                || message.contains("fragment row limit exceeded") =>
+        {
+            return Ok(None);
         }
-    }
-    let mut value =
-        crate::hash::finite_json::to_json_value(&selected).map_err(CodecError::malformed)?;
+        Err(error) => return Err(error),
+    };
+    let mut value = crate::native::replay::value(&projection).map_err(CodecError::malformed)?;
     for home in crate::document::ArenaHome::ALL {
         let Some(arenas) = value[home.as_str()].as_object_mut() else {
             continue;

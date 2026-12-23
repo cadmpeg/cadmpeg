@@ -77,7 +77,8 @@ fn scan_binds_allfeatur_mixed_entity_table_to_known_feature() {
         design::integers(feature, "generated_entities"),
         [7, 1, 200, 9, 2, 200]
     );
-    let tables = &result.ir().native.namespace("creo").unwrap().arenas()["feature_entity_tables"];
+    let tables =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_entity_tables"];
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].fields().unwrap()["owner_feature_id"], 4);
     assert_eq!(tables[0].fields().unwrap()["table_class_id"], 29);
@@ -241,7 +242,7 @@ fn scan_decodes_allfeatur_root_featdefs_schema_class() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let rows = &result.ir().native.namespace("creo").unwrap().arenas()["feature_rows"];
+    let rows = &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_rows"];
     assert_eq!(rows[0].fields().unwrap()["root_schema_class"], 917);
     assert_eq!(rows[1].fields().unwrap()["root_schema_class"], 913);
     design::revolve(&result.ir().design.features[0]);
@@ -278,7 +279,7 @@ fn scan_resolves_allfeatur_walker_order_entity_references() {
     let namespace = result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("creo namespace");
     let entities = &namespace.arenas()["feature_entities"];
     assert_eq!(entities.len(), 3);
@@ -396,7 +397,7 @@ fn scan_decodes_complete_allfeatur_f9_scalar_slots() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let namespace = result.ir().native.namespace("creo").unwrap();
+    let namespace = result.ir().native.namespace_any("creo").unwrap();
     let rows = &namespace.arenas()["feature_rows"];
     assert_eq!(rows[0].fields().unwrap()["owner_feature_id"], 4);
     assert_eq!(
@@ -467,7 +468,8 @@ fn scan_decodes_allfeatur_generated_geometry_manifest() {
             .decode(&mut Cursor::new(data), &DecodeOptions::default())
             .expect("decode"),
     );
-    let tables = &result.ir().native.namespace("creo").unwrap().arenas()["feature_geometry_tables"];
+    let tables =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_geometry_tables"];
     assert_eq!(tables.len(), 3);
     assert_eq!(tables[0].fields().unwrap()["owner_feature_id"], 4);
     assert_eq!(tables[0].fields().unwrap()["kind"], "edge_ids");
@@ -513,7 +515,7 @@ fn scan_decodes_complete_allfeatur_loop_history_rosters() {
             .expect("decode"),
     );
     let records =
-        &result.ir().native.namespace("creo").unwrap().arenas()["feature_loop_history_entries"];
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_loop_history_entries"];
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].fields().unwrap()["owner_feature_id"], 4);
     assert_eq!(records[0].fields().unwrap()["ordinal"], 0);
@@ -600,7 +602,8 @@ fn scan_decodes_allfeatur_affected_id_arrays() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let records = &result.ir().native.namespace("creo").unwrap().arenas()["feature_affected_ids"];
+    let records =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_affected_ids"];
     assert_eq!(records.len(), 3);
     assert_eq!(records[0].fields().unwrap()["owner_feature_id"], 4);
     assert_eq!(records[0].fields().unwrap()["kind"], "geometry");
@@ -645,7 +648,7 @@ fn scan_partitions_allfeatur_positional_round_operands() {
     assert_eq!(native, ["creo:allfeatur:replay_edgs_affected#4:9"]);
     assert_eq!(size, None);
     let records =
-        &result.ir().native.namespace("creo").unwrap().arenas()["feature_replay_affected_ids"];
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_replay_affected_ids"];
     assert_eq!(records[0].fields().unwrap()["geometry_extent"], "explicit");
     assert_eq!(records[0].fields().unwrap()["edge_ids"][0], 9);
 }
@@ -671,8 +674,8 @@ fn scan_decodes_allfeatur_loop_restore_direction_compact_integers() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let records =
-        &result.ir().native.namespace("creo").unwrap().arenas()["feature_loop_restore_directions"];
+    let records = &result.ir().native.namespace_any("creo").unwrap().arenas()
+        ["feature_loop_restore_directions"];
     assert_eq!(records[0].fields().unwrap()["value"], 0);
     assert_eq!(records[1].fields().unwrap()["value"], 167);
     assert_eq!(records[2].fields().unwrap()["value"], 1);
@@ -765,7 +768,8 @@ fn scan_binds_standalone_depdb_section_to_its_recipe_owner() {
             .decode(&mut Cursor::new(data), &DecodeOptions::default())
             .expect("decode"),
     );
-    let records = &result.ir().native.namespace("creo").unwrap().arenas()["feature_definitions"];
+    let records =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_definitions"];
     assert_eq!(records[0].fields().unwrap()["source_section"], "DEPDB_DATA");
     assert_annotation(
         &result.source_fidelity().annotations,
@@ -827,7 +831,8 @@ fn scan_distinguishes_null_and_referenced_family_tables() {
     let decoded = CreoCodec
         .decode(&mut Cursor::new(null_data), &DecodeOptions::default())
         .expect("decode null family table");
-    let configuration = &decoded.ir().native.namespace("creo").unwrap().arenas()["configuration"];
+    let configuration =
+        &decoded.ir().native.namespace_any("creo").unwrap().arenas()["configuration"];
     assert_eq!(configuration.len(), 1);
     assert_eq!(configuration[0].id(), "creo:family_info:driver_table#root");
     assert_eq!(configuration[0].fields().unwrap()["pointer_kind"], "null");
@@ -866,7 +871,8 @@ fn scan_distinguishes_null_and_referenced_family_tables() {
     let decoded = CreoCodec
         .decode(&mut Cursor::new(referenced_data), &DecodeOptions::default())
         .expect("decode referenced family table");
-    let configuration = &decoded.ir().native.namespace("creo").unwrap().arenas()["configuration"];
+    let configuration =
+        &decoded.ir().native.namespace_any("creo").unwrap().arenas()["configuration"];
     assert_eq!(
         configuration[0].fields().unwrap()["pointer_kind"],
         "entity_reference"

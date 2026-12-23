@@ -6,7 +6,7 @@ use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 use crate::loss::NxLossCode;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, DecodeParts, GivenUpPart, Part};
@@ -224,19 +224,19 @@ fn attach_indexed_om_unknowns(
 
 pub(super) fn attach(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
-    model: &crate::native::model::NativeModel,
-    scan: &Scan,
+    (model, scan): (&crate::native::model::NativeModel, &Scan),
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(History, Option<GivenUpPart>), CodecError> {
     let snapshot = AttachSnapshot::capture(ir, annotations, unknowns, losses);
-    match attach_records(ctx, ir, model, scan, annotations, unknowns, losses) {
+    match attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses) {
         Ok(history) => Ok((history, None)),
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
-            let attached = snapshot.attached_records(ir, unknowns);
+            let attached = snapshot.attached_records(token, ir, unknowns);
             snapshot.restore(ir, annotations, unknowns, losses);
             let bytes: &[u8] = &scan.container.data;
             let part = Part::at(
@@ -362,16 +362,21 @@ impl AttachSnapshot {
 
     /// The ids of the document, native and retained records that the
     /// attachment added since the capture.
-    fn attached_records(&self, ir: &mut CadIr, unknowns: &[UnknownRecord]) -> BTreeSet<String> {
+    fn attached_records(
+        &self,
+        token: NativeToken,
+        ir: &mut CadIr,
+        unknowns: &[UnknownRecord],
+    ) -> BTreeSet<String> {
         fn document_ids(ir: &CadIr) -> BTreeSet<String> {
             cadmpeg_ir::index::ModelIndex::new_model_only(ir)
                 .identities(cadmpeg_ir::index::StandardIndex)
                 .map(ToOwned::to_owned)
                 .collect()
         }
-        fn native_ids(ir: &CadIr) -> impl Iterator<Item = &str> {
+        fn native_ids(token: NativeToken, ir: &CadIr) -> impl Iterator<Item = &str> {
             ir.native
-                .namespace("nx")
+                .own(token)
                 .into_iter()
                 .flat_map(|namespace| namespace.arenas().values().flatten())
                 .map(cadmpeg_ir::native::NativeRecord::id)
@@ -381,10 +386,10 @@ impl AttachSnapshot {
         geometry.put(&mut ir.geometry);
         let before = document_ids(&self.document);
         let (kept, added) = unknowns.split_at(self.unknowns.min(unknowns.len()));
-        let held = native_ids(&self.document)
+        let held = native_ids(token, &self.document)
             .chain(kept.iter().map(|unknown| unknown.id().as_str()))
             .collect::<BTreeSet<_>>();
-        let mut attached = native_ids(ir)
+        let mut attached = native_ids(token, ir)
             .chain(added.iter().map(|unknown| unknown.id().as_str()))
             .filter(|id| !held.contains(id))
             .map(ToOwned::to_owned)
@@ -414,9 +419,9 @@ impl AttachSnapshot {
 
 fn attach_records(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
-    model: &crate::native::model::NativeModel,
-    scan: &Scan,
+    (model, scan): (&crate::native::model::NativeModel, &Scan),
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
@@ -529,7 +534,7 @@ fn attach_records(
     )?;
     expressions::note_expression_parameters(&model.om.expressions, annotations);
     attach_feature_operations(ctx, ir, &mut history, model, annotations, losses)?;
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+    let namespace = ir.native.own_mut(token);
     NATIVE_CATALOGUE
         .emit_all(ctx, model, namespace)
         .map_err(CodecError::from)?;
@@ -1356,6 +1361,17 @@ fn attach_feature_operations(
     }
     let mut body_id_candidates = BTreeMap::new();
 
+    let mut record_counts = HashMap::new();
+    for record in operation_records {
+        *record_counts.entry(record.id.as_str()).or_insert(0usize) += 1;
+    }
+    let mut writes = HashMap::new();
+    for write in operation_body_writes {
+        writes
+            .entry(write.operation_record.as_str())
+            .or_insert_with(Vec::new)
+            .push(write);
+    }
     for record in operation_records {
         let encoding = if matches!(
             record.core,
@@ -1375,18 +1391,10 @@ fn attach_feature_operations(
             }
             super::parasolid::body_id::BodyIdEncoding::BrepInteger
         };
-        if operation_records
-            .iter()
-            .filter(|r| r.id == record.id)
-            .count()
-            != 1
-        {
+        if record_counts.get(record.id.as_str()) != Some(&1) {
             continue;
         }
-        for write in operation_body_writes
-            .iter()
-            .filter(|w| w.operation_record == record.id)
-        {
+        for write in writes.get(record.id.as_str()).into_iter().flatten() {
             let Some(matched) = super::parasolid::body_id::resolve(
                 write.frame.body_identity(),
                 encoding,
@@ -1445,7 +1453,10 @@ fn attach_feature_operations(
             label.value == "BLOCK" && block_dimensions_by_operation.contains_key(label.id.as_str())
         });
     losses.extend(recognition_floor_loss(&ir.tolerances, recognisers_run));
-    if let Some(projection) = hole_body_projection(ir, &simple_hole_operations, &hole_outputs) {
+    let hole_geometry = feature_projection::HoleGeometry::new(ir);
+    if let Some(projection) =
+        hole_body_projection(&hole_geometry, &simple_hole_operations, &hole_outputs)
+    {
         hole_outputs.extend(projection.outputs);
         simple_hole_diameters.extend(projection.diameters);
     }
@@ -1453,7 +1464,7 @@ fn attach_feature_operations(
         counterbore_operations(simple_hole_templates, &operation_positions).unwrap_or_default();
     let mut counterbore_dimensions = BTreeMap::new();
     if let Some(projection) =
-        counterbore_body_projection(ctx, ir, &counterbore_operations, &hole_outputs)?
+        counterbore_body_projection(ctx, &hole_geometry, &counterbore_operations, &hole_outputs)?
     {
         hole_outputs.extend(projection.outputs);
         simple_hole_diameters.extend(projection.diameters);
@@ -1462,25 +1473,30 @@ fn attach_feature_operations(
     let blind_hole_operations =
         blind_hole_operations(simple_hole_templates, &operation_positions).unwrap_or_default();
     let mut blind_hole_depths = BTreeMap::new();
-    if let Some(projection) = blind_hole_body_projection(ir, &blind_hole_operations, &hole_outputs)
+    if let Some(projection) =
+        blind_hole_body_projection(&hole_geometry, &blind_hole_operations, &hole_outputs)
     {
         hole_outputs.extend(projection.outputs);
         simple_hole_diameters.extend(projection.diameters);
         blind_hole_depths = projection.blind_depths;
     }
     let simple_hole_placements =
-        hole_axis_placements_for_operations(ir, &simple_hole_operations, &hole_outputs);
+        hole_axis_placements_for_operations(&hole_geometry, &simple_hole_operations, &hole_outputs);
     let counterbore_hole_placements = counterbore_axis_placements_for_operations(
         ctx,
-        ir,
+        &hole_geometry,
         &counterbore_operations,
         &hole_outputs,
     )?;
-    let blind_hole_placements =
-        blind_hole_axis_placements_for_operations(ir, &blind_hole_operations, &hole_outputs);
-    let simple_hole_chamfers = simple_hole_chamfers(ctx, ir, simple_hole_templates, &hole_outputs)?;
+    let blind_hole_placements = blind_hole_axis_placements_for_operations(
+        &hole_geometry,
+        &blind_hole_operations,
+        &hole_outputs,
+    );
+    let simple_hole_chamfers =
+        simple_hole_chamfers(ctx, &hole_geometry, simple_hole_templates, &hole_outputs)?;
     let hole_packages = hole_package_projection(
-        ir,
+        &hole_geometry,
         simple_hole_templates,
         simple_hole_construction_groups,
         hole_package_construction_group_uses,
@@ -1490,6 +1506,7 @@ fn attach_feature_operations(
             chamfers: &simple_hole_chamfers,
         },
     );
+    drop(hole_geometry);
     let mut feature_ids_by_operation = BTreeMap::new();
     for label in labels {
         const PREFIX: &str = "nx:feature-history:feature#";
@@ -1568,6 +1585,12 @@ fn attach_feature_operations(
             .push(&relation.sketch_operation_label);
     }
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
+    let mut terminal_counts = HashMap::new();
+    for frame in operation_terminal_frames {
+        *terminal_counts
+            .entry(frame.operation_record.as_str())
+            .or_insert(0usize) += 1;
+    }
     for label in chronological_labels {
         if !projects_neutral_feature(&label.value)
             || hole_packages.internal_operations.contains(&label.id)
@@ -2020,9 +2043,8 @@ fn attach_feature_operations(
                     .get(label.id.as_str())
                     .map_or(0, Vec::len),
                 operation_payload_string_records.len(),
-                record.is_some_and(|record| {
-                    one_terminal_frame(&record.id, operation_terminal_frames)
-                }) && !related_operations.contains(label.id.as_str()),
+                record.is_some_and(|record| terminal_counts.get(record.id.as_str()) == Some(&1))
+                    && !related_operations.contains(label.id.as_str()),
             );
             let fallback_definition = match history_definition {
                 Some(definition) => Some(definition),
@@ -2155,7 +2177,10 @@ fn attach_feature_operations(
                     members,
                 });
             } else {
-                let message = format!("The result of feature {id} has repeated GROUP member claims; native operation {} is retained", label.id);
+                let message = format!(
+                    "The result of feature {id} has repeated GROUP member claims; native operation {} is retained",
+                    label.id
+                );
                 losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(message));
             }
         }
@@ -2728,16 +2753,6 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
 }
 
 /// Whether exactly one terminal frame belongs to the operation record `record`.
-fn one_terminal_frame(
-    record: &str,
-    frames: &[crate::native::features::FeatureOperationTerminalFrame],
-) -> bool {
-    let mut owned = frames
-        .iter()
-        .filter(|frame| frame.operation_record == record);
-    owned.next().is_some() && owned.next().is_none()
-}
-
 /// The operations that a relation or a value lane names. Of an operation that
 /// is not among them the file stores its label, its record, and the terminal
 /// frame of its record.

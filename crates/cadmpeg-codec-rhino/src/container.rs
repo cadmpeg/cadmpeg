@@ -14,6 +14,7 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
@@ -258,15 +259,38 @@ pub(crate) fn commit_given_up(
     given_up: Vec<GivenUpPart>,
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::with_capacity(given_up.len());
+    let mut coverage = std::collections::BTreeMap::new();
+    let mut cover = |stream: &str, start: u64, end: u64, insert: bool| {
+        let spans = coverage
+            .entry(stream.to_owned())
+            .or_insert_with(std::collections::BTreeMap::<u64, u64>::new);
+        if spans
+            .range(..=start)
+            .next_back()
+            .is_some_and(|(_, stop)| *stop >= end)
+        {
+            return true;
+        }
+        if insert {
+            while let Some((&offset, &stop)) = spans.range(start..).next() {
+                if stop > end {
+                    break;
+                }
+                spans.remove(&offset);
+            }
+            spans.insert(start, end);
+        }
+        false
+    };
+    for kept in fidelity.retained_records().values() {
+        if kept.data().is_some() {
+            cover(kept.stream(), kept.offset(), kept.end_offset(), true);
+        }
+    }
     for mut part in given_up {
         let record = part.retained();
         let (start, end, length) = (record.offset(), record.end_offset(), record.byte_len());
-        let covered = fidelity.retained_records().iter().any(|(_, kept)| {
-            kept.data().is_some()
-                && kept.stream() == record.stream()
-                && kept.offset() <= start
-                && end <= kept.end_offset()
-        });
+        let covered = cover(record.stream(), start, end, false);
         if !covered && length <= ctx.retained_bytes_available() {
             let bytes = usize::try_from(start)
                 .ok()
@@ -285,6 +309,9 @@ pub(crate) fn commit_given_up(
                 "its bytes pass the caller's retained-bytes ceiling (max_retained_bytes); \
                  the part keeps their length and digest",
             )?;
+        }
+        if part.retained().data().is_some() {
+            cover(part.retained().stream(), start, end, true);
         }
         losses.push(part.commit(ctx, ir, fidelity)?);
     }
@@ -1356,7 +1383,7 @@ fn scan_with_record_limit<'a>(
                 ) {
                     Ok(descriptor) => descriptor,
                     Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit))
+                        return Err(CodecError::ResourceLimit(limit));
                     }
                     Err(error) => degraded_object_record(&record, &error),
                 };
@@ -1746,17 +1773,21 @@ pub(crate) fn inspect(
 }
 
 /// Decode a Rhino stream according to the supported container depth.
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let data = acquire(root);
     let header = parse_header(data).map_err(framing_error)?;
     if header.archive_version == ArchiveVersion::V1 {
-        return crate::legacy::decode_v1(ctx, data);
+        return crate::legacy::decode_v1(ctx, token, data);
     }
     let scan = scan(ctx, data)?;
     if ctx.container_only() && scan.archive.is_chunked() {
         return container_only_result(&scan);
     }
-    crate::decode::decode(&scan, crate::mesh::MeshExpand::new(ctx, root))
+    crate::decode::decode(token, &scan, crate::mesh::MeshExpand::new(ctx, root))
 }
 
 #[cfg(test)]

@@ -32,12 +32,12 @@ fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<Strin
     let (n, expr) = match dim {
         Dimension::Literal(n) => (*n, None),
         Dimension::Parameter(id) => {
-            let Some(ParameterValue::Integer(n)) = configured_value(ctx.ir, id) else {
+            let Some(ParameterValue::Integer(n)) = configured_value(ctx.source, id) else {
                 return Err(bad());
             };
             (
                 u32::try_from(n).map_err(|_| bad())?,
-                Some(ctx.names.get(id).ok_or_else(bad)?.clone()),
+                Some(ctx.lineage.parameters.get(id).ok_or_else(bad)?.clone()),
             )
         }
         Dimension::Negated(_) => return Err(bad()),
@@ -56,15 +56,15 @@ fn dimension<T: Copy>(
 ) -> Result<(f64, Option<String>), CodecError> {
     if let Dimension::Negated(id) = dim {
         let (value, param) = scalar(
-            ctx.ir,
-            ctx.names,
+            ctx.source,
+            ctx.lineage,
             &Dimension::Parameter(id.clone()),
             get,
             unit,
         )?;
         Ok((-value, param.map(|p| format!("-{p}"))))
     } else {
-        scalar(ctx.ir, ctx.names, dim, get, unit)
+        scalar(ctx.source, ctx.lineage, dim, get, unit)
     }
 }
 

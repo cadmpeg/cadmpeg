@@ -975,7 +975,7 @@ pub(crate) mod tests {
                 &DecodeOptions::default(),
             )
             .expect("semantic annotations");
-        let namespace = result.ir().native.namespace("fcstd").expect("native");
+        let namespace = result.ir().native.namespace_any("fcstd").expect("native");
         let annotations = namespace
             .arena_as::<crate::native::SemanticAnnotationRecord>("annotations")
             .expect("annotations");

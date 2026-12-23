@@ -343,7 +343,10 @@ fn topology_owned_curve_without_a_role_is_support_of_its_edge() {
     for curve in &mut ir.geometry.curves {
         curve.source_object = None;
     }
-    let ownership = super::super::ownership::SourceOwnership::build(&ir);
+    let ownership = super::super::ownership::SourceOwnership::build(
+        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+        &ir,
+    );
     assert!(ownership.topology_status(None).is_physically_dependent());
     assert!(!ownership.status(None).is_physically_dependent());
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
@@ -468,7 +471,8 @@ fn duplicate_carriers_on_brep_and_trimmed_sheet_paths_have_export_losses() {
             .clone();
         duplicate.id = "test:model:edge#duplicate".try_into().unwrap();
         ir.geometry.edges.push(duplicate);
-        let ignored = super::super::ignored_carrier_geometry(&ctx, &ir).unwrap();
+        let index = crate::writer::records::TopologyIndex::new(&ir);
+        let ignored = super::super::ignored_carrier_geometry(&ctx, &index).unwrap();
         assert!(ignored.edges.contains("test:model:edge#duplicate"));
 
         let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
@@ -542,7 +546,8 @@ fn free_curve_duplicating_a_written_parameter_curve_has_an_export_loss() {
     duplicate.carrier =
         cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some(range)).unwrap();
     ir.geometry.edges.push(duplicate);
-    let ignored = super::super::ignored_carrier_geometry(&ctx, &ir).unwrap();
+    let index = crate::writer::records::TopologyIndex::new(&ir);
+    let ignored = super::super::ignored_carrier_geometry(&ctx, &index).unwrap();
     assert!(ignored.curves.contains("test:model:curve#duplicate"));
 
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();

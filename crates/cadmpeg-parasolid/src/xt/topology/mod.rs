@@ -811,6 +811,8 @@ pub struct Graph {
     fin_cache: HashMap<u32, DecodedFin, FastBuildHasher>,
     /// XMT identifiers of admitted EDGE records.
     edge_xmts: HashSet<u32, FastBuildHasher>,
+    /// Sole EDGE XMT per curve, or None for multiple edges even if a FIN is invalid.
+    edge_by_curve: HashMap<u32, Option<u32>, FastBuildHasher>,
     /// XMT identifiers of admitted VERTEX records.
     vertex_xmts: HashSet<u32, FastBuildHasher>,
     /// FACE identities grouped by their SHELL reference, in physical order.
@@ -1051,15 +1053,11 @@ pub fn declared_composite_curves(
     }
     let mut out = Vec::new();
     let mut pos = 0;
-    while pos < stream.len() {
-        let Some(identity_at) = layout.schema_declaration_end(stream, pos) else {
-            pos += 1;
-            continue;
-        };
-        if let Some(curve) = declared_composite_curve_at(stream, pos, identity_at) {
+    while let Some((at, identity_at)) = layout.find_schema_declaration(stream, pos) {
+        if let Some(curve) = declared_composite_curve_at(stream, at, identity_at) {
             out.push(curve);
         }
-        pos += 1;
+        pos = at + 1;
     }
     out
 }
@@ -1413,8 +1411,20 @@ impl Graph {
             }
         }
         self.edge_xmts.clear();
+        self.edge_by_curve.clear();
         for key in self.by_kind.get(&NodeKind::Edge).into_iter().flatten() {
             self.edge_xmts.insert(key.1);
+            if let Some(curve) = self
+                .nodes
+                .get(key)
+                .and_then(Node::edge_fields)
+                .and_then(|edge| edge.curve)
+            {
+                self.edge_by_curve
+                    .entry(u32::from(curve))
+                    .and_modify(|edge| *edge = None)
+                    .or_insert(Some(key.1));
+            }
         }
         self.vertex_xmts.clear();
         for key in self.by_kind.get(&NodeKind::Vertex).into_iter().flatten() {
@@ -1432,7 +1442,7 @@ impl Graph {
         layout: &dyn FixedLayout,
         declaration: Option<usize>,
     ) -> Vec<bool> {
-        let mut interior = vec![false; stream.len()];
+        let mut interior: Vec<_> = stream.iter().map(|_| false).collect();
         for pos in 0..stream.len() {
             if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53)) {
                 continue;
@@ -1918,12 +1928,8 @@ impl Graph {
 
     /// Resolve the exact witnesses of the unique edge carrying a curve.
     pub(crate) fn unique_curve_edge_witness(&self, curve_xmt: u32) -> Option<CurveEdgeWitness> {
-        let mut edges = self
-            .of_kind(NodeKind::Edge)
-            .filter_map(Node::edge_fields)
-            .filter(|edge| edge.curve.map(u32::from) == Some(curve_xmt));
-        let edge = edges.next()?;
-        edges.next().is_none().then_some(())?;
+        let edge_xmt = (*self.edge_by_curve.get(&curve_xmt)?)?;
+        let edge = self.nodes.get(&(NodeKind::Edge, edge_xmt))?.edge_fields()?;
         let first_fin = self.fin_target_fields(edge.fin)?;
         let second_fin = self.fin_target_fields(first_fin.other.or(first_fin.forward))?;
         let position = |vertex_xmt| {
@@ -2371,49 +2377,33 @@ impl Graph {
             })
     }
 
-    /// Whether the fin ring of VERTEX `vertex_xmt` names FIN `fin_xmt`. The
-    /// ring starts at the VERTEX `fin` and follows each FIN's
-    /// `next_at_vertex`; it stops at a null pointer, at its first FIN, or
-    /// after one step per FIN.
-    pub(crate) fn vertex_fin_ring_names(&self, vertex_xmt: u32, fin_xmt: u32) -> bool {
-        let Some(first) = self
-            .get(NodeKind::Vertex, vertex_xmt)
-            .and_then(Node::vertex_fields)
-            .and_then(|fields| fields.fin)
-            .map(u32::from)
-            .filter(|&first| first > 1)
-        else {
-            return false;
-        };
-        let mut current = first;
-        for _ in 0..self.kind_count(NodeKind::Fin) {
-            if current == fin_xmt {
-                return true;
+    /// Unique ring owner per FIN. A second distinct owner makes the suffix
+    /// ambiguous; subsequent walks can stop at that suffix.
+    pub(crate) fn fin_ring_vertices(&self) -> BTreeMap<u32, Option<u32>> {
+        let mut owners = BTreeMap::new();
+        for vertex in self.of_kind(NodeKind::Vertex) {
+            let mut current = vertex.vertex_fields().and_then(|fields| fields.fin);
+            for _ in 0..self.kind_count(NodeKind::Fin) {
+                let Some(fin) = current.map(u32::from).filter(|&id| id > 1) else {
+                    break;
+                };
+                match owners.entry(fin) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(Some(vertex.xmt()));
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        if entry.get().is_none() || *entry.get() == Some(vertex.xmt()) {
+                            break;
+                        }
+                        entry.insert(None);
+                    }
+                }
+                current = self
+                    .fin_fields_of(fin)
+                    .and_then(|fields| fields.next_at_vertex);
             }
-            let Some(next) = self
-                .fin_fields_of(current)
-                .and_then(|fields| fields.next_at_vertex)
-                .map(u32::from)
-                .filter(|&next| next > 1 && next != first)
-            else {
-                return false;
-            };
-            current = next;
         }
-        false
-    }
-
-    /// The one VERTEX whose fin ring names FIN `fin_xmt`, when exactly one
-    /// does.
-    pub(crate) fn fin_ring_vertex(&self, fin_xmt: u32) -> Option<u32> {
-        let mut naming = self
-            .of_kind(NodeKind::Vertex)
-            .map(Node::xmt)
-            .filter(|&vertex| self.vertex_fin_ring_names(vertex, fin_xmt));
-        match (naming.next(), naming.next()) {
-            (Some(vertex), None) => Some(vertex),
-            _ => None,
-        }
+        owners
     }
 
     /// The fields of VERTEX `vertex_xmt` and the XMT of its POINT, when the

@@ -160,6 +160,10 @@ pub(super) struct VolumeInput<'a> {
     pub(super) density: Option<Density>,
 }
 
+/// The first-order changes of the volume, the first and the second moments
+/// under a boundary move, and the largest lever, or why they are unavailable.
+type ModelTerms = Result<([f64; 3], f64), Unavailable<()>>;
+
 /// The body's volume, centroid, area centroid, mass properties and
 /// orientation facts.
 pub(super) struct VolumeFacts {
@@ -264,7 +268,7 @@ impl VolumeInput<'_> {
     /// second moments about `center` when each face's surface moves by its
     /// tolerance and its trimming edges by theirs, with the largest lever.
     /// A face without trims moves as a whole by `τ_b`.
-    fn model_terms(&self, center: Point3) -> Result<([f64; 3], f64), Unavailable<()>> {
+    fn model_terms(&self, center: Point3) -> ModelTerms {
         let mut terms = [0.0; 3];
         let mut largest: f64 = 0.0;
         let add = |terms: &mut [f64; 3], weight: f64, lever: f64, factors: [f64; 3]| {
@@ -309,8 +313,15 @@ impl VolumeInput<'_> {
         Ok((terms, largest))
     }
 
-    fn volume_errors(&self, flux: &Flux, value: f64) -> Result<Errors, Unavailable<()>> {
-        let ([volume, _, _], _) = self.model_terms(self.center(flux))?;
+    /// The error terms of a volume `value` of `flux`, whose model terms about
+    /// its centroid are `terms`.
+    fn volume_errors<'t>(
+        &self,
+        flux: &Flux,
+        terms: &'t ModelTerms,
+        value: f64,
+    ) -> Result<Errors, &'t Unavailable<()>> {
+        let ([volume, _, _], _) = terms.as_ref()?;
         Ok(Errors::new(
             flux.volume_error(),
             volume + (self.placement)(3, value),
@@ -322,7 +333,7 @@ impl VolumeInput<'_> {
     /// The numeric error is the first-order propagation of the flux
     /// estimates. The model uncertainty is the second-moment term of
     /// [`Self::model_terms`] plus the placement term.
-    fn mass_facts(&self, sum: &Sum) -> MassFacts {
+    fn mass_facts(&self, sum: &Sum, terms: &ModelTerms) -> MassFacts {
         let volume = sum.flux.volume();
         let moment = sum.flux.moment();
         let moment_errors = sum.flux.moment_errors();
@@ -344,9 +355,8 @@ impl VolumeInput<'_> {
         let largest = central
             .iter()
             .fold(0.0_f64, |most, entry| most.max(entry.abs()));
-        let center = self.center(&sum.flux);
-        let model = self
-            .model_terms(center)
+        let model = terms
+            .as_ref()
             .map(|([_, _, second], _)| second + (self.placement)(5, largest));
         let second_moments = match &model {
             Ok(model) => measured(
@@ -374,7 +384,7 @@ impl VolumeInput<'_> {
         let (mass, inertia) = match self.density {
             Some(density) => {
                 let per_cubic_millimetre = density.get() / CUBIC_MILLIMETRES_PER_CUBIC_METRE;
-                let mass = match self.volume_errors(&sum.flux, volume) {
+                let mass = match self.volume_errors(&sum.flux, terms, volume) {
                     Ok(volume_errors) => measured(
                         Scalar::new(per_cubic_millimetre * volume),
                         Unit::Kilogram,
@@ -498,9 +508,9 @@ impl VolumeInput<'_> {
         }
     }
 
-    fn volume_quantity(&self, sum: &Sum) -> Quantity<Scalar> {
+    fn volume_quantity(&self, sum: &Sum, terms: &ModelTerms) -> Quantity<Scalar> {
         let value = sum.flux.volume();
-        match self.volume_errors(&sum.flux, value) {
+        match self.volume_errors(&sum.flux, terms, value) {
             Ok(errors) => measured(
                 Scalar::new(value),
                 Unit::CubicMillimeter,
@@ -513,11 +523,11 @@ impl VolumeInput<'_> {
     }
 
     /// The centroid `P_ref + m / V`.
-    fn centroid_quantity(&self, sum: &Sum) -> Quantity<Point> {
+    fn centroid_quantity(&self, sum: &Sum, terms: &ModelTerms) -> Quantity<Point> {
         let volume = sum.flux.volume();
         let moment = sum.flux.moment();
         let point = self.center(&sum.flux);
-        let ([_, first, _], largest) = match self.model_terms(point) {
+        let ([_, first, _], largest) = match terms {
             Ok(terms) => terms,
             Err(unavailable) => return Quantity::Unavailable(unavailable.recast()),
         };
@@ -548,10 +558,10 @@ impl VolumeInput<'_> {
         (magnitude, numeric + model, Errors::new(numeric, model))
     }
 
-    fn closure_quantity(&self, reading: BodyReading) -> Quantity<Scalar> {
-        match self.sum(reading) {
+    fn closure_quantity(&self, result: &Result<Sum, Missing>) -> Quantity<Scalar> {
+        match result {
             Ok(sum) => {
-                let (magnitude, _, errors) = self.closure(&sum);
+                let (magnitude, _, errors) = self.closure(sum);
                 measured(
                     Scalar::new(magnitude),
                     Unit::SquareMillimeter,
@@ -674,21 +684,31 @@ impl VolumeInput<'_> {
     fn candidates(
         &self,
         reason: UnavailableReason,
+        sums: [&Result<Sum, Missing>; 2],
     ) -> (Vec<Candidate<Scalar>>, Vec<Candidate<Point>>) {
-        let mut readings = vec![BodyReading::FaceSense, BodyReading::LoopWinding];
-        if reason == UnavailableReason::VolumeOrientationUnverified {
-            readings.push(BodyReading::Complement);
-        }
+        let complement = (reason == UnavailableReason::VolumeOrientationUnverified)
+            .then(|| self.sum(BodyReading::Complement));
+        let readings = [
+            (BodyReading::FaceSense, sums[0]),
+            (BodyReading::LoopWinding, sums[1]),
+        ]
+        .into_iter()
+        .chain(
+            complement
+                .as_ref()
+                .map(|sum| (BodyReading::Complement, sum)),
+        );
         let mut volumes = Vec::new();
         let mut centroids = Vec::new();
-        for reading in readings {
-            let Ok(sum) = self.sum(reading) else {
+        for (reading, result) in readings {
+            let Ok(sum) = result else {
                 continue;
             };
-            if let Quantity::Measured(volume) = self.volume_quantity(&sum) {
+            let terms = self.model_terms(self.center(&sum.flux));
+            if let Quantity::Measured(volume) = self.volume_quantity(sum, &terms) {
                 volumes.push(volume.into_candidate(reading.reading()));
             }
-            if let Quantity::Measured(centroid) = self.centroid_quantity(&sum) {
+            if let Quantity::Measured(centroid) = self.centroid_quantity(sum, &terms) {
                 centroids.push(centroid.into_candidate(reading.reading()));
             }
         }
@@ -698,7 +718,9 @@ impl VolumeInput<'_> {
     /// The body's volume, centroid, area centroid and orientation facts.
     pub(super) fn measure(&self) -> VolumeFacts {
         let in_use = self.sum(BodyReading::FaceSense);
-        let orientation = self.orientation();
+        let winding = self.sum(BodyReading::LoopWinding);
+        let sums = [&in_use, &winding];
+        let orientation = self.orientation(sums);
         let area_centroid = self.area_centroid();
         match self.failure(&in_use) {
             None => {
@@ -709,13 +731,15 @@ impl VolumeInput<'_> {
                         None,
                         orientation,
                         area_centroid,
+                        sums,
                     );
                 };
+                let terms = self.model_terms(self.center(&sum.flux));
                 let shell_volumes = sum
                     .shells
                     .iter()
                     .map(|volume| {
-                        Some(match self.volume_errors(&sum.flux, *volume) {
+                        Some(match self.volume_errors(&sum.flux, &terms, *volume) {
                             Ok(errors) => measured(
                                 Scalar::new(*volume),
                                 Unit::CubicMillimeter,
@@ -728,10 +752,10 @@ impl VolumeInput<'_> {
                     })
                     .collect();
                 VolumeFacts {
-                    volume: self.volume_quantity(&sum),
-                    centroid: self.centroid_quantity(&sum),
+                    volume: self.volume_quantity(&sum, &terms),
+                    centroid: self.centroid_quantity(&sum, &terms),
                     area_centroid,
-                    mass: self.mass_facts(&sum),
+                    mass: self.mass_facts(&sum, &terms),
                     shell_volumes,
                     orientation,
                 }
@@ -742,6 +766,7 @@ impl VolumeInput<'_> {
                 failure.category,
                 orientation,
                 area_centroid,
+                sums,
             ),
         }
     }
@@ -753,8 +778,9 @@ impl VolumeInput<'_> {
         category: Option<Category>,
         orientation: BodyOrientation,
         area_centroid: Option<Quantity<Point>>,
+        sums: [&Result<Sum, Missing>; 2],
     ) -> VolumeFacts {
-        let (volumes, centroids) = self.candidates(reason);
+        let (volumes, centroids) = self.candidates(reason, sums);
         let mass = self.unavailable_mass(reason, &message, category);
         let (volume, centroid) = match category {
             Some(category) => (
@@ -914,7 +940,7 @@ impl VolumeInput<'_> {
         ))
     }
 
-    fn orientation(&self) -> BodyOrientation {
+    fn orientation(&self, sums: [&Result<Sum, Missing>; 2]) -> BodyOrientation {
         let mut orientation = BodyOrientation {
             consistent: Some(true),
             inconsistent: Vec::new(),
@@ -960,8 +986,8 @@ impl VolumeInput<'_> {
         };
         if !self.members.is_empty() {
             orientation.closure_flux = Some(ClosureFlux {
-                face_sense: self.closure_quantity(BodyReading::FaceSense),
-                loop_winding: self.closure_quantity(BodyReading::LoopWinding),
+                face_sense: self.closure_quantity(sums[0]),
+                loop_winding: self.closure_quantity(sums[1]),
             });
         }
         orientation

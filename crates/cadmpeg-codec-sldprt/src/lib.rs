@@ -123,6 +123,7 @@ mod writer_transform;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 use std::io::Write;
 
@@ -182,12 +183,13 @@ impl SldprtCodec {
         ir: &CadIr,
         fidelity: &SourceFidelity,
         edited: bool,
-        records: &[SourceRecord<'_>],
-        input: Option<&writer::SourceInput<'_>>,
+        retained: RetainedRecords<'_, '_, '_>,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         writer: &mut dyn Write,
     ) -> Result<Written, CodecError> {
-        let image = records
+        let image = retained
+            .records
             .iter()
             .find(|record| record.id.as_str() == SOURCE_IMAGE_ID)
             .and_then(|record| record.data);
@@ -202,9 +204,10 @@ impl SldprtCodec {
         let (written, bytes) = Self::write_semantic(
             ir,
             fidelity,
-            RetainedRecords { records, input },
+            retained,
             SemanticFidelity::ReplaySkipped(skipped),
             ctx,
+            token,
         )?;
         writer.write_all(&bytes)?;
         Ok(written)
@@ -221,19 +224,25 @@ impl SldprtCodec {
         retained: RetainedRecords<'_, '_, '_>,
         fidelity: SemanticFidelity,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
     ) -> Result<(Written, Vec<u8>), CodecError> {
         let RetainedRecords { records, input } = retained;
         if records.is_empty() {
-            return Self::synthesize(ir, fidelity, ctx);
+            return Self::synthesize(ir, fidelity, ctx, token);
         }
         let image = input.map(|input| input.image(ctx)).transpose()?;
         let patch = match image {
-            Some(image) => writer::patch::patch(ctx, ir, image)?,
-            None => writer::patch::unpatched(ctx, ir, false)?,
+            Some(image) => writer::patch::patch(ctx, token, ir, image)?,
+            None => writer::patch::unpatched(ctx, token, ir, false)?,
         };
         if let Some(input) = input.filter(|_| patch.keeps_stored()) {
             let mut stored = ir.clone();
-            stored.design = input.baseline(ctx)?.comparison(ctx)?.ir().design.clone();
+            stored.design = input
+                .baseline(ctx, token)?
+                .comparison(ctx)?
+                .ir()
+                .design
+                .clone();
             if !source.edited(ctx, &stored)? {
                 let losses = patch.losses;
                 return Ok((Written::Stored { losses }, input.bytes().to_vec()));
@@ -242,10 +251,10 @@ impl SldprtCodec {
         let mut bytes = Vec::new();
         let output = writer::write_semantic_with_records(
             patch,
-            &source.annotations,
-            &source.codec_digests,
+            (&source.annotations, &source.codec_digests),
             records,
             ctx,
+            token,
             image,
             &mut bytes,
         )?;
@@ -256,7 +265,7 @@ impl SldprtCodec {
             limits.max_input_bytes = limits
                 .max_input_bytes
                 .max(cadmpeg_core::decode::u64_from_index(bytes.len()));
-            let read = match decode::decode_for_read_back(&bytes, limits) {
+            let read = match decode::decode_for_read_back(token, &bytes, limits) {
                 Ok(read) => read,
                 Err(cadmpeg_ir::codec::DecodeFailure::Codec(
                     error @ CodecError::ResourceLimit(_),
@@ -292,14 +301,15 @@ impl SldprtCodec {
         ir: &CadIr,
         fidelity: SemanticFidelity,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
     ) -> Result<(Written, Vec<u8>), CodecError> {
         let mut bytes = Vec::new();
         let output = writer::write_semantic_with_records(
-            writer::patch::unpatched(ctx, ir, true)?,
-            &Annotations::default(),
-            &CodecDigests::new(),
+            writer::patch::unpatched(ctx, token, ir, true)?,
+            (&Annotations::default(), &CodecDigests::new()),
             &[],
             ctx,
+            token,
             None,
             &mut bytes,
         )?;
@@ -500,10 +510,11 @@ impl CodecBackend for SldprtCodec {
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         ir: &CadIr,
         _source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<Finding>, CodecError> {
-        resolved_features::validate::validate_native(ctx, ir)
+        resolved_features::validate::validate_native(ctx, token, ir)
     }
 
     fn detect_impl(
@@ -541,14 +552,20 @@ impl CodecBackend for SldprtCodec {
         Ok(summary)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let _inverses = cadmpeg_parasolid::xt::emitted::inverse_cache::Scope::new();
-        decode::decode_without_digests(ctx, root)
+        decode::decode_without_digests(ctx, token, root)
     }
 
     fn record_codec_digests(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
         decoded: &mut Decoded,
     ) -> Result<(), CodecError> {
         if ctx.wants_native("sldprt") {
@@ -573,10 +590,11 @@ impl EncoderBackend for SldprtCodec {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::target::plan(ctx, input, &target)
+        writer::target::plan(ctx, token, input, &target)
     }
 }
 
@@ -623,7 +641,7 @@ mod tests {
 
     #[test]
     fn source_record_join_borrows_the_retained_source_image() {
-        let payload = vec![0x5a; 4096];
+        let payload: std::sync::Arc<[u8]> = std::sync::Arc::from(vec![0x5a; 4096]);
         let payload_ptr = payload.as_ptr();
         let mut fidelity = cadmpeg_ir::SourceFidelity::new(
             cadmpeg_ir::hash::digest::Sha256Digest::digest(&payload),

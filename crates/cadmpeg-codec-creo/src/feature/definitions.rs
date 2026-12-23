@@ -299,29 +299,26 @@ impl FeatureVariableTable {
 
     /// Reconcile repeated and complementary section-point rows by identity.
     pub(crate) fn reconciled_points(&self) -> ReconciledPoints<[Option<f64>; 2]> {
-        let mut point_ids = BTreeSet::new();
+        let mut by_point = BTreeMap::new();
         for row in self
             .rows
             .iter()
             .filter(|row| matches!(row.variable_type, VariableType::U | VariableType::V))
         {
-            point_ids.insert(row.key);
+            by_point.entry(row.key).or_insert_with(Vec::new).push(row);
         }
         let mut points = BTreeMap::new();
         let mut ambiguous = BTreeSet::new();
-        for point_id in point_ids {
+        for (point_id, rows) in by_point {
             let mut point = [None; 2];
-            let mut conflict = self.rows.iter().any(|row| {
-                row.key == point_id
-                    && matches!(row.variable_type, VariableType::U | VariableType::V)
-                    && row.value == ScalarLane::OpaqueFullWidth
-            });
+            let mut conflict = rows
+                .iter()
+                .any(|row| row.value == ScalarLane::OpaqueFullWidth);
             for coordinate in 0..2 {
                 let variable_type = [VariableType::U, VariableType::V][coordinate];
                 let values = || {
-                    self.rows
-                        .iter()
-                        .filter(|row| row.key == point_id && row.variable_type == variable_type)
+                    rows.iter()
+                        .filter(|row| row.variable_type == variable_type)
                         .filter_map(|row| row.value.value())
                 };
                 let Some(first) = values().next() else {
@@ -707,11 +704,15 @@ impl FeatureTrimEntityTable {
 
     /// Whether each retained external entity identifier occurs once.
     pub(crate) fn has_unique_external_ids(&self) -> bool {
-        self.rows.iter().enumerate().all(|(index, row)| {
-            self.rows[..index]
-                .iter()
-                .all(|previous| previous.external_id != row.external_id)
-        })
+        self.unique_external_ids().is_some()
+    }
+
+    pub(crate) fn unique_external_ids(&self) -> Option<std::collections::BTreeSet<u32>> {
+        let mut ids = std::collections::BTreeSet::new();
+        self.rows
+            .iter()
+            .all(|row| ids.insert(row.external_id))
+            .then_some(ids)
     }
 }
 

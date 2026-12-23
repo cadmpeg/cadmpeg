@@ -355,12 +355,24 @@ fn counted_two_chart_first_chart_reads_low_dict_53() {
 #[test]
 fn two_chart_sample_rows_do_not_claim_fc05_circle_bodies() {
     let mut payload = b"topol_ref_data\0".to_vec();
-    payload.extend_from_slice(&[7, 0, 4, 1, 0xf6, 0xfc, 5]);
-    payload.extend(std::iter::repeat_n(0x18, 20));
+    payload.extend_from_slice(&[7, 0, 4, 1, 0xf6, 0xfc, 5, 0x46]);
+    payload.extend(std::iter::repeat_n(0x18, 19));
     payload.extend_from_slice(&[10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3]);
 
     let face_ids = BTreeSet::from([10, 11]);
     assert!(two_chart_pcurve_samples(&payload, Some(&face_ids)).is_empty());
+}
+
+#[test]
+fn counted_two_chart_claims_fc05_bodies_with_a_scalar_start() {
+    let row = [0x18; 20];
+    let face_ids = BTreeSet::from([10, 11]);
+    let samples = two_chart_pcurve_samples(&two_chart_body_payload(5, &row[..4]), Some(&face_ids));
+    let [record] = samples.as_slice() else {
+        panic!("one counted fc 05 two-chart body");
+    };
+    assert_eq!(record.samples.len(), 5);
+    assert_eq!(record.samples[0], [[0.0, 0.0], [0.0, 0.0]]);
 }
 
 #[test]
@@ -757,6 +769,84 @@ fn decodes_a_uniquely_delimited_topology_suffix() {
             offset: 15,
         }]
     );
+}
+
+#[test]
+fn row_terminator_with_f2_marker_splits_consecutive_rows() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xf2,
+        0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].next_edges, [7, 7]);
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
+fn terminator_bytes_inside_a_parameter_body_do_not_split_a_row() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5,
+        0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
+    assert_eq!(rows[0].next_edges, [7, 7]);
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
+fn preamble_before_a_row_survives_an_f2_terminator_in_its_body() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(b"PREAMBLE");
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1,
+        0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
+}
+
+#[test]
+fn recovery_stops_before_a_following_row_prefix() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[9, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3]);
+    payload.extend_from_slice(&[0xab, 0xcd, 0xef, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[1].faces, [11, 12].map(NonZeroU32::new));
+    assert_eq!(rows[1].next_edges, [8, 8]);
 }
 
 #[test]

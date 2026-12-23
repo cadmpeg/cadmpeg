@@ -2,6 +2,7 @@
 //! Rhino appearance, grouping, and lighting presentation records.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeToken;
 
 use crate::loss::Diagnostics;
 use std::collections::HashMap;
@@ -4563,6 +4564,7 @@ pub(crate) fn layer_record_key(layer: &settings::LayerRecord, unique_id: bool) -
 
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     scan: &Scan<'_>,
     ir: &mut CadIr,
 ) -> Result<NativeInstall, CodecError> {
@@ -5214,15 +5216,9 @@ pub(crate) fn install(
             per_viewport_settings,
         });
     }
-    let mut group_index_counts = Vec::<(i32, usize)>::new();
-
+    let mut group_index_counts = std::collections::BTreeMap::<i32, usize>::new();
     for group in &groups {
-        match group_index_counts.binary_search_by_key(&group.archive_index, |(index, _)| *index) {
-            Ok(position) => group_index_counts[position].1 += 1,
-            Err(position) => {
-                group_index_counts.insert(position, (group.archive_index, 1));
-            }
-        }
+        *group_index_counts.entry(group.archive_index).or_default() += 1;
     }
     for (index, count) in &group_index_counts {
         if *count > 1 {
@@ -5242,12 +5238,7 @@ pub(crate) fn install(
         ));
     }
     for group in &mut groups {
-        group.links = if group_index_counts
-            .binary_search_by_key(&group.archive_index, |(index, _)| *index)
-            .ok()
-            .and_then(|position| group_index_counts.get(position).map(|(_, count)| *count))
-            == Some(1)
-        {
+        group.links = if group_index_counts.get(&group.archive_index) == Some(&1) {
             group_members
                 .remove(&group.archive_index)
                 .unwrap_or_default()
@@ -5256,7 +5247,7 @@ pub(crate) fn install(
         };
         group.links.sort();
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "groups", &groups)?;
     namespace.set_arena(ctx, "materials", &materials)?;
     namespace.set_arena(ctx, "lights", &lights)?;

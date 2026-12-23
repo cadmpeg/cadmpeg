@@ -6,11 +6,14 @@ mod align;
 mod archive_session;
 mod archive_states;
 mod attribute_colors;
+mod body_appearances;
+mod body_display;
 mod body_map_selectors;
 mod body_reference_tails;
 mod cam;
 mod cc0_controller;
 mod component_insert_moved;
+mod component_properties;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
 mod definition_incomplete;
@@ -21,9 +24,14 @@ mod document_identity;
 mod emboss_operands;
 mod encode_sets;
 mod external_placement;
+mod extrude_through_all;
 mod f30_placements;
 mod feature_input_geometry;
+mod flange_heights;
+mod fold_line_angles;
+mod fusion_body_to_component;
 mod fusion_box_primitives;
+mod fusion_chamfer_sides;
 mod fusion_circular_patterns;
 mod fusion_coils;
 mod fusion_combine_middle_lists;
@@ -31,9 +39,12 @@ mod fusion_combine_patterns;
 mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_copy_paste;
+mod fusion_cut_taper;
 mod fusion_cylinder_489;
 mod fusion_extrude_distance_sign;
+mod fusion_extrude_face_side;
 mod fusion_extrude_start_offset;
+mod fusion_folds;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;
 mod fusion_join_participants;
@@ -44,6 +55,7 @@ mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
+mod fusion_rigid_as_built;
 mod fusion_shell_removed_faces;
 mod fusion_sketch_origins;
 mod fusion_surface_loft;
@@ -55,25 +67,34 @@ mod fusion_two_sided_extrude;
 mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
+mod inline_mesh;
 mod measured_geometry;
+mod merged_history_rows;
+mod mesh_current_bodies;
 mod modeling_history_slice;
 mod module_layering;
+mod occurrence_appearances;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;
+mod placement_frames;
 mod placement_history;
 mod position;
 mod procedural_support;
 mod product_owners;
 mod profile_region_selection;
 mod reference_rows;
+mod ruled_surface_controls;
 mod saved_cadir;
 mod scan;
 mod scene;
+mod sheet_contour_flange;
+mod sheet_rule_values;
 mod sidecarless_routes;
 mod sketch_regions;
 mod split_face_secondary_proof;
 mod state_picks;
+mod sweep_guide_rails;
 mod tracking_path_headers;
 mod treatment_losses;
 
@@ -84,7 +105,9 @@ use cadmpeg_core::container::ContainerRole;
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::EncodeInput;
+use std::collections::HashMap;
 use std::io::Cursor;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::write::Encoder;
@@ -107,16 +130,20 @@ use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_protein,
 };
 use crate::F3dCodec;
+
+fn corpus_decode(bytes: &'static [u8]) -> Arc<cadmpeg_ir::codec::DecodeResult> {
+    type Entry = Arc<OnceLock<Arc<cadmpeg_ir::codec::DecodeResult>>>;
+    static CACHE: LazyLock<Mutex<HashMap<&'static [u8], Entry>>> = LazyLock::new(Mutex::default);
+    let entry = CACHE.lock().unwrap().entry(bytes).or_default().clone();
+    entry
+        .get_or_init(|| Arc::new(crate::test_support::native_fixture::decode_full(bytes)))
+        .clone()
+}
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
+#[allow(clippy::needless_pass_by_value)]
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
-    EditableDecodeResult::from(
-        crate::test_support::archive_session::decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions::default(),
-        )
-        .expect("synthesized Fusion archive should decode"),
-    )
+    EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&bytes))
 }
 
 #[test]
@@ -194,11 +221,8 @@ fn a_document_archive_reports_the_manifest_row_at_inspect_and_decode() {
         &cadmpeg_core::dialect::Admission::Admitted
     );
 
-    let decoded = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(document), &DecodeOptions::default())
-            .unwrap(),
-    );
+    let decoded =
+        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&document));
     assert_eq!(decoded.report().dialects(), inspected_dialects);
     let source = decoded.ir().source.as_ref().unwrap();
     assert_eq!(source.dialect(), Some(&inspected));
@@ -243,7 +267,7 @@ fn geometry_pipeline_composes_topology_pcurves_freeform_and_procedural_families(
         if geometrically_consistent {
             assert_valid(&result);
         } else {
-            assert!(result.ir().native.namespace("f3d").is_some());
+            assert!(result.ir().native.namespace_any("f3d").is_some());
         }
     }
     assert!(saw_pcurve && saw_nurbs && saw_procedural_curve && saw_procedural_surface);
@@ -530,21 +554,20 @@ fn each_depth_records_the_scope_it_requests() {
 fn container_only_pipeline_retains_native_sections_without_semantic_projection() {
     let bytes = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
     let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(
-                &mut Cursor::new(bytes),
-                &DecodeOptions {
-                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .expect("container-only F3D decode"),
+        crate::test_support::native_fixture::decode_full_with_options(
+            &bytes,
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("container-only F3D decode"),
     );
     assert!(result.report().container_only());
     assert!(!result.report().geometry_transferred());
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(!result.source_fidelity().retained_records().is_empty());
-    assert!(result.ir().native.namespace("f3d").is_some());
+    assert!(result.ir().native.namespace_any("f3d").is_some());
 }
 
 #[test]
@@ -774,11 +797,8 @@ fn the_patch_path_names_the_preserved_dialect() {
 
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();
-    let redecoded = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .expect("the patched archive decodes"),
-    );
+    let redecoded =
+        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&written));
     assert_eq!(
         redecoded
             .report()
@@ -858,5 +878,6 @@ mod stale_region_certificate;
 mod move_face;
 
 mod form;
+mod hem_forms;
 
 mod history_floors;

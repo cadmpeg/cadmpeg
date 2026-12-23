@@ -46,6 +46,31 @@ use cadmpeg_ir::unknown::part::Cause;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
+/// The group parse of a scope reference. A record that the stream's type table
+/// registers with the point-data type is a point-data record and not a group;
+/// any other record, registered or not, is parsed.
+pub(super) fn reference_group_parse(
+    stream_types: &HashMap<u64, (&str, u32)>,
+    record_index: u32,
+    parse: impl FnOnce() -> ConstructionOperandGroupParse,
+) -> ConstructionOperandGroupParse {
+    if is_point_data_record(stream_types, record_index) {
+        ConstructionOperandGroupParse::NotAGroup
+    } else {
+        parse()
+    }
+}
+
+fn is_point_data_record(stream_types: &HashMap<u64, (&str, u32)>, record_index: u32) -> bool {
+    stream_types
+        .get(&u64::from(record_index))
+        .is_some_and(|(type_guid, _)| {
+            type_guid.eq_ignore_ascii_case(
+                crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID,
+            )
+        })
+}
+
 /// Decode counted construction-operand groups named by feature scopes.
 ///
 /// A scope reference member whose record opens the group grammar but does not
@@ -55,11 +80,13 @@ pub(crate) fn decode_construction_operand_groups(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     headers: &[DesignRecordHeader],
+    types: &[crate::records::entity_header::SegmentType],
 ) -> Result<Vec<DesignConstructionOperandGroup>, CodecError> {
     let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     let mut record_offsets = HashMap::<&str, OnceCell<IndexedRecordOffsets>>::new();
     let mut split_metadata = HashMap::new();
+    let mut stream_types = HashMap::new();
     for scope in scopes.iter_mut().filter(|scope| {
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Coil)
@@ -138,6 +165,9 @@ pub(crate) fn decode_construction_operand_groups(
         } else {
             None
         };
+        let registered = stream_types.entry(stream).or_insert_with(|| {
+            crate::design::decode::meta::stream_types_by_entity(types, &entry.name)
+        });
         let mut unclosed = Vec::new();
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
             if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SilhouetteSplit
@@ -153,14 +183,16 @@ pub(crate) fn decode_construction_operand_groups(
             else {
                 continue;
             };
-            match parse_construction_operand_group_in_stream(
-                bytes,
-                scope,
-                ordinal,
-                &RecordFrame::from(*header),
-                Some(offsets),
-                metadata,
-            ) {
+            match reference_group_parse(registered, record_index, || {
+                parse_construction_operand_group_in_stream(
+                    bytes,
+                    scope,
+                    ordinal,
+                    &RecordFrame::from(*header),
+                    Some(offsets),
+                    metadata,
+                )
+            }) {
                 ConstructionOperandGroupParse::Complete(group) => {
                     push_construction_operand_group(
                         &mut out,
@@ -1182,19 +1214,6 @@ pub(crate) fn decode_construction_operand_identities(
     Ok((out, untyped))
 }
 
-/// Collect one Design stream's lost-edge records in source byte order.
-pub(super) fn collect_stream_lost_edges<'a>(
-    lost_edges: &'a [LostEdgeReference],
-    stream: &str,
-) -> Vec<&'a LostEdgeReference> {
-    let mut edges = lost_edges
-        .iter()
-        .filter(|edge| native_stream(&edge.id) == Some(stream))
-        .collect::<Vec<_>>();
-    edges.sort_by_key(|edge| edge.record_byte_offset());
-    edges
-}
-
 /// Bind a contiguous unresolved-edge run to the construction group whose
 /// first identity wrapper terminates that run.
 ///
@@ -1207,6 +1226,15 @@ pub(crate) fn bind_lost_edge_groups(
     identities: &[DesignConstructionOperandIdentity],
     lost_edges: &[LostEdgeReference],
 ) {
+    let mut by_stream = std::collections::HashMap::new();
+    for edge in lost_edges {
+        if let Some(stream) = native_stream(&edge.id) {
+            by_stream.entry(stream).or_insert_with(Vec::new).push(edge);
+        }
+    }
+    for edges in by_stream.values_mut() {
+        edges.sort_by_key(|edge| edge.record_byte_offset());
+    }
     for group in groups {
         group.lost_edge_references.clear();
         let Some(stream) = native_stream(&group.id) else {
@@ -1228,7 +1256,9 @@ pub(crate) fn bind_lost_edge_groups(
         let wrapper_record_index = wrapper.record_index;
         let wrapper_byte_offset = wrapper.byte_offset;
         let wrapper_class_tag = wrapper.class_tag.as_str();
-        let stream_edges = collect_stream_lost_edges(lost_edges, stream);
+        let Some(stream_edges) = by_stream.get(stream) else {
+            continue;
+        };
         let mut terminal = None;
         let mut multiple_terminals = false;
         for (ordinal, edge) in stream_edges.iter().enumerate() {

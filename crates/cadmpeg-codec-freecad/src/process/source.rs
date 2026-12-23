@@ -55,7 +55,7 @@ pub(super) struct Graph<'a> {
     /// Each object by its label, where no other object has the label.
     labels: HashMap<&'a str, Option<&'a ObjectRecord>>,
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
-    entries: &'a [EntryRecord<'a>],
+    entries: HashMap<&'a str, &'a EntryRecord<'a>>,
     /// The feature or container of each object, by the object's key.
     design: HashMap<String, NativeOwner>,
 }
@@ -72,7 +72,11 @@ impl<'a> Graph<'a> {
             names: HashMap::new(),
             labels: HashMap::new(),
             properties: HashMap::new(),
-            entries,
+            entries: entries
+                .iter()
+                .rev()
+                .map(|entry| (entry.name(), entry))
+                .collect(),
             design: HashMap::new(),
         };
         for property in properties {
@@ -180,7 +184,7 @@ impl<'a> Graph<'a> {
         let [name] = property.side_entries() else {
             return property.side_entries().is_empty().then(Vec::new);
         };
-        let entry = self.entries.iter().find(|entry| entry.name() == name)?;
+        let entry = self.entries.get(name.as_str()).copied()?;
         let mut view = View::over_retained(entry.data());
         let count = usize::try_from(view.u32_le()?).ok()?;
         view.counted(cadmpeg_core::decode::u64_from_index(count), 24)?;

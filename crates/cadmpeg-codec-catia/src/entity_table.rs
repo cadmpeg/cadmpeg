@@ -11,7 +11,7 @@ use crate::wire::tokens::compact_atom;
 /// One source-schema selector in a complete `7C06` definition prefix.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DefinitionSchemaSelector {
-    /// Stored zero-based source-schema ordinal following `0x32`.
+    /// Stored one-based source-schema ordinal following `0x32`.
     pub(crate) value: u32,
     /// Byte offset of `0x32` within the definition prefix.
     pub(crate) offset: usize,

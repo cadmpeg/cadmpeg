@@ -511,6 +511,28 @@ pub(super) fn pcurve_ranges_on_domain(
     Some(ranges)
 }
 
+/// Index of the start of a tolerant coedge's parameter interval: chunk 11
+/// after the reserved integer in the modern layout, chunk 10 without it.
+pub(super) fn tolerant_coedge_parameter_start(record: &Record) -> usize {
+    match record.chunk(9) {
+        Some(Token::Long(_)) => 11,
+        _ => 10,
+    }
+}
+
+/// The finite parameter interval a tolerant coedge record states.
+pub(super) fn tolerant_coedge_interval(record: &Record) -> Option<[f64; 2]> {
+    let start = tolerant_coedge_parameter_start(record);
+    match (record.chunk(start), record.chunk(start + 1)) {
+        (Some(Token::Double(first)), Some(Token::Double(last)))
+            if first.is_finite() && last.is_finite() =>
+        {
+            Some([*first, *last])
+        }
+        _ => None,
+    }
+}
+
 /// Decode an analytic curve carrier.
 pub fn decode_curve(rec: &Record) -> Option<CurveGeometry> {
     decode_curve_carrier(rec, &collect_carrier(rec))
@@ -569,23 +591,19 @@ pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
 /// Whether the decoder reversed the cache of curve record `curve` an odd
 /// number of times: once for its record sense, and once more when every edge
 /// that uses it runs against it.
-pub(crate) fn carrier_cache_reversed(records: &[Record], curve: &Record) -> bool {
-    let Ok(index) = i64::try_from(curve.index) else {
-        return record_reversed(curve);
-    };
-    let (mut forward, mut reversed) = (false, false);
-    for (_, sense) in records
-        .iter()
-        .map(AsRef::as_ref)
-        .filter_map(edge_curve_sense)
-        .filter(|(edge_curve, _)| *edge_curve == index)
-    {
-        match sense {
-            Sense::Forward => forward = true,
-            Sense::Reversed => reversed = true,
-        }
+pub(crate) fn curve_senses(records: &[Record]) -> super::FastMap<i64, u8> {
+    let mut senses = super::FastMap::default();
+    for (index, sense) in records.iter().filter_map(edge_curve_sense) {
+        *senses.entry(index).or_insert(0u8) |= match sense {
+            Sense::Forward => 1,
+            Sense::Reversed => 2,
+        };
     }
-    record_reversed(curve) != (reversed && !forward)
+    senses
+}
+pub(crate) fn carrier_cache_reversed(senses: &super::FastMap<i64, u8>, curve: &Record) -> bool {
+    record_reversed(curve)
+        != (i64::try_from(curve.index).ok().and_then(|i| senses.get(&i)) == Some(&2))
 }
 
 pub(super) fn sense_at(rec: &Record, i: usize) -> Sense {

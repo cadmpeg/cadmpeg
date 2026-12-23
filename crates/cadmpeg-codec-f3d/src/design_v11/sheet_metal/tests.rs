@@ -8,13 +8,16 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::DesignBaseFlangeOperation;
+use crate::records::feature::sheet_metal::{DesignBaseFlangeOperation, DesignHemParameterOwners};
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::Exactness;
+
+mod bend;
+mod contour;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 const SETTINGS: u32 = 150;
@@ -96,6 +99,50 @@ fn each_rule_record_of_a_definition_is_one_rule() {
                 super::rules(ctx, &records, &BTreeMap::new(), &mut Vec::new())
                     .unwrap()
                     .is_empty()
+            );
+        });
+    }
+}
+
+/// The settings of [`settings`] whose rule states a bend radius of 5 mm and a
+/// K factor of 0.3.
+fn settings_with_rule_values() -> DesignSheetMetalSettings {
+    let mut settings = settings(Some(0.2));
+    settings.rule_bend_radius = Some(Located {
+        value: cadmpeg_ir::scalar::NonNegativeReal::new(0.5).unwrap(),
+        offset: 870,
+    });
+    settings.rule_k_factor = Some(Located {
+        value: real(0.3),
+        offset: 990,
+    });
+    settings
+}
+
+#[test]
+fn a_rule_states_its_bend_radius_and_k_factor() {
+    let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+    for assumed in [false, true] {
+        let mut settings = settings_with_rule_values();
+        settings.rule_values_assumed = assumed;
+        let records = Records {
+            design_sheet_metal_settings: vec![settings],
+            ..Default::default()
+        };
+        crate::test_support::with_decode_context(|ctx| {
+            let mut losses = Vec::new();
+            let rules = rules(ctx, &records, &definitions, &mut losses).unwrap();
+            assert_eq!(rules[0].bend.radius, mm(5.0, NonNegativeLength::new));
+            assert_eq!(rules[0].bend.radius_side, Some(RadiusSide::Inside));
+            assert_eq!(
+                rules[0].allowance,
+                Some(BendAllowance::KFactor(Dimension::Literal(real(0.3))))
+            );
+            assert_eq!(
+                losses
+                    .iter()
+                    .any(|loss| loss.code == F3dLossCode::SheetMetalRuleValuesAssumed.kind()),
+                assumed
             );
         });
     }
@@ -420,8 +467,8 @@ fn flange_operation(mode: &str, edges: u32, owners: &[u32]) -> serde_json::Value
         "width_mode": mode,
         "width_distance_owner_record_indices": owners,
         "settings_record_index": SETTINGS,
-        "bend_radius": 0.25,
-        "bend_radius_offset": 0,
+        "thickness_copy": 0.25,
+        "thickness_copy_offset": 0,
         "reference_side_code": 4,
         "height_datum": "inner_faces",
         "bend_position": "adjacent",
@@ -579,6 +626,106 @@ fn a_flange_up_to_an_object_states_its_target_and_offset() {
     };
     assert_eq!(names(target), [121]);
     assert_eq!(*offset, mm(1.0, Length::new));
+    assert_eq!(flange(&stated).height_datum, None);
+    assert_eq!(
+        sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:height_datum")],
+        NativeOption::Integer(Dimension::Literal(1))
+    );
+}
+
+#[test]
+fn a_reference_framed_flange_up_to_an_object_states_no_distance() {
+    let located = |value| Some(Located { value, offset: 0 });
+    let stored = DesignReferenceEdgeFlange {
+        height_owner: located(20),
+        height_offset_owner: located(40),
+        height_target_group: located(120),
+        flipped: Some(Located {
+            value: true,
+            offset: 0,
+        }),
+        ..DesignReferenceEdgeFlange::default()
+    };
+    let stated = flange_document(DesignScopePayload::EdgeFlange(
+        DesignEdgeFlangeScope::ReferenceFramed(stored),
+    ))
+    .groups([group(2, 120, &[121], DesignOperandRole::ROLE_0X21)])
+    .stated();
+    let Some(FlangeHeight::UpTo { target, offset }) = &flange(&stated).height else {
+        panic!("expected a target")
+    };
+    assert_eq!(names(target), [121]);
+    assert_eq!(*offset, mm(1.0, Length::new));
+    assert!(stated.lost("the flipped side of the wall"));
+    assert_eq!(
+        sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:flange_flipped")],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+}
+
+#[test]
+fn an_unnamed_height_datum_beside_an_object_is_charged() {
+    let located = |value| Some(Located { value, offset: 0 });
+    for (code, charged) in [(1, false), (2, false), (3, false), (4, true)] {
+        let stored = DesignReferenceEdgeFlange {
+            height_owner: located(20),
+            height_offset_owner: located(40),
+            height_target_group: located(120),
+            height_datum: located(code),
+            ..DesignReferenceEdgeFlange::default()
+        };
+        let stated = flange_document(DesignScopePayload::EdgeFlange(
+            DesignEdgeFlangeScope::ReferenceFramed(stored),
+        ))
+        .groups([group(2, 120, &[121], DesignOperandRole::ROLE_0X21)])
+        .stated();
+        assert_eq!(stated.lost("the height datum"), charged, "{code}");
+        assert_eq!(
+            sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:height_datum")],
+            NativeOption::Integer(Dimension::Literal(i64::from(code)))
+        );
+    }
+}
+
+#[test]
+fn a_height_target_in_a_group_of_another_role_states_no_height() {
+    let located = |value| Some(Located { value, offset: 0 });
+    let stored = DesignReferenceEdgeFlange {
+        height_owner: located(20),
+        height_offset_owner: located(40),
+        height_target_group: located(110),
+        ..DesignReferenceEdgeFlange::default()
+    };
+    let stated = flange_document(DesignScopePayload::EdgeFlange(
+        DesignEdgeFlangeScope::ReferenceFramed(stored),
+    ))
+    .stated();
+    assert!(stated.lost("the height"));
+    assert_eq!(flange(&stated).height, None);
+}
+
+#[test]
+fn an_unread_flange_with_an_object_offset_states_no_height() {
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let document = |role: &str| {
+        flange_document(DesignScopePayload::EdgeFlange(
+            DesignEdgeFlangeScope::Unresolved,
+        ))
+        .parameter(
+            "FlangeHeight",
+            length.clone(),
+            ParameterValue::Number(real(5.0)),
+        )
+        .parameter(role, length.clone(), ParameterValue::Number(real(3.0)))
+        .stated()
+    };
+    let bounded = document("ToObjectOffset");
+    assert!(bounded.lost("the height"));
+    assert_eq!(flange(&bounded).height, None);
+    assert!(matches!(
+        flange(&document("BendRadius")).height,
+        Some(FlangeHeight::Distance(_))
+    ));
 }
 
 #[test]
@@ -610,6 +757,109 @@ fn an_unnamed_bend_position_is_a_native_option() {
         sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:bend_position")],
         NativeOption::Integer(Dimension::Literal(9))
     );
+}
+
+#[test]
+fn a_flange_or_hem_scalar_that_is_not_the_rule_thickness_is_charged() {
+    // The scopes store 2.5 mm.
+    for (thickness, differs) in [(0.25, false), (0.2, true)] {
+        for mut document in [
+            flange_document(flange_scope(flange_operation("full_edge", 1, &[]))),
+            hem_document(
+                DesignHemForm::Flat,
+                DesignHemParameterOwners {
+                    gap: Some(40),
+                    length: Some(50),
+                    ..DesignHemParameterOwners::default()
+                },
+                None,
+            ),
+        ] {
+            document.records.design_sheet_metal_settings = vec![settings(Some(thickness))];
+            assert_eq!(
+                document
+                    .stated()
+                    .noted(F3dLossCode::SheetMetalScopeScalarNotThickness),
+                differs
+            );
+        }
+    }
+}
+
+#[test]
+fn a_flange_keeps_the_scalar_that_neither_its_radius_nor_its_rule_states() {
+    let name = cadmpeg_ir::codec_name!("f3d:flange_scope_scalar");
+    // The scope stores 2.5 mm.
+    for (thickness, bend_radius, own_radius, stated) in [
+        (Some(0.2), true, false, true),
+        (Some(0.25), true, false, false),
+        (None, true, false, true),
+        (Some(0.2), false, false, false),
+        (Some(0.2), false, true, true),
+    ] {
+        let mut rule = settings_with_rule_values();
+        rule.rule_thickness = settings(thickness).rule_thickness;
+        if !bend_radius {
+            rule.rule_bend_radius = None;
+        }
+        let mut document = flange_document(flange_scope(flange_operation("full_edge", 1, &[])));
+        document.records.design_sheet_metal_settings = vec![rule];
+        if own_radius {
+            document = document.parameter(
+                "BendRadius",
+                ValueKind::Quantity(Quantity::LENGTH),
+                ParameterValue::Number(real(4.0)),
+            );
+        }
+        let flange = document.stated();
+        assert_eq!(
+            sheet(&flange).native_options.get(&name),
+            stated
+                .then(|| NativeOption::Length(mm(2.5, Length::new).unwrap()))
+                .as_ref(),
+            "{thickness:?} {bend_radius} {own_radius}"
+        );
+    }
+}
+
+#[test]
+fn a_hem_states_its_scalar_where_no_rule_thickness_equals_it() {
+    for (thickness, stated) in [(None, true), (Some(0.25), false), (Some(0.2), true)] {
+        let mut document = hem_document(DesignHemForm::Flat, GAP_LENGTH, None);
+        document.records.design_sheet_metal_settings = vec![settings(thickness)];
+        let hem = document.stated();
+        assert_eq!(
+            sheet(&hem)
+                .native_options
+                .get(&cadmpeg_ir::codec_name!("f3d:hem_scope_scalar")),
+            stated
+                .then(|| NativeOption::Length(mm(2.5, Length::new).unwrap()))
+                .as_ref()
+        );
+    }
+}
+
+#[test]
+fn a_flange_without_its_own_bend_radius_takes_that_of_its_rule() {
+    let mut document = flange_document(flange_scope(flange_operation("full_edge", 1, &[])));
+    document.records.design_sheet_metal_settings = vec![settings_with_rule_values()];
+    let stated = document.stated();
+    assert!(stated.complete());
+    assert!(!stated.noted(F3dLossCode::EdgeStoredRadiusInsideAssumed));
+    assert_eq!(flange(&stated).bend.radius, None);
+    assert_eq!(flange(&stated).rule, Some(rule_id()));
+
+    let named = document
+        .parameter(
+            "BendRadius",
+            ValueKind::Quantity(Quantity::LENGTH),
+            ParameterValue::Number(real(4.0)),
+        )
+        .stated();
+    assert!(matches!(
+        flange(&named).bend.radius,
+        Some(Dimension::Parameter(_))
+    ));
 }
 
 #[test]
@@ -744,114 +994,175 @@ fn a_reference_framed_flange_keeps_its_boundaries_as_options() {
     assert_eq!(boundaries, [111, 120]);
 }
 
-fn hem_of(owners: DesignHemParameterOwners, gap_form: Option<DesignHemGapForm>) -> Stated {
+mod hem;
+
+fn hem_document(
+    form: DesignHemForm,
+    owners: DesignHemParameterOwners,
+    gap_form: Option<DesignHemGapForm>,
+) -> Document {
     let mut document = flange_document(DesignScopePayload::Hem(Some(DesignHemOperation {
-        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
+        bend_position: SheetMetalHemBendPosition::Tangent,
         flipped: true,
         edge_wrapper_record_index: 90,
         edge_group_record_index: 100.try_into().unwrap(),
         aggregate_group_record_index: 200.try_into().unwrap(),
         parameter_owners: owners,
         settings_record_index: SETTINGS,
-        bend_radius: PositiveReal::new(0.25).unwrap(),
-        bend_radius_offset: 0,
+        thickness_copy: PositiveReal::new(0.25).unwrap(),
+        thickness_copy_offset: 0,
+        frame: DesignHemFrame::VersionSeven,
+        form,
         gap_form,
     })));
     document.records.design_sheet_metal_settings = vec![settings(None)];
-    document.stated()
+    document
 }
 
-fn form(stated: &Stated) -> &HemForm {
+fn hem_of(
+    form: DesignHemForm,
+    owners: DesignHemParameterOwners,
+    gap_form: Option<DesignHemGapForm>,
+) -> Stated {
+    hem_document(form, owners, gap_form).stated()
+}
+
+fn hem_form(stated: &Stated) -> &HemForm {
     let SheetMetalKind::Hem(hem) = &sheet(stated).kind else {
         panic!("expected a hem")
     };
     assert_eq!(names(&hem.edges), [101]);
     assert_eq!(hem.side, Some(HemSide::OppositeFace));
-    assert_eq!(hem.position, Some(BendPosition::AtEdge));
+    assert_eq!(hem.position, Some(BendPosition::TangentToSide));
     assert_eq!(hem.rule, Some(rule_id()));
     &hem.form
 }
 
+const GAP_LENGTH: DesignHemParameterOwners = DesignHemParameterOwners {
+    angle: None,
+    gap: Some(40),
+    length: Some(50),
+    radius: None,
+    setback: None,
+};
+
+fn assert_hem_options(stated: &Stated, values: &[(cadmpeg_ir::design::names::CodecName, f64)]) {
+    for (name, value) in values {
+        assert_eq!(
+            sheet(stated).native_options[name],
+            NativeOption::Length(mm(*value, Length::new).unwrap())
+        );
+    }
+}
+
 #[test]
-fn a_hem_states_the_form_that_its_owners_and_bends_show() {
-    let owners = || DesignHemParameterOwners::GapLength {
-        gap_owner_record_index: 40,
-        length_owner_record_index: 50,
+fn a_flat_or_open_hem_takes_its_stored_form_or_the_one_its_bends_show() {
+    let length_basis = Some(HemLengthBasis::OuterApex);
+    let flat = HemForm::Flat {
+        length: length_mm(2.0),
+        length_basis,
+        gap: mm(1.0, NonNegativeLength::new),
     };
-    let (gap, length) = (length_mm(1.0), length_mm(2.0));
-    for (gap_form, expected) in [
-        (
-            DesignHemGapForm::Flat,
-            HemForm::Flat {
-                length: length.clone(),
-                length_basis: None,
-                gap: mm(1.0, NonNegativeLength::new),
-            },
-        ),
-        (
-            DesignHemGapForm::Open,
-            HemForm::Open {
-                length: length.clone(),
-                length_basis: None,
-                gap: gap.clone(),
-            },
-        ),
+    let open = HemForm::Open {
+        length: length_mm(2.0),
+        length_basis,
+        gap: length_mm(1.0),
+    };
+    for (stored, shown, expected) in [
+        (DesignHemForm::Flat, DesignHemGapForm::Flat, flat),
+        (DesignHemForm::Open, DesignHemGapForm::Open, open),
     ] {
-        let stated = hem_of(owners(), Some(gap_form));
+        let stated = hem_of(stored, GAP_LENGTH, None);
+        assert!(stated.complete() && stated.marks.is_empty());
+        assert!(!stated.noted(F3dLossCode::HemFormAssumed));
+        assert_eq!(*hem_form(&stated), expected);
+
+        let stated = hem_of(DesignHemForm::Unstated, GAP_LENGTH, Some(shown));
         assert!(stated.complete());
-        assert_eq!(*form(&stated), expected);
+        assert!(stated.noted(F3dLossCode::HemFormAssumed));
+        assert_eq!(*hem_form(&stated), expected);
         let form = json::to_value(expected).unwrap();
         assert_eq!(stated.inexact(), [(form, Exactness::Derived)]);
     }
-    let stated = hem_of(owners(), None);
-    assert!(stated.marks.is_empty());
-    assert!(stated.lost("a flat or an open hem") && stated.marked);
-    assert!(matches!(form(&stated), HemForm::Native(_)));
-    let options = &sheet(&stated).native_options;
-    for (name, value) in [
+}
+
+#[test]
+fn a_hem_without_a_known_form_keeps_its_values() {
+    let lengths = [
         (cadmpeg_ir::codec_name!("f3d:hem_gap"), 1.0),
         (cadmpeg_ir::codec_name!("f3d:hem_length"), 2.0),
-        (cadmpeg_ir::codec_name!("f3d:hem_rule_radius"), 2.5),
+    ];
+    let double = DesignHemParameterOwners {
+        setback: Some(60),
+        ..GAP_LENGTH
+    };
+    for (form, owners, lost) in [
+        (DesignHemForm::Unstated, GAP_LENGTH, "a flat or an open hem"),
+        (DesignHemForm::Double, double, "the profile of a double hem"),
+        (DesignHemForm::Unknown(5), GAP_LENGTH, "the form of the hem"),
     ] {
+        let stated = hem_of(form, owners, None);
+        assert!(stated.marks.is_empty());
+        assert!(stated.lost(lost) && stated.marked);
+        assert!(matches!(hem_form(&stated), HemForm::Native(_)));
+        assert_hem_options(&stated, &lengths);
+        if form == DesignHemForm::Double {
+            assert_hem_options(
+                &stated,
+                &[(cadmpeg_ir::codec_name!("f3d:hem_setback"), 3.0)],
+            );
+        }
+        if form == DesignHemForm::Unknown(5) {
+            assert_eq!(
+                sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:hem_form")],
+                NativeOption::Integer(Dimension::Literal(5))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rolled_or_teardrop_hem_states_its_radius() {
+    let rolled = DesignHemParameterOwners {
+        angle: Some(30),
+        radius: Some(40),
+        ..Default::default()
+    };
+    let teardrop = DesignHemParameterOwners {
+        radius: Some(80),
+        ..GAP_LENGTH
+    };
+    for form in [DesignHemForm::Rolled, DesignHemForm::Unstated] {
+        let stated = hem_of(form, rolled, None);
+        assert!(stated.complete());
         assert_eq!(
-            options[&name],
-            NativeOption::Length(mm(value, Length::new).unwrap())
+            stated.noted(F3dLossCode::HemFormAssumed),
+            form == DesignHemForm::Unstated
+        );
+        assert_eq!(
+            *hem_form(&stated),
+            HemForm::Rolled {
+                radius: length_mm(1.0),
+                angle: mm(1.5, Angle::new),
+            }
         );
     }
-
-    let stated = hem_of(
-        DesignHemParameterOwners::RadiusAngle {
-            radius_owner_record_index: 40,
-            angle_owner_record_index: 30,
-        },
-        None,
-    );
-    assert!(stated.complete());
-    assert_eq!(
-        *form(&stated),
-        HemForm::Rolled {
-            radius: gap.clone(),
-            angle: mm(1.5, Angle::new),
-        }
-    );
-
-    let stated = hem_of(
-        DesignHemParameterOwners::GapLengthRadius {
-            gap_owner_record_index: 40,
-            length_owner_record_index: 50,
-            radius_owner_record_index: 80,
-        },
-        None,
-    );
-    assert!(stated.lost("the radius") && stated.marked);
-    assert_eq!(
-        *form(&stated),
-        HemForm::Teardrop {
-            radius: None,
-            length,
-            gap,
-        }
-    );
+    for form in [DesignHemForm::Teardrop, DesignHemForm::Unstated] {
+        let stated = hem_of(form, teardrop, None);
+        assert!(stated.lost("the radius") && stated.marked);
+        assert_eq!(
+            stated.noted(F3dLossCode::HemFormAssumed),
+            form == DesignHemForm::Unstated
+        );
+        assert_eq!(
+            *hem_form(&stated),
+            HemForm::Teardrop {
+                radius: None,
+                length: length_mm(2.0),
+                gap: length_mm(1.0),
+            }
+        );
+    }
 }
 
 #[test]
@@ -902,6 +1213,45 @@ fn a_contour_flange_keeps_its_values_as_options() {
 }
 
 #[test]
+fn a_contour_flange_under_a_rule_assumes_that_it_takes_the_radius_of_the_rule() {
+    for values_assumed in [false, true] {
+        let stored: DesignContourFlangeOperation = json::from_value(cadmpeg_core::json!({
+            "operation": {"value": 3, "offset": 0},
+            "rule": {
+                "record_index": 160,
+                "reference_assumed": false,
+                "values_assumed": values_assumed,
+                "bend_radius": {"value": 0.5, "offset": 0},
+                "thickness": {"value": 0.2, "offset": 0},
+                "k_factor": {"value": 0.44, "offset": 0},
+            },
+        }))
+        .unwrap();
+        let name = cadmpeg_ir::codec_name!("f3d:contour_flange_rule_radius");
+        let document = || flange_document(DesignScopePayload::ContourFlange(Some(stored.clone())));
+        let ruled = document().stated();
+        assert_eq!(
+            sheet(&ruled).native_options.get(&name),
+            Some(&NativeOption::Length(mm(5.0, Length::new).unwrap()))
+        );
+        assert!(ruled.noted(F3dLossCode::ContourRuleRadiusAssumed));
+        assert_eq!(
+            ruled.noted(F3dLossCode::ContourMaterialScalarFactorAssumed),
+            values_assumed
+        );
+        let own = document()
+            .parameter(
+                "BendRadius",
+                ValueKind::Quantity(Quantity::LENGTH),
+                ParameterValue::Number(real(4.0)),
+            )
+            .stated();
+        assert_eq!(sheet(&own).native_options.get(&name), None);
+        assert!(!own.noted(F3dLossCode::ContourRuleRadiusAssumed));
+    }
+}
+
+#[test]
 fn an_unfold_leaves_its_references_unread_and_names_their_groups() {
     let stored: DesignUnfoldOperation = json::from_value(cadmpeg_core::json!({
         "control": {"value": 1, "offset": 0},
@@ -949,7 +1299,7 @@ fn an_unfold_charges_the_rule_reference_only_when_it_states_the_factor() {
     .unwrap();
     let without = flange_document(DesignScopePayload::Unfold(Some(stored.clone()))).stated();
     assert!(!without.noted(F3dLossCode::UnfoldSettingsRuleReferenceAssumed));
-    stored.rule_material_scalar = Some(Located {
+    stored.rule_k_factor = Some(Located {
         value: real(0.4),
         offset: 0,
     });
@@ -979,68 +1329,6 @@ fn a_refold_names_the_operations_of_its_group() {
         panic!("expected a selection")
     };
     assert_eq!(names(group), [5, i64::from(SCOPE)]);
-}
-
-#[test]
-fn a_bend_states_its_line_and_one_positive_angle() {
-    let angle = ValueKind::Quantity(Quantity::ANGLE);
-    let document = |angles: &[f64]| {
-        let document = Document::new([scope(DesignFeatureKind::Bend)])
-            .groups([
-                group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
-                group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
-            ])
-            .parameter(
-                "BendRadius",
-                ValueKind::Quantity(Quantity::LENGTH),
-                ParameterValue::Number(real(2.0)),
-            );
-        angles.iter().fold(document, |document, value| {
-            document.parameter(
-                "BendAngle",
-                angle.clone(),
-                ParameterValue::Number(real(*value)),
-            )
-        })
-    };
-    let bend = |stated: &Stated| {
-        let SheetMetalKind::Bend {
-            line,
-            angle,
-            radius,
-            radius_side,
-            ..
-        } = &sheet(stated).kind
-        else {
-            panic!("expected a bend")
-        };
-        assert_eq!(names(line), [101]);
-        assert!(radius.is_some());
-        assert_eq!(*radius_side, Some(RadiusSide::Inside));
-        angle.clone()
-    };
-    let stated = document(&[1.5]).stated();
-    assert!(stated.complete());
-    assert!(matches!(bend(&stated), Some(Dimension::Parameter(_))));
-    let NativeOption::Selection(stationary) =
-        &sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:bend_stationary")]
-    else {
-        panic!("expected a selection")
-    };
-    assert_eq!(names(stationary), [111]);
-
-    for angles in [&[-1.5][..], &[1.5, 0.5]] {
-        let stated = document(angles).stated();
-        assert!(stated.complete());
-        assert_eq!(bend(&stated), None);
-        let NativeOption::List(values) =
-            &sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:bend_angle")]
-        else {
-            panic!("expected a list")
-        };
-        assert_eq!(values.len(), angles.len());
-    }
-    assert!(document(&[]).stated().lost("the angle"));
 }
 
 #[test]
@@ -1472,11 +1760,56 @@ fn a_face_deduplicates_repeated_resolved_sketch_regions() {
     );
 }
 
-#[test]
-fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
+/// The selection at `record` of the curve `curve_id` of sketch 42.
+fn curve_selection(
+    ordinal: u32,
+    record: u32,
+    curve_id: u64,
+) -> crate::records::topology::entity_selection::DesignEntitySelectionOperand {
     use crate::records::topology::entity_selection::{
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
     };
+    DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
+        id: format!("{STREAM}:entity#{record}"),
+        scope_record_index: SCOPE,
+        group_record_index: 100,
+        group_member_ordinal: ordinal,
+        record_index: record,
+        byte_offset: u64::from(record) * 100,
+        class_tag: "494".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: u64::from(record) * 100 + 20,
+        context_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: u64::from(record) * 100 + 60,
+        serialization_form: SelectionSerializationForm::Zero,
+        identity_record_index: record + 3,
+        identity_record_offset: u64::from(record) * 100 + 100,
+        primary_identity: 42,
+        primary_identity_offset: u64::from(record) * 100 + 129,
+        secondary: Some(crate::records::identity::DesignSecondaryIdentity {
+            identity: Located {
+                value: curve_id,
+                offset: u64::from(record) * 100 + 137,
+            },
+            curve_identity: None,
+        }),
+        historical_edge_candidates: Vec::new(),
+        historical_face_candidates: Vec::new(),
+        resolved_edge_slot: None,
+        next_record_index: record + 4,
+        next_byte_offset: u64::from(record) * 100 + 145,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
     let stored: DesignContourFlangeOperation = json::from_value(cadmpeg_core::json!({
         "operation": {"value": 3, "offset": 0},
         "carrier": {"value": 120, "offset": 0},
@@ -1489,47 +1822,8 @@ fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
     )])
     .groups([group(0, 100, &[101, 105], DesignOperandRole::PROFILE)]);
     let (mut document, _, entity_ids) = with_sketch_and_curves(base, &[100, 101]);
-    let operand = |ordinal: u32, record: u32, curve_id: u64| {
-        DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-            id: format!("{STREAM}:entity#{record}"),
-            scope_record_index: SCOPE,
-            group_record_index: 100,
-            group_member_ordinal: ordinal,
-            record_index: record,
-            byte_offset: u64::from(record) * 100,
-            class_tag: "494".to_owned().try_into().unwrap(),
-            asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            asset_id_offset: u64::from(record) * 100 + 20,
-            context_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            context_id_offset: u64::from(record) * 100 + 60,
-            serialization_form: SelectionSerializationForm::Zero,
-            identity_record_index: record + 3,
-            identity_record_offset: u64::from(record) * 100 + 100,
-            primary_identity: 42,
-            primary_identity_offset: u64::from(record) * 100 + 129,
-            secondary: Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: Located {
-                    value: curve_id,
-                    offset: u64::from(record) * 100 + 137,
-                },
-                curve_identity: None,
-            }),
-            historical_edge_candidates: Vec::new(),
-            historical_face_candidates: Vec::new(),
-            resolved_edge_slot: None,
-            next_record_index: record + 4,
-            next_byte_offset: u64::from(record) * 100 + 145,
-        })
-        .unwrap()
-    };
     document.records.design_entity_selection_operands =
-        vec![operand(0, 101, 100), operand(1, 105, 101)];
+        vec![curve_selection(0, 101, 100), curve_selection(1, 105, 101)];
     let stated = document.stated();
     let NativeOption::Selection(profile) =
         &sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:contour_flange_profile")]
@@ -1550,4 +1844,86 @@ fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
             &PickTarget::SketchEntity(entity_ids[1].clone()),
         ]
     );
+}
+
+/// Put a point of a spatial sketch in the place of the one planar line of
+/// `sketches`, with the same native record.
+fn move_to_spatial_sketch(sketches: &mut crate::design_v11::sketch::Sketches) -> PickTarget {
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity, SpatialCurve};
+    let id = SpatialSketchEntityId::mint("synthetic:test:spatial-entity#line").unwrap();
+    let entity = sketches.entities.remove(0);
+    let point = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
+    let point = cadmpeg_ir::units::FinitePoint3::new(point).unwrap();
+    sketches.spatial_entities.push(SketchEntity {
+        id: id.clone(),
+        sketch: SpatialSketchId::mint("synthetic:test:spatial-sketch#one").unwrap(),
+        definition: EntityDefinition::Free(SpatialCurve::Point(point)),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: entity.native_ref,
+    });
+    PickTarget::SpatialSketchEntity(id)
+}
+
+#[test]
+fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
+    use crate::design_v11::body::tests::{edge_at, entity, state};
+    let interior =
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0))
+            .unwrap();
+    // The line is on a planar sketch, on a spatial sketch, or not read.
+    for (curve, spatial) in [(100, false), (100, true), (999, false)] {
+        let mut bend = scope(DesignFeatureKind::Bend);
+        bend.try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+        bend.input_states = vec![state(4, vec![edge_at(31, interior)])];
+        let base = Document::new([bend]).groups([group(
+            0,
+            100,
+            &[101, 105],
+            DesignOperandRole::ROLE_0X21,
+        )]);
+        let (mut document, sketch, entity_ids) = with_sketch_and_curves(base, &[100]);
+        let target = if curve != 100 {
+            PickTarget::Native {
+                within: Some(cadmpeg_ir::design::selection::NativeOwner::Sketch(sketch)),
+            }
+        } else if spatial {
+            move_to_spatial_sketch(&mut document.sketches)
+        } else {
+            PickTarget::SketchEntity(entity_ids[0].clone())
+        };
+        let mut line = curve_selection(0, 101, curve);
+        line.resolved_edge_slot = Some(31);
+        let edge = entity(105, 42, Some(31));
+        document.records.design_entity_selection_operands = vec![line, edge];
+        let stated = document.stated();
+        assert!(!stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed));
+        let SheetMetalKind::Bend { line, .. } = &sheet(&stated).kind else {
+            panic!("expected a bend")
+        };
+        let Picks::Named(picks) = &line.picks else {
+            panic!("expected named picks")
+        };
+        let (lines, edges): (Vec<_>, Vec<_>) = picks
+            .as_slice()
+            .iter()
+            .partition(|pick| pick.target == target);
+        let ([line], [edge]) = (lines.as_slice(), edges.as_slice()) else {
+            panic!("expected one line and one edge")
+        };
+        assert_eq!(line.witness, None);
+        assert_eq!(
+            edge.witness.as_ref().and_then(|witness| witness.point),
+            Some(interior)
+        );
+    }
 }

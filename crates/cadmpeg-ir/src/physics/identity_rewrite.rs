@@ -20,4 +20,15 @@ rewrite_scalar!(ColliderShape);
 rewrite_record!(Collider, []; {id, target, shape, enabled, material});
 rewrite_record!(PhysicsScene, []; {id, name, gravity_direction, gravity_magnitude});
 
-one_zero_enum!(ColliderShape; {Exact, ConvexHull, ConvexDecomposition, BoundingBox, BoundingSphere, Simplified, Native {name}});
+one_zero_enum!(ColliderShape; {
+    Exact,
+    ConvexHull,
+    ConvexDecomposition,
+    BoundingBox,
+    BoundingSphere,
+    Simplified,
+    Native {name},
+    Capsule {start, end, radius},
+    Sphere {center, radius},
+    Cuboid {placement, size},
+});

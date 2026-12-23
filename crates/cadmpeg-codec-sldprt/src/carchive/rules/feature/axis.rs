@@ -1,8 +1,12 @@
-//! Axis tails: the record around an axis's seven f64.
+//! Axis tails (the record around an axis's seven f64) and reference points placed by two
+//! references.
 
 use super::dimension::DISPLAY;
-use super::{f64s, isclass, list, objat, two_handle_at, M12345, TWO_HANDLE_RUN};
-use crate::carchive::reader::{Reader, Res, V};
+use super::{
+    f64s, isclass, list, next_named_object, next_object_within, objat, two_handle_at, M12345,
+    TWO_HANDLE_RUN,
+};
+use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 
@@ -22,6 +26,12 @@ const AXIS_TWO_HANDLE_ZEROS: usize = 12;
 /// The shorter zero run after the version of an axis's two-value handle
 /// block.
 const AXIS_TWO_HANDLE_NARROW_ZEROS: usize = 8;
+
+/// The zero bytes of an axis's two-value handle block that its reference can leave unread.
+const AXIS_TWO_HANDLE_REST: usize = 4;
+/// The bytes from the start of that block's run to those zero bytes: the run, u32 `0`, the version
+/// and twelve zero bytes.
+const AXIS_TWO_HANDLE_BACK: usize = 28;
 
 /// `axistail`.
 pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
@@ -62,6 +72,16 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
             r.skip(1);
             return Ok(list(ax));
         }
+    }
+    if r.zeros(r.p, AXIS_TWO_HANDLE_REST)
+        && r.p
+            .checked_sub(AXIS_TWO_HANDLE_BACK)
+            .is_some_and(|run| two_handle_at(r, run))
+        && tail_at(r, r.p + AXIS_TWO_HANDLE_REST)
+    {
+        // The reference held its handle block with two i32 -12345 up to its last four zero bytes.
+        r.skip(AXIS_TWO_HANDLE_REST);
+        return axis_values(r);
     }
     r.skip(z);
     r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "axis 1 0")?;
@@ -128,7 +148,7 @@ pub(super) fn framed_axis_tail(r: &Reader<'_>) -> bool {
 
 /// Whether the seven f64 at `at` are a positive length, a finite point and a
 /// unit direction, followed by a zero byte.
-fn tail_at(r: &Reader<'_>, at: usize) -> bool {
+pub(super) fn tail_at(r: &Reader<'_>, at: usize) -> bool {
     r.pf64(at + record_tail::LENGTH)
         .is_ok_and(|value| value.is_finite() && value > 0.0)
         && (0..3).all(|index| {
@@ -159,4 +179,34 @@ fn unit_direction_at(r: &Reader<'_>, at: usize) -> bool {
         square += value * value;
     }
     (square - 1.0).abs() <= EPS_AXIS_TAIL_UNIT
+}
+
+/// How far the second reference and the next named feature can stand.
+const TWO_REFERENCE_REACH: usize = 4096;
+
+/// `moTwoAxisRefPointData_c` (two axes), `moAxisSurfaceRefPointData_c` (an axis and a surface): the
+/// first reference and its values, then the second reference and its values up to the next named
+/// feature.
+pub(crate) fn tworefpoint(r: &mut Reader<'_>) -> Res<V> {
+    let first = r.ptr(None)?;
+    let Some(second_at) = next_object_within(r, r.p, TWO_REFERENCE_REACH)? else {
+        return Err(bad(format!(
+            "two-reference point second reference at +{}",
+            r.p
+        )));
+    };
+    let first_values = r.slice(r.p, second_at - r.p).to_vec();
+    r.p = second_at;
+    let second = r.ptr(None)?;
+    let Some(next) = next_named_object(r, r.p, TWO_REFERENCE_REACH)? else {
+        return Err(bad(format!("two-reference point end at +{}", r.p)));
+    };
+    let second_values = r.slice(r.p, next - r.p).to_vec();
+    r.p = next;
+    Ok(V::map([
+        ("first", V::from(first)),
+        ("first_values", V::Bytes(first_values)),
+        ("second", V::from(second)),
+        ("second_values", V::Bytes(second_values)),
+    ]))
 }

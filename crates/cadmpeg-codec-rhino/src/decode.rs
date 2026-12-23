@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::Meshed;
@@ -290,7 +291,7 @@ impl ExpansionBudget {
 struct ExpansionUndo {
     links: Vec<(usize, String)>,
     outcomes: Vec<usize>,
-    capped: Vec<usize>,
+    capped: std::collections::BTreeSet<usize>,
 }
 
 impl ExpansionUndo {
@@ -355,6 +356,7 @@ mod object_presentation;
 
 /// Mutable decode state shared by metadata and geometry phases.
 pub(crate) struct DecodeContext<'a> {
+    token: NativeToken,
     scan: &'a Scan<'a>,
     expand: crate::mesh::MeshExpand<'a>,
     session: cadmpeg_ir::draft::CommitSession<'a, CadIr>,
@@ -401,6 +403,7 @@ struct MeshBody {
 impl<'a> DecodeContext<'a> {
     /// Starts a transaction from a completed Rhino scan.
     pub(crate) fn new(
+        token: NativeToken,
         scan: &'a Scan<'a>,
         expand: crate::mesh::MeshExpand<'a>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
@@ -425,6 +428,7 @@ impl<'a> DecodeContext<'a> {
         let views = crate::views::read(session, scan)?;
         let layouts = Layouts::read(&views, scan.metadata.settings.page_scale())?;
         let mut context = Self {
+            token,
             scan,
             expand,
             session: cadmpeg_ir::draft::CommitSession::new(ir, session, Some("rhino"))?,
@@ -1919,20 +1923,21 @@ impl<'a> DecodeContext<'a> {
 
             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&curve.id));
         }
-        let procedural_owners: Vec<(cadmpeg_ir::ids::SurfaceId, String)> = ir.geometry.surfaces
-            [before.arena_len::<Surface>()..]
-            .iter()
-            .filter_map(|surface| {
-                Some((
-                    surface.id.clone(),
-                    surface
-                        .geometry
-                        .procedural_construction()?
-                        .as_str()
-                        .to_owned(),
-                ))
-            })
-            .collect();
+        let procedural_owners: std::collections::HashMap<String, cadmpeg_ir::ids::SurfaceId> =
+            ir.geometry.surfaces[before.arena_len::<Surface>()..]
+                .iter()
+                .rev()
+                .filter_map(|surface| {
+                    Some((
+                        surface
+                            .geometry
+                            .procedural_construction()?
+                            .as_str()
+                            .to_owned(),
+                        surface.id.clone(),
+                    ))
+                })
+                .collect();
         for surface in before
             .added_mut::<Surface>(ir)
             .ok_or_else(|| "instance decode removed existing surfaces".to_string())?
@@ -2038,10 +2043,7 @@ impl<'a> DecodeContext<'a> {
             let kept = if transform.is_proper_rigid() {
                 let mut kept = Vec::new();
                 for procedure in &ir.geometry.procedural_surfaces[procedural_surface_start..] {
-                    let Some((owner, _)) = procedural_owners
-                        .iter()
-                        .find(|(_, id)| id == procedure.id.as_str())
-                    else {
+                    let Some(owner) = procedural_owners.get(procedure.id.as_str()) else {
                         continue;
                     };
                     if let Some(moved) = place_procedural_surface(procedure, transform) {
@@ -2058,8 +2060,12 @@ impl<'a> DecodeContext<'a> {
                 annotations.remove_entity(procedure.id.as_str());
                 omitted.insert(procedure.id.as_str().to_owned());
             }
+            let kept_ids = kept
+                .iter()
+                .map(|(_, m)| &m.id)
+                .collect::<std::collections::HashSet<_>>();
             for procedure in &ir.geometry.procedural_surfaces[procedural_surface_start..] {
-                if !kept.iter().any(|(_, moved)| moved.id == procedure.id) {
+                if !kept_ids.contains(&procedure.id) {
                     annotations.remove_entity(procedure.id.as_str());
                     omitted.insert(procedure.id.as_str().to_owned());
                 }
@@ -2329,14 +2335,18 @@ impl<'a> DecodeContext<'a> {
             self.report.phase_losses.push(loss.clone());
         }
         let mut given_up = self.state_annotations()?;
-        let document_data =
-            crate::document_data::install(ctx, self.scan, self.session.document_mut()?)?;
+        let document_data = crate::document_data::install(
+            ctx,
+            self.token,
+            self.scan,
+            self.session.document_mut()?,
+        )?;
         self.report.typed_losses.extend(document_data.losses);
         for source in document_data.opaque_records {
             self.retain_opaque_record(&source)?;
         }
         let presentation =
-            crate::presentation::install(ctx, self.scan, self.session.document_mut()?)?;
+            crate::presentation::install(ctx, self.token, self.scan, self.session.document_mut()?)?;
         self.report.typed_losses.extend(presentation.losses);
         given_up.extend(presentation.given_up);
         for source in presentation.opaque_records {
@@ -2344,6 +2354,7 @@ impl<'a> DecodeContext<'a> {
         }
         given_up.extend(crate::product::install(
             ctx,
+            self.token,
             self.scan,
             self.session.document_mut()?,
         )?);
@@ -2793,7 +2804,7 @@ impl<'a> DecodeContext<'a> {
     /// rejected expansion does not give it up.
     fn note_entity_cap(&mut self) {
         if let (Some(undo), Some(selected)) = (&mut self.expansion_undo, &self.instance_selection) {
-            undo.capped.push(selected.source_order);
+            undo.capped.insert(selected.source_order);
         }
     }
 
@@ -2931,6 +2942,7 @@ impl<'a> DecodeContext<'a> {
 
                 let mut vertices = Vec::new();
 
+                let point_start = self.session.document().geometry.points.len();
                 for (index, position) in points.into_iter().enumerate() {
                     let point_key = key.clone().then(cadmpeg_ir::identity_key!(".")).then(index);
                     let point_id = cadmpeg_ir::ids::PointId::compose(
@@ -2977,17 +2989,10 @@ impl<'a> DecodeContext<'a> {
                     .append_geometry_mut()?
                     .bodies
                     .push(body(body_id.clone(), &display));
-                let point_prefix = format!("rhino:object:point#{key}.");
-                for point in self
-                    .session
-                    .document()
-                    .geometry
-                    .points
-                    .iter()
-                    .filter(|point| point.id.as_str().starts_with(&point_prefix))
-                {
-                    set_exactness(
-                        &mut self.annotations,
+                let mut annotations =
+                    AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
+                for point in &self.session.document().geometry.points[point_start..] {
+                    annotations.exactness(
                         &point.id,
                         if scaled {
                             Exactness::Derived
@@ -2996,6 +3001,7 @@ impl<'a> DecodeContext<'a> {
                         },
                     );
                 }
+                self.annotations = annotations.build();
                 self.append_link(source_order, body_id.as_str())?;
             }
             crate::curves::DecodedGeometry::Curve { curve } => {
@@ -4830,6 +4836,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         }
     }
     let mut regions: Vec<Region> = Vec::new();
+    let mut region_indices = HashMap::<_, usize>::new();
 
     for (component, shell) in grouping.shells.iter().enumerate() {
         let region_label = shell.region;
@@ -4869,9 +4876,10 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
             Vec::new(),
             shell_free_vertices,
         ));
-        if let Some(region) = regions.iter_mut().find(|region| region.id == region_id) {
-            region.push_shell(shell_id);
+        if let Some(&index) = region_indices.get(&region_id) {
+            regions[index].push_shell(shell_id);
         } else {
+            region_indices.insert(region_id.clone(), regions.len());
             regions.push(Region::new(region_id, body_id.clone(), vec![shell_id]));
         }
     }
@@ -5551,30 +5559,30 @@ fn region_shell_groups(
     }
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep region face groups")?;
-    let mut grouped = HashMap::new();
-    for face in 0..raw.faces.len() {
-        let mut bounded_region = None;
-        let mut bounded_count = 0;
-        for region in resolved
-            .face_sides
-            .iter()
-            .filter(|side| side.face == face)
-            .filter_map(|side| side.region)
-            .filter(|region| {
-                raw.regions
-                    .get(*region)
-                    .is_some_and(|item| item.region_type == 1)
-            })
-        {
-            bounded_region = Some(region);
-            bounded_count += 1;
-        }
-        if bounded_count != 1 {
+    // Temporarily store the unique bounded region until shell IDs are assigned.
+    face_groups.fill(usize::MAX);
+    for side in &resolved.face_sides {
+        let Some(region) = side.region.filter(|&index| {
+            raw.regions
+                .get(index)
+                .is_some_and(|item| item.region_type == 1)
+        }) else {
+            continue;
+        };
+        let Some(slot) = face_groups.get_mut(side.face) else {
+            continue;
+        };
+        if *slot != usize::MAX {
             return region_shell_groups_without_records(ctx, components);
         }
-        if let Some(region) = bounded_region {
-            push_group_face(&mut grouped, (region, components[face]), face);
+        *slot = region;
+    }
+    let mut grouped = HashMap::new();
+    for (face, &region) in face_groups.iter().enumerate() {
+        if region == usize::MAX {
+            return region_shell_groups_without_records(ctx, components);
         }
+        push_group_face(&mut grouped, (region, components[face]), face);
     }
     let grouped = ordered_group_faces(grouped);
     let mut shells = Vec::new();
@@ -6130,16 +6138,21 @@ fn loss_provenance(
 
 /// Builds the metadata-only Rhino decode transaction.
 pub(crate) fn decode(
+    token: NativeToken,
     scan: &Scan<'_>,
     expand: crate::mesh::MeshExpand<'_>,
 ) -> Result<Decoded, cadmpeg_core::CodecError> {
-    let mut context = DecodeContext::new(scan, expand)?;
+    let mut context = DecodeContext::new(token, scan, expand)?;
     context.decode_geometry()?;
     context.state_layouts()?;
     context.decode_dimensions()?;
     context.retain_unbound_history_geometry()?;
-    let dependencies =
-        crate::history::project(expand.ctx(), &scan.history, context.session.document_mut()?);
+    let dependencies = crate::history::project(
+        expand.ctx(),
+        token,
+        &scan.history,
+        context.session.document_mut()?,
+    );
     match dependencies {
         Ok(dropped) => {
             context.history = &scan.history;
@@ -6185,7 +6198,12 @@ pub(crate) fn with_expand<R>(
 pub(crate) fn decode_for_test(scan: &Scan<'_>) -> cadmpeg_ir::codec::DecodeResult {
     with_expand(scan, |expand| {
         seal_for_test(
-            decode(scan, expand).expect("decode install invariants"),
+            decode(
+                cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+                scan,
+                expand,
+            )
+            .expect("decode install invariants"),
             false,
         )
     })
@@ -6223,6 +6241,7 @@ pub(crate) fn seal_for_test(
         fn decode_impl(
             &self,
             _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+            _token: cadmpeg_ir::native::NativeToken,
             _root: cadmpeg_core::decode::View<'_>,
         ) -> Result<Decoded, cadmpeg_core::CodecError> {
             Ok(self.0.clone())

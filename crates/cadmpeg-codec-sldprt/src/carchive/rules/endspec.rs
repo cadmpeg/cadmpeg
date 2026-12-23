@@ -1,7 +1,9 @@
 //! The end specification blocks: an extrusion end up to a body (its handle block) and up to a
 //! face (its face reference block).
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{
+    bad, ForeignEntity, Reader, Res, WalkedEndSpec, WalkedEndTarget, WalkedStart, V,
+};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
@@ -11,6 +13,7 @@ use super::refs::refblock;
 use super::sketch;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
+use crate::resolved_features::extrusion_start::START_SURFACE;
 
 /// An up-to-body end's handle block after its body selector: eight zero
 /// bytes, an identifier, u32 `0`, i32 `-1`, u32 `0`, three i32 `-12345`, u32
@@ -117,12 +120,27 @@ const UPTOFACE_PREFIX: [u8; 3] = [0, 0, 1];
 /// A flag byte that can precede that lead instead.
 const UPTOFACE_FLAG: [u8; 1] = [1];
 
+/// Where the words after an up-to-face block's surface body target end: at the end's display
+/// objects or its from-end specification, with no `ff` byte before them.
+fn surface_target_end(r: &Reader<'_>) -> Option<usize> {
+    (r.p..r.p + UPTOFACE_OFFSET_REACH)
+        .find(|&q| {
+            isclass(r, q, super::feature::dimension::DISPLAY).unwrap_or(false)
+                || isclass(r, q, &["moFromEndSpec_c"]).unwrap_or(false)
+        })
+        .filter(|&q| !r.slice(r.p, q - r.p).contains(&0xff))
+}
+
 /// An extrusion direction's up-to-face block: the face reference, its
 /// reference block, four f64, u32 `0`, two u32 and a 71-byte tail.
 pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
     let lead = uptoface_lead(reader).unwrap_or(UPTOFACE_LEAD.len());
     reader.skip(lead);
-    let target = reader.ptr(None)?;
+    let outer = reader.st.sk.uptoface_target();
+    reader.st.sk.set_uptoface_target(true);
+    let target = reader.ptr(None);
+    reader.st.sk.set_uptoface_target(outer);
+    let target = target?;
     if target.obj_class() == Some("moPlaneRef_w") && reader.zeros(reader.p, 4) {
         // A plane target: its handle block and box stand in the plane, and
         // u32 `0` comes before the tail.
@@ -131,11 +149,9 @@ pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
     }
     refblock(reader)?;
     if target.obj_class() == Some("moConstSurfRef_w") {
-        if let Some(q) = (reader.p..reader.p + UPTOFACE_OFFSET_REACH)
-            .find(|&q| isclass(reader, q, super::feature::dimension::DISPLAY).unwrap_or(false))
-            .filter(|&q| !reader.slice(reader.p, q - reader.p).contains(&0xff))
-        {
-            // A surface body target: words without `ff` bytes up to the display objects.
+        if let Some(q) = surface_target_end(reader) {
+            // A surface body target: words without `ff` bytes up to the display objects or the
+            // from-end specification.
             reader.p = q;
             return Ok(());
         }
@@ -167,6 +183,17 @@ pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
 
 /// An up-to-face block's 71-byte tail: `01 00 00`, its values, u32 `0` or
 /// `1` at +59 and eight zero bytes.
+/// The bytes of an up-to-face block's tail.
+pub(crate) const UPTOFACE_TAIL: usize = 71;
+
+/// Whether an up-to-face block's tail stands at `at`: `01 00 00`, u32 `0` or `1` at +59 and eight
+/// zero bytes.
+pub(crate) fn uptoface_tail_at(reader: &Reader<'_>, at: usize) -> bool {
+    reader.eq(at, &[1, 0, 0])
+        && reader.pu32(at + 59).is_ok_and(|w| w <= 1)
+        && reader.zeros(at + 63, 8)
+}
+
 pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
     if reader.eq(reader.p, &UPTOFACE_SHORT_LEAD)
         && objat(reader, reader.p + UPTOFACE_SHORT_LEAD.len())
@@ -174,7 +201,7 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
         // No tail: a further up-to-face block follows with the short lead.
         return uptoface(reader);
     }
-    let t = reader.slice(reader.p, 71);
+    let t = reader.slice(reader.p, UPTOFACE_TAIL);
     let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
     if sub(0, 3) != [1, 0, 0]
         || !(sub(59, 63) == [1, 0, 0, 0] || sub(59, 63) == [0, 0, 0, 0])
@@ -194,7 +221,7 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
         }
         return Err(bad(format!("up-to-face block tail at +{}", reader.p)));
     }
-    reader.skip(71);
+    reader.skip(UPTOFACE_TAIL);
     Ok(())
 }
 
@@ -288,6 +315,98 @@ fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
 
 /// `moEndSpec_c`.
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
+    let (objects, faces, contexts) = (r.trace.len(), r.face_refs.len(), r.contexts.len());
+    let mut place = [r.p; 2];
+    let value = endspec_body(r, &mut place)?;
+    let [header, kind_at] = place;
+    let target = end_target(r, [objects, faces, contexts], &value);
+    let end = r.p;
+    r.end_specs.push(WalkedEndSpec {
+        header,
+        kind_at,
+        end,
+        target,
+    });
+    Ok(value)
+}
+
+/// What the end that `value` summarises ends at: the objects read from `objects` on and the face
+/// references from `faces` and the context components from `contexts` on are its own. A direction's reference stands before the target's.
+fn end_target(
+    r: &Reader<'_>,
+    [objects, faces, contexts]: [usize; 3],
+    value: &V,
+) -> Option<WalkedEndTarget> {
+    let V::List(fields) = value else {
+        return None;
+    };
+    let class = match fields.first()? {
+        V::Str(form) if form == "up-to-surface" => FACE_REFERENCE,
+        V::Str(form) if form == "up-to-vertex" => {
+            let V::Str(class) = fields.get(1)? else {
+                return None;
+            };
+            class
+        }
+        _ => return None,
+    };
+    target_of(r, [objects, faces, contexts], class)
+}
+
+/// The class of a reference to one face.
+const FACE_REFERENCE: &str = "moSingleFaceRef_w";
+
+/// The target that the last object of the class `class` refers to, among the objects read from
+/// `objects` on, with the face references from `faces` and the context components from `contexts`
+/// on.
+fn target_of(
+    r: &Reader<'_>,
+    [objects, faces, contexts]: [usize; 3],
+    class: &str,
+) -> Option<WalkedEndTarget> {
+    let objects = r.trace.get(objects..)?;
+    let first = objects.iter().rposition(|object| &*object.class == class)?;
+    let at = objects[first].at;
+    let foreign = objects[first..]
+        .iter()
+        .any(|object| &*object.class == "moContextChainComponent_c")
+        .then(|| {
+            let place = |own| {
+                let mut contexts = r.contexts.iter().skip(contexts);
+                contexts
+                    .find(|context| context.at > at && context.own == own)
+                    .map(|context| context.path.clone())
+            };
+            ForeignEntity {
+                target: place(false),
+                own: place(true),
+            }
+        });
+    if class != FACE_REFERENCE {
+        return Some(WalkedEndTarget::Vertex { at });
+    }
+    let mut faces = r
+        .face_refs
+        .get(faces..)?
+        .iter()
+        .filter(|face| face.start > at);
+    let face = faces.next()?;
+    if faces.next().is_some() {
+        return None;
+    }
+    let list = face
+        .hops
+        .first()
+        .and_then(crate::carchive::reader::WalkedFaceHop::list);
+    Some(WalkedEndTarget::Face {
+        marker: face.marker,
+        list,
+        foreign,
+    })
+}
+
+/// The body; `place` takes where the header and the end type stand.
+fn endspec_body(r: &mut Reader<'_>, place: &mut [usize; 2]) -> Res<V> {
     let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
     if directed {
         r.st.sk.set_end_direction(true);
@@ -307,6 +426,7 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
             r.expect_zeros(DIRECTION_PLANE_TAIL, "direction plane zero bytes")?;
         }
     }
+    *place = [r.p, r.p + 16];
     r.skip(16);
     let mut typ = r.u32()?;
     let _v = r.u32()?;
@@ -318,6 +438,7 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
     {
         // A second end, up to a surface, follows the direction's end.
         r.skip(DIRECTED_SURFACE_GAP);
+        place[1] = r.p;
         typ = r.u32()?;
         r.u32()?;
     }
@@ -505,6 +626,25 @@ const FROMEND_OFFSET_SHORT: usize = 24;
 
 /// `moFromEndSpec_c`.
 pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
+    let kind_at = r.p;
+    let marks = [r.trace.len(), r.face_refs.len(), r.contexts.len()];
+    let value = fromendspec_body(r)?;
+    keep_start(r, kind_at, marks)?;
+    Ok(value)
+}
+
+/// Keeps the start whose type word stands at `kind_at` where it starts at one face; `marks` are
+/// those of [`target_of`].
+fn keep_start(r: &mut Reader<'_>, kind_at: usize, marks: [usize; 3]) -> Res<()> {
+    if r.pu32(kind_at)? == START_SURFACE {
+        if let Some(target) = target_of(r, marks, FACE_REFERENCE) {
+            r.starts.push(WalkedStart { kind_at, target });
+        }
+    }
+    Ok(())
+}
+
+fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
     if !r.zeros(r.p, 4) && objat(r, r.p + 4) {
         let t = r.u32()?;
         let outer = r.st.end_target;

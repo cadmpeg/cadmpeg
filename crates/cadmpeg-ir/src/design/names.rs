@@ -178,12 +178,16 @@ impl JsonSchema for Base64Bytes {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": "string", "contentEncoding": "base64" })
+        schemars::json_schema!({
+            "description": "A byte string, written in RFC 4648 base64.",
+            "type": "string",
+            "contentEncoding": "base64"
+        })
     }
 }
 
 /// The names of the entities of one state, keyed by entity.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct NameTable(
@@ -195,6 +199,35 @@ pub struct NameTable(
     BTreeMap<EntityRef, NameEntry>,
 );
 
+impl Serialize for NameTable {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        struct Pair<'a>(&'a EntityRef, &'a NameEntry);
+
+        impl Serialize for Pair<'_> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeTuple;
+                let mut tuple = s.serialize_tuple(2)?;
+                tuple.serialize_element(self.0)?;
+                tuple.serialize_element(self.1)?;
+                tuple.end()
+            }
+        }
+
+        impl crate::document::records::RecordWeight for Pair<'_> {
+            const HEAVY: bool = false;
+        }
+
+        if self.0.len() >= 512
+            && cadmpeg_core::parallelism() > 1
+            && cadmpeg_core::finite_json::current_walk().is_some()
+        {
+            let pairs: Vec<Pair<'_>> = self.0.iter().map(|(k, v)| Pair(k, v)).collect();
+            return crate::document::records::records(&pairs, serializer);
+        }
+        cadmpeg_core::distinct_keys::pairs::serialize(&self.0, serializer)
+    }
+}
+
 one_zero_wrapper!(NameTable);
 
 impl NameTable {
@@ -202,6 +235,12 @@ impl NameTable {
     #[must_use]
     pub const fn entries(&self) -> &BTreeMap<EntityRef, NameEntry> {
         &self.0
+    }
+
+    /// Consume the table, retaining its ordered entries without cloning names.
+    #[must_use]
+    pub fn into_entries(self) -> BTreeMap<EntityRef, NameEntry> {
+        self.0
     }
 
     pub(crate) fn entries_mut(&mut self) -> &mut BTreeMap<EntityRef, NameEntry> {

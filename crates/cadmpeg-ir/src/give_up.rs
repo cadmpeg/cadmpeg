@@ -15,7 +15,7 @@
 //! The CADIR writer leaves a record past a bound out the same way, without
 //! the part (§3.4).
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -28,7 +28,7 @@ use crate::design::edit::listed::ListedBodies;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
-use crate::document::{ArenaHome, ArenaName, CadIr};
+use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
 use crate::products::RepresentationContent;
@@ -80,6 +80,18 @@ impl Arena {
                 field: "scopes",
             }
         )
+    }
+
+    /// Whether this is an arena of stored states, whose records hold deltas.
+    fn holds_states(&self) -> bool {
+        self.is_evaluations()
+            || matches!(
+                self,
+                Self::Home {
+                    home: "process",
+                    field: "states",
+                }
+            )
     }
 
     /// Whether this is the arena of the design's stored states.
@@ -562,28 +574,34 @@ impl References {
     /// is kept, and so is each candidate that a kept one names.
     fn unnamed(&self, candidates: Vec<Seed>, dropped: &[Seed]) -> Vec<Seed> {
         let dropped: BTreeSet<&str> = dropped.iter().map(|seed| seed.id.as_str()).collect();
-        let mut left: BTreeSet<String> = candidates.iter().map(|seed| seed.id.clone()).collect();
-        loop {
-            let named: Vec<String> = left
-                .iter()
-                .filter(|id| {
-                    self.named_by(id).iter().any(|slot| {
-                        let holder = self.holders[*slot].1.as_str();
-                        !dropped.contains(holder) && !left.contains(holder)
-                    })
-                })
-                .cloned()
-                .collect();
-            if named.is_empty() {
-                break;
+        let left: BTreeSet<String> = candidates.iter().map(|seed| seed.id.clone()).collect();
+        let mut dependents = BTreeMap::<&str, Vec<&str>>::new();
+        let mut named = Vec::new();
+        for id in &left {
+            for &slot in self.named_by(id) {
+                let holder = self.holders[slot].1.as_str();
+                if dropped.contains(holder) {
+                    continue;
+                }
+                if left.contains(holder) {
+                    dependents.entry(holder).or_default().push(id);
+                } else {
+                    named.push(id.as_str());
+                    break;
+                }
             }
-            for id in named {
-                left.remove(&id);
+        }
+        let mut reachable = BTreeSet::new();
+        while let Some(id) = named.pop() {
+            if reachable.insert(id) {
+                if let Some(next) = dependents.remove(id) {
+                    named.extend(next);
+                }
             }
         }
         candidates
             .into_iter()
-            .filter(|seed| left.contains(&seed.id))
+            .filter(|seed| !reachable.contains(seed.id.as_str()))
             .collect()
     }
 
@@ -914,6 +932,9 @@ struct Cascade {
 struct Lazy {
     /// The stored states whose delta names each id, by id.
     stated: OnceCell<HashMap<String, BTreeSet<String>>>,
+    /// The ids that the stored states name as their deltas stand, or `None`
+    /// where a delta can have changed since they were read.
+    stated_now: RefCell<Option<HashSet<String>>>,
     /// The entries of the name table whose entity or name holds each id, by
     /// id.
     names: OnceCell<HashMap<String, BTreeSet<EntityRef>>>,
@@ -921,6 +942,33 @@ struct Lazy {
     /// codec whose stubs do not read. A removal only takes links from a
     /// stub, so each id a stub links later is among these.
     stub_links: OnceCell<Vec<(String, Option<HashSet<String>>)>>,
+}
+
+impl Lazy {
+    /// Records that a record of `arena` changes or goes.
+    fn touch(&self, arena: &Arena) {
+        if arena.holds_states() {
+            self.stated_now.replace(None);
+        }
+    }
+
+    /// Removes from `ids` each id that a stored state of `ir` names.
+    fn unname_stated(&self, ir: &CadIr, ids: &mut Vec<(Arena, String)>) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut stated = self.stated_now.borrow_mut();
+        let stated = stated.get_or_insert_with(|| {
+            let mut named_ids = BTreeSet::new();
+            for (_, delta) in stored(ir) {
+                if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
+                    named(&delta, &mut named_ids);
+                }
+            }
+            named_ids.into_iter().collect()
+        });
+        ids.retain(|(_, id)| !stated.contains(id));
+    }
 }
 
 impl Cascade {
@@ -1014,6 +1062,7 @@ fn unstate(
         unreached,
         ..
     } = cascade;
+    lazy.touch(&seed.arena);
     references.release(&seed.arena, &seed.id, left_out);
     let mut released = Released::new(format!("{}/{}", seed.arena, seed.id));
     released.marked.insert(seed.id.clone());
@@ -1097,6 +1146,7 @@ fn remove(
     if copies == 0 {
         return Ok(None);
     }
+    lazy.touch(&seed.arena);
     let mut released = Released::new(format!("{}/{}", seed.arena, seed.id));
     for (_, record) in &owned {
         released
@@ -1268,7 +1318,8 @@ fn drop_orphans(
     released: &mut Released,
 ) -> Result<(), CodecError> {
     loop {
-        let orphans = orphans(ctx, ir, unreached)?;
+        let mut orphans = orphans(ctx, ir, unreached)?;
+        lazy.unname_stated(ir, &mut orphans);
         if orphans.is_empty() {
             return Ok(());
         }
@@ -1285,7 +1336,7 @@ fn drop_orphans(
 }
 
 /// Each carrier, edge, and vertex that [`unreached`] finds, other than those
-/// of `before` and those a stored state names.
+/// of `before`.
 fn orphans(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -1293,14 +1344,6 @@ fn orphans(
 ) -> Result<Vec<(Arena, String)>, CodecError> {
     let mut orphans = unreached(ctx, ir)?;
     orphans.retain(|id| !before.contains(id));
-    if orphans.is_empty() {
-        return Ok(Vec::new());
-    }
-    for (_, delta) in stored(ir) {
-        if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
-            unname(&delta, &mut orphans);
-        }
-    }
     let geometry = &ir.geometry;
     Ok(orphans
         .into_iter()
@@ -1547,27 +1590,6 @@ fn owned(ir: &CadIr, arena: &Arena, id: &str) -> Vec<(Arena, String)> {
         .collect()
 }
 
-/// Removes from `ids` each id `value` names, as a value or as a key.
-fn unname(value: &serde_json::Value, ids: &mut BTreeSet<String>) {
-    match value {
-        serde_json::Value::String(text) => {
-            ids.remove(text.as_str());
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                unname(item, ids);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            for (key, item) in map {
-                ids.remove(key.as_str());
-                unname(item, ids);
-            }
-        }
-        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
-    }
-}
-
 /// Marks each shell and body of `parents` the document holds: it no longer
 /// states each of its children (§5.6, Unstated children).
 pub(crate) fn mark_parents(ir: &mut CadIr, parents: &[String], marked: &mut BTreeSet<String>) {
@@ -1613,6 +1635,7 @@ fn release(
             drops.entry(arena).or_default().insert(id);
         }
         for (arena, id) in references.naming(&gone) {
+            lazy.touch(arena);
             let held = stated_ids(ir, arena, id);
             let unheld: BTreeSet<String>;
             let here = if held.is_empty() {
@@ -1663,6 +1686,7 @@ fn release(
         }
         let mut next = BTreeSet::new();
         for (arena, ids) in drops {
+            lazy.touch(&arena);
             let parents: Vec<String> = ids.iter().flat_map(|id| parents(ir, &arena, id)).collect();
             close_rings(ir, &arena, &ids);
             for id in &ids {
@@ -1877,6 +1901,33 @@ struct Withdrawn {
     owners: Vec<BodyId>,
 }
 
+/// Resolve replacements by reference and clone only the final records for
+/// the reach walk. As in upsert, only the last duplicate base slot changes.
+fn withdrawal_arena<'a, T: ArenaRecord + Clone>(
+    base: &'a [T],
+    updates: impl Iterator<Item = &'a T>,
+) -> Vec<T> {
+    let mut updates = updates.peekable();
+    if updates.peek().is_none() {
+        return base.to_vec();
+    }
+    let mut slots: Vec<_> = base.iter().collect();
+    let mut at: BTreeMap<_, _> = base
+        .iter()
+        .enumerate()
+        .map(|(i, record)| (record.record_identity(), i))
+        .collect();
+    for record in updates {
+        let index = *at.entry(record.record_identity()).or_insert(slots.len());
+        if index == slots.len() {
+            slots.push(record);
+        } else {
+            slots[index] = record;
+        }
+    }
+    slots.into_iter().cloned().collect()
+}
+
 /// The plan of what `delta`, of the stored state `holder`, withdraws. A
 /// body whose owner entry names an id of `gone` is withdrawn with the
 /// records it reaches that no other body reaches (§5.6), in the document
@@ -1889,7 +1940,7 @@ fn withdrawn(
     delta: &StateDelta,
     gone: &BTreeSet<String>,
 ) -> Result<Withdrawn, CodecError> {
-    use crate::design::edit::states::{ids, reached, record_refs, select, upsert};
+    use crate::design::edit::states::{ids, reached, record_refs, select};
 
     let named = |owner: Option<&ProductDefinitionId>| {
         owner.is_some_and(|owner| gone.contains(owner.as_str()))
@@ -1914,12 +1965,38 @@ fn withdrawn(
         .filter(|(state, _)| *state != holder)
         .map(|(_, delta)| delta)
         .collect();
-    let mut every = ir.geometry.clone();
+    let mut outside = ids(&ir.geometry);
     for other in &others {
-        upsert(&mut every, other.records.clone());
+        outside.extend(ids(&other.records));
     }
-    let outside = ids(&every);
-    upsert(&mut every, delta.records.clone());
+    macro_rules! overlay {
+        ($($field:ident),*) => {
+            Topology {
+                $($field: withdrawal_arena(
+                    &ir.geometry.$field,
+                    others.iter().copied().chain(std::iter::once(delta))
+                        .flat_map(|state| &state.records.$field),
+                ),)*
+            }
+        };
+    }
+    let every = overlay!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
     let (leaving, staying): (Vec<BodyId>, Vec<BodyId>) = every
         .bodies
         .iter()
@@ -2105,33 +2182,32 @@ fn release_delta(
     stated.geometry.finalize();
     let before = unreached(ctx, &stated)?;
     let mut assigned = Vec::new();
-    for field in [
-        "bodies",
-        "regions",
-        "shells",
-        "faces",
-        "loops",
-        "coedges",
-        "edges",
-        "vertices",
-        "points",
-        "surfaces",
-        "curves",
-        "subds",
-        "pcurves",
-        "procedural_surfaces",
-        "procedural_curves",
-    ] {
-        let arena = Arena::Home {
-            home: "geometry",
-            field,
-        };
-        for id in &plan.ids {
-            if text(&stated, &arena, id).is_some() {
-                assigned.push((arena.clone(), id.clone()));
+    macro_rules! assign {
+        ($($field:ident),* $(,)?) => {$(
+            for id in &plan.ids {
+                if !records(&stated.geometry.$field, id).is_empty() {
+                    assigned.push((Arena::Home { home: "geometry", field: stringify!($field) }, id.clone()));
+                }
             }
-        }
+        )*};
     }
+    assign!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves,
+    );
     let mut local = references.alike();
     for id in &plan.gone {
         local.name(id);

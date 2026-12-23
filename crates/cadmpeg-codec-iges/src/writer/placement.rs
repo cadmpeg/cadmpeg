@@ -36,7 +36,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Relative bound under which a linear map counts as a similarity: the bound
 /// that `Transform::is_proper_rigid` applies to a rigid motion.
@@ -117,6 +117,9 @@ impl Arena {
         Self::Edge,
     ];
 
+    /// The arenas whose records are not copied.
+    const UNSHAREABLE: [Self; 4] = [Self::Coedge, Self::Loop, Self::Face, Self::Shell];
+
     const fn name(self) -> &'static str {
         match self {
             Self::Point => "point",
@@ -133,13 +136,16 @@ impl Arena {
     }
 }
 
-fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
-    let geometry = &ir.geometry;
+fn owned<'ir>(
+    index: &TopologyIndex<'ir>,
+    children: &cadmpeg_ir::topology::ChildLists<'ir>,
+    body: &Body,
+) -> Owned<'ir> {
     let mut owned = Owned::default();
-    for region in geometry.stated_body_regions(&body.id) {
+    for region in children.stated_body_regions(&body.id) {
         for shell_id in region.stated_shells() {
             owned.shells.insert(shell_id.as_str());
-            for shell in geometry.shells.iter().filter(|shell| shell.id == *shell_id) {
+            if let Some(shell) = index.shells.get(shell_id.as_str()) {
                 for member in &shell.members {
                     match member {
                         ShellMember::WireEdge { id } => {
@@ -152,23 +158,23 @@ fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
                     }
                 }
             }
-            for face in geometry.stated_shell_faces(shell_id) {
+            for face in children.stated_shell_faces(shell_id) {
                 owned.faces.insert(face.id.as_str());
                 owned.surfaces.insert(face.surface.as_str());
                 for loop_ in face
                     .loops
                     .stated()
-                    .filter_map(|id| geometry.loops.iter().find(|loop_| loop_.id == *id))
+                    .filter_map(|id| index.loops.get(id.as_str()).copied())
                 {
                     owned.loops.insert(loop_.id.as_str());
-                    owned.pcurves.extend(loop_pcurves(ir, loop_));
+                    owned.pcurves.extend(loop_pcurves(index, loop_));
                     owned
                         .vertices
                         .extend(loop_.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
                     for coedge in loop_
                         .coedges()
                         .iter()
-                        .filter_map(|id| geometry.coedges.iter().find(|coedge| coedge.id == *id))
+                        .filter_map(|id| index.coedges.get(id.as_str()).copied())
                     {
                         owned.coedges.insert(coedge.id.as_str());
                         owned.edges.insert(coedge.edge.as_str());
@@ -180,10 +186,10 @@ fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
             }
         }
     }
-    for edge in geometry
+    for edge in owned
         .edges
         .iter()
-        .filter(|edge| owned.edges.contains(edge.id.as_str()))
+        .filter_map(|id| index.edges.get(id).copied())
     {
         owned
             .vertices
@@ -194,10 +200,9 @@ fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
     }
     let mut pending = owned.curves.iter().copied().collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
-        let Some(SolvedCurveGeometry::Composite { segments, .. }) = geometry
+        let Some(SolvedCurveGeometry::Composite { segments, .. }) = index
             .curves
-            .iter()
-            .find(|curve| curve.id.as_str() == id)
+            .get(id)
             .and_then(|curve| curve.geometry.solved())
         else {
             continue;
@@ -209,10 +214,10 @@ fn owned<'ir>(ir: &'ir CadIr, body: &Body) -> Owned<'ir> {
         }
     }
     owned.points.extend(
-        geometry
+        owned
             .vertices
             .iter()
-            .filter(|vertex| owned.vertices.contains(vertex.id.as_str()))
+            .filter_map(|id| index.vertices.get(id).copied())
             .map(|vertex| vertex.point.as_str()),
     );
     owned
@@ -242,11 +247,13 @@ impl<'ir> Placements<'ir> {
         if placements.bodies.is_empty() {
             return Ok(placements);
         }
+        let index = TopologyIndex::new(ir);
+        let children = ir.geometry.child_lists();
         let mut owners = BTreeMap::<(&str, &str), (Option<Transform>, &str)>::new();
         for body in &ir.geometry.bodies {
             let body_id = body.id.as_str();
             let transform = placements.bodies.get(body_id).copied();
-            let owned = owned(ir, body);
+            let owned = owned(&index, &children, body);
             for (arena, ids) in [
                 ("point", &owned.points),
                 ("curve", &owned.curves),
@@ -290,20 +297,36 @@ impl<'ir> Placements<'ir> {
 /// names only the faces of that body. Fails naming a coedge, loop, face or
 /// shell that two bodies share and whose references move.
 pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> {
+    if !ir
+        .geometry
+        .bodies
+        .iter()
+        .any(|body| placed_transform(body).is_some())
+    {
+        return Ok(Cow::Borrowed(ir));
+    }
+    let index = TopologyIndex::new(ir);
+    let children = ir.geometry.child_lists();
     let bodies = ir
         .geometry
         .bodies
         .iter()
-        .map(|body| (body, placed_transform(body), owned(ir, body)))
+        .map(|body| (body, placed_transform(body), owned(&index, &children, body)))
         .collect::<Vec<_>>();
-    if bodies.iter().all(|(_, transform, _)| transform.is_none()) {
-        return Ok(Cow::Borrowed(ir));
-    }
     let mut first = BTreeMap::<(Arena, &str), (usize, Option<Transform>)>::new();
+    let mut shared = BTreeSet::<(Arena, &str)>::new();
+    let mut unshared = BTreeSet::<(Arena, &str)>::new();
     for (position, (_, transform, owned)) in bodies.iter().enumerate() {
         for arena in Arena::SHAREABLE {
             for id in owned.arena(arena) {
                 first.entry((arena, *id)).or_insert((position, *transform));
+            }
+        }
+        for arena in Arena::UNSHAREABLE {
+            for id in owned.arena(arena) {
+                if !unshared.insert((arena, *id)) {
+                    shared.insert((arena, *id));
+                }
             }
         }
     }
@@ -370,31 +393,39 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
     let mut plans = Vec::new();
     for (position, (body, transform, owned)) in bodies.iter().enumerate() {
         let mut copies = Copies::default();
-        loop {
-            let mut grew = false;
-            for arena in Arena::SHAREABLE {
-                for id in owned.arena(arena) {
-                    if copies.of(arena, id).is_some() {
-                        continue;
-                    }
-                    let Some(&(owner, owner_transform)) = first.get(&(arena, *id)) else {
-                        continue;
-                    };
-                    if owner == position {
-                        continue;
-                    }
-                    if owner_transform != *transform
-                        || references(arena, id)
-                            .into_iter()
-                            .any(|(arena, id)| copies.of(arena, id).is_some())
-                    {
-                        copies.insert(arena, id, body.id.as_str());
-                        grew = true;
+        // The composite curves that reference each curve not yet copied.
+        let mut composites = BTreeMap::<&str, Vec<&str>>::new();
+        for arena in Arena::SHAREABLE {
+            for id in owned.arena(arena) {
+                let Some(&(owner, owner_transform)) = first.get(&(arena, *id)) else {
+                    continue;
+                };
+                if owner == position {
+                    continue;
+                }
+                let referenced = references(arena, id);
+                if owner_transform != *transform
+                    || referenced
+                        .iter()
+                        .any(|(arena, id)| copies.of(*arena, id).is_some())
+                {
+                    copies.insert(arena, id, body.id.as_str());
+                } else if arena == Arena::Curve {
+                    for (_, member) in referenced {
+                        composites.entry(member).or_default().push(id);
                     }
                 }
             }
-            if !grew {
-                break;
+            if arena == Arena::Curve {
+                let mut pending = copies.sources(arena).collect::<Vec<_>>();
+                while let Some(member) = pending.pop() {
+                    for composite in composites.remove(member).unwrap_or_default() {
+                        if copies.of(arena, composite).is_none() {
+                            copies.insert(arena, composite, body.id.as_str());
+                            pending.push(composite);
+                        }
+                    }
+                }
             }
         }
         if !copies.is_empty() {
@@ -409,6 +440,7 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
         .flat_map(|(_, copies)| copies.sources(Arena::Edge))
         .collect::<BTreeSet<_>>();
     let mut separated = ir.clone();
+    let mut positions = RecordPositions::new(ir);
     for (position, copies) in &plans {
         let (body, _, owned) = &bodies[*position];
         let body = body.id.as_str();
@@ -418,66 +450,83 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
             )))
         };
         let invalid = |id: &str| failure(id, &format!("the copy of {id} has no valid identity"));
-        // Whether the body moves the references of the record `id`: its own
-        // copy, or a record that it owns first.
-        let moves = |arena: Arena, id: &str| {
-            copies.is_copy(id)
-                || owned.arena(arena).get(id).is_some_and(|id| {
-                    first
-                        .get(&(arena, *id))
-                        .is_some_and(|(owner, _)| owner == position)
-                })
-        };
-        let exclusive = |arena: Arena, id: &str| {
-            bodies
-                .iter()
-                .filter(|(_, _, owned)| owned.arena(arena).contains(id))
-                .count()
-                == 1
-        };
         let geometry = &mut separated.geometry;
-        for point in &ir.geometry.points {
-            if let Some(copy) = copies.of(Arena::Point, point.id.as_str()) {
-                let mut point = point.clone();
+        for index in positions.of(Arena::Point, copies.sources(Arena::Point)) {
+            let Some(source) = ir.geometry.points.get(index) else {
+                continue;
+            };
+            if let Some(copy) = copies.of(Arena::Point, source.id.as_str()) {
+                let mut point = source.clone();
                 point.id = PointId::try_from(copy.to_owned()).map_err(|_| invalid(copy))?;
+                positions.insert(Arena::Point, copy.to_owned(), geometry.points.len());
                 geometry.points.push(point);
             }
         }
-        for surface in &ir.geometry.surfaces {
-            if let Some(copy) = copies.of(Arena::Surface, surface.id.as_str()) {
-                let mut surface = surface.clone();
+        for index in positions.of(Arena::Surface, copies.sources(Arena::Surface)) {
+            let Some(source) = ir.geometry.surfaces.get(index) else {
+                continue;
+            };
+            if let Some(copy) = copies.of(Arena::Surface, source.id.as_str()) {
+                let mut surface = source.clone();
                 surface.id = SurfaceId::try_from(copy.to_owned()).map_err(|_| invalid(copy))?;
+                positions.insert(Arena::Surface, copy.to_owned(), geometry.surfaces.len());
                 geometry.surfaces.push(surface);
             }
         }
-        for pcurve in &ir.geometry.pcurves {
-            if let Some(copy) = copies.of(Arena::Pcurve, pcurve.id.as_str()) {
-                let mut pcurve = pcurve.clone();
+        for index in positions.of(Arena::Pcurve, copies.sources(Arena::Pcurve)) {
+            let Some(source) = ir.geometry.pcurves.get(index) else {
+                continue;
+            };
+            if let Some(copy) = copies.of(Arena::Pcurve, source.id.as_str()) {
+                let mut pcurve = source.clone();
                 pcurve.id = PcurveId::try_from(copy.to_owned()).map_err(|_| invalid(copy))?;
+                positions.insert(Arena::Pcurve, copy.to_owned(), geometry.pcurves.len());
                 geometry.pcurves.push(pcurve);
             }
         }
-        for curve in &ir.geometry.curves {
-            if let Some(copy) = copies.of(Arena::Curve, curve.id.as_str()) {
-                let mut curve = curve.clone();
+        for index in positions.of(Arena::Curve, copies.sources(Arena::Curve)) {
+            let Some(source) = ir.geometry.curves.get(index) else {
+                continue;
+            };
+            if let Some(copy) = copies.of(Arena::Curve, source.id.as_str()) {
+                let mut curve = source.clone();
                 curve.id = CurveId::try_from(copy.to_owned()).map_err(|_| invalid(copy))?;
+                positions.insert(Arena::Curve, copy.to_owned(), geometry.curves.len());
                 geometry.curves.push(curve);
             }
         }
-        for vertex in &ir.geometry.vertices {
-            if let Some(copy) = copies.of(Arena::Vertex, vertex.id.as_str()) {
-                let mut vertex = vertex.clone();
+        for index in positions.of(Arena::Vertex, copies.sources(Arena::Vertex)) {
+            let Some(source) = ir.geometry.vertices.get(index) else {
+                continue;
+            };
+            if let Some(copy) = copies.of(Arena::Vertex, source.id.as_str()) {
+                let mut vertex = source.clone();
                 vertex.id = VertexId::try_from(copy.to_owned()).map_err(|_| invalid(copy))?;
+                positions.insert(Arena::Vertex, copy.to_owned(), geometry.vertices.len());
                 geometry.vertices.push(vertex);
             }
         }
-        for edge in &ir.geometry.edges {
-            if let Some(copy) = copies.of(Arena::Edge, edge.id.as_str()) {
-                let mut edge = edge.clone();
+        for index in positions.of(Arena::Edge, copies.sources(Arena::Edge)) {
+            let Some(source) = ir.geometry.edges.get(index) else {
+                continue;
+            };
+            if let Some(copy) = copies.of(Arena::Edge, source.id.as_str()) {
+                let mut edge = source.clone();
                 edge.id = EdgeId::try_from(copy.to_owned()).map_err(|_| invalid(copy))?;
+                positions.insert(Arena::Edge, copy.to_owned(), geometry.edges.len());
                 geometry.edges.push(edge);
             }
         }
+        // The records whose references the body moves: its own copies, and the
+        // records that it owns first.
+        let moving = |arena: Arena| {
+            let first_owned = owned.arena(arena).iter().copied().filter(|id| {
+                first
+                    .get(&(arena, *id))
+                    .is_some_and(|(owner, _)| owner == position)
+            });
+            positions.of(arena, copies.copies(arena).chain(first_owned))
+        };
         let point_copy = |id: &PointId| {
             copies
                 .of(Arena::Point, id.as_str())
@@ -521,10 +570,8 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
                 .map(|copy| EdgeId::try_from(copy.to_owned()).map_err(|_| invalid(copy)))
                 .transpose()
         };
-        for pcurve in &mut geometry.pcurves {
-            if !moves(Arena::Pcurve, pcurve.id.as_str()) {
-                continue;
-            }
+        for index in moving(Arena::Pcurve) {
+            let pcurve = &mut geometry.pcurves[index];
             if let PcurveMetadata::General { form } = &mut pcurve.metadata {
                 if let Some(surface) = &mut form.support_surface {
                     if let Some(copy) = copies.of(Arena::Surface, surface.as_str()) {
@@ -534,18 +581,14 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
                 }
             }
         }
-        for vertex in &mut geometry.vertices {
-            if !moves(Arena::Vertex, vertex.id.as_str()) {
-                continue;
-            }
+        for index in moving(Arena::Vertex) {
+            let vertex = &mut geometry.vertices[index];
             if let Some(copy) = point_copy(&vertex.point)? {
                 vertex.point = copy;
             }
         }
-        for edge in &mut geometry.edges {
-            if !moves(Arena::Edge, edge.id.as_str()) {
-                continue;
-            }
+        for index in moving(Arena::Edge) {
+            let edge = &mut geometry.edges[index];
             if let Some(copy) = edge.curve().map(&curve_copy).transpose()?.flatten() {
                 edge.map_curve(|_| copy);
             }
@@ -558,10 +601,8 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
                 }
             }
         }
-        for curve in &mut geometry.curves {
-            if !moves(Arena::Curve, curve.id.as_str()) {
-                continue;
-            }
+        for index in moving(Arena::Curve) {
+            let curve = &mut geometry.curves[index];
             let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
                 &mut curve.geometry
             else {
@@ -584,11 +625,8 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
                 ),
             )
         };
-        for coedge in geometry
-            .coedges
-            .iter_mut()
-            .filter(|coedge| owned.coedges.contains(coedge.id.as_str()))
-        {
+        for index in positions.of(Arena::Coedge, owned.coedges.iter().copied()) {
+            let coedge = &mut geometry.coedges[index];
             let edge = edge_copy(&coedge.edge)?;
             let use_curve = coedge
                 .use_curve
@@ -600,7 +638,7 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
             if edge.is_none() && use_curve.is_none() && uses.is_none() {
                 continue;
             }
-            if !exclusive(Arena::Coedge, coedge.id.as_str()) {
+            if shared.contains(&(Arena::Coedge, coedge.id.as_str())) {
                 return Err(unmoved(Arena::Coedge, coedge.id.as_str()));
             }
             if let Some(edge) = edge {
@@ -613,23 +651,17 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
                 use_curve.curve = copy;
             }
         }
-        for face in geometry
-            .faces
-            .iter_mut()
-            .filter(|face| owned.faces.contains(face.id.as_str()))
-        {
+        for index in positions.of(Arena::Face, owned.faces.iter().copied()) {
+            let face = &mut geometry.faces[index];
             if let Some(copy) = copies.of(Arena::Surface, face.surface.as_str()) {
-                if !exclusive(Arena::Face, face.id.as_str()) {
+                if shared.contains(&(Arena::Face, face.id.as_str())) {
                     return Err(unmoved(Arena::Face, face.id.as_str()));
                 }
                 face.surface = SurfaceId::try_from(copy.to_owned()).map_err(|_| invalid(copy))?;
             }
         }
-        for loop_ in geometry
-            .loops
-            .iter_mut()
-            .filter(|loop_| owned.loops.contains(loop_.id.as_str()))
-        {
+        for index in positions.of(Arena::Loop, owned.loops.iter().copied()) {
+            let loop_ = &mut geometry.loops[index];
             if loop_
                 .vertices()
                 .all(|vertex| copies.of(Arena::Vertex, vertex.as_str()).is_none())
@@ -639,7 +671,7 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
             {
                 continue;
             }
-            if !exclusive(Arena::Loop, loop_.id.as_str()) {
+            if shared.contains(&(Arena::Loop, loop_.id.as_str())) {
                 return Err(unmoved(Arena::Loop, loop_.id.as_str()));
             }
             let id = loop_.id.as_str().to_owned();
@@ -667,11 +699,8 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
                 }
             }
         }
-        for shell in geometry
-            .shells
-            .iter_mut()
-            .filter(|shell| owned.shells.contains(shell.id.as_str()))
-        {
+        for index in positions.of(Arena::Shell, owned.shells.iter().copied()) {
+            let shell = &mut geometry.shells[index];
             let copies_member = shell.members.iter().any(|member| match member {
                 ShellMember::WireEdge { id } => copies.of(Arena::Edge, id.as_str()).is_some(),
                 ShellMember::FreeVertex { id } => copies.of(Arena::Vertex, id.as_str()).is_some(),
@@ -680,7 +709,7 @@ pub(super) fn separated_bodies(ir: &CadIr) -> Result<Cow<'_, CadIr>, Unwritten> 
             if !copies_member {
                 continue;
             }
-            if !exclusive(Arena::Shell, shell.id.as_str()) {
+            if shared.contains(&(Arena::Shell, shell.id.as_str())) {
                 return Err(unmoved(Arena::Shell, shell.id.as_str()));
             }
             for member in &mut shell.members {
@@ -749,11 +778,96 @@ fn radial_rings_by_edge(ir: &CadIr, separated: &mut CadIr, edges: &BTreeSet<&str
     }
 }
 
+/// The positions of the records of each arena, by id.
+struct RecordPositions<'ir>(BTreeMap<Arena, HashMap<Cow<'ir, str>, Vec<usize>>>);
+
+impl<'ir> RecordPositions<'ir> {
+    fn of_ids(ids: impl Iterator<Item = &'ir str>) -> HashMap<Cow<'ir, str>, Vec<usize>> {
+        let mut positions = HashMap::<_, Vec<usize>>::new();
+        for (position, id) in ids.enumerate() {
+            positions
+                .entry(Cow::Borrowed(id))
+                .or_default()
+                .push(position);
+        }
+        positions
+    }
+
+    fn new(ir: &'ir CadIr) -> Self {
+        let geometry = &ir.geometry;
+        Self(BTreeMap::from([
+            (
+                Arena::Point,
+                Self::of_ids(geometry.points.iter().map(|record| record.id.as_str())),
+            ),
+            (
+                Arena::Surface,
+                Self::of_ids(geometry.surfaces.iter().map(|record| record.id.as_str())),
+            ),
+            (
+                Arena::Pcurve,
+                Self::of_ids(geometry.pcurves.iter().map(|record| record.id.as_str())),
+            ),
+            (
+                Arena::Curve,
+                Self::of_ids(geometry.curves.iter().map(|record| record.id.as_str())),
+            ),
+            (
+                Arena::Vertex,
+                Self::of_ids(geometry.vertices.iter().map(|record| record.id.as_str())),
+            ),
+            (
+                Arena::Edge,
+                Self::of_ids(geometry.edges.iter().map(|record| record.id.as_str())),
+            ),
+            (
+                Arena::Coedge,
+                Self::of_ids(geometry.coedges.iter().map(|record| record.id.as_str())),
+            ),
+            (
+                Arena::Loop,
+                Self::of_ids(geometry.loops.iter().map(|record| record.id.as_str())),
+            ),
+            (
+                Arena::Face,
+                Self::of_ids(geometry.faces.iter().map(|record| record.id.as_str())),
+            ),
+            (
+                Arena::Shell,
+                Self::of_ids(geometry.shells.iter().map(|record| record.id.as_str())),
+            ),
+        ]))
+    }
+
+    fn insert(&mut self, arena: Arena, id: String, position: usize) {
+        self.0
+            .entry(arena)
+            .or_default()
+            .entry(Cow::Owned(id))
+            .or_default()
+            .push(position);
+    }
+
+    /// The positions of the records `ids` of `arena`, in arena order.
+    fn of<'id>(&self, arena: Arena, ids: impl Iterator<Item = &'id str>) -> Vec<usize> {
+        let Some(positions) = self.0.get(&arena) else {
+            return Vec::new();
+        };
+        let mut found = ids
+            .filter_map(|id| positions.get(id))
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
 /// The copies of the shareable records of one body, by arena and source.
 #[derive(Default)]
 struct Copies<'ir> {
     by_arena: BTreeMap<Arena, BTreeMap<&'ir str, String>>,
-    ids: BTreeSet<String>,
 }
 
 impl<'ir> Copies<'ir> {
@@ -764,7 +878,6 @@ impl<'ir> Copies<'ir> {
             id.replace('#', "/"),
             body.replace('#', "/")
         );
-        self.ids.insert(copy.clone());
         self.by_arena.entry(arena).or_default().insert(id, copy);
     }
 
@@ -775,8 +888,11 @@ impl<'ir> Copies<'ir> {
             .map(String::as_str)
     }
 
-    fn is_copy(&self, id: &str) -> bool {
-        self.ids.contains(id)
+    fn copies(&self, arena: Arena) -> impl Iterator<Item = &str> {
+        self.by_arena
+            .get(&arena)
+            .into_iter()
+            .flat_map(|copies| copies.values().map(String::as_str))
     }
 
     fn sources(&self, arena: Arena) -> impl Iterator<Item = &'ir str> + '_ {
@@ -787,7 +903,7 @@ impl<'ir> Copies<'ir> {
     }
 
     fn is_empty(&self) -> bool {
-        self.ids.is_empty()
+        self.by_arena.is_empty()
     }
 }
 
@@ -796,6 +912,7 @@ impl<'ir> Copies<'ir> {
 /// each is a rational B-spline surface.
 pub(super) fn dissimilar_supports(ir: &CadIr) -> BTreeSet<String> {
     let mut supports = BTreeSet::new();
+    let mut lookup = None;
     for body in &ir.geometry.bodies {
         let Some(transform) = placed_transform(body) else {
             continue;
@@ -803,18 +920,19 @@ pub(super) fn dissimilar_supports(ir: &CadIr) -> BTreeSet<String> {
         if Linear::of(transform).similarity.is_some() {
             continue;
         }
-        for surface in owned(ir, body).surfaces {
-            if ir.geometry.surfaces.iter().any(|record| {
-                record.id.as_str() == surface
-                    && matches!(
-                        record.geometry.solved(),
-                        Some(
-                            SolvedSurfaceGeometry::Cylinder(_)
-                                | SolvedSurfaceGeometry::Cone(_)
-                                | SolvedSurfaceGeometry::Sphere(_)
-                                | SolvedSurfaceGeometry::Torus(_)
-                        )
+        let (index, children) =
+            lookup.get_or_insert_with(|| (TopologyIndex::new(ir), ir.geometry.child_lists()));
+        for surface in owned(index, children, body).surfaces {
+            if index.surfaces.get(surface).is_some_and(|record| {
+                matches!(
+                    record.geometry.solved(),
+                    Some(
+                        SolvedSurfaceGeometry::Cylinder(_)
+                            | SolvedSurfaceGeometry::Cone(_)
+                            | SolvedSurfaceGeometry::Sphere(_)
+                            | SolvedSurfaceGeometry::Torus(_)
                     )
+                )
             }) {
                 supports.insert(surface.to_owned());
             }
@@ -847,6 +965,7 @@ fn placed(
     if placements.bodies.is_empty() {
         return Ok(None);
     }
+    let index = TopologyIndex::new(ir);
     if let Some(body) = placements
         .bodies
         .iter()
@@ -948,7 +1067,7 @@ fn placed(
                 waiting.push(position);
                 continue;
             }
-            let map = composite_map(ctx, ir, segments, &curve_maps).map_err(|reason| {
+            let map = composite_map(ctx, &index, segments, &curve_maps).map_err(|reason| {
                 failure(
                     curve.id.as_str(),
                     body,
@@ -1109,12 +1228,12 @@ fn placed(
         for loop_ in face
             .loops
             .stated()
-            .filter_map(|id| ir.geometry.loops.iter().find(|loop_| loop_.id == *id))
+            .filter_map(|id| index.loops.get(id.as_str()).copied())
         {
             if reflected {
                 reflected_loops.insert(loop_.id.as_str(), body);
             }
-            for pcurve in loop_pcurves(ir, loop_) {
+            for pcurve in loop_pcurves(&index, loop_) {
                 if let Some((other, _)) = pcurve_maps.insert(pcurve.to_owned(), (map, body)) {
                     if other != map {
                         return Err(failure(
@@ -1127,7 +1246,7 @@ fn placed(
             }
         }
     }
-    let against = against_edge_chains(ctx, ir, &reflected_loops)?;
+    let against = against_edge_chains(ctx, &index, &reflected_loops)?;
     let unparametric = |uses: &mut [PcurveUse]| {
         for use_ in uses {
             if pcurve_maps
@@ -1142,7 +1261,7 @@ fn placed(
         let reflected = reflected_loops.get(loop_.id.as_str()).copied();
         let id = loop_.id.as_str().to_owned();
         let flip = |uses: &[PcurveUse], body: &str| {
-            flipped(ir, uses)
+            flipped(&index, uses)
                 .map_err(|reason| failure(&id, body, format!("reflected loop {id} {reason}")))
         };
         match &mut loop_.boundary {
@@ -1198,7 +1317,7 @@ fn placed(
         };
         coedge.sense = opposite(coedge.sense);
         if against.contains(coedge.id.as_str()) {
-            let pcurves = flipped(ir, &coedge.pcurves).map_err(|reason| {
+            let pcurves = flipped(&index, &coedge.pcurves).map_err(|reason| {
                 failure(
                     coedge.id.as_str(),
                     body,
@@ -1232,7 +1351,10 @@ fn placed(
 }
 
 /// The parameter curves that `loop_` uses.
-fn loop_pcurves<'ir>(ir: &'ir CadIr, loop_: &'ir cadmpeg_ir::topology::Loop) -> Vec<&'ir str> {
+fn loop_pcurves<'ir>(
+    index: &TopologyIndex<'ir>,
+    loop_: &'ir cadmpeg_ir::topology::Loop,
+) -> Vec<&'ir str> {
     match &loop_.boundary {
         LoopBoundary::Vertex { pcurves, .. } => {
             pcurves.iter().map(|use_| use_.pcurve.as_str()).collect()
@@ -1240,7 +1362,7 @@ fn loop_pcurves<'ir>(ir: &'ir CadIr, loop_: &'ir cadmpeg_ir::topology::Loop) -> 
         LoopBoundary::Ring(ring) => ring
             .coedges()
             .iter()
-            .filter_map(|id| ir.geometry.coedges.iter().find(|coedge| coedge.id == *id))
+            .filter_map(|id| index.coedges.get(id.as_str()).copied())
             .flat_map(|coedge| coedge.pcurves.iter())
             .chain(
                 ring.vertex_uses()
@@ -1255,17 +1377,16 @@ fn loop_pcurves<'ir>(ir: &'ir CadIr, loop_: &'ir cadmpeg_ir::topology::Loop) -> 
 /// The reversed coedges of `loops` whose parameter curve chain runs in the
 /// coedge's traversal, against its edge curve. A reflection makes each such
 /// coedge forward, so its chain must then run along the edge curve.
-fn against_edge_chains(
+fn against_edge_chains<'a>(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &'a TopologyIndex<'a>,
     loops: &BTreeMap<&str, &str>,
 ) -> Result<BTreeSet<String>, Unwritten> {
     let mut against = BTreeSet::new();
     if loops.is_empty() {
         return Ok(against);
     }
-    let index = TopologyIndex::new(ir);
-    for coedge in ir.geometry.coedges.iter().filter(|coedge| {
+    for coedge in index.ir.geometry.coedges.iter().filter(|coedge| {
         loops.contains_key(coedge.owner_loop.as_str())
             && coedge.sense == Sense::Reversed
             && !coedge.pcurves.is_empty()
@@ -1295,16 +1416,16 @@ fn against_edge_chains(
             .ok_or_else(missing)?;
         let orientation = solved_curve(curve)
             .and_then(flatten_curve)
-            .and_then(|geometry| edge_span(ctx, &index, edge, &geometry))
+            .and_then(|geometry| edge_span(ctx, index, edge, &geometry))
             .and_then(|span| {
                 PcurveOrientationContext {
                     ctx,
-                    index: &index,
+                    index,
                     surface: &surface.geometry,
                     natural_start: span.start,
                     natural_end: span.end,
                     direction: UseDirection::traversed(coedge.sense),
-                    tolerance: topology_edge_explicit_tolerance(&index, edge),
+                    tolerance: topology_edge_explicit_tolerance(index, edge),
                     owner: coedge.id.as_str(),
                     coedge: Some(coedge),
                 }
@@ -1320,17 +1441,16 @@ fn against_edge_chains(
 
 /// `uses` traversed the other way: in reverse order, each use directed
 /// against its previous direction.
-fn flipped(ir: &CadIr, uses: &[PcurveUse]) -> Result<Vec<PcurveUse>, String> {
+fn flipped(index: &TopologyIndex<'_>, uses: &[PcurveUse]) -> Result<Vec<PcurveUse>, String> {
     uses.iter()
         .rev()
         .map(|use_| {
             let [start, end] = match use_.parameter_range {
                 Some(range) => range.endpoints(),
-                None => ir
-                    .geometry
+                None => index
                     .pcurves
-                    .iter()
-                    .find(|pcurve| pcurve.id == use_.pcurve)
+                    .get(use_.pcurve.as_str())
+                    .copied()
                     .and_then(Pcurve::parameter_range)
                     .ok_or_else(|| format!("uses pcurve {} with no parameter range", use_.pcurve))?
                     .get(),
@@ -1349,22 +1469,21 @@ fn flipped(ir: &CadIr, uses: &[PcurveUse]) -> Result<Vec<PcurveUse>, String> {
 /// over the reference spans of the children in turn.
 fn composite_map(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &TopologyIndex<'_>,
     segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
     maps: &BTreeMap<String, (ParameterMap, &str)>,
 ) -> Result<ParameterMap, String> {
     let mut breaks = vec![[0.0, 0.0]];
     for segment in segments {
-        let child = ir
-            .geometry
+        let child = index
             .curves
-            .iter()
-            .find(|curve| curve.id == segment.curve)
+            .get(segment.curve.as_str())
+            .copied()
             .ok_or_else(|| format!("references missing child {}", segment.curve))?;
         let geometry = solved_curve(child)
             .and_then(flatten_curve)
             .map_err(|error| error.to_string())?;
-        let span = curve_reference_span(ctx, ir, &segment.curve, &geometry)
+        let span = curve_reference_span(ctx, index.ir, &segment.curve, &geometry)
             .map_err(|error| error.to_string())?;
         let [start, end] = span.range.finite_components().map(FiniteReal::get);
         let (map, _) = maps

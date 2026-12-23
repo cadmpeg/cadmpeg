@@ -5,15 +5,13 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{operation, rows, wire};
+use crate::test_support::design_facts::{operation, pick_records, rows, scalar, wire};
 use crate::F3dCodec;
 
 /// The stored role and the expression of each parameter of the one
 /// `MeshTessellate`.
-fn tessellate_parameters(bytes: &[u8]) -> Vec<(String, String)> {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn tessellate_parameters(bytes: &'static [u8]) -> Vec<(String, String)> {
+    let result = super::corpus_decode(bytes);
     let ir = wire(result.ir());
     let mut features = rows(&ir["design"]["features"]).iter().filter(|feature| {
         feature["definition"]["operation"]["value"]["kind"] == "f3d:MeshTessellate"
@@ -92,12 +90,9 @@ fn a_tessellate_scope_states_the_parameter_of_each_role() {
 /// body, an empty `ParaMesh` registry.
 #[test]
 fn a_converted_produced_body_leaves_an_empty_collection() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(&include_bytes!("../../../../corpus/f3d/tessellate_convert.f3d")[..]),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the corpus file");
+    let result = super::corpus_decode(include_bytes!(
+        "../../../../corpus/f3d/tessellate_convert.f3d"
+    ));
     let codes = result
         .report()
         .losses
@@ -115,12 +110,16 @@ fn a_converted_produced_body_leaves_an_empty_collection() {
 }
 
 fn tessellation(
-    bytes: &[u8],
+    bytes: &'static [u8],
 ) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode");
-    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let result = super::corpus_decode(bytes);
+    tessellation_record(result.ir())
+}
+
+fn tessellation_record(
+    ir: &cadmpeg_ir::CadIr,
+) -> crate::records::feature::mesh_tessellation::DesignMeshTessellation {
+    let native = crate::test_support::native_fixture::f3d_native(ir);
     let mut scopes = native
         .design_parameter_scopes
         .into_iter()
@@ -198,10 +197,11 @@ fn a_later_mesh_operation_takes_the_produced_body() {
             "root.f3d",
             &[("root.f3d", &root), ("part.f3d", bytes)],
         );
-        for document in [bytes.to_vec(), archive] {
-            let result = F3dCodec
-                .decode(&mut Cursor::new(document), &DecodeOptions::default())
-                .expect("decode");
+        let archived = F3dCodec
+            .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+            .expect("decode");
+        let standalone = super::corpus_decode(bytes);
+        for result in [standalone.as_ref(), &archived] {
             let native = crate::test_support::native_fixture::f3d_native(result.ir());
             let producer = native
                 .design_parameter_scopes
@@ -240,7 +240,10 @@ fn a_tessellation_record_survives_an_archive_member() {
     let part = &include_bytes!("../../../../corpus/f3d/tessellate_two_bodies.f3d")[..];
     let root = f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", part)]);
-    assert_eq!(tessellation(&archive), tessellation(part));
+    let result = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .expect("decode assembly");
+    assert_eq!(tessellation_record(result.ir()), tessellation(part));
 }
 
 #[test]
@@ -255,9 +258,7 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
             false,
         ),
     ] {
-        let result = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode");
+        let result = super::corpus_decode(bytes);
         let note = result.report().losses.iter().find(|loss| {
             loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
                 && loss.message.contains("conversion method selector")
@@ -266,18 +267,25 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
     }
 }
 
+/// The save reduces the mesh to half its faces.
 #[test]
-fn reduction_selectors_are_reported_when_only_the_sources_are_retained() {
+fn a_reduce_states_its_target_and_the_body_that_the_tessellate_makes() {
     let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..];
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode");
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
-            && loss
-                .message
-                .contains("reduction distribution and target selectors")
-    }));
+    let ir = wire(super::corpus_decode(bytes).ir());
+    let mut reduces = rows(&ir["design"]["features"])
+        .iter()
+        .filter(|feature| feature["definition"]["operation"]["kind"] == "mesh");
+    let mesh = operation(reduces.next().expect("one mesh operation"), "mesh");
+    assert!(reduces.next().is_none());
+    assert_eq!(mesh["kind"]["kind"], "reduce");
+    let target = &mesh["kind"]["value"]["target"];
+    assert_eq!(target["kind"], "proportion");
+    assert!((scalar(&ir, &target["value"]) - 0.5).abs() < 1e-12);
+    let produced = tessellation(bytes).operands[0]
+        .as_ref()
+        .and_then(|operand| operand.body)
+        .expect("produced mesh body");
+    assert_eq!(pick_records(&mesh["source"]), [[u64::from(produced)]]);
 }
 
 /// The native operation states the refinement selector, the operand count and
@@ -301,9 +309,7 @@ fn a_tessellate_operation_states_its_selector_and_operands() {
             3,
         ),
     ] {
-        let result = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode the corpus file");
+        let result = super::corpus_decode(bytes);
         let ir = wire(result.ir());
         let feature = rows(&ir["design"]["features"])
             .iter()

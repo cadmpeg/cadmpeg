@@ -26,6 +26,9 @@ use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
 
+mod class_operations;
+mod helix;
+
 /// The operation that a record of `class` alone, with the dimensions
 /// `dimensions`, states beside operands that the loss names.
 fn bare(
@@ -189,6 +192,31 @@ fn a_body_split_cuts_bodies_whose_operands_stay_unread() {
 }
 
 #[test]
+fn an_intersect_is_a_boundary_fill_whose_operands_stay_unread() {
+    dressed(
+        ("Feature", "moSculpt_c"),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            let Operation::BoundaryFill(fill) = &feature.definition.operation else {
+                panic!("expected a boundary fill")
+            };
+            assert!(is_unread(&fill.tools));
+            assert!(matches!(fill.cells.as_slice(), [cells] if is_unread(cells)));
+            assert!(fill.tools_after.is_none() && fill.boolean.is_none());
+            let message = unread(feature, typed);
+            for operand in [
+                "the tools of an intersect",
+                "the cells an intersect keeps",
+                "the merge and the consumed surfaces of an intersect",
+            ] {
+                assert!(message.contains(operand), "{operand}");
+            }
+        },
+    );
+}
+
+#[test]
 fn surface_offset_keeps_its_stored_face_path() {
     use crate::records::{
         FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
@@ -288,7 +316,7 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
         &[("moHelix_c", "Coil", 9)],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -347,11 +375,11 @@ fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
     use cadmpeg_ir::scalar::{Angle, NonZeroLength};
 
     let ir = part_with_history(
-        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
+        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">3mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
         &[("moHelix_c", "Coil", 9)],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -448,7 +476,7 @@ fn a_fitted_conical_helix_states_its_taper_along_the_advance() {
             &[("moHelix_c", "Coil", 9)],
         );
         let native = crate::test_support::native::load_under(
-            ir.native.namespace("sldprt").unwrap(),
+            ir.native.namespace_any("sldprt").unwrap(),
             cadmpeg_core::decode::ResourceLimits::default(),
             ir.tolerances.linear,
         )
@@ -603,7 +631,7 @@ fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
         &[("moDraft_c", "Draft1", 9)],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -673,7 +701,7 @@ fn surface_cut_uses_the_target_and_tool_in_stored_order() {
         &[("moExtrusion_c", "Target", 10), ("moExtrusion_c", "Tool", 20), ("moSurfCut_c", "Cut", 30)],
     );
     let mut native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -762,7 +790,7 @@ fn split_line_keeps_targets_from_distinct_producers() {
         &[("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20), ("moPLine_c", "Split", 30)],
     );
     let mut native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -839,7 +867,7 @@ fn native_surface_paths_order_their_named_producers_before_the_consumer() {
         &[("moPlanarSurface_c", "Plane", 30), ("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20)],
     );
     let mut native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -964,7 +992,7 @@ fn a_sweep_of_a_generated_circle_joins_the_bodies_before_it() {
         &[("moExtrusion_c", "Boss1", 8), ("moSweep_c", "Sweep1", 9)],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1022,7 +1050,7 @@ fn the_bodies_of_a_combine_are_named_natively() {
         &[("moCombineBodies_c", "Combine1", 9)],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1056,7 +1084,7 @@ fn combine_body_paths_keep_their_producers_and_local_identifiers() {
         &[("moICE_c", "Target", 42), ("moICE_c", "Tool", 43), ("moCombineBodies_c", "Combine1", 44)],
     );
     let mut native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1145,7 +1173,7 @@ fn a_thin_class_or_kind_states_no_form_of_its_result() {
         );
         let ir = part_with_history(history.as_bytes(), &[(class, "Thin1", 9)]);
         let native = crate::test_support::native::load_under(
-            ir.native.namespace("sldprt").unwrap(),
+            ir.native.namespace_any("sldprt").unwrap(),
             cadmpeg_core::decode::ResourceLimits::default(),
             ir.tolerances.linear,
         )
@@ -1265,7 +1293,7 @@ fn a_rib_takes_the_one_sketch_it_owns() {
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1399,7 +1427,7 @@ fn a_lane_sweep_path_does_not_claim_the_entire_sketch() {
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1465,7 +1493,7 @@ fn a_configuration_sketch_without_its_lane_link_is_named() {
     read.sketches[0].native_ref = None;
     let sketch = read.sketches[0].id.clone();
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1515,7 +1543,7 @@ fn loft_of(
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1808,7 +1836,7 @@ fn scaled_about(
     );
     let ir = part_with_history(history.as_bytes(), &[("moScale_c", "Edge1", 9)]);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1940,7 +1968,7 @@ fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
         &[("moExtrusion_c", "Boss", 9), ("moRevolution_c", "Turn", 10)],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1958,4 +1986,15 @@ fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
     assert_eq!(revolve.output.body, Some(BodyForm::Solid));
     assert_eq!(revolve.output.boolean, None);
     assert!(unread(feature, &typed).contains("how the result combines with the bodies"));
+}
+
+#[test]
+fn a_structural_member_is_a_sweep_whose_profile_and_path_are_unread() {
+    bare("moWeldMemberFeat_c", &[], |operation, _| {
+        let Operation::Sweep(sweep) = operation else {
+            panic!("expected sweep: {operation:?}")
+        };
+        assert!(matches!(&sweep.section, SweepSection::Profile(profile) if is_unread(profile)));
+        assert!(is_unread(&sweep.path));
+    });
 }

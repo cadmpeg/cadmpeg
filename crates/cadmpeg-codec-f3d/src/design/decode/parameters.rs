@@ -23,6 +23,7 @@ use crate::layout::design_parameter_owner_legacy_88 as legacy_owner_88;
 use crate::layout::design_parameter_owner_prefix as owner_prefix;
 use crate::layout::design_parameter_tail as parameter_tail;
 use crate::layout::design_parameter_typed_compact_owned_prefix as typed;
+use crate::layout::design_parameter_typed_legacy_owned_prefix as typed_legacy;
 use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::indexed_companion_record_prefix as companion_prefix;
 use crate::layout::indexed_design_record_header as indexed_header;
@@ -244,8 +245,9 @@ pub(in crate::design) struct ParsedDesignParameter {
 #[derive(Clone, Copy, Default)]
 struct TrailerFlagNotes {
     /// Whether the expression trailer sets a flag the decoder does not
-    /// interpret: a compact opaque, third, or fourth flag, or a flag byte of a nine-byte or
-    /// ten-byte trailer that `DiscriminatedTrailer.uninterpreted` names.
+    /// interpret: a compact opaque, third, or fourth flag, or a flag byte of a
+    /// nine-byte, ten-byte or wide trailer that the `uninterpreted` field of
+    /// `DiscriminatedTrailer` or `WideTrailerFlags` names.
     uninterpreted: bool,
     /// Whether the driven flag of a nine-byte or ten-byte trailer is set.
     assumed_driven: bool,
@@ -382,7 +384,7 @@ pub(in crate::design) fn parse_design_parameter(
         .ok()?;
         let record_index = View::u32_le_at(payload, 7)?;
         if typed_parameter_tail_start(payload).is_some() {
-            return match parse_typed_compact_design_parameter(payload, class_tag, record_index) {
+            return match parse_typed_design_parameter(payload, class_tag, record_index) {
                 Ok(value) => value.map(Ok),
                 Err(error) => Some(Err(error)),
             };
@@ -542,23 +544,28 @@ fn trailer_flag(bytes: &[u8], at: usize) -> Option<bool> {
 struct WideTrailerFlags {
     record: crate::records::parameters::DesignParameterFlags,
     text: bool,
+    /// Whether the first or the fourth flag byte is set (f3d-open-items.md
+    /// DR-144).
+    uninterpreted: bool,
     document: bool,
 }
 
 /// Flags of the wide expression trailer that starts `bytes`.
 fn wide_expression_trailer_flags(bytes: &[u8]) -> Option<WideTrailerFlags> {
-    if bytes.get(wide_trailer::ZERO_RUN_5..wide_trailer::DRIVEN) != Some(&[0; 5][..])
+    if bytes.get(wide_trailer::ZERO_RUN_4..wide_trailer::FIRST_FLAG) != Some(&[0; 4][..])
         || bytes.get(wide_trailer::RESERVED_7) != Some(&wide_trailer::RESERVED_7_VALUE)
-        || bytes.get(wide_trailer::RESERVED_9) != Some(&wide_trailer::RESERVED_9_VALUE)
     {
         return None;
     }
+    let first = trailer_flag(bytes, wide_trailer::FIRST_FLAG)?;
+    let fourth = trailer_flag(bytes, wide_trailer::FOURTH_FLAG)?;
     Some(WideTrailerFlags {
         record: crate::records::parameters::DesignParameterFlags {
             driven: trailer_flag(bytes, wide_trailer::DRIVEN)?,
             favorite: trailer_flag(bytes, wide_trailer::FAVORITE)?,
         },
         text: trailer_flag(bytes, wide_trailer::TEXT)?,
+        uninterpreted: first || fourth,
         document: trailer_flag(bytes, wide_trailer::DOCUMENT)?,
     })
 }
@@ -634,7 +641,7 @@ fn parse_header_form(
         && family_discriminator.is_some_and(|value| matches!(value.code(), 0 | 2 | 4 | 5 | 6)))
     .then(|| wide_expression_trailer_flags(expression_trailer))
     .flatten()
-    .filter(|wide| wide.document == owner_record_index.is_none());
+    .filter(|wide| !wide.document || owner_record_index.is_none());
     let extended_kind = if wide_flags.is_some() {
         lp_utf16_bounded(payload, expression_end + wide_trailer::LEN, 1..=256)
     } else {
@@ -754,7 +761,8 @@ fn parse_header_form(
             uninterpreted: compact_flag
                 || (compact_flags.is_some()
                     && compact_owned_trailer_sets_a_later_flag(expression_trailer))
-                || flagged.is_some_and(|flagged| flagged.uninterpreted),
+                || flagged.is_some_and(|flagged| flagged.uninterpreted)
+                || wide_flags.is_some_and(|wide| wide.uninterpreted),
             assumed_driven: flagged.is_some_and(|flagged| flagged.record.driven),
         },
         compact_null_owner: false,
@@ -870,7 +878,9 @@ fn parse_comment_discriminated_parameter(
 /// 22 through 29 zero, which also read as a discriminator at offset 22.
 fn wide_discriminated_parameter(payload: &[u8]) -> bool {
     let discriminator_at = prefix::FAMILY_DISCRIMINATOR + WIDE_DISCRIMINATED_SHIFT;
-    payload.get(prefix::ZERO_RUN_10..discriminator_at) == Some(&[0; 15])
+    payload.get(prefix::ZERO_RUN_10..prefix::HEADER_FLAG) == Some(&[0; 10])
+        && payload.get(prefix::FAMILY_DISCRIMINATOR..discriminator_at)
+            == Some(&[0; WIDE_DISCRIMINATED_SHIFT])
         && View::u32_le_at(payload, discriminator_at).is_some_and(|value| {
             crate::records::parameters::DesignParameterDiscriminator::try_from(u64::from(value))
                 .is_ok()
@@ -1158,6 +1168,87 @@ pub(in crate::design) fn is_typed_parameter_frame(payload: &[u8]) -> bool {
         && typed_parameter_tail_start(payload).is_some()
 }
 
+/// Parse a frame that ends with the typed parameter tail in the typed compact
+/// form, else in the typed legacy form.
+fn parse_typed_design_parameter(
+    payload: &[u8],
+    class_tag: crate::records::references::DesignClassTag,
+    record_index: u32,
+) -> Result<Option<ParsedDesignParameter>, CodecError> {
+    match parse_typed_compact_design_parameter(payload, class_tag.clone(), record_index)? {
+        Some(compact) => Ok(Some(compact)),
+        None => parse_typed_legacy_design_parameter(payload, class_tag, record_index),
+    }
+}
+
+/// Parse the typed legacy parameter form: fourteen zero bytes, the source
+/// ordinal, a typed owner reference, the expression and its five zero bytes,
+/// the source kind, the unit token, the name, and the evaluated scalar that
+/// ends where the typed parameter tail begins.
+fn parse_typed_legacy_design_parameter(
+    payload: &[u8],
+    class_tag: crate::records::references::DesignClassTag,
+    record_index: u32,
+) -> Result<Option<ParsedDesignParameter>, CodecError> {
+    let parsed = (|| {
+        let tail_start = typed_parameter_tail_start(payload)?;
+        let scalar_at = tail_start.checked_sub(8)?;
+        if payload.get(typed_legacy::ZERO_RUN_14..typed_legacy::SOURCE_ORDINAL) != Some(&[0; 14]) {
+            return None;
+        }
+        let source_ordinal = View::u32_le_at(payload, typed_legacy::SOURCE_ORDINAL)?;
+        let (owner_record_index, _) =
+            crate::bytes::typed_local_reference(payload, typed_legacy::OWNER_MARKER)?;
+        let expression_at = typed_legacy::EXPRESSION_LENGTH;
+        let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
+        let trailer_end = expression_end.checked_add(TYPED_OWNED_EXPRESSION_TRAILER.len())?;
+        if payload.get(expression_end..trailer_end) != Some(&TYPED_OWNED_EXPRESSION_TRAILER[..]) {
+            return None;
+        }
+        let source_kind_at = trailer_end;
+        let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
+        if crate::records::parameters::is_document_source_kind(&source_kind) {
+            return None;
+        }
+        let unit_at = source_kind_end;
+        let (unit, unit_end) = parameter_text!(payload, unit_at, 0..=64);
+        let name_at = unit_end;
+        let (name, name_end) = parameter_text!(payload, name_at, 0..=256);
+        if name_end != scalar_at {
+            return None;
+        }
+        let evaluated_value = View::f64_le_at(payload, scalar_at)?;
+        Some(Ok(ParsedDesignParameter {
+            class_tag,
+            record_index,
+            source_ordinal,
+            source_kind,
+            document: None,
+            owner_record_index: Some(owner_record_index),
+            family_discriminator: None,
+            discriminator_offset: 0,
+            expression,
+            expression_offset: FrameRelative(i128::from(u64_from_index(expression_at + 4))),
+            source_kind_offset: FrameRelative(i128::from(u64_from_index(source_kind_at + 4))),
+            unit: (!unit.is_empty()).then(|| ParsedParameterUnit {
+                value: unit,
+                offset: FrameRelative(i128::from(u64_from_index(unit_at + 4))),
+            }),
+            name,
+            name_offset: FrameRelative(i128::from(u64_from_index(name_at + 4))),
+            evaluated_value,
+            evaluated_value_offset: FrameRelative(i128::from(u64_from_index(scalar_at))),
+            comment: None,
+            flags: crate::records::parameters::DesignParameterFlags::default(),
+            text_value: None,
+            trailer_flags: TrailerFlagNotes::default(),
+            compact_null_owner: false,
+            header_flag: false,
+        }))
+    })();
+    parsed.transpose()
+}
+
 /// Parse the typed compact parameter form.
 ///
 /// The owner field is a reference: a typed local reference for an owned
@@ -1323,7 +1414,7 @@ fn parse_legacy_design_parameter(
 /// Whether a class tag admits the legacy owner grammar without scope or scalar
 /// lanes.
 /// Design type of every parameter-owner record.
-const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
+pub(crate) const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 
 pub(crate) fn is_legacy_parameter_owner_68_class(class_tag: &str) -> bool {
     matches!(
@@ -2296,6 +2387,34 @@ pub(crate) fn bind_parameter_companion_payloads<S: std::hash::BuildHasher>(
         );
     }
     bound
+}
+
+/// The number of companions of each stream scope whose interval passes a
+/// parameter (f3d-open-items.md DR-4322).
+pub(crate) fn companions_past_a_parameter<S: std::hash::BuildHasher>(
+    companions: &[DesignParameterCompanion],
+    inputs: &ParameterCompanionInputs<'_, S>,
+) -> std::collections::BTreeMap<String, usize> {
+    let bounds = CompanionBounds::new(
+        inputs.parameters,
+        inputs.owners,
+        inputs.scopes,
+        inputs.headers,
+    );
+    let mut counts = std::collections::BTreeMap::new();
+    for companion in companions {
+        let Some(stream) = native_stream(companion.id()) else {
+            continue;
+        };
+        if inputs
+            .stream_lengths
+            .get(stream)
+            .is_some_and(|&length| bounds.interval_passes_a_parameter(companion, length))
+        {
+            *counts.entry(stream.to_owned()).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 /// The entity headers, scope preambles and construction recipes that cut and

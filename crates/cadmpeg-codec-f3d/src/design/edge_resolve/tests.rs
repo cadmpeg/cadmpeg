@@ -484,7 +484,8 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
                 edge: 17,
                 start_vertex: 3,
                 end_vertex: 4,
-            }],
+            }]
+            .into(),
             ..AsmHistoricalTopology::default()
         }),
         Vec::new(),
@@ -1953,6 +1954,8 @@ fn sweep_recipe_edge_requires_incidence_and_two_reference_faces() {
 }
 
 mod candidate_intersection;
+
+mod clause_edges;
 
 mod fillet_selection_evidence;
 

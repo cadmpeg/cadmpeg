@@ -523,7 +523,7 @@ fn a_subassembly_is_decoded_below_its_occurrence() {
     let ir = result.ir();
     // The top assembly places two occurrences, the subassembly two more.
     assert_eq!(ir.model.occurrences.len(), 4);
-    let records = &ir.native.namespace("alibre").unwrap().arenas()
+    let records = &ir.native.namespace_any("alibre").unwrap().arenas()
         [&cadmpeg_core::nonblank_literal!("inclusions")];
     assert_eq!(records.len(), 4);
     for occurrence in &ir.model.occurrences {
@@ -905,7 +905,7 @@ fn component_members_are_retained_in_native_inclusions() {
         count_loss(&result, AlibreLossCode::AssemblyMemberGuidUnmapped),
         0
     );
-    let records = &result.ir().native.namespace("alibre").unwrap().arenas()
+    let records = &result.ir().native.namespace_any("alibre").unwrap().arenas()
         [&cadmpeg_core::nonblank_literal!("inclusions")];
     assert_eq!(records.len(), 2);
     for record in records {
@@ -963,6 +963,7 @@ fn corpus_component_designs_equal_their_standalone_decodes() {
         }
     }
     let files = Files::corpus();
+    let mut standalone = std::collections::HashMap::new();
     for (name, bytes) in assembly_specimens() {
         let result = decode_with(bytes, &files);
         assert_valid(&result, name);
@@ -980,6 +981,14 @@ fn corpus_component_designs_equal_their_standalone_decodes() {
                 "{name}: scoped codec name {codec_name}"
             );
         }
+        let mut counts = std::collections::HashMap::new();
+        for (arena, rows) in actual.as_object().unwrap() {
+            if let Some(rows) = rows.as_array() {
+                for row in rows {
+                    *counts.entry((arena, row)).or_insert(0usize) += 1;
+                }
+            }
+        }
         for definition in &result.ir().model.product_definitions {
             let Storage::File { document, .. } = &definition.storage else {
                 continue;
@@ -988,8 +997,10 @@ fn corpus_component_designs_equal_their_standalone_decodes() {
                 continue;
             }
             let path = document.path.as_ref().unwrap().as_str();
-            let (_, bytes) = files.0.iter().find(|(file, _)| *file == path).unwrap();
-            let alone = decode_with(bytes, &files);
+            let (path, bytes) = files.0.iter().find(|(file, _)| *file == path).unwrap();
+            let alone = standalone
+                .entry(*path)
+                .or_insert_with(|| decode_with(bytes, &files));
             let root = alone
                 .ir()
                 .model
@@ -1004,12 +1015,7 @@ fn corpus_component_designs_equal_their_standalone_decodes() {
             for (arena, rows) in expected.as_object().unwrap() {
                 for row in rows.as_array().unwrap() {
                     assert_eq!(
-                        actual[arena]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .filter(|candidate| *candidate == row)
-                            .count(),
+                        counts.get(&(arena, row)).copied().unwrap_or_default(),
                         1,
                         "{name}: {path}: {arena}: {row}"
                     );

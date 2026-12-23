@@ -263,16 +263,17 @@ fn source_less_wire_count(shell: &cadmpeg_ir::topology::Shell) -> usize {
     usize::from(shell.wire_edges().next().is_some()) + shell.free_vertices().count()
 }
 
-fn source_less_wire_record_for_shell(
-    geometry: &cadmpeg_ir::document::Topology,
-    wire_start: i64,
-    shell_ordinal: usize,
-) -> Result<i64, CodecError> {
-    let wire_ordinal = geometry.shells[..shell_ordinal]
+fn wire_offsets(geometry: &cadmpeg_ir::document::Topology) -> Vec<usize> {
+    let mut total = 0;
+    geometry
+        .shells
         .iter()
-        .map(source_less_wire_count)
-        .sum();
-    native_record_index(wire_start, wire_ordinal)
+        .map(|shell| {
+            let offset = total;
+            total += source_less_wire_count(shell);
+            offset
+        })
+        .collect()
 }
 
 fn encode_source_less_wires(
@@ -426,6 +427,7 @@ fn encode_wire_body_smbh(
     let region_start = native_record_index(body_start, geometry.bodies.len())?;
     let shell_start = native_record_index(region_start, geometry.regions.len())?;
     let wire_start = native_record_index(shell_start, geometry.shells.len())?;
+    let offsets = wire_offsets(geometry);
     let wire_count = geometry.shells.iter().map(source_less_wire_count).sum();
     let wire_coedge_start = native_record_index(wire_start, wire_count)?;
     let curve_start = native_record_index(wire_coedge_start, geometry.edges.len())?;
@@ -444,18 +446,16 @@ fn encode_wire_body_smbh(
     native_ident(&mut records, "asmheader")?;
     native_string(&mut records, "231.6.3.65535")?;
     records.push(0x11);
+    let mut next_transform = 0;
     for ((ordinal, body), owned) in geometry.bodies.iter().enumerate().zip(ownership.bodies()) {
         let region_ordinal = owned.first_region;
         let shell_ordinal = owned.first_shell;
-        let transform_ordinal = geometry.bodies[..ordinal]
-            .iter()
-            .filter(|candidate| candidate.transform.is_some())
-            .count();
+        let transform_ordinal = next_transform;
+        next_transform += usize::from(body.transform.is_some());
         native_ident(&mut records, "body")?;
         native_ref(
             &mut records,
             owner_attribute_ref(
-                target,
                 attributes,
                 AttributeOwner::Body(body),
                 ordinal,
@@ -470,7 +470,7 @@ fn encode_wire_body_smbh(
         );
         native_ref(
             &mut records,
-            source_less_wire_record_for_shell(geometry, wire_start, shell_ordinal)?,
+            native_record_index(wire_start, offsets[shell_ordinal])?,
         );
         native_ref(
             &mut records,
@@ -517,7 +517,7 @@ fn encode_wire_body_smbh(
             next,
             -1,
             -1,
-            source_less_wire_record_for_shell(geometry, wire_start, ordinal)?,
+            native_record_index(wire_start, offsets[ordinal])?,
             native_record_index(region_start, region_ordinal)?,
         ] {
             native_ref(&mut records, reference);
@@ -554,7 +554,7 @@ fn encode_wire_body_smbh(
             records.push(0x0b);
             native_ref(
                 &mut records,
-                source_less_wire_record_for_shell(geometry, wire_start, shell_ordinal)?,
+                native_record_index(wire_start, offsets[shell_ordinal])?,
             );
             native_i64(&mut records, 0);
             native_ref(&mut records, -1);
@@ -921,6 +921,11 @@ fn encode_face_topology_smbh(
         attribute: attribute_start,
         pcurves,
     } = plan;
+    let offsets = wire_offsets(geometry);
+    let body_positions = first_positions(geometry.bodies.iter().map(|body| &body.id));
+    let region_positions = first_positions(geometry.regions.iter().map(|region| &region.id));
+    let mut next_regions = HashMap::new();
+    let mut next_shells = HashMap::new();
     let shell_positions = first_positions(geometry.shells.iter().map(|shell| &shell.id));
     let face_positions = first_positions(geometry.faces.iter().map(|face| &face.id));
     let loop_positions = first_positions(geometry.loops.iter().map(|loop_| &loop_.id));
@@ -938,8 +943,15 @@ fn encode_face_topology_smbh(
     native_ident(&mut records, "asmheader")?;
     native_string(&mut records, "231.6.3.65535")?;
     records.push(0x11);
+    let mut next_transform = 0;
     for (body_ordinal, body) in geometry.bodies.iter().enumerate() {
-        let first_region = complete_regions(&body.id)?
+        let regions = complete_regions(&body.id)?;
+        for (i, region) in regions.iter().enumerate() {
+            next_regions
+                .entry((&body.id, &region.id))
+                .or_insert_with(|| regions.get(i + 1).map(|r| &r.id));
+        }
+        let first_region = regions
             .first()
             .map(|region| &region.id)
             .ok_or_else(|| CodecError::malformed(format_args!("body {} has no region", body.id)))?;
@@ -948,11 +960,9 @@ fn encode_face_topology_smbh(
                 "body references missing region {first_region}"
             ))
         })?;
-        let transform_ordinal = geometry.bodies[..body_ordinal]
-            .iter()
-            .filter(|candidate| candidate.transform.is_some())
-            .count();
-        let first_wire = complete_regions(&body.id)?
+        let transform_ordinal = next_transform;
+        next_transform += usize::from(body.transform.is_some());
+        let first_wire = regions
             .iter()
             .map(|region| {
                 lists
@@ -968,16 +978,13 @@ fn encode_face_topology_smbh(
                     .copied()
                     .filter(|ordinal| source_less_wire_count(&geometry.shells[*ordinal]) != 0)
             })
-            .map(|shell_ordinal| {
-                source_less_wire_record_for_shell(geometry, wire_start, shell_ordinal)
-            })
+            .map(|shell_ordinal| native_record_index(wire_start, offsets[shell_ordinal]))
             .transpose()?
             .unwrap_or(-1);
         native_ident(&mut records, "body")?;
         native_ref(
             &mut records,
             owner_attribute_ref(
-                target,
                 attributes,
                 AttributeOwner::Body(body),
                 body_ordinal,
@@ -1002,48 +1009,39 @@ fn encode_face_topology_smbh(
         records.push(0x11);
     }
     for region in &geometry.regions {
-        let body_ordinal = geometry
-            .bodies
-            .iter()
-            .position(|body| body.id == region.body)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("region {} has no body", region.id))
-            })?;
+        let body_ordinal = body_positions.get(&region.body).copied().ok_or_else(|| {
+            CodecError::malformed(format_args!("region {} has no body", region.id))
+        })?;
         let body = &geometry.bodies[body_ordinal];
-        let siblings = complete_regions(&body.id)?
-            .iter()
-            .map(|sibling| &sibling.id)
-            .collect::<Vec<_>>();
-        let ordinal = siblings
-            .iter()
-            .position(|id| **id == region.id)
+        let sibling = next_regions
+            .get(&(&body.id, &region.id))
+            .copied()
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("body does not own region {}", region.id))
             })?;
-        let first_shell = lists
+        let shells = lists
             .complete_shells(region)
-            .ok_or_else(|| partial(region.id.as_str()))?
-            .first()
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("region {} has no shell", region.id))
-            })?;
+            .ok_or_else(|| partial(region.id.as_str()))?;
+        for (i, shell) in shells.iter().enumerate() {
+            next_shells
+                .entry((&region.id, shell))
+                .or_insert_with(|| shells.get(i + 1));
+        }
+        let first_shell = shells.first().ok_or_else(|| {
+            CodecError::malformed(format_args!("region {} has no shell", region.id))
+        })?;
         let shell_ordinal = shell_positions.get(first_shell).copied().ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "region references missing shell {first_shell}"
             ))
         })?;
-        let next = if ordinal + 1 == siblings.len() {
-            -1
-        } else {
-            let id = siblings[ordinal + 1];
-            let position = geometry
-                .regions
-                .iter()
-                .position(|item| item.id == *id)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!("body references missing region {id}"))
-                })?;
+        let next = if let Some(id) = sibling {
+            let position = region_positions.get(id).copied().ok_or_else(|| {
+                CodecError::malformed(format_args!("body references missing region {id}"))
+            })?;
             native_record_index(region_start, position)?
+        } else {
+            -1
         };
         native_ident(&mut records, "region")?;
         native_ref(&mut records, -1);
@@ -1058,20 +1056,16 @@ fn encode_face_topology_smbh(
         records.push(0x11);
     }
     for (shell_ordinal, shell) in geometry.shells.iter().enumerate() {
-        let region_ordinal = geometry
-            .regions
-            .iter()
-            .position(|region| region.id == shell.region)
+        let region_ordinal = region_positions
+            .get(&shell.region)
+            .copied()
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("shell {} has no region", shell.id))
             })?;
         let region = &geometry.regions[region_ordinal];
-        let region_shells = lists
-            .complete_shells(region)
-            .ok_or_else(|| partial(region.id.as_str()))?;
-        let ordinal = region_shells
-            .iter()
-            .position(|id| *id == shell.id)
+        let sibling = next_shells
+            .get(&(&region.id, &shell.id))
+            .copied()
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("region does not own shell {}", shell.id))
             })?;
@@ -1081,14 +1075,13 @@ fn encode_face_topology_smbh(
             .map(|ordinal| native_record_index(face_start, *ordinal))
             .transpose()?
             .unwrap_or(-1);
-        let next = if ordinal + 1 == region_shells.len() {
-            -1
-        } else {
-            let id = &region_shells[ordinal + 1];
+        let next = if let Some(id) = sibling {
             let position = shell_positions.get(id).copied().ok_or_else(|| {
                 CodecError::malformed(format_args!("region references missing shell {id}"))
             })?;
             native_record_index(shell_start, position)?
+        } else {
+            -1
         };
         native_ident(&mut records, "shell")?;
         native_ref(&mut records, -1);
@@ -1102,7 +1095,7 @@ fn encode_face_topology_smbh(
             if source_less_wire_count(shell) == 0 {
                 -1
             } else {
-                source_less_wire_record_for_shell(geometry, wire_start, shell_ordinal)?
+                native_record_index(wire_start, offsets[shell_ordinal])?
             },
         );
         native_ref(
@@ -1160,7 +1153,6 @@ fn encode_face_topology_smbh(
         native_ref(
             &mut records,
             owner_attribute_ref(
-                target,
                 attributes,
                 AttributeOwner::Face(face),
                 face_ordinal_global,
@@ -1457,7 +1449,6 @@ fn encode_face_topology_smbh(
         native_ref(
             &mut records,
             link_chain_attribute_ref(
-                target,
                 attributes,
                 &cadmpeg_ir::attributes::AttributeTarget::Coedge(coedge.id.clone()),
                 attribute_start,
@@ -1511,7 +1502,7 @@ fn encode_face_topology_smbh(
         if shell.wire_edges().next().is_none() {
             continue;
         }
-        let wire_ref = source_less_wire_record_for_shell(geometry, wire_start, shell_ordinal)?;
+        let wire_ref = native_record_index(wire_start, offsets[shell_ordinal])?;
         for (ordinal, edge_id) in shell.wire_edges().enumerate() {
             let edge_ordinal = edge_ordinals.get(edge_id).copied().ok_or_else(|| {
                 CodecError::malformed(format_args!("wire references missing edge {edge_id}"))
@@ -1808,14 +1799,13 @@ fn encode_source_less_edges_vertices_points(
             },
         )?;
         let persistent =
-            edge_persistent_attribute_ref(target, attributes, edge, edge_ordinal, attribute_start)?;
+            edge_persistent_attribute_ref(attributes, edge, edge_ordinal, attribute_start)?;
         native_ref(
             records,
             if let Some(reference) = persistent {
                 reference
             } else {
                 link_chain_attribute_ref(
-                    target,
                     attributes,
                     &cadmpeg_ir::attributes::AttributeTarget::Edge(edge.id.clone()),
                     attribute_start,
@@ -1858,7 +1848,6 @@ fn encode_source_less_edges_vertices_points(
         native_ref(
             records,
             link_chain_attribute_ref(
-                target,
                 attributes,
                 &cadmpeg_ir::attributes::AttributeTarget::Vertex(vertex.id.clone()),
                 attribute_start,
@@ -2279,6 +2268,7 @@ mod tests {
         let mut output = Vec::new();
         write_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &target,
             MissingStateForm::GeometryTrue,
             &mut output,
@@ -2310,6 +2300,7 @@ mod tests {
         let mut valid_output = Vec::new();
         write_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &target,
             MissingStateForm::GeometryTrue,
             &mut valid_output,
@@ -2351,6 +2342,7 @@ mod tests {
             let mut output = Vec::new();
             let generated = write_new(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 &target,
                 MissingStateForm::GeometryTrue,
                 &mut output,

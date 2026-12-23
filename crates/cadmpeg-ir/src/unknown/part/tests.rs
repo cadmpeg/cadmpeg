@@ -192,7 +192,7 @@ fn repeated_source_parts_commit_once_with_every_containing_record() {
         crate::provenance::SourceOwner::Root,
         0,
         RetainedBytes::Inline {
-            data: b"different".to_vec(),
+            data: b"different".to_vec().into(),
         },
     )
     .unwrap()
@@ -260,7 +260,7 @@ fn a_digest_only_part_keeps_its_length_and_digest_without_a_copy() {
     assert_eq!(
         retained.sha256(),
         RetainedBytes::Inline {
-            data: bytes.to_vec()
+            data: bytes.to_vec().into()
         }
         .sha256()
     );

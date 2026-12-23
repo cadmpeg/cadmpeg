@@ -266,14 +266,11 @@ pub(super) fn bind_with_views(
     }
     if let Some(ordinal) = newer_index {
         let topology = current.materialize();
-        let final_versions: BTreeMap<i64, i64> = newer_versions.iter().collect();
-        let Some(transition) = AsmHistoricalTransition::between(
+        let mut final_versions: Vec<(i64, i64)> = newer_versions.iter().collect();
+        final_versions.sort_unstable_by_key(|&(k, _)| k);
+        let Some(transition) = AsmHistoricalTransition::between_sorted(
             None,
-            crate::history_records::AsmStateSnapshot {
-                state_id: states[ordinal].state_id,
-                topology: &topology,
-                versions: &final_versions,
-            },
+            (states[ordinal].state_id, &topology, &final_versions),
         ) else {
             return Ok(stats);
         };
@@ -303,7 +300,7 @@ fn transition_for_changes<V: SlotVersions>(
         .collect();
     slots.sort_unstable();
     slots.dedup();
-    let project = |versions: &V| -> BTreeMap<_, _> {
+    let project = |versions: &V| -> Vec<(i64, i64)> {
         slots
             .iter()
             .filter_map(|slot| {
@@ -315,17 +312,9 @@ fn transition_for_changes<V: SlotVersions>(
     };
     let old_versions = project(older_versions);
     let new_versions = project(newer_versions);
-    AsmHistoricalTransition::between(
-        Some(crate::history_records::AsmStateSnapshot {
-            state_id: older_state_id,
-            topology: old_topology,
-            versions: &old_versions,
-        }),
-        crate::history_records::AsmStateSnapshot {
-            state_id: newer_state_id,
-            topology: new_topology,
-            versions: &new_versions,
-        },
+    AsmHistoricalTransition::between_sorted(
+        Some((older_state_id, old_topology, &old_versions)),
+        (newer_state_id, new_topology, &new_versions),
     )
 }
 
@@ -812,7 +801,7 @@ impl Units {
         rebuilt: &MarkSet<SlotId>,
         mut next: FastMap<SlotId, BuiltFaceUnit>,
         transitions: &mut UnitTransitions,
-        dirty_new_anchors: &[(SlotId, SlotId)],
+        dirty_new_anchors: &FastSet<(SlotId, SlotId)>,
         post_dirty_pids: &mut Vec<PartId>,
     ) {
         post_dirty_pids.clear();
@@ -1529,34 +1518,51 @@ fn face_units_slice(
     faces: &[SlotId],
     serial_scratch: &mut FaceUnitScratch,
 ) -> FastMap<SlotId, BuiltFaceUnit> {
+    const CHUNK_SIZE: usize = 256;
+    if faces.len() < 512 {
+        let mut out = FastMap::with_capacity_and_hasher(faces.len(), FastBuildHasher::default());
+        for &face in faces {
+            out.insert(face, face_unit(live, interner, face, serial_scratch));
+        }
+        return out;
+    }
     let slot_cap = interner.len();
+    let chunks: Vec<&[SlotId]> = faces.chunks(CHUNK_SIZE).collect();
     let pool = std::sync::Mutex::new(Vec::<FaceUnitScratch>::new());
     let built = cadmpeg_core::parallelism::Schedule::default().ordered(
-        faces.len(),
-        |at| {
-            (
-                faces[at],
-                face_unit(live, interner, faces[at], serial_scratch),
-            )
+        chunks.len(),
+        |ci| {
+            let chunk = chunks[ci];
+            let mut local = Vec::with_capacity(chunk.len());
+            for &face in chunk {
+                local.push((face, face_unit(live, interner, face, serial_scratch)));
+            }
+            local
         },
         || Some(&pool),
-        |pool, at| {
+        |pool, ci| {
+            let chunk = chunks[ci];
             let mut scratch = pool
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .pop()
                 .unwrap_or_else(|| FaceUnitScratch::with_capacity(slot_cap));
-            let res = (
-                faces[at],
-                face_unit(live, interner, faces[at], &mut scratch),
-            );
+            let mut local = Vec::with_capacity(chunk.len());
+            for &face in chunk {
+                local.push((face, face_unit(live, interner, face, &mut scratch)));
+            }
             pool.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(scratch);
-            res
+            local
         },
     );
-    built.serial.into_iter().chain(built.parallel).collect()
+    built
+        .serial
+        .into_iter()
+        .chain(built.parallel)
+        .flatten()
+        .collect()
 }
 
 /// The loop chain of a face when every link is a distinct loop owned by the
@@ -1876,6 +1882,88 @@ struct ContainerUnit {
     fast_eligible: bool,
     row_slots: Vec<SlotId>,
     kept_faces: Vec<i64>,
+}
+
+fn build_container_units(
+    live: &Live<'_>,
+    interner: &SlotInterner,
+    bodies: &[SlotId],
+    saved_limit: Option<i64>,
+    unit_scratch: &mut MarkSet<SlotId>,
+    pending_scratch: &mut Vec<SlotId>,
+) -> Vec<Option<ContainerUnit>> {
+    if bodies.len() >= 16 && cadmpeg_core::parallelism::available_helpers() >= 1 {
+        let slot_cap = interner.len();
+        let pool = std::sync::Mutex::new(Vec::<(MarkSet<SlotId>, Vec<SlotId>)>::new());
+        let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+            bodies.len(),
+            |at| {
+                let body = bodies[at];
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    unit_scratch,
+                    pending_scratch,
+                ))
+            },
+            || Some(&pool),
+            |pool, at| {
+                let body = bodies[at];
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                let (mut unit, mut pending) = pool
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pop()
+                    .unwrap_or_else(|| (MarkSet::with_capacity(slot_cap), Vec::new()));
+                let res = Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    &mut unit,
+                    &mut pending,
+                ));
+                pool.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((unit, pending));
+                res
+            },
+        );
+        built.serial.into_iter().chain(built.parallel).collect()
+    } else {
+        bodies
+            .iter()
+            .map(|&body| {
+                if live
+                    .table_get(body)
+                    .is_none_or(|record| record.head() != "body")
+                {
+                    return None;
+                }
+                Some(container_unit(
+                    live,
+                    interner,
+                    body,
+                    saved_limit,
+                    unit_scratch,
+                    pending_scratch,
+                ))
+            })
+            .collect()
+    }
 }
 
 /// Container closure follows complete chains, but does not enter face loops.
@@ -2213,6 +2301,214 @@ type PlanStep<'a> = Result<ParallelStepPlan<'a>, OverBudget>;
 /// Plans each step, and stops at the first step whose plan takes the total
 /// past the work left.
 fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
+    let min_states = if env.active_count > 100_000 { 48 } else { 24 };
+    if states.len() >= min_states && env.active_count <= 400_000 && env.workers >= 2 {
+        if let Some(planned) = plan_steps_parallel(states, env) {
+            return planned;
+        }
+    }
+    plan_steps_serial(states, env)
+}
+
+fn advance_versions(versions: &mut cadmpeg_asm::history::SlotVersions, state: &DeltaStateView<'_>) {
+    for change in &state.changes {
+        match *change {
+            cadmpeg_asm::history::EntityChange::Update { old, new } => {
+                versions.insert(new, old);
+            }
+            cadmpeg_asm::history::EntityChange::Insert { new } => {
+                versions.remove(new);
+            }
+            cadmpeg_asm::history::EntityChange::Delete { old } => {
+                versions.insert(old, old);
+            }
+        }
+    }
+}
+
+/// Plans independent segments of a long history chain in parallel and
+/// concatenates their plans in exact ordinal order. Returns `None` to fall
+/// back to [`plan_steps_serial`] if planning fails or exceeds budget.
+fn plan_steps_parallel<'a>(
+    states: &[DeltaStateView<'_>],
+    env: &ParallelBindEnv<'a>,
+) -> Option<Planned<'a>> {
+    let target_k = if states.len() >= 120 {
+        env.workers.min(8)
+    } else if states.len() >= 72 {
+        env.workers.min(4)
+    } else {
+        2
+    };
+    let k = env.workers.min(states.len() / 12).min(target_k);
+    if k < 2 {
+        return None;
+    }
+    let chunk = states.len().div_ceil(k);
+    let mut walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
+        states,
+        env.active_count,
+        env.archived_ids,
+    );
+    let mut ordinals = Vec::with_capacity(states.len());
+    let mut raw_snapshots: Vec<(usize, Option<usize>, cadmpeg_asm::history::SlotVersions)> =
+        Vec::with_capacity(k);
+    let mut next_seg_start = 0_usize;
+    let mut prev_ord = None;
+    let mut prev_versions = cadmpeg_asm::history::SlotVersions::new(0);
+    while let Some(ord) = walker.next_step() {
+        let step_idx = ordinals.len();
+        ordinals.push(ord);
+        if raw_snapshots.len() < k && step_idx == next_seg_start {
+            let init_v = if step_idx == 0 {
+                walker.versions().clone()
+            } else {
+                prev_versions.clone()
+            };
+            raw_snapshots.push((step_idx, prev_ord, init_v));
+            next_seg_start = step_idx.checked_add(chunk)?;
+        }
+        prev_ord = Some(ord);
+        if raw_snapshots.len() < k && step_idx + 1 == next_seg_start {
+            prev_versions = walker.versions().clone();
+        }
+    }
+    if !walker.complete() || ordinals.len() < 24 || raw_snapshots.len() < 2 {
+        return None;
+    }
+    let mut snapshots: Vec<(
+        usize,
+        usize,
+        Option<usize>,
+        cadmpeg_asm::history::SlotVersions,
+    )> = Vec::with_capacity(raw_snapshots.len());
+    for i in 0..raw_snapshots.len() {
+        let end = raw_snapshots
+            .get(i + 1)
+            .map_or(ordinals.len(), |next| next.0);
+        let (start, prev_ord, init_v) = (
+            raw_snapshots[i].0,
+            raw_snapshots[i].1,
+            raw_snapshots[i].2.clone(),
+        );
+        snapshots.push((start, end, prev_ord, init_v));
+    }
+
+    let work_left = env.work.remaining();
+    let archive = env.archive;
+    let source_subtypes = env.source_subtypes;
+    let header = env.header;
+    let saved_limit = env.saved_limit;
+
+    let results = crate::scoped::ordered(snapshots.len(), |seg_idx| {
+        let (start, end, prev_ord, mut versions) = (
+            snapshots[seg_idx].0,
+            snapshots[seg_idx].1,
+            snapshots[seg_idx].2,
+            snapshots[seg_idx].3.clone(),
+        );
+        let local_work = WorkBudget::new(work_left);
+        let mut binder = Binder::new(archive, saved_limit, &local_work);
+        binder.source_subtypes = Some(source_subtypes);
+        binder.header = header;
+
+        let mut stats = Statistics::default();
+        let mut plans: Vec<ParallelStepPlan<'a>> = Vec::with_capacity(end - start);
+        let mut initial_versions = None;
+        let mut total_work = 0_usize;
+
+        let init_ids = binder.intern_slots(versions.keys())?;
+        binder.update_ids(&init_ids, &versions)?;
+        binder.rebuild_units();
+
+        let mut newer_index = prev_ord;
+        let mut start_pos = start;
+        if newer_index.is_none() {
+            let ordinal = ordinals[start];
+            stats.full_records += versions.len();
+            let cost = work_units(binder.live.len());
+            if cost > work_left {
+                return None;
+            }
+            initial_versions = Some(versions.clone());
+            plans.push(ParallelStepPlan::Initial {
+                ordinal,
+                records: binder.ordered_records(),
+            });
+            total_work += cost;
+            newer_index = Some(ordinal);
+            start_pos = start + 1;
+        }
+
+        for &ordinal in &ordinals[start_pos..end] {
+            let index = newer_index?;
+            advance_versions(&mut versions, &states[index]);
+            stats.full_records += versions.len();
+            let left = work_left.checked_sub(total_work)?;
+            let changed: Slots = states[index]
+                .changes
+                .iter()
+                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
+                .filter(|slot| {
+                    match (
+                        binder.live_record_at(*slot),
+                        versions
+                            .get(*slot)
+                            .and_then(|revision| archive.get(revision)),
+                    ) {
+                        (Some(current), Some(next)) => !std::ptr::eq(current, next),
+                        (None, None) => false,
+                        _ => true,
+                    }
+                })
+                .collect();
+            stats.steps += 1;
+            let diff: Vec<(i64, Option<i64>)> = changed
+                .iter()
+                .map(|&slot| (slot, versions.get(slot)))
+                .collect();
+            match binder.plan_incremental_versions(ordinal, index, changed, &versions, diff, left) {
+                Some(Ok(plan)) => {
+                    let cost = plan.work_cost();
+                    if cost > left {
+                        return None;
+                    }
+                    total_work += cost;
+                    plans.push(plan);
+                }
+                Some(Err(OverBudget)) | None => return None,
+            }
+            newer_index = Some(ordinal);
+        }
+        Some((plans, initial_versions, stats, total_work))
+    });
+
+    let mut all_plans = Vec::with_capacity(ordinals.len());
+    let mut all_stats = Statistics::default();
+    let mut total_work = 0_usize;
+    let mut initial_versions = None;
+    for res in results {
+        let (plans, init_v, seg_stats, seg_work) = res?;
+        total_work = total_work.checked_add(seg_work)?;
+        if total_work > work_left {
+            return None;
+        }
+        if initial_versions.is_none() {
+            initial_versions = init_v;
+        }
+        all_stats.full_records += seg_stats.full_records;
+        all_stats.steps += seg_stats.steps;
+        all_plans.extend(plans);
+    }
+    Some(Planned::Fits {
+        plans: all_plans,
+        initial_versions: initial_versions?,
+        stats: all_stats,
+        total_work,
+    })
+}
+
+fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
     let ParallelBindEnv {
         archive,
         active_count,
@@ -2344,31 +2640,36 @@ struct Fold<'s> {
     /// Per slot, the revision each step gives it, by step.
     edits: FastMap<i64, Vec<(usize, Option<i64>)>>,
     jobs: Vec<TransitionJob>,
+    step_base: usize,
     transitions: Vec<(usize, AsmHistoricalTransition)>,
     last_ordinal: Option<usize>,
     stats: Statistics,
 }
 
 impl Fold<'_> {
-    /// Folds the outputs of `steps`, the forks of `plans`, and queues the
-    /// transitions they make. Returns the forks, which hold the charges.
+    /// Folds the outputs of `plans`, and queues the transitions they make.
+    /// Flushes queued jobs on each full replacement to bound live snapshot memory.
     fn steps(
         &mut self,
         plans: Vec<ParallelStepPlan<'_>>,
-        mut steps: Vec<StepFork>,
-    ) -> Option<Vec<StepFork>> {
+        outputs: Vec<Option<ParallelStepOutput>>,
+        workers: usize,
+        initial_versions: &cadmpeg_asm::history::SlotVersions,
+        archive: &HistoricalRecordArchive,
+    ) -> Option<()> {
         let states = self.states;
-        for (plan, step) in plans.into_iter().zip(&mut steps) {
+        for (plan, output) in plans.into_iter().zip(outputs) {
             self.stats.decoded_records += plan.decoded_record_count();
-            let output = step.value.take()?;
+            let output = output?;
             if let ParallelStepPlan::ReplaceFull { diff, .. }
             | ParallelStepPlan::Incremental { diff, .. } = &plan
             {
-                let step = self.jobs.len();
+                let step = self.step_base + self.jobs.len();
                 for &(slot, revision) in diff {
                     self.edits.entry(slot).or_default().push((step, revision));
                 }
             }
+            let mut flush_now = false;
             match (plan, output) {
                 (ParallelStepPlan::Initial { ordinal, .. }, ParallelStepOutput::Full(topology)) => {
                     self.current = (*topology).into();
@@ -2397,6 +2698,7 @@ impl Fold<'_> {
                         changed,
                     });
                     self.last_ordinal = Some(ordinal);
+                    flush_now = true;
                 }
                 (
                     ParallelStepPlan::Incremental {
@@ -2456,19 +2758,26 @@ impl Fold<'_> {
                 }
                 _ => return None,
             }
+            if flush_now {
+                self.transitions(workers, initial_versions, archive)?;
+            }
         }
-        Some(steps)
+        Some(())
     }
 
-    /// Computes the queued transitions on up to `workers` threads.
+    /// Computes the queued transitions on up to `workers` threads and drops them.
     fn transitions(
         &mut self,
         workers: usize,
         initial_versions: &cadmpeg_asm::history::SlotVersions,
         archive: &HistoricalRecordArchive,
     ) -> Option<()> {
+        if self.jobs.is_empty() {
+            return Some(());
+        }
         let jobs = &self.jobs;
         let edits = &self.edits;
+        let step_base = self.step_base;
         let compute = |index: usize| {
             let job: &TransitionJob = &jobs[index];
             let versions = |step| StepVersions {
@@ -2476,8 +2785,8 @@ impl Fold<'_> {
                 edits,
                 step,
             };
-            let older = versions(index + 1);
-            let newer = versions(index);
+            let older = versions(step_base + index + 1);
+            let newer = versions(step_base + index);
             let mut transition = transition_for_changes(
                 job.older_state_id,
                 &job.topology,
@@ -2499,6 +2808,8 @@ impl Fold<'_> {
         for item in computed.serial.into_iter().chain(computed.parallel) {
             self.transitions.push(item?);
         }
+        self.step_base += self.jobs.len();
+        self.jobs.clear();
         Some(())
     }
 }
@@ -2509,6 +2820,7 @@ fn try_bind_parallel(
     env: &ParallelBindEnv<'_>,
     planned: Planned<'_>,
 ) -> Option<Statistics> {
+    const WAVE_RECORD_BUDGET: usize = 600_000;
     let ParallelBindEnv {
         archive,
         bytes,
@@ -2574,31 +2886,89 @@ fn try_bind_parallel(
         Some(Some(output))
     };
 
-    // Nested state decoders draw on the same pool as the history runs.
-    // Keep the charges pending until all the transitions can be installed.
-    let steps = ctx.fork_each_with(
-        cadmpeg_core::decode::ForkOptions {
-            workers,
-            max_inflight_weight: None,
-        },
-        &plans,
-        |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
-        decode_step,
-    );
-    if steps.len() != plans.len() {
-        return None;
-    }
+    // Split plans into waves ending at each ReplaceFull (or once decoded
+    // records hit WAVE_RECORD_BUDGET) so at most 1-2 Full topologies are live
+    // simultaneously while keeping all fork traces for the atomic commit check.
+    let total_plans = plans.len();
     let mut fold = Fold {
         states,
         current: IndexedTopology::default(),
         edits: FastMap::default(),
-        jobs: Vec::with_capacity(plans.len()),
-        transitions: Vec::with_capacity(plans.len()),
+        jobs: Vec::with_capacity(total_plans),
+        step_base: 0,
+        transitions: Vec::with_capacity(total_plans),
         last_ordinal: None,
         stats,
     };
-    let traces = fold.steps(plans, steps)?;
-    fold.transitions(workers, &initial_versions, archive)?;
+    let mut traces: Vec<StepFork> = Vec::with_capacity(total_plans);
+    let mut remaining_plans = plans;
+    while !remaining_plans.is_empty() {
+        let mut wave_records = 0usize;
+        let mut wave_len = 0usize;
+        for plan in &remaining_plans {
+            let count = plan.decoded_record_count();
+            let Some(next_records) = wave_records.checked_add(count) else {
+                break;
+            };
+            if wave_len > 0 && next_records > WAVE_RECORD_BUDGET {
+                break;
+            }
+            wave_records = next_records;
+            wave_len += 1;
+        }
+        let rest = remaining_plans.split_off(wave_len);
+        let wave = std::mem::replace(&mut remaining_plans, rest);
+        let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepFork>) =
+            if wave.len() == 1 {
+                // Run single-plan waves through `fork_each_with` so they draw
+                // from the outer fork pool like multi-plan waves and commit via
+                // `commit_fork` without a second pool draw.
+                let pair = [Some(&wave[0]), None];
+                let mut wave_steps = ctx.fork_each_with(
+                    cadmpeg_core::decode::ForkOptions {
+                        workers: 2,
+                        max_inflight_weight: None,
+                    },
+                    &pair,
+                    |item| {
+                        item.map_or(0, |plan| {
+                            cadmpeg_core::decode::u64_from_index(plan.decoded_record_count())
+                        })
+                    },
+                    |local, item| match item {
+                        Some(plan) => decode_step(local, plan),
+                        None => Some(None),
+                    },
+                );
+                if wave_steps.len() != 2 {
+                    return None;
+                }
+                let mut first = wave_steps.swap_remove(0);
+                let out = first.value.take();
+                (vec![out], vec![first])
+            } else {
+                let mut wave_steps = ctx.fork_each_with(
+                    cadmpeg_core::decode::ForkOptions {
+                        workers: workers.min(wave.len()),
+                        max_inflight_weight: None,
+                    },
+                    &wave,
+                    |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
+                    decode_step,
+                );
+                if wave_steps.len() != wave.len() {
+                    return None;
+                }
+                let outputs = wave_steps
+                    .iter_mut()
+                    .map(|step| step.value.take())
+                    .collect();
+                (outputs, wave_steps)
+            };
+        fold.steps(wave, outputs, workers, &initial_versions, archive)?;
+        fold.transitions(workers, &initial_versions, archive)?;
+        traces.extend(wave_traces);
+    }
     let Fold {
         current,
         edits,
@@ -2621,14 +2991,11 @@ fn try_bind_parallel(
     }
     if let Some(ordinal) = last_ordinal {
         let topology = current.materialize();
-        let final_versions: BTreeMap<i64, i64> = newer_versions.iter().collect();
-        let transition = AsmHistoricalTransition::between(
+        let mut final_versions: Vec<(i64, i64)> = newer_versions.iter().collect();
+        final_versions.sort_unstable_by_key(|&(k, _)| k);
+        let transition = AsmHistoricalTransition::between_sorted(
             None,
-            crate::history_records::AsmStateSnapshot {
-                state_id: states[ordinal].state_id,
-                topology: &topology,
-                versions: &final_versions,
-            },
+            (states[ordinal].state_id, &topology, &final_versions),
         )?;
         transitions.push((ordinal, transition));
     }
@@ -2851,13 +3218,19 @@ enum ContainerOutcome {
     Multi,
 }
 
+enum InertClass {
+    Inert,
+    NeedsSubtypeAdmission,
+    Read,
+}
+
 struct PreparedIncremental {
     reason: Option<&'static str>,
     container: ContainerOutcome,
     fast_containers: bool,
 }
 
-struct Binder<'a> {
+struct Binder<'a, 'w> {
     interner: SlotInterner,
     live: Live<'a>,
     archive: &'a HistoricalRecordArchive,
@@ -2882,7 +3255,7 @@ struct Binder<'a> {
     definitions_len: usize,
     def_starts: FastMap<i64, (usize, usize)>,
     def_starts_valid: bool,
-    work: &'a WorkBudget,
+    work: &'w WorkBudget,
     face_scratch: FaceUnitScratch,
     container_unit_scratch: MarkSet<SlotId>,
     container_pending_scratch: Vec<SlotId>,
@@ -2903,20 +3276,21 @@ struct Binder<'a> {
     seen_faces_scratch: MarkSet<SlotId>,
     affected_bodies_scratch: MarkSet<SlotId>,
     old_inert_scratch: MarkSet<SlotId>,
+    inert_subtype_admit_scratch: Vec<SlotId>,
     old_container_covered_scratch: MarkSet<SlotId>,
     container_keys_scratch: MarkSet<SlotId>,
     old_changed_edges_scratch: MarkSet<SlotId>,
     unit_transitions: UnitTransitions,
     post_dirty_pids: Vec<PartId>,
-    dirty_new_anchors: Vec<(SlotId, SlotId)>,
+    dirty_new_anchors: FastSet<(SlotId, SlotId)>,
     wires_pending: Vec<SlotId>,
 }
 
-impl<'a> Binder<'a> {
+impl<'a, 'w> Binder<'a, 'w> {
     fn new(
         archive: &'a HistoricalRecordArchive,
         saved_limit: Option<i64>,
-        work: &'a WorkBudget,
+        work: &'w WorkBudget,
     ) -> Self {
         let mut record_count = 0_usize;
         let mut max_slot = 0_usize;
@@ -2989,12 +3363,13 @@ impl<'a> Binder<'a> {
             seen_faces_scratch: MarkSet::with_capacity(cap),
             affected_bodies_scratch: MarkSet::with_capacity(cap),
             old_inert_scratch: MarkSet::with_capacity(cap),
+            inert_subtype_admit_scratch: Vec::new(),
             old_container_covered_scratch: MarkSet::with_capacity(cap),
             container_keys_scratch: MarkSet::with_capacity(cap),
             old_changed_edges_scratch: MarkSet::with_capacity(cap),
             unit_transitions: UnitTransitions::default(),
             post_dirty_pids: Vec::new(),
-            dirty_new_anchors: Vec::new(),
+            dirty_new_anchors: FastSet::default(),
             wires_pending: Vec::new(),
         }
     }
@@ -3303,9 +3678,13 @@ impl<'a> Binder<'a> {
         self.def_starts_valid = true;
     }
 
+    /// Expands `changed` with every unchanged record whose subtype references
+    /// resolve differently after the change. When decoding against the fixed
+    /// archive-wide `source_subtypes` table, a definition edit or insertion
+    /// moves no other record's resolution, so changes stay local.
     fn resolution_changes_into<V: SlotVersions>(&mut self, changed: &[SlotId], versions: &V) {
         self.expanded_scratch.clear();
-        if !self.definitions_changed_ids(changed, versions) {
+        if self.source_subtypes.is_some() || !self.definitions_changed_ids(changed, versions) {
             self.expanded_scratch.extend(changed.iter().copied());
             return;
         }
@@ -3508,8 +3887,15 @@ impl<'a> Binder<'a> {
             self.orphan_containers.insert(id);
         }
         let bodies = self.live.kind("body").to_vec();
-        for body in bodies {
-            let unit = self.build_container_unit(body);
+        let built = build_container_units(
+            &self.live,
+            &self.interner,
+            &bodies,
+            self.saved_limit,
+            &mut self.container_unit_scratch,
+            &mut self.container_pending_scratch,
+        );
+        for (body, unit) in bodies.into_iter().zip(built) {
             self.replace_container_diff(body, unit);
         }
         self.free_edges.clear();
@@ -3744,6 +4130,7 @@ impl<'a> Binder<'a> {
             return ContainerOutcome::Multi;
         }
         self.container_keys_scratch.clear();
+        let mut to_build = Vec::new();
         for i in 0..count {
             let body = self.affected_bodies_scratch.items()[i];
             if let Some(old) = self.containers.get(&body) {
@@ -3753,7 +4140,17 @@ impl<'a> Binder<'a> {
                     continue;
                 }
             }
-            let new_unit = self.build_container_unit(body);
+            to_build.push(body);
+        }
+        let built = build_container_units(
+            &self.live,
+            &self.interner,
+            &to_build,
+            self.saved_limit,
+            &mut self.container_unit_scratch,
+            &mut self.container_pending_scratch,
+        );
+        for (body, new_unit) in to_build.into_iter().zip(built) {
             if let Some(ref unit) = new_unit {
                 self.container_keys_scratch
                     .extend(unit.slots.iter().copied());
@@ -3988,28 +4385,32 @@ impl<'a> Binder<'a> {
         }
     }
 
-    /// Whether no walk reads the record of `slot` after the change. Every
-    /// record's subtype references are admitted, so a record with one is
-    /// read.
-    fn new_inert_id<V: SlotVersions>(
+    /// How the decode treats an uncovered slot after the change.
+    fn new_inert_class<V: SlotVersions>(
         &self,
         id: SlotId,
         versions: &V,
         free_edges: &MarkSet<SlotId>,
         covered: impl Fn(SlotId) -> bool,
-    ) -> bool {
+    ) -> InertClass {
         let Some(record) = self.live.table_get(id) else {
-            return true;
+            return InertClass::Inert;
         };
         let covered =
             |id: SlotId| covered(id) || self.wires.contains(id) || free_edges.contains(id);
+        if covered(id) || !self.inert_id(record, covered) {
+            return InertClass::Read;
+        }
         let slot = self.interner.slot(id);
-        versions
+        if versions
             .revision_of(slot)
             .and_then(|revision| self.revision_subtypes.get(&revision))
-            .is_none_or(|meta| meta.references.is_empty())
-            && !covered(id)
-            && self.inert_id(record, covered)
+            .is_some_and(|meta| !meta.references.is_empty())
+        {
+            InertClass::NeedsSubtypeAdmission
+        } else {
+            InertClass::Inert
+        }
     }
 
     #[cfg(test)]
@@ -4043,6 +4444,12 @@ impl<'a> Binder<'a> {
         let saved_pre_touched = had_free_saved
             && (compact_set_meets_mark(&self.free_saved_edges, &self.expanded_scratch)
                 || meets_map_mark(&self.free_saved_edge_deps, &self.expanded_scratch));
+        let old_free_saved = saved_pre_touched.then(|| {
+            (
+                self.free_saved_edges.items().to_vec(),
+                self.free_edge_slots(),
+            )
+        });
         let orphan_containers_pre = !self.orphan_containers.is_empty();
         self.attribute_targets_from_expanded(true);
         self.touched_scratch.clear();
@@ -4132,25 +4539,27 @@ impl<'a> Binder<'a> {
                 }
             }
             if let Some(new_unit) = new {
+                let mut by_anchor = FastMap::default();
+                if let Some(old_unit) = old {
+                    for &pid in &old_unit.parts {
+                        if let Some(part) = self.units.part(pid) {
+                            by_anchor.entry(part.anchor).or_insert(pid);
+                        }
+                    }
+                }
                 for built_part in &new_unit.parts {
                     if whole || sorted_meets_mark(&built_part.slots, &self.all_targets_scratch) {
-                        if let Some(old_pid) = old.and_then(|old_unit| {
-                            old_unit.parts.iter().copied().find(|&pid| {
-                                self.units
-                                    .part(pid)
-                                    .is_some_and(|p| p.anchor == built_part.anchor)
-                            })
-                        }) {
+                        if let Some(&old_pid) = by_anchor.get(&built_part.anchor) {
                             self.dirty_scratch.insert(old_pid);
                         } else {
-                            self.dirty_new_anchors.push((face, built_part.anchor));
+                            self.dirty_new_anchors.insert((face, built_part.anchor));
                         }
                     }
                 }
             }
         }
         self.extend_container_targets_from_expanded();
-        let container_outcome = self.update_containers_into(reuse_containers);
+        let mut container_outcome = self.update_containers_into(reuse_containers);
         if wire_changed
             || self.revisions_scratch.iter().any(|&id| {
                 self.live
@@ -4179,16 +4588,37 @@ impl<'a> Binder<'a> {
                     .contains(id)
         };
         let free_edges = std::cell::OnceCell::new();
-        let old_covered = self.expanded_scratch.items().iter().all(|&id| {
-            covered(id)
-                || (self.old_inert_scratch.contains(id)
-                    && self.new_inert_id(
-                        id,
-                        versions,
-                        free_edges.get_or_init(|| self.free_edge_slots()),
-                        covered,
-                    ))
-        });
+        self.inert_subtype_admit_scratch.clear();
+        let mut old_covered = true;
+        for &id in self.expanded_scratch.items() {
+            if covered(id)
+                || (!saved_edge_added
+                    && old_free_saved
+                        .as_ref()
+                        .is_some_and(|(_, slots)| slots.contains(id)))
+            {
+                continue;
+            }
+            if !self.old_inert_scratch.contains(id) {
+                old_covered = false;
+                break;
+            }
+            match self.new_inert_class(
+                id,
+                versions,
+                free_edges.get_or_init(|| self.free_edge_slots()),
+                covered,
+            ) {
+                InertClass::Inert => {}
+                InertClass::NeedsSubtypeAdmission => {
+                    self.inert_subtype_admit_scratch.push(id);
+                }
+                InertClass::Read => {
+                    old_covered = false;
+                    break;
+                }
+            }
+        }
         let mut old_edge_ownership: FastMap<SlotId, bool> = FastMap::default();
         if let Some(limit) = self.saved_limit {
             self.seen_faces_scratch.clear();
@@ -4223,63 +4653,55 @@ impl<'a> Binder<'a> {
             }
         }
         let orphan_containers = orphan_containers_pre || !self.orphan_containers.is_empty();
-        let saved_container_touched = had_free_saved
-            && (saved_pre_touched
-                || match container_outcome {
-                    ContainerOutcome::None => false,
-                    ContainerOutcome::Borrowed(body) => {
-                        let slots = &self.containers[&body].slots;
-                        if saved_edge_added {
-                            self.free_saved_edges.items().iter().any(|&id| {
-                                !self.expanded_scratch.contains(id)
-                                    && (slots.binary_search(&id).is_ok()
-                                        || self.live.table_get(id).is_some_and(|record| {
-                                            [3, 5, 8]
-                                                .iter()
-                                                .filter_map(|&f| {
-                                                    record
-                                                        .ref_at(f)
-                                                        .and_then(|s| self.interner.get(s))
-                                                })
-                                                .any(|dep| slots.binary_search(&dep).is_ok())
-                                        }))
-                            })
-                        } else {
-                            sorted_meets_compact_set(slots, &self.free_saved_edges)
-                                || sorted_meets_map(slots, &self.free_saved_edge_deps)
-                        }
+        let saved_container_in_body = had_free_saved
+            && match container_outcome {
+                ContainerOutcome::None => false,
+                ContainerOutcome::Borrowed(body) => {
+                    let slots = &self.containers[&body].slots;
+                    if saved_edge_added {
+                        self.free_saved_edges.items().iter().any(|&id| {
+                            !self.expanded_scratch.contains(id)
+                                && (slots.binary_search(&id).is_ok()
+                                    || self.live.table_get(id).is_some_and(|record| {
+                                        [3, 5, 8]
+                                            .iter()
+                                            .filter_map(|&f| {
+                                                record.ref_at(f).and_then(|s| self.interner.get(s))
+                                            })
+                                            .any(|dep| slots.binary_search(&dep).is_ok())
+                                    }))
+                        })
+                    } else {
+                        sorted_meets_compact_set(slots, &self.free_saved_edges)
+                            || sorted_meets_map(slots, &self.free_saved_edge_deps)
                     }
-                    ContainerOutcome::Multi => {
-                        if saved_edge_added {
-                            self.free_saved_edges.items().iter().any(|&id| {
-                                !self.expanded_scratch.contains(id)
-                                    && (self.container_keys_scratch.contains(id)
-                                        || self.live.table_get(id).is_some_and(|record| {
-                                            [3, 5, 8]
-                                                .iter()
-                                                .filter_map(|&f| {
-                                                    record
-                                                        .ref_at(f)
-                                                        .and_then(|s| self.interner.get(s))
-                                                })
-                                                .any(|dep| {
-                                                    self.container_keys_scratch.contains(dep)
-                                                })
-                                        }))
-                            })
-                        } else {
-                            compact_set_meets_mark(
-                                &self.free_saved_edges,
-                                &self.container_keys_scratch,
-                            ) || meets_map_mark(
+                }
+                ContainerOutcome::Multi => {
+                    if saved_edge_added {
+                        self.free_saved_edges.items().iter().any(|&id| {
+                            !self.expanded_scratch.contains(id)
+                                && (self.container_keys_scratch.contains(id)
+                                    || self.live.table_get(id).is_some_and(|record| {
+                                        [3, 5, 8]
+                                            .iter()
+                                            .filter_map(|&f| {
+                                                record.ref_at(f).and_then(|s| self.interner.get(s))
+                                            })
+                                            .any(|dep| self.container_keys_scratch.contains(dep))
+                                    }))
+                        })
+                    } else {
+                        compact_set_meets_mark(&self.free_saved_edges, &self.container_keys_scratch)
+                            || meets_map_mark(
                                 &self.free_saved_edge_deps,
                                 &self.container_keys_scratch,
                             )
-                        }
                     }
-                });
-        let pre_fallback =
-            orphan_containers || saved_container_touched || wire_changed || !old_covered;
+                }
+            };
+        let saved_free_fallback =
+            saved_container_in_body || (saved_pre_touched && saved_edge_added);
+        let pre_fallback = orphan_containers || saved_free_fallback || wire_changed || !old_covered;
         if pre_fallback {
             self.units.replace_with_transitions(
                 &self.rebuilt_scratch,
@@ -4298,7 +4720,7 @@ impl<'a> Binder<'a> {
             });
             let reason = if orphan_containers {
                 "orphan-container"
-            } else if saved_container_touched {
+            } else if saved_free_fallback {
                 "saved-free-containers"
             } else if saved_ownership_changed {
                 "saved-edge-ownership"
@@ -4313,12 +4735,17 @@ impl<'a> Binder<'a> {
                 fast_containers: false,
             });
         }
+        let saved_free_incremental = old_free_saved.filter(|_| saved_pre_touched);
         self.first_scratch.clone_from(&self.dirty_scratch);
         self.units
             .neighbours_into(&self.dirty_scratch, &mut self.first_scratch);
         self.units
             .slots_into(&self.first_scratch, &mut self.old_first_scratch);
         self.second_scratch.clear();
+        if let Some((_, ref old_free_slots)) = saved_free_incremental {
+            self.units
+                .touching_into(old_free_slots, &mut self.second_scratch);
+        }
         self.units
             .touching_into(&self.old_first_scratch, &mut self.second_scratch);
         self.second_scratch
@@ -4347,6 +4774,40 @@ impl<'a> Binder<'a> {
             .extend(self.new_first_scratch.items().iter().copied());
         self.units
             .touching_into(&self.new_first_scratch, &mut self.second_scratch);
+        let mut saved_free_overflow = false;
+        let mut free_union_slots = Vec::new();
+        if let Some((old_edges, old_free_slots)) = saved_free_incremental {
+            for edge in old_edges {
+                old_edge_ownership.entry(edge).or_insert(false);
+            }
+            let new_free_slots = self.free_edge_slots();
+            let mut union_mark = MarkSet::with_capacity(self.interner.len());
+            for &id in old_free_slots
+                .items()
+                .iter()
+                .chain(new_free_slots.items().iter())
+            {
+                if union_mark.insert(id) {
+                    if self.wires.contains(id)
+                        || self
+                            .container_reverse
+                            .get(id.idx())
+                            .is_some_and(|b| !b.is_empty())
+                    {
+                        saved_free_overflow = true;
+                        break;
+                    }
+                    free_union_slots.push(id);
+                }
+            }
+            if !saved_free_overflow && free_union_slots.len() > 4_096 {
+                saved_free_overflow = true;
+            }
+            if !saved_free_overflow {
+                self.units
+                    .touching_into(&union_mark, &mut self.second_scratch);
+            }
+        }
         self.second_scratch
             .extend(self.first_scratch.items().iter().copied());
         tangled |= self
@@ -4354,6 +4815,34 @@ impl<'a> Binder<'a> {
             .tangled(&self.second_scratch, &mut self.seen_faces_scratch);
         self.units
             .slots_into(&self.second_scratch, &mut self.input_scratch);
+        let had_free_union = !saved_free_overflow && !free_union_slots.is_empty();
+        if had_free_union {
+            self.keys_scratch.extend(free_union_slots.iter().copied());
+            self.input_scratch.extend(free_union_slots.iter().copied());
+            match container_outcome {
+                ContainerOutcome::None => {
+                    self.container_keys_scratch.clear();
+                    self.container_keys_scratch
+                        .extend(free_union_slots.iter().copied());
+                    container_outcome = ContainerOutcome::Multi;
+                }
+                ContainerOutcome::Borrowed(body) => {
+                    self.container_keys_scratch.clear();
+                    self.container_keys_scratch
+                        .extend(self.containers[&body].slots.iter().copied());
+                    self.container_keys_scratch
+                        .extend(free_union_slots.iter().copied());
+                    container_outcome = ContainerOutcome::Multi;
+                }
+                ContainerOutcome::Multi => {
+                    self.container_keys_scratch
+                        .extend(free_union_slots.iter().copied());
+                }
+            }
+            if self.input_scratch.len() > 8_192 {
+                saved_free_overflow = true;
+            }
+        }
         self.units.context_into(
             &self.second_scratch,
             &mut self.seen_faces_scratch,
@@ -4366,7 +4855,14 @@ impl<'a> Binder<'a> {
                 .is_some_and(|record| matches!(record.head(), "edge" | "tedge"))
                 && was_reached == self.units.edge_users_empty(id)
         });
-        let global_dep = !saved_ownership_changed && !tangled && self.global_dependency_check();
+        let global_dep = !saved_ownership_changed
+            && !saved_free_overflow
+            && !tangled
+            && self.global_dependency_check(if had_free_union {
+                Some(&free_union_slots)
+            } else {
+                None
+            });
         let empty_shell = || match container_outcome {
             ContainerOutcome::None => false,
             ContainerOutcome::Borrowed(body) => self.containers[&body].shells.iter().any(|id| {
@@ -4422,6 +4918,8 @@ impl<'a> Binder<'a> {
         };
         let reason = if saved_ownership_changed {
             Some("saved-edge-ownership")
+        } else if saved_free_overflow {
+            Some("saved-free-containers")
         } else if tangled {
             Some("shared-loop-chain")
         } else if global_dep {
@@ -4440,7 +4938,8 @@ impl<'a> Binder<'a> {
                 fast_containers: false,
             });
         }
-        let fast_containers = self.wires.is_empty()
+        let fast_containers = !had_free_union
+            && self.wires.is_empty()
             && match container_outcome {
                 ContainerOutcome::None => true,
                 ContainerOutcome::Borrowed(body) => {
@@ -4523,7 +5022,12 @@ impl<'a> Binder<'a> {
             .items()
             .iter()
             .filter(|&&id| self.live.contains(id))
-            .count();
+            .count()
+            + self
+                .inert_subtype_admit_scratch
+                .iter()
+                .filter(|&&id| !self.input_scratch.contains(id) && self.live.contains(id))
+                .count();
         let container_cost = if prepared.fast_containers {
             0
         } else {
@@ -4548,7 +5052,7 @@ impl<'a> Binder<'a> {
         {
             return Some(Err(OverBudget));
         }
-        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let input_records = self.input_and_admit_records();
         let container = match prepared.container {
             ContainerOutcome::None => ParallelContainerPlan::None,
             ContainerOutcome::Borrowed(body) => {
@@ -4661,6 +5165,31 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// Input records for an incremental decode, including uncovered inert
+    /// records whose subtype references must still be admitted.
+    fn input_and_admit_records(&self) -> Vec<&'a Record> {
+        if self.inert_subtype_admit_scratch.is_empty() {
+            return sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        }
+        let mut records: Vec<(i64, &'a Record)> = self
+            .input_scratch
+            .items()
+            .iter()
+            .chain(
+                self.inert_subtype_admit_scratch
+                    .iter()
+                    .filter(|&&id| !self.input_scratch.contains(id)),
+            )
+            .filter_map(|&id| {
+                self.live
+                    .table_get(id)
+                    .map(|record| (self.interner.slot(id), record))
+            })
+            .collect();
+        records.sort_unstable_by_key(|&(slot, _)| slot);
+        records.into_iter().map(|(_, record)| record).collect()
+    }
+
     /// Every live record, in slot order.
     fn ordered_records(&self) -> Vec<&'a Record> {
         if self.interner.has_overflow() {
@@ -4713,7 +5242,7 @@ impl<'a> Binder<'a> {
                     .with_save_format_version(version),
             );
         }
-        let input_records = sorted_mark_records(&self.input_scratch, &self.live, &self.interner);
+        let input_records = self.input_and_admit_records();
         let Some(part) = decode_record_list(
             ctx,
             &input_records,
@@ -4870,22 +5399,48 @@ impl<'a> Binder<'a> {
 
     /// Whether a record of `input` is a container, or depends on a record
     /// outside `input` that a partial decode of `input` would not see.
-    fn global_dependency_check(&mut self) -> bool {
+    fn global_dependency_check(&mut self, free_union: Option<&[SlotId]>) -> bool {
         let input = &self.input_scratch;
         let second = &self.second_scratch;
         let seen_faces = &mut self.seen_faces_scratch;
         let p1 = compact_set_meets_mark(&self.live.containers_and_wires, input);
         let p2 = !self.free_edge_targets.is_empty()
             && meets_map_mark_filtered(&self.free_edge_targets, input, |id| {
-                self.live
-                    .table_get(id)
-                    .is_some_and(|r| !r.name.ends_with("-attrib"))
+                let Some(r) = self.live.table_get(id) else {
+                    return false;
+                };
+                if r.name.ends_with("-attrib") {
+                    return false;
+                }
+                let slot = self.interner.slot(id);
+                self.live.incoming.get(id.idx()).is_some_and(|owners| {
+                    owners.iter().any(|owner| {
+                        !input.contains(owner)
+                            && self.units.edge_users_empty(owner)
+                            && self.live.table_get(owner).is_some_and(|c| {
+                                matches!(c.head(), "edge" | "tedge") && edge_refers_to(c, slot)
+                            })
+                    })
+                })
             });
         let p3 = !self.free_vertex_targets.is_empty()
             && meets_map_mark_filtered(&self.free_vertex_targets, input, |id| {
-                self.live
-                    .table_get(id)
-                    .is_some_and(|r| !r.name.ends_with("-attrib"))
+                let Some(r) = self.live.table_get(id) else {
+                    return false;
+                };
+                if r.name.ends_with("-attrib") {
+                    return false;
+                }
+                self.live.incoming.get(id.idx()).is_some_and(|owners| {
+                    owners.iter().any(|owner| {
+                        !input.contains(owner)
+                            && self.units.reverse_empty(owner)
+                            && self
+                                .live
+                                .table_get(owner)
+                                .is_some_and(|c| matches!(c.head(), "vertex" | "tvertex"))
+                    })
+                })
             });
         let p4_ref0 = !self.live.non_attrib_ref0_targets.is_empty()
             && compact_set_meets_mark_filtered(&self.live.non_attrib_ref0_targets, input, |id| {
@@ -4894,7 +5449,19 @@ impl<'a> Binder<'a> {
                     .get(&id)
                     .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)))
             });
-        let p4_attr = if p1 || p2 || p3 || p4_ref0 {
+        let p4_free_attr = free_union.is_some_and(|slots| {
+            slots.iter().any(|&id| {
+                self.live
+                    .table_get(id)
+                    .is_some_and(|r| r.name.ends_with("-attrib"))
+                    && self
+                        .live
+                        .incoming
+                        .get(id.idx())
+                        .is_some_and(|owners| owners.iter().any(|owner| !input.contains(owner)))
+            })
+        });
+        let p4_attr = if p1 || p2 || p3 || p4_ref0 || p4_free_attr {
             false
         } else {
             let mut hit = false;
@@ -4927,7 +5494,7 @@ impl<'a> Binder<'a> {
             }
             hit
         };
-        let global = p1 || p2 || p3 || p4_ref0 || p4_attr;
+        let global = p1 || p2 || p3 || p4_ref0 || p4_free_attr || p4_attr;
         #[cfg(test)]
         assert_eq!(global, self.scanned_global_dependency_mark(input));
         global
@@ -4955,6 +5522,9 @@ impl<'a> Binder<'a> {
             }
             let slot = self.interner.slot(id);
             owners.iter().any(|owner| {
+                if input.contains(owner) {
+                    return false;
+                }
                 let Some(candidate) = self.live.table_get(owner) else {
                     return false;
                 };
@@ -4971,7 +5541,7 @@ impl<'a> Binder<'a> {
                     }
                     _ => {}
                 }
-                !input.contains(owner) && candidate.ref_at(0) == Some(slot)
+                candidate.ref_at(0) == Some(slot)
             })
         })
     }
@@ -4998,7 +5568,6 @@ impl<'a> Binder<'a> {
 }
 
 /// Whether field 3, 5 or 8 of an edge record refers to `slot`.
-#[cfg(test)]
 fn edge_refers_to(edge: &Record, slot: i64) -> bool {
     edge.chunks().take(9).enumerate().any(|(field, token)| {
         matches!(field, 3 | 5 | 8)

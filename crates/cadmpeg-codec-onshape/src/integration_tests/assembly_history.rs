@@ -114,11 +114,10 @@ fn decode_with_validation(bytes: &[u8]) -> DecodeResult {
         "{:#?}",
         report.findings
     );
-    crate::test_support::review::validate(
-        crate::test_support::codec()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap(),
-    );
+    let validation =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
+            .unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
     result
 }
 
@@ -372,7 +371,11 @@ fn names_from_step<'a>(
     view: cadmpeg_core::decode::View<'a>,
 ) -> Result<cadmpeg_ir::codec::Decoded, cadmpeg_core::CodecError> {
     use cadmpeg_ir::codec::CodecBackend;
-    let mut decoded = cadmpeg_codec_step::StepCodec::default().decode_impl(ctx, view)?;
+    let mut decoded = cadmpeg_codec_step::StepCodec::default().decode_impl(
+        ctx,
+        cadmpeg_ir::codec::Codec::native_token(&cadmpeg_codec_step::StepCodec::default()),
+        view,
+    )?;
     for (body, name) in decoded.ir.geometry.bodies.iter_mut().zip(["left", "right"]) {
         body.name = Some(name.into());
     }

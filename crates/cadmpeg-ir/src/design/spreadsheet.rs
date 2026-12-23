@@ -100,6 +100,8 @@ impl Serialize for Spreadsheet {
     }
 }
 
+/// One sheet and its ordered cell and layout state. The feature whose
+/// operation names the sheet owns it.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "Spreadsheet"))]
@@ -264,12 +266,17 @@ pub(crate) fn check_layout(
             }
         }
     }
-    for (index, range) in merged_ranges.iter().enumerate() {
+    let mut sorted: Vec<_> = merged_ranges.iter().collect();
+    for range in &sorted {
         if !addresses.contains(&range.start()) {
             return Err("merged range start has no cell".into());
         }
-        if merged_ranges[..index]
+    }
+    sorted.sort_unstable_by_key(|range| range.start().row());
+    for (index, range) in sorted.iter().enumerate() {
+        if sorted[index + 1..]
             .iter()
+            .take_while(|other| other.start().row() <= range.end().row())
             .any(|other| ranges_overlap(other, range))
         {
             return Err("merged ranges overlap".into());
@@ -339,7 +346,9 @@ pub struct SpreadsheetDimension {
 #[cfg_attr(feature = "schema", schemars(rename = "SpreadsheetDimension"))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SpreadsheetDimensionWire {
+    /// Row number of a height, or column letters of a width.
     name: String,
+    /// Display size in source UI pixels.
     pixels: u32,
 }
 

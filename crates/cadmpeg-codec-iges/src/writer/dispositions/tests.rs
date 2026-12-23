@@ -111,7 +111,7 @@ fn check(
         losses,
         appearances,
     } = &checked;
-    let namespace = source.native.namespace("iges").unwrap();
+    let namespace = source.native.namespace_any("iges").unwrap();
     let arenas = namespace.arenas();
     let of = |arena: &str, id: &str| native.disposition("iges", arena, id);
     for (arena, records) in arenas {
@@ -186,6 +186,10 @@ fn check(
         .filter(|(_, disposition, _)| *disposition == NativeDisposition::Regenerated)
         .flat_map(|(_, _, facts)| facts.keys())
         .collect::<BTreeSet<_>>();
+    let claimed_facts = source_facts.claimed(claimed.iter().copied());
+    let written_facts = output_facts.buckets(Compared::Regenerated);
+    let stated_source = source_facts.buckets(Compared::Dropped);
+    let stated_output = output_facts.buckets(Compared::Dropped);
     let entity_charged = |id: &str| {
         readback::decoded_from(id).is_some_and(|sequence| charged.entities.contains(&sequence))
     };
@@ -199,10 +203,7 @@ fn check(
             }
             let absent = facts
                 .iter()
-                .filter(|(_, fact)| {
-                    output_facts.count(fact, Compared::Regenerated)
-                        < source_facts.count_among(fact, claimed.iter().copied())
-                })
+                .filter(|(_, fact)| written_facts.count(fact) < claimed_facts.count(fact))
                 .map(|(id, _)| id.as_str())
                 .collect::<Vec<_>>();
             if absent.len() == facts.len() {
@@ -219,10 +220,9 @@ fn check(
             }
         } else {
             dropped += 1;
-            let changed = facts.values().any(|fact| {
-                output_facts.count(fact, Compared::Dropped)
-                    < source_facts.count(fact, Compared::Dropped)
-            });
+            let changed = facts
+                .values()
+                .any(|fact| stated_output.count(fact) < stated_source.count(fact));
             if !facts.is_empty() && !changed {
                 failures.push(format!(
                     "{name} {id} Dropped, every fact reads back: {:?}",
@@ -256,16 +256,18 @@ fn check(
             readback::color_values(source),
         ),
     ] {
-        let entity_written = |id: &str| {
-            arenas
-                .get(arena)
-                .into_iter()
-                .flatten()
-                .find(|record| record.id() == id)
-                .and_then(|record| record.field("source_entity"))
-                .and_then(|source| entity_dispositions.get(source.as_str()?).copied())
-                == Some(NativeDisposition::Regenerated)
-        };
+        let entity_written = arenas
+            .get(arena)
+            .into_iter()
+            .flatten()
+            .filter(|record| {
+                record
+                    .field("source_entity")
+                    .and_then(|source| entity_dispositions.get(source.as_str()?).copied())
+                    == Some(NativeDisposition::Regenerated)
+            })
+            .map(cadmpeg_ir::NativeRecord::id)
+            .collect::<BTreeSet<_>>();
         for (id, value) in &stated {
             match of(arena, id) {
                 NativeDisposition::Regenerated if !readback::holds(written.values(), value) => {
@@ -274,7 +276,7 @@ fn check(
                     ));
                 }
                 NativeDisposition::Dropped
-                    if entity_written(id)
+                    if entity_written.contains(id.as_str())
                         && readback::tally(written.values(), value)
                             >= readback::tally(stated.values(), value) =>
                 {
@@ -354,18 +356,17 @@ fn check(
             }
         }
     }
+    let owners = card_owners(namespace);
     for card in arenas.get("cards").into_iter().flatten() {
         let section = card.field("section").unwrap();
         let section = section.as_str().unwrap();
         let sequence = card.field("sequence").and_then(|value| value.as_u64());
         let expected = match (section, sequence) {
             ("global" | "terminate", _) => NativeDisposition::Regenerated,
-            ("directory" | "parameter", Some(sequence)) => {
-                match card_owner(namespace, section, sequence) {
-                    Some(owner) => entity_dispositions[&owner],
-                    None => NativeDisposition::Dropped,
-                }
-            }
+            ("directory" | "parameter", Some(sequence)) => match owners.get(&(section, sequence)) {
+                Some(owner) => entity_dispositions[*owner],
+                None => NativeDisposition::Dropped,
+            },
             _ => NativeDisposition::Dropped,
         };
         if of("cards", card.id()) != expected {
@@ -375,27 +376,47 @@ fn check(
     Ok((regenerated, dropped))
 }
 
-/// The entity record whose Directory entry or Parameter Data holds the card
-/// `sequence` of `section`.
-fn card_owner(
+/// Assign only existing cards, preserving the first owner for overlapping ranges.
+fn card_owners(
     namespace: &cadmpeg_ir::native::NativeNamespace,
-    section: &str,
-    sequence: u64,
-) -> Option<String> {
-    namespace
-        .arenas()
-        .get("entities")?
-        .iter()
-        .find_map(|record| {
-            let field = |name: &str| record.field(name).and_then(|value| value.as_u64());
-            let (start, count) = match section {
-                "directory" => (field("directory_sequence")?, 2),
-                _ => (field("parameter_start")?, field("parameter_line_count")?),
+) -> BTreeMap<(&'static str, u64), &str> {
+    let arenas = namespace.arenas();
+    let mut pending = BTreeSet::new();
+    for card in arenas.get("cards").into_iter().flatten() {
+        let section = match card.field("section").unwrap().as_str() {
+            Some("directory") => "directory",
+            Some("parameter") => "parameter",
+            _ => continue,
+        };
+        if let Some(sequence) = card.field("sequence").and_then(|value| value.as_u64()) {
+            pending.insert((section, sequence));
+        }
+    }
+    let mut owners = BTreeMap::new();
+    for record in arenas.get("entities").into_iter().flatten() {
+        let field = |name: &str| record.field(name).and_then(|value| value.as_u64());
+        for (section, start, count) in [
+            ("directory", field("directory_sequence"), Some(2)),
+            (
+                "parameter",
+                field("parameter_start"),
+                field("parameter_line_count"),
+            ),
+        ] {
+            let Some((start, count)) = start.zip(count) else {
+                continue;
             };
-            (start..start.checked_add(count)?)
-                .contains(&sequence)
-                .then(|| record.id().to_owned())
-        })
+            let Some(end) = start.checked_add(count) else {
+                continue;
+            };
+            let range = (section, start)..(section, end);
+            while let Some(key) = pending.range(range.clone()).next().copied() {
+                pending.remove(&key);
+                owners.insert(key, record.id());
+            }
+        }
+    }
+    owners
 }
 
 /// A shell whose Directory colour names a Type 314 with a name, and whose
@@ -490,7 +511,7 @@ fn a_named_body_colour_and_a_body_name_read_back() {
         checked
             .output
             .native
-            .namespace("iges")
+            .namespace_any("iges")
             .unwrap()
             .arenas()
             .get("entities")
@@ -500,7 +521,11 @@ fn a_named_body_colour_and_a_body_name_read_back() {
             .count(),
         1
     );
-    let global = crate::writer::source_global::source_global_bytes(&checked.output).unwrap();
+    let global = crate::writer::source_global::source_global_bytes(
+        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+        &checked.output,
+    )
+    .unwrap();
     assert!(
         matches!(
             crate::global::source_fields(&global).unwrap().get(19),
@@ -600,7 +625,7 @@ fn charges_naming(
 /// The fallback colour number of each colour definition record of `ir`.
 fn fallback_numbers(ir: &cadmpeg_ir::CadIr) -> Vec<Option<i64>> {
     ir.native
-        .namespace("iges")
+        .namespace_any("iges")
         .and_then(|namespace| namespace.arenas().get("colors"))
         .into_iter()
         .flatten()
@@ -680,7 +705,7 @@ fn an_edited_colour_definition_is_charged_for_its_colour_number() {
 /// `ir`.
 fn percents(ir: &cadmpeg_ir::CadIr) -> Vec<[Option<f64>; 3]> {
     ir.native
-        .namespace("iges")
+        .namespace_any("iges")
         .and_then(|namespace| namespace.arenas().get("colors"))
         .into_iter()
         .flatten()
@@ -1109,7 +1134,11 @@ fn a_curve_endpoint_does_not_resolve_to_the_curve() {
         .unwrap()
         .ir()
         .clone();
-    let sources = Sources::new(&ir, ir.native.namespace("iges").unwrap());
+    let sources = Sources::new(
+        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+        &ir,
+        ir.native.namespace_any("iges").unwrap(),
+    );
     let curve = &ir.geometry.curves[0].id;
     assert_eq!(sources.resolve(curve.as_str()), Some(1));
     for id in [

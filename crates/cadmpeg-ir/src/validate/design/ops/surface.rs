@@ -416,14 +416,7 @@ pub(super) fn check_mesh(
                 );
             }
         }
-        MeshKind::Section { sketch }
-            if !index
-                .ir
-                .design
-                .sketches
-                .iter()
-                .any(|record| &record.id == sketch) =>
-        {
+        MeshKind::Section { sketch } if !index.sketches.contains_key(sketch.as_str()) => {
             error(
                 findings,
                 site.entity,

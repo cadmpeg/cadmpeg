@@ -87,7 +87,9 @@ pub(super) struct ProductPrereqs {
     /// Freedoms and limits of the joints whose motion records carry them.
     pub(super) design_joint_motions: Vec<crate::records::feature::joint_motion::DesignJointMotion>,
     /// Records of freedom entries that bind no joint record.
-    pub(super) design_unbound_motions: Vec<crate::design::decode::joint_motion::UnboundMotion>,
+    pub(super) design_unbound_motions: Vec<crate::design::decode::joint_motion::SkippedMotion>,
+    pub(super) design_ungrammatical_motions:
+        Vec<crate::design::decode::joint_motion::SkippedMotion>,
     /// Occurrences that hidden-occurrence records name.
     pub(super) design_hidden_occurrences:
         Vec<crate::records::hidden_occurrences::DesignHiddenOccurrence>,
@@ -168,6 +170,7 @@ impl ProductPrereqs {
             design_work_plane_inferred_axes: _,
             design_joint_motions,
             design_unbound_motions: _,
+            design_ungrammatical_motions: _,
             design_hidden_occurrences,
             design_feature_timelines,
             design_new_components,
@@ -230,11 +233,20 @@ fn decode_history_index(
 ) -> Result<Vec<crate::history_records::AsmHistory>, CodecError> {
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let headers = crate::history::map_headers(&breps, |brep| {
+        if let Some(cached) = &brep.cached_history_header {
+            return Ok(match cached {
+                container::CachedHistoryHeader::Decoded(header) => Some(
+                    crate::history::history_from_cached_header(header, &brep.name),
+                ),
+                container::CachedHistoryHeader::Absent => None,
+            });
+        }
         scan.with_entry_bytes(&brep.name, |bytes| {
-            Ok(crate::history::decode_header_index(
+            Ok(crate::history::decode_header_index_from(
                 bytes,
                 &brep.name,
                 history_ref_width(brep),
+                brep.history_boundary.unwrap_or(0),
             ))
         })
     });
@@ -257,7 +269,6 @@ fn read(
         history_index,
         primary_given_up,
         recipes,
-        materials,
         types,
         parameters,
         headers,
@@ -286,11 +297,10 @@ fn read(
         } else {
             Ok(Vec::new())
         });
-        let primary_given_up = scan_on!(11, || {
+        let primary_given_up = scan_on!(2, || {
             crate::design::decode::meta::primary_frames_given_up(scan)
         });
-        let materials = scan_on!(1, || crate::materials::decode_design_assignments(scan));
-        let types = scan_on!(2, || crate::design::decode::meta::decode_types(scan));
+        let types = scan_on!(1, || crate::design::decode::meta::decode_types(scan));
         let recipes = scan_on!(3, || if geometry_only {
             Ok(Vec::new())
         } else {
@@ -337,7 +347,6 @@ fn read(
             history_index(),
             primary_given_up(),
             recipes(),
-            materials(),
             types(),
             parameters(),
             headers(),
@@ -351,7 +360,6 @@ fn read(
     let history_index = history_index?;
     let primary_given_up = primary_given_up?;
     let construction_recipes = recipes?;
-    let design_material_assignments = materials?;
     let design_types = types?;
     let crate::design::decode::parameters::DecodedParameters {
         parameters: design_parameters,
@@ -426,48 +434,45 @@ fn read(
         },
         mode,
     )?;
-    let ((design_joint_motions, design_unbound_motions), admit_inputs) =
-        crate::scoped::scope(|scope| {
-            let scopes_ref = &design_parameter_scopes;
-            let types_ref = &design_types;
-            let joint_handle = (workers > 1 && !geometry_only).then(|| {
-                scope.spawn(move || {
-                    crate::design::decode::joint_motion::decode_joint_motions(
-                        scan, scopes_ref, types_ref,
-                    )
-                })
-            });
-            let admit_inputs = if !geometry_only
-                && (full_design
-                    || crate::design::decode::scopes::parameter_scope::has_duplicate_scope_keys(
-                        &design_parameter_scopes,
-                    )) {
-                let history_index = if full_design {
-                    history_index
-                } else {
-                    decode_history_index(scan)?
-                };
-                let primary_frames =
-                    crate::design::decode::scopes::parameter_scope::design_primary_frame_offsets(
-                        scan,
-                    )?;
-                Some((history_index, primary_frames))
-            } else {
-                None
-            };
-            let motions = match joint_handle {
-                Some(handle) => handle
-                    .join()
-                    .unwrap_or_else(|error| std::panic::resume_unwind(error))?,
-                None if geometry_only => (Vec::new(), Vec::new()),
-                None => crate::design::decode::joint_motion::decode_joint_motions(
-                    scan,
+    let (joint_motions, admit_inputs) = crate::scoped::scope(|scope| {
+        let scopes_ref = &design_parameter_scopes;
+        let types_ref = &design_types;
+        let joint_handle = (workers > 1 && !geometry_only).then(|| {
+            scope.spawn(move || {
+                crate::design::decode::joint_motion::decode_joint_motions(
+                    scan, scopes_ref, types_ref,
+                )
+            })
+        });
+        let admit_inputs = if !geometry_only
+            && (full_design
+                || crate::design::decode::scopes::parameter_scope::has_duplicate_scope_keys(
                     &design_parameter_scopes,
-                    &design_types,
-                )?,
+                )) {
+            let history_index = if full_design {
+                history_index
+            } else {
+                decode_history_index(scan)?
             };
-            Ok::<_, CodecError>((motions, admit_inputs))
-        })?;
+            let primary_frames =
+                crate::design::decode::scopes::parameter_scope::design_primary_frame_offsets(scan)?;
+            Some((history_index, primary_frames))
+        } else {
+            None
+        };
+        let motions = match joint_handle {
+            Some(handle) => handle
+                .join()
+                .unwrap_or_else(|error| std::panic::resume_unwind(error))?,
+            None if geometry_only => crate::design::decode::joint_motion::JointMotions::default(),
+            None => crate::design::decode::joint_motion::decode_joint_motions(
+                scan,
+                &design_parameter_scopes,
+                &design_types,
+            )?,
+        };
+        Ok::<_, CodecError>((motions, admit_inputs))
+    })?;
     let design_superseded_scope_envelopes =
         if let Some((history_index, primary_frames)) = admit_inputs {
             crate::design::decode::scopes::parameter_scope::admit_history_bound_scope_variants(
@@ -551,7 +556,7 @@ fn read(
     Ok(ProductPrereqs {
         given_up,
         construction_recipes,
-        design_material_assignments,
+        design_material_assignments: Vec::new(),
         design_types,
         design_parameters,
         design_parameter_unparsed,
@@ -576,8 +581,9 @@ fn read(
         design_sheet_metal_settings,
         design_sheet_metal_settings_given_up,
         design_work_plane_inferred_axes,
-        design_joint_motions,
-        design_unbound_motions,
+        design_joint_motions: joint_motions.motions,
+        design_unbound_motions: joint_motions.unbound,
+        design_ungrammatical_motions: joint_motions.ungrammatical,
         design_hidden_occurrences,
         design_feature_timelines,
         design_new_components,

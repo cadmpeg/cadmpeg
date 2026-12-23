@@ -25,6 +25,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -47,7 +48,7 @@ use self::solved::{Arrangement, DisplayPlacements};
 mod joints;
 mod mates;
 mod mirror;
-mod native;
+pub(crate) mod native;
 mod solved;
 
 /// Section that holds the component instance tree.
@@ -114,28 +115,35 @@ impl AssemblyProjection {
     pub(crate) fn apply(
         mut self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         decoded: &mut Decoded,
     ) -> Result<(), CodecError> {
         let mut bodiless = Vec::new();
-        for (definition, site, name) in &self.virtual_sites {
-            let tail = format!("@{site}");
-            let bodies = decoded
-                .ir
-                .geometry
-                .bodies
-                .iter()
-                .filter(|body| body.id.as_str().ends_with(&tail))
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>();
-            if bodies.is_empty() {
-                bodiless.push(name.clone());
+        if !self.virtual_sites.is_empty() {
+            let mut sites = BTreeMap::new();
+            for (_, site, _) in &self.virtual_sites {
+                sites.entry(site.as_str()).or_insert_with(Vec::new);
             }
-            if let Some(target) = self
-                .definitions
-                .iter_mut()
-                .find(|candidate| &candidate.id == definition)
-            {
-                target.bodies = bodies;
+            for body in &decoded.ir.geometry.bodies {
+                let id = body.id.as_str();
+                for (at, _) in id.match_indices('@') {
+                    if let Some(bodies) = sites.get_mut(&id[at + 1..]) {
+                        bodies.push(body.id.clone());
+                    }
+                }
+            }
+            let mut targets = BTreeMap::new();
+            for target in &mut self.definitions {
+                targets.entry(&target.id).or_insert(&mut target.bodies);
+            }
+            for (definition, site, name) in &self.virtual_sites {
+                let bodies = &sites[site.as_str()];
+                if bodies.is_empty() {
+                    bodiless.push(name.clone());
+                }
+                if let Some(target) = targets.get_mut(definition) {
+                    (**target).clone_from(bodies);
+                }
             }
         }
         if !bodiless.is_empty() {
@@ -169,7 +177,7 @@ impl AssemblyProjection {
             decoded
                 .ir
                 .native
-                .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+                .own_mut(token)
                 .set_arena(ctx, "assembly_links", &self.links)?;
         }
         if !ctx.wants_native("sldprt") {
@@ -186,7 +194,7 @@ impl AssemblyProjection {
             decoded
                 .ir
                 .native
-                .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+                .own_mut(token)
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
         }
         if let Some(root) = root {
@@ -377,10 +385,14 @@ fn listed_mirrors(
 type NamedPayloads<'a> = BTreeMap<String, Option<&'a [u8]>>;
 
 fn keep_payload<'a>(payloads: &mut NamedPayloads<'a>, name: &str, payload: &'a [u8]) {
-    let kept = payloads.entry(name.to_string()).or_insert(Some(payload));
-    if *kept != Some(payload) {
-        *kept = None;
-    }
+    payloads
+        .entry(name.to_string())
+        .and_modify(|kept| {
+            if *kept != Some(payload) {
+                *kept = None;
+            }
+        })
+        .or_insert(Some(payload));
 }
 
 /// The mirror streams of configuration `index`, or of the only configuration
@@ -807,9 +819,11 @@ fn walk_mate_list(
     else {
         return Ok(None);
     };
-    let Some(version) =
-        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config)
-    else {
+    let Some(version) = crate::carchive::walk_version(
+        crate::container::declared_sw_version(scan),
+        config,
+        crate::container::storage_sw_version(scan),
+    ) else {
         return Ok(None);
     };
     let Some(Ok((map, _))) =

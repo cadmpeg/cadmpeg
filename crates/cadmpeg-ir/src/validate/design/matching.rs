@@ -329,6 +329,9 @@ pub(super) struct Matcher<'a> {
     states: StatesRef<'a>,
     state: StateKey<'a>,
     entries: BTreeMap<&'a str, Entry>,
+    names: BTreeMap<TopoName, BTreeSet<&'a str>>,
+    face_edges: OnceCell<HashMap<&'a str, Vec<&'a str>>>,
+    face_vertices: OnceCell<HashMap<&'a str, Vec<&'a str>>>,
     topology: OnceCell<Option<StateTopology<'a>>>,
 }
 
@@ -342,7 +345,7 @@ impl<'a> Matcher<'a> {
     /// The matcher of a stored state. `None` where an evaluation's chain of
     /// bases does not resolve, which the evaluation rules report.
     fn new(states: StatesRef<'a>, state: &Stored<'a>) -> Option<Self> {
-        let (entries, key) = match state {
+        let (entries, key): (BTreeMap<_, _>, _) = match state {
             Stored::Extents(extents) => (
                 states
                     .extent_table(extents)
@@ -364,9 +367,19 @@ impl<'a> Matcher<'a> {
                 StateKey::Evaluation(evaluation),
             ),
         };
+        let mut names = BTreeMap::new();
+        for (&id, entry) in &entries {
+            names
+                .entry(entry.stripped.clone())
+                .or_insert_with(BTreeSet::new)
+                .insert(id);
+        }
         Some(Self {
             states,
             state: key,
+            names,
+            face_edges: OnceCell::new(),
+            face_vertices: OnceCell::new(),
             entries,
             topology: OnceCell::new(),
         })
@@ -377,6 +390,7 @@ impl<'a> Matcher<'a> {
         self.topology
             .get_or_init(|| match &self.state {
                 StateKey::Extents(extents) => {
+                    let extents: HashSet<_> = extents.iter().copied().collect();
                     let extents: Vec<&Extent<'a>> = self
                         .states
                         .extents
@@ -401,12 +415,7 @@ impl<'a> Matcher<'a> {
     /// The entities `name` matches in the state by the rule of §5.7.
     pub(super) fn matched(&self, name: &TopoName) -> BTreeSet<&'a str> {
         let target = stripped(name);
-        let mut candidates: BTreeSet<&'a str> = self
-            .entries
-            .iter()
-            .filter(|(_, entry)| entry.stripped == target)
-            .map(|(entity, _)| *entity)
-            .collect();
+        let mut candidates = self.names.get(&target).cloned().unwrap_or_default();
         match name {
             TopoName::Bounded { faces, .. } => {
                 candidates.extend(self.bounded_candidates(faces));
@@ -462,12 +471,41 @@ impl<'a> Matcher<'a> {
         if faces.is_empty() {
             return topology.edges.keys().copied().collect();
         }
-        let sides: Vec<BTreeSet<&'a str>> = faces.iter().map(|face| self.matched(face)).collect();
-        topology
-            .edge_faces
+        self.incident(faces, &topology.edge_faces, &self.face_edges)
+    }
+
+    fn incident(
+        &self,
+        faces: &BTreeSet<TopoName>,
+        adjacency: &HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
+        reverse: &OnceCell<HashMap<&'a str, Vec<&'a str>>>,
+    ) -> Vec<&'a str> {
+        let mut sides: Vec<_> = faces.iter().map(|face| self.matched(face)).collect();
+        sides.sort_by_key(BTreeSet::len);
+        let Some((first, rest)) = sides.split_first() else {
+            return Vec::new();
+        };
+        let reverse = reverse.get_or_init(|| {
+            let mut map = HashMap::new();
+            for (&entity, adjacent) in adjacency {
+                for &face in adjacent {
+                    map.entry(face).or_insert_with(Vec::new).push(entity);
+                }
+            }
+            map
+        });
+        let candidates: BTreeSet<_> = first
             .iter()
-            .filter(|(_, beside)| sides.iter().all(|side| !side.is_disjoint(beside)))
-            .map(|(edge, _)| *edge)
+            .filter_map(|face| reverse.get(face))
+            .flatten()
+            .copied()
+            .collect();
+        candidates
+            .into_iter()
+            .filter(|entity| {
+                rest.iter()
+                    .all(|side| !side.is_disjoint(&adjacency[entity]))
+            })
             .collect()
     }
 
@@ -476,18 +514,12 @@ impl<'a> Matcher<'a> {
         let Some(topology) = self.topology() else {
             return Vec::new();
         };
-        let sides: Vec<BTreeSet<&'a str>> = faces.iter().map(|face| self.matched(face)).collect();
-        topology
-            .vertices
-            .keys()
-            .copied()
-            .filter(|vertex| {
-                let at = topology.vertex_faces.get(vertex);
-                sides
-                    .iter()
-                    .all(|side| at.is_some_and(|at| !side.is_disjoint(at)))
-            })
-            .collect()
+        if faces.is_empty() {
+            return topology.vertices.keys().copied().collect();
+        }
+        let mut vertices = self.incident(faces, &topology.vertex_faces, &self.face_vertices);
+        vertices.retain(|vertex| topology.vertices.contains_key(vertex));
+        vertices
     }
 }
 

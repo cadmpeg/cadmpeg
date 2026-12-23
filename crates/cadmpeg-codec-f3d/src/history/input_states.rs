@@ -12,14 +12,17 @@ use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::binding_histories::{history_state_indexes, visit_states_oldest_first};
+use plain_edges::PlainEdges;
+
+use super::binding_histories::{
+    history_state_indexes, visit_histories_with_topology, BindingHistories,
+};
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::states::{
     bound_scope_history, effective_scope_previous_history_state_id, unique_history_state,
     unique_history_state_pair,
 };
-use crate::history_records::{
-    AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory,
-};
+use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistory};
 use crate::ids::native_stream;
 use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -89,46 +92,138 @@ pub(crate) fn bind(
                 continue;
             };
             let first = first == Some(state_id);
-            jobs.push((history, state, (position, state_id, first, entities)));
+            let beveled = scope.kind() == DesignFeatureKind::Chamfer;
+            jobs.push((
+                history,
+                state,
+                (position, state_id, first, entities, beveled),
+            ));
         }
     }
     for scope in scopes.iter_mut() {
         scope.input_states.clear();
     }
+    let collected = visit_histories_with_topology(
+        BindingHistories::Shared(histories),
+        jobs,
+        true,
+        |_all,
+         _history_idx,
+         _state_idx,
+         topology,
+         group,
+         out: &mut Vec<(usize, DesignInputState, u64)>| {
+            let empty_topo = topology.bodies.is_empty()
+                && topology.faces.is_empty()
+                && topology.edges.is_empty()
+                && topology.vertices.is_empty();
+            let mut wanted_faces = FastSet::default();
+            let mut wanted_edges = FastSet::default();
+            for (_, _, _, entities, _) in &group {
+                for &(kind, slot) in entities {
+                    match kind {
+                        DesignGroupEntity::Face => {
+                            wanted_faces.insert(slot);
+                        }
+                        DesignGroupEntity::Edge => {
+                            wanted_edges.insert(slot);
+                        }
+                    }
+                }
+            }
+            if wanted_faces.is_empty() && wanted_edges.is_empty() {
+                for (position, state_id, first, _, _) in group {
+                    let empty = first && empty_topo;
+                    if empty {
+                        out.push((
+                            position,
+                            DesignInputState {
+                                state_id,
+                                empty,
+                                entities: Vec::new(),
+                            },
+                            0,
+                        ));
+                    }
+                }
+                return;
+            }
+            let live_faces: FastSet<i64> = topology
+                .faces
+                .iter()
+                .copied()
+                .filter(|slot| wanted_faces.contains(slot))
+                .collect();
+            let live_edges: FastSet<i64> = topology
+                .edges
+                .iter()
+                .copied()
+                .filter(|slot| wanted_edges.contains(slot))
+                .collect();
+            let face_rows = fast_rows(&topology.face_samples, |s| s.face, &live_faces);
+            let edge_rows = fast_rows(&topology.edge_samples, |s| s.edge, &live_edges);
+            let end_rows = fast_rows(&topology.edge_vertices, |e| e.edge, &live_edges);
+            let vertices: FastSet<i64> = end_rows
+                .values()
+                .flat_map(|e| [e.start_vertex, e.end_vertex])
+                .collect();
+            let carriers = fast_rows(&topology.vertex_points, |b| b.entity, &vertices);
+            let points: FastSet<i64> = carriers.values().map(|b| b.carrier).collect();
+            let positions = fast_rows(&topology.point_positions, |p| p.point, &points);
+            let vertex_pos = |vertex: &i64| {
+                FinitePoint3::new(positions.get(&carriers.get(vertex)?.carrier)?.position)
+            };
+            let plain = group
+                .iter()
+                .any(|(_, _, _, _, beveled)| *beveled)
+                .then(|| PlainEdges::new(topology));
+            for (position, state_id, first, entities, beveled) in group {
+                let plain = plain.as_ref().filter(|_| beveled);
+                let empty = first && empty_topo;
+                let resolved: Vec<DesignInputEntity> = entities
+                    .iter()
+                    .filter_map(|&(kind, slot)| match kind {
+                        DesignGroupEntity::Edge => {
+                            let ends = end_rows.get(&slot).and_then(|ends| {
+                                Some([
+                                    vertex_pos(&ends.start_vertex)?,
+                                    vertex_pos(&ends.end_vertex)?,
+                                ])
+                            });
+                            let is_plain = plain.is_some_and(|plain| plain.contains(slot));
+                            edge(edge_rows.get(&slot)?, ends, is_plain)
+                        }
+                        DesignGroupEntity::Face => Some(face(face_rows.get(&slot)?)),
+                    })
+                    .collect();
+                let charge: u64 = resolved.iter().map(copied).sum();
+                if empty || !resolved.is_empty() || charge > 0 {
+                    out.push((
+                        position,
+                        DesignInputState {
+                            state_id,
+                            empty,
+                            entities: resolved,
+                        },
+                        charge,
+                    ));
+                }
+            }
+        },
+    );
+    let mut staged: Vec<(usize, DesignInputState, u64)> = collected.into_iter().flatten().collect();
+    staged.sort_by_key(|(position, state, _)| (*position, state.state_id));
     let mut charged = Ok(());
-    visit_states_oldest_first(histories, jobs, |history, state, job| {
+    for (position, state, charge) in staged {
+        charged = ctx.charge_entities(charge, "copy F3D input state entities");
         if charged.is_err() {
-            return;
+            break;
         }
-        let (position, state_id, first, entities) = job;
-        let Some(topology) = history.topology(state) else {
-            return;
-        };
-        let empty = first
-            && topology.bodies.is_empty()
-            && topology.faces.is_empty()
-            && topology.edges.is_empty()
-            && topology.vertices.is_empty();
-        let entities = held(&topology, &entities);
-        charged = ctx.charge_entities(
-            entities.iter().map(copied).sum(),
-            "copy F3D input state entities",
-        );
-        if charged.is_err() {
-            return;
-        }
-        if empty || !entities.is_empty() {
+        if state.empty || !state.entities.is_empty() {
             if let Some(scope) = scopes.get_mut(position) {
-                scope.input_states.push(DesignInputState {
-                    state_id,
-                    empty,
-                    entities,
-                });
+                scope.input_states.push(state);
             }
         }
-    });
-    for scope in scopes {
-        scope.input_states.sort_by_key(|state| state.state_id);
     }
     charged
 }
@@ -430,50 +525,21 @@ fn requests(
     requests
 }
 
-/// The entities of `requested` that `topology` holds, in their order.
-fn held(
-    topology: &AsmHistoricalTopology,
-    requested: &BTreeSet<(DesignGroupEntity, i64)>,
-) -> Vec<DesignInputEntity> {
-    let slots = |of, held: &[i64]| {
-        let held = held.iter().filter(|slot| requested.contains(&(of, **slot)));
-        held.copied().collect::<BTreeSet<_>>()
-    };
-    let faces = slots(DesignGroupEntity::Face, &topology.faces);
-    let edges = slots(DesignGroupEntity::Edge, &topology.edges);
-    let faces = rows(&topology.face_samples, |sample| sample.face, &faces);
-    let samples = rows(&topology.edge_samples, |sample| sample.edge, &edges);
-    let ends = rows(&topology.edge_vertices, |ends| ends.edge, &edges);
-    let vertices = ends
-        .values()
-        .flat_map(|ends| [ends.start_vertex, ends.end_vertex])
-        .collect();
-    let carriers = rows(&topology.vertex_points, |binding| binding.entity, &vertices);
-    let points = carriers.values().map(|binding| binding.carrier).collect();
-    let positions = rows(&topology.point_positions, |held| held.point, &points);
-    let position =
-        |vertex| FinitePoint3::new(positions.get(&carriers.get(vertex)?.carrier)?.position);
-    let entity = |&(entity, slot): &(DesignGroupEntity, i64)| match entity {
-        DesignGroupEntity::Edge => {
-            let ends = ends.get(&slot).and_then(|ends| {
-                Some([position(&ends.start_vertex)?, position(&ends.end_vertex)?])
-            });
-            edge(samples.get(&slot)?, ends)
-        }
-        DesignGroupEntity::Face => Some(face(faces.get(&slot)?)),
-    };
-    requested.iter().filter_map(entity).collect()
-}
-
 /// The first row of each key of `wanted`.
-fn rows<'a, T>(
+fn fast_rows<'a, T>(
     rows: &'a [T],
     key: impl Fn(&T) -> i64,
-    wanted: &BTreeSet<i64>,
-) -> HashMap<i64, &'a T> {
-    let mut found = HashMap::new();
-    for row in rows.iter().filter(|row| wanted.contains(&key(row))) {
-        found.entry(key(row)).or_insert(row);
+    wanted: &FastSet<i64>,
+) -> FastMap<i64, &'a T> {
+    let mut found = FastMap::default();
+    if wanted.is_empty() {
+        return found;
+    }
+    for row in rows {
+        let k = key(row);
+        if wanted.contains(&k) {
+            found.entry(k).or_insert(row);
+        }
     }
     found
 }
@@ -495,12 +561,14 @@ fn face(sample: &AsmHistoricalFaceSample) -> DesignInputEntity {
             ..Witness::default()
         },
         reversed: sample.reversed,
+        plain_edge: false,
     }
 }
 
 fn edge(
     sample: &AsmHistoricalEdgeSample,
     endpoints: Option<[FinitePoint3; 2]>,
+    plain_edge: bool,
 ) -> Option<DesignInputEntity> {
     Some(DesignInputEntity {
         entity: DesignGroupEntity::Edge,
@@ -512,8 +580,10 @@ fn edge(
             ..Witness::default()
         },
         reversed: false,
+        plain_edge,
     })
 }
 
+mod plain_edges;
 #[cfg(test)]
 mod tests;

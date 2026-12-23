@@ -690,7 +690,7 @@ impl GivenUpPart {
         let retained = RetainedSourceRecord::from_bytes(
             SourceOwner::from(stream.clone()),
             0,
-            RetainedBytes::Inline { data: text },
+            RetainedBytes::Inline { data: text.into() },
         )?
         .with_untyped(classes);
         Ok(Self {
@@ -961,7 +961,7 @@ impl GivenUpPart {
         self.retained = RetainedSourceRecord::from_bytes(
             owner,
             self.retained.offset(),
-            RetainedBytes::Inline { data },
+            RetainedBytes::Inline { data: data.into() },
         )?
         .with_untyped(self.retained.untyped().iter().copied());
         Ok(())
@@ -1034,7 +1034,7 @@ impl GivenUpPart {
         fidelity.insert_retained_record(stub.id, retained)?;
         let arena = ir
             .native
-            .namespace_mut(codec)
+            .namespace_any_mut(codec)
             .arenas_mut()
             .entry(cadmpeg_core::nonblank_literal!("unknowns"))
             .or_default();
@@ -1087,10 +1087,15 @@ pub fn link_committed(
     else {
         return Ok(false);
     };
-    let Some(stub) = arena.iter_mut().find(|stub| stub.id() == id) else {
+    // The arena is in identity order only once the document is finalized.
+    let found = match arena.binary_search_by(|stub| stub.id().cmp(id)) {
+        Ok(at) => Some(at),
+        Err(_) => arena.iter().position(|stub| stub.id() == id),
+    };
+    let Some(at) = found else {
         return Ok(false);
     };
-    *stub = NativeRecord::from(&NativeUnknownRecord {
+    arena[at] = NativeRecord::from(&NativeUnknownRecord {
         id: UnknownId::mint(id.to_owned()).map_err(CodecError::malformed)?,
         links: vec![record],
     });
@@ -1153,7 +1158,7 @@ impl DecodeParts for DecodeContext<'_> {
                 let mut data =
                     self.alloc_filled(bytes.len(), 0_u8, "given-up part source bytes")?;
                 data.copy_from_slice(bytes);
-                RetainedBytes::Inline { data }
+                RetainedBytes::Inline { data: data.into() }
             }
         };
         let length = retained_bytes.byte_len();

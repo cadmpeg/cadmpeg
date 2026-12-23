@@ -853,7 +853,16 @@ struct IncidenceDegreeUndo {
 }
 
 struct FaceFactorCheckpoint {
-    active: Vec<Vec<u64>>,
+    removed: Vec<(usize, usize)>,
+}
+
+impl FaceFactorCheckpoint {
+    fn restore(self, active: &mut [Vec<u64>]) {
+        for (factor, configuration) in self.removed {
+            let bits = index_from_u32(u64::BITS);
+            active[factor][configuration / bits] |= 1 << (configuration % bits);
+        }
+    }
 }
 
 enum FaceFactorRefinement {
@@ -1043,11 +1052,10 @@ impl FaceFactorGraph {
         initial: impl IntoIterator<Item = usize>,
         budget: &WorkBudget,
     ) -> Option<bool> {
-        let mut queue = VecDeque::new();
-        for arc in initial {
-            queue.push_back(arc);
-        }
+        let mut queue = initial.into_iter().collect::<VecDeque<usize>>();
+        let mut queued = queue.iter().copied().collect::<HashSet<usize>>();
         while let Some(arc_index) = queue.pop_front() {
+            queued.remove(&arc_index);
             let arc = &self.arcs[arc_index];
             let mut changed = false;
             for (configuration, supports) in arc.supports.iter().enumerate() {
@@ -1075,7 +1083,9 @@ impl FaceFactorGraph {
                 return Some(false);
             }
             for &incoming in &self.incoming[arc.left] {
-                queue.push_back(incoming);
+                if queued.insert(incoming) {
+                    queue.push_back(incoming);
+                }
             }
         }
         Some(true)
@@ -1105,8 +1115,8 @@ impl PreparedFaceFactors {
         let Some(active) = &mut self.active else {
             return FaceFactorRefinement::Untracked;
         };
-        let checkpoint = FaceFactorCheckpoint {
-            active: active.clone(),
+        let mut checkpoint = FaceFactorCheckpoint {
+            removed: Vec::new(),
         };
         for &(edge, pair) in assigned {
             let Some(factors) = self.factors_by_edge.get(edge) else {
@@ -1115,7 +1125,7 @@ impl PreparedFaceFactors {
             for &factor in factors {
                 let face = self.factor_faces[factor];
                 let Some(configurations) = self.domains.get(face).and_then(Option::as_ref) else {
-                    self.active = Some(checkpoint.active);
+                    checkpoint.restore(active);
                     return FaceFactorRefinement::Rejected;
                 };
                 for (configuration, pairs) in configurations.iter().enumerate() {
@@ -1126,11 +1136,12 @@ impl PreparedFaceFactors {
                     {
                         continue;
                     }
+                    checkpoint.removed.push((factor, configuration));
                     active[factor][configuration / index_from_u32(u64::BITS)] &=
                         !(1 << (configuration % index_from_u32(u64::BITS)));
                 }
                 if active[factor].iter().all(|word| *word == 0) {
-                    self.active = Some(checkpoint.active);
+                    checkpoint.restore(active);
                     return FaceFactorRefinement::Rejected;
                 }
             }
@@ -1139,8 +1150,8 @@ impl PreparedFaceFactors {
     }
 
     fn restore(&mut self, checkpoint: Option<FaceFactorCheckpoint>) {
-        if let Some(checkpoint) = checkpoint {
-            self.active = Some(checkpoint.active);
+        if let (Some(checkpoint), Some(active)) = (checkpoint, &mut self.active) {
+            checkpoint.restore(active);
         }
     }
 
@@ -1212,7 +1223,9 @@ fn prune_face_configuration_support(
             }
         }
     }
+    let mut queued = queue.iter().copied().collect::<HashSet<(usize, usize)>>();
     while let Some((left, right)) = queue.pop_front() {
+        queued.remove(&(left, right));
         let word_count = domains[right].len().div_ceil(index_from_u32(u64::BITS));
         let mut present = HashMap::<usize, Vec<u64>>::new();
         let mut matching = HashMap::<(usize, [usize; 2]), Vec<u64>>::new();
@@ -1285,7 +1298,7 @@ fn prune_face_configuration_support(
                 retain
             });
             for &neighbor in &neighbors[left] {
-                if neighbor != right {
+                if neighbor != right && queued.insert((neighbor, left)) {
                     queue.push_back((neighbor, left));
                 }
             }

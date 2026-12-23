@@ -339,11 +339,33 @@ fn record_count(ir: &CadIr) -> usize {
     crate::document::arena_registry!(count_records)
 }
 
+/// The verdict of the run whose pass a thread runs, and that pass's position
+/// in the run.
+type RunMarker = (std::sync::Arc<std::sync::atomic::AtomicUsize>, usize);
+
 thread_local! {
-    /// The verdict of the run whose pass this worker thread runs, and that
-    /// pass's position in the run.
-    static RUNNING: std::cell::RefCell<Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>> =
+    static RUNNING: std::cell::RefCell<Option<RunMarker>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// The marker of this thread for as long as the guard lives; the marker
+/// before it returns on drop.
+///
+/// A worker that waits for a nested parallel call may take work of another
+/// run meanwhile, on the stack of the pass that waits. Work that may start
+/// there and reads the marker starts under a marker of its own run, or none.
+struct Running(Option<RunMarker>);
+
+impl Running {
+    fn enter(marker: Option<RunMarker>) -> Self {
+        Self(RUNNING.replace(marker))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.set(self.0.take());
+    }
 }
 
 /// Whether the pass running on this thread can no longer change its run's
@@ -429,11 +451,9 @@ fn run_passes_on(
             if at > decided.load(std::sync::atomic::Ordering::Relaxed) {
                 continue;
             }
-            RUNNING.with(|running| {
-                *running.borrow_mut() = Some((std::sync::Arc::clone(&decided), at));
-            });
+            let running = Running::enter(Some((std::sync::Arc::clone(&decided), at)));
             let detached = run_detached(&checkpoint, |ctx, findings| run(ctx, findings));
-            RUNNING.with(|running| running.borrow_mut().take());
+            drop(running);
             // A pass that reads earlier findings ran without them.
             if detached.0.is_ok() && !reads && scope.decided(&detached.1) {
                 decided.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
@@ -447,7 +467,14 @@ fn run_passes_on(
     };
     #[cfg(test)]
     let run_local_in_join = matches!(scope, Scope::Verdict(_));
-    cadmpeg_core::parallelism::join_pool(schedule.workers.min(shared.len()), &worker_fn, || {
+    let helper_cap = shared
+        .iter()
+        .filter(|&&(at, _, _)| rest[at].first)
+        .count()
+        .max(2)
+        .min(schedule.workers)
+        .min(shared.len());
+    cadmpeg_core::parallelism::join_pool(helper_cap, &worker_fn, || {
         #[cfg(test)]
         if run_local_in_join {
             for (at, pass) in rest.iter().enumerate() {
@@ -528,6 +555,31 @@ fn check_families(pass: &Pass<'_>, findings: &[Finding]) {
     );
 }
 
+/// The rule families of the passes that read stored states.
+const STATE_READERS: &[&str] = &["geometry_payloads", "referential_integrity", "products"];
+
+/// Builds what the passes that `scope` selects share and what is itself built
+/// in parallel, before any pass runs on a worker.
+///
+/// A worker that waits for a nested parallel call may take another pass
+/// meanwhile. Were the call made inside a [`std::sync::OnceLock`], a pass that
+/// needs the same value would wait for its own thread, and the run would never
+/// end.
+fn warm_shared(
+    workers: usize,
+    ids: &crate::index::ModelIndex<'_>,
+    scope: Scope<'_>,
+    states: impl FnOnce(),
+) {
+    if workers < 2 {
+        return;
+    }
+    ids.warm_identities();
+    if scope.runs(STATE_READERS) {
+        states();
+    }
+}
+
 fn validate_model_with_index<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
@@ -535,15 +587,24 @@ fn validate_model_with_index<'ir>(
     scope: Scope<'_>,
 ) -> Result<ValidationReport, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
+    let _running = Running::enter(None);
     ids.warm_geometry();
 
     let mut findings = Vec::new();
     let design_records = std::sync::Arc::new(design::records::DesignRecords::new(ir));
-    // Built by the first pass that reads stored states.
-    let state_records = std::sync::OnceLock::new();
+    // Built once for the passes that read stored states.
+    let state_records: std::sync::OnceLock<std::sync::Arc<design::states::States<'_>>> =
+        std::sync::OnceLock::new();
     let states = || -> &std::sync::Arc<design::states::States<'_>> {
+        debug_assert!(
+            state_records.get().is_some() || RUNNING.with(|running| running.borrow().is_none()),
+            "a parallel pass reads stored states that no family in STATE_READERS names"
+        );
         state_records.get_or_init(|| std::sync::Arc::new(design::states::States::new(ir)))
     };
+    warm_shared(cadmpeg_core::parallelism(), ids, scope, || {
+        states();
+    });
     let doc_records = std::sync::OnceLock::new();
     let appearance_findings = std::sync::OnceLock::new();
     let get_appearance_findings = || -> &Vec<Finding> {
@@ -584,9 +645,14 @@ fn validate_model_with_index<'ir>(
             check_pmi(ir, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
+            let defaults = cadmpeg_core::parallelism::Schedule::default();
             let nested_schedule = cadmpeg_core::parallelism::Schedule {
-                workers: cadmpeg_core::parallelism().min(2),
-                ..cadmpeg_core::parallelism::Schedule::default()
+                workers: cadmpeg_core::parallelism(),
+                serial_span: if record_count(ir) >= EAGER_RECORDS {
+                    std::time::Duration::ZERO
+                } else {
+                    defaults.serial_span
+                },
             };
             check_topology_rules(
                 ctx,
@@ -711,30 +777,34 @@ fn check_topology_rules(
         .then_some(1);
     let passes = vec![
         Pass::new(&["topology"], move |_, findings| {
-            check_coedge_pairing(ir, findings)
+            check_coedge_pairing(ir, findings, item_workers)
         })
         .first(),
         Pass::plain(&["topology"], move |findings| {
-            check_child_list_reciprocity(ir, findings);
-        }),
+            check_child_list_reciprocity(ir, findings, item_workers);
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_closed_edges(ir, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
-            check_shell_connectivity(index, findings);
-        }),
+            check_shell_connectivity(index, findings, item_workers);
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_loopless_faces(index, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
-            check_solid_edge_uses(index, findings);
-        }),
+            check_solid_edge_uses(index, findings, item_workers);
+        })
+        .first(),
         Pass::plain(&["topology"], move |findings| {
             check_partial_topology(ir, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
-            check_wire_topology(ir, findings);
-        }),
+            check_wire_topology(ir, findings, item_workers);
+        })
+        .first(),
         Pass::new(
             &["carriers_parameterization", "validate"],
             move |ctx, findings| {
@@ -848,6 +918,9 @@ fn validate_with_annotations<'a>(
     staged.sort_unstable();
     let all_ids = IndexWithStaged { index: ids, staged };
     if record_count(ids.ir()) >= EAGER_RECORDS && cadmpeg_core::parallelism() > 1 {
+        // The annotation task and the model's own warm-up both read the
+        // universe; see [`warm_shared`].
+        ids.warm_identities();
         let checkpoint = ctx.checkpoint();
         let ann_out = std::sync::Mutex::new(None);
         let ann_task = || {
@@ -1137,6 +1210,140 @@ mod pass_tests {
         let mut findings = Vec::new();
         let result = run_passes_on(&ctx, scope, passes(), &mut findings, schedule);
         (result, findings, ctx.usage())
+    }
+
+    /// The states that passes share are built before a parallel run that
+    /// reads them, and are left to the first reader in a serial run.
+    #[test]
+    fn shared_states_are_built_before_parallel_passes() {
+        const PHYSICS: &[crate::report::check::RuleName] =
+            &[crate::rule_name!("physics.collider-primitive-invalid")];
+        const PRODUCTS: &[crate::report::check::RuleName] = &[crate::rule_name!(
+            "products.product-definition-places-itself"
+        )];
+        let ir = crate::CadIr::empty();
+        let index = crate::index::ModelIndex::build(&ir);
+        for (workers, what, scope, expected) in [
+            (4, "all", Scope::All, 1),
+            (
+                4,
+                "products",
+                Scope::Route(&Admission::new(PRODUCTS, false)),
+                1,
+            ),
+            (
+                4,
+                "physics",
+                Scope::Route(&Admission::new(PHYSICS, false)),
+                0,
+            ),
+            (1, "all", Scope::All, 0),
+        ] {
+            let mut built = 0;
+            super::warm_shared(workers, &index, scope, || built += 1);
+            assert_eq!(built, expected, "{workers} workers, {what}");
+        }
+    }
+
+    /// A worker that waits inside a pass may take a whole validation: it
+    /// runs apart from the waiting run, whose marker is back when it ends.
+    #[test]
+    fn a_validation_inside_a_pass_runs_apart_from_the_outer_run() {
+        let ir = crate::validate::design::fixture::document();
+        let expected = super::validate_neutral(&ir).unwrap().findings;
+        let schedule = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 4,
+        };
+        let inner = std::sync::Mutex::new(None);
+        let position = || super::RUNNING.with_borrow(|running| running.as_ref().map(|(_, at)| *at));
+        let passes = vec![
+            Pass::plain(&["test"], |_| {}),
+            Pass::plain(&["test"], |_| {
+                let before = position();
+                let report = super::validate_neutral(&ir);
+                *inner.lock().unwrap() = Some((before, report, position()));
+            }),
+        ];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        run_passes_on(&ctx, Scope::All, passes, &mut Vec::new(), schedule).unwrap();
+        let (before, report, after) = inner.into_inner().unwrap().unwrap();
+        assert_eq!(before, Some(1));
+        assert_eq!(report.unwrap().findings, expected);
+        assert_eq!(after, before);
+        assert_eq!(position(), None);
+    }
+
+    #[test]
+    fn a_panic_in_a_run_restores_the_marker_before_it() {
+        let marker = |at| Some((std::sync::Arc::default(), at));
+        let position = || super::RUNNING.with_borrow(|running| running.as_ref().map(|(_, at)| *at));
+        let outer = super::Running::enter(marker(1));
+        let caught = std::panic::catch_unwind(|| {
+            let _inner = super::Running::enter(marker(2));
+            panic!("a pass panicked");
+        });
+        assert!(caught.is_err());
+        assert_eq!(position(), Some(1));
+        drop(outer);
+        assert_eq!(position(), None);
+    }
+
+    /// Validation of a document with several design scopes returns, however
+    /// its passes meet on the pool's workers. The runs are in a child process,
+    /// which sets its own thread count and can be stopped when it hangs.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn validation_of_several_scopes_always_returns() {
+        const CHILD: &str = "CADMPEG_TEST_VALIDATE_SCOPES";
+        const ROUNDS: usize = 200;
+        const LIMIT: Duration = Duration::from_secs(120);
+        if std::env::var_os(CHILD).is_some() {
+            let mut ir = crate::validate::design::fixture::document();
+            let scope = ir.design.scopes[0].clone();
+            ir.design.scopes.extend(vec![scope; 63]);
+            let point = ir.geometry.points[0].clone();
+            ir.geometry
+                .points
+                .extend((0..super::EAGER_RECORDS).map(|at| {
+                    let mut point = point.clone();
+                    point.id = crate::validate::design::fixture::id("point", &at.to_string());
+                    point
+                }));
+            for _ in 0..ROUNDS {
+                let arena = DecodeArena::new();
+                let policy = DecodePolicy::default();
+                let ctx = DecodeContext::for_loaded_input(&arena, &policy, 1_000_000).unwrap();
+                super::validate_neutral_for_decode(&ctx, &ir).unwrap();
+            }
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "validate::pass_tests::validation_of_several_scopes_always_returns",
+            ])
+            .env(CHILD, "1")
+            .env(cadmpeg_core::parallelism::THREADS_ENV, "32")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if started.elapsed() > LIMIT {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let status = status.expect("validation did not return: its passes wait for each other");
+        assert!(status.success(), "{status}");
     }
 
     /// Passes run on worker threads report the findings, charges and

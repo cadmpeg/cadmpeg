@@ -36,6 +36,13 @@ const MAX_CURVE_PARAMETER_NEWTON_ITERATIONS: usize = 12;
 // resource-cap: MAX_CACHED_CURVE_POINTS = N
 const MAX_CACHED_CURVE_POINTS: usize = 1 << 12;
 
+/// Relative margin around tolerance where fast Newton triggers an exact
+/// `position` check and optional polish pass.
+const NEWTON_FAST_VERIFY_MARGIN: f64 = 1e-9;
+/// Maximum exact Newton polish iterations when a fast iterate lands near the
+/// tolerance boundary without passing exact verification.
+const NEWTON_EXACT_POLISH_ITERATIONS: usize = 2;
+
 #[derive(Default)]
 struct CurvePoints {
     values: FastMap<u64, Option<FinitePoint3>>,
@@ -65,8 +72,10 @@ pub(crate) struct CurveInverter<'curve> {
     points: CurvePoints,
     finite_speed: Option<FiniteSpeed<'curve>>,
     boundary_index: Option<BoundaryIndex>,
+    boundaries: Option<std::sync::Arc<[FiniteReal]>>,
     indexed_cache_size: usize,
-    span_power: Option<CurveSpanPower>,
+    span_power: [Option<CurveSpanPower>; 2],
+    span_power_next: usize,
 }
 
 enum Search {
@@ -85,8 +94,10 @@ impl<'curve> CurveInverter<'curve> {
             points: CurvePoints::default(),
             finite_speed: FiniteSpeed::new(curve),
             boundary_index: None,
+            boundaries: None,
             indexed_cache_size: usize::MAX,
-            span_power: None,
+            span_power: [None, None],
+            span_power_next: 0,
         })
     }
 
@@ -103,6 +114,50 @@ impl<'curve> CurveInverter<'curve> {
         self.points.point(parameter, || {
             finite_or_refusal(nurbs_curve_point_at(ctx, curve, parameter.get()))
         })
+    }
+
+    /// Look up or build the cached [`CurveSpanPower`] for `t` in the 2-slot
+    /// inline cache (non-periodic degree `1..=3` curves only).
+    fn lookup_span_power(&mut self, t: f64) -> Option<&CurveSpanPower> {
+        if self.curve.periodic() {
+            return None;
+        }
+        let degree = usize::try_from(self.curve.degree()).ok()?;
+        if !(1..=3).contains(&degree) {
+            return None;
+        }
+        let knots = self.curve.knots();
+        let count = self.curve.pole_count();
+        let (low, high) = (knots.get(degree).copied()?, knots.get(count).copied()?);
+        if !(low..=high).contains(&t) {
+            return None;
+        }
+        for slot in 0..2 {
+            if self.span_power[slot]
+                .as_ref()
+                .is_some_and(|p| p.contains(t))
+            {
+                return self.span_power[slot].as_ref();
+            }
+        }
+        let span_idx = curve_knot_span(knots, degree, count, t)?;
+        for slot in 0..2 {
+            if self.span_power[slot]
+                .as_ref()
+                .is_some_and(|p| p.span_index() == span_idx)
+            {
+                return self.span_power[slot].as_ref();
+            }
+        }
+        let built = CurveSpanPower::of(self.curve, span_idx).unwrap_or_else(|| {
+            let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
+            let s_high = knots.get(span_idx + 1).copied().unwrap_or(0.0);
+            CurveSpanPower::unusable(span_idx, s_low, s_high, span_idx + 1 == count)
+        });
+        let slot = self.span_power_next;
+        self.span_power_next = 1 - slot;
+        self.span_power[slot] = Some(built);
+        self.span_power[slot].as_ref()
     }
 
     /// Evaluate `parameter` via the cached [`CurveSpanPower`] when the curve
@@ -122,37 +177,10 @@ impl<'curve> CurveInverter<'curve> {
         if let Some(cached) = self.points.values.get(&key) {
             return cached.map(|p| p.distance(point));
         }
-        if self.curve.periodic() {
-            return None;
-        }
-        let degree = usize::try_from(self.curve.degree()).ok()?;
-        if !(1..=3).contains(&degree) {
-            return None;
-        }
-        let knots = self.curve.knots();
-        let count = self.curve.pole_count();
-        let t = parameter.get();
-        let (low, high) = (knots.get(degree).copied()?, knots.get(count).copied()?);
-        if !(low..=high).contains(&t) {
-            return None;
-        }
-        if self.span_power.as_ref().is_none_or(|p| !p.contains(t)) {
-            let span_idx = curve_knot_span(knots, degree, count, t)?;
-            if self
-                .span_power
-                .as_ref()
-                .is_none_or(|p| p.span_index() != span_idx)
-            {
-                let built = CurveSpanPower::of(self.curve, span_idx).unwrap_or_else(|| {
-                    let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
-                    let s_high = knots.get(span_idx + 1).copied().unwrap_or(0.0);
-                    CurveSpanPower::unusable(span_idx, s_low, s_high, span_idx + 1 == count)
-                });
-                self.span_power = Some(built);
-            }
-        }
-        let power = self.span_power.as_ref().filter(|p| p.is_usable())?;
-        let (at, err) = power.sample_point_local(t)?;
+        let power = self
+            .lookup_span_power(parameter.get())
+            .filter(|p| p.is_usable())?;
+        let (at, err) = power.sample_point_local(parameter.get())?;
         let distance = at.distance(point);
         if !distance.is_finite()
             || distance <= 2.0 * tolerance
@@ -239,13 +267,19 @@ impl<'curve> CurveInverter<'curve> {
             };
             Some(bound)
         };
-        let mut boundaries = Vec::new();
-        for index in degree..=count {
-            let Some(boundary) = curve.knots().finite_knot(index) else {
-                return Ok(Search::Witness(None));
-            };
-            boundaries.push(boundary);
+        if self.boundaries.is_none() {
+            let mut boundaries = Vec::new();
+            for index in degree..=count {
+                let Some(boundary) = curve.knots().finite_knot(index) else {
+                    return Ok(Search::Witness(None));
+                };
+                boundaries.push(boundary);
+            }
+            self.boundaries = Some(boundaries.into());
         }
+        let Some(boundaries) = self.boundaries.clone() else {
+            return Ok(Search::Witness(None));
+        };
         if self.boundary_index.is_none() && self.indexed_cache_size != self.points.values.len() {
             self.indexed_cache_size = self.points.values.len();
             self.boundary_index = BoundaryIndex::new(&boundaries, |parameter| {
@@ -323,6 +357,56 @@ impl<'curve> CurveInverter<'curve> {
         Ok(Search::Witness(None))
     }
 
+    fn newton_exact_polish(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        point: Point3,
+        tolerance: f64,
+        mut parameter: FiniteReal,
+        window: ParameterInterval,
+        upper: f64,
+    ) -> Result<Search, ResourceLimit> {
+        for _ in 0..NEWTON_EXACT_POLISH_ITERATIONS {
+            let Some(position) = self.position(ctx, parameter)? else {
+                return Ok(Search::Witness(None));
+            };
+            let residual = Vector3::new(
+                position.x - point.x,
+                position.y - point.y,
+                position.z - point.z,
+            );
+            if residual.norm() <= tolerance {
+                return Ok(Search::Witness(Some(parameter)));
+            }
+            if self.curve.periodic() && parameter.get() == upper {
+                return Ok(Search::Stateless);
+            }
+            let Some(tangent) = finite_or_refusal(curve_tangent_solved(
+                EvaluationAdmission::Standard,
+                self.geometry,
+                parameter.get(),
+            ))?
+            else {
+                return Ok(Search::Witness(None));
+            };
+            let tangent = tangent.get();
+            let denominator = tangent.dot(tangent);
+            if !denominator.is_finite() || denominator <= 0.0 {
+                return Ok(Search::Witness(None));
+            }
+            let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
+            else {
+                return Ok(Search::Witness(None));
+            };
+            let next = project(window, next);
+            if next == parameter {
+                return Ok(Search::Witness(None));
+            }
+            parameter = next;
+        }
+        Ok(Search::Witness(None))
+    }
+
     fn newton(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -336,6 +420,58 @@ impl<'curve> CurveInverter<'curve> {
         let mut parameter = project(window, seed);
         let upper = domain.endpoints()[1];
         for _ in 0..MAX_CURVE_PARAMETER_NEWTON_ITERATIONS {
+            let fast = self
+                .lookup_span_power(parameter.get())
+                .filter(|p| p.is_usable())
+                .and_then(|p| p.point_and_tangent(parameter.get()));
+            if let Some((pos_fast, tangent)) = fast {
+                let residual = Vector3::new(
+                    pos_fast.x - point.x,
+                    pos_fast.y - point.y,
+                    pos_fast.z - point.z,
+                );
+                if residual.norm() <= tolerance * (1.0 + NEWTON_FAST_VERIFY_MARGIN) {
+                    let Some(exact_pos) = self.position(ctx, parameter)? else {
+                        return Ok(Search::Witness(None));
+                    };
+                    let exact_residual = Vector3::new(
+                        exact_pos.x - point.x,
+                        exact_pos.y - point.y,
+                        exact_pos.z - point.z,
+                    );
+                    if exact_residual.norm() <= tolerance {
+                        return Ok(Search::Witness(Some(parameter)));
+                    }
+                    return self
+                        .newton_exact_polish(ctx, point, tolerance, parameter, window, upper);
+                }
+                let denominator = tangent.dot(tangent);
+                if !denominator.is_finite() || denominator <= 0.0 {
+                    return Ok(Search::Witness(None));
+                }
+                let Some(next) =
+                    FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
+                else {
+                    return Ok(Search::Witness(None));
+                };
+                let next = project(window, next);
+                if next == parameter {
+                    let Some(exact_pos) = self.position(ctx, parameter)? else {
+                        return Ok(Search::Witness(None));
+                    };
+                    let exact_residual = Vector3::new(
+                        exact_pos.x - point.x,
+                        exact_pos.y - point.y,
+                        exact_pos.z - point.z,
+                    );
+                    if exact_residual.norm() <= tolerance {
+                        return Ok(Search::Witness(Some(parameter)));
+                    }
+                    return Ok(Search::Witness(None));
+                }
+                parameter = next;
+                continue;
+            }
             let Some(position) = self.position(ctx, parameter)? else {
                 return Ok(Search::Witness(None));
             };
@@ -514,15 +650,13 @@ fn parameter_interval_containing(
     boundaries: &[FiniteReal],
     parameter: FiniteReal,
 ) -> Option<ParameterInterval> {
-    for pair in boundaries.windows(2) {
-        if let Some(interval) = IncreasingParameterInterval::between(pair[0], pair[1])
-            .filter(|_| parameter >= pair[0] && parameter <= pair[1])
-            .map(ParameterInterval::from)
-        {
-            return Some(interval);
-        }
+    let mut end = boundaries.partition_point(|&v| v < parameter);
+    if end == 0 {
+        end = boundaries.partition_point(|&v| v <= parameter);
     }
-    None
+    let low = *boundaries.get(end.checked_sub(1)?)?;
+    let high = *boundaries.get(end)?;
+    IncreasingParameterInterval::between(low, high).map(ParameterInterval::from)
 }
 
 #[cfg(test)]

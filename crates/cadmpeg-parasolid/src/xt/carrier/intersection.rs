@@ -30,6 +30,7 @@ pub mod blend_bound_state;
 use blend_bound_state::BlendBoundState;
 pub mod chart_samples;
 pub mod limit_state;
+pub(crate) mod seam;
 pub mod support_uv_values;
 use support_uv_values::{SupportUvPacking, SupportUvValues};
 
@@ -635,6 +636,10 @@ fn scan_with_auxiliaries(
         }
     }
     for construction in constructions.iter().copied() {
+        let witness =
+            std::cell::LazyCell::new(|| graph.unique_curve_edge_witness(construction.xmt));
+        let supports =
+            std::cell::LazyCell::new(|| construction_supports(construction, uv, bridges, graph));
         match enrich(construction, maps, graph, absent_limit) {
             Ok(curve) => {
                 result.constructions.push(construction);
@@ -642,23 +647,22 @@ fn scan_with_auxiliaries(
             }
             Err(EnrichError::Rejected(rejection))
                 if referenced_curves.contains(&construction.xmt)
-                    && construction_supports(construction, uv, bridges, graph).is_some()
-                    && construction_has_endpoint_witnesses(construction, terms, graph) =>
+                    && supports.is_some()
+                    && (construction_has_endpoint_terms(construction, terms)
+                        || witness.is_some()) =>
             {
                 result.constructions.push(construction);
                 if matches!(rejection, Rejection::MissingChart) {
                     if let (Some(supports), Some((endpoints, tolerance))) = (
-                        construction_supports(construction, uv, bridges, graph).and_then(
-                            |(primary, secondary)| DistinctSupports::new(primary, secondary?),
-                        ),
-                        graph
-                            .unique_curve_edge_witness(construction.xmt)
-                            .and_then(|witness| {
-                                Some((
-                                    witness.endpoints,
-                                    PositiveReal::new(witness.tolerance() * 1000.0)?,
-                                ))
-                            }),
+                        supports.and_then(|(primary, secondary)| {
+                            DistinctSupports::new(primary, secondary?)
+                        }),
+                        witness.as_ref().and_then(|witness| {
+                            Some((
+                                witness.endpoints,
+                                PositiveReal::new(witness.tolerance() * 1000.0)?,
+                            ))
+                        }),
                     ) {
                         result.uncharted.push(UnchartedIntersection {
                             xmt: construction.xmt,
@@ -850,16 +854,14 @@ fn construction_supports(
     Some((NonNullXmt::try_from(primary).ok()?, secondary))
 }
 
-fn construction_has_endpoint_witnesses(
+fn construction_has_endpoint_terms(
     construction: CompositeCurve,
     terms: &BTreeMap<u32, TermWitness>,
-    graph: &topology::Graph,
 ) -> bool {
     construction.references[2..=4].iter().all(Option::is_none)
         || construction.references[3..=4]
             .iter()
             .all(|reference| reference.is_some_and(|target| terms.contains_key(&u32::from(target))))
-        || graph.unique_curve_edge_witness(construction.xmt).is_some()
 }
 
 fn blend_bound_records(stream: &[u8], starts: RecordStarts<'_>) -> BTreeMap<u32, u32> {

@@ -638,7 +638,8 @@ pub(crate) fn emit_topology(
         });
     }
 
-    let mut regions: BTreeMap<u32, (RegionId, BodyId)> = BTreeMap::new();
+    // Each region with its owner and its position in the region arena.
+    let mut regions: BTreeMap<u32, (RegionId, BodyId, usize)> = BTreeMap::new();
     let mut shells: BTreeMap<u32, ShellId> = BTreeMap::new();
     let mut hierarchy_shells: Vec<HierarchyShell> = Vec::new();
     for &node in &admitted_shells {
@@ -669,56 +670,58 @@ pub(crate) fn emit_topology(
             withhold("it names no REGION".to_owned())?;
             continue;
         };
-        let region_id = if let Some((region, owner)) = regions.get(&region_xmt) {
-            if owner != &body {
-                withhold(format!("its REGION {region_xmt} belongs to {owner}"))?;
-                continue;
-            }
-            region.clone()
-        } else {
-            let region: RegionId = scope.id_from_display_kind(
-                host.profiles.identity.kind(XtIdentityKind::Region),
-                region_xmt,
-            )?;
-            if let Some(region_node) = graph.get(NodeKind::Region, region_xmt) {
-                annotate_node(
-                    annotations,
-                    &region,
-                    source_stream,
-                    region_node,
-                    label_for(host.projection, XtProjectionSite::Region, "REGION"),
-                );
+        let (region_id, region_index) =
+            if let Some((region, owner, index)) = regions.get(&region_xmt) {
+                if owner != &body {
+                    withhold(format!("its REGION {region_xmt} belongs to {owner}"))?;
+                    continue;
+                }
+                (region.clone(), *index)
             } else {
-                annotations.note(
-                    &region,
-                    source_stream,
-                    cadmpeg_core::decode::u64_from_index(node.pos()),
-                    Some(
-                        host.profiles
-                            .annotation
-                            .label(XtAnnotationSite::UnresolvedRegionReference),
-                    ),
-                );
-                write_exactness(
+                let region: RegionId = scope.id_from_display_kind(
+                    host.profiles.identity.kind(XtIdentityKind::Region),
+                    region_xmt,
+                )?;
+                if let Some(region_node) = graph.get(NodeKind::Region, region_xmt) {
+                    annotate_node(
+                        annotations,
+                        &region,
+                        source_stream,
+                        region_node,
+                        label_for(host.projection, XtProjectionSite::Region, "REGION"),
+                    );
+                } else {
+                    annotations.note(
+                        &region,
+                        source_stream,
+                        cadmpeg_core::decode::u64_from_index(node.pos()),
+                        Some(
+                            host.profiles
+                                .annotation
+                                .label(XtAnnotationSite::UnresolvedRegionReference),
+                        ),
+                    );
+                    write_exactness(
+                        annotations,
+                        host.projection,
+                        XtProjectionSite::UnresolvedRegion,
+                        &region,
+                    );
+                }
+                write_fields(
                     annotations,
                     host.projection,
-                    XtProjectionSite::UnresolvedRegion,
+                    XtProjectionSite::Region,
                     &region,
-                );
-            }
-            write_fields(
-                annotations,
-                host.projection,
-                XtProjectionSite::Region,
-                &region,
-            )?;
+                )?;
 
-            ir.geometry
-                .regions
-                .push(Region::new(region.clone(), body.clone(), Vec::new()));
-            regions.insert(region_xmt, (region.clone(), body.clone()));
-            region
-        };
+                let index = ir.geometry.regions.len();
+                ir.geometry
+                    .regions
+                    .push(Region::new(region.clone(), body.clone(), Vec::new()));
+                regions.insert(region_xmt, (region.clone(), body.clone(), index));
+                (region, index)
+            };
         let shell_id: ShellId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::Shell),
             node.xmt(),
@@ -739,15 +742,8 @@ pub(crate) fn emit_topology(
         }
         ir.geometry
             .shells
-            .push(Shell::new(shell_id.clone(), region_id.clone()));
-        if let Some(parent) = ir
-            .geometry
-            .regions
-            .iter_mut()
-            .find(|candidate| candidate.id == region_id)
-        {
-            parent.push_shell(shell_id.clone());
-        }
+            .push(Shell::new(shell_id.clone(), region_id));
+        ir.geometry.regions[region_index].push_shell(shell_id.clone());
         hierarchy_shells.push((
             shell_id.clone(),
             node.xmt().to_string(),
@@ -915,6 +911,11 @@ pub(crate) fn emit_topology(
     let mut edges_against_source: BTreeSet<u32> = BTreeSet::new();
     let mut prepared_edges = Vec::new();
     let mut range_jobs = Vec::new();
+    // Resolve lifts against the source carriers before adding synthetic edge curves.
+    let mut ring_vertices = None;
+    let mut first_fins = None;
+    let source_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let mut edge_inputs = Vec::new();
     for node in graph
         .of_kind(NodeKind::Edge)
         .filter(|node| valid_edge_xmts.contains(&node.xmt()))
@@ -935,11 +936,21 @@ pub(crate) fn emit_topology(
                 .fin
                 .is_none_or(|target| u32::from(target) <= 1)
                 .then(|| {
-                    graph.of_kind(NodeKind::Fin).find(|fin| {
-                        graph
-                            .fin_fields_of(fin.xmt())
-                            .is_some_and(|fin| fin.edge.map(u32::from) == Some(node.xmt()))
-                    })
+                    first_fins
+                        .get_or_insert_with(|| {
+                            let mut first = BTreeMap::new();
+                            for fin in graph.of_kind(NodeKind::Fin) {
+                                if let Some(edge) = graph
+                                    .fin_fields_of(fin.xmt())
+                                    .and_then(|fields| fields.edge)
+                                {
+                                    first.entry(u32::from(edge)).or_insert(fin);
+                                }
+                            }
+                            first
+                        })
+                        .get(&node.xmt())
+                        .copied()
                 })
                 .flatten()
         });
@@ -973,14 +984,19 @@ pub(crate) fn emit_topology(
                     curves.contains_key(&xmt) || pcurves.contains_key(&xmt)
                 })
             });
-        let mut curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
-        let mut param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
+        let curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
+        let param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
         let closed_edge = graph.closed_null_fin_edge(fin.xmt());
-        let mut lifted_start = None;
+        // A closed edge takes a synthesized vertex, unless the edge is refused
+        // as a ring.
+        let synthesizes_start = closed_edge
+            && (host.ring_partners == RingPartners::Optional
+                || ring_partner_refusal(graph, fin.xmt(), &fin_fields).is_none());
+        let mut procedural_start = None;
         let trim_unbound = curve.is_some()
             && param_range.is_none()
             && curve_xmt.is_some_and(|xmt| graph.get(NodeKind::TrimmedCurve, xmt).is_some());
-        if curve.is_none() {
+        let (pole, lifted) = if curve.is_none() {
             let lifted = (|| -> Result<Option<_>, CodecError> {
                 let Some(xmt) = curve_xmt else {
                     return Ok(None);
@@ -1015,11 +1031,8 @@ pub(crate) fn emit_topology(
                 )))
             })()?;
             let pole = lifted.as_ref().and_then(|(surface, pcurve, _, _)| {
-                let surface = ir
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|candidate| &candidate.id == surface)?;
+                let surface =
+                    source_index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
                 let pole = sphere_pole_of_pcurve(&surface.geometry, pcurve)?;
                 let vertex = fin_fields
                     .vertex
@@ -1040,6 +1053,80 @@ pub(crate) fn emit_topology(
                     None => Some(pole),
                 }
             });
+            if synthesizes_start && pole.and_then(FinitePoint3::new).is_none() {
+                if let Some((surface, pcurve, range, _)) = &lifted {
+                    procedural_start = lifted_curve_start(
+                        &source_index,
+                        surface,
+                        pcurve,
+                        range[0],
+                        &GeometryWorkBudget::from_context(
+                            adaptive_geometry_budget.ctx,
+                            MAX_CLOSED_EDGE_VERTEX_WORK,
+                        ),
+                    )?;
+                }
+            }
+            (pole, lifted)
+        } else {
+            if let Some((curve, construction)) = curve
+                .as_ref()
+                .filter(|_| synthesizes_start)
+                .and_then(|curve| {
+                    let index = *curve_indices.get(curve)?;
+                    match &ir.geometry.curves[index].geometry {
+                        CurveGeometry::Procedural {
+                            construction,
+                            cache: None,
+                        } => Some((curve, construction)),
+                        _ => None,
+                    }
+                })
+            {
+                procedural_start = surface_curve_start(
+                    &source_index,
+                    curve,
+                    construction,
+                    &GeometryWorkBudget::from_context(
+                        adaptive_geometry_budget.ctx,
+                        MAX_CLOSED_EDGE_VERTEX_WORK,
+                    ),
+                )?;
+            }
+            (None, None)
+        };
+        edge_inputs.push((
+            node,
+            fields,
+            edge_id,
+            fin,
+            fin_fields,
+            curve,
+            param_range,
+            closed_edge,
+            procedural_start,
+            trim_unbound,
+            pole,
+            lifted,
+        ));
+    }
+    drop(source_index);
+    for (
+        node,
+        fields,
+        edge_id,
+        fin,
+        fin_fields,
+        mut curve,
+        mut param_range,
+        closed_edge,
+        procedural_start,
+        trim_unbound,
+        pole,
+        lifted,
+    ) in edge_inputs
+    {
+        if curve.is_none() {
             if let Some(point) = pole.and_then(FinitePoint3::new) {
                 let carrier: CurveId = scope.id_from_display_kind(
                     host.profiles
@@ -1075,15 +1162,6 @@ pub(crate) fn emit_topology(
                 curve = Some(carrier);
                 param_range = None;
             } else if let Some((surface, pcurve, parameter_range, _fit_tolerance)) = lifted {
-                if closed_edge {
-                    lifted_start = surface_curve_point(
-                        ir,
-                        &surface,
-                        &pcurve,
-                        parameter_range[0],
-                        adaptive_geometry_budget,
-                    )?;
-                }
                 let carrier: CurveId = scope.id_from_display_kind(
                     host.profiles
                         .identity
@@ -1182,7 +1260,7 @@ pub(crate) fn emit_topology(
             .cloned()
             .or_else(|| {
                 (host.dummy_fin_end == super::topology::DummyFinEnd::VertexFinRing && !closed_edge)
-                    .then(|| dummy_fin_ring_end(graph, fin.xmt(), &fin_fields))
+                    .then(|| dummy_fin_ring_end(graph, &mut ring_vertices, fin.xmt(), &fin_fields))
                     .flatten()
                     .and_then(|vertex| vertices.get(&vertex))
                     .cloned()
@@ -1195,19 +1273,16 @@ pub(crate) fn emit_topology(
             let position = match curve.as_ref().and_then(|curve| {
                 curve_indices
                     .get(curve)
-                    .copied()
-                    .map(|index| (curve, index))
+                    .map(|&index| (curve, &ir.geometry.curves[index].geometry))
             }) {
-                Some((curve, curve_index)) => closed_edge_curve_point(
-                    ir,
+                Some((_, CurveGeometry::Procedural { cache: None, .. })) | None => procedural_start,
+                Some((curve, geometry)) => closed_edge_curve_point(
                     curve,
-                    curve_index,
+                    geometry,
                     param_range,
                     &mut curve_point_cache,
                     adaptive_geometry_budget,
-                )?
-                .or(lifted_start),
-                None => lifted_start,
+                )?,
             };
             match position {
                 Some(position) => {
@@ -1298,13 +1373,7 @@ pub(crate) fn emit_topology(
             .curve
             .filter(|target| u32::from(*target) > 1)
             .map(u32::from)
-            .and_then(|target| {
-                curve_sense(graph, target).or_else(|| {
-                    reversed_curves
-                        .contains(&target)
-                        .then_some(cadmpeg_ir::topology::Sense::Reversed)
-                })
-            })
+            .and_then(|target| curve_sense(graph, reversed_curves, target))
             != Some(cadmpeg_ir::topology::Sense::Reversed);
         let (mut start, mut end) =
             if (fin_fields.sense == cadmpeg_ir::topology::Sense::Forward) == curve_forward {
@@ -3025,6 +3094,7 @@ const MAX_CLOSED_EDGE_VERTEX_WORK: usize = 1 << 24;
 /// in its loop; another VERTEX, or no unique one, leaves the end unread.
 fn dummy_fin_ring_end(
     graph: &crate::xt::topology::Graph,
+    ring_vertices: &mut Option<BTreeMap<u32, Option<u32>>>,
     fin_xmt: u32,
     fin: &crate::xt::topology::FinFields,
 ) -> Option<u32> {
@@ -3044,7 +3114,11 @@ fn dummy_fin_ring_end(
     }
     let before = graph.fin_fields_of(stated(partner.backward)?)?;
     let partner_start = stated(before.vertex)?;
-    (graph.fin_ring_vertex(fin_xmt)? == partner_start).then_some(partner_start)
+    (ring_vertices
+        .get_or_insert_with(|| graph.fin_ring_vertices())
+        .get(&fin_xmt)
+        == Some(&Some(partner_start)))
+    .then_some(partner_start)
 }
 
 /// Whether a vertexless ring edge requires a partner FIN that names its FIN
@@ -3141,88 +3215,32 @@ fn ring_partner_refusal(
     (partner.sense == fin.sense).then_some("has two FINs of the same sense")
 }
 
-/// The point of a closed edge's curve at the start of its range, or at the
-/// first knot of a NURBS curve with no range.
+/// The point of a closed edge's curve `geometry` at the start of its range, or
+/// at the first knot of a NURBS curve with no range.
 fn closed_edge_curve_point(
-    ir: &CadIr,
     curve: &CurveId,
-    curve_index: usize,
+    geometry: &CurveGeometry,
     range: Option<[f64; 2]>,
     curve_point_cache: &mut CurvePointCache,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
-    let parameter = {
-        let geometry = &ir.geometry.curves[curve_index].geometry;
+    let parameter = range.map_or_else(
         // A procedural curve evaluates through its solved cache, in the
         // cache's parameter.
-        let solved = match geometry {
-            CurveGeometry::Solved(solved)
-            | CurveGeometry::Procedural {
-                cache: Some(solved),
-                ..
-            } => Some(solved),
-            CurveGeometry::Procedural { cache: None, .. } => None,
-        };
-        range.map_or_else(
-            || match solved {
-                Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                    nurbs.knots().first().copied().unwrap_or(0.0)
-                }
-                Some(SolvedCurveGeometry::Polyline(polyline)) => polyline
-                    .parameter_at(0)
-                    .map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
-                _ => 0.0,
-            },
-            |range| range[0],
-        )
-    };
+        || match geometry.solved() {
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                nurbs.knots().first().copied().unwrap_or(0.0)
+            }
+            Some(SolvedCurveGeometry::Polyline(polyline)) => polyline
+                .parameter_at(0)
+                .map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
+            _ => 0.0,
+        },
+        |range| range[0],
+    );
     let vertex_budget =
         GeometryWorkBudget::from_context(geometry_budget.ctx, MAX_CLOSED_EDGE_VERTEX_WORK);
-    match &ir.geometry.curves[curve_index].geometry {
-        CurveGeometry::Procedural {
-            construction,
-            cache: None,
-        } => surface_curve_start(ir, curve, construction, &vertex_budget),
-        geometry => curve_point_cache.point_with_budget(curve, geometry, parameter, &vertex_budget),
-    }
-}
-
-/// The point of a surface-parameter curve: its pcurve at `parameter` mapped
-/// through the support surface.
-fn surface_curve_point(
-    ir: &CadIr,
-    surface: &SurfaceId,
-    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
-    parameter: f64,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<FinitePoint3>, CodecError> {
-    let Some(surface) = ir
-        .geometry
-        .surfaces
-        .iter()
-        .find(|candidate| &candidate.id == surface)
-    else {
-        return Ok(None);
-    };
-    let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx);
-    let Some(uv) = finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-        cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, parameter)
-    }))?
-    else {
-        return Ok(None);
-    };
-    let uv = uv.get();
-    if surface.geometry.procedural_construction().is_none() {
-        return finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-            cadmpeg_ir::eval::decode::surface_point(admission, &surface.geometry, uv.u, uv.v)
-        }))
-        .map_err(CodecError::from);
-    }
-    let index = cadmpeg_ir::index::ModelIndex::build(ir);
-    finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-        cadmpeg_ir::eval::model_surface_point_by_id(admission, &index, &surface.id, uv.u, uv.v)
-    }))
-    .map_err(CodecError::from)
+    curve_point_cache.point_with_budget(curve, geometry, parameter, &vertex_budget)
 }
 
 fn synthesize_closed_edge_vertex(
@@ -3384,25 +3402,21 @@ fn vertex_range(
 /// does not evaluate, such as a cacheless `BLEND_SURF`, evaluates through the
 /// Parasolid carrier construction at the same support parameters.
 fn surface_curve_start(
-    ir: &CadIr,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
     construction: &ProceduralCurveId,
     vertex_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
-    let Some(ProceduralCurveDefinition::SurfaceCurve { family, .. }) = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .find(|procedural| &procedural.id == construction)
+    let Some(ProceduralCurveDefinition::SurfaceCurve { family, .. }) = index
+        .procedural_curves(construction.as_str(), cadmpeg_ir::index::StandardIndex)
         .map(ProceduralCurve::definition)
     else {
         return Ok(None);
     };
     let [start, _] = family.context().parameter_range().endpoints();
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(vertex_budget.ctx);
     match admission.within_work_slice(vertex_budget, |admission| {
-        cadmpeg_ir::eval::model_curve_point_by_id(admission, &index, curve, start)
+        cadmpeg_ir::eval::model_curve_point_by_id(admission, index, curve, start)
     }) {
         Err(cadmpeg_ir::eval::EvaluationFailure::NoValue) => {}
         evaluated => return Ok(finite_or_refusal(evaluated)?),
@@ -3418,8 +3432,22 @@ fn surface_curve_start(
     if pcurve.parameter_range.is_some() {
         return Ok(None);
     }
+    lifted_curve_start(index, surface, &pcurve.geometry, start, vertex_budget)
+}
+
+/// The point of `surface` at the parameters that `pcurve` has at `start`,
+/// through the Parasolid carrier construction for a support that the model
+/// evaluator does not evaluate.
+fn lifted_curve_start(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    pcurve: &PcurveGeometry,
+    start: f64,
+    vertex_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<FinitePoint3>, CodecError> {
+    let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(vertex_budget.ctx);
     let Some(uv) = finite_or_refusal(admission.within_work_slice(vertex_budget, |admission| {
-        cadmpeg_ir::eval::decode::pcurve_uv(admission, &pcurve.geometry, start)
+        cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, start)
     }))?
     else {
         return Ok(None);
@@ -3427,7 +3455,7 @@ fn surface_curve_start(
     let uv = uv.get();
     Ok(
         super::carrier::blend::decoded_surface_point_inner_with_budget(
-            &index,
+            index,
             surface,
             uv.u,
             uv.v,
@@ -3566,21 +3594,61 @@ impl CurvePointCache {
     }
 }
 
-/// Sense of a curve carrier's common header relative to its parameterization.
-fn curve_sense(graph: &Graph, xmt: u32) -> Option<cadmpeg_ir::topology::Sense> {
-    [
-        NodeKind::Line,
-        NodeKind::Circle,
-        NodeKind::Ellipse,
-        NodeKind::Intersection,
-        NodeKind::BCurve,
-        NodeKind::TrimmedCurve,
-        NodeKind::SpCurve,
-    ]
-    .into_iter()
-    .find_map(|kind| graph.get(kind, xmt))
-    .and_then(Node::common_header)
-    .map(|(sense, _)| sense)
+/// Sense of a curve carrier relative to its parameterization.
+///
+/// A `TRIMMED_CURVE` applies its sense after that of its basis curve, so each
+/// `-` in the chain of basis curves reverses the direction once
+/// (`parasolid.md` §6.4).
+pub(crate) fn curve_sense(
+    graph: &Graph,
+    reversed_curves: &BTreeSet<u32>,
+    mut xmt: u32,
+) -> Option<cadmpeg_ir::topology::Sense> {
+    let mut reverse = false;
+    let mut seen = BTreeSet::new();
+    let mut saw_any = false;
+    while seen.insert(xmt) {
+        let node = [
+            NodeKind::Line,
+            NodeKind::Circle,
+            NodeKind::Ellipse,
+            NodeKind::Intersection,
+            NodeKind::BCurve,
+            NodeKind::TrimmedCurve,
+            NodeKind::SpCurve,
+        ]
+        .into_iter()
+        .find_map(|kind| graph.get(kind, xmt));
+        let Some(node) = node else {
+            if reversed_curves.contains(&xmt) {
+                saw_any = true;
+                reverse = !reverse;
+            }
+            break;
+        };
+        let Some((sense, _)) = node.common_header() else {
+            break;
+        };
+        saw_any = true;
+        if sense == cadmpeg_ir::topology::Sense::Reversed {
+            reverse = !reverse;
+        }
+        if node.kind() != NodeKind::TrimmedCurve {
+            break;
+        }
+        let Some([basis]) = node.compact_tail_references::<1>() else {
+            break;
+        };
+        if basis <= 1 {
+            break;
+        }
+        xmt = basis;
+    }
+    saw_any.then_some(if reverse {
+        cadmpeg_ir::topology::Sense::Reversed
+    } else {
+        cadmpeg_ir::topology::Sense::Forward
+    })
 }
 
 /// Distance in millimetres within which a vertex lies at a sphere pole: the
@@ -4619,76 +4687,80 @@ pub(crate) fn copy_endpoint_witnesses(target: &mut EndpointWitnesses, source: &E
 /// The surfaces and curves that a face, an edge, or a construction of a used
 /// carrier references.
 fn used_carriers(ir: &CadIr) -> (Membership<SurfaceId>, Membership<CurveId>) {
-    let mut used_surfaces: Membership<SurfaceId> = Membership::default();
-    for face in &ir.geometry.faces {
-        used_surfaces.insert(face.surface.clone());
-    }
-    let mut used_curves: Membership<CurveId> = Membership::default();
-    for edge in &ir.geometry.edges {
-        if let Some(curve) = edge.curve() {
-            used_curves.insert(curve.clone());
-        }
-    }
     let surface_owners = ir.geometry.procedural_surface_owners();
+    let mut surface_constructions: Lookup<&SurfaceId, Vec<&ProceduralSurfaceDefinition>> =
+        Lookup::default();
+    for procedural in &ir.geometry.procedural_surfaces {
+        if let Some(owner) = surface_owners.get(procedural.id.as_str()) {
+            surface_constructions
+                .entry(owner)
+                .or_default()
+                .push(procedural.definition());
+        }
+    }
     let curve_owners = ir.geometry.procedural_curve_owners();
-    loop {
-        let previous = (used_surfaces.len(), used_curves.len());
-        for procedural in &ir.geometry.procedural_surfaces {
-            let Some(owner) = surface_owners.get(procedural.id.as_str()) else {
-                continue;
-            };
-            if !used_surfaces.contains(owner) {
-                continue;
-            }
-            match procedural.definition() {
-                ProceduralSurfaceDefinition::Offset(definition_payload) => {
-                    let support = definition_payload.support();
-                    used_surfaces.insert(support.clone());
-                }
-                ProceduralSurfaceDefinition::Blend(definition_payload) => {
-                    let supports = definition_payload.supports();
-                    let spine = definition_payload.spine();
+    let mut curve_constructions: Lookup<&CurveId, Vec<&ProceduralCurveDefinition>> =
+        Lookup::default();
+    for procedural in &ir.geometry.procedural_curves {
+        if let Some(owner) = curve_owners.get(procedural.id.as_str()) {
+            curve_constructions
+                .entry(owner)
+                .or_default()
+                .push(procedural.definition());
+        }
+    }
 
-                    for support in supports.iter().flatten() {
-                        used_surfaces.insert(support.surface.clone());
-                    }
-                    if let Some(spine) = spine {
-                        used_curves.insert(spine.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-        for procedural in &ir.geometry.procedural_curves {
-            let Some(owner) = curve_owners.get(procedural.id.as_str()) else {
-                continue;
-            };
-            if !used_curves.contains(owner) {
+    let mut used_surfaces: Membership<&SurfaceId> = Membership::default();
+    let mut used_curves: Membership<&CurveId> = Membership::default();
+    let mut pending_surfaces: Vec<&SurfaceId> =
+        ir.geometry.faces.iter().map(|face| &face.surface).collect();
+    let mut pending_curves: Vec<&CurveId> =
+        ir.geometry.edges.iter().filter_map(Edge::curve).collect();
+    loop {
+        if let Some(surface) = pending_surfaces.pop() {
+            if !used_surfaces.insert(surface) {
                 continue;
             }
-            match procedural.definition() {
-                ProceduralCurveDefinition::Intersection { context, .. } => {
-                    for side in context.sides() {
-                        if let Some(surface) = &side.surface {
-                            used_surfaces.insert(surface.clone());
-                        }
+            for definition in surface_constructions.get(surface).into_iter().flatten() {
+                match definition {
+                    ProceduralSurfaceDefinition::Offset(offset) => {
+                        pending_surfaces.push(offset.support());
                     }
-                }
-                ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
-                    for side in family.context().sides() {
-                        if let Some(surface) = &side.surface {
-                            used_surfaces.insert(surface.clone());
-                        }
+                    ProceduralSurfaceDefinition::Blend(blend) => {
+                        pending_surfaces.extend(
+                            blend
+                                .supports()
+                                .iter()
+                                .flatten()
+                                .map(|support| &support.surface),
+                        );
+                        pending_curves.extend(blend.spine());
                     }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
-        if previous == (used_surfaces.len(), used_curves.len()) {
+        } else if let Some(curve) = pending_curves.pop() {
+            if !used_curves.insert(curve) {
+                continue;
+            }
+            for definition in curve_constructions.get(curve).into_iter().flatten() {
+                let sides = match definition {
+                    ProceduralCurveDefinition::Intersection { context, .. } => context.sides(),
+                    ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
+                        family.context().sides()
+                    }
+                    _ => continue,
+                };
+                pending_surfaces.extend(sides.iter().filter_map(|side| side.surface.as_ref()));
+            }
+        } else {
             break;
         }
     }
-    (used_surfaces, used_curves)
+    (
+        used_surfaces.into_iter().cloned().collect(),
+        used_curves.into_iter().cloned().collect(),
+    )
 }
 
 /// Drop unknown surface and curve carriers that no emission or construction uses.
@@ -4731,110 +4803,105 @@ pub fn prune_unreferenced_carriers(
     unknowns: &[cadmpeg_ir::unknown::UnknownRecord],
 ) -> Result<PrunedCarriers, CodecError> {
     use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
-    let (surfaces, curves) = (ir.geometry.surfaces.len(), ir.geometry.curves.len());
-    loop {
-        let s_len = ir.geometry.surfaces.len();
-        let c_len = ir.geometry.curves.len();
-        let ps_len = ir.geometry.procedural_surfaces.len();
-        let pc_len = ir.geometry.procedural_curves.len();
-        let total = s_len + c_len + ps_len + pc_len;
-        let mut keep = ctx.alloc_filled(total, false, "prune unreferenced carriers")?;
-        {
-            let mut slot_by_id: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-                total,
-                cadmpeg_ir::index::FastBuildHasher::default(),
-            );
-            for (i, item) in ir.geometry.surfaces.iter().enumerate() {
-                slot_by_id.insert(item.id.as_str(), i);
+    let geometry = &ir.geometry;
+    let (surfaces, curves) = (geometry.surfaces.len(), geometry.curves.len());
+    // The slots are the surfaces, the curves, the procedural surfaces and the
+    // procedural curves, in that order.
+    let total =
+        surfaces + curves + geometry.procedural_surfaces.len() + geometry.procedural_curves.len();
+    let mut keep = ctx.alloc_filled(total, true, "prune unreferenced carriers")?;
+    let mut references = ctx.alloc_filled(total, 0_usize, "count carrier references")?;
+    {
+        let slot_by_id: Lookup<&str, usize> = geometry
+            .surfaces
+            .iter()
+            .map(|item| item.id.as_str())
+            .chain(geometry.curves.iter().map(|item| item.id.as_str()))
+            .chain(
+                geometry
+                    .procedural_surfaces
+                    .iter()
+                    .map(|item| item.id.as_str()),
+            )
+            .chain(
+                geometry
+                    .procedural_curves
+                    .iter()
+                    .map(|item| item.id.as_str()),
+            )
+            .enumerate()
+            .map(|(slot, id)| (id, slot))
+            .collect();
+        // Slot `n` references `targets[ends[n - 1]..ends[n]]`.
+        let mut targets: Vec<usize> = Vec::new();
+        let mut ends: Vec<usize> = Vec::with_capacity(total);
+        let count = std::cell::Cell::new(0);
+        let mut visit = |id: &str| {
+            if let Some(&slot) = slot_by_id.get(id) {
+                targets.push(slot);
+                count.set(targets.len());
             }
-            let c_off = s_len;
-            for (i, item) in ir.geometry.curves.iter().enumerate() {
-                slot_by_id.insert(item.id.as_str(), c_off + i);
-            }
-            let ps_off = c_off + c_len;
-            for (i, item) in ir.geometry.procedural_surfaces.iter().enumerate() {
-                slot_by_id.insert(item.id.as_str(), ps_off + i);
-            }
-            let pc_off = ps_off + ps_len;
-            for (i, item) in ir.geometry.procedural_curves.iter().enumerate() {
-                slot_by_id.insert(item.id.as_str(), pc_off + i);
-            }
-            let mut visit = |id: &str| {
-                if let Some(&slot) = slot_by_id.get(id) {
-                    keep[slot] = true;
-                }
-                Ok(())
-            };
-            for face in &ir.geometry.faces {
-                visit(face.surface.as_str())?;
-            }
-            for edge in &ir.geometry.edges {
-                if let Some(curve) = edge.curve() {
-                    visit(curve.as_str())?;
-                }
-            }
-            for procedural in &ir.geometry.procedural_surfaces {
-                procedural
-                    .definition()
-                    .visit_identity_references(ctx, &mut visit)?;
-            }
-            for procedural in &ir.geometry.procedural_curves {
-                procedural
-                    .definition()
-                    .visit_identity_references(ctx, &mut visit)?;
-            }
-            for surface in &ir.geometry.surfaces {
-                surface
-                    .geometry
-                    .visit_identity_references(ctx, &mut visit)?;
-            }
-            for curve in &ir.geometry.curves {
-                curve.geometry.visit_identity_references(ctx, &mut visit)?;
-            }
-            for record in unknowns {
-                for link in record.links() {
-                    visit(link.as_ref())?;
-                }
-            }
+            Ok(())
+        };
+        for surface in &geometry.surfaces {
+            surface
+                .geometry
+                .visit_identity_references(ctx, &mut visit)?;
+            ends.push(count.get());
         }
-        let before = (s_len, c_len, ps_len, pc_len);
-        let c_off = s_len;
-        let ps_off = c_off + c_len;
-        let pc_off = ps_off + ps_len;
-        let mut i = 0;
-        ir.geometry.surfaces.retain(|_| {
-            let k = keep[i];
-            i += 1;
-            k
-        });
-        let mut i = 0;
-        ir.geometry.curves.retain(|_| {
-            let k = keep[c_off + i];
-            i += 1;
-            k
-        });
-        let mut i = 0;
-        ir.geometry.procedural_surfaces.retain(|_| {
-            let k = keep[ps_off + i];
-            i += 1;
-            k
-        });
-        let mut i = 0;
-        ir.geometry.procedural_curves.retain(|_| {
-            let k = keep[pc_off + i];
-            i += 1;
-            k
-        });
-        let after = (
-            ir.geometry.surfaces.len(),
-            ir.geometry.curves.len(),
-            ir.geometry.procedural_surfaces.len(),
-            ir.geometry.procedural_curves.len(),
-        );
-        if before == after {
-            break;
+        for curve in &geometry.curves {
+            curve.geometry.visit_identity_references(ctx, &mut visit)?;
+            ends.push(count.get());
+        }
+        for procedural in &geometry.procedural_surfaces {
+            procedural
+                .definition()
+                .visit_identity_references(ctx, &mut visit)?;
+            ends.push(count.get());
+        }
+        for procedural in &geometry.procedural_curves {
+            procedural
+                .definition()
+                .visit_identity_references(ctx, &mut visit)?;
+            ends.push(count.get());
+        }
+
+        let roots = geometry
+            .faces
+            .iter()
+            .map(|face| face.surface.as_str())
+            .chain(
+                geometry
+                    .edges
+                    .iter()
+                    .filter_map(|edge| Some(edge.curve()?.as_str())),
+            )
+            .chain(
+                unknowns
+                    .iter()
+                    .flat_map(|record| record.links().iter().map(AsRef::as_ref)),
+            );
+        for &slot in roots.filter_map(|id| slot_by_id.get(id)).chain(&targets) {
+            references[slot] += 1;
+        }
+        let mut dropped: Vec<usize> = (0..total).filter(|&slot| references[slot] == 0).collect();
+        while let Some(slot) = dropped.pop() {
+            keep[slot] = false;
+            let start = slot.checked_sub(1).map_or(0, |previous| ends[previous]);
+            for &target in &targets[start..ends[slot]] {
+                references[target] -= 1;
+                if references[target] == 0 {
+                    dropped.push(target);
+                }
+            }
         }
     }
+    let mut keep = keep.into_iter();
+    let mut kept = || keep.next().unwrap_or(true);
+    ir.geometry.surfaces.retain(|_| kept());
+    ir.geometry.curves.retain(|_| kept());
+    ir.geometry.procedural_surfaces.retain(|_| kept());
+    ir.geometry.procedural_curves.retain(|_| kept());
     Ok(PrunedCarriers {
         surfaces: surfaces - ir.geometry.surfaces.len(),
         curves: curves - ir.geometry.curves.len(),

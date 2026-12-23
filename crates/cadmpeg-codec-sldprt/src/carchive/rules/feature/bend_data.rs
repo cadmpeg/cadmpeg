@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A Convert to Sheet Metal bend element's data (`moSingleBendData_c`).
 
-use crate::carchive::reader::{bad, Reader, Res, V};
+use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
 use crate::layout::bend_line_reference_tail as tail;
 
 /// The largest bend flag: `1` takes the default radius, `0` holds the bend's own radius.
@@ -52,4 +52,23 @@ pub(crate) fn line_tail(r: &mut Reader<'_>) -> Res<Option<V>> {
         ("version", V::from(version)),
         ("values", V::from(values)),
     ])))
+}
+
+/// The bytes between a bend's null feature component and its display objects: u32 `1`, nine zero
+/// bytes, an empty `CString`, u32 `1` and byte `1`.
+const NULL_FEATURE_LEAD: usize = 22;
+
+/// The lead before a bend's display objects when the bend has no feature component (`feature` is
+/// null): u32 `1` up to the next display object. `None` for a bend that holds the component.
+pub(crate) fn null_feature_lead(r: &Reader<'_>, feature: &Ptr) -> Res<Option<usize>> {
+    Ok((feature.is_null()
+        && r.pu32(r.p).is_ok_and(|w| w == 1)
+        && super::isclass(r, r.p + NULL_FEATURE_LEAD, super::dimension::DISPLAY)?)
+    .then_some(NULL_FEATURE_LEAD))
+}
+
+/// Whether the block tail of `owner` bounds the tail of the object the reader reads: a mirrored
+/// part bounds only its bends' tails.
+pub(crate) fn bounds_tail(r: &Reader<'_>, owner: &str) -> bool {
+    owner != "moMirrorStock_c" || r.open.last().is_some_and(|(c, _)| &**c == "moOneBend_c")
 }

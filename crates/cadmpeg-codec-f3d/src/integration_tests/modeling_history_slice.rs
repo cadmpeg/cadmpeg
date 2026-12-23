@@ -112,9 +112,8 @@ fn compare(bytes: &[u8]) {
         if demand.native() == NativeDemand::None {
             assert!(ir
                 .native
-                .0
-                .values()
-                .all(|ns| ns.arenas().keys().all(|k| matches!(
+                .iter_any()
+                .all(|(_, ns)| ns.arenas().keys().all(|k| matches!(
                     k.as_str(),
                     "unknowns"
                         | "design_parameters"
@@ -163,7 +162,7 @@ fn neutral_design_keeps_the_delta_states_its_evaluations_name() {
             .map(cadmpeg_ir::ids::Identity::as_str)
             .collect::<std::collections::BTreeSet<_>>();
         assert!(!linked.is_empty());
-        let arenas = selected.ir().native.namespace("f3d").unwrap().arenas();
+        let arenas = selected.ir().native.namespace_any("f3d").unwrap().arenas();
         let states = arenas["asm_delta_states"]
             .iter()
             .map(cadmpeg_ir::NativeRecord::id)
@@ -182,7 +181,7 @@ fn neutral_design_keeps_the_delta_states_its_evaluations_name() {
         assert!(!skipped
             .ir()
             .native
-            .namespace("f3d")
+            .namespace_any("f3d")
             .unwrap()
             .arenas()
             .contains_key("asm_delta_states"));

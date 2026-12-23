@@ -164,7 +164,11 @@ fn duplicate_owner(record: &Record, fields: &[&Token], schema: u32) -> Option<i6
 fn generated_candidate(record: &Record) -> bool {
     if custom(record) {
         return matches!(record.chunk(5), Some(Token::Str(family))
-            if family.starts_with("INV_NMX_") && family != "INV_NMX_MATCHED_ATTRIB");
+        if family.starts_with("INV_NMX_")
+            && !matches!(
+                family.as_str(),
+                "INV_NMX_MATCHED_ATTRIB" | "INV_NMX_FEATURE_DEPENDENCY_ATTRIB"
+            ));
     }
     record.name.contains("NMx_Brep_Name_tag")
         || record
@@ -214,7 +218,7 @@ pub(super) fn source_names(
         if !matches!(schema, 41 | 44) {
             return None;
         }
-        let [Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(source), Token::Long(-1), ..] =
+        let [Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(count), values @ ..] =
             rest
         else {
             return None;
@@ -226,10 +230,15 @@ pub(super) fn source_names(
                 | "INV_NMX_BLEND_TAG"
                 | "INV_NMX_FLANGE_TAG"
                 | "INV_NMX_BEND_TAG"
+                | "INV_NMX_FEATURE_TAG"
+                | "INV_NMX_SPLIT_VERTEX_TAG"
+                | "INV_NMX_SPLIT_EDGE_TAG"
+                | "INV_NMX_SPLIT_FACE_TAG"
         ) {
             return None;
         }
-        return Some((*owner, HashSet::from([u32::try_from(*source).ok()?])));
+        let end = pair_vector_end(*count)?;
+        return Some((*owner, pair_sources(values.get(..end)?)?));
     }
     let family = legacy_family(record)?;
     let tail_len = match family {
@@ -246,22 +255,32 @@ pub(super) fn source_names(
     if !class_chain_matched_schema(schema) || *stored_schema != i64::from(schema) {
         return None;
     }
-    let count = usize::try_from(*count).ok()?;
-    let end = count.checked_mul(2)?;
-    if count == 0
-        || values.len() != end.checked_add(tail_len)?
+    let end = pair_vector_end(*count)?;
+    if values.len() != end.checked_add(tail_len)?
         || !values.iter().all(|value| matches!(value, Token::Long(_)))
     {
         return None;
     }
-    let mut sources = HashSet::new();
-    for pair in values.get(..end)?.chunks_exact(2) {
-        let Token::Long(source) = pair[0] else {
-            return None;
-        };
-        sources.insert(u32::try_from(*source).ok()?);
-    }
-    Some((*owner, sources))
+    Some((*owner, pair_sources(values.get(..end)?)?))
+}
+
+/// The number of values in the pair vector of a positive source-name count.
+fn pair_vector_end(count: i64) -> Option<usize> {
+    usize::try_from(count)
+        .ok()
+        .filter(|count| *count > 0)?
+        .checked_mul(2)
+}
+
+/// The feature sources of `(feature_source_index, name_value)` integer pairs.
+fn pair_sources(pairs: &[&Token]) -> Option<HashSet<u32>> {
+    pairs
+        .chunks_exact(2)
+        .map(|pair| match pair {
+            [Token::Long(source), Token::Long(_)] => u32::try_from(*source).ok(),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The family of a generated-name attribute that `source_names` admits.
@@ -812,96 +831,6 @@ pub(super) fn inventory(
     })
 }
 
-fn sketch_entity(
-    inventory: &super::FeatureInventory,
-    sketches: &crate::sketch::SketchInventory,
-    feature: &PmDcFeature,
-    name: &EdgeName,
-) -> Option<cadmpeg_ir::design::ids::SketchEntityId> {
-    let token = feature.identity.segment_token.as_str();
-    let mut labels = inventory.labels.iter().filter(|label| {
-        label.identity.segment_token.as_str() == token
-            && label.header.owner.record_ordinal() == Some(feature.identity.record_ordinal)
-    });
-    let label = labels.next()?;
-    if labels.next().is_some() {
-        return None;
-    }
-    let sketch_keys: HashSet<_> = sketches
-        .sketches
-        .iter()
-        .filter(|sketch| sketch.identity.segment_token.as_str() == token)
-        .map(|sketch| sketch.identity.record_ordinal)
-        .collect();
-    let sketch = match super::FeatureFamily::from_class_id(label.class_id())? {
-        super::FeatureFamily::Extrusion => {
-            let [participant] = label.participants.references() else {
-                return None;
-            };
-            participant.record_ordinal()?
-        }
-        super::FeatureFamily::Plate => {
-            let mut candidates = inventory
-                .labels
-                .iter()
-                .filter(|label| label.identity.segment_token.as_str() == token)
-                .filter_map(|label| {
-                    let [sketch, plate] = label.participants.references() else {
-                        return None;
-                    };
-                    let sketch = sketch.record_ordinal()?;
-                    (plate.record_ordinal() == Some(feature.identity.record_ordinal)
-                        && sketch_keys.contains(&sketch))
-                    .then_some(sketch)
-                });
-            let sketch = candidates.next()?;
-            if candidates.next().is_some() {
-                return None;
-            }
-            sketch
-        }
-        _ => return None,
-    };
-    if !sketch_keys.contains(&sketch) {
-        return None;
-    }
-    let entity_type = if name.role == 18 { 1 } else { 2 };
-    let entities = unique_index(
-        sketches
-            .entities
-            .iter()
-            .filter(|entity| entity.identity.segment_token.as_str() == token)
-            .map(|entity| (entity.identity.record_ordinal, entity)),
-    );
-    let mut candidates = inventory
-        .entity_style_links
-        .iter()
-        .filter(|link| {
-            link.identity.segment_token.as_str() == token
-                && i64::from(link.associative_id) == name.associative_id
-                && link.entity_type == entity_type
-        })
-        .filter_map(|link| {
-            let entity = entities
-                .get(&link.header.owner.record_ordinal()?)?
-                .as_ref()?;
-            (entity.sketch.record_ordinal() == Some(sketch)).then_some(*entity)
-        });
-    let entity = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
-    }
-    if (name.role == 18)
-        != matches!(
-            entity.kind,
-            crate::sketch::PmDcSketchEntityKind::Point { .. }
-        )
-    {
-        return None;
-    }
-    crate::sketch::entity_id(entity)
-}
-
 /// `consumed` maps a bend or corner record that a projected contour flange
 /// represents to that contour flange, which then produces its edges.
 pub(super) fn generated_names(
@@ -919,6 +848,86 @@ pub(super) fn generated_names(
             feature,
         )
     }));
+    let labels = unique_index(inventory.labels.iter().filter_map(|label| {
+        Some((
+            (
+                label.identity.segment_token.as_str(),
+                label.header.owner.record_ordinal()?,
+            ),
+            label,
+        ))
+    }));
+    let sketch_keys: HashSet<_> = sketches
+        .sketches
+        .iter()
+        .map(|s| (s.identity.segment_token.as_str(), s.identity.record_ordinal))
+        .collect();
+    let plates = unique_index(inventory.labels.iter().filter_map(|label| {
+        let [sketch, plate] = label.participants.references() else {
+            return None;
+        };
+        let token = label.identity.segment_token.as_str();
+        let sketch = sketch.record_ordinal()?;
+        let plate = plate.record_ordinal()?;
+        sketch_keys
+            .contains(&(token, sketch))
+            .then_some(((token, plate), sketch))
+    }));
+    let entities = unique_index(sketches.entities.iter().map(|entity| {
+        (
+            (
+                entity.identity.segment_token.as_str(),
+                entity.identity.record_ordinal,
+            ),
+            entity,
+        )
+    }));
+    let links = unique_index(inventory.entity_style_links.iter().filter_map(|link| {
+        let token = link.identity.segment_token.as_str();
+        let entity = entities
+            .get(&(token, link.header.owner.record_ordinal()?))?
+            .as_ref()?;
+        Some((
+            (
+                token,
+                entity.sketch.record_ordinal()?,
+                i64::from(link.associative_id),
+                link.entity_type,
+            ),
+            *entity,
+        ))
+    }));
+    let sketch_entity = |feature: &PmDcFeature, name: &EdgeName| {
+        let token = feature.identity.segment_token.as_str();
+        let key = (token, feature.identity.record_ordinal);
+        let label = labels.get(&key)?.as_ref()?;
+        let sketch = match super::FeatureFamily::from_class_id(label.class_id())? {
+            super::FeatureFamily::Extrusion => {
+                let [participant] = label.participants.references() else {
+                    return None;
+                };
+                participant.record_ordinal()?
+            }
+            super::FeatureFamily::Plate => *plates.get(&key)?.as_ref()?,
+            _ => return None,
+        };
+        if !sketch_keys.contains(&(token, sketch)) {
+            return None;
+        }
+        let entity_type = if name.role == 18 { 1 } else { 2 };
+        let entity = links
+            .get(&(token, sketch, name.associative_id, entity_type))?
+            .as_ref()?;
+        if (name.role == 18)
+            != matches!(
+                entity.kind,
+                crate::sketch::PmDcSketchEntityKind::Point { .. }
+            )
+        {
+            return None;
+        }
+        crate::sketch::entity_id(entity)
+    };
     inventory
         .edge_inputs
         .names
@@ -928,7 +937,7 @@ pub(super) fn generated_names(
             let feature: &PmDcFeature =
                 features.get(&(token.as_str(), name.generator))?.as_ref()?;
             history.placement(feature.identity.record_ordinal)?;
-            let entity = sketch_entity(inventory, sketches, feature, name)?;
+            let entity = sketch_entity(feature, name)?;
             let feature = match consumed.get(&(token.clone(), feature.identity.record_ordinal)) {
                 Some(contour) => contour.clone(),
                 None => super::history_feature_id(&feature.identity).ok()?,

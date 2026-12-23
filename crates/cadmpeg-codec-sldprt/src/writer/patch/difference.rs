@@ -131,14 +131,16 @@ impl Comparison {
                         .zip(right)
                         .all(|(left, right)| self.same(left, right))
             }
-            (Value::Object(left), Value::Object(right)) => left
-                .keys()
-                .chain(right.keys())
-                .filter(|key| !self.derived.contains(&key.as_str()))
-                .all(|key| match (left.get(key), right.get(key)) {
-                    (Some(left), Some(right)) => self.same(left, right),
-                    _ => false,
-                }),
+            (Value::Object(left), Value::Object(right)) => {
+                let counts = |key: &str| !self.derived.contains(&key);
+                left.iter()
+                    .filter(|(key, _)| counts(key))
+                    .all(|(key, left)| right.get(key).is_some_and(|right| self.same(left, right)))
+                    && right
+                        .keys()
+                        .filter(|key| counts(key))
+                        .all(|key| left.contains_key(key))
+            }
             (left, right) => left == right,
         }
     }
@@ -507,3 +509,6 @@ fn rename(value: &mut Value, names: &HashMap<String, String>) {
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
+
+#[cfg(test)]
+mod tests;

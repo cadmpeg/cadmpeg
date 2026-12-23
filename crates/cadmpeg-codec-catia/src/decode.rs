@@ -18,6 +18,7 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{Annotations, SourceFidelity};
@@ -57,7 +58,11 @@ fn schema_configuration_row_chain_coverage(native: &CatiaNative) -> (usize, usiz
 /// exhausting the table yields the metadata-only fallback. A standard result
 /// with no faces, edges, or surfaces can be merged with a wire result. The
 /// standard points remain unlinked to the wire edges.
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     // The sink outlives every route exit: a route that answers `None` after a
     // refusal has already stated the refusal here, and `finish_decode` drains
     // the sink into the report before its first fallible step and again after
@@ -65,7 +70,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     // fall-through to the next route and to the metadata fallback is stated in
     // the report by name.
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    decode_over_routes(ctx, root, families::ROUTES, &mut refusal)
+    decode_over_routes(ctx, token, root, families::ROUTES, &mut refusal)
 }
 
 struct MergeIdentityCollector<'a, 'b, 'c> {
@@ -245,6 +250,7 @@ fn merge_standard_with_wire(
 /// behaviour it states: the production call passes [`families::ROUTES`].
 fn decode_over_routes(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     root: View<'_>,
     routes: &[families::Route],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -295,6 +301,7 @@ fn decode_over_routes(
         if let Some(out) = output {
             return finish_decode(
                 ctx,
+                token,
                 crate::decode::FinishDecodeInputs {
                     scan: &scan,
                     matched: &matched,
@@ -331,6 +338,7 @@ fn decode_over_routes(
     let report = build_container_report(&scan);
     finish_decode(
         ctx,
+        token,
         crate::decode::FinishDecodeInputs {
             scan: &scan,
             matched: &matched,
@@ -417,6 +425,7 @@ struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
 
 fn finish_decode(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     inputs: FinishDecodeInputs<'_, '_, '_, '_>,
 ) -> Result<Decoded, CodecError> {
     let FinishDecodeInputs {
@@ -868,14 +877,14 @@ fn finish_decode(
         .legacy_entity_runs
         .iter()
         .map(|run| {
-            let evaluation_name_bound = |entity_id, value_offset| {
-                run.role_selectors.iter().any(|role| {
-                    role.entity_id == entity_id
-                        && role.field_code == Some(0x17c4)
-                        && role.end_offset().and_then(|offset| offset.checked_add(6))
-                            == Some(value_offset)
-                })
-            };
+            let bindings = run
+                .role_selectors
+                .iter()
+                .filter(|role| role.field_code == Some(0x17c4))
+                .filter_map(|role| Some((role.entity_id, role.end_offset()?.checked_add(6)?)))
+                .collect::<std::collections::BTreeSet<_>>();
+            let evaluation_name_bound =
+                |entity_id, value_offset| bindings.contains(&(entity_id, value_offset));
             run.scalar_values
                 .iter()
                 .filter(|value| {
@@ -3881,6 +3890,26 @@ fn finish_decode(
                 formula_transfer.literal_value_count, formula_transfer.contradicted_literal_count
             )));
     }
+    let unclosed_list_count = native
+        .object_graphs
+        .iter()
+        .flat_map(|graph| &graph.records)
+        .flat_map(|record| &record.payload.fields)
+        .filter(|field| {
+            matches!(
+                field,
+                crate::object_graph::PayloadField::List { unclosed: true, .. }
+            )
+        })
+        .count();
+    if unclosed_list_count != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::HistoryObjectListEndAssumed.note(format!(
+                "{unclosed_list_count} object list(s) have no token after the final member; the \
+                 decoder keeps that member and ends the list there."
+            )));
+    }
     if unresolved_object_record_count != 0 {
         report.losses.push((CatiaLossCode::HistoryObjectRecordsUnresolved).note(format!(
             "{native_data} {} design object(s), {design_field_count} grouped field(s), {object_record_count} object-graph field record(s), including {unassigned_owner_slot_count} with an explicit literal unassigned owner slot, {object_record_reference_count} payload reference(s), comprising {resolved_object_record_reference_count} resolved, {null_object_record_reference_count} terminal-null, and {unresolved_object_record_reference_count} unresolved identities, {entity_value_field_count} entity-value field(s), {entity_value_schema_selection_count} entity-value schema selection(s), {numeric_entity_value_pair_count} complete numeric entity-value pair(s), {reference_signature_count} complete reference-signature packet(s) containing {reference_signature_token_count} descriptor token(s) and selecting {resolved_reference_signature_entity_count} resolved, {null_reference_signature_entity_count} terminal-null, and {unresolved_reference_signature_entity_count} unresolved entity incidences, including {classified_reference_signature_entity_count} with a resolved class, {numeric_entity_value_packet_count} embedded numeric entity-value packet(s), {compact_entity_value_packet_count} compact value packet(s), {layout_entity_value_packet_count} layout-bearing value packet(s), {e9_scalar_entity_value_packet_count} E9 scalar packet(s), {escaped_word_entity_suffix_count} escaped-word entity suffix(es), {token_8149_entity_suffix_count} standalone 8149 suffix token(s), {fixed_fe_f6_entity_suffix_count} fixed FE-F6 suffix frame(s), {paged_atom_state_01_entity_suffix_count} paged-atom state-01 suffix(es), {scalar_entity_suffix_value_count} scalar entity-suffix value(s), {unset_entity_suffix_value_count} unset entity-suffix value(s), {atom_entity_suffix_value_count} atom entity-suffix value(s), {separator_entity_suffix_value_count} separator entity-suffix value(s), {schema_selected_atom_entity_suffix_value_count} schema-selected atom value(s), {schema_selected_evaluation_entity_suffix_value_count} schema-selected evaluation(s), {schema_selected_control_entity_suffix_value_count} schema-selected control value(s), {schema_selected_separator_entity_suffix_value_count} schema-selected separator(s), {schema_selected_schema_entity_suffix_value_count} schema-selected schema value(s), {schema_selected_entity_suffix_value_count} suffix value(s) with resolved schema selectors, {wide_prefix_entity_suffix_value_count} suffix value(s) with multi-byte prefix atoms, {control_entity_suffix_value_count} direct control entity-suffix value(s), comprising {control_e8_entity_suffix_value_count} E8 and {control_e9_entity_suffix_value_count} E9 state(s), {relation_expression_count} complete relation expression(s), {relation_program_instance_count} complete compound relation-program instance(s), comprising {lead12_relation_program_instance_count} lead-12 and {lead54_relation_program_instance_count} lead-54 frames, {resolved_relation_program_instance_count} resolved and {unresolved_relation_program_instance_count} unresolved program identities, with {resolved_relation_program_repeated_reference_count} resolved and {unresolved_relation_program_repeated_reference_count} unresolved repeated-reference identities, {resolved_lead12_relation_program_context_entity_count} resolved and {unresolved_lead12_relation_program_context_entity_count} unresolved lead-12 context identities, and {resolved_lead54_relation_program_trailing_entity_count} resolved and {unresolved_lead54_relation_program_trailing_entity_count} unresolved lead-54 trailing identities; {relation_expression_instance_count} select relation-expression programs, {other_relation_program_instance_count} select other resolved entities, and those relation-expression instances select {instanced_relation_expression_count} distinct expression entity or entities and retain {relation_program_parameter_dependency_count} parameter symbol occurrence(s), comprising {resolved_relation_program_parameter_dependency_count} uniquely resolved and {unresolved_relation_program_parameter_dependency_count} unresolved, including {ambiguous_relation_program_parameter_dependency_count} with multiple candidates; {typed_relation_program_instance_count} typed program instance(s) comprise {resolved_relation_program_input_instance_count} with complete ordered inputs and {unresolved_relation_program_input_instance_count} with incomplete input binding, retaining {resolved_relation_program_input_count} resolved input occurrence(s) selecting {distinct_relation_program_input_entity_count} distinct entity identity or identities; {schema_configuration_record_count} complete schema-configuration Configuration record(s) retain {resolved_schema_configuration_reference_count} resolved, {null_schema_configuration_reference_count} terminal-null, and {unresolved_schema_configuration_reference_count} unresolved reference identities; {schema_configuration_row_link_count} complete configrow link(s) retain {resolved_schema_configuration_row_class_count} resolved and {null_schema_configuration_row_class_count} terminal-null class identities plus {resolved_schema_configuration_row_successor_count} resolved and {null_schema_configuration_row_successor_count} terminal-null successor identities, with {ordered_schema_configuration_row_link_count} row link(s) in {complete_schema_configuration_row_chain_count} complete chain(s), comprising {resolved_schema_configuration_row_chain_terminal_count} resolved, {null_schema_configuration_row_chain_terminal_count} terminal-null, and {unresolved_schema_configuration_row_chain_terminal_count} unresolved terminals; {schema_configuration_row_source_interval_chain_count} source-ordered chain(s) retain {schema_configuration_row_intervening_entity_count} entity or entities from the open intervals between rows and successors, including {schema_configuration_row_intervening_schema_configuration_count} complete schema-configuration Configuration record(s), while {unordered_schema_configuration_row_link_count} row link(s) have unresolved order; {parameter_value_count} complete named parameter value(s), {range_interval_count} complete source-schema Range interval(s), comprising {range_interval_no_slot_count} no-slot production(s), {range_interval_nominal_count} finite nominal(s), {range_interval_finite_slot_count} finite deviation slot(s), and {range_interval_unset_slot_count} unset deviation slot(s), {constraint_range_count} complete constraint-range value(s), comprising {dimension_constraint_range_count} dimension and {complex_constraint_range_count} complex-constraint range(s), with {evaluated_constraint_range_count} finite evaluation(s) and {unset_constraint_range_count} unset evaluation(s), {definition_value_count} definition-bound suffix value(s), including {owned_definition_value_count} assigned to design objects and {unowned_definition_value_count} without a resolved owner, {definition_chain_evaluation_count} two-definition chain evaluation(s), comprising {evaluated_definition_chain_count} finite and {unset_definition_chain_count} unset value(s), with {structurally_owned_definition_chain_evaluation_count} structurally owned and {unowned_definition_chain_evaluation_count} without a resolved structural owner; {unassigned_definition_chain_value_count} chain value(s), including {unassigned_definition_chain_evaluation_count} evaluation(s), occupy explicit literal unassigned owner slots; {formula_relation_count} complete formula relation(s), comprising {resolved_formula_output_count} resolved, {null_formula_output_count} terminal-null, and {unresolved_formula_output_count} unresolved output identities, {formula_parameter_dependency_count} formula parameter symbol occurrence(s), comprising {resolved_formula_parameter_dependency_count} uniquely resolved and {unresolved_formula_parameter_dependency_count} unresolved, including {ambiguous_formula_parameter_dependency_count} with multiple candidates, {repeated_reference_suffix_count} repeated-reference suffix(es), {repeated_reference_schema_selection_count} repeated-reference schema selection(s), {definition_schema_selection_count} definition-schema selection(s), {design_object_owner_link_count} structural owner link(s), and {design_object_relation_count} exact outbound design-field relation occurrence(s), including {design_same_object_relation_count} within one design object, {design_reflexive_field_relation_count} reflexive field occurrence(s), and {design_unowned_field_relation_count} to fields without owner groups; {classified_design_object_count} design object(s) have class evidence and {unresolved_design_owner_count} owner identity or identities remain unresolved; {} typed parameter(s), including {} selected through complete relation-program inputs, {} exact formula, expression, or parameter field record(s), and {} exact principal-plane field record(s) transferred, while {unresolved_object_record_count} modeling-scope field record(s) across {unresolved_design_object_count} design object(s), neutral features with unresolved semantics, other parameters, sketch placement, geometry, profiles, constraints, configurations, and re-derivable history remain unresolved; {} sketch identity record(s) transfer.",
@@ -3952,15 +3981,11 @@ fn finish_decode(
         }
     }
     let omitted = if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
-        native.store_owned(ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("catia")))?;
+        native.store_owned(ctx, ir.native.own_mut(token))?;
         None
     } else {
         let referenced = referenced_native_records(&ir);
-        let (stored, held) = native.store_referenced(
-            ctx,
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("catia")),
-            &referenced,
-        )?;
+        let (stored, held) = native.store_referenced(ctx, ir.native.own_mut(token), &referenced)?;
         Some(format!(
             "a geometry-depth decode stores {stored} of the {held} `native.catia` records it \
              read: the records that the model names"

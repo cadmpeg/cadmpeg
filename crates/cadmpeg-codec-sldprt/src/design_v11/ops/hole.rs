@@ -1225,7 +1225,7 @@ fn scope_bodies<O: MemberOrder>(ids: &[u32]) -> Option<Picks<O>> {
     }))
 }
 
-const UNREAD_THREAD: ThreadSpec = ThreadSpec {
+pub(super) const UNREAD_THREAD: ThreadSpec = ThreadSpec {
     standard: None,
     major_diameter: None,
     minor_diameter: None,

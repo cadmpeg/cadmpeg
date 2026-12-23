@@ -27,14 +27,15 @@ fn topology(extra_face: bool) -> AsmHistoricalTopology {
         bodies: vec![1, 2],
         regions: vec![3, 4],
         shells: vec![5, 6],
-        body_regions: vec![relation(1, vec![3]), relation(2, vec![4])],
-        region_shells: vec![relation(3, vec![5]), relation(4, vec![6])],
+        body_regions: vec![relation(1, vec![3]), relation(2, vec![4])].into(),
+        region_shells: vec![relation(3, vec![5]), relation(4, vec![6])].into(),
         shell_faces: vec![
             relation(5, if extra_face { vec![10, 11] } else { vec![10] }),
             relation(6, vec![20]),
-        ],
-        shell_wire_edges: vec![relation(5, Vec::new()), relation(6, Vec::new())],
-        shell_free_vertices: vec![relation(5, Vec::new()), relation(6, Vec::new())],
+        ]
+        .into(),
+        shell_wire_edges: vec![relation(5, Vec::new()), relation(6, Vec::new())].into(),
+        shell_free_vertices: vec![relation(5, Vec::new()), relation(6, Vec::new())].into(),
         face_loops: faces
             .iter()
             .map(|&face| relation(face, Vec::new()))
@@ -696,7 +697,7 @@ fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
     let history = three_state_history(true);
     let histories = std::slice::from_ref(&history);
     let states = crate::history_records::states::history_state_index(&history);
-    let mut cache = TouchCache::new();
+    let mut cache = TouchCache::default();
     let mut revisions = Revisions::new(&history);
     for _ in 0..2 {
         for (body, expected) in [(1, true), (2, false)] {
@@ -780,12 +781,110 @@ fn the_shared_ceiling_bounds_remaining_body_proofs() {
     );
 }
 
+/// Three states, and the slot revisions after each, oldest first. The middle
+/// state updates slot 2. The newest updates slot 1, deletes slot 2 and inserts
+/// slot 11.
+fn revision_history() -> (AsmHistory, [Vec<(i64, i64)>; 3]) {
+    use crate::history_records::AsmEntityVersion;
+
+    let revisions = [
+        vec![(1, 1), (2, 2), (3, 3)],
+        vec![(1, 1), (2, 102), (3, 3)],
+        vec![(1, 201), (3, 3), (11, 211)],
+    ];
+    let source = three_state_history(true);
+    let states = source
+        .states()
+        .iter()
+        .zip(revisions.iter().rev())
+        .map(|(state, rows)| {
+            let versions = rows
+                .iter()
+                .map(|&(entity_ref, record_ref)| AsmEntityVersion {
+                    entity_ref,
+                    record_ref,
+                })
+                .collect();
+            (
+                state.clone(),
+                Some(AsmHistoricalTopology::default()),
+                versions,
+            )
+        })
+        .collect();
+    let history = crate::test_support::history::history(source.id.clone(), 0, None, false, states);
+    (history, revisions)
+}
+
+fn revision_rows(found: StateRevisions<'_>) -> Vec<(i64, i64)> {
+    (0..=11)
+        .filter_map(|slot| Some((slot, found.get(slot)?)))
+        .collect()
+}
+
+/// Every sequence of two comparisons of a state with the next one.
+#[test]
+fn state_revisions_do_not_depend_on_the_earlier_comparisons() {
+    let (history, revisions) = revision_history();
+    let state = |rank: usize| &history.states()[2 - rank];
+    for first in 0..2 {
+        for second in 0..2 {
+            let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+            let mut replay = Revisions::new(&history);
+            for before in [first, second] {
+                let [older, newer] = replay
+                    .pair(state(before), state(before + 1), &work)
+                    .unwrap()
+                    .map(revision_rows);
+                assert_eq!(older, revisions[before], "{first} then {second}");
+                assert_eq!(newer, revisions[before + 1], "{first} then {second}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_state_compares_only_with_the_state_after_it() {
+    let (history, _) = revision_history();
+    let [newest, _, oldest] = history.states() else {
+        panic!("three states");
+    };
+    let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+    let mut replay = Revisions::new(&history);
+    assert!(replay.pair(oldest, newest, &work).is_none());
+    assert!(replay.pair(newest, oldest, &work).is_none());
+}
+
+#[test]
+fn a_comparison_pays_only_for_the_states_it_replays() {
+    let (history, _) = revision_history();
+    let [newest, middle, oldest] = history.states() else {
+        panic!("three states");
+    };
+    // The oldest state has 3 changed slots and the middle state 1.
+    let work = WorkBudget::new(100);
+    let mut replay = Revisions::new(&history);
+    replay.pair(oldest, middle, &work).unwrap();
+    assert_eq!(work.remaining(), 97);
+    replay.pair(middle, newest, &work).unwrap();
+    assert_eq!(work.remaining(), 96);
+    replay.pair(middle, newest, &work).unwrap();
+    assert_eq!(work.remaining(), 96, "the state is already replayed");
+    replay.pair(oldest, middle, &work).unwrap();
+    assert_eq!(work.remaining(), 93, "an older state restarts the replay");
+
+    let work = WorkBudget::new(3);
+    let mut replay = Revisions::new(&history);
+    assert!(replay.pair(middle, newest, &work).is_none());
+    assert!(work.exhausted());
+}
+
 #[test]
 fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
     let history = history();
     let histories = std::slice::from_ref(&history);
     let states = crate::history_records::states::history_state_index(&history);
-    let mut cache = TouchCache::new();
+    let mut cache = TouchCache::default();
     let mut revisions = Revisions::new(&history);
     let work = tail_work(histories);
     let initial = work.remaining();
@@ -1366,4 +1465,41 @@ fn a_feature_interval_owns_its_intermediate_body_changes() {
             expected
         );
     }
+}
+
+#[test]
+fn gallop_partition_point_matches_std_across_gaps() {
+    let data: Vec<i64> = (0..128).map(|i| i * 3).collect();
+    for target in -5..400 {
+        assert_eq!(
+            super::gallop_partition_point(&data, |&v| v < target),
+            data.partition_point(|&v| v < target),
+            "target {target}"
+        );
+    }
+    assert_eq!(super::gallop_partition_point::<i64>(&[], |&v| v < 0), 0);
+}
+
+#[test]
+fn sorted_rows_equal_length_mismatch_charges_exact_work() {
+    let left = vec![(1, 10), (1, 11), (1, 12), (50, 99)];
+    let right = vec![(1, 10), (1, 11), (50, 99)];
+    let slots = vec![1, 50];
+    let w_fast = WorkBudget::new(100);
+    let w_lin = WorkBudget::new(100);
+    assert!(!super::sorted_rows_equal(
+        &left,
+        &right,
+        &slots,
+        |r| r.0,
+        &w_fast
+    ));
+    let mut lin_iter = right
+        .iter()
+        .filter(|r| w_lin.charge_by(1) && slots.binary_search(&r.0).is_ok());
+    let lin_left = left
+        .iter()
+        .filter(|r| w_lin.charge_by(1) && slots.binary_search(&r.0).is_ok());
+    assert!(lin_left.ne(&mut lin_iter));
+    assert_eq!(w_fast.remaining(), w_lin.remaining());
 }

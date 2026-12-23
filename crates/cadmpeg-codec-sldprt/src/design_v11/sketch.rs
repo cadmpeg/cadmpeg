@@ -42,7 +42,7 @@
 //! operation of a member of the scope's root `Group` (§5.2): the node that
 //! binds it, else one minted for it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::design::construction::{
@@ -95,9 +95,11 @@ use relations::{native_name, native_options, Minted, Relations};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::profiles::BLOCK_PROFILE_SKETCH_KEY;
 use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 /// Distance within which a stored point lies on a plane,
@@ -182,6 +184,56 @@ pub(super) struct Sketches {
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
     pub(super) spatial: Vec<spatial::Restated>,
+}
+
+impl Sketches {
+    /// The loss of the block instance `node`: the instance remains native, or its sketch entity
+    /// states no rotation and scale.
+    pub(super) fn instance_loss(&self, node: &Node) -> Option<LossNote> {
+        let Role::Instance {
+            block, placement, ..
+        } = &node.role
+        else {
+            return None;
+        };
+        let stated = self.block_instances.get(&node.id);
+        if stated.is_some_and(|id| {
+            self.entities.iter().any(|entity| {
+                &entity.id == id
+                    && matches!(&entity.definition, EntityDefinition::Defined { form, .. }
+                    if matches!(form.as_ref(), EntityForm::BlockInstance(BlockInstance {
+                        angle: Some(_),
+                        scale: Some(_),
+                        ..
+                    })))
+            })
+        }) {
+            return None;
+        }
+        let reason = if block.is_none() {
+            "the definition is unresolved"
+        } else if placement.is_none() {
+            "the placement is unresolved"
+        } else if placement.is_some_and(|placement| {
+            let rows = placement.affine_rows();
+            rows[0][0] * rows[1][1] - rows[0][1] * rows[1][0] < 0.0
+        }) {
+            "the mirrored placement has no block-instance representation"
+        } else if stated.is_some() {
+            "the placement is not a rotation and scale in the plane of the host sketch"
+        } else {
+            "the host sketch entity binding is unresolved"
+        };
+        let state = if stated.is_some() {
+            "the sketch states the block instance without its rotation and scale"
+        } else {
+            "the block instance remains native"
+        };
+        Some(
+            SldprtLossCode::DesignSketchBlockInstanceNative
+                .note(format!("{}: {state}: {reason}.", node.id)),
+        )
+    }
 }
 
 /// The frame and the profile loops of a planar sketch, each loop by its curves.
@@ -446,13 +498,14 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
         .iter()
         .map(|sketch| &sketch.id)
         .collect::<HashSet<_>>();
+    let mut projections = HashMap::new();
+    for entity in &records.read.sketch_entities {
+        if let Some(id) = entity.projection_instance() {
+            projections.entry(id).or_insert_with(Vec::new).push(entity);
+        }
+    }
     'instances: for instance in &records.read.nodes {
-        if records
-            .read
-            .sketch_entities
-            .iter()
-            .any(|entity| entity.projection_instance() == Some(instance.id.as_str()))
-        {
+        if let Some(shown) = projections.get(instance.id.as_str()) {
             'projected: {
                 let stated = records.read;
                 let feature = instance;
@@ -481,11 +534,6 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                 {
                     break 'projected;
                 }
-                let shown = stated
-                    .sketch_entities
-                    .iter()
-                    .filter(|entity| entity.projection_instance() == Some(feature.id.as_str()))
-                    .collect::<Vec<_>>();
                 let Some(first) = shown.first() else {
                     break 'projected;
                 };
@@ -498,7 +546,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                     .sketches
                     .iter()
                     .find(|record| record.id == first.sketch)
-                    .filter(|record| out.records.iter().any(|stated| stated.id == record.id))
+                    .filter(|record| present.contains(&record.id))
                 else {
                     break 'projected;
                 };
@@ -557,22 +605,25 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                 };
                 let key = |id: &str| id.rsplit_once('#').map_or(id, |(_, key)| key).to_owned();
                 let mut bindings = Vec::new();
-                for entity in &shown {
-                    let candidates = stated
-                        .sketch_entities
-                        .iter()
-                        .filter(|source| source.sketch == *definition)
-                        .filter(|source| {
-                            entity.id().as_str()
-                                == format!(
-                                    "sldprt:model:sketch-entity#{}:instance:{}:entity:{}",
-                                    key(host.id.as_str()),
-                                    key(feature.id.as_str()),
-                                    key(source.id().as_str())
-                                )
-                        })
-                        .collect::<Vec<_>>();
-                    let [source] = candidates.as_slice() else {
+                let mut sources = HashMap::new();
+                for source in stated
+                    .sketch_entities
+                    .iter()
+                    .filter(|source| source.sketch == *definition)
+                {
+                    let id = format!(
+                        "sldprt:model:sketch-entity#{}:instance:{}:entity:{}",
+                        key(host.id.as_str()),
+                        key(feature.id.as_str()),
+                        key(source.id().as_str())
+                    );
+                    sources
+                        .entry(id)
+                        .and_modify(|entry| *entry = None)
+                        .or_insert(Some(source));
+                }
+                for entity in shown {
+                    let Some(Some(source)) = sources.get(entity.id().as_str()) else {
                         break;
                     };
                     let Some(index) = out
@@ -862,6 +913,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             source_settings: NativeOptions::new(),
             native_ref: native_record_id(instance.native_ref.clone()),
         });
+        out.block_instances.insert(instance.id.clone(), id.clone());
         if let (Some(point), Ok(point_id)) = (
             point,
             SketchEntityId::mint(format!("sldprt:model:sketch-entity#block-insertion:{key}")),
@@ -1735,14 +1787,13 @@ fn settle(
     constraints: &mut [SketchConstraint<Planar>],
 ) -> Vec<(bool, DimensionCircle)> {
     let mut circles = Vec::new();
+    let mut index = RelationNames::default();
     for (entity, reading) in entities.iter().zip(readings) {
         let Some(reading) = reading else {
             continue;
         };
         let id = entity.id();
-        let naming = (0..constraints.len())
-            .filter(|at| names(&constraints[*at].relation, id))
-            .collect::<Vec<_>>();
+        let naming = index.naming(constraints, id);
         let listed = |at: &[usize]| {
             at.iter()
                 .map(|at| constraints[*at].id.as_str().to_owned())
@@ -1761,6 +1812,7 @@ fn settle(
                     let redirected = listed(&naming);
                     for at in &naming {
                         redirect(&mut constraints[*at].relation, id, curve);
+                        index.refresh(*at, &constraints[*at].relation);
                     }
                     Outcome::Redirected(redirected)
                 } else {
@@ -1781,21 +1833,69 @@ fn settle(
     circles
 }
 
-/// Whether `relation` names `entity` anywhere among its operands; `true`
-/// where the relation does not serialize, so no circle a relation may name
-/// is left out.
-fn names(relation: &SketchRelation<Planar>, entity: &SketchEntityId) -> bool {
-    fn mentions(value: &serde_json::Value, id: &str) -> bool {
-        match value {
-            serde_json::Value::String(text) => text == id,
-            serde_json::Value::Array(items) => items.iter().any(|item| mentions(item, id)),
-            serde_json::Value::Object(fields) => fields.values().any(|item| mentions(item, id)),
-            _ => false,
+#[derive(Default)]
+struct RelationNames {
+    strings: Vec<HashSet<String>>,
+    positions: HashMap<String, BTreeSet<usize>>,
+    unknown: BTreeSet<usize>,
+}
+
+impl RelationNames {
+    fn naming(
+        &mut self,
+        constraints: &[SketchConstraint<Planar>],
+        id: &SketchEntityId,
+    ) -> Vec<usize> {
+        if self.strings.is_empty() {
+            self.strings.resize_with(constraints.len(), HashSet::new);
+            for (at, constraint) in constraints.iter().enumerate() {
+                self.refresh(at, &constraint.relation);
+            }
+        }
+        match self.positions.get(id.as_str()) {
+            Some(found) => found.union(&self.unknown).copied().collect(),
+            None => self.unknown.iter().copied().collect(),
         }
     }
-    match cadmpeg_core::serde_erase::to_json_value(relation) {
-        Ok(value) => mentions(&value, entity.as_str()),
-        Err(_) => true,
+
+    fn names(&self, at: usize, id: &SketchEntityId) -> bool {
+        self.unknown.contains(&at) || self.strings[at].contains(id.as_str())
+    }
+
+    fn refresh(&mut self, at: usize, relation: &SketchRelation<Planar>) {
+        fn collect(value: serde_json::Value, strings: &mut HashSet<String>) {
+            match value {
+                serde_json::Value::String(text) => {
+                    strings.insert(text);
+                }
+                serde_json::Value::Array(items) => {
+                    for item in items {
+                        collect(item, strings);
+                    }
+                }
+                serde_json::Value::Object(fields) => {
+                    for (_, field) in fields {
+                        collect(field, strings);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for old in self.strings[at].drain() {
+            if let Some(found) = self.positions.get_mut(&old) {
+                found.remove(&at);
+            }
+        }
+        let Ok(value) = cadmpeg_core::serde_erase::to_json_value(relation) else {
+            // Unserializable relations may name any entity.
+            self.unknown.insert(at);
+            return;
+        };
+        self.unknown.remove(&at);
+        collect(value, &mut self.strings[at]);
+        for text in &self.strings[at] {
+            self.positions.entry(text.clone()).or_default().insert(at);
+        }
     }
 }
 
@@ -2413,6 +2513,11 @@ mod tests {
                 EntityDefinition::Defined { form, solved: Some(_) } if matches!(&**form, EntityForm::Instanced { instance, .. } if instance == id))).count(), 4);
         }
     }
+    /// The message of the loss that `out` charges for the instance `node`.
+    fn reason(out: &Sketches, node: &crate::design_read::nodes::Node) -> Option<String> {
+        out.instance_loss(node).map(|loss| loss.message)
+    }
+
     #[test]
     fn owned_block_instance_states_its_definition_and_insertion_without_inventing_rotation() {
         use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -2516,12 +2621,63 @@ mod tests {
             )
             .with_projection_instance(Some(read.nodes[2].id.as_str().to_owned())),
         );
+        assert!(
+            out.block_instances.contains_key(&read.nodes[2].id),
+            "the sketch states the unplaced instance"
+        );
+        assert!(reason(&out, &read.nodes[2])
+            .is_some_and(|text| text.ends_with("the placement is unresolved.")));
+        // A mirrored placement and one that leaves the host plane state no rotation and scale.
+        let mut placed_read = read.clone();
+        placed_read.sketch_entities.clear();
+        for (rows, expected) in [
+            (
+                [
+                    [-1.0, 0.0, 0.0, 12.0],
+                    [0.0, 1.0, 0.0, 5.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+                Some("the mirrored placement has no block-instance representation."),
+            ),
+            (
+                [
+                    [1.0, 0.0, 0.0, 12.0],
+                    [0.0, 0.0, -1.0, 5.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                ],
+                Some("the placement is not a rotation and scale in the plane of the host sketch."),
+            ),
+            (
+                [
+                    [1.0, 0.0, 0.0, 12.0],
+                    [0.0, 1.0, 0.0, 5.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+                None,
+            ),
+        ] {
+            let Role::Instance { placement, .. } = &mut placed_read.nodes[2].role else {
+                panic!("an instance")
+            };
+            *placement = cadmpeg_ir::transform::Transform::affine(rows);
+            let mut out = Sketches {
+                records: out.records.clone(),
+                ..Default::default()
+            };
+            block_instances(&Records::of(&placed_read), &mut out);
+            assert!(out.block_instances.contains_key(&placed_read.nodes[2].id));
+            let text = reason(&out, &placed_read.nodes[2]);
+            assert_eq!(text.is_some(), expected.is_some(), "{text:?}");
+            assert!(expected.is_none_or(|end| text.is_some_and(|text| text.ends_with(end))));
+        }
         out.entities.clear();
+        out.block_instances.clear();
         block_instances(&Records::of(&read), &mut out);
         assert!(
             out.entities.is_empty(),
             "an incomplete binding keeps the instance native"
         );
+        assert!(out.block_instances.is_empty());
         let definition_id = SketchEntityId::mint("synthetic:test:entity#definition").unwrap();
         let copy_id = read.sketch_entities[0].id().clone();
         let source = "synthetic:native:curve#one".to_owned();
@@ -2562,6 +2718,10 @@ mod tests {
             ),
         ];
         block_instances(&Records::of(&read), &mut out);
+        assert!(
+            out.block_instances.contains_key(&read.nodes[2].id),
+            "the sketch states the instance, so the feature leaves the timeline"
+        );
         let EntityDefinition::Defined {
             form,
             solved: Some(curve),

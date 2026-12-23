@@ -130,6 +130,8 @@ struct Run {
 /// The pass and record that emitted each row of each arena of a graph.
 #[derive(Clone)]
 pub struct RowOrder {
+    /// The pass of the last mark.
+    pass: Pass,
     /// The order of the rows emitted since the last mark.
     key: u64,
     /// The number of rows of each arena at the last mark.
@@ -142,6 +144,7 @@ pub struct RowOrder {
 impl Default for RowOrder {
     fn default() -> Self {
         Self {
+            pass: Pass::End,
             key: 0,
             lens: [0; ARENAS],
             runs: std::array::from_fn(|_| Vec::new()),
@@ -151,45 +154,184 @@ impl Default for RowOrder {
 }
 
 impl RowOrder {
-    fn at(&mut self, key: u64, lens: &[usize; ARENAS]) {
-        for ((runs, last), &len) in self.runs.iter_mut().zip(&mut self.lens).zip(lens) {
-            if len == *last {
-                continue;
-            }
-            match len.checked_sub(*last) {
-                Some(grown) => {
-                    if let (Ok(grown_u32), Ok(start_u32)) =
-                        (u32::try_from(grown), u32::try_from(*last))
-                    {
-                        runs.push(Run {
-                            key: self.key,
-                            unit: u32::MAX,
-                            len: grown_u32,
-                            start: start_u32,
-                        });
-                    } else {
-                        self.broken = true;
-                    }
+    #[inline]
+    fn mark_one(&mut self, arena: usize, len: usize) {
+        let last = &mut self.lens[arena];
+        if len == *last {
+            return;
+        }
+        match len.checked_sub(*last) {
+            Some(grown) => {
+                if let (Ok(grown_u32), Ok(start_u32)) = (u32::try_from(grown), u32::try_from(*last))
+                {
+                    self.runs[arena].push(Run {
+                        key: self.key,
+                        unit: u32::MAX,
+                        len: grown_u32,
+                        start: start_u32,
+                    });
+                } else {
+                    self.broken = true;
                 }
-                None => self.broken = true,
             }
-            *last = len;
+            None => self.broken = true,
+        }
+        *last = len;
+    }
+
+    fn at(&mut self, key: u64, lens: &[usize; ARENAS]) {
+        for (arena, &len) in lens.iter().enumerate() {
+            self.mark_one(arena, len);
         }
         self.key = key;
     }
+}
+
+macro_rules! arena_names {
+    ($($arena:ident),*) => {
+        const ARENA_NAMES: [&str; ARENAS] = [$(stringify!($arena)),*];
+    };
+}
+asm_arenas!(arena_names);
+
+const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn arena_idx(name: &str) -> Option<usize> {
+    let target = name.as_bytes();
+    let mut i = 0;
+    while i < ARENA_NAMES.len() {
+        if bytes_eq(ARENA_NAMES[i].as_bytes(), target) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+macro_rules! mark_arena {
+    ($order:expr, $self:expr, $arena:ident) => {
+        if let Some(idx) = const { arena_idx(stringify!($arena)) } {
+            $order.mark_one(idx, $self.$arena.len());
+        }
+    };
 }
 
 impl AsmBrep {
     /// Starts the rows that `pass` emits for the record `index`, where the
     /// decode records the order of the rows.
     pub(crate) fn mark(&mut self, pass: Pass, index: usize) {
-        if self.order.is_none() {
+        let Some(order) = self.order.as_deref_mut() else {
+            return;
+        };
+        let next_key = key(pass, index);
+        let prev = order.pass;
+        order.pass = pass;
+        if matches!(pass, Pass::End) || matches!(prev, Pass::End) {
+            let lens = lens(self);
+            if let Some(order) = self.order.as_deref_mut() {
+                order.at(next_key, &lens);
+            }
             return;
         }
-        let lens = lens(self);
-        if let Some(order) = self.order.as_deref_mut() {
-            order.at(key(pass, index), &lens);
+        match prev {
+            Pass::Points => mark_arena!(order, self, points),
+            Pass::Vertices => {
+                mark_arena!(order, self, vertices);
+                mark_arena!(order, self, vertex_ownerships);
+                mark_arena!(order, self, tolerant_vertex_tails);
+            }
+            Pass::Edges => {
+                mark_arena!(order, self, edges);
+                mark_arena!(order, self, edge_continuities);
+                mark_arena!(order, self, edge_ownerships);
+                mark_arena!(order, self, tolerant_edge_tails);
+                mark_arena!(order, self, undecoded_procedural_curve_edges);
+                mark_arena!(order, self, approximated_procedural_curve_edges);
+            }
+            Pass::Coedges => {
+                mark_arena!(order, self, coedges);
+                mark_arena!(order, self, tolerant_coedge_parameters);
+                mark_arena!(order, self, pcurves);
+                mark_arena!(order, self, curves);
+                mark_arena!(order, self, procedural_curves);
+            }
+            Pass::Loops => mark_arena!(order, self, loops),
+            Pass::FaceRows => {
+                mark_arena!(order, self, faces);
+                mark_arena!(order, self, face_sidedness);
+                mark_arena!(order, self, face_native_keys);
+                mark_arena!(order, self, unbounded_faces);
+            }
+            Pass::Shells => {
+                mark_arena!(order, self, shells);
+                mark_arena!(order, self, unknowns);
+            }
+            Pass::Carriers => {
+                mark_arena!(order, self, surfaces);
+                mark_arena!(order, self, curves);
+                mark_arena!(order, self, procedural_surfaces);
+                mark_arena!(order, self, procedural_curves);
+                mark_arena!(order, self, unknowns);
+            }
+            Pass::Pcurves => {
+                mark_arena!(order, self, pcurves);
+                mark_arena!(order, self, curves);
+                mark_arena!(order, self, procedural_curves);
+                mark_arena!(order, self, unknowns);
+            }
+            Pass::Containers => {
+                mark_arena!(order, self, bodies);
+                mark_arena!(order, self, regions);
+                mark_arena!(order, self, shells);
+                mark_arena!(order, self, transform_hints);
+                mark_arena!(order, self, body_native_keys);
+            }
+            Pass::Attributes | Pass::InheritedAttributes => {
+                mark_arena!(order, self, attributes);
+            }
+            Pass::Unknowns => {
+                mark_arena!(order, self, unknowns);
+                mark_arena!(order, self, unbounded_faces);
+            }
+            Pass::Faces => {
+                mark_arena!(order, self, mesh_surface_sentinels);
+                mark_arena!(order, self, unbounded_faces);
+                mark_arena!(order, self, unknowns);
+            }
+            Pass::WireShells => {
+                mark_arena!(order, self, wire_topologies);
+                mark_arena!(order, self, shells);
+            }
+            Pass::SavedEdges => {
+                mark_arena!(order, self, bodies);
+                mark_arena!(order, self, regions);
+                mark_arena!(order, self, shells);
+                mark_arena!(order, self, faces);
+                mark_arena!(order, self, loops);
+                mark_arena!(order, self, coedges);
+                mark_arena!(order, self, edges);
+                mark_arena!(order, self, body_native_keys);
+            }
+            Pass::PointEdges => {
+                mark_arena!(order, self, edges);
+                mark_arena!(order, self, points);
+                mark_arena!(order, self, curves);
+            }
+            Pass::End => {}
         }
+        order.key = next_key;
     }
 }
 
@@ -2286,118 +2428,203 @@ impl StreamUnits {
         }
 
         // Reclaim equal stale rows on dirty runs only and finalize `ArenaOrigins`.
-        let mut scratch = Default::default();
+        let parallel_reclaim = workers > 1 && dirty_arenas_mask.count_ones() > 1;
         arena = 0;
-        macro_rules! reclaim_arena {
-            (annotation_records, $rec:expr) => {};
-            (unbounded_faces, $rec:expr) => {
-                reclaim_arena!(unbounded_faces, $rec, |row, old| row == old)
-            };
-            (withheld, $rec:expr) => {
-                reclaim_arena!(withheld, $rec, |row, old| row == old)
-            };
-            (undecoded_procedural_curve_edges, $rec:expr) => {
-                reclaim_arena!(undecoded_procedural_curve_edges, $rec, |row, old| row == old)
-            };
-            (approximated_procedural_curve_edges, $rec:expr) => {
-                reclaim_arena!(approximated_procedural_curve_edges, $rec, |row, old| {
-                    row.edge == old.edge
-                        && row.record_index == old.record_index
-                        && row.max_residual.to_bits() == old.max_residual.to_bits()
-                })
-            };
-            ($name:ident, $rec:expr $(, $same:expr)?) => {
-                let stale_rows = std::mem::take(&mut stale.$name);
-                let stale_r = std::mem::take(&mut stale_runs[arena]);
-                let new_runs = std::mem::take(&mut new_runs_arr[arena]);
-                if !stale_r.is_empty() && !new_runs.is_empty() {
+        let reclaim_err: Result<(), CodecError> = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            macro_rules! reclaim_same {
+                (annotation_records, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    // discarded-value: annotation records have no stale reclamation path.
+                    let _ = (
+                        $rows,
+                        $seg,
+                        $new_r,
+                        $stale_rows,
+                        $stale_orig,
+                        $stale_r,
+                        $rec,
+                    );
+                };
+                (unbounded_faces, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
                     reclaim_segments(
-                        &graph.$name,
-                        &mut tail_segments_arr[arena],
-                        &new_runs,
+                        $rows,
+                        $seg,
+                        $new_r,
                         &StaleSlice {
-                            rows: &stale_rows,
-                            origins: &stale_origins[arena],
-                            runs: &stale_r,
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
                         },
                         $rec,
-                        reclaim_arena!(@same $($same)?),
+                        |row, old| row == old,
                     );
-                }
-            };
-            (@same $same:expr) => { $same };
-            (@same) => {
-                |row, old| row == old && floats::same_bits(row, old, &mut scratch)
-            };
-        }
-        macro_rules! reclaim_and_finalize {
-            ($($name:ident),*) => {$(
-                if (dirty_arenas_mask & (1_u64 << arena)) != 0 {
-                    if let Some(removed_tail) = direct_removed_arr[arena].take() {
-                        let segments = std::mem::take(&mut tail_segments_arr[arena]);
-                        if removed_tail.is_empty()
-                            && segments.iter().all(|seg| matches!(seg, TailSegment::Copy { .. }))
-                        {
-                            let len_u32 = u32::try_from(graph.$name.len()).map_err(|_| too_long())?;
-                            origins.$name = ArenaOrigins::Identity(len_u32);
-                        } else {
-                            let prefix_u32 = u32::try_from(prefix_lens[arena])
-                                .map_err(|_| too_long())?;
-                            origins.$name = ArenaOrigins::PrefixIdentity {
-                                prefix_len: prefix_u32,
-                                segments,
-                                removed_tail,
-                            };
-                        }
-                    } else {
-                        let mut stale_reclaimed = Vec::new();
-                        stale_reclaimed.resize(stale_origins[arena].len(), false);
-                        reclaim_arena!($name, &mut stale_reclaimed);
-                        if !had_last {
-                            let mut full = Vec::with_capacity(graph.$name.len());
-                            for seg in std::mem::take(&mut tail_segments_arr[arena]) {
-                                match seg {
-                                    TailSegment::Copy { old_start, len } => {
-                                        full.extend(old_start..old_start + len);
+                };
+                (withheld, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (undecoded_procedural_curve_edges, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old,
+                    );
+                };
+                (approximated_procedural_curve_edges, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| {
+                            row.edge == old.edge
+                                && row.record_index == old.record_index
+                                && row.max_residual.to_bits() == old.max_residual.to_bits()
+                        },
+                    );
+                };
+                ($name:ident, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    let mut scratch = Vec::new();
+                    reclaim_segments(
+                        $rows,
+                        $seg,
+                        $new_r,
+                        &StaleSlice {
+                            rows: $stale_rows,
+                            origins: $stale_orig,
+                            runs: $stale_r,
+                        },
+                        $rec,
+                        |row, old| row == old && floats::same_bits(row, old, &mut scratch),
+                    );
+                };
+            }
+            macro_rules! reclaim_and_finalize {
+                ($($name:ident),*) => {$(
+                    let arena_idx = arena;
+                    arena += 1;
+                    if (dirty_arenas_mask & (1_u64 << arena_idx)) != 0 {
+                        let direct_removed = direct_removed_arr[arena_idx].take();
+                        let mut tail_segs = std::mem::take(&mut tail_segments_arr[arena_idx]);
+                        let stale_rows = std::mem::take(&mut stale.$name);
+                        let stale_r = std::mem::take(&mut stale_runs[arena_idx]);
+                        let new_r = std::mem::take(&mut new_runs_arr[arena_idx]);
+                        let stale_orig = std::mem::take(&mut stale_origins[arena_idx]);
+                        let prefix_len = prefix_lens[arena_idx];
+                        let rows_ref = &graph.$name;
+                        let out_origin = &mut origins.$name;
+                        let run = move || -> Result<(), CodecError> {
+                            if let Some(removed_tail) = direct_removed {
+                                if removed_tail.is_empty()
+                                    && tail_segs
+                                        .iter()
+                                        .all(|seg| matches!(seg, TailSegment::Copy { .. }))
+                                {
+                                    let len_u32 =
+                                        u32::try_from(rows_ref.len()).map_err(|_| too_long())?;
+                                    *out_origin = ArenaOrigins::Identity(len_u32);
+                                } else {
+                                    let prefix_u32 =
+                                        u32::try_from(prefix_len).map_err(|_| too_long())?;
+                                    *out_origin = ArenaOrigins::PrefixIdentity {
+                                        prefix_len: prefix_u32,
+                                        segments: tail_segs,
+                                        removed_tail,
+                                    };
+                                }
+                            } else {
+                                let mut stale_reclaimed = Vec::new();
+                                stale_reclaimed.resize(stale_orig.len(), false);
+                                if !stale_r.is_empty() && !new_r.is_empty() {
+                                    reclaim_same!(
+                                        $name,
+                                        rows_ref,
+                                        &mut tail_segs,
+                                        &new_r,
+                                        &stale_rows,
+                                        &stale_orig,
+                                        &stale_r,
+                                        &mut stale_reclaimed
+                                    );
+                                }
+                                if !had_last {
+                                    let mut full = Vec::with_capacity(rows_ref.len());
+                                    for seg in tail_segs {
+                                        match seg {
+                                            TailSegment::Copy { old_start, len } => {
+                                                full.extend(old_start..old_start + len);
+                                            }
+                                            TailSegment::Rows(rows) => full.extend(rows),
+                                        }
                                     }
-                                    TailSegment::Rows(rows) => full.extend(rows),
+                                    *out_origin = if full.is_empty() {
+                                        ArenaOrigins::Identity(0)
+                                    } else {
+                                        ArenaOrigins::Full(full)
+                                    };
+                                } else {
+                                    let mut removed_tail = Vec::new();
+                                    for (origin, &used) in stale_orig.iter().zip(&stale_reclaimed) {
+                                        if !used {
+                                            removed_tail.push(*origin);
+                                        }
+                                    }
+                                    if tail_segs.is_empty() && removed_tail.is_empty() {
+                                        let prefix_u32 =
+                                            u32::try_from(prefix_len).map_err(|_| too_long())?;
+                                        *out_origin = ArenaOrigins::Identity(prefix_u32);
+                                    } else {
+                                        let prefix_u32 =
+                                            u32::try_from(prefix_len).map_err(|_| too_long())?;
+                                        *out_origin = ArenaOrigins::PrefixIdentity {
+                                            prefix_len: prefix_u32,
+                                            segments: tail_segs,
+                                            removed_tail,
+                                        };
+                                    }
                                 }
                             }
-                            origins.$name = if full.is_empty() {
-                                ArenaOrigins::Identity(0)
-                            } else {
-                                ArenaOrigins::Full(full)
-                            };
+                            Ok(())
+                        };
+                        if parallel_reclaim {
+                            handles.push(scope.spawn(run));
                         } else {
-                            let mut removed_tail = Vec::new();
-                            for (origin, &used) in
-                                stale_origins[arena].iter().zip(&stale_reclaimed)
-                            {
-                                if !used {
-                                    removed_tail.push(*origin);
-                                }
-                            }
-                            let segments = std::mem::take(&mut tail_segments_arr[arena]);
-                            if segments.is_empty() && removed_tail.is_empty() {
-                                let prefix_u32 = u32::try_from(prefix_lens[arena])
-                                    .map_err(|_| too_long())?;
-                                origins.$name = ArenaOrigins::Identity(prefix_u32);
-                            } else {
-                                let prefix_u32 = u32::try_from(prefix_lens[arena])
-                                    .map_err(|_| too_long())?;
-                                origins.$name = ArenaOrigins::PrefixIdentity {
-                                    prefix_len: prefix_u32,
-                                    segments,
-                                    removed_tail,
-                                };
-                            }
+                            run()?;
                         }
                     }
-                }
-                arena += 1;
-            )*};
-        }
-        asm_arenas!(reclaim_and_finalize);
+                )*};
+            }
+            asm_arenas!(reclaim_and_finalize);
+            for handle in handles {
+                handle
+                    .join()
+                    .unwrap_or_else(|err| std::panic::resume_unwind(err))?;
+            }
+            Ok(())
+        });
+        reclaim_err?;
         debug_assert_eq!(arena, ARENAS);
 
         // Update chain_order in O(|broken_slots| + |decoded|).

@@ -14,7 +14,9 @@ use crate::history_records::chain::SlidingTopologies;
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::PlacedState;
 use crate::history_records::tail::TailRecord;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{
+    AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
+};
 use crate::loss::F3dLossCode;
 
 /// Reserve work for state chains and cached body lookups.
@@ -195,7 +197,7 @@ fn collect_with_work(
         jobs.push((history_index, body, change));
     }
     let workers = cadmpeg_core::parallelism();
-    if workers > 1 && jobs.len() > 1 {
+    if workers > 1 && !jobs.is_empty() {
         let mut by_history = BTreeMap::<usize, Vec<(usize, &BodyId, &Change<'_>)>>::new();
         for (job_index, &(history_index, body, change)) in jobs.iter().enumerate() {
             by_history
@@ -213,57 +215,104 @@ fn collect_with_work(
         });
         let limit = work.remaining();
         let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, workers));
-        let results = crate::scoped::ordered(groups.len(), |g| {
-            let (history_index, group_jobs) = &groups[g];
-            let history_index = *history_index;
-            let local = WorkBudget::drawing_from(&pool, limit);
-            let history = &histories[history_index];
-            let states = crate::history_records::states::history_state_index(history);
-            let mut window = SlidingTopologies::new(history);
-            let mut ordered_jobs = group_jobs.clone();
-            if let Some(ref win) = window {
-                ordered_jobs.sort_by_key(|&(job_index, _, change)| {
-                    let pos = change
-                        .placement
-                        .filter(|placement| placement.history == history_index)
-                        .and_then(|placement| {
-                            let state = states.get(&placement.state_id).copied().flatten()?;
-                            win.position_of(state)
-                        })
-                        .map(|pos| {
-                            if pos + 1 == history.states().len() {
-                                0
-                            } else {
-                                pos
-                            }
-                        });
-                    (pos.is_none(), pos, job_index)
-                });
-            }
-            let mut touch_cache = HashMap::new();
-            let mut revisions = None;
-            let mut group_tails = Vec::new();
-            let mut store = TouchStore::Window {
-                cache: &mut touch_cache,
-                window: &mut window,
-            };
-            for (job_index, body, change) in ordered_jobs {
-                if let Some(tail) = eval_job(
-                    changes,
-                    histories,
-                    (history_index, history, body, change),
-                    &local,
-                    &states,
-                    &mut store,
-                    &mut revisions,
-                ) {
-                    group_tails.push((job_index, tail));
+        let results = if groups.len() < workers {
+            groups
+                .iter()
+                .map(|&(history_index, ref group_jobs)| {
+                    let history = &histories[history_index];
+                    let states = crate::history_records::states::history_state_index(history);
+                    let mut touch_cache = precompute_touch_cache(
+                        changes,
+                        history_index,
+                        history,
+                        &states,
+                        group_jobs,
+                        (&pool, limit, workers),
+                    )?;
+                    let local = WorkBudget::drawing_from(&pool, limit);
+                    let mut revisions = None;
+                    let mut group_tails = Vec::new();
+                    let mut window = touch_cache
+                        .is_empty()
+                        .then(|| SlidingTopologies::new(history))
+                        .flatten();
+                    let mut store = if window.is_some() {
+                        TouchStore::Window {
+                            cache: &mut touch_cache,
+                            window: &mut window,
+                        }
+                    } else {
+                        TouchStore::Local(&mut touch_cache)
+                    };
+                    for &(job_index, body, change) in group_jobs {
+                        if let Some(tail) = eval_job(
+                            changes,
+                            histories,
+                            (history_index, history, body, change),
+                            &local,
+                            &states,
+                            &mut store,
+                            &mut revisions,
+                        ) {
+                            group_tails.push((job_index, tail));
+                        }
+                    }
+                    drop(window);
+                    (!local.exhausted()).then_some(group_tails)
+                })
+                .collect::<Vec<_>>()
+        } else {
+            crate::scoped::ordered(groups.len(), |g| {
+                let (history_index, group_jobs) = &groups[g];
+                let history_index = *history_index;
+                let local = WorkBudget::drawing_from(&pool, limit);
+                let history = &histories[history_index];
+                let states = crate::history_records::states::history_state_index(history);
+                let mut window = SlidingTopologies::new(history);
+                let mut ordered_jobs = group_jobs.clone();
+                if let Some(ref win) = window {
+                    ordered_jobs.sort_by_key(|&(job_index, _, change)| {
+                        let pos = change
+                            .placement
+                            .filter(|placement| placement.history == history_index)
+                            .and_then(|placement| {
+                                let state = states.get(&placement.state_id).copied().flatten()?;
+                                win.position_of(state)
+                            })
+                            .map(|pos| {
+                                if pos + 1 == history.states().len() {
+                                    0
+                                } else {
+                                    pos
+                                }
+                            });
+                        (pos.is_none(), pos, job_index)
+                    });
                 }
-            }
-            drop(window);
-            history.clear_topologies();
-            (!local.exhausted()).then_some(group_tails)
-        });
+                let mut touch_cache = FastMap::default();
+                let mut revisions = None;
+                let mut group_tails = Vec::new();
+                let mut store = TouchStore::Window {
+                    cache: &mut touch_cache,
+                    window: &mut window,
+                };
+                for (job_index, body, change) in ordered_jobs {
+                    if let Some(tail) = eval_job(
+                        changes,
+                        histories,
+                        (history_index, history, body, change),
+                        &local,
+                        &states,
+                        &mut store,
+                        &mut revisions,
+                    ) {
+                        group_tails.push((job_index, tail));
+                    }
+                }
+                drop(window);
+                (!local.exhausted()).then_some(group_tails)
+            })
+        };
         if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
             let mut indexed = results.into_iter().flatten().flatten().collect::<Vec<_>>();
             indexed.sort_unstable_by_key(|(job_index, _)| *job_index);
@@ -275,10 +324,254 @@ fn collect_with_work(
         }
     }
     let tails = collect_group(changes, histories, &jobs, work);
-    for history in histories {
-        history.clear_topologies();
-    }
     BodyHistoryTails { tails, unread }
+}
+
+/// Evaluate each unique transition required by `group_jobs` once across
+/// state-ordered parallel chunks, stepping one local `(prev, curr)` topology
+/// pair forward per chunk. Returns `None` if work is exhausted so the caller
+/// falls back to the exact serial walk.
+fn precompute_touch_cache<'h>(
+    changes: &[Change<'_>],
+    history_index: usize,
+    history: &'h AsmHistory,
+    states: &HashMap<i64, Option<&'h AsmDeltaState>>,
+    group_jobs: &[(usize, &BodyId, &Change<'_>)],
+    (pool, limit, workers): (
+        &std::sync::Arc<cadmpeg_core::decode::AtomicWorkPool>,
+        usize,
+        usize,
+    ),
+) -> Option<TouchCache> {
+    let Some(order) = history.states_oldest_first() else {
+        return Some(FastMap::default());
+    };
+    let len = order.len();
+    if len < 8 || workers < 2 {
+        return Some(FastMap::default());
+    }
+    let state_slice = history.states();
+    let ptr_to_index: FastMap<*const AsmDeltaState, usize> = state_slice
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (std::ptr::from_ref(s), i))
+        .collect();
+    let mut rank_of: FastMap<i64, usize> = FastMap::default();
+    for (pos, &state_index) in order.iter().enumerate() {
+        rank_of.insert(state_slice[state_index].state_id, pos);
+    }
+    let mut needed: Vec<bool> = order.iter().map(|_| false).collect();
+    for &(_, body, change) in group_jobs {
+        let Some(placement) = change.placement.filter(|p| p.history == history_index) else {
+            continue;
+        };
+        if matches!(states.get(&placement.state_id), Some(None)) {
+            continue;
+        }
+        let Some(&cur_rank) = rank_of.get(&placement.state_id) else {
+            continue;
+        };
+        if cur_rank + 1 == len {
+            let mut placed_ranks = Vec::new();
+            for c in changes {
+                if c.bodies.contains(body) {
+                    if let Some(p) = c.placement.filter(|p| p.history == history_index) {
+                        if let Some(&r) = rank_of.get(&p.state_id) {
+                            placed_ranks.push(r);
+                        }
+                    }
+                }
+            }
+            if let Some(&first_placed) = placed_ranks.iter().min() {
+                for flag in &mut needed[(first_placed + 1)..len] {
+                    *flag = true;
+                }
+                for r in placed_ranks {
+                    needed[r] = false;
+                }
+            }
+        } else {
+            for flag in &mut needed[(cur_rank + 1)..len] {
+                *flag = true;
+            }
+        }
+    }
+    let mut transitions: Vec<(usize, usize, usize)> = Vec::new();
+    for (pos, &need) in needed.iter().enumerate() {
+        if !need {
+            continue;
+        }
+        let state_index = order[pos];
+        let state = &state_slice[state_index];
+        let Some(transition) = state.transition.as_ref() else {
+            continue;
+        };
+        if transition.geometry_unchanged {
+            continue;
+        }
+        let Some(prev_id) = transition.previous_state_id else {
+            continue;
+        };
+        let Some(Some(before)) = states.get(&prev_id) else {
+            continue;
+        };
+        let Some(&before_index) = ptr_to_index.get(&std::ptr::from_ref(*before)) else {
+            continue;
+        };
+        transitions.push((pos, state_index, before_index));
+    }
+    if transitions.len() < 4 {
+        return Some(FastMap::default());
+    }
+    let max_needed_rank = transitions.last().map_or(0, |&(pos, _, _)| pos);
+    let spacing = crate::history_records::chain::checkpoint_spacing(state_slice.len()).max(1);
+    let needs_warm = !history.has_checkpoints_through(max_needed_rank);
+    let ready = (
+        std::sync::Mutex::new(if needs_warm { None } else { Some(usize::MAX) }),
+        std::sync::Condvar::new(),
+    );
+    let chunk_count = workers.min(8).min(transitions.len() / 2).max(1);
+    let chunk_len = transitions.len().div_ceil(chunk_count);
+    let chunks: Vec<&[(usize, usize, usize)]> = transitions.chunks(chunk_len).collect();
+    let chunk_results = crate::scoped::scope(|scope| {
+        let producer = needs_warm.then(|| {
+            scope.spawn(|| {
+                history.warm_checkpoints_streaming(max_needed_rank, |bucket| {
+                    let (lock, cvar) = &ready;
+                    let mut cur = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    *cur = Some(cur.map_or(bucket, |prev| prev.max(bucket)));
+                    cvar.notify_all();
+                });
+            })
+        });
+        let results = crate::scoped::ordered(chunks.len(), |chunk_idx| {
+            if let Some(&(first_pos, _, _)) = chunks[chunk_idx].first() {
+                let needed = if first_pos > 0 {
+                    (first_pos - 1) / spacing
+                } else {
+                    0
+                };
+                if needed > 0 {
+                    let (lock, cvar) = &ready;
+                    let mut cur = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    while cur.is_none_or(|b| b < needed) {
+                        cur = cvar
+                            .wait(cur)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    }
+                }
+            }
+            let local = WorkBudget::drawing_from(pool, limit);
+            let mut revisions: Option<Revisions<'h>> = None;
+            let mut prev_topo: Option<(usize, AsmHistoricalTopology)> = None;
+            let mut entries: Vec<(usize, bool, CachedStateTouch)> = Vec::new();
+            for &(pos, state_index, before_index) in chunks[chunk_idx] {
+                let before = &state_slice[before_index];
+                let state = &state_slice[state_index];
+                let Some(transition) = state.transition.as_ref() else {
+                    continue;
+                };
+                let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+                if attribute_only(before, state, &local, revs) {
+                    continue;
+                }
+                let left_opt = match prev_topo.take() {
+                    Some((prev_pos, mut topo))
+                        if prev_pos < pos && order.get(pos - 1) == Some(&before_index) =>
+                    {
+                        let mut ok = true;
+                        for step_pos in (prev_pos + 1)..pos {
+                            let step_prev = order[step_pos - 1];
+                            let step_curr = order[step_pos];
+                            let step_state = &state_slice[step_curr];
+                            let Some(step_tr) = step_state.transition.as_ref() else {
+                                ok = false;
+                                break;
+                            };
+                            if step_tr.previous_state_id != Some(state_slice[step_prev].state_id)
+                                || step_tr.apply_topology_without_envelopes(&mut topo).is_err()
+                            {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        if ok {
+                            Some(topo)
+                        } else {
+                            history.topology(before).map(|arc| (*arc).clone())
+                        }
+                    }
+                    _ => history.topology(before).map(|arc| (*arc).clone()),
+                };
+                let Some(left_topo) = left_opt else {
+                    continue;
+                };
+                let mut right_topo = left_topo.clone();
+                if transition
+                    .apply_topology_without_envelopes(&mut right_topo)
+                    .is_err()
+                {
+                    continue;
+                }
+                for deleted in [false, true] {
+                    let changed = super::body_closures::changed_topology_family_refs(
+                        &transition.topology,
+                        deleted,
+                    );
+                    let computed = if changed.is_empty() {
+                        CachedStateTouch::NoChange
+                    } else {
+                        let target = if deleted { &left_topo } else { &right_topo };
+                        let Some(slots) = topology_slots(target) else {
+                            local.exhaust();
+                            return None;
+                        };
+                        if !local.charge_by(work_units(slots)) {
+                            return None;
+                        }
+                        let bodies = super::body_closures::bodies_touching(target, &[&changed])
+                            .and_then(|touched| touched.into_iter().next())
+                            .map(|bodies| {
+                                changed_bodies_with_topos(
+                                    history,
+                                    (before, state),
+                                    (&left_topo, &right_topo),
+                                    bodies,
+                                    &local,
+                                    revs,
+                                )
+                            });
+                        if local.exhausted() {
+                            return None;
+                        }
+                        CachedStateTouch::Touched(bodies)
+                    };
+                    entries.push((state_index, deleted, computed));
+                }
+                prev_topo = Some((pos, right_topo));
+            }
+            (!local.exhausted()).then_some(entries)
+        });
+        if let Some(handle) = producer {
+            drop(handle.join());
+        }
+        results
+    });
+    if !chunk_results.iter().all(Option::is_some) {
+        return None;
+    }
+    let mut cache = FastMap::default();
+    for (state_index, deleted, entry) in chunk_results.into_iter().flatten().flatten() {
+        cache.insert(
+            (std::ptr::from_ref(&state_slice[state_index]), deleted),
+            entry,
+        );
+    }
+    Some(cache)
 }
 
 enum TouchStore<'a, 'h> {
@@ -330,9 +623,9 @@ fn collect_group(
     work: &WorkBudget,
 ) -> Vec<BodyHistoryTail> {
     let mut tails = Vec::new();
-    let mut state_maps = HashMap::new();
-    let mut revision_maps = HashMap::new();
-    let mut touch_cache = HashMap::new();
+    let mut state_maps = FastMap::default();
+    let mut revision_maps = FastMap::default();
+    let mut touch_cache = FastMap::default();
     for &(history_index, body, change) in jobs {
         let history = &histories[history_index];
         let states = state_maps
@@ -448,7 +741,7 @@ fn eval_job<'h>(
 }
 
 /// The cached touch result of each delta state and touch mode.
-type TouchCache = HashMap<(*const AsmDeltaState, bool), CachedStateTouch>;
+type TouchCache = FastMap<(*const AsmDeltaState, bool), CachedStateTouch>;
 
 struct GapContext<'a, 'b, 'h> {
     histories: &'a [AsmHistory],
@@ -531,7 +824,7 @@ fn changed_after(
     work: &WorkBudget,
 ) -> bool {
     let states = crate::history_records::states::history_state_index(history);
-    let mut touch_cache = HashMap::new();
+    let mut touch_cache = FastMap::default();
     changed_after_with_cache(
         history,
         histories,
@@ -582,16 +875,44 @@ fn changed_after_with_store<'h>(
     if !work.charge_by(work_units(history.states().len())) {
         return true;
     }
-    let Some(chain) =
-        super::output_chain::OutputChain::resolve(histories, current, previous, Some(&history.id))
-    else {
+    if current == previous
+        || histories
+            .iter()
+            .filter(|item| item.id == history.id)
+            .count()
+            != 1
+    {
         return true;
-    };
-    // Walk oldest first: each state then materializes from the one before.
-    for id in chain.states.into_iter().rev() {
-        let Some(state) = states.get(&id).copied().flatten() else {
+    }
+    // The tail needs only the validated interval, not transient output bodies.
+    let nodes = &revisions
+        .get_or_insert_with(|| Revisions::new(history))
+        .nodes;
+    let mut chain = Vec::new();
+    let mut cursor = current;
+    while cursor != previous {
+        let Some(Some(state)) = states.get(&cursor) else {
             return true;
         };
+        let Some(predecessor) = state.transition.as_ref().and_then(|t| t.previous_state_id) else {
+            return true;
+        };
+        if chain.len() >= states.len()
+            || state
+                .next_ref
+                .and_then(|node| nodes.get(&node).copied().flatten())
+                != Some(predecessor)
+        {
+            return true;
+        }
+        chain.push(*state);
+        cursor = predecessor;
+    }
+    if !matches!(states.get(&previous), Some(Some(_))) {
+        return true;
+    }
+    // Walk oldest first: each state then materializes from the one before.
+    for state in chain.into_iter().rev() {
         let Some(transition) = state.transition.as_ref() else {
             return true;
         };
@@ -605,6 +926,7 @@ fn changed_after_with_store<'h>(
             return true;
         };
         let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+        // Each body pays for the transition and advances the revision replay.
         if attribute_only(before, state, work, revs) {
             continue;
         }
@@ -826,6 +1148,22 @@ fn total_row_charges(left: &AsmHistoricalTopology, right: &AsmHistoricalTopology
     lens.into_iter().try_fold(0usize, usize::checked_add)
 }
 
+fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) -> bool) -> usize {
+    if slice.is_empty() || !pred(&slice[0]) {
+        return 0;
+    }
+    let mut lo = 0usize;
+    let mut step = 1usize;
+    while let Some(hi) = lo.checked_add(step).filter(|&hi| hi < slice.len()) {
+        if !pred(&slice[hi]) {
+            return lo + 1 + slice[lo + 1..hi].partition_point(pred);
+        }
+        lo = hi;
+        step = step.checked_mul(2).unwrap_or(slice.len());
+    }
+    lo + 1 + slice[lo + 1..].partition_point(pred)
+}
+
 fn next_match_pos<T>(
     rows: &[T],
     start: usize,
@@ -837,7 +1175,7 @@ fn next_match_pos<T>(
         if cursor >= rows.len() {
             return None;
         }
-        let pos = cursor + rows[cursor..].partition_point(|row| key(row) < slot);
+        let pos = cursor + gallop_partition_point(&rows[cursor..], |row| key(row) < slot);
         if pos < rows.len() && key(&rows[pos]) == slot {
             return Some(pos + 1);
         }
@@ -856,13 +1194,13 @@ fn sorted_rows_equal<T: PartialEq>(
     let mut l_cursor = 0usize;
     let mut r_cursor = 0usize;
     for (slot_idx, &slot) in slots.iter().enumerate() {
-        let ls = l_cursor + left[l_cursor..].partition_point(|row| key(row) < slot);
-        let le = ls + left[ls..].partition_point(|row| key(row) == slot);
-        let rs = r_cursor + right[r_cursor..].partition_point(|row| key(row) < slot);
-        let re = rs + right[rs..].partition_point(|row| key(row) == slot);
-        if left[ls..le] != right[rs..re] {
-            let l_slice = &left[ls..le];
-            let r_slice = &right[rs..re];
+        let ls = l_cursor + gallop_partition_point(&left[l_cursor..], |row| key(row) < slot);
+        let le = ls + gallop_partition_point(&left[ls..], |row| key(row) == slot);
+        let rs = r_cursor + gallop_partition_point(&right[r_cursor..], |row| key(row) < slot);
+        let re = rs + gallop_partition_point(&right[rs..], |row| key(row) == slot);
+        let l_slice = &left[ls..le];
+        let r_slice = &right[rs..re];
+        if l_slice.len() != r_slice.len() || l_slice != r_slice {
             let common = l_slice
                 .iter()
                 .zip(r_slice)
@@ -1010,19 +1348,23 @@ fn same_body(
     rows!(19, curve_axes, curve);
     rows!(20, edge_samples, edge);
     rows!(21, face_samples, face);
-    let lookup = |versions: Option<&HashMap<i64, i64>>, topology: &AsmHistoricalTopology| {
+    let Some([older, newer]) = revisions.pair(before, after, work) else {
+        return false;
+    };
+    let lookup = |versions: StateRevisions<'_>, topology: &AsmHistoricalTopology| {
         left_slots
             .iter()
             .map(|slot| {
                 work.charge_by(1);
-                versions
-                    .filter(|_| topology.has_slot(*slot))
-                    .and_then(|versions| versions.get(slot).copied())
+                topology
+                    .has_slot(*slot)
+                    .then(|| versions.get(*slot))
+                    .flatten()
             })
             .collect::<Vec<_>>()
     };
-    let older = lookup(revisions.at(before, work), left);
-    let newer = lookup(revisions.at(after, work), right);
+    let older = lookup(older, left);
+    let newer = lookup(newer, right);
     older.into_iter().zip(newer).all(|(older, newer)| {
         older
             .and_then(|revision| archive.get(&revision))
@@ -1046,9 +1388,30 @@ fn attribute_only(
     let Some(transition) = &after.transition else {
         return false;
     };
-    let mut topology = transition.topology.clone();
-    topology.bodies.updated.clear();
-    if topology != crate::history_records::AsmHistoricalTopologyDelta::default() {
+    let crate::history_records::AsmHistoricalTopologyDelta {
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        pcurves,
+    } = &transition.topology;
+    let empty = crate::history_records::AsmHistoricalEntityDelta::default();
+    if !bodies.inserted.is_empty()
+        || !bodies.deleted.is_empty()
+        || [
+            regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves,
+            pcurves,
+        ]
+        .into_iter()
+        .any(|delta| delta != &empty)
+    {
         return false;
     }
     let Some(cached) = revisions.history.tail_records() else {
@@ -1060,31 +1423,38 @@ fn attribute_only(
     )) {
         return false;
     }
-    let lookup = |versions: &HashMap<i64, i64>, slots: &[i64]| {
+    let Some([old, new]) = revisions.pair(before, after, work) else {
+        return false;
+    };
+    let lookup = |versions: StateRevisions<'_>, slots: &[i64]| {
         slots
             .iter()
-            .map(|slot| versions.get(slot).and_then(|revision| cached.get(revision)))
+            .map(|slot| {
+                versions
+                    .get(*slot)
+                    .and_then(|revision| cached.get(&revision))
+            })
             .collect::<Vec<_>>()
     };
-    let Some((old_updated, old_deleted)) = revisions
-        .at(before, work)
-        .map(|old| (lookup(old, &records.updated), lookup(old, &records.deleted)))
-    else {
-        return false;
-    };
-    let Some((new_updated, new_inserted)) = revisions.at(after, work).map(|new| {
-        (
-            lookup(new, &records.updated),
-            lookup(new, &records.inserted),
-        )
-    }) else {
-        return false;
-    };
+    let old_updated = lookup(old, &records.updated);
+    let old_deleted = lookup(old, &records.deleted);
+    let new_updated = lookup(new, &records.updated);
+    let new_inserted = lookup(new, &records.inserted);
+    let updated = (bodies.updated.len() > 8).then(|| {
+        bodies
+            .updated
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>()
+    });
     for ((slot, left), right) in records.updated.iter().zip(old_updated).zip(new_updated) {
         let (Some(left), Some(right)) = (left, right) else {
             return false;
         };
-        if transition.topology.bodies.updated.contains(slot) {
+        if updated
+            .as_ref()
+            .map_or_else(|| bodies.updated.contains(slot), |set| set.contains(slot))
+        {
             if left.shape.is_none() || left.shape != right.shape {
                 return false;
             }
@@ -1102,15 +1472,46 @@ fn attribute_only(
 /// oldest first. A request for a state older than the last one replays from
 /// the oldest state.
 struct Revisions<'h> {
+    nodes: FastMap<i64, Option<i64>>,
     history: &'h AsmHistory,
-    ranks: HashMap<*const AsmDeltaState, usize>,
+    ranks: FastMap<*const AsmDeltaState, usize>,
     order: Vec<usize>,
     applied: usize,
-    versions: HashMap<i64, i64>,
+    versions: FastMap<i64, i64>,
+}
+
+/// The record revision of each slot after one state: the revisions after an
+/// earlier state, and the transition from that state to this one.
+#[derive(Clone, Copy)]
+struct StateRevisions<'r> {
+    versions: &'r FastMap<i64, i64>,
+    step: Option<&'r AsmHistoricalTransition>,
+}
+
+impl StateRevisions<'_> {
+    fn get(self, slot: i64) -> Option<i64> {
+        if let Some(step) = self.step {
+            let revisions = &step.record_revisions;
+            if let Ok(at) = revisions.binary_search_by_key(&slot, |row| row.entity_ref) {
+                return Some(revisions[at].record_ref);
+            }
+            if step.records.deleted.binary_search(&slot).is_ok() {
+                return None;
+            }
+        }
+        self.versions.get(&slot).copied()
+    }
 }
 
 impl<'h> Revisions<'h> {
     fn new(history: &'h AsmHistory) -> Self {
+        let mut nodes = FastMap::default();
+        for state in history.states() {
+            nodes
+                .entry(state.node_index)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(state.state_id));
+        }
         let order = history.states_oldest_first().unwrap_or_default();
         let ranks = order
             .iter()
@@ -1124,13 +1525,14 @@ impl<'h> Revisions<'h> {
             ranks,
             order,
             applied: 0,
-            versions: HashMap::new(),
+            versions: FastMap::default(),
+            nodes,
         }
     }
 
     /// The revisions after `state`. `None` when `state` is not in the chain,
     /// a state up to it has no transition, or `work` runs out.
-    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<&HashMap<i64, i64>> {
+    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<&FastMap<i64, i64>> {
         let rank = *self.ranks.get(&std::ptr::from_ref(state))?;
         if self.applied > rank + 1 {
             self.applied = 0;
@@ -1157,6 +1559,22 @@ impl<'h> Revisions<'h> {
         }
         Some(&self.versions)
     }
+
+    /// The revisions after `before` and after `after`, the next state. `None`
+    /// when `after` does not follow `before`, and where [`Self::at`] gives none.
+    fn pair<'r>(
+        &'r mut self,
+        before: &AsmDeltaState,
+        after: &'r AsmDeltaState,
+        work: &WorkBudget,
+    ) -> Option<[StateRevisions<'r>; 2]> {
+        let step = after
+            .transition
+            .as_ref()
+            .filter(|step| step.previous_state_id == Some(before.state_id))?;
+        let versions = self.at(before, work)?;
+        Some([None, Some(step)].map(|step| StateRevisions { versions, step }))
+    }
 }
 
 pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]) -> Vec<LossNote> {
@@ -1165,6 +1583,17 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
         losses.push(F3dLossCode::FeatureBodyHistoryUnread.note(format!(
             "No single decoded history holds body {body}; changes after feature {feature} are not checked."
         )));
+    }
+    let mut owners = HashMap::new();
+    if !found.tails.is_empty() {
+        for (index, definition) in definitions.iter().enumerate() {
+            for body in &definition.bodies {
+                let owner = owners.entry(body).or_insert(Some(index));
+                if *owner != Some(index) {
+                    *owner = None;
+                }
+            }
+        }
     }
     for tail in &found.tails {
         let start = match tail.start {
@@ -1175,14 +1604,14 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
         let end = tail
             .state
             .map_or_else(|| "an unread state".into(), |state| state.to_string());
-        let mut owners = definitions
-            .iter()
-            .filter(|definition| definition.bodies.contains(&tail.body));
-        let ownership = match (owners.next(), owners.next()) {
-            (Some(definition), None) => {
-                format!(" Product definition {} holds the body.", definition.id)
+        let ownership = match owners.get(&tail.body) {
+            Some(Some(index)) => {
+                format!(
+                    " Product definition {} holds the body.",
+                    definitions[*index].id
+                )
             }
-            (first, _) => {
+            first => {
                 let gap = if first.is_some() {
                     "several owners"
                 } else {

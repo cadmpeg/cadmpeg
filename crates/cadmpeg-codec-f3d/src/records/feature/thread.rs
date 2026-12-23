@@ -30,13 +30,6 @@ cadmpeg_core::named_optional_field!(deserialize_right_handed, bool, "right_hande
 pub(crate) struct DesignThreadExtended {
     /// Whether the thread is external rather than internal.
     pub(crate) external: bool,
-    /// Whether an extended standard thread runs along the full face length.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_full_length"
-    )]
-    pub(crate) full_length: Option<bool>,
     /// Whether the thread is right-handed.
     #[serde(
         default,
@@ -146,11 +139,23 @@ impl DesignThreadForm {
                 Some((0, 1))
             }
             Self::Standard | Self::StandardExtended => {
+                let mut locals = std::collections::HashMap::new();
+                for owner in owners {
+                    if crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&scope.id)
+                        && owner.scope_record_index() == scope.record_index
+                    {
+                        locals
+                            .entry(owner.record_index())
+                            .and_modify(|slot| *slot = None)
+                            .or_insert(Some(owner.local_ordinal()));
+                    }
+                }
                 let ordinal_of = |local_ordinal: u32| {
-                    let mut ordinals = (0..count).filter(|ordinal| {
-                        thread_owner_at(scope, owners, *ordinal)
-                            .is_some_and(|owner| owner.local_ordinal() == local_ordinal)
-                    });
+                    let mut ordinals = scope.reference_members().values().enumerate().filter_map(
+                        |(ordinal, index)| {
+                            (locals.get(index) == Some(&Some(local_ordinal))).then_some(ordinal)
+                        },
+                    );
                     let ordinal = ordinals.next()?;
                     ordinals.next().is_none().then_some(ordinal)
                 };
@@ -160,10 +165,14 @@ impl DesignThreadForm {
         }
     }
 
+    /// Whether the offset and length owners of `scope` hold the values that
+    /// this form admits. A thread along the full face length can store length
+    /// zero.
     pub(crate) fn owners_hold(
         self,
         scope: &super::scope::DesignParameterScope,
         owners: &[crate::records::parameters::DesignParameterOwner],
+        full_length: Option<bool>,
     ) -> bool {
         if !matches!(
             self,
@@ -184,6 +193,7 @@ impl DesignThreadForm {
         ) {
             (Some(offset), Some(length)) => {
                 let offset_value = offset.evaluated_value().get();
+                let length_value = length.evaluated_value().get();
                 offset.local_ordinal() == 0
                     && if matches!(
                         self,
@@ -196,7 +206,7 @@ impl DesignThreadForm {
                         offset_value == 0.0
                     }
                     && length.local_ordinal() == 1
-                    && length.evaluated_value().get() > 0.0
+                    && (length_value > 0.0 || (full_length == Some(true) && length_value == 0.0))
             }
             _ => false,
         }
@@ -334,7 +344,9 @@ pub(crate) struct DesignThreadConstruction {
     pub(crate) angle: DesignThreadAngle,
     /// Ordered counted face-selection groups referenced by the scope.
     pub(crate) face_group_record_indices: Vec<u32>,
-    /// Side, length flag, and hand of an extended prefix.
+    /// The full-length flag: whether the thread runs along the full face length.
+    pub(crate) full_length: Option<bool>,
+    /// Side and hand of an extended prefix.
     pub(crate) extended: Option<DesignThreadExtended>,
 }
 
@@ -489,6 +501,7 @@ impl Serialize for DesignThreadConstruction {
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
             14 + if trailing_reference.is_some() { 2 } else { 0 }
+                + usize::from(self.full_length.is_some())
                 + usize::from(self.extended.is_some()),
         )?;
         fields.serialize_field("form", &form)?;
@@ -509,6 +522,9 @@ impl Serialize for DesignThreadConstruction {
             fields.serialize_field("trailing_reference_offset", &reference.offset)?;
         }
         fields.serialize_field("face_group_record_indices", &self.face_group_record_indices)?;
+        if let Some(full_length) = &self.full_length {
+            fields.serialize_field("full_length", full_length)?;
+        }
         if let Some(extended) = &self.extended {
             fields.serialize_field("extended", extended)?;
         }
@@ -580,7 +596,14 @@ struct DesignThreadConstructionWire {
     trailing_reference_offset: Option<u64>,
     /// Ordered counted face-selection groups referenced by the scope.
     face_group_record_indices: Vec<u32>,
-    /// Side, length flag, and hand of an extended prefix.
+    /// The full-length flag: whether the thread runs along the full face length.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_full_length"
+    )]
+    full_length: Option<bool>,
+    /// Side and hand of an extended prefix.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -638,7 +661,9 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
                 DesignThreadForm::CompactOwnersTrailing
             }
             _ => {
-                return Err("trailing_reference_record_index is only valid for compact form".into())
+                return Err(
+                    "trailing_reference_record_index is only valid for compact form".into(),
+                );
             }
         };
         Ok(Self {
@@ -655,6 +680,7 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             angle: DesignThreadAngle::new(value.angle)
                 .ok_or("angle must be finite and strictly between 0 and 180 degrees")?,
             face_group_record_indices: value.face_group_record_indices,
+            full_length: value.full_length,
             extended: value.extended,
         })
     }

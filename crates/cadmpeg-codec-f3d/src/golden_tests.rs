@@ -9,8 +9,6 @@
 //! regeneration is separate: `UPDATE_GOLDEN_FIXTURES=1`.
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_test_support::EditableDecodeResult;
-
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -429,8 +427,8 @@ fn indent_block(block: &str) -> String {
     out
 }
 
-fn decode_snapshot(bytes: &[u8]) -> String {
-    match decode_result(bytes) {
+fn decode_snapshot(decoded: &Result<DecodeResult, DecodeFailure>) -> String {
+    match decoded {
         Ok(result) => {
             let ir = result
                 .ir()
@@ -474,8 +472,8 @@ fn inspect_snapshot(bytes: &[u8]) -> String {
 }
 
 /// Encodes an unedited decode result via the verbatim-replay branch.
-fn replay_outcome(bytes: &[u8]) -> Option<Result<Vec<u8>, String>> {
-    let result = EditableDecodeResult::from(decode_result(bytes).ok()?);
+fn replay_outcome(decoded: Option<&DecodeResult>) -> Option<Result<Vec<u8>, String>> {
+    let result = decoded?;
     let mut out = Vec::new();
     let outcome = match F3dCodec.plan(EncodeInput::new(
         result.ir(),
@@ -501,8 +499,8 @@ fn replay_outcome(bytes: &[u8]) -> Option<Result<Vec<u8>, String>> {
 
 /// The generate lane's bytes, and its losses one per line as
 /// `code severity message`.
-fn generate_outcome(bytes: &[u8]) -> (Option<Result<Vec<u8>, String>>, String) {
-    let Ok(result) = decode_result(bytes) else {
+fn generate_outcome(decoded: Option<&DecodeResult>) -> (Option<Result<Vec<u8>, String>>, String) {
+    let Some(result) = decoded else {
         return (None, String::new());
     };
     let mut out = Vec::new();
@@ -524,8 +522,8 @@ fn generate_outcome(bytes: &[u8]) -> (Option<Result<Vec<u8>, String>>, String) {
     }
 }
 
-fn patch_outcome(bytes: &[u8]) -> Option<Result<Vec<u8>, String>> {
-    let result = EditableDecodeResult::from(decode_result(bytes).ok()?);
+fn patch_outcome(decoded: Option<&DecodeResult>) -> Option<Result<Vec<u8>, String>> {
+    let result = decoded?;
     if result.ir().geometry.points.is_empty() {
         return None;
     }
@@ -772,10 +770,11 @@ fn golden_snapshots_are_byte_identical() {
             }
         };
 
+        let decoded = decode_result(&input);
         compare_text(
             update,
             &root.join("decode").join(format!("{name}.json")),
-            &decode_snapshot(&input),
+            &decode_snapshot(&decoded),
             &mut failures,
         );
         compare_text(
@@ -790,10 +789,10 @@ fn golden_snapshots_are_byte_identical() {
             "replay",
             name,
             ByteComparison::Exact,
-            replay_outcome(&input),
+            replay_outcome(decoded.as_ref().ok()),
             &mut failures,
         );
-        let (generated, generate_losses) = generate_outcome(&input);
+        let (generated, generate_losses) = generate_outcome(decoded.as_ref().ok());
         compare_encode(
             update,
             &root,
@@ -822,7 +821,7 @@ fn golden_snapshots_are_byte_identical() {
             "patch",
             name,
             ByteComparison::Exact,
-            patch_outcome(&input),
+            patch_outcome(decoded.as_ref().ok()),
             &mut failures,
         );
     }
@@ -837,8 +836,10 @@ fn golden_snapshots_are_byte_identical() {
 #[test]
 fn golden_output_is_deterministic() {
     for &(name, ref bytes) in fixtures() {
-        let decode_first = decode_snapshot(bytes);
-        let decode_second = decode_snapshot(bytes);
+        let first = decode_result(bytes);
+        let second = decode_result(bytes);
+        let decode_first = decode_snapshot(&first);
+        let decode_second = decode_snapshot(&second);
         if decode_first != decode_second {
             let (line, first, second) = first_line_diff(&decode_first, &decode_second);
             panic!(
@@ -854,18 +855,18 @@ fn golden_output_is_deterministic() {
             );
         }
         assert_eq!(
-            replay_outcome(bytes),
-            replay_outcome(bytes),
+            replay_outcome(first.as_ref().ok()),
+            replay_outcome(second.as_ref().ok()),
             "fixture `{name}`: nondeterministic replay"
         );
         assert_eq!(
-            generate_outcome(bytes),
-            generate_outcome(bytes),
+            generate_outcome(first.as_ref().ok()),
+            generate_outcome(second.as_ref().ok()),
             "fixture `{name}`: nondeterministic generate"
         );
         assert_eq!(
-            patch_outcome(bytes),
-            patch_outcome(bytes),
+            patch_outcome(first.as_ref().ok()),
+            patch_outcome(second.as_ref().ok()),
             "fixture `{name}`: nondeterministic patch"
         );
     }

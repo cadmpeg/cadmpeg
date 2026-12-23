@@ -314,6 +314,7 @@ fn the_encoder_targets_each_usda_version_a_package_and_a_crate_layer() {
     );
 }
 
+mod colliders;
 mod derived_trims;
 mod intrinsics;
 mod layers;
@@ -346,7 +347,12 @@ fn a_refused_encode_session_refuses_the_meshed_write() {
         let target = <UsdCodec as EncoderBackend>::TARGET
             .resolve(&cube, input.target, <UsdCodec as EncoderBackend>::FORMAT)
             .unwrap();
-        UsdCodec.plan_resolved(ctx, input, target)
+        UsdCodec.plan_resolved(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::UsdCodec),
+            input,
+            target,
+        )
     };
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();

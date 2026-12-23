@@ -5,10 +5,11 @@ use super::{empty, id, optional_rows, rows, studio, text, Mapping, Model, Report
 use crate::archive::Bundle;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind,
     Representation, RepresentationContent, RepresentationRef, Storage,
@@ -60,13 +61,14 @@ pub(super) fn root_element<'v>(manifest: &'v Value, elements: &'v [Value]) -> Op
 
 pub(super) fn read<'a>(
     ctx: &DecodeContext<'a>,
-    root: View<'a>,
+    token: NativeToken,
     step_decoder: crate::StepDecoder,
     report: &mut Report,
     bundle: &Bundle<'a>,
     mid: &str,
     manifest: &Value,
 ) -> Result<Model, Error> {
+    let root = bundle.root;
     let mut model = Model::from_decoded(empty(ctx, root));
     let mut bodies = BTreeMap::new();
     let mut single_bodies = BTreeMap::new();
@@ -86,6 +88,7 @@ pub(super) fn read<'a>(
     let root_id = root_element(manifest, elements);
     let mut session = Session {
         ctx,
+        token,
         bundle,
         root,
         step_decoder,
@@ -261,7 +264,7 @@ pub(super) fn read<'a>(
             .iter()
             .map(|definition| definition.id.clone())
             .collect();
-        strip_existing_components(&mut ir, &mut annotations, &existing_definitions);
+        strip_existing_components(token, &mut ir, &mut annotations, &existing_definitions);
         let studio_definition = ir
             .model
             .product_definitions
@@ -436,6 +439,7 @@ pub(super) fn read<'a>(
         model: &mut model,
         index,
         claimed: BTreeMap::new(),
+        representation_names: BTreeMap::new(),
         bodies: &bodies,
         single_bodies: &single_bodies,
         studio_infos,
@@ -669,6 +673,7 @@ impl Rehome {
 }
 
 pub(super) fn strip_existing_components(
+    token: NativeToken,
     ir: &mut cadmpeg_ir::document::CadIr,
     annotations: &mut cadmpeg_ir::annotations::Annotations,
     existing: &BTreeSet<ProductDefinitionId>,
@@ -756,13 +761,8 @@ pub(super) fn strip_existing_components(
     let mut names = ir.design.names.entries().clone();
     names.retain(|entity, _| keep_id(entity.id()));
     ir.design.names = names.into();
-    if ir.native.namespace("onshape").is_some() {
-        for records in ir
-            .native
-            .namespace_mut(cadmpeg_ir::codec_id!("onshape"))
-            .arenas_mut()
-            .values_mut()
-        {
+    if ir.native.own(token).is_some() {
+        for records in ir.native.own_mut(token).arenas_mut().values_mut() {
             records.retain(|record| keep_id(record.id()));
         }
     }
@@ -888,8 +888,8 @@ pub(super) fn merge_design(
         ($($field:ident),* $(,)?) => {{
             let cadmpeg_ir::document::Design { $(mut $field,)* names } = source;
             $(target.$field.append(&mut $field);)*
-            let mut combined = target.names.entries().clone();
-            combined.extend(names.entries().iter().map(|(entity, name)| (entity.clone(), name.clone())));
+            let mut combined = std::mem::take(&mut target.names).into_entries();
+            combined.extend(names.into_entries());
             target.names = combined.into();
         }};
     }
@@ -930,6 +930,7 @@ struct Structure<'a, 'ctx> {
     index: index::Index<'a>,
     /// The prototype definition and representation that lists each bound body.
     claimed: BTreeMap<BodyId, (ProductDefinitionId, Option<RepresentationRef>)>,
+    representation_names: BTreeMap<usize, BTreeMap<String, usize>>,
     bodies: &'a BTreeMap<(String, String), Option<BodyId>>,
     single_bodies: &'a BTreeMap<String, Option<BodyId>>,
     studio_infos: BTreeMap<String, StudioInfo>,
@@ -1039,6 +1040,7 @@ fn product_id(native: &str) -> Result<ProductDefinitionId, Error> {
 
 fn representation_name(
     product: &ProductDefinition,
+    names: &mut BTreeMap<String, usize>,
     part_id: Option<&str>,
     name: Option<&str>,
     body: &BodyId,
@@ -1048,20 +1050,21 @@ fn representation_name(
         .or_else(|| name.and_then(|s| NonBlankString::new(s.trim().to_owned())))
         .or_else(|| NonBlankString::new(body.as_str()))
         .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()))?;
-    let taken = |candidate: &str| {
-        product
-            .representations
-            .iter()
-            .flatten()
-            .any(|existing| existing.name.as_str() == candidate)
-    };
-    if !taken(base.as_str()) {
-        return Ok(base);
+    // Each reserved name also tracks its next untried suffix as a base.
+    if names.is_empty() {
+        for existing in product.representations.iter().flatten() {
+            names.insert(existing.name.as_str().to_owned(), 2);
+        }
     }
-    let limit = product.representations.as_ref().map_or(0, Vec::len) + 2;
-    for suffix in 2..=limit {
+    let Some(&next) = names.get(base.as_str()) else {
+        names.insert(base.as_str().to_owned(), 2);
+        return Ok(base);
+    };
+    for suffix in next..=names.len() + 2 {
         let candidate = format!("{}-{suffix}", base.as_str());
-        if !taken(&candidate) {
+        if !names.contains_key(&candidate) {
+            names.insert(base.as_str().to_owned(), suffix + 1);
+            names.insert(candidate.clone(), 2);
             return NonBlankString::new(candidate)
                 .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()));
         }
@@ -1475,8 +1478,13 @@ impl Structure<'_, '_> {
                             self.claimed.insert(body.clone(), (studio_id.clone(), None));
                             return Ok((studio_id, None));
                         }
-                        let rep_name =
-                            representation_name(studio_product, Some(part_id), name, body)?;
+                        let rep_name = representation_name(
+                            studio_product,
+                            self.representation_names.entry(position).or_default(),
+                            Some(part_id),
+                            name,
+                            body,
+                        )?;
                         studio_product
                             .representations
                             .get_or_insert_with(Vec::new)
@@ -1504,12 +1512,63 @@ impl Structure<'_, '_> {
             }) {
                 self.report.push_coded(&native, OnshapeLossCode::ExternalReferenceMismatch, "fetched reference version, configuration or final part identity does not match");
             }
+            let diagnostic_key = if local_document {
+                eid
+            } else {
+                fetched
+                    .or_else(|| {
+                        super::external::entries(self.index.manifest).find_map(|(entry, prefix)| {
+                            (entry.get("documentId") == instance.get("documentId")
+                                && entry.get("elementId") == instance.get("elementId"))
+                            .then_some(prefix)
+                        })
+                    })
+                    .unwrap_or(eid)
+            };
+            // A local final body is keyed by the name of its part record, a fetched one by part id.
+            let bound = if local_document {
+                name.and_then(|name| self.bodies.get(&(eid.to_owned(), name.to_owned())))
+            } else {
+                self.bodies
+                    .get(&(diagnostic_key.to_owned(), part_id.to_owned()))
+            };
+            let local_reason = if !pinned {
+                "the local reference names another microversion of the document"
+            } else if !default_configuration {
+                "the local reference names a configuration whose final bodies the bundle does not hold"
+            } else if part.is_none() {
+                "the local reference has no part record"
+            } else if name.is_none() {
+                "the part record of the local reference states no name"
+            } else if !unique_name {
+                "several part records of the Part Studio share the name of the local reference"
+            } else if bound.is_some() {
+                "several final bodies share the name of the local reference"
+            } else {
+                "no final body carries the name of the local reference"
+            };
             self.report.push_coded(
                 &native,
                 OnshapeLossCode::AssemblyReferenceUnresolved,
                 format!(
-                    "part identity remains unbound at the pinned default configuration; {}",
-                    index::description(instance)
+                    "Part remains unresolved; the Part Studio {}; the requested part id {}; {}.",
+                    if self.studio_infos.contains_key(diagnostic_key) {
+                        "was captured"
+                    } else {
+                        "was not captured"
+                    },
+                    if bound.is_some() {
+                        "is among its final bodies"
+                    } else if local_document && name.is_none() {
+                        "has no named part record"
+                    } else {
+                        "is not among its final bodies"
+                    },
+                    if local_document {
+                        local_reason.to_owned()
+                    } else {
+                        super::external::unresolved(self.index.manifest, instance)
+                    }
                 ),
             );
             product.unstated = Some(cadmpeg_ir::topology::Unstated::Members);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric targets selected by typed tolerance placements.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -59,6 +60,7 @@ pub(super) fn tolerance_targets(
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<Owner, ToleranceTarget>, CodecError> {
     let mut targets = BTreeMap::new();
+    let index = std::cell::LazyCell::new(|| TargetIndex::new(ir));
     for name in ["BasFullData", "FullMData"] {
         let Some(section) = super::section(scan, name) else {
             continue;
@@ -106,7 +108,7 @@ pub(super) fn tolerance_targets(
                         id,
                     }),
                 ) if placement.id == id => {
-                    let (target, note) = surface_tolerance_target(ir, id, owner);
+                    let (target, note) = surface_tolerance_target(&index, id, owner);
                     losses.extend(note);
                     target
                 }
@@ -123,11 +125,11 @@ pub(super) fn tolerance_targets(
 /// The unique face that a tolerance's surface link selects, and the note
 /// when the link is withheld because its identifier names both sections.
 fn surface_tolerance_target(
-    ir: &CadIr,
+    index: &TargetIndex<'_>,
     id: u32,
     (owner, owner_type): Owner,
 ) -> (Option<ToleranceTarget>, Option<LossNote>) {
-    match surface_faces(ir, id) {
+    match surface_faces(index, id) {
         SurfaceFaces::Faces(faces) => match faces.as_slice() {
             [face] => (
                 Some(ToleranceTarget::Surface(PmiTarget::Face {
@@ -168,6 +170,7 @@ pub(super) fn dimension_targets<'a>(
     losses: &mut Vec<LossNote>,
 ) -> BTreeMap<(&'a str, u32), DimensionTarget> {
     let mut targets = BTreeMap::new();
+    let index = std::cell::LazyCell::new(|| TargetIndex::new(ir));
     for (name, elements) in element_tables {
         let Some(section) = super::section(scan, name) else {
             continue;
@@ -179,9 +182,11 @@ pub(super) fn dimension_targets<'a>(
             let (Some(8), Some(slot)) = (element.annotation_type, element.annotation) else {
                 continue;
             };
-            let Some(span) = spans
-                .iter()
-                .find(|span| u32::try_from(span.slot).ok() == Some(slot))
+            // Null slots are omitted, so slot numbers need not be contiguous.
+            let Some(span) = usize::try_from(slot)
+                .ok()
+                .and_then(|i| spans.binary_search_by_key(&i, |span| span.slot).ok())
+                .and_then(|i| spans.get(i))
             else {
                 continue;
             };
@@ -192,7 +197,7 @@ pub(super) fn dimension_targets<'a>(
             };
             let (target, notes) = resolve_dimension(
                 &attachments,
-                ir,
+                &index,
                 &format!("Dimension {}:{}", element.owner_type, element.owner),
             );
             losses.extend(notes);
@@ -216,13 +221,14 @@ pub(super) struct DimensionTarget {
 /// surface link withheld because its identifier names both sections.
 fn resolve_dimension(
     attachments: &[(u32, u32)],
-    ir: &CadIr,
+    index: &TargetIndex<'_>,
     link: &str,
 ) -> (Option<DimensionTarget>, Vec<LossNote>) {
     let [(SURFACE_ATTACHMENT, first), (SURFACE_ATTACHMENT, second)] = attachments else {
-        return (resolve_edge_dimension(attachments, ir), Vec::new());
+        return (resolve_edge_dimension(attachments, index), Vec::new());
     };
     let mut faces = Vec::new();
+    let mut seen = BTreeSet::new();
     let mut notes = Vec::new();
     let mut resolved = true;
     let ids: &[u32] = if first == second {
@@ -231,10 +237,10 @@ fn resolve_dimension(
         &[*first, *second]
     };
     for id in ids {
-        match surface_faces(ir, *id) {
+        match surface_faces(index, *id) {
             SurfaceFaces::Faces(found) => {
                 for face in found {
-                    if !faces.contains(&face) {
+                    if seen.insert(face.clone()) {
                         faces.push(face);
                     }
                 }
@@ -256,11 +262,14 @@ fn resolve_dimension(
     (target, notes)
 }
 
-fn resolve_edge_dimension(attachments: &[(u32, u32)], ir: &CadIr) -> Option<DimensionTarget> {
+fn resolve_edge_dimension(
+    attachments: &[(u32, u32)],
+    index: &TargetIndex<'_>,
+) -> Option<DimensionTarget> {
     match attachments {
         [(EDGE_ATTACHMENT, first), (EDGE_ATTACHMENT, second)] => {
-            let first = edge_faces(ir, *first)?;
-            let second = edge_faces(ir, *second)?;
+            let first = edge_faces(index, *first)?;
+            let second = edge_faces(index, *second)?;
             first.intersection(&second).next()?;
             let mut faces = Vec::new();
             for (own, other) in [(&first, &second), (&second, &first)] {
@@ -292,40 +301,30 @@ enum SurfaceFaces {
 /// The bounded faces of surface `id`. A visible surface supplies its own
 /// faces. A datum cylinder supplies the visible faces whose cylinder carrier
 /// has its axis line and radius.
-fn surface_faces(ir: &CadIr, id: u32) -> SurfaceFaces {
+fn surface_faces(index: &TargetIndex<'_>, id: u32) -> SurfaceFaces {
     let (Ok(visible), Ok(datum)) = (
         crate::identity::compose_checked::<SurfaceId>(&crate::identity::VISIBGEOM_SURFACE, id),
         crate::identity::compose_checked::<SurfaceId>(&crate::identity::ACTDATUM_SURFACE, id),
     ) else {
         return SurfaceFaces::Unresolved;
     };
-    let faces_on = |predicate: &dyn Fn(&SurfaceId) -> bool| -> Vec<FaceId> {
-        ir.geometry
-            .faces
-            .iter()
-            .filter(|face| predicate(&face.surface))
-            .map(|face| face.id.clone())
-            .collect()
-    };
-    let faces = faces_on(&|surface| *surface == visible);
-    if !faces.is_empty() {
-        if ir
-            .geometry
-            .surfaces
-            .iter()
-            .any(|surface| surface.id == datum)
-        {
-            return SurfaceFaces::Ambiguous(faces);
-        }
-        return SurfaceFaces::Faces(faces);
+    if let Some(found) = index.faces.get(&visible) {
+        let faces = found.iter().map(|id| (*id).clone()).collect();
+        return if index.cylinders.contains_key(&datum) {
+            SurfaceFaces::Ambiguous(faces)
+        } else {
+            SurfaceFaces::Faces(faces)
+        };
     }
-    let Some(datum_cylinder) = cylinder(ir, &datum) else {
+    let Some(Some(datum_cylinder)) = index.cylinders.get(&datum) else {
         return SurfaceFaces::Unresolved;
     };
-    let faces = faces_on(&|surface| {
-        surface.as_str().starts_with(VISIBLE_SURFACE_PREFIX)
-            && cylinder(ir, surface).is_some_and(|carrier| same_cylinder(carrier, datum_cylinder))
-    });
+    let faces: Vec<_> = index
+        .visible_cylinders
+        .iter()
+        .filter(|(_, carrier)| same_cylinder(carrier, datum_cylinder))
+        .map(|(face, _)| (*face).clone())
+        .collect();
     if faces.is_empty() {
         SurfaceFaces::Unresolved
     } else {
@@ -340,16 +339,43 @@ fn ambiguous_link_note(link: &str, id: u32, outcome: &str) -> LossNote {
     ))
 }
 
-fn cylinder<'a>(ir: &'a CadIr, id: &SurfaceId) -> Option<&'a CylinderSurface> {
-    match &ir
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| &surface.id == id)?
-        .geometry
-    {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => Some(cylinder),
-        _ => None,
+struct TargetIndex<'a> {
+    ir: &'a CadIr,
+    faces: BTreeMap<&'a SurfaceId, Vec<&'a FaceId>>,
+    cylinders: BTreeMap<&'a SurfaceId, Option<&'a CylinderSurface>>,
+    visible_cylinders: Vec<(&'a FaceId, &'a CylinderSurface)>,
+    edges: OnceCell<BTreeMap<&'a EdgeId, BTreeSet<FaceId>>>,
+}
+impl<'a> TargetIndex<'a> {
+    fn new(ir: &'a CadIr) -> Self {
+        let mut cylinders = BTreeMap::new();
+        for surface in &ir.geometry.surfaces {
+            cylinders
+                .entry(&surface.id)
+                .or_insert(match &surface.geometry {
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
+                        Some(cylinder)
+                    }
+                    _ => None,
+                });
+        }
+        let mut faces = BTreeMap::<_, Vec<_>>::new();
+        let mut visible_cylinders = Vec::new();
+        for face in &ir.geometry.faces {
+            faces.entry(&face.surface).or_default().push(&face.id);
+            if face.surface.as_str().starts_with(VISIBLE_SURFACE_PREFIX) {
+                if let Some(Some(carrier)) = cylinders.get(&face.surface) {
+                    visible_cylinders.push((&face.id, *carrier));
+                }
+            }
+        }
+        Self {
+            ir,
+            faces,
+            cylinders,
+            visible_cylinders,
+            edges: OnceCell::new(),
+        }
     }
 }
 
@@ -368,24 +394,26 @@ fn same_cylinder(first: &CylinderSurface, second: &CylinderSurface) -> bool {
         && dot(offset, offset).sqrt() <= CARRIER_COINCIDENCE_TOLERANCE_MM
 }
 
-fn edge_faces(ir: &CadIr, id: u32) -> Option<BTreeSet<FaceId>> {
+fn edge_faces(index: &TargetIndex<'_>, id: u32) -> Option<BTreeSet<FaceId>> {
     let edge =
         crate::identity::compose_checked::<EdgeId>(&crate::identity::VISIBGEOM_EDGE, id).ok()?;
-    let loops: BTreeSet<_> = ir
-        .geometry
-        .coedges
-        .iter()
-        .filter(|coedge| coedge.edge == edge)
-        .map(|coedge| &coedge.owner_loop)
-        .collect();
-    let faces: BTreeSet<_> = ir
-        .geometry
-        .loops
-        .iter()
-        .filter(|item| loops.contains(&item.id))
-        .map(|item| item.face.clone())
-        .collect();
-    (!faces.is_empty()).then_some(faces)
+    let edges = index.edges.get_or_init(|| {
+        let mut loops = BTreeMap::<_, Vec<_>>::new();
+        for item in &index.ir.geometry.loops {
+            loops.entry(&item.id).or_default().push(&item.face);
+        }
+        let mut edges = BTreeMap::<_, BTreeSet<_>>::new();
+        for coedge in &index.ir.geometry.coedges {
+            if let Some(faces) = loops.get(&coedge.owner_loop) {
+                edges
+                    .entry(&coedge.edge)
+                    .or_default()
+                    .extend(faces.iter().copied().cloned());
+            }
+        }
+        edges
+    });
+    edges.get(&edge).cloned()
 }
 
 /// The faces of every dimension slot whose targets are the same in each section

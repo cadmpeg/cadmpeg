@@ -39,10 +39,16 @@ fn an_extent_is_held_as_it_is_stored() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).expect("context");
-    let spacing =
-        crate::design::pattern::read_spacing(&ctx, &properties, ("Length", ""), 4, 0, &[])
-            .expect("read the pattern spacing")
-            .expect("uniform spacing");
+    let spacing = crate::design::pattern::read_spacing(
+        &ctx,
+        &properties,
+        ("Length", ""),
+        4,
+        0,
+        &std::collections::HashMap::new(),
+    )
+    .expect("read the pattern spacing")
+    .expect("uniform spacing");
     let extent = cadmpeg_ir::scalar::FiniteReal::new(12.0).unwrap();
     assert_eq!(spacing, crate::design::pattern::ReadSpacing::Extent(extent));
 }
@@ -1287,7 +1293,7 @@ fn resolves_datum_references_for_polar_and_mirror_patterns() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -1372,7 +1378,7 @@ fn rejects_ambiguous_axis_and_plane_reference_carriers() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -1443,7 +1449,7 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

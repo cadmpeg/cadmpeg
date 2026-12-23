@@ -18,6 +18,9 @@ use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::topology::face::DesignFaceOperand;
+
+// resource-cap: MAX_FACE_RECIPE_PROGRAM_BYTES = 4
+const MAX_FACE_RECIPE_PROGRAM_BYTES: usize = 256 * 1024;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::cell::RefCell;
@@ -287,19 +290,25 @@ pub(crate) fn parse_face_operand(
         .ok()?
         .checked_add(family_name_len)?;
     let recipe_program_end = usize::try_from(next_byte_offset).ok()?;
-    if recipe_program_end.checked_sub(recipe_program_at)? > 64 * 1024 {
+    if recipe_program_end.checked_sub(recipe_program_at)? > MAX_FACE_RECIPE_PROGRAM_BYTES {
         return None;
     }
     let recipe_program = contiguous_i32_program(bytes, recipe_program_at, recipe_program_end)?;
     let recipe_prefix_bytes = recipe_prefix_bytes.to_vec();
     let program_kind = face_recipe_program_kind(&recipe_program)?;
     let recipe_program_offset = u64::try_from(recipe_program_at).ok()?;
-    let recipe_nodes =
-        match face_recipe_nodes(ctx, &recipe_program, recipe_program_at, program_kind) {
-            Ok(Some(nodes)) => nodes,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
+    let mut exhausted = 0;
+    let recipe_nodes = match face_recipe_nodes(
+        ctx,
+        &recipe_program,
+        recipe_program_at,
+        program_kind,
+        &mut exhausted,
+    ) {
+        Ok(Some(nodes)) => nodes,
+        Ok(None) => return None,
+        Err(error) => return Some(Err(error)),
+    };
     let recipe_id = recipe.id.clone();
     let id = design_record_id(
         stream
@@ -344,7 +353,8 @@ pub(crate) fn parse_face_operand(
         next_record_index,
         next_byte_offset,
     })
-    .and_then(|operand| {
+    .and_then(|mut operand| {
+        operand.recipe_search_exhaustions = exhausted;
         operand.with_registered_recipe_frame(registered_frame.and_then(|frame| frame.recipe_frame))
     })
     .ok()

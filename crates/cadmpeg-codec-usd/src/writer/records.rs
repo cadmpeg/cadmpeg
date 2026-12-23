@@ -22,7 +22,6 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, LoopBoundary, LoopRing, Sense,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::CadIr;
 
 use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
 
@@ -725,7 +724,6 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
 
 /// Writer state for one body.
 struct Exporter<'t, 'ir> {
-    ir: &'ir CadIr,
     index: &'t ModelIndex<'ir>,
     /// The tessellation of each non-planar face not yet written.
     pending: FaceMeshes,
@@ -777,14 +775,13 @@ pub(super) struct Exported {
 }
 
 impl<'t, 'ir> Exporter<'t, 'ir> {
-    fn new(ir: &'ir CadIr, index: &'t ModelIndex<'ir>) -> Self {
+    fn new(index: &'t ModelIndex<'ir>) -> Self {
         Self {
-            ir,
             index,
             pending: FaceMeshes::new(),
             meshes: FaceMeshes::new(),
             brep: Brep {
-                tolerance: ir.tolerances.linear.get(),
+                tolerance: index.ir().tolerances.linear.get(),
                 angle_scale: 1.0,
                 valid: true,
                 ..Brep::default()
@@ -1057,17 +1054,8 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 let gap = [0, 1, 2].map(|axis| point[axis] - vertex[axis]);
                 dot(gap, gap).sqrt() <= reach
             });
-        let alone = || {
-            self.ir
-                .geometry
-                .coedges
-                .iter()
-                .filter(|other| other.edge == coedge.edge)
-                .take(2)
-                .count()
-                == 1
-        };
-        (at_singular_point && alone()).then_some(vertices[0])
+        (at_singular_point && self.index.edge_has_one_use(coedge.edge.as_str()))
+            .then_some(vertices[0])
     }
 
     /// The larger of the linear tolerance of the document and the start
@@ -1284,16 +1272,16 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             match solved {
                 SolvedSurfaceGeometry::Plane(_) => return None,
                 SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Sphere(_) => {
-                    return Some(DerivedUse::Guide)
+                    return Some(DerivedUse::Guide);
                 }
                 SolvedSurfaceGeometry::Cone(cone) => {
                     return (cone.ratio().get() == 1.0
                         && cone.half_angle().get().abs() < std::f64::consts::FRAC_PI_2)
-                        .then_some(DerivedUse::Guide)
+                        .then_some(DerivedUse::Guide);
                 }
                 SolvedSurfaceGeometry::Torus(torus) => {
                     return (torus.major_radius().get() > torus.minor_radius().get().abs())
-                        .then_some(DerivedUse::Guide)
+                        .then_some(DerivedUse::Guide);
                 }
                 SolvedSurfaceGeometry::Nurbs(nurbs) => {
                     if let cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::Rational { rows } =
@@ -1350,6 +1338,12 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 .push(format!("{face_id}: {refusal}"));
         }
         let mesh = tessellated.as_ref().and_then(|result| result.as_ref().ok());
+        let mut traces = BTreeMap::new();
+        if let Some(mesh) = mesh {
+            for t in &mesh.coedges {
+                traces.entry(&t.coedge).or_insert(t);
+            }
+        }
         let mut loops = Vec::new();
         for loop_id in face.loops.boundary().into_iter().flatten() {
             let Some(loop_) = self.index.loops(loop_id.as_str(), StandardIndex) else {
@@ -1386,9 +1380,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                         let Some(edge) = self.edge(&coedge.edge) else {
                             continue;
                         };
-                        let trace = mesh.as_ref().and_then(|mesh| {
-                            mesh.coedges.iter().find(|trace| &trace.coedge == coedge_id)
-                        });
+                        let trace = traces.get(coedge_id).copied();
                         // A pcurve that the tessellator found off its edge is
                         // replaced by the traced one.
                         let trusted = trace.is_none_or(|trace| trace.from_pcurve);
@@ -1709,13 +1701,12 @@ enum DerivedUse {
 /// The faces of `complete` whose surfaces export as a mesh, in order, with
 /// what their derived pcurves become.
 fn meshed_faces<'ir>(
-    ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     complete: &[Vec<&[&'ir cadmpeg_ir::topology::Face]>],
 ) -> Vec<(&'ir FaceId, DerivedUse)> {
     // A surface record can add curve records, so the faces that need a mesh
     // are found by an exporter whose records are discarded.
-    let mut scratch = Exporter::new(ir, index);
+    let mut scratch = Exporter::new(index);
     complete
         .iter()
         .flatten()
@@ -1729,13 +1720,12 @@ fn meshed_faces<'ir>(
 /// face gets a mesh for its derived pcurves. A placed pcurve on a face that
 /// is not planar is not read.
 pub(super) fn export<'ir>(
-    ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
     tessellator: &mut FaceBatch<'_, 'ir>,
 ) -> Option<Exported> {
     let complete = complete_faces(index, body)?;
-    let meshed = meshed_faces(ir, index, &complete);
+    let meshed = meshed_faces(index, &complete);
     let faces: Vec<&FaceId> = meshed.iter().map(|(face, _)| *face).collect();
     let trims: BTreeSet<&FaceId> = meshed
         .iter()
@@ -1747,30 +1737,28 @@ pub(super) fn export<'ir>(
         .map(|face| (*face).clone())
         .zip(tessellator.faces_deriving(&faces, |face| trims.contains(face)))
         .collect();
-    export_from(ir, index, body, complete, pending, false)
+    export_from(index, body, complete, pending, false)
 }
 
 /// The B-rep of `body` as [`export`] gives it, with each placed pcurve read,
 /// and `meshes` as the mesh of each non-planar face.
-pub(super) fn export_placed<'ir>(
-    ir: &'ir CadIr,
-    index: &ModelIndex<'ir>,
+pub(super) fn export_placed(
+    index: &ModelIndex<'_>,
     body: &Body,
     meshes: FaceMeshes,
 ) -> Option<Exported> {
     let complete = complete_faces(index, body)?;
-    export_from(ir, index, body, complete, meshes, true)
+    export_from(index, body, complete, meshes, true)
 }
 
 fn export_from<'ir>(
-    ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
     complete: Vec<Vec<&[&'ir cadmpeg_ir::topology::Face]>>,
     pending: FaceMeshes,
     placed: bool,
 ) -> Option<Exported> {
-    let mut exporter = Exporter::new(ir, index);
+    let mut exporter = Exporter::new(index);
     exporter.placed = placed;
     exporter.pending = pending;
     for shells in complete {

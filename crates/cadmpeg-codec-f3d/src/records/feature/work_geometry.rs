@@ -69,6 +69,7 @@ impl DesignWorkPointInput {
             carrier.as_deref(),
             Some(
                 DesignWorkPointInputCarrier::WorkPlane { .. }
+                    | DesignWorkPointInputCarrier::OriginPlane { .. }
                     | DesignWorkPointInputCarrier::SketchPoint { .. }
             )
         ) && record_index.checked_add(4).is_none()
@@ -149,6 +150,11 @@ pub(crate) enum DesignWorkPointInputCarrier {
         /// Exact selection envelope and resolved `WorkPlane` scope.
         selection: DesignWorkPointPlaneSelection,
     },
+    /// Persistent entity selection naming one origin plane.
+    OriginPlane {
+        /// Exact selection envelope and origin-plane ordinal (`0` XY, `1` XZ, `2` YZ).
+        selection: DesignWorkPointOriginPlaneSelection,
+    },
     /// Direct persistent selection of one sketch point.
     SketchPoint {
         /// Exact selection envelope and resolved native sketch-point record.
@@ -168,6 +174,9 @@ enum DesignWorkPointInputCarrierWire {
     WorkPlane {
         selection: DesignWorkPointPlaneSelectionDraft,
     },
+    OriginPlane {
+        selection: DesignWorkPointOriginPlaneSelectionDraft,
+    },
     SketchPoint {
         selection: DesignWorkPointSketchPointSelectionDraft,
     },
@@ -182,6 +191,9 @@ impl DesignWorkPointInputCarrierWire {
             Self::VertexRecipe { recipe } => DesignWorkPointInputCarrier::VertexRecipe { recipe },
             Self::WorkPlane { selection } => DesignWorkPointInputCarrier::WorkPlane {
                 selection: DesignWorkPointPlaneSelection::try_new(record_index, selection)?,
+            },
+            Self::OriginPlane { selection } => DesignWorkPointInputCarrier::OriginPlane {
+                selection: DesignWorkPointOriginPlaneSelection::try_new(record_index, selection)?,
             },
             Self::SketchPoint { selection } => DesignWorkPointInputCarrier::SketchPoint {
                 selection: DesignWorkPointSketchPointSelection::try_new(record_index, selection)?,
@@ -200,6 +212,9 @@ impl DesignWorkPointInputCarrier {
                 DesignWorkPointInputCarrierWire::VertexRecipe { recipe }
             }
             Self::WorkPlane { selection } => DesignWorkPointInputCarrierWire::WorkPlane {
+                selection: selection.into_draft(record_index),
+            },
+            Self::OriginPlane { selection } => DesignWorkPointInputCarrierWire::OriginPlane {
                 selection: selection.into_draft(record_index),
             },
             Self::SketchPoint { selection } => DesignWorkPointInputCarrierWire::SketchPoint {
@@ -765,6 +780,145 @@ pub(crate) struct DesignWorkPointPlaneSelectionDraft {
     pub(crate) next_byte_offset: u64,
 }
 
+/// Exact persistent entity selection naming one origin plane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DesignWorkPointOriginPlaneSelection {
+    /// Source per-file dynamic primary class tag.
+    pub(crate) class_tag: DesignClassTag,
+    /// Asset UUID qualifying the selection namespace.
+    asset_id: DesignRelaxedGuidText,
+    /// Byte offset of the asset identifier's UTF-16LE code units.
+    asset_id_offset: u64,
+    /// UUID of the selection context.
+    context_id: DesignRelaxedGuidText,
+    /// Byte offset of the context UUID's UTF-16LE code units.
+    context_id_offset: u64,
+    serialization_form: SelectionSerializationForm,
+    /// Byte offset of the nested identity record.
+    identity_record_offset: u64,
+    /// Serialized primary identity naming the origin plane.
+    pub(crate) primary_identity: u64,
+    /// Origin plane ordinal (`0` XY, `1` XZ, `2` YZ).
+    pub(crate) plane: u8,
+}
+
+impl DesignWorkPointOriginPlaneSelection {
+    pub(crate) fn try_new(
+        record_index: u32,
+        draft: DesignWorkPointOriginPlaneSelectionDraft,
+    ) -> Result<Self, String> {
+        if record_index.checked_add(3) != Some(draft.identity_record_index) {
+            return Err("carrier.identity_record_index must follow record_index by 3".into());
+        }
+        if record_index.checked_add(4) != Some(draft.next_record_index) {
+            return Err("carrier.next_record_index must follow record_index by 4".into());
+        }
+        if draft.plane > 2 {
+            return Err("carrier.plane must be 0 (XY), 1 (XZ), or 2 (YZ)".into());
+        }
+        draft
+            .identity_record_offset
+            .checked_add(29)
+            .ok_or("identity_record_offset overflows")?;
+        if !(draft.asset_id_offset < draft.context_id_offset
+            && draft.context_id_offset < draft.identity_record_offset)
+        {
+            return Err(
+                "asset_id_offset/context_id_offset/identity_record_offset must increase".into(),
+            );
+        }
+        let value = Self {
+            class_tag: draft.class_tag,
+            asset_id: draft.asset_id,
+            asset_id_offset: draft.asset_id_offset,
+            context_id: draft.context_id,
+            context_id_offset: draft.context_id_offset,
+            serialization_form: draft.serialization_form,
+            identity_record_offset: draft.identity_record_offset,
+            primary_identity: draft.primary_identity,
+            plane: draft.plane,
+        };
+        if value.next_byte_offset() != draft.next_byte_offset {
+            return Err("next_byte_offset disagrees with frame layout".into());
+        }
+        if value.primary_identity_offset() != draft.primary_identity_offset {
+            return Err("primary_identity_offset disagrees with frame layout".into());
+        }
+        Ok(value)
+    }
+    fn into_draft(self, record_index: u32) -> DesignWorkPointOriginPlaneSelectionDraft {
+        let next_byte_offset = self.next_byte_offset();
+        let primary_identity_offset = self.primary_identity_offset();
+        DesignWorkPointOriginPlaneSelectionDraft {
+            class_tag: self.class_tag,
+            asset_id: self.asset_id,
+            asset_id_offset: self.asset_id_offset,
+            context_id: self.context_id,
+            context_id_offset: self.context_id_offset,
+            serialization_form: self.serialization_form,
+            identity_record_index: record_index + 3,
+            identity_record_offset: self.identity_record_offset,
+            primary_identity: self.primary_identity,
+            primary_identity_offset,
+            plane: self.plane,
+            next_record_index: record_index + 4,
+            next_byte_offset,
+        }
+    }
+    pub(crate) fn asset_id(&self) -> &DesignRelaxedGuidText {
+        &self.asset_id
+    }
+    pub(crate) fn asset_id_offset(&self) -> u64 {
+        self.asset_id_offset
+    }
+    pub(crate) fn context_id(&self) -> &DesignRelaxedGuidText {
+        &self.context_id
+    }
+    pub(crate) fn context_id_offset(&self) -> u64 {
+        self.context_id_offset
+    }
+    pub(crate) fn identity_record_offset(&self) -> u64 {
+        self.identity_record_offset
+    }
+    pub(crate) fn primary_identity_offset(&self) -> u64 {
+        self.identity_record_offset + 21
+    }
+    pub(crate) fn next_byte_offset(&self) -> u64 {
+        self.identity_record_offset + 29
+    }
+}
+
+/// Unadmitted `DesignWorkPointOriginPlaneSelection` fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct DesignWorkPointOriginPlaneSelectionDraft {
+    /// Source per-file dynamic primary class tag.
+    pub(crate) class_tag: DesignClassTag,
+    /// Asset UUID qualifying the selection namespace.
+    pub(crate) asset_id: DesignRelaxedGuidText,
+    /// Byte offset of the asset identifier's UTF-16LE code units.
+    pub(crate) asset_id_offset: u64,
+    /// UUID of the selection context.
+    pub(crate) context_id: DesignRelaxedGuidText,
+    /// Byte offset of the context UUID's UTF-16LE code units.
+    pub(crate) context_id_offset: u64,
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) serialization_form: SelectionSerializationForm,
+    /// Nested indexed record carrying the persistent identity.
+    pub(crate) identity_record_index: u32,
+    /// Byte offset of the nested identity record.
+    pub(crate) identity_record_offset: u64,
+    /// Serialized primary identity naming the origin plane.
+    pub(crate) primary_identity: u64,
+    /// Byte offset of the primary identity.
+    pub(crate) primary_identity_offset: u64,
+    /// Origin plane ordinal (`0` XY, `1` XZ, `2` YZ).
+    pub(crate) plane: u8,
+    /// Identity of the indexed record closing the selection envelope.
+    pub(crate) next_record_index: u32,
+    /// Byte offset of the indexed record closing the selection envelope.
+    pub(crate) next_byte_offset: u64,
+}
+
 /// Identity record layout of a direct sketch-point selection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1009,7 +1163,11 @@ impl DesignWorkPointRule {
         };
         let is_plane = |input: &DesignWorkPointInput| {
             input.carrier.as_deref().is_none_or(|carrier| {
-                matches!(carrier, DesignWorkPointInputCarrier::WorkPlane { .. })
+                matches!(
+                    carrier,
+                    DesignWorkPointInputCarrier::WorkPlane { .. }
+                        | DesignWorkPointInputCarrier::OriginPlane { .. }
+                )
             })
         };
         let compatible = match &form {

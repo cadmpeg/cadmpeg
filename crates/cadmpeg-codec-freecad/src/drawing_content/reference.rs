@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
-use cadmpeg_ir::ids::{CurveId, VertexId};
+use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Edge, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
@@ -13,11 +13,10 @@ use cadmpeg_ir::units::NonzeroVector;
 use crate::brep::TextCurve;
 
 pub(super) struct Sources<'a> {
-    curves: BTreeMap<&'a CurveId, &'a Curve>,
-    edges: &'a [Edge],
+    edges: BTreeMap<&'a str, Vec<(usize, &'a Edge, &'a Curve)>>,
     vertices: BTreeMap<&'a VertexId, Point3>,
     complete: bool,
-    surfaces: Vec<&'a Surface>,
+    surfaces: BTreeMap<&'a str, Vec<&'a Surface>>,
 }
 
 impl<'a> Sources<'a> {
@@ -51,12 +50,38 @@ impl<'a> Sources<'a> {
             && surfaces
                 .iter()
                 .all(|surface| surface.source_object.is_some());
+        let mut by_source = BTreeMap::<_, Vec<_>>::new();
+        for surface in surfaces {
+            if let Some(source) = &surface.source_object {
+                by_source
+                    .entry(source.object_id.as_str())
+                    .or_default()
+                    .push(surface);
+            }
+        }
+        let curves = curves
+            .iter()
+            .map(|curve| (&curve.id, curve))
+            .collect::<BTreeMap<_, _>>();
+        let mut complete = complete;
+        let mut by_owner = BTreeMap::<_, Vec<_>>::new();
+        for (i, edge) in edges.iter().enumerate() {
+            let Some(&curve) = edge.curve().and_then(|id| curves.get(id)) else {
+                complete = false;
+                break;
+            };
+            if let Some(source) = &curve.source_object {
+                by_owner
+                    .entry(source.object_id.as_str())
+                    .or_default()
+                    .push((i, edge, curve));
+            }
+        }
         Self {
-            curves: curves.iter().map(|curve| (&curve.id, curve)).collect(),
-            edges,
+            edges: by_owner,
             vertices,
             complete,
-            surfaces,
+            surfaces: by_source,
         }
     }
 
@@ -74,28 +99,19 @@ impl<'a> Sources<'a> {
         let horizontal = Vector3::from(*x_direction.as_raw());
         let horizontal = (horizontal - normal.scale(normal.dot(horizontal))).unit()?;
         let vertical = normal.cross(horizontal);
-        for surface in &self.surfaces {
-            let Some(source) = &surface.source_object else {
-                return None;
-            };
-            if owners.contains(&source.object_id.as_str())
-                && !bounded_by_edges(surface.geometry.solved()?, normal)
-            {
-                return None;
+        let mut selected = Vec::new();
+        for owner in owners.iter().copied().collect::<BTreeSet<_>>() {
+            selected.extend_from_slice(self.edges.get(owner)?);
+            for surface in self.surfaces.get(owner).into_iter().flatten() {
+                if !bounded_by_edges(surface.geometry.solved()?, normal) {
+                    return None;
+                }
             }
         }
+        selected.sort_unstable_by_key(|(i, _, _)| *i);
         let point = |value: Vector3| [horizontal.dot(value), -vertical.dot(value)];
         let mut primitives = Vec::new();
-        let mut seen = BTreeSet::new();
-        for edge in self.edges {
-            let curve = edge.curve().and_then(|id| self.curves.get(id))?;
-            let Some(source) = &curve.source_object else {
-                continue;
-            };
-            if !owners.contains(&source.object_id.as_str()) {
-                continue;
-            }
-            seen.insert(source.object_id.as_str());
+        for (_, edge, curve) in selected {
             let range = edge.param_range()?.get();
             let mut geometry = curve.geometry.solved()?;
             let mut offset = Vector3::new(0.0, 0.0, 0.0);
@@ -131,7 +147,7 @@ impl<'a> Sources<'a> {
             };
             primitives.push(primitive);
         }
-        if primitives.is_empty() || owners.iter().any(|owner| !seen.contains(owner)) {
+        if primitives.is_empty() {
             return None;
         }
         let mut low = [f64::INFINITY; 2];

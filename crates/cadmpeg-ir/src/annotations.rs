@@ -150,16 +150,30 @@ impl JsonSchema for FieldName {
 #[error("an exactness field name cannot be empty")]
 pub struct EmptyFieldName;
 
-impl FieldName {
-    /// The field path `name`.
-    ///
-    /// # Panics
-    ///
-    /// Panics where `name` is empty; in a constant, the crate does not build.
+/// A static field path that is not empty. [`field_name!`](crate::field_name)
+/// builds one.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct StaticFieldName(&'static str);
+
+impl StaticFieldName {
+    /// Admit a static field path, returning `None` for the empty string.
     #[must_use]
-    pub const fn from_static(name: &'static str) -> Self {
-        assert!(!name.is_empty(), "an exactness field name cannot be empty");
-        Self(std::borrow::Cow::Borrowed(name))
+    pub const fn new(name: &'static str) -> Option<Self> {
+        if name.is_empty() {
+            None
+        } else {
+            Some(Self(name))
+        }
+    }
+}
+
+impl FieldName {
+    /// The field path that `proof` admits.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn from_proof(proof: StaticFieldName) -> Self {
+        Self(std::borrow::Cow::Borrowed(proof.0))
     }
 
     /// Returns the field path.
@@ -167,6 +181,30 @@ impl FieldName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// An exactness field path from a literal, checked when the crate builds.
+///
+/// ```
+/// let name = cadmpeg_ir::field_name!("definition.nominal");
+/// assert_eq!(name.as_str(), "definition.nominal");
+/// ```
+///
+/// ```compile_fail
+/// # fn main() {
+/// let _ = cadmpeg_ir::field_name!("");
+/// # }
+/// ```
+#[macro_export]
+macro_rules! field_name {
+    ($name:literal) => {
+        const {
+            match $crate::annotations::StaticFieldName::new($name) {
+                Some(proof) => $crate::annotations::FieldName::from_proof(proof),
+                None => panic!("an exactness field name cannot be empty"),
+            }
+        }
+    };
 }
 
 impl TryFrom<String> for FieldName {
@@ -252,6 +290,10 @@ impl JsonSchema for NonEmptyMap {
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let mut schema = BTreeMap::<FieldName, Exactness>::json_schema(generator);
+        schema.insert(
+            "description".into(),
+            "Field exactness overrides, at least one.".into(),
+        );
         schema.insert("minProperties".into(), 1.into());
         schema
     }

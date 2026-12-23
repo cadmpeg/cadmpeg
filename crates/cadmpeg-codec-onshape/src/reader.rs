@@ -35,6 +35,7 @@ use crate::loss::OnshapeLossCode;
 use archive::Bundle;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
@@ -161,6 +162,45 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
         ),
     );
 }
+
+// Keep the existing quote-delimited byte comparison, including across writes.
+// A token longer than every occurrence ID can be discarded immediately.
+struct OccurrenceCounts<'a> {
+    counts: std::collections::HashMap<&'a [u8], usize>,
+    longest: usize,
+    token: Vec<u8>,
+    skipped: bool,
+}
+
+impl std::io::Write for OccurrenceCounts<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        for chunk in bytes.split_inclusive(|byte| *byte == b'"') {
+            let part = chunk.strip_suffix(b"\"");
+            let fragment = part.unwrap_or(chunk);
+            if fragment.len() > self.longest - self.token.len() {
+                self.skipped = true;
+            }
+            if !self.skipped {
+                self.token.extend_from_slice(fragment);
+            }
+            if part.is_some() {
+                if !self.skipped {
+                    if let Some(count) = self.counts.get_mut(self.token.as_slice()) {
+                        *count += 1;
+                    }
+                }
+                self.token.clear();
+                self.skipped = false;
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 pub(super) fn part_studio_bodies(model: &mut Model) {
     use cadmpeg_ir::products::owner;
     let rows = &model.ir.model;
@@ -177,10 +217,14 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     }
     let owner_id = owner.map(|root| root.id.clone());
     let mut placed = std::collections::BTreeSet::new();
+    let mut owners = std::collections::HashMap::new();
+    for definition in &rows.product_definitions {
+        for id in &definition.occurrences {
+            owners.entry(id).or_insert(&definition.id);
+        }
+    }
     for occurrence in &rows.occurrences {
-        if cadmpeg_ir::products::owner(&rows.product_definitions, &occurrence.id)
-            .map(|root| &root.id)
-            != owner_id.as_ref()
+        if owners.get(&occurrence.id).copied() != owner_id.as_ref()
             || occurrence.transform != Some(cadmpeg_ir::transform::Transform::identity())
             || occurrence.suppressed == Some(true)
             || occurrence.visible == Some(false)
@@ -212,10 +256,21 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     {
         return;
     }
-    let Ok(text) = json::to_string(&model.ir) else {
-        return;
+    let counts: std::collections::HashMap<_, _> = rows
+        .occurrences
+        .iter()
+        .map(|o| (o.id.as_str().as_bytes(), 0usize))
+        .collect();
+    let mut counter = OccurrenceCounts {
+        longest: counts.keys().map(|key| key.len()).max().unwrap_or_default(),
+        counts,
+        token: Vec::new(),
+        skipped: false,
     };
-    let named = |id: &str| text.matches(&format!("\"{id}\"")).count();
+    if json::to_writer(&mut counter, &model.ir).is_err() {
+        return;
+    }
+    let named = |id: &str| counter.counts[id.as_bytes()];
     if rows
         .occurrences
         .iter()
@@ -431,6 +486,7 @@ fn admit_history(ctx: &DecodeContext<'_>, feature: &Value) -> Result<(), Error> 
 
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     root: View<'_>,
     step_decoder: crate::StepDecoder,
     report: &mut Report,
@@ -473,6 +529,7 @@ pub(super) fn read(
     let mut model = if studio.is_some() {
         let mut session = Session {
             ctx,
+            token,
             bundle: &bundle,
             root,
             step_decoder,
@@ -480,7 +537,7 @@ pub(super) fn read(
         };
         read_studio(&mut session, manifest, "", 0, report)?
     } else {
-        assembly::read(ctx, root, step_decoder, report, &bundle, &mid, manifest)?
+        assembly::read(ctx, token, step_decoder, report, &bundle, &mid, manifest)?
     };
     report
         .notes
@@ -509,6 +566,7 @@ pub(super) fn read(
 /// The shared state of one decode across a host studio and its referenced studios.
 struct Session<'s, 'a> {
     ctx: &'s DecodeContext<'a>,
+    token: NativeToken,
     bundle: &'s Bundle<'a>,
     root: View<'a>,
     step_decoder: crate::StepDecoder,
@@ -867,13 +925,6 @@ fn studio_in(
             } else {
                 Vec::new()
             };
-        if suppressed.as_ref().is_ok_and(|s| !s) {
-            for name in &bindings {
-                if history.variables().any(|p| p.name == *name) {
-                    history.unresolved.insert((*name).to_owned());
-                }
-            }
-        }
         admit_history(ctx, feature)?;
         let usage = parameter_usage::ParameterUsage::new(feature);
         let mut staged = history::Staged::default();
@@ -885,6 +936,7 @@ fn studio_in(
             identities: design::DependencyIdentities::default(),
         };
         let mut ref_loss: Option<OnshapeLossCode> = None;
+        let mut frozen_derived = None;
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
         } else if variables::is_reference(feature) {
@@ -935,6 +987,24 @@ fn studio_in(
                 }
                 Err(derived::Failure::Fatal(error)) => return Err(error),
                 Err(derived::Failure::Local(reason)) => Err(reason.into()),
+                Err(derived::Failure::MissingStudio(reason)) => {
+                    match derived::frozen_insert(feature, ordinal, &inputs) {
+                        Ok((snapshot, bodies, namespace)) => {
+                            report.push_coded(
+                                name,
+                                OnshapeLossCode::DerivedLinkSevered,
+                                format!("derived source link {namespace} is severed: {reason}; inserted bodies retain the evaluated configuration and placement from the rollback state"),
+                            );
+                            frozen_derived = Some(snapshot);
+                            result = Some(bodies);
+                            Ok(Operation::StoredGeometry)
+                        }
+                        Err(refusal) => Err(format!(
+                            "{reason}; its inserted bodies are not retained: {refusal}"
+                        )
+                        .into()),
+                    }
+                }
             }
         } else if has_derived
             && feature.get("featureType").and_then(Value::as_str) == Some(derived::BOOLEAN_TYPE)
@@ -972,24 +1042,35 @@ fn studio_in(
                 Ok(operation)
             })
         };
-        if dependencies.producers.is_empty()
-            && dependencies.identities.is_empty()
-            && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
-            && sweep::validate_record(feature).is_ok()
-        {
-            let mut charged = Report::default();
-            if let Ok(resolved) = features::validate_dependencies(
-                feature,
-                &Operation::Sweep,
-                ordinal,
-                &inputs,
-                &history,
-                &mut charged,
-                name,
-            ) {
-                dependencies = resolved;
-                report.notes.append(&mut charged.notes);
+        if dependencies.producers.is_empty() && dependencies.identities.is_empty() {
+            let operation = match feature.get("featureType").and_then(Value::as_str) {
+                Some("sweep") if sweep::validate_record(feature).is_ok() => Some(Operation::Sweep),
+                Some("shell") if features::shell_record_valid(feature) => Some(Operation::Shell),
+                Some("split" | "splitPart") => Some(Operation::Sweep),
+                _ => None,
+            };
+            if let Some(operation) = operation {
+                let mut charged = Report::default();
+                if let Ok(resolved) = features::validate_dependencies(
+                    feature,
+                    &operation,
+                    ordinal,
+                    &inputs,
+                    &history,
+                    &mut charged,
+                    name,
+                ) {
+                    dependencies = resolved;
+                    report.notes.append(&mut charged.notes);
+                }
             }
+        }
+        let assigned_value_read = staged
+            .parameters
+            .iter()
+            .any(|parameter| parameter.is_active_variable() && parameter.value.is_some());
+        if dependencies.producers.is_empty() {
+            dependencies.producers = features::plane_bounds(feature, &history);
         }
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
@@ -1035,12 +1116,19 @@ fn studio_in(
                 }
             }
         }
+        if let Some(snapshot) = frozen_derived {
+            read = design::Read::Frozen(snapshot);
+        }
         if features::is_custom(feature) && suppressed == Ok(false) {
             if let Ok(snapshot) = inputs.frozen(ordinal + 1) {
                 read = design::Read::Frozen(snapshot);
             }
         }
-        if matches!(read, design::Read::Refused) && suppressed != Ok(true) {
+        let assignment =
+            feature.get("featureType").and_then(Value::as_str) == Some("assignVariable");
+        if suppressed != Ok(true)
+            && (matches!(read, design::Read::Refused) || assignment && !assigned_value_read)
+        {
             if bindings.is_empty()
                 && feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
             {
@@ -1050,7 +1138,10 @@ fn studio_in(
                 history.unresolved.insert((*name).to_owned());
             }
         }
-        if suppressed == Ok(false) && matches!(read, design::Read::Variable) {
+        if suppressed == Ok(false)
+            && matches!(read, design::Read::Variable)
+            && (!assignment || assigned_value_read)
+        {
             for name in &bindings {
                 history.unresolved.remove(*name);
             }
@@ -1159,7 +1250,7 @@ fn studio_in(
         .extend(inputs.sampling_report.into_inner().notes);
     annotate(&mut model, features, &history, &assumed_sides)?;
     if !model.ir.design.features.is_empty() {
-        retain_derived_studios(ctx, &mut model, &sources)?;
+        retain_derived_studios(ctx, session.token, &mut model, &sources)?;
     }
     if depth > 0 {
         model.ir.finalize();
@@ -1169,6 +1260,7 @@ fn studio_in(
 
 fn retain_derived_studios(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     model: &mut Model,
     sources: &design::Sources<'_>,
 ) -> Result<(), Error> {
@@ -1195,7 +1287,12 @@ fn retain_derived_studios(
         annotations
             .map_ids(rescope)?
             .map_err(|e| Error::Decode(e.to_string()))?;
-        assembly::strip_existing_components(&mut ir, &mut annotations, &existing_definitions);
+        assembly::strip_existing_components(
+            token,
+            &mut ir,
+            &mut annotations,
+            &existing_definitions,
+        );
         for definition in &mut ir.model.product_definitions {
             if definition.id == captured.definition {
                 let source_meta = ir

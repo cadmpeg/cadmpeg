@@ -7,7 +7,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjectNames;
 use crate::classification::TreeNodeRole;
-use crate::history::classify::feature_tree_node_role;
+use crate::history::classify::HistoryRoles;
 use crate::loss::SldprtLossCode;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 
@@ -66,10 +66,11 @@ pub(crate) fn assign(
     let mut classified = histories.to_vec();
     crate::history::enrich_scene_classes(&mut classified, scene_classes);
     for (history, classified) in histories.iter_mut().zip(&classified) {
+        let roles = HistoryRoles::new(&classified.features);
         let metadata = classified
             .features
             .iter()
-            .map(|feature| metadata_node(feature, &classified.features))
+            .map(|feature| metadata_node(feature, &classified.features, &roles))
             .collect::<Vec<_>>();
         let steps = metadata.iter().filter(|metadata| !**metadata).count();
         if steps < 2 {
@@ -185,9 +186,9 @@ pub(crate) fn assign(
 
 /// Whether `feature` is a metadata node: a feature-tree node role other than
 /// a feature folder or the model origin, with no nested features.
-fn metadata_node(feature: &Feature, features: &[Feature]) -> bool {
+fn metadata_node(feature: &Feature, features: &[Feature], roles: &HistoryRoles<'_>) -> bool {
     !matches!(
-        feature_tree_node_role(feature, features),
+        roles.role(feature),
         None | Some(TreeNodeRole::FeatureFolder | TreeNodeRole::ModelOrigin)
     ) && !features
         .iter()

@@ -38,6 +38,7 @@ fn face_recipe_nodes_split_at_each_node_marker() {
         &program,
         0,
         FaceRecipeProgramKind::Counted { header_value: 4 },
+        &mut 0,
     )
     .unwrap()
     .unwrap();
@@ -216,4 +217,19 @@ fn face_recipe_second_prelude_counts_its_side_clauses() {
                 .is_none()
         );
     }
+}
+
+#[test]
+fn face_recipe_side_prefix_scan_is_linear_on_long_dead_tail() {
+    let mut words = vec![2, 0, -1, 1, -1, 0, 0, -1];
+    words.extend(std::iter::repeat_n(0, 5000));
+    let budget = WorkBudget::new(32);
+    let candidates = super::super::recipe_structure::edge_recipe_counted_side_candidates(
+        &budget,
+        &words,
+        super::super::recipe_structure::RecipeSideGrammar::Face,
+    );
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].0.payload_prefix, vec![0]);
+    assert!(!budget.exhausted());
 }

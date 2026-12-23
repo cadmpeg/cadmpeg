@@ -24,6 +24,7 @@
 
 use std::collections::HashMap as SelectionMap;
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::OnceLock;
 type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
@@ -32,6 +33,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::edit::{EditError, ExtentIndex};
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -127,12 +129,25 @@ struct Design {
     /// Each Body member's Body and position.
     member_of: HashMap<FeatureId, (usize, usize)>,
     /// The feature of each object the design states one for.
+    no_tool_body: HashSet<FeatureId>,
     feature_of: HashMap<String, FeatureId>,
 }
 
 impl Design {
     fn of(ir: &CadIr) -> Option<Self> {
         let scope = ir.design.scopes.first()?;
+        let mut current_by_feature = HashMap::default();
+        let mut current_by_container = HashMap::default();
+        for (index, state) in scope.current.iter().enumerate() {
+            match &state.at {
+                Position::After(Member::Feature(feature)) => {
+                    current_by_feature.entry(feature).or_insert(index);
+                }
+                Position::Start(container) | Position::After(Member::Container(container)) => {
+                    current_by_container.entry(container).or_insert(index);
+                }
+            }
+        }
         let mut bodies = Vec::new();
         let mut member_of = HashMap::default();
         for container in &ir.design.containers {
@@ -152,12 +167,13 @@ impl Design {
                     Member::Container(_) => None,
                 })
                 .collect::<Vec<_>>();
-            let Some(current) = scope.current.iter().position(|state| match &state.at {
-                Position::After(Member::Feature(feature)) => members.contains(feature),
-                Position::Start(container) | Position::After(Member::Container(container)) => {
-                    container == id
-                }
-            }) else {
+            let Some(current) = members
+                .iter()
+                .filter_map(|feature| current_by_feature.get(feature))
+                .chain(current_by_container.get(id))
+                .min()
+                .copied()
+            else {
                 continue;
             };
             let tip = match &scope.current[current].at {
@@ -190,6 +206,13 @@ impl Design {
             scope: scope.definition.clone(),
             bodies,
             member_of,
+            no_tool_body: ir
+                .design
+                .features
+                .iter()
+                .filter(|f| builds_tool_body(&f.definition.operation) == Some(false))
+                .map(|f| f.id.clone())
+                .collect(),
             feature_of,
         })
     }
@@ -314,6 +337,7 @@ pub(crate) fn state(
         populate_current_names(ir, element_maps, occurrences)?;
         if let Some(design) = &design {
             let mut empty = HashMap::default();
+            let extents = OnceLock::new();
             for body in &design.bodies {
                 let Some(tip) = body.tip else {
                     continue;
@@ -323,8 +347,11 @@ pub(crate) fn state(
                 if current_state.bodies.is_empty() {
                     continue;
                 }
-                let mut current =
-                    Base::current(ir, current_state.at.clone(), &current_state.bodies)?;
+                let mut current = Base::current(
+                    extent_index(&extents, &ir.geometry)?,
+                    current_state.at.clone(),
+                    &current_state.bodies,
+                )?;
                 if let Some(&(key, home)) = tip_shapes.get(feature) {
                     state_ids
                         .entry(feature.clone())
@@ -388,6 +415,8 @@ pub(crate) fn state(
             .into_iter()
             .map(std::sync::Mutex::new)
             .collect::<Vec<_>>();
+        // One index of the current geometry serves every Body.
+        let extents = OnceLock::new();
         let run = |ctx: &DecodeContext<'_>, index: usize| {
             let mut drained = std::mem::take(
                 &mut *inputs[index]
@@ -400,13 +429,13 @@ pub(crate) fn state(
             let mut payload_states = HashSet::default();
             let mut selections = Vec::new();
             let current = &ir.design.scopes[0].current[body.current];
-            let current_base = |ir: &CadIr| -> Result<Option<Base>, CodecError> {
+            let current_base = || -> Result<Option<Base>, CodecError> {
                 let bodies = &ir.design.scopes[0].current[body.current].bodies;
                 if bodies.is_empty() {
                     return Ok(None);
                 }
                 Ok(Some(Base::current(
-                    ir,
+                    extent_index(&extents, &ir.geometry)?,
                     ir.design.scopes[0].current[body.current].at.clone(),
                     bodies,
                 )?))
@@ -414,7 +443,7 @@ pub(crate) fn state(
             let mut base = if matches!(current.at, Position::After(Member::Feature(_))) {
                 None
             } else {
-                current_base(ir)?
+                current_base()?
             };
             let mut base_names = base
                 .as_ref()
@@ -422,7 +451,7 @@ pub(crate) fn state(
                 .unwrap_or_default();
             for (member, feature) in body.members.iter().enumerate() {
                 if body.tip == Some(member) {
-                    base = current_base(ir)?;
+                    base = current_base()?;
                     base_names = base
                         .as_ref()
                         .map(|base| current_state_names(ir, &base.resolved.records))
@@ -608,6 +637,17 @@ pub(crate) fn state(
     )
 }
 
+/// The index of `geometry` held in `extents`, built by the first caller.
+fn extent_index<'e, 't>(
+    extents: &'e OnceLock<Result<ExtentIndex<'t>, EditError>>,
+    geometry: &'t Topology,
+) -> Result<&'e ExtentIndex<'t>, CodecError> {
+    extents
+        .get_or_init(|| ExtentIndex::new(geometry))
+        .as_ref()
+        .map_err(CodecError::malformed)
+}
+
 fn tip_state_ids(
     home: &Home,
     key: &str,
@@ -725,33 +765,30 @@ fn populate_current_names(
     Ok(())
 }
 
+/// The name entries of the faces, edges, and vertices of `records`. Each is
+/// looked up, so one state does not read the names of the whole document.
 fn current_state_names(ir: &CadIr, records: &Topology) -> BTreeMap<EntityRef, NameEntry> {
-    let faces = records
+    let names = ir.design.names.entries();
+    records
         .faces
         .iter()
-        .map(|face| face.id.as_str())
-        .collect::<HashSet<_>>();
-    let edges = records
-        .edges
-        .iter()
-        .map(|edge| edge.id.as_str())
-        .collect::<HashSet<_>>();
-    let vertices = records
-        .vertices
-        .iter()
-        .map(|vertex| vertex.id.as_str())
-        .collect::<HashSet<_>>();
-    ir.design
-        .names
-        .entries()
-        .iter()
-        .filter(|(entity, _)| match entity {
-            EntityRef::Face(id) => faces.contains(id.as_str()),
-            EntityRef::Edge(id) => edges.contains(id.as_str()),
-            EntityRef::Vertex(id) => vertices.contains(id.as_str()),
-            _ => false,
+        .map(|face| EntityRef::Face(face.id.clone()))
+        .chain(
+            records
+                .edges
+                .iter()
+                .map(|edge| EntityRef::Edge(edge.id.clone())),
+        )
+        .chain(
+            records
+                .vertices
+                .iter()
+                .map(|vertex| EntityRef::Vertex(vertex.id.clone())),
+        )
+        .filter_map(|entity| {
+            let entry = names.get(&entity)?.clone();
+            Some((entity, entry))
         })
-        .map(|(entity, entry)| (entity.clone(), entry.clone()))
         .collect()
 }
 
@@ -891,10 +928,7 @@ fn home(
                 && types
                     .get(payload.owner)
                     .is_some_and(|kind| crate::design::stores_tool_body(kind))
-                && !ir.design.features.iter().any(|candidate| {
-                    &candidate.id == feature
-                        && builds_tool_body(&candidate.definition.operation) == Some(false)
-                }) =>
+                && !design.no_tool_body.contains(feature) =>
         {
             Home::Tool(feature.clone())
         }
@@ -1142,17 +1176,13 @@ struct Base {
 
 impl Base {
     /// The extent of the current state at `at`: its bodies and the records
-    /// reached from those bodies.
-    fn current(ir: &CadIr, at: Position, bodies: &[BodyId]) -> Result<Self, CodecError> {
-        let scope = ir
-            .design
-            .scopes
-            .first()
-            .ok_or_else(|| CodecError::malformed("missing design scope"))?;
-        let mut records = ir
-            .resolved_current_state_view(&scope.definition, &at)
-            .map_err(CodecError::malformed)?
-            .into_records();
+    /// that `extents`, the index of the current geometry, reaches from them.
+    fn current(
+        extents: &ExtentIndex<'_>,
+        at: Position,
+        bodies: &[BodyId],
+    ) -> Result<Self, CodecError> {
+        let mut records = extents.records(bodies).map_err(CodecError::malformed)?;
         records.finalize();
         Ok(Self {
             reference: StateBase::Current(at),

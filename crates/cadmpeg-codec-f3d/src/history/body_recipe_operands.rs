@@ -2,7 +2,7 @@
 //! Bind body-recipe operands to preceding history bodies.
 
 use super::binding_histories::{
-    history_state_indexes, scope_index as build_scope_index, visit_histories_parallel,
+    history_state_indexes, scope_index as build_scope_index, visit_histories_with_topology,
     BindingHistories,
 };
 use super::body_closures::{bodies_touching, stable_ref};
@@ -44,6 +44,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         operand.resolved_face_slot = None;
         operand.resolved_body_state_id = None;
         operand.resolved_body_slot = None;
+        operand.disputed_body_slot = None;
         operand.resolved_body_face_slots.clear();
     }
     let workers = cadmpeg_core::parallelism();
@@ -77,19 +78,25 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             })
             .collect()
     };
+    // Combine operands that name another body than the only one of their state.
+    // A body slot is local to one history, so they take none from an operand
+    // with the same recipe identity.
+    let mut refused = BTreeSet::new();
     {
         let snapshot: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
-        let batches = visit_histories_parallel(
+        let batches = visit_histories_with_topology(
             histories.reborrow(),
             jobs,
             true,
             |histories,
              history_index,
              previous_index,
+             topology,
              group,
              updates: &mut Vec<(
                 usize,
                 crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+                bool,
             )>| {
                 let Some(history) = histories.get(history_index) else {
                     return;
@@ -97,13 +104,10 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 let Some(previous) = history.states().get(previous_index) else {
                     return;
                 };
-                let Some(topology) = history.topology(previous) else {
-                    return;
-                };
                 let Some(source) = historical_brep_source(&previous.id) else {
                     return;
                 };
-                let design_links = build_design_link_index(&topology);
+                let design_links = build_design_link_index(topology);
                 let mut bound_operands = Vec::new();
                 for (position, state_index) in group {
                     let (Some(operand), Some(state)) =
@@ -116,7 +120,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         continue;
                     }
                     let mut updated = operand.clone();
-                    bind_body_recipe_operand_preceding_faces(&mut updated, &topology, source);
+                    bind_body_recipe_operand_preceding_faces(&mut updated, topology, source);
                     bound_operands.push((position, updated));
                 }
                 let face_slots = bound_operands
@@ -138,7 +142,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     None
                 } else {
                     bodies_touching(
-                        &topology,
+                        topology,
                         &face_slots.iter().map(Vec::as_slice).collect::<Vec<_>>(),
                     )
                 }
@@ -151,19 +155,31 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         }
                     }
                     resolve_body_recipe_operand_preceding_body(&mut operand);
-                    // The body whose last persistent design link is the recipe's
-                    // design pair is the selected body, before the face-incidence
-                    // join: sibling members can share every face clause. Do not
-                    // override a body already settled unanimously by every face clause.
-                    if operand.resolved_body_slot.is_none() {
-                        if let Some(body) =
-                            design_linked_body_slot_indexed(&operand, &recipes_by_id, &design_links)
-                        {
+                    // The candidate faces are faces of the final model. A join
+                    // gives a face of its target the tags of its tool, so the
+                    // face clauses of a tool can all reach the target.
+                    let clauses = operand.resolved_body_slot;
+                    let linked =
+                        design_linked_body_slot_indexed(&operand, &recipes_by_id, &design_links);
+                    if let Some(body) = linked {
+                        if clauses.is_none() || names_last_clause(&operand, &recipes_by_id) {
                             operand.resolved_body_slot = Some(body);
                         }
                     }
+                    operand.disputed_body_slot = match (clauses, linked) {
+                        (Some(clauses), Some(linked)) if clauses != linked => {
+                            Some(if operand.resolved_body_slot == Some(linked) {
+                                clauses
+                            } else {
+                                linked
+                            })
+                        }
+                        _ => None,
+                    };
                     // A body operand of this B-rep selects the only body of a state
-                    // that holds one body.
+                    // that holds one body. A Combine tool of another history can
+                    // have candidate faces here, because a join tags them with it.
+                    let mut other_body = false;
                     if operand.resolved_body_slot.is_none() {
                         if let [body] = topology.bodies.as_slice() {
                             let in_source = operand.references().iter().any(|reference| {
@@ -173,27 +189,34 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                                     .any(|face| active_brep_face_matches_source(face, source))
                             });
                             if in_source {
-                                operand.resolved_body_slot = Some(*body);
+                                other_body = is_combine(&operand, &scopes_by_key)
+                                    && made_by_unnamed_feature(&operand, topology, *body);
+                                if !other_body {
+                                    operand.resolved_body_slot = Some(*body);
+                                }
                             }
                         }
                     }
                     if let Some(body_slot) = operand.resolved_body_slot {
                         if let Some(faces) = complete_bodies
-                            .get_or_insert_with(|| CompleteBodyIndex::new(&topology))
+                            .get_or_insert_with(|| CompleteBodyIndex::new(topology))
                             .faces(body_slot)
                         {
                             operand.resolved_body_state_id = Some(previous.state_id);
                             operand.resolved_body_face_slots = faces;
                         }
                     }
-                    updates.push((position, operand));
+                    updates.push((position, operand, other_body));
                 }
             },
         );
         for batch in batches {
-            for (position, updated) in batch {
+            for (position, updated, other_body) in batch {
                 if let Some(slot) = operands.get_mut(position) {
                     *slot = updated;
+                }
+                if other_body {
+                    refused.insert(position);
                 }
             }
         }
@@ -233,7 +256,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     }
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
-        if operand.resolved_body_slot.is_some() {
+        if operand.resolved_body_slot.is_some() || refused.contains(&position) {
             continue;
         }
         operand.resolved_body_slot = identity(operand)?
@@ -248,21 +271,23 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             jobs.push((history, previous, (position, body_slot)));
         }
     }
-    let face_batches = visit_histories_parallel(
+    let face_batches = visit_histories_with_topology(
         histories.reborrow(),
         jobs,
         true,
-        |histories, history_index, previous_index, group, out: &mut Vec<(usize, i64, Vec<i64>)>| {
+        |histories,
+         history_index,
+         previous_index,
+         topology,
+         group,
+         out: &mut Vec<(usize, i64, Vec<i64>)>| {
             let Some(history) = histories.get(history_index) else {
                 return;
             };
             let Some(previous) = history.states().get(previous_index) else {
                 return;
             };
-            let Some(topology) = history.topology(previous) else {
-                return;
-            };
-            let complete_bodies = CompleteBodyIndex::new(&topology);
+            let complete_bodies = CompleteBodyIndex::new(topology);
             for (position, body_slot) in group {
                 if let Some(faces) = complete_bodies.faces(body_slot) {
                     out.push((position, previous.state_id, faces));
@@ -276,11 +301,6 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 operand.resolved_body_state_id = Some(state_id);
                 operand.resolved_body_face_slots = faces;
             }
-        }
-    }
-    if let BindingHistories::Shared(shared) = histories {
-        for history in shared {
-            history.clear_topologies();
         }
     }
     Ok(())
@@ -298,6 +318,56 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> FastMap<(&str, i
             .or_insert(Some(link.body));
     }
     index
+}
+
+/// Whether a `Combine` scope selects `operand`.
+fn is_combine(
+    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
+) -> bool {
+    let stream = crate::ids::native_stream(&operand.id);
+    scopes_by_key
+        .get(&(stream, operand.scope_record_index))
+        .copied()
+        .flatten()
+        .is_some_and(|scope| {
+            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Combine
+        })
+}
+
+/// Whether the last persistent design link of `body` stores a Design id that
+/// no face clause of `operand` names.
+fn made_by_unnamed_feature(
+    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    topology: &AsmHistoricalTopology,
+    body: i64,
+) -> bool {
+    topology
+        .body_design_links
+        .iter()
+        .filter(|link| link.body == body)
+        .any(|link| {
+            !operand
+                .references()
+                .iter()
+                .any(|reference| reference.design_reference.to_string() == link.design_id)
+        })
+}
+
+/// Whether the recipe of `operand` stores the Design id of its last face
+/// clause, the last feature that made the body.
+fn names_last_clause(
+    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
+) -> bool {
+    let design = recipes_by_id
+        .get(operand.recipe_id.as_str())
+        .copied()
+        .flatten()
+        .and_then(|recipe| recipe.design.as_ref());
+    design
+        .zip(operand.references().last())
+        .is_some_and(|(design, clause)| design.id.value == clause.design_reference.to_string())
 }
 
 fn design_linked_body_slot_indexed(

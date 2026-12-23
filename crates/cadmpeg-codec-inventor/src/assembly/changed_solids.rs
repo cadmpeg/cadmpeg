@@ -37,6 +37,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{InstanceBodies, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -457,6 +458,7 @@ fn transferable_bodies(
 /// the document's own handling, and `None` when nothing moved.
 pub(crate) fn emit(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     document: &RseInventory<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -623,29 +625,23 @@ pub(crate) fn emit(
         return Ok(None);
     };
     let brep = decoded.brep;
-    let (_, remainder) = cadmpeg_asm::brep::transfer::transfer_into_ir(
-        ctx,
-        ir,
-        cadmpeg_ir::codec_id!("inventor"),
-        brep,
-    )?;
+    let (_, remainder) = cadmpeg_asm::brep::transfer::transfer_into_ir(ctx, ir, token, brep)?;
     // Group the joined solids by occurrence path; each path shows its bodies
     // in place of its prototype's bodies.
     let mut entries: Vec<(u32, Vec<BodyId>)> = Vec::new();
+    let mut positions = std::collections::HashMap::new();
+    let mut seen = std::collections::HashSet::new();
     for solid in &joined.solids {
         let Some(body) = bodies.get(&u64::from(solid.entity_id)) else {
             continue;
         };
-        match entries
-            .iter_mut()
-            .find(|(occurrence, _)| *occurrence == solid.path[0])
-        {
-            Some((_, bodies)) => {
-                if !bodies.contains(body) {
-                    bodies.push(body.clone());
-                }
-            }
-            None => entries.push((solid.path[0], vec![body.clone()])),
+        let occurrence = solid.path[0];
+        if seen.insert((occurrence, body)) {
+            let at = *positions.entry(occurrence).or_insert_with(|| {
+                entries.push((occurrence, Vec::new()));
+                entries.len() - 1
+            });
+            entries[at].1.push(body.clone());
         }
     }
     let Some(root_index) = root_index else {

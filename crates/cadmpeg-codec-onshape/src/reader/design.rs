@@ -39,7 +39,7 @@ pub(in crate::reader) mod assembly;
 mod constraints;
 mod operation;
 mod options;
-mod parameters;
+pub(super) mod parameters;
 mod sketches;
 
 /// What the reader reads of a feature record.
@@ -304,8 +304,11 @@ impl<'a> Source<'a> {
     }
 
     fn symmetric_extrude(&self) -> Reading<bool> {
-        Ok(self.peek_flag("symmetric")?
-            && matches!(self.peek_tag("endBound"), Some("BLIND" | "THROUGH_ALL")))
+        Ok(features::symmetric_extrude(self.record)?
+            && matches!(
+                self.peek_tag("endBound"),
+                Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC")
+            ))
     }
 
     fn peek_flag(&self, key: &'static str) -> Reading<bool> {
@@ -461,7 +464,7 @@ impl Source<'_> {
             }
             (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
             (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
-            (Some("extrude"), "depth") => tag("endBound") == Some("BLIND"),
+            (Some("extrude"), "depth") => matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC")),
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
                 tag("bodyType") == Some("THIN") && !flag("midplane")
@@ -477,7 +480,8 @@ impl Source<'_> {
             }
             (Some("extrude"), "draftAngle") => flag("hasDraft"),
             (Some("extrude"), "offsetDistance") => {
-                flag("hasOffset") && !matches!(tag("endBound"), Some("BLIND" | "THROUGH_ALL"))
+                flag("hasOffset")
+                    && !matches!(tag("endBound"), Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC"))
             }
             (Some("extrude"), "startOffsetDistance") => {
                 flag("startOffset") && tag("startOffsetBound") == Some("BLIND")
@@ -684,6 +688,11 @@ pub(super) fn project<'a>(
             {
                 matches!(revolve.output.body, Some(BodyForm::Sheet))
             }
+            (Ok((FeatureOperation::Extrude(extrude), _)), Some(legacy))
+                if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
+            {
+                matches!(extrude.output.body, Some(BodyForm::Sheet))
+            }
             (Ok((FeatureOperation::Loft(_), _)), Some(legacy)) if legacy.cause == Cause::Form => {
                 true
             }
@@ -695,6 +704,19 @@ pub(super) fn project<'a>(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
+                if let Some(reason) = operation::mirror_plane_unresolved(source, &operation) {
+                    note(notes, OnshapeLossCode::MirrorPlaneUnresolved, name, &reason);
+                }
+                if let FeatureOperation::SheetMetal(sheet) = &operation {
+                    for assumed in operation::sheet_metal::flange_placement_assumed(&sheet.kind) {
+                        note(
+                            notes,
+                            OnshapeLossCode::SheetMetalFlangePlacementAssumed,
+                            name,
+                            assumed,
+                        );
+                    }
+                }
                 if matches!(operation, FeatureOperation::Split(_)) {
                     if let Some(assumed) = operation::split_side_assumed(source) {
                         note(notes, OnshapeLossCode::SplitSideAssumed, name, assumed);
@@ -813,7 +835,15 @@ pub(super) fn project<'a>(
     for source in sources.features.iter().filter(|source| {
         super::derived::is_derived(source.record) && !features::is_custom(source.record)
     }) {
-        let Ok((document, version, element)) = super::derived::reference(source.record) else {
+        let identity = match &source.derived {
+            Some(captured) => Ok((
+                captured.document_id.as_str(),
+                captured.version_id.as_str(),
+                captured.element_id.as_str(),
+            )),
+            None => super::derived::reference(source.record),
+        };
+        let Ok((document, version, element)) = identity else {
             continue;
         };
         let id = external_definition_id(document, version, element).map_err(malformed)?;

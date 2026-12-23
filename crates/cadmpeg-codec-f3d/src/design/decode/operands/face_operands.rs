@@ -240,9 +240,10 @@ pub(crate) fn decode_face_operands(
             design_feature_family(&scope.kind()),
             Some(DesignFeatureFamily::Fillet | DesignFeatureFamily::Chamfer)
         );
-        let is_circular_pattern_seed = design_feature_family(&scope.kind())
-            == Some(DesignFeatureFamily::CircularPattern)
-            && group.role() == DesignOperandRole::BODIES_B;
+        let is_pattern_body_b_seed = matches!(
+            design_feature_family(&scope.kind()),
+            Some(DesignFeatureFamily::CircularPattern | DesignFeatureFamily::RectangularPattern)
+        ) && group.role() == DesignOperandRole::BODIES_B;
         let is_mirror_seed = design_feature_family(&scope.kind())
             == Some(DesignFeatureFamily::Mirror)
             && group.role() == DesignOperandRole::BODIES_B;
@@ -312,7 +313,7 @@ pub(crate) fn decode_face_operands(
             && !is_revolve_axis
             && !is_revolve_profile
             && !is_edge_treatment_support
-            && !is_circular_pattern_seed
+            && !is_pattern_body_b_seed
             && !is_mirror_seed
             && !is_mirror_plane
             && !is_pattern_face_seed
@@ -528,14 +529,7 @@ pub(crate) fn decode_face_operands(
                 continue;
             }
             if scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReplaceFace
-                && groups.iter().any(|group| {
-                    native_stream(&group.id) == Some(stream)
-                        && group.scope_record_index == scope.record_index
-                        && group
-                            .members()
-                            .iter()
-                            .any(|member| member.value == record_index)
-                })
+                && grouped_members.contains(&(stream, scope.record_index, record_index))
             {
                 continue;
             }

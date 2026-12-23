@@ -52,6 +52,7 @@ mod gaps_and_stops;
 mod held_states;
 mod helix_axes;
 mod hidden_bodies;
+mod independent_stops;
 mod member_bindings;
 mod native_carry;
 mod revision_changes;
@@ -295,9 +296,9 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let mut losses = Vec::new();
     let carried = project(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut design.ir,
-        &super::super::records::Records::default(),
-        &walk,
+        (&super::super::records::Records::default(), &walk),
         &design.scope,
         tails,
         &mut losses,
@@ -428,6 +429,7 @@ fn histories(stored: &[Stored]) -> Vec<History<'static>> {
                 stream: stored.name,
                 width: RefWidth::Eight,
                 namespace: None,
+                history_boundary: 0,
                 source: BlobSource::Bytes(&[]),
             },
             name: stored.name,
@@ -495,7 +497,8 @@ fn walk_deleting<'d>(
                     .feature_definition_in(feature, None)
                     .expect("a definition")
                     .operation,
-            );
+            )
+            .settled(!matches!(kind, Kind::NoState | Kind::Tailless));
             Entry {
                 feature,
                 stream,
@@ -598,7 +601,8 @@ fn walks(
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
     let records = Current::new(current.records());
-    let native = std::sync::OnceLock::new();
+    let shared_ids =
+        super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
     let mut reach = Reach::default();
     let mut out = Vec::new();
     for (at, read) in reads.iter().enumerate() {
@@ -617,8 +621,9 @@ fn walks(
                     ctx: stopping.ctx,
                     ir: stopping.ir,
                     fidelity: stopping.fidelity,
-                    native: &native,
+                    shared_ids: &shared_ids,
                     carried: std::collections::HashMap::new(),
+                    digests: super::DigestCache::default(),
                 }));
             }
             stepper.head(fixture.head_records.clone(), 0);
@@ -803,6 +808,9 @@ fn run_stopping(
     let mut carried = Vec::new();
     let mut stops = Vec::new();
     let mut marks = Marks::new();
+    let mut head_consumed = BTreeMap::new();
+    let shared_ids =
+        super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
     let mut reader = Reader {
         workers: 1,
         projected_ends: 0,
@@ -814,7 +822,10 @@ fn run_stopping(
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
+        shared_ids: &shared_ids,
+        digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
+        head_consumed: &mut head_consumed,
     };
     stops.extend(
         reader
@@ -834,12 +845,9 @@ fn run_stopping(
             .filter_map(|stop| stopped(definition, &stop)),
     );
     losses.extend(marked(definition, &histories, &marks));
-    losses.extend(poses_assumed(
-        definition,
-        &entries,
-        &planned[..evaluations.len()],
-    ));
-    losses.extend(holding(definition, &entries, &planned[..evaluations.len()]));
+    let emitted = super::emitted_planned(&planned, &entries, &evaluations);
+    losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
+    losses.extend(holding(definition, &entries, &planned[..emitted]));
     Outcome {
         evaluations,
         carried,
@@ -1483,6 +1491,9 @@ fn a_grounding_and_a_rigid_group_change_no_state() {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);
+    let frame = role(&native("CoordinateSystem"));
+    assert_eq!(frame.settled(false), Role::Inert);
+    assert_eq!(frame.settled(true), Role::Geometry);
     assert_eq!(role(&native("NewComponent")), Role::Assembly);
     assert_eq!(role(&operation("joint")), Role::Assembly);
     assert_eq!(role(&operation("move")), Role::Move);
@@ -1664,8 +1675,60 @@ fn a_state_carries_the_native_records_its_records_reference() {
 }
 
 #[test]
-fn a_state_whose_native_record_differs_from_the_documents_ends_the_states() {
+fn a_state_whose_native_record_differs_from_the_documents_is_content_qualified() {
     let (design, reads, unknown) = surface_state(vec![1, 2, 3]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
+    let mut fidelity = no_fidelity();
+    let document = UnknownRecord::retained(unknown.id().clone(), 0, vec![4], Vec::new());
+    fidelity
+        .attach_native_unknown_records(&mut CadIr::empty(), "f3d", vec![document], &ctx)
+        .expect("the document's record");
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), bound(0, 2, Some(1))],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2],
+        }],
+        &reads,
+        &[Consumed::default()],
+        &fidelity,
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    assert_eq!(outcome.evaluations.len(), 1);
+    let digest = cadmpeg_ir::hash::sha256_hex(&[1, 2, 3]);
+    let expected_id =
+        UnknownId::mint(format!("{}.s{}", unknown.id(), &digest[..16])).expect("identity grammar");
+    assert_eq!(outcome.carried.len(), 1);
+    assert_eq!(outcome.carried[0].id(), &expected_id);
+    assert_eq!(outcome.carried[0].data(), Some(&[1, 2, 3][..]));
+    let (_, delta) = content(&outcome.evaluations[0]);
+    assert_eq!(delta.records.surfaces.len(), 1);
+    assert_eq!(
+        delta.records.surfaces[0].geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: Some(expected_id),
+        })
+    );
+}
+
+#[test]
+fn a_state_whose_unavailable_native_record_differs_from_the_documents_ends_the_states() {
+    let (design, mut reads, unknown) = surface_state(vec![1, 2, 3]);
+    if let Ok(read) = &mut reads[0] {
+        let (_, state) = &mut read.states[0];
+        if let Ok(records) = state {
+            records.unknowns[0] = UnknownRecord::unavailable(
+                unknown.id().clone(),
+                0,
+                3,
+                cadmpeg_ir::hash::sha256_hex(&[1, 2, 3]),
+                Vec::new(),
+            );
+        }
+    }
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
@@ -1912,3 +1975,4 @@ fn a_member_scope_reads_the_histories_of_its_own_document() {
 
 mod current_body;
 mod geometric_relationship;
+mod inert_forwarding;

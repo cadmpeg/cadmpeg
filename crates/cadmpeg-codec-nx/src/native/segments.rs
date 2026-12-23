@@ -545,17 +545,27 @@ pub(super) fn boolean_offset_store_resolution(
     let mut has_offset_store_evidence = false;
     let mut resolved_count = 0usize;
     let mut section_ordinal = None;
-    for object_index in participants.clone() {
-        let mut matches = data_blocks.iter().filter(|block| {
-            block.role == DataBlockRole::Column && block.block_ordinal == object_index
-        });
-        let Some(block) = matches.next() else {
+    let mut columns = BTreeMap::new();
+    for block in data_blocks
+        .iter()
+        .filter(|block| block.role == DataBlockRole::Column)
+    {
+        columns
+            .entry(block.block_ordinal)
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(block));
+    }
+    let mut complete = BTreeMap::new();
+    for object_index in participants {
+        let Some(block) = columns.get(&object_index) else {
             continue;
         };
+        let Some(block) = block else {
+            return BooleanOffsetStoreResolution::Unresolved;
+        };
+        complete.insert(object_index, block.id.clone());
         has_offset_store_evidence = true;
-        if matches.next().is_some()
-            || section_ordinal.is_some_and(|section| section != block.section_ordinal)
-        {
+        if section_ordinal.is_some_and(|section| section != block.section_ordinal) {
             return BooleanOffsetStoreResolution::Unresolved;
         }
         section_ordinal = Some(block.section_ordinal);
@@ -566,15 +576,6 @@ pub(super) fn boolean_offset_store_resolution(
     }
     if resolved_count != participant_count {
         return BooleanOffsetStoreResolution::Unresolved;
-    }
-    let mut complete = BTreeMap::new();
-    for object_index in participants {
-        let Some(block) = data_blocks.iter().find(|block| {
-            block.role == DataBlockRole::Column && block.block_ordinal == object_index
-        }) else {
-            return BooleanOffsetStoreResolution::Unresolved;
-        };
-        complete.insert(object_index, block.id.clone());
     }
     BooleanOffsetStoreResolution::Complete(complete)
 }
@@ -650,6 +651,13 @@ pub(super) fn segment_om_links(
     };
     let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
     let sections = container.om_sections()?;
+    // Last matching section wins, as in the original reverse lookup.
+    let roles: BTreeMap<_, _> = sections
+        .iter()
+        .filter(|(candidate, _)| candidate.name == entry.name)
+        .map(|(_, section)| (section.offset, classify_om_schema_role(section)))
+        .collect();
+    let role_at = |offset| roles.get(&offset).copied();
     let mut links = Vec::new();
     for (row_ordinal, row) in index.rows().enumerate() {
         for (slot, relative) in [
@@ -668,15 +676,6 @@ pub(super) fn segment_om_links(
                     .bounded_entry_bytes(offset, 4)
                     .is_some_and(|bytes| bytes == [0xc0, 0xd1, 0xf1, 0xed]),
                 None => false,
-            };
-            let role_at = |offset| {
-                sections
-                    .iter()
-                    .rev()
-                    .find(|(candidate, section)| {
-                        candidate.name == entry.name && section.offset == offset
-                    })
-                    .map(|(_, section)| classify_om_schema_role(section))
             };
             let (separator_byte_len, schema_role) = if let Some(role) = role_at(relative) {
                 (0usize, role)
@@ -871,7 +870,11 @@ mod tests {
         let result = NxCodec
             .decode(&mut Cursor::new(file), &DecodeOptions::default())
             .expect("required invariant");
-        let namespace = result.ir().native.namespace("nx").expect("NX namespace");
+        let namespace = result
+            .ir()
+            .native
+            .namespace_any("nx")
+            .expect("NX namespace");
         let rows = namespace
             .arena_as::<super::SegmentIndexRow>("segment_index_rows")
             .expect("required invariant");
@@ -916,7 +919,7 @@ mod tests {
         let links = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("required invariant")
             .arena_as::<super::SegmentStreamLink>("segment_stream_links")
             .expect("required invariant");
@@ -1044,7 +1047,7 @@ mod tests {
         let bindings = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("required invariant")
             .arena_as::<super::SegmentBodyBinding>("segment_body_bindings")
             .expect("required invariant");
@@ -1107,7 +1110,7 @@ mod tests {
         let bindings = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("required invariant")
             .arena_as::<super::SegmentBodyBinding>("segment_body_bindings")
             .expect("required invariant");
@@ -1132,7 +1135,7 @@ mod tests {
         let result = NxCodec
             .decode(&mut Cursor::new(file), &DecodeOptions::default())
             .unwrap();
-        let namespace = result.ir().native.namespace("nx").unwrap();
+        let namespace = result.ir().native.namespace_any("nx").unwrap();
         let links = namespace
             .arena_as::<super::SegmentStreamLink>("segment_stream_links")
             .unwrap();
@@ -1156,7 +1159,11 @@ mod tests {
         let result = NxCodec
             .decode(&mut Cursor::new(file), &DecodeOptions::default())
             .expect("required invariant");
-        let namespace = result.ir().native.namespace("nx").expect("NX namespace");
+        let namespace = result
+            .ir()
+            .native
+            .namespace_any("nx")
+            .expect("NX namespace");
         let links = namespace
             .arena_as::<super::SegmentStreamLink>("segment_stream_links")
             .expect("required invariant");
@@ -1184,7 +1191,7 @@ mod tests {
         let namespace = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("required invariant");
         let links = namespace
             .arena_as::<super::SegmentStreamLink>("segment_stream_links")
@@ -1213,7 +1220,7 @@ mod tests {
             let links = result
                 .ir()
                 .native
-                .namespace("nx")
+                .namespace_any("nx")
                 .expect("required invariant")
                 .arena_as::<super::SegmentOmLink>("segment_om_links")
                 .expect("required invariant");
@@ -1261,7 +1268,7 @@ mod tests {
         let links = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("NX namespace")
             .arena_as::<super::SegmentOmLink>("segment_om_links")
             .expect("required invariant");
@@ -1298,7 +1305,7 @@ mod tests {
         let links = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("NX namespace")
             .arena_as::<super::SegmentOmLink>("segment_om_links")
             .expect("required invariant");
@@ -1347,7 +1354,7 @@ mod tests {
         let links = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .unwrap()
             .arena_as::<super::SegmentOmLink>("segment_om_links")
             .unwrap();

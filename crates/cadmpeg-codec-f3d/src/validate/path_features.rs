@@ -27,6 +27,10 @@ pub(super) fn is_path_seed_group(
 
 /// Validate the operand-group roles of path-feature scopes. The groups are
 /// design-intent records, so a document without them has nothing to check.
+/// An unclosed group stands for at most one group of unknown role and
+/// satisfies a list entry or target that names it. A scope with unclosed
+/// groups passes when its closed groups fit its construction and the distinct
+/// unclosed groups that no entry or target names cover the missing groups.
 pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<Finding>) {
     if !ctx.holds_design_intent() {
         return;
@@ -48,6 +52,14 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
             })
             .collect::<Vec<_>>();
         let role_count = |role| groups.iter().filter(|group| group.role() == role).count();
+        let unclosed = scope
+            .unclosed_construction_operand_groups
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let unclosed = unclosed.as_slice();
         let valid = match &scope.payload() {
             records::feature::scope::DesignScopePayload::Revolve(Some(
                 crate::records::feature::path_features::DesignRevolveConstruction {
@@ -73,13 +85,53 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             .collect()
                     }
                 };
-                target_groups.iter().all(|record_index| {
+                let target_group = |record_index: &u32| {
                     groups.iter().any(|group| {
                         group.record_index == *record_index
                             && group.role() == DesignOperandRole::ROLE_0X5
                             && group.members().len() == 1
                     })
-                }) && scope
+                };
+                let expected_group_count = 2 + expected_body_count + target_groups.len();
+                let closed_groups_hold = target_groups.iter().all(target_group)
+                    && groups.len() == expected_group_count
+                    && role_count(DesignOperandRole::ROLE_0X21) == 1
+                    && role_count(DesignOperandRole::PROFILE) == 1
+                    && body_count == expected_body_count;
+                let closed_target_count = role_count(DesignOperandRole::ROLE_0X5);
+                let free_unclosed = unclosed
+                    .iter()
+                    .filter(|record_index| !target_groups.contains(record_index))
+                    .count();
+                let unclosed_target_count = target_groups
+                    .iter()
+                    .filter(|record_index| {
+                        !target_group(record_index) && unclosed.contains(record_index)
+                    })
+                    .count();
+                let unclosed_groups_complete = !unclosed.is_empty()
+                    && target_groups.iter().all(|record_index| {
+                        target_group(record_index) || unclosed.contains(record_index)
+                    })
+                    && closed_target_count + unclosed_target_count == target_groups.len()
+                    && groups
+                        .iter()
+                        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
+                        .all(|group| {
+                            target_groups.contains(&group.record_index)
+                                && group.members().len() == 1
+                        })
+                    && roles_fit_with_unclosed(
+                        &[
+                            (role_count(DesignOperandRole::ROLE_0X21), 1),
+                            (role_count(DesignOperandRole::PROFILE), 1),
+                            (body_count, expected_body_count),
+                        ],
+                        groups.len() - closed_target_count,
+                        2 + expected_body_count,
+                        free_unclosed,
+                    );
+                scope
                     .reference_members()
                     .values()
                     .any(|value| value == angle_record_index)
@@ -96,10 +148,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                                 .values()
                                 .any(|value| value == &side.angle_record_index)
                     })
-                    && groups.len() == 2 + expected_body_count + target_groups.len()
-                    && role_count(DesignOperandRole::ROLE_0X21) == 1
-                    && role_count(DesignOperandRole::PROFILE) == 1
-                    && body_count == expected_body_count
+                    && (closed_groups_hold || unclosed_groups_complete)
             }
             records::feature::scope::DesignScopePayload::Loft(Some(construction)) => {
                 (construction.section_records.is_empty()
@@ -107,8 +156,11 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                         construction,
                         &groups,
                     )
-                    .is_ok())
+                    .is_ok()
+                    || loft_lists_fit_with_unclosed(construction, &groups, unclosed))
                     && loft_flags_hold(scope, construction)
+                    && loft_merge_flag_holds(scope, construction)
+                    && loft_conditions_hold(scope, construction)
             }
             records::feature::scope::DesignScopePayload::Sweep(Some(
                 records::feature::scope::DesignSweepScope {
@@ -118,6 +170,8 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             operation_offset,
                             values,
                             solid_flag,
+                            orientation,
+                            profile_scaling,
                             ..
                         }),
                     ..
@@ -178,7 +232,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             && guide_surface_count == 1
                             && path_count == 1
                             && guide_profile_frame);
-                common_roles
+                let closed_groups_hold = common_roles
                     && match operation {
                         records::feature::extrude::DesignExtrudeOperation::NewBody => {
                             groups.len() == path_count + profile_count + guide_surface_count
@@ -191,8 +245,32 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                                 && groups.len() == path_count + 2
                                 && body_count == 1
                         }
-                    }
+                    };
+                let expected_body_count = usize::from(
+                    *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
+                );
+                let unclosed_groups_complete = SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
+                    !unclosed.is_empty()
+                        && roles_fit_with_unclosed(
+                            &[
+                                (path_count, paths),
+                                (profile_count, 1),
+                                (guide_surface_count, 0),
+                                (body_count, expected_body_count),
+                            ],
+                            groups.len(),
+                            paths + 1 + expected_body_count,
+                            unclosed.len(),
+                        )
+                });
+                (closed_groups_hold || unclosed_groups_complete)
                     && sweep_flag_holds(scope, *operation_offset, values, *solid_flag)
+                    && sweep_orientation_holds(
+                        *operation_offset,
+                        values.len(),
+                        *orientation,
+                        profile_scaling.is_some(),
+                    )
             }
             _ => false,
         };
@@ -205,6 +283,98 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
             );
         }
     }
+}
+
+/// The role counts of one Sweep construction form, before its body group.
+/// The path-group counts of a Sweep with one profile group and no closed
+/// guide-surface group.
+const SWEEP_GUIDELESS_PATH_COUNTS: [usize; 2] = [1, 2];
+
+/// Whether closed groups, given as `(closed, expected)` counts per role, can
+/// complete to `expected_total` groups with `unclosed` free members that each
+/// stand for at most one group: no role exceeds its expected count, every
+/// closed group has a counted role, and the free members cover the shortfall.
+fn roles_fit_with_unclosed(
+    counts: &[(usize, usize)],
+    closed_total: usize,
+    expected_total: usize,
+    unclosed: usize,
+) -> bool {
+    counts.iter().all(|(closed, expected)| closed <= expected)
+        && counts.iter().map(|(closed, _)| closed).sum::<usize>() == closed_total
+        && closed_total <= expected_total
+        && closed_total + unclosed >= expected_total
+}
+
+/// Whether a Loft's section and rail lists can name their groups when some
+/// of its groups are unclosed: each entry names an unclosed member or one
+/// closed group of a role its list admits, no two entries name one record,
+/// and the closed groups that no entry names, with the unclosed members that
+/// no entry names, can form the existing-body group of the operation.
+fn loft_lists_fit_with_unclosed(
+    construction: &records::feature::path_features::DesignLoftConstruction,
+    groups: &[&records::topology::construction::DesignConstructionOperandGroup],
+    unclosed: &[u32],
+) -> bool {
+    use crate::design::feature_project::sweep_loft::{LOFT_RAIL_ROLES, LOFT_SECTION_ROLES};
+    let Ok(centerline) = construction.reference_target.map(u32::try_from).transpose() else {
+        return false;
+    };
+    let names = |record_index: u32, roles: &[DesignOperandRole]| {
+        let mut matches = groups
+            .iter()
+            .filter(|group| group.record_index == record_index);
+        unclosed.contains(&record_index)
+            || (matches
+                .next()
+                .is_some_and(|group| roles.contains(&group.role()))
+                && matches.next().is_none())
+    };
+    let sections = construction
+        .section_records
+        .iter()
+        .map(|record| record.checked_add(1))
+        .collect::<Option<Vec<_>>>();
+    let Some(sections) = sections else {
+        return false;
+    };
+    let guides = construction
+        .rail_groups
+        .iter()
+        .copied()
+        .chain(centerline)
+        .collect::<Vec<_>>();
+    let named = sections
+        .iter()
+        .chain(&guides)
+        .copied()
+        .collect::<std::collections::HashSet<_>>();
+    let expected_body_count = usize::from(
+        construction.operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
+    );
+    let bodies = groups
+        .iter()
+        .filter(|group| !named.contains(&group.record_index))
+        .collect::<Vec<_>>();
+    let free_unclosed = unclosed
+        .iter()
+        .filter(|record_index| !named.contains(record_index))
+        .count();
+    !unclosed.is_empty()
+        && sections.len() >= 2
+        && named.len() == sections.len() + guides.len()
+        && sections
+            .iter()
+            .all(|record| names(*record, &LOFT_SECTION_ROLES))
+        && guides.iter().all(|record| names(*record, &LOFT_RAIL_ROLES))
+        && bodies.len() <= expected_body_count
+        && bodies.len() + free_unclosed >= expected_body_count
+        && bodies.iter().all(|group| {
+            matches!(
+                group.role(),
+                DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+            )
+        })
 }
 
 /// The fewest bytes from a Loft result operation to its rail-list trailer:
@@ -231,16 +401,9 @@ fn loft_flags_hold(
     scope: &records::feature::scope::DesignParameterScope,
     construction: &records::feature::path_features::DesignLoftConstruction,
 ) -> bool {
-    use crate::layout::{
-        compact_loft_operation_prefix as compact, standard_loft_operation_prefix as standard,
-    };
     match (construction.closed_flag, construction.solid_flag) {
         (None, None) => true,
         (Some(closed), Some(solid)) => {
-            let form = construction
-                .operation_offset
-                .checked_sub(scope.byte_offset())
-                .and_then(|offset| usize::try_from(offset).ok());
             let first = u64::try_from(LOFT_TRAILER_MIN_DISTANCE)
                 .ok()
                 .and_then(|distance| construction.operation_offset.checked_add(distance));
@@ -248,12 +411,49 @@ fn loft_flags_hold(
                 && closed.offset.checked_add(1) == Some(solid.offset)
                 && first.is_some_and(|first| closed.offset >= first)
                 && solid.offset < scope.reference_count_offset()
-                && form.is_some_and(|offset| {
-                    offset == compact::OPERATION || offset == standard::OPERATION
-                })
+                && construction.has_four_flags(scope.byte_offset())
         }
         _ => false,
     }
+}
+
+/// Whether the tangent-edge merge flag of a Loft construction is absent, or the
+/// last of the four flag bytes before the result operation.
+fn loft_merge_flag_holds(
+    scope: &records::feature::scope::DesignParameterScope,
+    construction: &records::feature::path_features::DesignLoftConstruction,
+) -> bool {
+    construction.merge_flag.is_none_or(|merge| {
+        construction.has_four_flags(scope.byte_offset())
+            && merge.offset.checked_add(1) == Some(construction.operation_offset)
+    })
+}
+
+/// Whether the condition words of the Loft ends lie between the result
+/// operation and the reference table, the last section's before the first
+/// section's, and the scope lists their owners.
+fn loft_conditions_hold(
+    scope: &records::feature::scope::DesignParameterScope,
+    construction: &records::feature::path_features::DesignLoftConstruction,
+) -> bool {
+    let conditions = [construction.last_condition, construction.first_condition];
+    conditions
+        .iter()
+        .flatten()
+        .is_sorted_by(|last, first| last.offset < first.offset)
+        && conditions.into_iter().flatten().all(|condition| {
+            condition.offset > construction.operation_offset
+                && condition.offset < scope.reference_count_offset()
+                && [condition.angle_owner, condition.weight_owner]
+                    .into_iter()
+                    .flatten()
+                    .all(|owner| {
+                        scope
+                            .reference_members()
+                            .values()
+                            .any(|member| *member == owner)
+                    })
+        })
 }
 
 /// Whether the solid flag of a Sweep construction is absent, or a byte of the
@@ -278,4 +478,26 @@ fn sweep_flag_holds(
                 .and_then(|delta| operation_offset.checked_add(delta))
                 == Some(flag.offset)
     })
+}
+
+/// Whether the orientation of a Sweep construction with `lanes` scalar lanes
+/// stands where the scope body stores it, and a profile scaling belongs to a
+/// six-lane Sweep with a guide rail.
+fn sweep_orientation_holds(
+    operation_offset: u64,
+    lanes: usize,
+    orientation: Option<records::feature::path_features::DesignSweepOrientation>,
+    is_scaled: bool,
+) -> bool {
+    let placed = orientation.is_none_or(|orientation| {
+        orientation
+            .kind()
+            .and_then(|kind| kind.offset_from_operation(lanes))
+            .and_then(|delta| operation_offset.checked_add(u64::try_from(delta).ok()?))
+            == Some(orientation.offset)
+    });
+    let follows_rail = orientation
+        .and_then(records::feature::path_features::DesignSweepOrientation::kind)
+        .is_none_or(records::feature::path_features::DesignSweepOrientationKind::follows_rail);
+    placed && (!is_scaled || (lanes == 6 && follows_rail))
 }

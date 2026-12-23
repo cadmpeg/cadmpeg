@@ -10,6 +10,10 @@
 
 use std::fmt;
 
+mod pretty;
+
+pub(crate) use pretty::{PrettyVecRenderer, RenderError};
+
 use serde::de::{
     self, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
@@ -79,7 +83,7 @@ pub trait ErasedSerialize {
 
 impl<T: Serialize + ?Sized> ErasedSerialize for T {
     fn erased_serialize(&self, serializer: &mut dyn ErasedSerializer) -> Result<(), SerError> {
-        self.serialize(SerAdapter(serializer))
+        self.serialize(SerAdapter(SerAdapterInner::Erased(serializer)))
     }
 }
 
@@ -271,29 +275,52 @@ pub trait ErasedSerializeStructVariant {
     fn erased_end(self: Box<Self>) -> Result<(), SerError>;
 }
 
-/// Concrete [`Serializer`] forwarding into a type-erased [`ErasedSerializer`].
-pub struct SerAdapter<'a>(pub &'a mut dyn ErasedSerializer);
+enum SerAdapterInner<'a> {
+    Erased(&'a mut dyn ErasedSerializer),
+    Pretty(&'a mut PrettyVecRenderer),
+}
+
+enum CompoundInner<'a, E: ?Sized> {
+    Erased(Box<E>),
+    Pretty(&'a mut PrettyVecRenderer),
+}
+
+/// Concrete [`Serializer`] forwarding into a type-erased [`ErasedSerializer`]
+/// or the direct-to-buffer pretty JSON serializer.
+pub struct SerAdapter<'a>(SerAdapterInner<'a>);
+
+impl SerAdapter<'_> {
+    /// Serializes a type-erased value through this adapter.
+    pub fn serialize_erased(self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        match self.0 {
+            SerAdapterInner::Erased(s) => value.erased_serialize(s),
+            SerAdapterInner::Pretty(_) => Err(ser::Error::custom(
+                "erased value cannot nest inside pretty renderer",
+            )),
+        }
+    }
+}
 
 /// Concrete [`SerializeSeq`] forwarding into a type-erased sequence serializer.
-pub struct ErasedSeq<'a>(Box<dyn ErasedSerializeSeq + 'a>);
+pub struct ErasedSeq<'a>(CompoundInner<'a, dyn ErasedSerializeSeq + 'a>);
 
 /// Concrete [`SerializeTuple`] forwarding into a type-erased tuple serializer.
-pub struct ErasedTuple<'a>(Box<dyn ErasedSerializeTuple + 'a>);
+pub struct ErasedTuple<'a>(CompoundInner<'a, dyn ErasedSerializeTuple + 'a>);
 
 /// Concrete [`SerializeTupleStruct`] forwarding into a type-erased tuple-struct serializer.
-pub struct ErasedTupleStruct<'a>(Box<dyn ErasedSerializeTupleStruct + 'a>);
+pub struct ErasedTupleStruct<'a>(CompoundInner<'a, dyn ErasedSerializeTupleStruct + 'a>);
 
 /// Concrete [`SerializeTupleVariant`] forwarding into a type-erased tuple-variant serializer.
-pub struct ErasedTupleVariant<'a>(Box<dyn ErasedSerializeTupleVariant + 'a>);
+pub struct ErasedTupleVariant<'a>(CompoundInner<'a, dyn ErasedSerializeTupleVariant + 'a>);
 
 /// Concrete [`SerializeMap`] forwarding into a type-erased map serializer.
-pub struct ErasedMap<'a>(Box<dyn ErasedSerializeMap + 'a>);
+pub struct ErasedMap<'a>(CompoundInner<'a, dyn ErasedSerializeMap + 'a>);
 
 /// Concrete [`SerializeStruct`] forwarding into a type-erased struct serializer.
-pub struct ErasedStruct<'a>(Box<dyn ErasedSerializeStruct + 'a>);
+pub struct ErasedStruct<'a>(CompoundInner<'a, dyn ErasedSerializeStruct + 'a>);
 
 /// Concrete [`SerializeStructVariant`] forwarding into a type-erased struct-variant serializer.
-pub struct ErasedStructVariant<'a>(Box<dyn ErasedSerializeStructVariant + 'a>);
+pub struct ErasedStructVariant<'a>(CompoundInner<'a, dyn ErasedSerializeStructVariant + 'a>);
 
 impl<'a> Serializer for SerAdapter<'a> {
     type Ok = ();
@@ -307,64 +334,136 @@ impl<'a> Serializer for SerAdapter<'a> {
     type SerializeStructVariant = ErasedStructVariant<'a>;
 
     fn serialize_bool(self, value: bool) -> Result<(), SerError> {
-        self.0.erased_serialize_bool(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_bool(value),
+            SerAdapterInner::Pretty(p) => {
+                p.write_bool(value);
+                Ok(())
+            }
+        }
     }
     fn serialize_i8(self, value: i8) -> Result<(), SerError> {
-        self.0.erased_serialize_i8(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_i8(value),
+            SerAdapterInner::Pretty(p) => p.write_i8(value),
+        }
     }
     fn serialize_i16(self, value: i16) -> Result<(), SerError> {
-        self.0.erased_serialize_i16(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_i16(value),
+            SerAdapterInner::Pretty(p) => p.write_i16(value),
+        }
     }
     fn serialize_i32(self, value: i32) -> Result<(), SerError> {
-        self.0.erased_serialize_i32(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_i32(value),
+            SerAdapterInner::Pretty(p) => p.write_i32(value),
+        }
     }
     fn serialize_i64(self, value: i64) -> Result<(), SerError> {
-        self.0.erased_serialize_i64(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_i64(value),
+            SerAdapterInner::Pretty(p) => p.write_i64(value),
+        }
     }
     fn serialize_i128(self, value: i128) -> Result<(), SerError> {
-        self.0.erased_serialize_i128(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_i128(value),
+            SerAdapterInner::Pretty(p) => p.write_i128(value),
+        }
     }
     fn serialize_u8(self, value: u8) -> Result<(), SerError> {
-        self.0.erased_serialize_u8(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_u8(value),
+            SerAdapterInner::Pretty(p) => p.write_u8(value),
+        }
     }
     fn serialize_u16(self, value: u16) -> Result<(), SerError> {
-        self.0.erased_serialize_u16(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_u16(value),
+            SerAdapterInner::Pretty(p) => p.write_u16(value),
+        }
     }
     fn serialize_u32(self, value: u32) -> Result<(), SerError> {
-        self.0.erased_serialize_u32(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_u32(value),
+            SerAdapterInner::Pretty(p) => p.write_u32(value),
+        }
     }
     fn serialize_u64(self, value: u64) -> Result<(), SerError> {
-        self.0.erased_serialize_u64(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_u64(value),
+            SerAdapterInner::Pretty(p) => p.write_u64(value),
+        }
     }
     fn serialize_u128(self, value: u128) -> Result<(), SerError> {
-        self.0.erased_serialize_u128(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_u128(value),
+            SerAdapterInner::Pretty(p) => p.write_u128(value),
+        }
     }
     fn serialize_f32(self, value: f32) -> Result<(), SerError> {
-        self.0.erased_serialize_f32(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_f32(value),
+            SerAdapterInner::Pretty(p) => p.write_f32(value),
+        }
     }
     fn serialize_f64(self, value: f64) -> Result<(), SerError> {
-        self.0.erased_serialize_f64(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_f64(value),
+            SerAdapterInner::Pretty(p) => p.write_f64(value),
+        }
     }
     fn serialize_char(self, value: char) -> Result<(), SerError> {
-        self.0.erased_serialize_char(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_char(value),
+            SerAdapterInner::Pretty(p) => p.write_char(value),
+        }
     }
     fn serialize_str(self, value: &str) -> Result<(), SerError> {
-        self.0.erased_serialize_str(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_str(value),
+            SerAdapterInner::Pretty(p) => p.write_str(value),
+        }
     }
     fn serialize_bytes(self, value: &[u8]) -> Result<(), SerError> {
-        self.0.erased_serialize_bytes(value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_bytes(value),
+            SerAdapterInner::Pretty(p) => p.write_bytes(value),
+        }
     }
     fn serialize_none(self) -> Result<(), SerError> {
-        self.0.erased_serialize_none()
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_none(),
+            SerAdapterInner::Pretty(p) => {
+                p.write_null();
+                Ok(())
+            }
+        }
     }
     fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), SerError> {
-        self.0.erased_serialize_some(&value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_some(&value),
+            SerAdapterInner::Pretty(p) => p.write_some(value),
+        }
     }
     fn serialize_unit(self) -> Result<(), SerError> {
-        self.0.erased_serialize_unit()
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_unit(),
+            SerAdapterInner::Pretty(p) => {
+                p.write_null();
+                Ok(())
+            }
+        }
     }
     fn serialize_unit_struct(self, name: &'static str) -> Result<(), SerError> {
-        self.0.erased_serialize_unit_struct(name)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_unit_struct(name),
+            SerAdapterInner::Pretty(p) => {
+                p.write_null();
+                Ok(())
+            }
+        }
     }
     fn serialize_unit_variant(
         self,
@@ -372,15 +471,22 @@ impl<'a> Serializer for SerAdapter<'a> {
         variant_index: u32,
         variant: &'static str,
     ) -> Result<(), SerError> {
-        self.0
-            .erased_serialize_unit_variant(name, variant_index, variant)
+        match self.0 {
+            SerAdapterInner::Erased(s) => {
+                s.erased_serialize_unit_variant(name, variant_index, variant)
+            }
+            SerAdapterInner::Pretty(p) => p.write_unit_variant(variant),
+        }
     }
     fn serialize_newtype_struct<T: ?Sized + Serialize>(
         self,
         name: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        self.0.erased_serialize_newtype_struct(name, &value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_serialize_newtype_struct(name, &value),
+            SerAdapterInner::Pretty(p) => p.write_newtype_struct(name, value),
+        }
     }
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         self,
@@ -389,23 +495,49 @@ impl<'a> Serializer for SerAdapter<'a> {
         variant: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        self.0
-            .erased_serialize_newtype_variant(name, variant_index, variant, &value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => {
+                s.erased_serialize_newtype_variant(name, variant_index, variant, &value)
+            }
+            SerAdapterInner::Pretty(p) => p.write_newtype_variant(variant, value),
+        }
     }
     fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
-        self.0.erased_serialize_seq(len).map(ErasedSeq)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s
+                .erased_serialize_seq(len)
+                .map(|inner| ErasedSeq(CompoundInner::Erased(inner))),
+            SerAdapterInner::Pretty(p) => {
+                p.begin_seq();
+                Ok(ErasedSeq(CompoundInner::Pretty(p)))
+            }
+        }
     }
     fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, SerError> {
-        self.0.erased_serialize_tuple(len).map(ErasedTuple)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s
+                .erased_serialize_tuple(len)
+                .map(|inner| ErasedTuple(CompoundInner::Erased(inner))),
+            SerAdapterInner::Pretty(p) => {
+                p.begin_seq();
+                Ok(ErasedTuple(CompoundInner::Pretty(p)))
+            }
+        }
     }
     fn serialize_tuple_struct(
         self,
         name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeTupleStruct, SerError> {
-        self.0
-            .erased_serialize_tuple_struct(name, len)
-            .map(ErasedTupleStruct)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s
+                .erased_serialize_tuple_struct(name, len)
+                .map(|inner| ErasedTupleStruct(CompoundInner::Erased(inner))),
+            SerAdapterInner::Pretty(p) => {
+                p.begin_seq();
+                Ok(ErasedTupleStruct(CompoundInner::Pretty(p)))
+            }
+        }
     }
     fn serialize_tuple_variant(
         self,
@@ -414,19 +546,41 @@ impl<'a> Serializer for SerAdapter<'a> {
         variant: &'static str,
         len: usize,
     ) -> Result<Self::SerializeTupleVariant, SerError> {
-        self.0
-            .erased_serialize_tuple_variant(name, variant_index, variant, len)
-            .map(ErasedTupleVariant)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s
+                .erased_serialize_tuple_variant(name, variant_index, variant, len)
+                .map(|inner| ErasedTupleVariant(CompoundInner::Erased(inner))),
+            SerAdapterInner::Pretty(p) => {
+                p.begin_variant_compound(variant, b'[')?;
+                Ok(ErasedTupleVariant(CompoundInner::Pretty(p)))
+            }
+        }
     }
     fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, SerError> {
-        self.0.erased_serialize_map(len).map(ErasedMap)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s
+                .erased_serialize_map(len)
+                .map(|inner| ErasedMap(CompoundInner::Erased(inner))),
+            SerAdapterInner::Pretty(p) => {
+                p.begin_map();
+                Ok(ErasedMap(CompoundInner::Pretty(p)))
+            }
+        }
     }
     fn serialize_struct(
         self,
         name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeStruct, SerError> {
-        self.0.erased_serialize_struct(name, len).map(ErasedStruct)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s
+                .erased_serialize_struct(name, len)
+                .map(|inner| ErasedStruct(CompoundInner::Erased(inner))),
+            SerAdapterInner::Pretty(p) => {
+                p.begin_struct(name);
+                Ok(ErasedStruct(CompoundInner::Pretty(p)))
+            }
+        }
     }
     fn serialize_struct_variant(
         self,
@@ -435,15 +589,27 @@ impl<'a> Serializer for SerAdapter<'a> {
         variant: &'static str,
         len: usize,
     ) -> Result<Self::SerializeStructVariant, SerError> {
-        self.0
-            .erased_serialize_struct_variant(name, variant_index, variant, len)
-            .map(ErasedStructVariant)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s
+                .erased_serialize_struct_variant(name, variant_index, variant, len)
+                .map(|inner| ErasedStructVariant(CompoundInner::Erased(inner))),
+            SerAdapterInner::Pretty(p) => {
+                p.begin_variant_compound(variant, b'{')?;
+                Ok(ErasedStructVariant(CompoundInner::Pretty(p)))
+            }
+        }
     }
     fn collect_str<T: ?Sized + fmt::Display>(self, value: &T) -> Result<(), SerError> {
-        self.0.erased_collect_str(&value)
+        match self.0 {
+            SerAdapterInner::Erased(s) => s.erased_collect_str(&value),
+            SerAdapterInner::Pretty(p) => p.write_collect_str(value),
+        }
     }
     fn is_human_readable(&self) -> bool {
-        self.0.erased_is_human_readable()
+        match &self.0 {
+            SerAdapterInner::Erased(s) => s.erased_is_human_readable(),
+            SerAdapterInner::Pretty(_) => true,
+        }
     }
 }
 
@@ -451,10 +617,19 @@ impl SerializeSeq for ErasedSeq<'_> {
     type Ok = ();
     type Error = SerError;
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.0.erased_serialize_element(&value)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_serialize_element(&value),
+            CompoundInner::Pretty(p) => p.seq_element(value),
+        }
     }
     fn end(self) -> Result<(), SerError> {
-        self.0.erased_end()
+        match self.0 {
+            CompoundInner::Erased(s) => s.erased_end(),
+            CompoundInner::Pretty(p) => {
+                p.end_seq();
+                Ok(())
+            }
+        }
     }
 }
 
@@ -462,10 +637,19 @@ impl SerializeTuple for ErasedTuple<'_> {
     type Ok = ();
     type Error = SerError;
     fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.0.erased_serialize_element(&value)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_serialize_element(&value),
+            CompoundInner::Pretty(p) => p.seq_element(value),
+        }
     }
     fn end(self) -> Result<(), SerError> {
-        self.0.erased_end()
+        match self.0 {
+            CompoundInner::Erased(s) => s.erased_end(),
+            CompoundInner::Pretty(p) => {
+                p.end_seq();
+                Ok(())
+            }
+        }
     }
 }
 
@@ -473,10 +657,19 @@ impl SerializeTupleStruct for ErasedTupleStruct<'_> {
     type Ok = ();
     type Error = SerError;
     fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.0.erased_serialize_field(&value)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_serialize_field(&value),
+            CompoundInner::Pretty(p) => p.seq_element(value),
+        }
     }
     fn end(self) -> Result<(), SerError> {
-        self.0.erased_end()
+        match self.0 {
+            CompoundInner::Erased(s) => s.erased_end(),
+            CompoundInner::Pretty(p) => {
+                p.end_seq();
+                Ok(())
+            }
+        }
     }
 }
 
@@ -484,10 +677,19 @@ impl SerializeTupleVariant for ErasedTupleVariant<'_> {
     type Ok = ();
     type Error = SerError;
     fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.0.erased_serialize_field(&value)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_serialize_field(&value),
+            CompoundInner::Pretty(p) => p.seq_element(value),
+        }
     }
     fn end(self) -> Result<(), SerError> {
-        self.0.erased_end()
+        match self.0 {
+            CompoundInner::Erased(s) => s.erased_end(),
+            CompoundInner::Pretty(p) => {
+                p.end_seq();
+                Ok(())
+            }
+        }
     }
 }
 
@@ -495,20 +697,38 @@ impl SerializeMap for ErasedMap<'_> {
     type Ok = ();
     type Error = SerError;
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), SerError> {
-        self.0.erased_serialize_key(&key)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_serialize_key(&key),
+            CompoundInner::Pretty(p) => p.map_key(key),
+        }
     }
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.0.erased_serialize_value(&value)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_serialize_value(&value),
+            CompoundInner::Pretty(p) => p.map_value(value),
+        }
     }
     fn serialize_entry<K: ?Sized + Serialize, V: ?Sized + Serialize>(
         &mut self,
         key: &K,
         value: &V,
     ) -> Result<(), SerError> {
-        self.0.erased_serialize_entry(&key, &value)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_serialize_entry(&key, &value),
+            CompoundInner::Pretty(p) => {
+                p.map_key(key)?;
+                p.map_value(value)
+            }
+        }
     }
     fn end(self) -> Result<(), SerError> {
-        self.0.erased_end()
+        match self.0 {
+            CompoundInner::Erased(s) => s.erased_end(),
+            CompoundInner::Pretty(p) => {
+                p.end_object();
+                Ok(())
+            }
+        }
     }
 }
 
@@ -520,13 +740,25 @@ impl SerializeStruct for ErasedStruct<'_> {
         key: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        self.0.erased_serialize_field(key, &value)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_serialize_field(key, &value),
+            CompoundInner::Pretty(p) => p.struct_field(key, value),
+        }
     }
     fn skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
-        self.0.erased_skip_field(key)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_skip_field(key),
+            CompoundInner::Pretty(_) => Ok(()),
+        }
     }
     fn end(self) -> Result<(), SerError> {
-        self.0.erased_end()
+        match self.0 {
+            CompoundInner::Erased(s) => s.erased_end(),
+            CompoundInner::Pretty(p) => {
+                p.end_object();
+                Ok(())
+            }
+        }
     }
 }
 
@@ -538,13 +770,25 @@ impl SerializeStructVariant for ErasedStructVariant<'_> {
         key: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        self.0.erased_serialize_field(key, &value)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_serialize_field(key, &value),
+            CompoundInner::Pretty(p) => p.struct_field(key, value),
+        }
     }
     fn skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
-        self.0.erased_skip_field(key)
+        match &mut self.0 {
+            CompoundInner::Erased(s) => s.erased_skip_field(key),
+            CompoundInner::Pretty(_) => Ok(()),
+        }
     }
     fn end(self) -> Result<(), SerError> {
-        self.0.erased_end()
+        match self.0 {
+            CompoundInner::Erased(s) => s.erased_end(),
+            CompoundInner::Pretty(p) => {
+                p.end_object();
+                Ok(())
+            }
+        }
     }
 }
 
@@ -552,7 +796,12 @@ struct WrapSerialize<'a>(&'a dyn ErasedSerialize);
 
 impl Serialize for WrapSerialize<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serialize_with(serializer, |adapter| self.0.erased_serialize(adapter.0))
+        serialize_with(serializer, |adapter| match adapter.0 {
+            SerAdapterInner::Erased(s) => self.0.erased_serialize(s),
+            SerAdapterInner::Pretty(_) => Err(ser::Error::custom(
+                "erased value cannot nest inside pretty renderer",
+            )),
+        })
     }
 }
 
@@ -1017,7 +1266,7 @@ pub fn serialize_with<S: Serializer>(
         ok: &mut ok,
         error: &mut error,
     };
-    match body(SerAdapter(&mut concrete)) {
+    match body(SerAdapter(SerAdapterInner::Erased(&mut concrete))) {
         Ok(()) => ok.ok_or_else(|| ser::Error::custom("erased serializer produced no value")),
         Err(ser_error) => Err(ser_error.into_error(error)),
     }
@@ -1043,8 +1292,11 @@ struct ErasedValue<'a>(&'a dyn ErasedSerialize);
 
 impl Serialize for ErasedValue<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serialize_with(serializer, |adapter: SerAdapter<'_>| {
-            self.0.erased_serialize(adapter.0)
+        serialize_with(serializer, |adapter: SerAdapter<'_>| match adapter.0 {
+            SerAdapterInner::Erased(s) => self.0.erased_serialize(s),
+            SerAdapterInner::Pretty(_) => Err(ser::Error::custom(
+                "erased value cannot nest inside pretty renderer",
+            )),
         })
     }
 }
@@ -2529,6 +2781,17 @@ pub fn from_json_slice<T: de::DeserializeOwned>(slice: &[u8]) -> Result<T, serde
 /// `serde_json`'s `StrRead` deserializer.
 pub mod json {
     use serde::{de::DeserializeOwned, Serialize};
+
+    /// Streams compact JSON without allocating a document-sized byte vector.
+    pub fn to_writer<T: ?Sized + Serialize>(
+        writer: &mut dyn std::io::Write,
+        value: &T,
+    ) -> serde_json::Result<()> {
+        let mut serializer = serde_json::Serializer::new(writer);
+        let body: &dyn Fn(super::SerAdapter<'_>) -> Result<(), super::SerError> =
+            &|adapter| value.serialize(adapter);
+        super::serialize_with(&mut serializer, body)
+    }
 
     /// Serializes `value` into a [`serde_json::Value`] via [`super::to_json_value`].
     pub fn to_value<T: Serialize>(value: T) -> serde_json::Result<serde_json::Value> {

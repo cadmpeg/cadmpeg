@@ -99,6 +99,69 @@ fn repeat_scalar_slots(values: &mut [f64], slot: &mut usize, token: u8) -> Optio
 pub(crate) const COMPACT_PLANE_ORIGIN_REFUSAL: &str =
     "compact plane rotation requires exactly twelve finite slots and no trailing bytes";
 
+/// Expand the leading compact rotation image into the three direction rows,
+/// with the origin left zero for the caller's separate origin production.
+/// Returns the consumed prefix length.
+pub(crate) fn decode_compact_rotation_frame_prefix(
+    body: &[u8],
+) -> Option<(FiniteVector<12>, usize)> {
+    let mut values = [0.0; 9];
+    let mut slot = 0usize;
+    let mut repeated = false;
+    let mut view = View::over_retained(body);
+    while slot < 9 {
+        match view.u8()? {
+            token @ 0xe4..=0xe6 => {
+                repeat_scalar_slots(&mut values, &mut slot, token)?;
+                repeated = true;
+            }
+            0xe7 => {
+                let (count, end) = crate::psb::reference_id(body, view.read_len()).ok()?;
+                let count = usize::try_from(count).ok()?;
+                (count > 0).then_some(())?;
+                let previous = *values.get(slot.checked_sub(1)?)?;
+                let next = slot.checked_add(count)?;
+                (previous == 0.0 && next <= values.len()).then_some(())?;
+                values.get_mut(slot..next)?.fill(previous);
+                slot = next;
+                view.seek(end)?;
+                repeated = true;
+            }
+            token @ (0x18 | 0x0f | 0x10) => {
+                values[slot] = match token {
+                    0x0f => 1.0,
+                    0x10 => -1.0,
+                    _ => 0.0,
+                };
+                slot += 1;
+            }
+            _ => return None,
+        }
+    }
+    repeated.then_some(())?;
+    let [u, v, normal] =
+        [0, 1, 2].map(|column| [values[column], values[column + 3], values[column + 6]]);
+    if ![u, v, normal]
+        .into_iter()
+        .all(|axis| axis.into_iter().map(|value| value * value).sum::<f64>() == 1.0)
+        || crate::vecmath::dot(u, v) != 0.0
+        || crate::vecmath::dot(u, normal) != 0.0
+        || crate::vecmath::dot(v, normal) != 0.0
+    {
+        return None;
+    }
+    if <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
+    ) != normal
+    {
+        return None;
+    }
+    let slots = FiniteVector::new([
+        u[0], u[1], u[2], v[0], v[1], v[2], normal[0], normal[1], normal[2], 0.0, 0.0, 0.0,
+    ])?;
+    Some((slots, view.read_len()))
+}
+
 /// Expand a compact plane rotation and origin into two support directions.
 pub(crate) fn decode_compact_plane_rotation(
     body: &[u8],
@@ -727,21 +790,35 @@ pub(crate) fn decode_named_local_system_coordinate(
 /// Prefix `0x28` supplies IEEE bytes one through seven after an implicit
 /// positive subunit high byte. DICT prefixes `0x5b..=0xa3` encode the first
 /// two IEEE bytes as `0x3f75 + prefix`; their six-byte payload supplies the
-/// remaining bytes.
+/// remaining bytes. Prefix `0x0f` is the frame-slot unit literal `1.0`, and
+/// lattice prefixes `0x19..=0x4a` that no generic form assigns take the
+/// frame-slot lattice image of §9.1, as the inline radius suffix does.
 pub(crate) fn decode_named_surface_radius(
     data: &[u8],
     offset: usize,
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
+    if data.get(offset) == Some(&0x04) {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), offset + 1));
+    }
     if data.get(offset) == Some(&0x28) {
         return ieee8(data, offset, 0x3f);
     }
     if data.get(offset) == Some(&0x2d) {
         return ieee8(data, offset, 0x40);
     }
+    if data.get(offset) == Some(&0x0f) {
+        return Some((1.0, offset + 1));
+    }
     let head = *data.get(offset)?;
     if GENERIC_LANE_OPENERS.contains(&head) {
         return decode_in_lane(data, offset, cache);
+    }
+    if (0x19..=0x4a).contains(&head) {
+        let mut view = View::over_retained(data);
+        view.seek(offset)?;
+        let value = crate::assembly::frame_scalar(view.u8()?, &mut view)?;
+        return value.is_finite().then_some((value, view.read_len()));
     }
     if matches!(head, 0x5b..=0xa3) {
         return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
@@ -930,9 +1007,15 @@ pub(crate) fn decode_inline_non_plane_local_system_prefix(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Result<impl Iterator<Item = InlineNonPlaneLocalSystemPrefix>, CodecError> {
-    let compact =
-        decode_inline_compact_image(body).and_then(|(axes, reference_sign, axis_sign, cursor)| {
+    let compact = decode_inline_compact_image(body)
+        .and_then(|(axes, reference_sign, axis_sign, cursor)| {
             let values = FiniteVector::new(compact_inline_frame(axes, reference_sign, axis_sign))?;
+            Some(InlineNonPlaneLocalSystemPrefix::Compact(
+                InlineLocalSystemFrame { values, cursor },
+            ))
+        })
+        .or_else(|| {
+            let (values, cursor) = decode_compact_rotation_frame_prefix(body)?;
             Some(InlineNonPlaneLocalSystemPrefix::Compact(
                 InlineLocalSystemFrame { values, cursor },
             ))
@@ -1896,11 +1979,69 @@ struct LocalSystemSlotPrefix {
     saw_zero_slot_prefix: bool,
 }
 
+fn decode_positional_torus_local_system_slots(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<LocalSystemSlotPrefix> {
+    let mut values = [0.0; 12];
+    let mut count = 0usize;
+    let mut cursor = 0usize;
+    let mut previous: Option<f64> = None;
+    let mut saw_zero_slot_prefix = false;
+    while cursor < body.len() && count < values.len() {
+        let token = *body.get(cursor)?;
+        if let token @ 0xe4..=0xe6 = token {
+            let repeat = usize::from(token - 0xe3);
+            let value = previous?;
+            let end = count.checked_add(repeat)?;
+            values.get_mut(count..end)?.fill(value);
+            count = end;
+            cursor += 1;
+            continue;
+        }
+        let (value, next) = if token == 0x18
+            && (cursor + 1 == body.len()
+                || body.get(cursor + 1).is_some_and(|byte| {
+                    matches!(byte, 0x0e | 0x0f | 0x10 | 0x18 | 0x41 | 0xe4..=0xe7)
+                })
+                || decode_tabulated_cylinder_first_coordinate(body, cursor + 1, cache).is_some()
+                || surface_row_tiny_literal(body, cursor + 1).is_some())
+        {
+            saw_zero_slot_prefix = true;
+            (0.0, cursor + 1)
+        } else if token == 0x0e {
+            (0.5, cursor + 1)
+        } else if token == 0x0f {
+            (1.0, cursor + 1)
+        } else if token == 0x10 {
+            (-1.0, cursor + 1)
+        } else if token == 0x41 {
+            ieee8(body, cursor, 0xbf)?
+        } else {
+            decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
+                .or_else(|| surface_row_tiny_literal(body, cursor))?
+        };
+        (value.is_finite() && next > cursor && next <= body.len()).then_some(())?;
+        values[count] = value;
+        previous = Some(value);
+        count += 1;
+        cursor = next;
+    }
+    (count == values.len()).then_some(LocalSystemSlotPrefix {
+        values,
+        cursor,
+        saw_zero_slot_prefix,
+    })
+}
+
 fn decode_local_system_slot_prefix(
     body: &[u8],
     cache: &ScalarCache,
     variant: LocalSystemVariant,
 ) -> Option<LocalSystemSlotPrefix> {
+    if matches!(variant, LocalSystemVariant::PositionalTorus) {
+        return decode_positional_torus_local_system_slots(body, cache);
+    }
     if matches!(variant, LocalSystemVariant::PlaneSupport) {
         if let Some(frame) = decode_plane_support_special_prefix(body, cache) {
             return Some(LocalSystemSlotPrefix {
@@ -2898,8 +3039,11 @@ fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> 
 }
 
 /// A tiny-magnitude literal of the stateful plane lane: a surface-row
-/// near-zero form or the eight-byte `3c` form.
+/// near-zero form, the eight-byte `3c` form, or a constant-replacement image.
 fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    if let Some(replaced) = plane_constant_replacement(body, cursor) {
+        return Some(replaced);
+    }
     if body.get(cursor) == Some(&0x04) {
         return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1));
     }
@@ -2907,6 +3051,37 @@ fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
         return ieee8(body, cursor, 0xbe);
     }
     surface_row_tiny_literal(body, cursor)
+}
+
+/// The plane-lane constant-replacement image `00..02 <selector> <tail>`:
+/// select a base constant and replace its low one, two, or three IEEE bytes.
+fn plane_constant_replacement(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    let head = *body.get(cursor)?;
+    if head > 0x02 {
+        return None;
+    }
+    if matches!(
+        body.get(cursor..cursor + 3),
+        Some([0x00, 0x0c, 0x98 | 0x9a])
+    ) {
+        return None;
+    }
+    let base = match *body.get(cursor + 1)? {
+        0x04 => f64::from_bits(0x3fef_ffff_ffff_ffff),
+        0x0c => 0.1,
+        0x0e => 0.5,
+        0x0f => 1.0,
+        0x10 => -1.0,
+        0x18 => 0.0,
+        _ => return None,
+    };
+    let width = usize::from(head) + 1;
+    let tail = body.get(cursor + 2..cursor + 2 + width)?;
+    let mut raw = base.to_be_bytes();
+    raw.get_mut(8 - width..)?.copy_from_slice(tail);
+    // endian-exception: reconstructed-scalar
+    let value = f64::from_be_bytes(raw);
+    Some((value, cursor + 2 + width))
 }
 
 pub(crate) fn decode_stateful_scalar_run(
@@ -2917,6 +3092,16 @@ pub(crate) fn decode_stateful_scalar_run(
     kind: StatefulScalarKind,
 ) -> Option<(f64, usize, usize)> {
     let token = *body.get(cursor)?;
+    if matches!(
+        kind,
+        StatefulScalarKind::Pcurve
+            | StatefulScalarKind::LegacyTwoChart
+            | StatefulScalarKind::CylinderRotation
+    ) && token == 0xed
+    {
+        let (value, end) = decode_section_full_width_scalar(body, cursor)?;
+        return value.is_finite().then_some((value, 1, end));
+    }
     if matches!(kind, StatefulScalarKind::CylinderRotation) && matches!(token, 0x19 | 0x32) {
         let (value, end) = ieee8(body, cursor, if token == 0x19 { 0x3c } else { 0xbc })?;
         return value.is_finite().then_some((value, 1, end));
@@ -2924,6 +3109,20 @@ pub(crate) fn decode_stateful_scalar_run(
     if matches!(kind, StatefulScalarKind::CylinderRotation) && token == 0x41 {
         let (value, end) = ieee8(body, cursor, 0xbf)?;
         return value.is_finite().then_some((value, 1, end));
+    }
+    if matches!(kind, StatefulScalarKind::CylinderRotation) && token == 0xea {
+        let mut image = [0; 8];
+        image[..3].copy_from_slice(body.get(cursor + 1..cursor + 4)?);
+        // endian-exception: reconstructed-scalar
+        let value = f64::from_be_bytes(image);
+        return value.is_finite().then_some((value, 1, cursor + 4));
+    }
+    if matches!(kind, StatefulScalarKind::Plane) && token == 0xec {
+        let mut image = [0; 8];
+        image[..7].copy_from_slice(body.get(cursor + 1..cursor + 8)?);
+        // endian-exception: reconstructed-scalar
+        let value = f64::from_be_bytes(image);
+        return value.is_finite().then_some((value, 1, cursor + 8));
     }
     if matches!(
         kind,
@@ -2948,6 +3147,15 @@ pub(crate) fn decode_stateful_scalar_run(
             return Some((value, 1, end));
         }
     }
+    if matches!(
+        kind,
+        StatefulScalarKind::Pcurve
+            | StatefulScalarKind::LegacyTwoChart
+            | StatefulScalarKind::RevolutionEndpoint
+    ) && token == 0x04
+    {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), 1, cursor + 1));
+    }
     if matches!(kind, StatefulScalarKind::RevolutionEndpoint)
         && matches!(token, 0x19 | 0x32 | 0x1b | 0x34)
     {
@@ -2957,6 +3165,13 @@ pub(crate) fn decode_stateful_scalar_run(
         if let Some((value, end)) = plane_tiny_literal(body, cursor) {
             return value.is_finite().then_some((value, 1, end));
         }
+    }
+    if matches!(
+        kind,
+        StatefulScalarKind::Plane | StatefulScalarKind::CylinderRotation
+    ) && token == 0x0d
+    {
+        return Some((0.25, 1, cursor + 1));
     }
     let run = match token {
         0xe4..=0xe6 => (previous?, usize::from(token - 0xe3), cursor + 1),
@@ -2972,6 +3187,21 @@ pub(crate) fn decode_stateful_scalar_run(
             (previous?, usize::try_from(count).ok()?, end)
         }
         0x18 => (0.0, 1, cursor + 1),
+        0xea if matches!(
+            kind,
+            StatefulScalarKind::Pcurve
+                | StatefulScalarKind::LegacyTwoChart
+                | StatefulScalarKind::RevolutionEndpoint
+        ) =>
+        {
+            let bytes = body.get(cursor + 1..cursor + 4)?;
+            (
+                // endian-exception: reconstructed-scalar
+                f64::from_be_bytes([bytes[0], bytes[1], bytes[2], 0, 0, 0, 0, 0]),
+                1,
+                cursor + 4,
+            )
+        }
         0x12 if matches!(
             kind,
             StatefulScalarKind::Pcurve

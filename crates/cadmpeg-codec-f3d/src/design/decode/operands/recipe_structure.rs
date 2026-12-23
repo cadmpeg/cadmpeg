@@ -2,7 +2,6 @@
 //! Edge, surface patch, and face recipe structure.
 
 use super::FaceRecipeProgramKind;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::edge_recipe::{
     DesignTopologyRecipeEntry, DesignTopologyRecipeSide, DesignTopologyRecipeTriplet,
 };
@@ -22,37 +21,6 @@ pub(crate) fn edge_recipe_structure(
     program: &[i32],
 ) -> Result<Option<crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>, CodecError> {
     edge_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
-}
-
-/// Count the recipe programs whose side-sequence search stops at
-/// [`RECIPE_SIDE_SEARCH_WORK`]. Their recipe structures stay unresolved.
-pub(crate) fn recipe_side_searches_exhausted(
-    ctx: &DecodeContext<'_>,
-    edge_operands: &[DesignEdgeOperand],
-    face_operands: &[crate::records::topology::face::DesignFaceOperand],
-) -> Result<usize, CodecError> {
-    let mut exhausted = 0;
-    for operand in edge_operands
-        .iter()
-        .filter(|operand| operand.recipe_structure.is_none())
-    {
-        let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
-        edge_recipe_structure_within(ctx, &budget, &operand.recipe_program)?;
-        exhausted += usize::from(budget.exhausted());
-    }
-    for node in face_operands
-        .iter()
-        .flat_map(|operand| &operand.recipe_nodes)
-        .filter(|node| node.recipe_structure.is_none())
-    {
-        let Some(tail) = node.program.get(3..) else {
-            continue;
-        };
-        let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
-        face_recipe_structure_within(ctx, &budget, tail)?;
-        exhausted += usize::from(budget.exhausted());
-    }
-    Ok(exhausted)
 }
 
 /// Decode the edge-recipe structure within `budget`. A search that exhausts
@@ -320,7 +288,7 @@ pub(super) fn edge_recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1..=1)).then(|| &words[1..])
 }
 
-pub(super) fn recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
+pub(crate) fn recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1 | 0)).then(|| &words[1..])
 }
 
@@ -355,28 +323,56 @@ pub(super) fn complete_recipe_payload_prefix(budget: &WorkBudget, prefix: &[i32]
     false
 }
 
-pub(super) fn complete_face_recipe_payload_prefix(prefix: &[i32]) -> bool {
-    if prefix == [0] {
-        return true;
+/// Return every byte-valid face-recipe payload prefix end offset in
+/// `remaining`, scanning strictly left-to-right so dead tails never incur
+/// quadratic work.
+fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Vec<usize> {
+    let Some(&first) = remaining.first() else {
+        return Vec::new();
+    };
+    if first == 0 {
+        if !budget.charge() {
+            return Vec::new();
+        }
+        return (remaining.len() > 1).then_some(1).into_iter().collect();
     }
-    let mut remaining = prefix;
-    let mut field_count = 0;
-    while !remaining.is_empty() {
-        let Some(delimiter_at) = remaining.iter().position(|word| *word == -1) else {
-            return false;
+    if first < 0 {
+        return Vec::new();
+    }
+    let mut ends = Vec::new();
+    let mut pos = 0usize;
+    while pos < remaining.len() {
+        let Some(&field_first) = remaining.get(pos) else {
+            break;
         };
-        let field = &remaining[..delimiter_at];
-        if field.is_empty() || field[0] <= 0 || field.iter().any(|word| *word < 0) {
-            return false;
+        if field_first <= 0 {
+            break;
         }
-        remaining = &remaining[delimiter_at + 1..];
-        if !matches!(remaining.get(..3), Some([0, 0, -1])) {
-            return false;
+        if !budget.charge() {
+            return Vec::new();
         }
-        remaining = &remaining[3..];
-        field_count += 1;
+        let mut cursor = pos + 1;
+        while let Some(&word) = remaining.get(cursor) {
+            if !budget.charge() {
+                return Vec::new();
+            }
+            if word < 0 {
+                break;
+            }
+            cursor += 1;
+        }
+        let Some(next) = cursor.checked_add(4) else {
+            break;
+        };
+        if remaining.get(cursor..next) != Some(&[-1, 0, 0, -1]) {
+            break;
+        }
+        pos = next;
+        if pos < remaining.len() {
+            ends.push(pos);
+        }
     }
-    field_count > 0
+    ends
 }
 
 pub(super) fn edge_recipe_counted_side_candidates<'w>(
@@ -423,19 +419,17 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
         remaining = tail;
     }
     let mut candidates = Vec::new();
-    for entry_count_at in 0..remaining.len() {
-        // The prefix check scans `entry_count_at` words.
-        if !budget.charge_by(entry_count_at + 1) {
-            return Vec::new();
-        }
-        let prefix = &remaining[..entry_count_at];
-        let complete_prefix = match grammar {
-            RecipeSideGrammar::Edge => complete_recipe_payload_prefix(budget, prefix),
-            RecipeSideGrammar::Face => complete_face_recipe_payload_prefix(prefix),
-        };
-        if !complete_prefix {
-            continue;
-        }
+    let entry_count_positions = match grammar {
+        RecipeSideGrammar::Face => face_recipe_payload_prefix_ends(budget, remaining),
+        RecipeSideGrammar::Edge => (0..remaining.len())
+            .filter(|&entry_count_at| {
+                // The prefix check scans `entry_count_at` words.
+                budget.charge_by(entry_count_at + 1)
+                    && complete_recipe_payload_prefix(budget, &remaining[..entry_count_at])
+            })
+            .collect(),
+    };
+    for entry_count_at in entry_count_positions {
         let candidate = (|| {
             let payload_entry_count = u32::try_from(*remaining.get(entry_count_at)?).ok()?;
             if grammar == RecipeSideGrammar::Face && entry_count_at != 1 && payload_entry_count == 0
@@ -526,11 +520,26 @@ pub(crate) fn face_recipe_structure_within(
     Ok(structure.filter(|_| !budget.exhausted()))
 }
 
+pub(crate) fn scan_face_recipe_node(
+    ctx: &DecodeContext<'_>,
+    program: &[i32],
+    exhausted: &mut u32,
+) -> Result<Option<crate::records::topology::face::DesignFaceRecipeStructure>, CodecError> {
+    let Some(tail) = program.get(3..) else {
+        return Ok(None);
+    };
+    let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
+    let structure = face_recipe_structure_within(ctx, &budget, tail)?;
+    *exhausted += u32::from(budget.exhausted());
+    Ok(structure)
+}
+
 pub(super) fn face_recipe_nodes(
     ctx: &DecodeContext<'_>,
     recipe_program: &[i32],
     recipe_program_at: usize,
     program_kind: FaceRecipeProgramKind,
+    exhausted: &mut u32,
 ) -> Result<Option<Vec<crate::records::topology::face::DesignFaceRecipeNode>>, CodecError> {
     let mut recipe_node_indices = Vec::new();
     for (index, values) in recipe_program.windows(3).enumerate() {
@@ -571,10 +580,7 @@ pub(super) fn face_recipe_nodes(
         else {
             return Ok(None);
         };
-        let recipe_structure = match program.get(3..) {
-            Some(tail) => face_recipe_structure(ctx, tail)?,
-            None => None,
-        };
+        let recipe_structure = scan_face_recipe_node(ctx, program, exhausted)?;
         let program = program.to_vec();
         recipe_nodes.push(crate::records::topology::face::DesignFaceRecipeNode {
             byte_offset,
@@ -609,7 +615,7 @@ pub(super) fn topology_recipe_references(
     Some(references)
 }
 
-pub(super) fn edge_recipe_entries(words: &[i32]) -> Option<Vec<DesignTopologyRecipeEntry>> {
+pub(crate) fn edge_recipe_entries(words: &[i32]) -> Option<Vec<DesignTopologyRecipeEntry>> {
     let mut entries = Vec::new();
     for entry in words.chunks_exact(8) {
         let parsed = (|| {

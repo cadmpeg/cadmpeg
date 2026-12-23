@@ -62,11 +62,13 @@ fn loop_topology(corners: &[(f64, f64)], edges: &[(usize, usize)]) -> AsmHistori
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: CAP,
             member_refs: vec![200],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 200,
             member_refs: (0..edges.len()).map(|k| 300 + slot(k)).collect(),
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     for (k, (u, v)) in corners.iter().enumerate() {
@@ -1644,3 +1646,34 @@ fn overlap_selects_rows_before_clipping_to_the_common_bounds() {
         ));
     }
 }
+
+#[test]
+fn sample_points_fused_inside_matches_nested_and_touching_boundaries() {
+    let make_region = |pts: Vec<Point2>| AtomicSketchRegion {
+        boundary: Vec::new(),
+        polyline: pts,
+        encloses_island: false,
+        island_absence_assumed: false,
+    };
+    let rect = |x0, y0, x1, y1| {
+        vec![
+            Point2::new(x0, y0),
+            Point2::new(x1, y0),
+            Point2::new(x1, y1),
+            Point2::new(x0, y1),
+        ]
+    };
+    let tol = 1e-4;
+    let outer = make_region(rect(0.0, 0.0, 10.0, 10.0));
+    let strictly_nested = make_region(rect(2.0, 2.0, 8.0, 8.0));
+    let touching_edge = make_region(rect(0.0, 2.0, 4.0, 6.0));
+    let near_tol = make_region(rect(tol * 0.5, 2.0, 3.0, 4.0));
+    let outside = make_region(rect(12.0, 0.0, 14.0, 2.0));
+    let regions = [outer, strictly_nested, touching_edge, near_tol, outside];
+    let samples = super::sample_points(&regions, tol).expect("sample_points");
+    assert_eq!(samples[0].1, vec![1, 2]);
+    assert_eq!(samples[2].1, vec![3]);
+    assert!(samples[4].1.is_empty());
+}
+
+mod arrangement;

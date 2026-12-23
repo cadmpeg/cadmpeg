@@ -100,6 +100,31 @@ fn a_two_sided_thin_extrude_names_a_wall_owner_for_each_side() {
 }
 
 #[test]
+fn a_thin_extrude_keeps_its_walls_behind_the_control_fields_of_a_through_all_side() {
+    let (distance, _) = frame(2, 1, [(0, Some(FIRST_WALL)), (2, Some(SECOND_WALL))]);
+    let members = [TAPER, FIRST_WALL, SECOND_WALL];
+    let expected = parse(&distance, &members);
+    assert!(expected.is_some());
+    for (second, prefix, control, walls) in [
+        (4, 0, 0, expected),
+        (4, 0, 2, expected),
+        (4, 1, 0, expected),
+        (4, 0, 3, None),
+        (1, 0, 2, None),
+    ] {
+        let mut bytes = distance.clone();
+        bytes[SECOND..SECOND + 4].copy_from_slice(&u32::to_le_bytes(second));
+        bytes[SECOND + 4..SECOND + 6].copy_from_slice(&u16::to_le_bytes(prefix));
+        bytes[SECOND + 6..SECOND + 10].copy_from_slice(&u32::to_le_bytes(control));
+        assert_eq!(
+            parse(&bytes, &members),
+            walls,
+            "second side {second}, prefix {prefix}, control {control}"
+        );
+    }
+}
+
+#[test]
 fn a_solid_extrude_keeps_its_wall_locations_and_names_no_owner() {
     let (bytes, measurement) = frame(1, 0, [(1, None), (2, None)]);
     let first = measurement + block::FIRST_LOCATION;

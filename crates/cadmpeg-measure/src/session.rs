@@ -330,8 +330,7 @@ impl<'ir> Measurer<'ir> {
         if sampled.is_empty() {
             return self.measure_rows(ctx, selection, rows, reads);
         }
-        let mut owners = Owners::new(self.input.ir);
-        owners.sampled = Some(&sampled);
+        let owners = self.owners.with_samples(&sampled);
         let prepared = Measurer {
             input: self.input,
             options: self.options.clone(),
@@ -470,8 +469,9 @@ impl<'ir> Measurer<'ir> {
         let mut face_rows: BTreeSet<&'ir str> = BTreeSet::new();
         if face_level {
             let all = selection.all_faces || selection.faces.is_empty();
+            let selected_ids: BTreeSet<_> = selection.faces.iter().collect();
             for face in &geometry.faces {
-                let selected = all || selection.faces.contains(&face.id);
+                let selected = all || selected_ids.contains(&face.id);
                 if selected && in_scope(self.owners.face_body(face)) {
                     face_rows.insert(face.id.as_str());
                 }
@@ -480,8 +480,9 @@ impl<'ir> Measurer<'ir> {
         let mut edge_rows: BTreeSet<&'ir str> = BTreeSet::new();
         if edge_level {
             let all = selection.all_edges || selection.edges.is_empty();
+            let selected_ids: BTreeSet<_> = selection.edges.iter().collect();
             for edge in &geometry.edges {
-                let selected = all || selection.edges.contains(&edge.id);
+                let selected = all || selected_ids.contains(&edge.id);
                 if selected && in_scope(self.owners.edge_body(edge.id.as_str())) {
                     edge_rows.insert(edge.id.as_str());
                 }
@@ -738,6 +739,11 @@ impl<'ir> Measurer<'ir> {
         };
 
         let all_edges = selection.all_edges || selection.edges.is_empty();
+        let selected_edges: BTreeSet<_> = selection
+            .edges
+            .iter()
+            .map(cadmpeg_ir::ids::EdgeId::as_str)
+            .collect();
         let selected_surfaces: BTreeSet<&str> = selection
             .surfaces
             .iter()
@@ -779,12 +785,7 @@ impl<'ir> Measurer<'ir> {
                         self.owners
                             .body_edges(body_id)
                             .filter(|id| {
-                                edge_rows.contains(id)
-                                    || (all_edges
-                                        || selection
-                                            .edges
-                                            .iter()
-                                            .any(|selected| selected.as_str() == *id))
+                                edge_rows.contains(id) || all_edges || selected_edges.contains(id)
                             })
                             .collect()
                     } else {
@@ -928,7 +929,7 @@ impl<'ir> Measurer<'ir> {
             let unused = SurfaceInput {
                 owners: &self.owners,
                 fidelity: self.input.fidelity,
-                faces: &self.input.ir.geometry.faces,
+
                 scope: Some(&empty_scope),
                 transform: &|body: &str| empty_composed.get(body).copied().flatten(),
                 placement: &|body: Option<&str>| {
@@ -987,7 +988,6 @@ impl<'ir> Measurer<'ir> {
             edge_body_override,
             reads,
         } = input;
-        let geometry = &self.input.ir.geometry;
         let placement_of = |body: Option<&str>| -> Outcome<Placement> {
             body.and_then(|body| placements.get(body))
                 .cloned()
@@ -997,7 +997,7 @@ impl<'ir> Measurer<'ir> {
         let surfaces = SurfaceInput {
             owners: &self.owners,
             fidelity: self.input.fidelity,
-            faces: &geometry.faces,
+
             scope: surface_scope,
             transform: &|body: &str| composed.get(body).copied().flatten(),
             placement: &placement_of,
@@ -1454,13 +1454,17 @@ impl<'ir> Measurer<'ir> {
                 });
             }
             if let Some(scope) = &scope {
-                let used = self.input.ir.geometry.faces.iter().any(|face| {
-                    face.surface == *surface
-                        && self
-                            .owners
+                let used = self
+                    .owners
+                    .surface_faces
+                    .get(surface.as_str())
+                    .into_iter()
+                    .flatten()
+                    .any(|face| {
+                        self.owners
                             .face_body(face)
                             .is_some_and(|body| scope.contains(body))
-                });
+                    });
                 if !used {
                     return Err(outside(surface.as_str()));
                 }
@@ -1851,15 +1855,44 @@ fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
     };
     match &surface.geometry {
         SurfaceGeometry::Procedural { construction, .. } => {
-            let is_canal = owners
+            let base = match owners
                 .procedural_surface(construction.as_str())
-                .is_some_and(|procedural| {
-                    matches!(
-                        procedural.definition(),
-                        ProceduralSurfaceDefinition::Blend(blend) if blend.native().is_none()
-                    )
-                });
-            let base = if is_canal { 1_000_000_u64 } else { 500_000_u64 };
+                .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+            {
+                Some(ProceduralSurfaceDefinition::Blend(blend)) if blend.native().is_none() => {
+                    let mut heavy_supports = 0_usize;
+                    for support in blend.supports().iter().flatten() {
+                        let is_heavy = match owners
+                            .surface(support.surface.as_str())
+                            .map(|s| &s.geometry)
+                        {
+                            Some(SurfaceGeometry::Procedural { .. }) => true,
+                            Some(SurfaceGeometry::Solved(solved)) => {
+                                let mut s = solved;
+                                let mut depth = 0_usize;
+                                while let SolvedSurfaceGeometry::Transformed(placed) = s {
+                                    depth += 1;
+                                    if depth > 64 {
+                                        break;
+                                    }
+                                    s = placed.basis();
+                                }
+                                matches!(s, SolvedSurfaceGeometry::Nurbs(_))
+                            }
+                            None => false,
+                        };
+                        if is_heavy {
+                            heavy_supports += 1;
+                        }
+                    }
+                    match heavy_supports {
+                        2 => 4_000_000_u64,
+                        1 => 2_000_000_u64,
+                        _ => 500_000_u64,
+                    }
+                }
+                _ => 500_000_u64,
+            };
             base.checked_add(loop_coedge_count)?.checked_mul(inv_factor)
         }
         SurfaceGeometry::Solved(solved) => {

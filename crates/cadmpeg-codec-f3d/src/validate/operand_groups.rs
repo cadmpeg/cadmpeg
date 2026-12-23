@@ -22,16 +22,26 @@ pub(super) fn validate_edge_identity_operands<'a>(
     let records_by_index = &ctx.records_by_index;
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
-    let mut expected_edge_identity_operands =
-        reload_native_arena(ctx.decode, ctx.ir, "design_edge_identity_operands")?;
-    history::selection::bind_edge_identity_history(
-        &mut expected_edge_identity_operands,
-        &native.design_construction_operand_identities,
-        &native.design_parameter_scopes,
-        history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-        scope_histories,
-        &HashSet::new(),
-    );
+    let mut expected_edge_identity_operands = ctx.documents.bind(
+        reload_native_arena::<records::topology::edge_identity::DesignEdgeIdentityOperand>(
+            ctx.decode,
+            ctx.token,
+            ctx.ir,
+            "design_edge_identity_operands",
+        )?,
+        |operand| &operand.id,
+        |operands, histories| {
+            history::selection::bind_edge_identity_history(
+                operands,
+                &native.design_construction_operand_identities,
+                &native.design_parameter_scopes,
+                history::binding_histories::BindingHistories::Shared(histories),
+                scope_histories,
+                &HashSet::new(),
+            );
+            Ok::<_, CodecError>(())
+        },
+    )?;
     history::selection::bind_edge_identity_bounded_face_rules(
         &mut expected_edge_identity_operands,
         expected_face_operands,
@@ -91,7 +101,8 @@ pub(super) fn validate_body_recipe_operands<'a>(
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
     let recipes_by_id = &ctx.recipes_by_id;
-    let mut expected_operands = reload_native_arena(decode, ctx.ir, "design_body_recipe_operands")?;
+    let mut expected_operands =
+        reload_native_arena(decode, ctx.token, ctx.ir, "design_body_recipe_operands")?;
     design::decode::operands::body_recipes::bind_body_recipe_operand_candidates(
         &mut expected_operands,
         &native.construction_recipes,
@@ -152,7 +163,15 @@ pub(super) fn validate_body_recipe_operands<'a>(
             && header.is_some_and(|header| {
                 header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
             })
-            && body_recipe_reference_table_is_admitted(scope.copied(), operand)
+            && body_recipe_reference_table_is_admitted(
+                scope.copied(),
+                operand.owner.group().and_then(|(group_record_index, _)| {
+                    operand_groups_by_index
+                        .get(&(native_stream, group_record_index))
+                        .copied()
+                }),
+                operand,
+            )
             && recipe.is_some_and(|recipe| {
                 let selector_is_valid = recipe.design.as_ref().is_some_and(|design| {
                     let design_id = &design.id;
@@ -210,18 +229,77 @@ pub(super) fn validate_operand_group_carriers<'a>(
     edge_treatment_vertex_records: &HashSet<(&'a str, u32)>,
 ) {
     let native = ctx.native;
+    let mut identities = std::collections::HashMap::new();
+    for op in &native.design_edge_identity_operands {
+        identities
+            .entry((
+                design_stream(&op.id),
+                op.scope_record_index,
+                op.group_record_index,
+            ))
+            .or_insert_with(Vec::new)
+            .push(op);
+    }
+    for members in identities.values_mut() {
+        members.sort_by_key(|op| op.group_member_ordinal);
+    }
+    let selections = native
+        .design_entity_selection_operands
+        .iter()
+        .map(|op| {
+            (
+                (
+                    design_stream(&op.id),
+                    op.scope_record_index,
+                    op.group_record_index,
+                ),
+                op.group_member_ordinal,
+                op.record_index(),
+            )
+        })
+        .collect::<HashSet<_>>();
+    let faces = native
+        .design_face_operands
+        .iter()
+        .filter_map(|op| {
+            Some((
+                (
+                    design_stream(&op.id),
+                    op.scope_record_index,
+                    op.group_record_index()?,
+                ),
+                op.group_member_ordinal()?,
+                op.record_index(),
+            ))
+        })
+        .collect::<HashSet<_>>();
+    let bodies = native
+        .design_body_recipe_operands
+        .iter()
+        .filter_map(|op| {
+            let (group, ordinal) = op.owner.group()?;
+            Some((
+                (design_stream(&op.id), op.scope_record_index, group),
+                ordinal,
+                op.record_index(),
+            ))
+        })
+        .collect::<HashSet<_>>();
+    let mut last_ordinal = std::collections::HashMap::new();
+    for group in &native.design_construction_operand_groups {
+        let ordinal = last_ordinal
+            .entry((
+                design_stream(&group.id),
+                group.scope_record_index,
+                group.record_index,
+            ))
+            .or_insert(group.scope_reference_ordinal);
+        *ordinal = (*ordinal).max(group.scope_reference_ordinal);
+    }
     for group in &native.design_construction_operand_groups {
         let native_stream = design_stream(&group.id);
-        let mut identity_members = native
-            .design_edge_identity_operands
-            .iter()
-            .filter(|operand| {
-                design_stream(&operand.id) == native_stream
-                    && operand.scope_record_index == group.scope_record_index
-                    && operand.group_record_index == group.record_index
-            })
-            .collect::<Vec<_>>();
-        identity_members.sort_by_key(|left| left.group_member_ordinal);
+        let key = (native_stream, group.scope_record_index, group.record_index);
+        let identity_members = identities.get(&key).map(Vec::as_slice).unwrap_or_default();
         let has_exact_identity_members = !group.members().is_empty()
             && identity_members.len() == group.members().len()
             && identity_members
@@ -240,18 +318,8 @@ pub(super) fn validate_operand_group_carriers<'a>(
                 .map(|member| &member.value)
                 .enumerate()
                 .all(|(ordinal, record_index)| {
-                    id_from_index(ordinal).is_some_and(|ordinal| {
-                        native
-                            .design_entity_selection_operands
-                            .iter()
-                            .any(|operand| {
-                                design_stream(&operand.id) == native_stream
-                                    && operand.scope_record_index == group.scope_record_index
-                                    && operand.group_record_index == group.record_index
-                                    && operand.group_member_ordinal == ordinal
-                                    && operand.record_index() == *record_index
-                            })
-                    })
+                    id_from_index(ordinal)
+                        .is_some_and(|ordinal| selections.contains(&(key, ordinal, *record_index)))
                 });
         let has_exact_face_members = !group.members().is_empty()
             && group
@@ -260,15 +328,8 @@ pub(super) fn validate_operand_group_carriers<'a>(
                 .map(|member| &member.value)
                 .enumerate()
                 .all(|(ordinal, record_index)| {
-                    id_from_index(ordinal).is_some_and(|ordinal| {
-                        native.design_face_operands.iter().any(|operand| {
-                            design_stream(&operand.id) == native_stream
-                                && operand.scope_record_index == group.scope_record_index
-                                && operand.group_record_index() == Some(group.record_index)
-                                && operand.group_member_ordinal() == Some(ordinal)
-                                && operand.record_index() == *record_index
-                        })
-                    })
+                    id_from_index(ordinal)
+                        .is_some_and(|ordinal| faces.contains(&(key, ordinal, *record_index)))
                 });
         let has_exact_body_recipe_members = !group.members().is_empty()
             && group
@@ -278,14 +339,8 @@ pub(super) fn validate_operand_group_carriers<'a>(
                 .enumerate()
                 .all(|(ordinal, record_index)| {
                     id_from_index(ordinal).is_some_and(|ordinal| {
-                        native.design_body_recipe_operands.iter().any(|operand| {
-                            design_stream(&operand.id) == native_stream
-                                && operand.scope_record_index == group.scope_record_index
-                                && operand.owner.group() == Some((group.record_index, ordinal))
-                                && operand.record_index() == *record_index
-                                && body_recipe_operand_records
-                                    .contains(&(native_stream, operand.record_index()))
-                        })
+                        bodies.contains(&(key, ordinal, *record_index))
+                            && body_recipe_operand_records.contains(&(native_stream, *record_index))
                     })
                 });
         let has_exact_topology_recipe_members = !group.members().is_empty()
@@ -335,15 +390,9 @@ pub(super) fn validate_operand_group_carriers<'a>(
                 .iter()
                 .map(|member| &member.value)
                 .all(|record_index| {
-                    native
-                        .design_construction_operand_groups
-                        .iter()
-                        .any(|member| {
-                            design_stream(&member.id) == native_stream
-                                && member.scope_record_index == group.scope_record_index
-                                && member.scope_reference_ordinal > group.scope_reference_ordinal
-                                && member.record_index == *record_index
-                        })
+                    last_ordinal
+                        .get(&(native_stream, group.scope_record_index, *record_index))
+                        .is_some_and(|ordinal| *ordinal > group.scope_reference_ordinal)
                 });
         let has_exact_trailing_carrier = group.frame.trailing_records().is_empty()
             || operand_identity_groups.contains(&(native_stream, group.record_index))

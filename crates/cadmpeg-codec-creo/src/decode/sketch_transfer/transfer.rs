@@ -17,7 +17,7 @@ use super::super::sketch::intersect::{
     resolved_trim_vertex_coordinates, trimmed_section_segment_geometry_with_missing_line,
 };
 use super::super::sketch::radii::{
-    resolved_section_radii, section_axis_reference_line_geometry, trim_segment_id,
+    section_axis_reference_line_geometry, section_radii_with_coordinates, trim_segment_id,
 };
 use super::super::sketch::skamp::section_segment_rows;
 use super::super::sketch_ids::{
@@ -33,17 +33,19 @@ use crate::decode::section::{Section, SectionCurve, SectionEntity, SectionFrame,
 use crate::decode::sketch_transfer::constraints::{
     native_section_segment_verhor_definition, reconcile_constraint_entity_references,
     reconcile_constraint_parameter_reference, reconcile_section_dimension_constraint,
-    section_dimension_constraints_with_losses, section_equation_axis_distance_constraints,
+    section_dimension_constraints_with_losses_resolved,
+    section_equation_axis_distance_constraints_resolved,
     section_equation_equal_distance_constraints,
     section_equation_function_five_scalar_equality_constraints,
-    section_equation_function_forty_two_midpoint_coordinate_constraints,
-    section_equation_function_six_distance_constraints,
+    section_equation_function_forty_two_midpoint_coordinate_constraints_resolved,
+    section_equation_function_six_distance_constraints_resolved,
     section_equation_function_sixteen_angle_difference_constraints,
-    section_equation_function_thirty_one_point_coordinate_constraints,
+    section_equation_function_thirty_one_point_coordinate_constraints_resolved,
     section_equation_native_constraints, section_equation_point_on_line_constraints,
-    section_equation_polar_distance_constraints, section_equation_radius_dimension_constraints,
-    section_equation_same_coordinate_constraints, section_equation_unsigned_distance_constraints,
-    section_segment_radius_constraints_for_emitted, section_segment_verhor_definition,
+    section_equation_polar_distance_constraints_resolved,
+    section_equation_radius_dimension_constraints, section_equation_same_coordinate_constraints,
+    section_equation_unsigned_distance_constraints, section_segment_radius_constraints_for_emitted,
+    section_segment_verhor_definition,
 };
 use crate::decode::sketch_transfer::identity::{
     ambiguous_section_segment_external_ids, materialized_saved_section_external_ids,
@@ -182,7 +184,7 @@ pub(in super::super) fn transfer_sketches(
                 points.insert(*point, [*u, *v]);
             }
         }
-        let radii = resolved_section_radii(ctx, definition)?;
+        let radii = section_radii_with_coordinates(definition, &variable_points);
         let missing_line_geometry = saved_section_missing_line_geometry(definition);
         let solved = collect_numeric_set(
             definition
@@ -662,7 +664,12 @@ pub(in super::super) fn transfer_sketches(
             )?;
         }
         for (mut constraint, offset, relation_index) in
-            section_dimension_constraints_with_losses(ctx, definition, &sketch_id, losses)?
+            section_dimension_constraints_with_losses_resolved(
+                &variable_points,
+                definition,
+                &sketch_id,
+                losses,
+            )?
         {
             let Some(relation) = definition
                 .relations
@@ -708,49 +715,58 @@ pub(in super::super) fn transfer_sketches(
             )?;
             admit_constraint_row(ctx, &mut constraints, constraint)?;
         }
-        let equation_constraints =
-            section_equation_axis_distance_constraints(ctx, definition, &sketch_id)?
-                .into_iter()
-                .chain(section_equation_unsigned_distance_constraints(
-                    definition, &sketch_id,
-                )?)
-                .chain(section_equation_point_on_line_constraints(
-                    definition, &sketch_id,
-                )?)
-                .chain(section_equation_same_coordinate_constraints(
-                    definition, &sketch_id,
-                )?)
-                .chain(
-                    section_equation_function_thirty_one_point_coordinate_constraints(
-                        ctx, definition, &sketch_id,
-                    )?,
-                )
-                .chain(
-                    section_equation_function_forty_two_midpoint_coordinate_constraints(
-                        ctx, definition, &sketch_id,
-                    )?,
-                )
-                .chain(section_equation_function_five_scalar_equality_constraints(
-                    definition, &sketch_id,
-                )?)
-                .chain(
-                    section_equation_function_sixteen_angle_difference_constraints(
-                        definition, &sketch_id,
-                    )?,
-                )
-                .chain(section_equation_radius_dimension_constraints(
-                    definition, &sketch_id,
-                )?)
-                .chain(section_equation_polar_distance_constraints(
-                    ctx, definition, &sketch_id,
-                )?)
-                .chain(section_equation_function_six_distance_constraints(
-                    ctx, definition, &sketch_id,
-                )?)
-                .chain(section_equation_equal_distance_constraints(
-                    definition, &sketch_id,
-                )?)
-                .collect::<Vec<_>>();
+        let equation_constraints = section_equation_axis_distance_constraints_resolved(
+            &variable_points,
+            definition,
+            &sketch_id,
+        )?
+        .into_iter()
+        .chain(section_equation_unsigned_distance_constraints(
+            definition, &sketch_id,
+        )?)
+        .chain(section_equation_point_on_line_constraints(
+            definition, &sketch_id,
+        )?)
+        .chain(section_equation_same_coordinate_constraints(
+            definition, &sketch_id,
+        )?)
+        .chain(
+            section_equation_function_thirty_one_point_coordinate_constraints_resolved(
+                &variable_points,
+                definition,
+                &sketch_id,
+            )?,
+        )
+        .chain(
+            section_equation_function_forty_two_midpoint_coordinate_constraints_resolved(
+                &variable_points,
+                definition,
+                &sketch_id,
+            )?,
+        )
+        .chain(section_equation_function_five_scalar_equality_constraints(
+            definition, &sketch_id,
+        )?)
+        .chain(
+            section_equation_function_sixteen_angle_difference_constraints(definition, &sketch_id)?,
+        )
+        .chain(section_equation_radius_dimension_constraints(
+            definition, &sketch_id,
+        )?)
+        .chain(section_equation_polar_distance_constraints_resolved(
+            &variable_points,
+            definition,
+            &sketch_id,
+        )?)
+        .chain(section_equation_function_six_distance_constraints_resolved(
+            &variable_points,
+            definition,
+            &sketch_id,
+        )?)
+        .chain(section_equation_equal_distance_constraints(
+            definition, &sketch_id,
+        )?)
+        .collect::<Vec<_>>();
         let equation_offsets =
             collect_numeric_set(equation_constraints.iter().map(|(_, offset)| *offset));
         let mut rejected_equation_offsets = BTreeSet::new();

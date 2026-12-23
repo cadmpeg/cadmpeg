@@ -8,6 +8,7 @@ mod sheet_metal;
 use cadmpeg_asm::brep::records::{BodyNativeKey, FaceNativeKey};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::{
     report::{
         check::{Check, Finding},
@@ -145,14 +146,19 @@ const OPTIONAL_ARENAS: &[&str] = &[
     "drawing_reference_tables",
     "drawing_record_issues",
     "pm_dc_pattern_operands",
+    "am_dc_constraints",
     "am_dc_feature_items",
+    "am_dc_work_axes",
+    "am_dc_work_planes",
+    "am_dc_work_points",
 ];
 
 pub(crate) fn validate_native(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.namespace("inventor") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(Vec::new());
     };
     let actual_arenas = namespace
@@ -1086,10 +1092,8 @@ fn validate_features_with_raw(
                     .map(|reference| reference.index()),
             )
             .chain(
-                feature
-                    .property_slots
-                    .iter()
-                    .map(|reference| reference.index()),
+                crate::feature::circpat::record_words(feature)
+                    .map(super::pmdc::PmDcReference::index),
             );
         if raw.get(&(
             feature.identity.segment_token.as_str(),
@@ -1221,6 +1225,23 @@ fn validate_features_with_raw(
                 point,
                 value,
             } => references.extend([transform.index(), point.index(), value.index()]),
+            PmDcFeaturePropertyKind::VariableFilletSet {
+                edges,
+                stations,
+                control,
+            } => references.extend([edges.index(), stations.index(), control.index()]),
+            PmDcFeaturePropertyKind::FilletStation {
+                point,
+                radius,
+                edge,
+            } => references.extend([point.index(), radius.index(), edge.index()]),
+            PmDcFeaturePropertyKind::FilletStations { items, extra } => references.extend(
+                items
+                    .references()
+                    .iter()
+                    .chain(extra.references())
+                    .map(|r| r.index()),
+            ),
             PmDcFeaturePropertyKind::FilletEdgeSet {
                 edges,
                 radius,
@@ -2639,7 +2660,8 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .iter()
         .map(|occurrence| occurrence.occurrence_id)
         .collect::<HashSet<_>>();
-    let actual_counts = joined_occurrence_counts(data);
+    let mut actual_counts = HashMap::new();
+    let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     let assembly_document = is_assembly_document(ir);
     for occurrence in data
         .ufrx
@@ -2647,10 +2669,10 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .iter()
         .filter(|occurrence| !occurrence.is_document_entry())
     {
-        let reference = crate::native::ufrx::resolve_occurrence_reference(
-            occurrence,
-            data.ufrx.external_references(),
-        );
+        let reference = resolve(occurrence);
+        if let Some(reference) = reference {
+            *actual_counts.entry(reference.reference_id).or_insert(0_u64) += 1;
+        }
         if reference.is_none()
             || (assembly_document && !assembly_ids.contains(&occurrence.occurrence_id))
         {
@@ -2681,6 +2703,7 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
 }
 
 fn joined_occurrence_counts(data: &NativeData) -> HashMap<u32, u64> {
+    let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     let mut counts = HashMap::new();
     for occurrence in data
         .ufrx
@@ -2688,10 +2711,7 @@ fn joined_occurrence_counts(data: &NativeData) -> HashMap<u32, u64> {
         .iter()
         .filter(|occurrence| !occurrence.is_document_entry())
     {
-        if let Some(reference) = crate::native::ufrx::resolve_occurrence_reference(
-            occurrence,
-            data.ufrx.external_references(),
-        ) {
+        if let Some(reference) = resolve(occurrence) {
             *counts.entry(reference.reference_id).or_default() += 1;
         }
     }
@@ -2862,16 +2882,28 @@ fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
 }
 
 /// The assembly design scope against the one the typed grounding records
-/// project: the same occurrences, grounding, and unproduced bodies.
+/// project: the same occurrences, grounding, and unproduced bodies. A history
+/// or a user parameter states the scope without grounding, and the history
+/// adds the roots and current states.
 pub(crate) fn assembly_scope_findings(
     ir: &CadIr,
     grounded: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 ) -> Vec<Finding> {
-    let expected = crate::design_v11::assembly::scope(ir, grounded);
-    if expected
-        .as_ref()
-        .is_ok_and(|expected| ir.design.scopes.as_slice() == expected.as_slice())
-    {
+    let authored = !ir.design.parameters.is_empty()
+        || ir.design.scopes.iter().any(|scope| !scope.roots.is_empty());
+    let matches = match (
+        crate::design_v11::assembly::scope_for(ir, grounded, authored),
+        ir.design.scopes.as_slice(),
+    ) {
+        (Ok(None), []) => true,
+        (Ok(Some(expected)), [scope]) => {
+            scope.definition == expected.definition
+                && scope.occurrences == expected.occurrences
+                && scope.unproduced == expected.unproduced
+        }
+        _ => false,
+    };
+    if matches {
         return Vec::new();
     }
     vec![finding(

@@ -279,15 +279,14 @@ pub fn edges(value: &Value, rows: &[Row]) -> Vec<Vec<usize>> {
 
 /// Retain a set of rows while preserving arena order.
 pub fn retain(value: &mut Value, rows: &[Row], keep: &BTreeSet<usize>) {
-    let arenas: BTreeSet<&str> = rows.iter().map(|row| row.arena.as_str()).collect();
-    for arena in arenas {
-        let retained: BTreeSet<usize> = keep
-            .iter()
-            .filter_map(|index| {
-                let row = &rows[*index];
-                (row.arena == arena).then_some(row.index)
-            })
-            .collect();
+    let mut arenas: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        let retained = arenas.entry(&row.arena).or_default();
+        if keep.contains(&index) {
+            retained.insert(row.index);
+        }
+    }
+    for (arena, retained) in arenas {
         if let Some(values) = value.pointer_mut(arena).and_then(Value::as_array_mut) {
             let mut index = 0;
             values.retain(|_| {
@@ -453,14 +452,14 @@ impl Bundle {
             .into_iter()
             .map(|arena| {
                 let values = value.pointer(&arena).unwrap_or(&Value::Null);
+                let mut size = ByteCount(0);
+                json::to_writer(&mut size, values).map_err(CodecError::malformed)?;
                 Ok(ManifestEntry {
                     description: format!("{} records", arena.rsplit('/').next().unwrap_or("arena")),
                     arena: NonBlankString::new(arena.trim_start_matches('/').replace('/', "."))
                         .ok_or_else(|| CodecError::malformed("an arena address is blank"))?,
                     rows: u64_from_index(values.as_array().map_or(0, Vec::len)),
-                    serialized_bytes: u64_from_index(
-                        json::to_vec(values).map_err(CodecError::malformed)?.len(),
-                    ),
+                    serialized_bytes: u64_from_index(size.0),
                 })
             })
             .collect::<Result<_, CodecError>>()?;
@@ -470,6 +469,18 @@ impl Bundle {
 
 #[cfg(test)]
 mod tests;
+
+/// Counts the bytes written into it.
+struct ByteCount(usize);
+impl std::io::Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 /// Compact JSON kept from the pretty JSON text written into it: the bytes
 /// outside string literals, less spaces and line feeds.

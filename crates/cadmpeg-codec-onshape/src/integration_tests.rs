@@ -23,6 +23,7 @@ mod native_operation;
 mod permissive;
 mod pipeline;
 mod projection;
+mod region_arrangement;
 mod regions;
 mod rereview;
 mod restated_exactness;
@@ -35,6 +36,7 @@ mod snapshot;
 mod source_operands;
 mod split;
 mod surface;
+mod surface_extrude;
 mod sweep;
 mod thin_scope;
 mod thin_wall;
@@ -52,3 +54,7 @@ mod sketch_text;
 mod plain_queries;
 
 mod evaluations;
+
+mod symmetric_bound;
+
+mod parameter_values;

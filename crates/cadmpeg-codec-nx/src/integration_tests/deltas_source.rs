@@ -60,11 +60,19 @@ fn decoded(
 }
 
 fn findings(ir: &CadIr, source: Option<&SourceFidelity>) -> Vec<Finding> {
-    with_decode_context(|ctx| <NxCodec as CodecBackend>::validate_native(ctx, ir, source)).unwrap()
+    with_decode_context(|ctx| {
+        <NxCodec as CodecBackend>::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            ir,
+            source,
+        )
+    })
+    .unwrap()
 }
 
 fn edit(ir: &mut CadIr, arena: &str, change: impl FnOnce(&mut Vec<Value>)) {
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+    let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx"));
     let mut records = namespace.arena_as::<Value>(arena).unwrap();
     change(&mut records);
     with_decode_context(|ctx| namespace.set_arena(ctx, arena, &records)).unwrap();
@@ -106,7 +114,7 @@ fn deltas_round_trip_compares_inflated_source_at_nonzero_container_offset() {
     assert!(retained.offset() > 0);
     assert_eq!(retained.data(), Some(bytes.as_slice()));
     assert_eq!(
-        ir.native.namespace("nx").unwrap().arenas()[INSTANCES].len(),
+        ir.native.namespace_any("nx").unwrap().arenas()[INSTANCES].len(),
         2
     );
     let json = ir.to_canonical_json().unwrap();
@@ -129,7 +137,7 @@ fn canonical_identity_order_does_not_replace_physical_declaration_and_instance_o
     }
     let (ir, _, fidelity) = decoded(&[stream(&payload)]);
     let reopened = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
-    let namespace = reopened.native.namespace("nx").unwrap();
+    let namespace = reopened.native.namespace_any("nx").unwrap();
     for arena in [SCHEMAS, INSTANCES] {
         let offsets = namespace.arenas()[arena]
             .iter()
@@ -211,7 +219,7 @@ fn coherent_schema_edits_preserving_declaration_digest_fail_source_comparison() 
 fn custom_schema_name_description_and_extra_fields_are_authenticated() {
     let (original, _, fidelity) = decoded(&[custom_stream()]);
     assert_eq!(
-        original.native.namespace("nx").unwrap().arenas()[INSTANCES].len(),
+        original.native.namespace_any("nx").unwrap().arenas()[INSTANCES].len(),
         1
     );
     for key in ["custom_name", "custom_description", "extra"] {
@@ -254,7 +262,7 @@ fn deleting_an_ordinary_instance_or_standalone_prefix_schema_is_detected() {
 #[test]
 fn deleting_every_record_for_one_stream_is_detected_from_retained_streams() {
     let (mut ir, _, fidelity) = decoded(&[body_stream(), custom_stream()]);
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+    let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx"));
     for (arena, records) in namespace.arenas_mut() {
         if arena.as_str().starts_with("parasolid_deltas_") {
             records.retain(|record| record.fields().unwrap()["stream_ordinal"] != 1);
@@ -327,7 +335,7 @@ fn unavailable_source_is_reported_once_for_each_claimed_stream() {
 fn an_empty_deltas_claim_has_no_source_finding() {
     let (mut ir, _, fidelity) = decoded(&[body_stream()]);
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
         .arenas_mut()
         .retain(|arena, _| !arena.as_str().starts_with("parasolid_deltas_"));
     assert!(findings(&ir, None).is_empty());
@@ -343,7 +351,9 @@ fn changed_retained_bytes_and_complete_to_stopped_edits_fail_comparison() {
     let mut edited_fidelity = fidelity.clone();
     replace_bytes(
         &mut edited_fidelity,
-        RetainedBytes::Inline { data: changed },
+        RetainedBytes::Inline {
+            data: changed.into(),
+        },
     );
     source_error(&ir, &edited_fidelity);
 
@@ -358,7 +368,9 @@ fn changed_retained_bytes_and_complete_to_stopped_edits_fail_comparison() {
     let mut edited_fidelity = fidelity;
     replace_bytes(
         &mut edited_fidelity,
-        RetainedBytes::Inline { data: changed },
+        RetainedBytes::Inline {
+            data: changed.into(),
+        },
     );
     source_error(&edited_ir, &edited_fidelity);
 }
@@ -380,7 +392,7 @@ fn stopped_owner_reports_prefix_scope_and_authenticates_the_residual_suffix() {
         .message
         .contains(&format!("offset {stop} (UnsupportedPacket)")));
     *bytes.last_mut().unwrap() ^= 1;
-    replace_bytes(&mut fidelity, RetainedBytes::Inline { data: bytes });
+    replace_bytes(&mut fidelity, RetainedBytes::Inline { data: bytes.into() });
     source_error(&ir, &fidelity);
 }
 
@@ -507,7 +519,7 @@ fn metadata_values_digests_identity_and_complete_record_sets_are_authenticated()
 fn metadata_claim_alone_enrolls_the_stream_and_all_seven_arenas() {
     let (mut ir, _, fidelity) = decoded(&[metadata_stream()]);
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
         .arenas_mut()
         .retain(|arena, _| !arena.as_str().starts_with("parasolid_deltas_") || arena == METADATA);
     structurally_valid(&ir);
@@ -520,7 +532,7 @@ fn a_pmark_xmt_with_remainder_word_0x8000_is_refused() {
     let (ir, _, _) = decoded(&[bytes.clone()]);
     let metadata = ir
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .unwrap()
         .arena_as::<Value>(METADATA)
         .unwrap();
@@ -534,7 +546,7 @@ fn a_pmark_xmt_with_remainder_word_0x8000_is_refused() {
     let (changed, _, _) = decoded(&[bytes]);
     let changed_rows = changed
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .unwrap()
         .arena_as::<Value>(METADATA)
         .unwrap();
@@ -593,7 +605,7 @@ fn workspace_nodes_extract_compare_and_reload_for_plain_and_embedded_bases() {
         bytes.extend([0, 2, 0, 0, 0, 1, 0, 9, b'W']);
         let bytes = test_pmarks::complete(bytes);
         let (ir, _, fidelity) = decoded(&[bytes]);
-        let namespace = ir.native.namespace("nx").unwrap();
+        let namespace = ir.native.namespace_any("nx").unwrap();
         let schemas = namespace.arena_as::<Value>(SCHEMAS).unwrap();
         let schema = schemas
             .iter()

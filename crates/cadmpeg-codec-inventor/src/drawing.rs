@@ -296,8 +296,8 @@ pub(crate) fn inventory<'a>(
                             "drawing metadata reference count exceeds its payload",
                         )
                     })?;
-                let mut entries = ctx.alloc_filled(
-                    bounded.get(),
+                let mut entries = ctx.alloc_filled_bounded(
+                    bounded,
                     None,
                     "retain drawing metadata reference records",
                 )?;
@@ -469,9 +469,11 @@ pub(crate) fn inventory<'a>(
         }
         let mut admitted =
             ctx.alloc_filled(eligible.len(), false, "validate drawing record references")?;
-        for (accepted, record) in admitted.iter_mut().zip(&eligible) {
-            *accepted =
-                references::record_links_are_valid(record, &inventory.reference_tables, &eligible);
+        {
+            let valid = references::link_validator(&inventory.reference_tables, &eligible);
+            for (accepted, record) in admitted.iter_mut().zip(&eligible) {
+                *accepted = valid(record);
+            }
         }
         for (record, accepted) in eligible.into_iter().zip(admitted) {
             if accepted {

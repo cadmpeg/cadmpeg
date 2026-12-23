@@ -14,14 +14,17 @@ use assembly::{validate_component_occurrences, validate_joint_activations};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use construction_operands::{
     validate_construction_operand_groups, validate_construction_operand_identities,
+    validate_unclosed_operand_groups,
 };
 use design_records::{
     validate_act, validate_body_bindings, validate_body_bounds, validate_configurations,
-    validate_design_intent_failures, validate_feature_timelines, validate_mesh_features,
+    validate_design_intent_failures, validate_feature_timelines, validate_inline_meshes,
+    validate_mesh_features,
 };
 use dimensions::{
     validate_dimension_annotation_frames, validate_dimension_companion_recipes,
@@ -74,6 +77,7 @@ mod work_geometry;
 mod body_ownership;
 mod chamfer_sets;
 mod dimensions;
+mod documents;
 mod emboss;
 mod extrude_operands;
 mod images;
@@ -109,10 +113,11 @@ fn native_edge_recipe_faces(native: &native::F3dNative) -> history::edge_recipe_
 
 fn reload_native_arena<T: serde::de::DeserializeOwned>(
     decode: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     name: &str,
 ) -> Result<Vec<T>, CodecError> {
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(Vec::new());
     };
     if !ir.fragment {
@@ -140,6 +145,7 @@ fn reload_native_arena<T: serde::de::DeserializeOwned>(
 /// borrows it for the duration of a [`validate_native`] call.
 struct Ctx<'a, 'd> {
     decode: &'a DecodeContext<'d>,
+    token: NativeToken,
     indexes: std::sync::Arc<Indexes<'a>>,
 }
 
@@ -151,6 +157,8 @@ impl<'a> std::ops::Deref for Ctx<'a, '_> {
 }
 
 struct Indexes<'a> {
+    /// The ASM histories of each document.
+    documents: documents::DocumentHistories<'a>,
     recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
     /// The decoded document, for model-side body, face, and edge identity.
     ir: &'a CadIr,
@@ -210,9 +218,10 @@ fn push_constant_finding(
     });
 }
 
-/// Report an operand whose stored frame conforms to its format but whose
-/// members the decoder does not type. The document keeps the operand native,
-/// so the finding does not refuse it.
+/// Report an unread selection operand: an operand whose stored frame conforms
+/// to its format but whose members the decoder does not type, or a
+/// construction operand group whose frame does not close. The finding does
+/// not refuse the document.
 fn push_unread_operand_finding(
     findings: &mut Vec<Finding>,
     check: Check,
@@ -233,7 +242,12 @@ impl<'a, 'd> Ctx<'a, 'd> {
     /// Build every shared index over `native` up front. All builds are pure and
     /// emit no findings, so their eager construction does not affect the
     /// observable finding order.
-    fn new(ir: &'a CadIr, native: &'a native::F3dNative, decode: &'a DecodeContext<'d>) -> Self {
+    fn new(
+        ir: &'a CadIr,
+        native: &'a native::F3dNative,
+        decode: &'a DecodeContext<'d>,
+        token: NativeToken,
+    ) -> Self {
         let records_by_index = native
             .design_record_headers
             .iter()
@@ -345,7 +359,9 @@ impl<'a, 'd> Ctx<'a, 'd> {
             .collect::<std::collections::HashMap<_, _>>();
         Ctx {
             decode,
+            token,
             indexes: std::sync::Arc::new(Indexes {
+                documents: documents::DocumentHistories::new(&native.asm_histories),
                 recipe_tags: crate::design::decode::dimension_frames::RecipeTags::new(
                     &native.persistent_subentity_tags,
                 ),
@@ -377,18 +393,78 @@ impl<'a, 'd> Ctx<'a, 'd> {
     }
 }
 
-/// Validate the `f3d` native namespace of `ir` against its decoded IR.
+pub(crate) fn has_retained_source_image(source: Option<&cadmpeg_ir::SourceFidelity>) -> bool {
+    let Some(source) = source else {
+        return false;
+    };
+    source
+        .retained_record(crate::ids::FILE_SOURCE_IMAGE_ID)
+        .is_some_and(|record| record.data().is_some())
+        || source.retained_records().iter().any(|(id, record)| {
+            record.data().is_some()
+                && id
+                    .as_str()
+                    .strip_prefix("f3d:")
+                    .is_some_and(|rest| rest.ends_with("@file:source-image#0"))
+        })
+}
+
+fn has_compacted_member(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
+    fn member_key(id: &str) -> Option<&str> {
+        id.strip_prefix("f3d:")
+            .and_then(|rest| rest.split_once('@').map(|(key, _)| key))
+    }
+    let mut all_members = crate::history_records::fast_map::FastSet::default();
+    let mut full_members = crate::history_records::fast_map::FastSet::default();
+    for (arena, records) in namespace.arenas() {
+        let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str());
+        for record in records {
+            if let Some(key) = member_key(record.id()) {
+                all_members.insert(key);
+                if never_linked {
+                    full_members.insert(key);
+                }
+            }
+        }
+    }
+    full_members.len() < all_members.len()
+}
+
+/// Validate the `f3d` native namespace of `ir` without a retained source image.
+#[cfg(test)]
 pub(crate) fn validate_native(
     decode: &DecodeContext<'_>,
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    validate_native_with_source(
+        decode,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        ir,
+        None,
+    )
+}
+
+/// Validate the `f3d` native namespace of `ir` against its decoded IR.
+/// Cross-arena checks that require omitted source-backed arenas are skipped
+/// only when `source` actually retains inline source-image bytes.
+pub(crate) fn validate_native_with_source(
+    decode: &DecodeContext<'_>,
+    token: NativeToken,
+    ir: &CadIr,
+    source: Option<&cadmpeg_ir::SourceFidelity>,
+) -> Result<Vec<Finding>, CodecError> {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(Vec::new());
     };
+    let may_omit_arenas =
+        native::F3dNative::is_namespace_compacted(namespace) || has_compacted_member(namespace);
+    let compacted_with_source =
+        !ir.fragment && has_retained_source_image(source) && may_omit_arenas;
     let loaded = if ir.fragment {
         native::F3dNative::load_fragment(decode, namespace)
     } else {
-        native::F3dNative::load_inner(decode, namespace).map(|native| (native, Vec::new()))
+        native::F3dNative::load_with_options(decode, namespace, may_omit_arenas)
+            .map(|native| (native, Vec::new()))
     };
     let (native, skipped) = match loaded.map_err(CodecError::from) {
         Ok(native) => native,
@@ -404,7 +480,7 @@ pub(crate) fn validate_native(
             }]);
         }
     };
-    let mut findings = validate_loaded(decode, ir, &native)?;
+    let mut findings = validate_loaded(decode, token, ir, &native, compacted_with_source)?;
     findings.extend(skipped.into_iter().map(|reason| Finding {
         rule: cadmpeg_ir::rule_name!("f3d/validate.skipped-native-arena-row"),
         check: Check::FragmentSkipped,
@@ -418,63 +494,113 @@ pub(crate) fn validate_native(
 
 fn validate_loaded(
     decode: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     native: &native::F3dNative,
+    compacted_with_source: bool,
 ) -> Result<Vec<Finding>, CodecError> {
     type Group<'a> = &'a (dyn Fn(&Ctx, &mut Vec<Finding>) -> Result<(), CodecError> + Sync);
-    let ctx = Ctx::new(ir, native, decode);
-    let mut findings = crate::scene::validate(&native.display_poses, &ir.model);
-    for operation in &native.cam_operations {
-        if !native
-            .cam_setups
-            .iter()
-            .any(|setup| setup.id == operation.setup)
-        {
-            push_constant_finding(
-                &mut findings,
-                Check::NativeLinks,
-                "CAM operation names no native setup",
-                Some(operation.id.to_string()),
-            );
+    let ctx = Ctx::new(ir, native, decode, token);
+    let mut findings = if compacted_with_source {
+        Vec::new()
+    } else {
+        let mut findings = crate::scene::validate(&native.display_poses, &ir.model);
+        for operation in &native.cam_operations {
+            if !native
+                .cam_setups
+                .iter()
+                .any(|setup| setup.id == operation.setup)
+            {
+                push_constant_finding(
+                    &mut findings,
+                    Check::NativeLinks,
+                    "CAM operation names no native setup",
+                    Some(operation.id.to_string()),
+                );
+            }
+            if operation
+                .tool
+                .as_ref()
+                .is_some_and(|id| !native.cam_tools.iter().any(|tool| tool.id == *id))
+            {
+                push_constant_finding(
+                    &mut findings,
+                    Check::NativeLinks,
+                    "CAM operation names no native tool",
+                    Some(operation.id.to_string()),
+                );
+            }
         }
-        if operation
-            .tool
-            .as_ref()
-            .is_some_and(|id| !native.cam_tools.iter().any(|tool| tool.id == *id))
-        {
-            push_constant_finding(
-                &mut findings,
-                Check::NativeLinks,
-                "CAM operation names no native tool",
-                Some(operation.id.to_string()),
-            );
-        }
-    }
+        findings
+    };
 
-    let mut expected_face_operands = if ir.fragment {
-        reload_native_arena(decode, ir, "design_face_operands")?
+    let mut expected_face_operands = if compacted_with_source {
+        Vec::new()
+    } else if ir.fragment {
+        reload_native_arena(decode, token, ir, "design_face_operands")?
     } else {
         native.design_face_operands.clone()
     };
-    let scope_histories = history::scope_histories::bind_scope_histories(
-        &native.design_parameter_scopes,
-        &native.design_body_bindings,
-        &native.design_body_recipe_operands,
-        native_edge_recipe_faces(native),
-        &native.asm_histories,
-        &mut Vec::new(),
-    );
-    // discarded-value: the decoder reported these losses when it bound the operands.
-    let _ = history::face_operand_history::bind_face_operand_history_candidates(
-        decode,
-        &mut expected_face_operands,
-        &native.design_parameter_scopes,
-        &native.design_construction_operand_groups,
-        &native.construction_recipes,
-        history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-        &scope_histories,
-    )?;
-    let groups: &[Group<'_>] = &[
+    let scope_histories = if compacted_with_source {
+        HashMap::new()
+    } else {
+        let scope_histories = ctx.documents.scope_histories(native);
+        expected_face_operands = ctx.documents.bind(
+            expected_face_operands,
+            |operand| &operand.id,
+            |operands, histories| {
+                // discarded-value: the decoder reported these losses when it bound the operands.
+                let _ = history::face_operand_history::bind_face_operand_history_candidates(
+                    decode,
+                    operands,
+                    &native.design_parameter_scopes,
+                    &native.design_construction_operand_groups,
+                    &native.construction_recipes,
+                    history::binding_histories::BindingHistories::Shared(histories),
+                    &scope_histories,
+                )?;
+                Ok::<_, CodecError>(())
+            },
+        )?;
+        scope_histories
+    };
+    let surviving_groups: &[Group<'_>] = &[
+        &|ctx, findings| {
+            validate_configurations(ctx, findings);
+            validate_design_intent_failures(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_face_source_groups(ctx, findings);
+            validate_parameter_owners(ctx, findings);
+            validate_parameter_companions(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_parameters(ctx, findings);
+            validate_entity_headers(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_sketch_geometry_identities(ctx, findings);
+            validate_sketch_relation_owners(ctx, findings);
+            validate_sketch_relations(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_body_links(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_subentity_tags(ctx, findings);
+            Ok(())
+        },
+        &|ctx, findings| {
+            validate_history_graphs(ctx, findings);
+            Ok(())
+        },
+    ];
+    let full_only_groups: &[Group<'_>] = &[
         &|ctx, findings| {
             validate_act(ctx, findings)?;
             validate_body_bindings(ctx, findings)?;
@@ -485,14 +611,13 @@ fn validate_loaded(
             images::validate_canvas_images(ctx, findings);
             images::validate_decal_images(ctx, findings);
             validate_mesh_features(ctx, findings);
+            validate_inline_meshes(ctx, findings);
             Ok(())
         },
         &|ctx, findings| {
             validate_component_occurrences(ctx, findings);
             validate_joint_activations(ctx, findings);
             validate_xref_placement_sources(ctx, findings)?;
-            validate_configurations(ctx, findings);
-            validate_design_intent_failures(ctx, findings);
             validate_feature_timelines(ctx, findings)?;
             Ok(())
         },
@@ -506,6 +631,7 @@ fn validate_loaded(
             path_pattern::validate(ctx, findings);
             validate_extrude_selection_groups(ctx, findings);
             validate_construction_operand_groups(ctx, findings);
+            validate_unclosed_operand_groups(ctx, findings);
             validate_path_feature_operand_roles(ctx, findings);
             extrude_operands::validate_extrude_parameter_operands(ctx, findings);
             Ok(())
@@ -629,10 +755,7 @@ fn validate_loaded(
             Ok(())
         },
         &|ctx, findings| {
-            validate_face_source_groups(ctx, findings);
             validate_sketch_placements(ctx, findings);
-            validate_parameter_owners(ctx, findings);
-            validate_parameter_companions(ctx, findings);
             Ok(())
         },
         &|ctx, findings| {
@@ -650,37 +773,19 @@ fn validate_loaded(
             );
             Ok(())
         },
-        &|ctx, findings| {
-            validate_parameters(ctx, findings);
-            validate_entity_headers(ctx, findings);
-            Ok(())
-        },
-        &|ctx, findings| {
-            validate_sketch_relations(ctx, findings);
-            validate_sketch_geometry_identities(ctx, findings);
-            validate_sketch_relation_owners(ctx, findings);
-            Ok(())
-        },
-        &|ctx, findings| {
-            validate_body_links(ctx, findings);
-            Ok(())
-        },
-        &|ctx, findings| {
-            validate_subentity_tags(ctx, findings);
-            Ok(())
-        },
-        &|ctx, findings| {
-            validate_history_graphs(ctx, findings);
-            Ok(())
-        },
     ];
+    let mut groups: Vec<Group<'_>> = surviving_groups.to_vec();
+    if !compacted_with_source {
+        groups.extend_from_slice(full_only_groups);
+    }
     let workers = cadmpeg_core::parallelism();
     let mut done = 0;
     if !ir.fragment && workers > 1 {
         let indexes = &ctx.indexes;
-        let results = decode.fork_each(workers, groups, |local, group| {
+        let results = decode.fork_each(workers, &groups, |local, group| {
             let ctx = Ctx {
                 decode: local,
+                token,
                 indexes: std::sync::Arc::clone(indexes),
             };
             let mut findings = Vec::new();
