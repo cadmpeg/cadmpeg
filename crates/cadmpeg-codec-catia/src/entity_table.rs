@@ -6,7 +6,8 @@ use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use crate::value_block;
-use crate::wire::tokens::compact_atom;
+use crate::wire::proxy::{identity as proxy_identity, ProxyForm, PROXY_LEAD};
+use crate::wire::tokens::{compact_atom, compact_prefix};
 
 /// One source-schema selector in a complete `7C06` definition prefix.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,65 +42,6 @@ pub(crate) enum NumericPairSlot {
         /// Byte offset within the `7C07` payload.
         offset: usize,
     },
-}
-
-/// Prefix atom of one complete schema-selected `Range` interval.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum RangeIntervalPrefix {
-    /// One compact atom with its exact serialized width.
-    Compact {
-        /// Decoded compact-atom value.
-        value: u32,
-        /// Stored width, one or two bytes.
-        width: u8,
-    },
-    /// Exact fixed-width `80 <word:u32le>` form.
-    EscapedWord {
-        /// Stored little-endian word.
-        word: u32,
-    },
-}
-
-/// One slot in a complete schema-selected `Range` interval.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum RangeIntervalSlot {
-    /// `E6` followed by one finite IEEE-754 binary64 value.
-    Binary64 {
-        /// Exact stored bits.
-        bits: u64,
-        /// Byte offset of `E6` within the complete `7C07` payload.
-        offset: usize,
-    },
-    /// `E8`: the value 0.0 with no payload.
-    ZeroLiteral {
-        /// Byte offset of `E8` within the complete `7C07` payload.
-        offset: usize,
-    },
-}
-
-impl RangeIntervalSlot {
-    /// The slot's binary64 bits; `E8` is 0.0.
-    pub(crate) fn bits(&self) -> u64 {
-        match self {
-            Self::Binary64 { bits, .. } => *bits,
-            Self::ZeroLiteral { .. } => 0.0_f64.to_bits(),
-        }
-    }
-}
-
-/// Complete encoded value selected by a source-schema entry named `Range`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct RangeInterval {
-    /// Atom preceding the fixed range type frame.
-    pub(crate) prefix: RangeIntervalPrefix,
-    /// Source-ordered lower and upper slots. An absent pair uses one of the
-    /// no-slot productions.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_slots"
-    )]
-    pub(crate) slots: Option<[RangeIntervalSlot; 2]>,
 }
 
 /// One item in an embedded numeric value packet.
@@ -204,27 +146,28 @@ pub(crate) enum ReferenceSignatureInstruction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "ReferenceSignatureWire", into = "ReferenceSignatureWire")]
 pub(crate) struct ReferenceSignature {
-    references: ConsecutiveReferences,
+    fields: ConsecutiveFields,
     prefix: ReferenceSignaturePrefix,
     tokens: Vec<ReferenceSignatureToken>,
     signature_offset: usize,
-    second_reference_offset: usize,
+    second_field_offset: usize,
 }
 
-/// Consecutive fixed-width reference identities.
+/// One-based catalog ordinals of the wide field tokens in front of the
+/// signature and of the value after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ConsecutiveReferences(u32);
+pub(crate) struct ConsecutiveFields(u32);
 
-impl ConsecutiveReferences {
-    /// Consecutive references starting at the supplied identity.
+impl ConsecutiveFields {
+    /// Consecutive ordinals starting at `first`.
     pub(crate) fn new(first: u32) -> Option<Self> {
         first.checked_add(1).map(|_| Self(first))
     }
-    /// First reference identity.
+    /// One-based catalog ordinal of the signature field.
     pub(crate) fn first(self) -> u32 {
         self.0
     }
-    /// Second reference identity.
+    /// One-based catalog ordinal of the field after the signature.
     pub(crate) fn second(self) -> u32 {
         self.0 + 1
     }
@@ -294,17 +237,13 @@ impl ReferenceSignatureToken {
 }
 
 impl ReferenceSignature {
-    /// Consecutive reference identities.
-    pub(crate) fn references(&self) -> ConsecutiveReferences {
-        self.references
+    /// One-based catalog ordinal of the signature field.
+    pub(crate) fn first_field(&self) -> u32 {
+        self.fields.first()
     }
-    /// First reference identity.
-    pub(crate) fn first_reference(&self) -> u32 {
-        self.references.first()
-    }
-    /// Second reference identity.
-    pub(crate) fn second_reference(&self) -> u32 {
-        self.references.second()
+    /// One-based catalog ordinal of the field after the signature.
+    pub(crate) fn second_field(&self) -> u32 {
+        self.fields.second()
     }
     /// Exact signature text.
     pub(crate) fn signature(&self) -> String {
@@ -322,9 +261,9 @@ impl ReferenceSignature {
     pub(crate) fn signature_offset(&self) -> usize {
         self.signature_offset
     }
-    /// Byte offset of the second reference marker within the value payload.
-    pub(crate) fn second_reference_offset(&self) -> usize {
-        self.second_reference_offset
+    /// Byte offset of the second field token within the value payload.
+    pub(crate) fn second_field_offset(&self) -> usize {
+        self.second_field_offset
     }
     /// Source-ordered signature instructions.
     pub(crate) fn signature_program(&self) -> Vec<ReferenceSignatureInstruction> {
@@ -352,8 +291,8 @@ impl ReferenceSignature {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ReferenceSignatureWire {
-    /// First fixed-width reference.
-    first_reference: u32,
+    /// One-based catalog ordinal of the signature field.
+    first_field: u32,
     /// Variable compact atom preceding the nested signature frame.
     #[serde(default)]
     prefix: ReferenceSignaturePrefix,
@@ -365,23 +304,23 @@ pub(crate) struct ReferenceSignatureWire {
     /// Byte offset of the first signature byte within the `7C07` payload.
     #[serde(default)]
     signature_offset: usize,
-    /// Second fixed-width reference.
-    second_reference: u32,
-    /// Byte offset of the second reference marker within the `7C07` payload.
+    /// One-based catalog ordinal of the field after the signature.
+    second_field: u32,
+    /// Byte offset of the second field token within the `7C07` payload.
     #[serde(default)]
-    second_reference_offset: usize,
+    second_field_offset: usize,
 }
 
 impl From<ReferenceSignature> for ReferenceSignatureWire {
     fn from(value: ReferenceSignature) -> Self {
         Self {
-            first_reference: value.first_reference(),
-            second_reference: value.second_reference(),
+            first_field: value.first_field(),
+            second_field: value.second_field(),
             prefix: value.prefix(),
             signature: value.signature(),
             signature_program: value.signature_program(),
             signature_offset: value.signature_offset,
-            second_reference_offset: value.second_reference_offset(),
+            second_field_offset: value.second_field_offset(),
         }
     }
 }
@@ -389,10 +328,10 @@ impl From<ReferenceSignature> for ReferenceSignatureWire {
 impl TryFrom<ReferenceSignatureWire> for ReferenceSignature {
     type Error = &'static str;
     fn try_from(wire: ReferenceSignatureWire) -> Result<Self, Self::Error> {
-        let references = ConsecutiveReferences::new(wire.first_reference)
-            .ok_or("first_reference has no consecutive successor")?;
-        if wire.second_reference != references.second() {
-            return Err("second_reference must follow first_reference");
+        let fields = ConsecutiveFields::new(wire.first_field)
+            .ok_or("first_field has no consecutive successor")?;
+        if wire.second_field != fields.second() {
+            return Err("second_field must follow first_field");
         }
         wire.signature_offset
             .checked_add(wire.signature.len())
@@ -406,14 +345,14 @@ impl TryFrom<ReferenceSignatureWire> for ReferenceSignature {
             return Err("signature_program disagrees with signature and signature_offset");
         }
         Ok(Self {
-            references,
+            fields,
             prefix: wire.prefix,
             tokens: program
                 .into_iter()
                 .map(ReferenceSignatureToken::from)
                 .collect(),
             signature_offset: wire.signature_offset,
-            second_reference_offset: wire.second_reference_offset,
+            second_field_offset: wire.second_field_offset,
         })
     }
 }
@@ -936,11 +875,7 @@ pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMa
 fn parse_candidate_runs(data: &[u8]) -> Vec<Vec<EntityRecordCandidates>> {
     let mut roots = Vec::new();
     let mut enclosing_end = 0usize;
-    for pos in data
-        .windows(2)
-        .enumerate()
-        .filter_map(|(pos, marker)| (marker == [0x7c, 0x05]).then_some(pos))
-    {
+    for pos in memchr::memmem::find_iter(data, &[0x7c, 0x05]) {
         let Some(total_len) =
             View::u32_le_at(data, pos + 2).and_then(|len| usize::try_from(len).ok())
         else {
@@ -1116,8 +1051,21 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
             identities,
         });
     }
+    if lead == PROXY_LEAD {
+        let (entity_id, body_end) = proxy_identity(data.get(pos + 6..end)?, ProxyForm::COMPACT)?;
+        return Some(EntityRecordCandidates {
+            pos,
+            total_len,
+            lead,
+            layout: EntityRecordLayout::Inline,
+            identities: vec![EntityIdentityCandidate {
+                delimiter: pos + 6 + body_end - 5,
+                entity_id,
+            }],
+        });
+    }
     if total_len < 19
-        || lead > 0x02
+        || !matches!(lead, 0x00 | 0x01 | 0x02 | 0x07)
         || data.get(pos.checked_add(7)?..pos.checked_add(9)?)? != [0x7c, 0x06]
     {
         return None;
@@ -1135,7 +1083,10 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
     if value_len_usize < 6 || value_end > end {
         return None;
     }
-    let identities = identity_candidates(data, definition_start, definition_end, true);
+    let identities = compact_prefix_identity(data, definition_start, definition_end).map_or_else(
+        || identity_candidates(data, definition_start, definition_end, true),
+        |identity| vec![identity],
+    );
     if data.get(definition_end..definition_end.checked_add(2)?)? != [0x7c, 0x07] {
         return None;
     }
@@ -1148,6 +1099,27 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
             value_end,
         },
         identities,
+    })
+}
+
+/// The only identity of a nested definition that opens with a compact prefix.
+///
+/// When the byte after the prefix is `EA` and the nonzero identity after it
+/// still lies in the definition frame, that delimiter is the record's only
+/// identity. A later `EA` is not a delimiter.
+fn compact_prefix_identity(
+    data: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<EntityIdentityCandidate> {
+    let (_, _, at) = compact_prefix(data.get(..end)?, start)?;
+    if data.get(at) != Some(&0xea) || at.checked_add(5)? > end {
+        return None;
+    }
+    let entity_id = View::u32_le_at(data, at + 1)?;
+    (entity_id != 0).then_some(EntityIdentityCandidate {
+        delimiter: at,
+        entity_id,
     })
 }
 
@@ -1308,7 +1280,7 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
         if payload.first() != Some(&0x32) {
             return None;
         }
-        let first_reference = View::u32_le_at(payload, 1)?;
+        let first_field = View::u32_le_at(payload, 1)?;
         let (prefix_atom, mut at) = one_byte_atom(payload, 5)?;
         let prefix = match prefix_atom {
             2 => ReferenceSignaturePrefix::Atom2,
@@ -1351,13 +1323,13 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
             return None;
         }
         at = signature_end + 1;
-        let second_reference_offset = at;
+        let second_field_offset = at;
         if payload.get(at) != Some(&0x32) {
             return None;
         }
-        let second_reference = View::u32_le_at(payload, at + 1)?;
-        let references = ConsecutiveReferences::new(first_reference)?;
-        if references.second() != second_reference {
+        let second_field = View::u32_le_at(payload, at + 1)?;
+        let fields = ConsecutiveFields::new(first_field)?;
+        if fields.second() != second_field {
             return None;
         }
         let (closing_atom, next) = one_byte_atom(payload, at + 5)?;
@@ -1396,11 +1368,11 @@ pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSigna
             .map(ReferenceSignatureToken::from)
             .collect::<Vec<_>>();
         Some(ReferenceSignature {
-            references,
+            fields,
             prefix,
             tokens,
             signature_offset,
-            second_reference_offset,
+            second_field_offset,
         })
     }
 }
@@ -1413,85 +1385,15 @@ fn one_byte_atom(data: &[u8], at: usize) -> Option<(u32, usize)> {
     }
 }
 
-/// Parse one complete encoded value selected by a source-schema `Range`
-/// entry. `start` begins after the selector word and `end` is the next
-/// catalog-valid selector or the `7C07` payload end.
-#[must_use]
-pub(crate) fn parse_range_interval(
-    payload: &[u8],
-    start: usize,
-    end: usize,
-) -> Option<RangeInterval> {
-    let bytes = payload.get(start..end)?;
-    let (prefix, mut at) = if bytes.first() == Some(&0x80) && bytes.get(5) == Some(&0xe8) {
-        (
-            RangeIntervalPrefix::EscapedWord {
-                word: View::u32_le_at(bytes, 1)?,
-            },
-            5,
-        )
-    } else {
-        let (value, next) = compact_atom(bytes, 0)?;
-        (
-            RangeIntervalPrefix::Compact {
-                value,
-                width: u8::try_from(next).ok()?,
-            },
-            next,
-        )
-    };
-    (bytes.get(at) == Some(&0xe8)).then_some(())?;
-    let (type_atom, next) = compact_atom(bytes, at + 1)?;
-    (type_atom == 3848 && bytes.get(next) == Some(&0x37)).then_some(())?;
-    let body_at = next.checked_add(1)?;
-    let slots = if bytes.get(body_at) == Some(&0xfe) {
-        at = body_at;
-        None
-    } else {
-        let (layout, next) = one_byte_atom(bytes, body_at)?;
-        at = next;
-        match layout {
-            1 => None,
-            3 => {
-                let (value, next) = one_byte_atom(bytes, at)?;
-                (value == 1).then_some(())?;
-                at = next;
-                let mut read_slot = || {
-                    let offset = start + at;
-                    match *bytes.get(at)? {
-                        0xe6 => {
-                            let scalar_end = at.checked_add(9)?;
-                            let bits = View::u64_le_at(bytes, at + 1)?;
-                            f64::from_bits(bits).is_finite().then_some(())?;
-                            at = scalar_end;
-                            Some(RangeIntervalSlot::Binary64 { bits, offset })
-                        }
-                        0xe8 => {
-                            at += 1;
-                            Some(RangeIntervalSlot::ZeroLiteral { offset })
-                        }
-                        _ => None,
-                    }
-                };
-                Some([read_slot()?, read_slot()?])
-            }
-            _ => return None,
-        }
-    };
-    (!bytes[at..].is_empty() && bytes[at..].iter().all(|byte| *byte == 0xfe)).then_some(())?;
-    Some(RangeInterval { prefix, slots })
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_definition_schema_selectors, parse_numeric_pair, parse_range_interval,
-        parse_reference_signature, unique_monotone_run, value_packets, DefinitionSchemaSelector,
-        EntityBody, EntityIdentityCandidate, EntityRecord, EntityRecordCandidates,
-        EntityRecordLayout, EntityValuePacket, NumericPacketItem, NumericPair, NumericPairSlot,
-        PathCount, RangeInterval, RangeIntervalPrefix, RangeIntervalSlot, ReferenceSignature,
-        ReferenceSignatureInstruction, ReferenceSignaturePrefix, ReferenceSignatureSymbol,
-        ReferenceSignatureWire,
+        parse_definition_schema_selectors, parse_numeric_pair, parse_reference_signature,
+        unique_monotone_run, value_packets, DefinitionSchemaSelector, EntityBody,
+        EntityIdentityCandidate, EntityRecord, EntityRecordCandidates, EntityRecordLayout,
+        EntityValuePacket, NumericPacketItem, NumericPair, NumericPairSlot, PathCount,
+        ReferenceSignature, ReferenceSignatureInstruction, ReferenceSignaturePrefix,
+        ReferenceSignatureSymbol, ReferenceSignatureWire,
     };
     use crate::value_block;
 
@@ -1685,6 +1587,138 @@ mod tests {
     }
 
     #[test]
+    fn compact_prefix_selects_the_identity_before_a_later_ea() {
+        let suffix = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
+        let mut records = record_with_definition_suffix(&[0x10, 0x0c, 0x76, 0x6f], 21, &suffix);
+        records.extend(record_with_definition_suffix(
+            &[0x00, 0x08, 0x32, 0x02, 0x00, 0x00, 0x00, 0xea],
+            22,
+            &suffix,
+        ));
+
+        let runs = parse_runs(&records);
+        let [run] = runs.as_slice() else {
+            panic!("one compact-prefix entity-table run");
+        };
+        assert_eq!(
+            run.iter()
+                .map(|record| record.entity_id)
+                .collect::<Vec<_>>(),
+            [21, 22]
+        );
+        assert_eq!(nested_body(&run[0]).1, [0x10, 0x0c, 0x76, 0x6f]);
+        assert_eq!(
+            nested_body(&run[1]).1,
+            [0x00, 0x08, 0x32, 0x02, 0x00, 0x00, 0x00, 0xea]
+        );
+        assert_eq!(nested_body(&run[0]).3, suffix);
+    }
+
+    #[test]
+    fn fixed_field_payload_is_not_a_compact_prefix_identity() {
+        let mut prefix = vec![0x00, 0x08, 0xfe, 0xf6, 0xea];
+        prefix.extend(100_u32.to_le_bytes());
+        prefix.resize(2 + 18, 0);
+        let bytes = record_with_definition_suffix(&prefix, 22, &[0x80, 0xaa]);
+
+        let runs = parse_runs(&bytes);
+        let [run] = runs.as_slice() else {
+            panic!("one entity-table run");
+        };
+        assert_eq!(run[0].entity_id, 22);
+        assert_eq!(nested_body(&run[0]).1, prefix);
+    }
+
+    #[test]
+    fn disallowed_compact_flags_leave_a_later_ea_ambiguous() {
+        let suffix = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
+        assert!(parse_runs(&record_with_definition_suffix(
+            &[0x00, 0x02, 0x76, 0x6f],
+            21,
+            &suffix,
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn inline_body_does_not_use_the_compact_prefix_identity() {
+        let tail = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
+        assert!(parse_runs(&inline_record(&[0x00, 0x00, 0x76, 0x6f], 21, &tail)).is_empty());
+    }
+
+    #[test]
+    fn nested_lead_07_joins_the_entity_table_run() {
+        let mut records = record(&[0x11], 1);
+        let mut middle = record(&[0x12], 2);
+        middle[6] = 0x07;
+        records.extend(middle);
+        records.extend(record(&[0x13], 3));
+
+        let runs = parse_runs(&records);
+        let [run] = runs.as_slice() else {
+            panic!("one run including the lead-07 record");
+        };
+        assert_eq!(
+            run.iter()
+                .map(|record| record.entity_id)
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(run[1].lead, 0x07);
+    }
+
+    #[test]
+    fn nested_lead_08_does_not_join_the_entity_table_run() {
+        let mut records = record(&[0x11], 1);
+        let mut middle = record(&[0x12], 2);
+        middle[6] = 0x08;
+        records.extend(middle);
+        records.extend(record(&[0x13], 3));
+
+        let runs = parse_runs(&records);
+        assert_eq!(runs.len(), 2);
+        assert!(runs.iter().all(|run| run.len() == 1));
+        assert_eq!(
+            runs.iter().map(|run| run[0].entity_id).collect::<Vec<_>>(),
+            [1, 3]
+        );
+    }
+
+    /// The bytes of a stamp can hold the identity delimiter.
+    #[test]
+    fn a_proxy_record_joins_the_run_with_its_one_identity() {
+        let proxy = |stamp: &[u8], entity_id: u32| {
+            let mut bytes = vec![0x7c, 0x05, 0, 0, 0, 0, 0x08, 0x38, 0x39];
+            bytes.extend_from_slice(stamp);
+            bytes.extend([0x85, 0x80, 0xea, 1, 0, 0, 0xea]);
+            bytes.extend(entity_id.to_le_bytes());
+            bytes.extend([0xfe, 0x81, 0xea, 9, 0, 0, 0]);
+            let length = u32::try_from(bytes.len()).expect("bounded inline test record");
+            bytes[2..6].copy_from_slice(&length.to_le_bytes());
+            bytes
+        };
+        let mut stamp = vec![0xfe, 0xf6];
+        stamp.extend([0xea; 16]);
+        let records = [
+            record(&[0x11], 1),
+            proxy(&[], 2),
+            proxy(&stamp, 3),
+            proxy(&[0x80, 0xea, 7, 0, 0, 0x5b], 4),
+            record(&[0x12], 5),
+        ]
+        .concat();
+        let runs = parse_runs(&records);
+        let [run] = runs.as_slice() else {
+            panic!("one entity-table run");
+        };
+        let identities = run
+            .iter()
+            .map(|record| record.entity_id)
+            .collect::<Vec<_>>();
+        assert_eq!(identities, [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
     fn entity_table_does_not_descend_into_contained_records() {
         let nested = record(&[0x22], 90);
         let mut outer = record(&[0x11], 89);
@@ -1771,99 +1805,9 @@ mod tests {
         assert_eq!(parse_numeric_pair(&opaque), None);
     }
 
-    #[test]
-    fn range_interval_decodes_nullable_bounds_and_exact_offsets() {
-        let mut payload = vec![
-            0x32, 0x23, 1, 0, 0, 0x87, 0xe8, 0xe0, 0x07, 0x37, 0x83, 0x81,
-        ];
-        payload.push(0xe6);
-        payload.extend_from_slice(&(-0.2032_f64).to_bits().to_le_bytes());
-        payload.push(0xe6);
-        payload.extend_from_slice(&0.2032_f64.to_bits().to_le_bytes());
-        payload.extend_from_slice(&[0xfe, 0xfe]);
-
-        assert_eq!(
-            parse_range_interval(&payload, 5, payload.len()),
-            Some(RangeInterval {
-                prefix: RangeIntervalPrefix::Compact { value: 7, width: 1 },
-                slots: Some([
-                    RangeIntervalSlot::Binary64 {
-                        bits: (-0.2032_f64).to_bits(),
-                        offset: 12,
-                    },
-                    RangeIntervalSlot::Binary64 {
-                        bits: 0.2032_f64.to_bits(),
-                        offset: 21,
-                    },
-                ]),
-            })
-        );
-    }
-
-    #[test]
-    fn range_interval_decodes_escaped_prefix_and_unset_bounds() {
-        let payload = [
-            0x32, 0x23, 1, 0, 0, 0x80, 0x6e, 0x89, 1, 0, 0xe8, 0xe0, 0x07, 0x37, 0x83, 0x81, 0xe8,
-            0xe8, 0xfe, 0xfe,
-        ];
-
-        assert_eq!(
-            parse_range_interval(&payload, 5, payload.len()),
-            Some(RangeInterval {
-                prefix: RangeIntervalPrefix::EscapedWord { word: 100_718 },
-                slots: Some([
-                    RangeIntervalSlot::ZeroLiteral { offset: 16 },
-                    RangeIntervalSlot::ZeroLiteral { offset: 17 },
-                ]),
-            })
-        );
-    }
-
-    #[test]
-    fn range_interval_requires_the_complete_selected_value() {
-        let valid = [0x82, 0xe8, 0xe0, 0x07, 0x37, 0x81, 0xfe];
-        assert_eq!(
-            parse_range_interval(&valid, 0, valid.len()),
-            Some(RangeInterval {
-                prefix: RangeIntervalPrefix::Compact { value: 2, width: 1 },
-                slots: None,
-            })
-        );
-        for malformed in [
-            &valid[..6],
-            &[0x82, 0xe8, 0xe0, 0x08, 0x37, 0x81, 0xfe],
-            &[0x82, 0xe8, 0xe0, 0x07, 0x37, 0x82, 0xfe],
-        ] {
-            assert_eq!(parse_range_interval(malformed, 0, malformed.len()), None);
-        }
-    }
-
-    #[test]
-    fn range_interval_decodes_short_no_slot_body() {
-        let valid = [0x82, 0xe8, 0xe0, 0x07, 0x37, 0xfe, 0xfe];
-        assert_eq!(
-            parse_range_interval(&valid, 0, valid.len()),
-            Some(RangeInterval {
-                prefix: RangeIntervalPrefix::Compact { value: 2, width: 1 },
-                slots: None,
-            })
-        );
-        let missing_terminator = [0x82, 0xe8, 0xe0, 0x07, 0x37];
-        assert_eq!(
-            parse_range_interval(&missing_terminator, 0, missing_terminator.len()),
-            None
-        );
-        let trailing_non_terminator = [0x82, 0xe8, 0xe0, 0x07, 0x37, 0xfe, 0x81];
-        assert_eq!(
-            parse_range_interval(&trailing_non_terminator, 0, trailing_non_terminator.len()),
-            None
-        );
-    }
-
-    /// The complete reference-signature production the fixture payload carries.
     fn complete_reference_signature_wire() -> ReferenceSignatureWire {
         ReferenceSignatureWire {
-            first_reference: 207,
+            first_field: 207,
             prefix: ReferenceSignaturePrefix::Atom2,
             signature: "2(E,0(E,4))".to_owned(),
             signature_program: vec![
@@ -1895,8 +1839,8 @@ mod tests {
                 ReferenceSignatureInstruction::CloseCall { offset: 22 },
             ],
             signature_offset: 12,
-            second_reference: 208,
-            second_reference_offset: 24,
+            second_field: 208,
+            second_field_offset: 24,
         }
     }
 
@@ -1945,12 +1889,12 @@ mod tests {
     }
 
     #[test]
-    fn reference_signature_wire_rejects_a_second_reference_that_does_not_follow_the_first() {
+    fn reference_signature_wire_rejects_a_second_field_that_does_not_follow_the_first() {
         let mut wire = complete_reference_signature_wire();
-        wire.second_reference += 1;
+        wire.second_field += 1;
         assert_eq!(
             ReferenceSignature::try_from(wire),
-            Err("second_reference must follow first_reference")
+            Err("second_field must follow first_field")
         );
     }
 
@@ -2021,7 +1965,7 @@ mod tests {
         let program = super::reference_signature_program("2(E#A(E,3)-0(T))", 12)
             .expect("complete descriptor program");
         let signature = super::ReferenceSignature {
-            references: super::ConsecutiveReferences::new(207).expect("consecutive"),
+            fields: super::ConsecutiveFields::new(207).expect("consecutive"),
             prefix: super::ReferenceSignaturePrefix::Atom2,
             tokens: program
                 .iter()
@@ -2029,7 +1973,7 @@ mod tests {
                 .map(super::ReferenceSignatureToken::from)
                 .collect(),
             signature_offset: 12,
-            second_reference_offset: 0,
+            second_field_offset: 0,
         };
         let qualifier_count = program
             .iter()
@@ -2373,6 +2317,3 @@ mod tests {
         );
     }
 }
-
-// Each optional key below names itself in whatever it refuses.
-cadmpeg_core::named_optional_field!(deserialize_slots, [RangeIntervalSlot; 2], "slots");

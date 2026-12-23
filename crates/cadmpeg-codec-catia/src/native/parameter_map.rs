@@ -7,8 +7,11 @@ use cadmpeg_ir::hash::finite_json::to_json_value;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
+use crate::families::b5::graph::{object_frame, object_frame_lead};
 use crate::families::b5::parameter_map::{self, SampledParameterMap};
-use crate::wire::records::{ConsolidatedRecord, SourceExtent};
+use crate::wire::records::{
+    consolidated_frame_lead, parse_consolidated_record, ConsolidatedRecord, SourceExtent,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "ParameterMapWire")]
@@ -84,10 +87,13 @@ pub(super) fn derive(
                 0
             };
             while position < data.len() {
+                let lead = data[position];
+                if !object_frame_lead(lead) && !consolidated_frame_lead(lead, false) {
+                    position += 1;
+                    continue;
+                }
                 let source_offset = logical_start + position;
-                if let Some((end, family, class, object_id)) =
-                    crate::families::b5::graph::object_frame(data, position)
-                {
+                if let Some((end, family, class, object_id)) = object_frame(data, position) {
                     if family == 0xa8 && class == 0x25 && data[position + 1] == 0x03 {
                         let payload = &data[position + 11..end];
                         if let Some(map) = parameter_map::parse(payload) {
@@ -106,9 +112,7 @@ pub(super) fn derive(
                     position = end;
                     continue;
                 }
-                if let Some(record) =
-                    crate::wire::records::parse_consolidated_record(data, position, data.len())
-                {
+                if let Some(record) = parse_consolidated_record(data, position, data.len()) {
                     if let Some(range) = record.range() {
                         position = range.end;
                         continue;

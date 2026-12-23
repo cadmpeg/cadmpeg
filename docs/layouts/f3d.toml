@@ -27973,7 +27973,7 @@ name = "ordinal_prefix"
 offset = 44
 type = "u16"
 source = "spec"
-anchor = "The u16 ordinal prefix is at offset 44"
+anchor = "The byte `isGroundToParent` is at offset 44"
 
 [[record.field]]
 name = "occurrence_ordinal"
@@ -48821,7 +48821,7 @@ name = "local_component_occurrence_attributed_ordinal"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
 kind = "byte"
 section = "3.1"
-anchor = "Two prefix bytes, the u32 one-based occurrence ordinal"
+anchor = "The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal"
 size = 6
 note = "Offsets are relative to the ordinal prefix after the attribute run."
 
@@ -48830,14 +48830,14 @@ name = "ordinal_prefix"
 offset = 0
 type = "u16"
 source = "spec"
-anchor = "Two prefix bytes, the u32 one-based occurrence ordinal"
+anchor = "The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal"
 
 [[record.field]]
 name = "occurrence_ordinal"
 offset = 2
 type = "u32"
 source = "spec"
-anchor = "Two prefix bytes, the u32 one-based occurrence ordinal"
+anchor = "The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal"
 
 [[record]]
 name = "local_component_occurrence_attributed_marked_ordinal"
@@ -48853,14 +48853,14 @@ name = "ordinal_prefix"
 offset = 0
 type = "u16"
 source = "spec"
-anchor = "Two prefix bytes, the u32 one-based occurrence ordinal"
+anchor = "The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal"
 
 [[record.field]]
 name = "occurrence_ordinal"
 offset = 2
 type = "u32"
 source = "spec"
-anchor = "Two prefix bytes, the u32 one-based occurrence ordinal"
+anchor = "The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal"
 
 [[record.field]]
 name = "guid_marker"
