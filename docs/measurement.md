@@ -45,6 +45,12 @@ Without `--evaluation` or `--config`, a scope whose current state is not `curren
 warning: the current state of {scope} has status {status}; the measured geometry may not reflect the design; pass --reject-stale to refuse it
 ```
 
+### Library entry points
+
+`body_boxes(ir)` gives the box of each body of the current model. `state_body_boxes(ir, records)` gives the box of each body of a resolved state, in the order of `records.bodies`, with the same readings and pass allowance. `state_document(ir, records)` gives the document that pass reads: the state's records under the tolerances of `ir`. `Measurer` measures the other body quantities of the state on it, such as volume.
+
+These boxes have the state's `Body.transform` applied and are in the space of the state's records. Occurrence placements and the state's poses are not applied. The state document holds no occurrences and no display state. `--evaluation` applies the poses to the occurrences of the document, which `--occurrence` and `--instances` read.
+
 ## Value object
 
 Every quantity is a tagged JSON object; inapplicable quantities are omitted.
@@ -207,7 +213,7 @@ Each coedge resolves its parameter-plane image from the first applicable source:
 
 1. A pole segment (degenerate coedge whose vertex lies at a carrier singularity).
 2. Its pcurve uses, selecting the first candidate interval whose ends match within `max(allowance, pcurve_fit_tol)` from the use range, pcurve range, trim range, edge interval/negation, pcurve domain, or Newton recovery. Closed coedges align their departure tangent with the 3D curve when available; reversed chains emit `boundary.pcurve-order`.
-3. Its 3D curve interval inverted onto the carrier.
+3. Its 3D curve interval inverted onto the carrier. On an analytic carrier, the parameter velocity is the derivative of the inversion at the curve point, so the image closes where the curve stands off the surface within tolerance.
 
 When both a pcurve and a 3D curve exist, Gauss-Kronrod node images must follow the 3D curve monotonically within `max(allowance, pcurve_fit_tol)`; otherwise evaluation fails with `boundary.pcurve-curve-mismatch`. `coedges[].uv_source` records the chosen source. Curve-less edges derive length and bounding box from their first coedge's pcurve mapped through its surface.
 

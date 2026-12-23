@@ -693,7 +693,7 @@ fn compact_plane_scalar_suffix_corners_take_signed_world_coordinates() {
 
     assert_eq!(
         slots.iter().map(|slot| slot.0).collect::<Vec<_>>(),
-        [1.0, -2.0, 1.0, 4.0, -8.0, 1.0, -4.0, 8.0, 0.0].map(Some)
+        [1.0, 2.0, 1.0, 4.0, -8.0, 1.0, -4.0, 8.0, 0.0].map(Some)
     );
 }
 
@@ -1469,6 +1469,47 @@ fn named_prototype_radius_decodes_unit_literal() {
 }
 
 #[test]
+fn named_prototype_radius_decodes_below_one_literal() {
+    let mut payload = b"srf_prim_ptr(cylinder)\0\xe0\x01radius\0".to_vec();
+    payload.extend_from_slice(&[0x04, 0xf1, 0xf7, 0x0e]);
+
+    let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
+
+    assert_eq!(
+        records[0].field("radius").map(|field| &field.value),
+        Some(&SurfaceNamedValue::ScalarSequence(vec![f64::from_bits(
+            0x3fef_ffff_ffff_ffff
+        )]))
+    );
+}
+
+#[test]
+fn named_torus_local_system_decodes_general_rotation_matrix() {
+    let mut payload = b"srf_prim_ptr(torus)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
+    payload.extend_from_slice(&[
+        0x0f, 0x18, 0xe4, 0x18, 0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18,
+    ]);
+    payload.extend_from_slice(b"\xe0\x02radius1\0\x0f\xe0\x02radius2\0\x0f\xe3");
+
+    let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
+
+    let Some(SurfaceNamedValue::ScalarArray(array)) =
+        records[0].field("local_sys").map(|field| &field.value)
+    else {
+        panic!("complete torus local system");
+    };
+    let values: Vec<_> = array
+        .values()
+        .iter()
+        .map(|value| value.expect("finite slot"))
+        .collect();
+    assert_eq!(
+        values,
+        vec![1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    );
+}
+
+#[test]
 fn named_prototype_radius_decodes_lattice_form() {
     // Lattice prefix `23` is form 0 for leading byte `3e`; its seven payload
     // bytes complete the double `1e-5`, as in the inline radius suffix lane.
@@ -1915,6 +1956,32 @@ fn plane_local_system_withholds_symmetric_ambiguous_rotation() {
     assert!(losses[0]
         .message
         .contains("multiple angular rotation sign assignments reproduce the envelope extrema"));
+}
+
+#[test]
+fn standard_plane_envelope_reads_41_as_negative_like_the_angular_stream() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 1, 0, 0]);
+    let body = [
+        0x41, 0xe0, 0, 0, 0, 0, 0, 0,    // u0 = -0.5
+        0x18, // v0 = 0
+        0x28, 0xe0, 0, 0, 0, 0, 0, 0,    // u1 = 0.5
+        0x0f, // v1 = 1
+        0x18, 0x18, 0x18, 0x0f, 0x0f, 0x0f,
+    ];
+    payload.extend_from_slice(&body);
+    payload.extend_from_slice(&[0xf7, 0x0c, 0xe3]);
+    let envelopes = plane_envelopes(&payload);
+    assert_eq!(envelopes.len(), 1);
+    let crate::surface::PlaneEnvelope::Standard { bounds_2d, .. } = &envelopes[0].envelope else {
+        panic!("standard envelope");
+    };
+    assert_eq!(bounds_2d[0][0], Some(-0.5));
+    assert_eq!(bounds_2d[1][0], Some(0.5));
+    let angular = crate::scalar::sheet_frames::envelope(&body, &scalar::ScalarCache::default())
+        .expect("angular envelope");
+    assert_eq!(angular[0], -0.5);
+    assert_eq!(angular[2], 0.5);
 }
 
 #[test]

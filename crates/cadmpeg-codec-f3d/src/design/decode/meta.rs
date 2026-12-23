@@ -1655,7 +1655,7 @@ pub(crate) fn decode_feature_timelines(
             bytes,
             type_guids_by_entity: &type_guids_by_entity,
         };
-        let tails = super::item_tail::ItemTails::new(&meta, bytes, &type_guids_by_entity)?;
+        let tails = super::item_tail::ItemTails::new(&meta, bytes, &type_guids_by_entity);
         let mut source_ordinal = 0_u32;
         for (type_ordinal, design_type) in meta
             .types

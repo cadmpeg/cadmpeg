@@ -196,21 +196,31 @@ impl fmt::Display for Check {
 #[serde(transparent)]
 pub struct RuleName(Cow<'static, str>);
 
-impl RuleName {
-    /// The name `name`.
-    ///
-    /// # Panics
-    ///
-    /// Panics where `name` does not have the grammar of a rule name; in a
-    /// constant, as [`rule_name!`](crate::rule_name) builds it, the crate
-    /// does not build.
+/// A static name with the grammar of a rule name.
+/// [`rule_name!`](crate::rule_name) builds one.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct StaticRuleName(&'static str);
+
+impl StaticRuleName {
+    /// Admit a static rule name, returning `None` where `name` does not have
+    /// the grammar of a rule name.
     #[must_use]
-    pub const fn from_static(name: &'static str) -> Self {
-        assert!(
-            is_rule_name(name.as_bytes()),
-            "a rule name is [<codec>/]<area>.<detail>"
-        );
-        Self(Cow::Borrowed(name))
+    pub const fn new(name: &'static str) -> Option<Self> {
+        if is_rule_name(name.as_bytes()) {
+            Some(Self(name))
+        } else {
+            None
+        }
+    }
+}
+
+impl RuleName {
+    /// The name that `proof` admits.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn from_proof(proof: StaticRuleName) -> Self {
+        Self(Cow::Borrowed(proof.0))
     }
 
     /// The name as text.
@@ -331,7 +341,12 @@ pub struct Ruled<'a> {
 #[macro_export]
 macro_rules! rule_name {
     ($name:literal) => {
-        const { $crate::report::check::RuleName::from_static($name) }
+        const {
+            match $crate::report::check::StaticRuleName::new($name) {
+                Some(proof) => $crate::report::check::RuleName::from_proof(proof),
+                None => panic!("a rule name is [<codec>/]<area>.<detail>"),
+            }
+        }
     };
 }
 

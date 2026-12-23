@@ -16,6 +16,7 @@ use std::fmt;
 
 use self::loss::DecodeLossCode;
 use crate::document::CadIr;
+use crate::native::NativeToken;
 use crate::report::{
     check::Finding,
     decode::{Coverage, DecodeReport, DecodeTransfer, TransferLedger},
@@ -160,6 +161,7 @@ pub struct DecodeResult {
     report: DecodeReport,
     source_fidelity: SourceFidelity,
     rendering: Option<crate::hash::Rendering>,
+    bounds_clean: bool,
 }
 
 /// A decode refused by the caller's [`Strictness`], bound to the loss in its
@@ -510,6 +512,7 @@ impl DecodeResult {
             report: DecodeReport::from_body(classification, body),
             source_fidelity,
             rendering: None,
+            bounds_clean: false,
         })
     }
 
@@ -682,10 +685,12 @@ impl DecodeResult {
                 )));
         }
         let Some(rendering) = digest.map_err(CodecError::from)? else {
+            self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
             return Ok(());
         };
         self.source_fidelity.content_digest = Some(rendering.content_digest());
-        if spool.is_some() && measured.records.is_empty() && measured.outside.is_empty() {
+        self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
+        if spool.is_some() && self.bounds_clean {
             self.rendering = Some(rendering);
         }
         Ok(())
@@ -797,6 +802,14 @@ impl DecodeResult {
         self.rendering.as_ref()
     }
 
+    /// Whether the decode's canonical-bounds walk succeeded with no records or
+    /// outside values past a bound, letting a streaming CADIR write skip a
+    /// duplicate bounds walk on the unchanged document.
+    #[must_use]
+    pub fn bounds_clean(&self) -> bool {
+        self.bounds_clean
+    }
+
     /// Consume into IR, report, and source fidelity.
     pub fn into_parts(self) -> (CadIr, DecodeReport, SourceFidelity) {
         (self.ir, self.report, self.source_fidelity)
@@ -825,6 +838,7 @@ pub trait CodecBackend {
     /// comparing native metadata with source bytes and report skipped scopes.
     fn validate_native(
         _ctx: &DecodeContext<'_>,
+        _token: NativeToken,
         _ir: &CadIr,
         _source: Option<&SourceFidelity>,
     ) -> Result<Vec<Finding>, CodecError> {
@@ -833,6 +847,7 @@ pub trait CodecBackend {
 
     /// Replace source text while retaining codec-owned lexical constraints.
     fn repro_redactions(
+        _token: NativeToken,
         _ir: &CadIr,
     ) -> Result<std::collections::BTreeMap<String, String>, CodecError> {
         Ok(std::collections::BTreeMap::new())
@@ -885,7 +900,12 @@ pub trait CodecBackend {
     /// Implemented by each codec; never called by the CLI or registry. The
     /// [`Codec::decode`] wrapper acquires the root and finalizes the
     /// context around this call.
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError>;
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError>;
 
     /// Records into `decoded` the codec digests (§3.1, Rule B) that this
     /// codec's writer compares a document with. The wrapper calls it on the
@@ -894,6 +914,7 @@ pub trait CodecBackend {
     fn record_codec_digests(
         &self,
         _ctx: &DecodeContext<'_>,
+        _token: NativeToken,
         _decoded: &mut Decoded,
     ) -> Result<(), CodecError> {
         Ok(())
@@ -915,6 +936,7 @@ mod sealed {
 /// use cadmpeg_core::{CodecError, ReadSeek};
 /// use cadmpeg_core::decode::{DecodeContext, View};
 /// use cadmpeg_core::decode::InspectOptions;
+/// use cadmpeg_ir::native::NativeToken;
 /// use cadmpeg_ir::ContainerSummary;
 ///
 /// struct Rogue;
@@ -923,11 +945,12 @@ mod sealed {
 ///     fn detect_impl(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> { Ok(Confidence::No) }
 ///     fn inspect_impl(&self, _: &DecodeContext<'_>, _: View<'_>)
 ///         -> Result<ContainerSummary, CodecError> { panic!("never runs") }
-///     fn decode_impl(&self, _: &DecodeContext<'_>, _: View<'_>)
+///     fn decode_impl(&self, _: &DecodeContext<'_>, _: NativeToken, _: View<'_>)
 ///         -> Result<Decoded, CodecError> { panic!("never runs") }
 /// }
 /// impl Codec for Rogue {
 ///     fn id(&self) -> FormatId { cadmpeg_ir::format_id!("rogue") }
+///     fn native_token(&self) -> NativeToken { panic!("never runs") }
 ///     fn detect(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> { Ok(Confidence::No) }
 ///     fn validate_native(&self, _: &DecodeContext<'_>, _: &cadmpeg_ir::CadIr, _: Option<&cadmpeg_ir::SourceFidelity>)
 ///         -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
@@ -944,6 +967,11 @@ mod sealed {
 pub trait Codec: sealed::Sealed {
     /// Registry format namespace, [`CodecBackend::FORMAT`].
     fn id(&self) -> FormatId;
+
+    /// The token of this codec's own native namespace, for an entry point of
+    /// the codec outside this trait. A backend method takes the token as an
+    /// argument.
+    fn native_token(&self) -> NativeToken;
 
     /// Judge, from a leading byte prefix, whether this codec applies.
     fn detect(&self, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError>;
@@ -1018,6 +1046,10 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         C::FORMAT
     }
 
+    fn native_token(&self) -> NativeToken {
+        NativeToken::new(C::FORMAT)
+    }
+
     fn detect(&self, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
         self.detect_impl(ctx, prefix)
     }
@@ -1036,14 +1068,14 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         ir: &CadIr,
         source: Option<&SourceFidelity>,
     ) -> Result<Vec<Finding>, CodecError> {
-        C::validate_native(ctx, ir, source)
+        C::validate_native(ctx, self.native_token(), ir, source)
     }
 
     fn repro_redactions(
         &self,
         ir: &CadIr,
     ) -> Result<std::collections::BTreeMap<String, String>, CodecError> {
-        C::repro_redactions(ir)
+        C::repro_redactions(self.native_token(), ir)
     }
 
     fn inspect(
@@ -1105,11 +1137,12 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         strictness: &Strictness,
         digest: ContentDigest,
     ) -> Result<DecodeResult, DecodeFailure> {
+        let token = self.native_token();
         let arena = DecodeArena::new();
-        let mut decoded = ctx.with_arena(&arena, |ctx| self.decode_impl(ctx, root))?;
+        let mut decoded = ctx.with_arena(&arena, |ctx| self.decode_impl(ctx, token, root))?;
         drop(arena);
         if digest == ContentDigest::Record {
-            self.record_codec_digests(ctx, &mut decoded)?;
+            self.record_codec_digests(ctx, token, &mut decoded)?;
         }
         DecodeResult::from_decoded_with(ctx, decoded, C::FORMAT, strictness, digest)
     }

@@ -114,7 +114,7 @@ fn step_callback_keeps_the_parent_retention_budget_and_member_space() {
         panic!("the parent retention budget is exhausted")
     });
     assert!(matches!(
-        backend.decode_impl(&ctx, root),
+        backend.decode_impl(&ctx, cadmpeg_ir::codec::Codec::native_token(&backend), root),
         Err(CodecError::ResourceLimit(_))
     ));
 }

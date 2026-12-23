@@ -39,6 +39,9 @@ fn loft_groups_reject_lists_that_do_not_partition_the_groups() {
                 rail_groups,
                 closed_flag: None,
                 solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
             },
             &groups,
         )
@@ -77,7 +80,7 @@ fn loft_groups_reject_lists_that_do_not_partition_the_groups() {
             DesignExtrudeOperation::Cut,
             vec![703, 701],
             vec![702],
-            "a rail group has a role outside the rail roles",
+            "a rail or centerline group has a role outside the rail roles",
         ),
         (
             DesignExtrudeOperation::NewBody,

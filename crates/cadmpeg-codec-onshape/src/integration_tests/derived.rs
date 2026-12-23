@@ -1102,3 +1102,168 @@ fn refused_derived_reference_keeps_external_storage_without_retaining_studio() {
     assert!(source_settings.is_empty());
     validate(result);
 }
+
+#[test]
+fn namespace_derived_without_a_source_retains_an_imported_rollback() {
+    for placement in ["AT_ORIGIN", "AT_MATE_CONNECTOR"] {
+        let bytes = changed(&fixture("derived"), |path, value| {
+            if path == HOST {
+                let parameter = &mut value["features"][2]["parameters"][1];
+                parameter.as_object_mut().unwrap().remove("documentId");
+                parameter.as_object_mut().unwrap().remove("versionId");
+                parameter.as_object_mut().unwrap().remove("elementId");
+                parameter["namespace"] =
+                    json!("e444444444444444444444444::m555555555555555555555555");
+                value["features"][2]["parameters"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({
+                        "parameterId": "placement", "value": placement,
+                        "btType": "BTMParameterEnum-145"
+                    }));
+            }
+        });
+        let (model, report) = read(&bytes).unwrap();
+        let operation = crate::test_support::review::design_operation(&model.ir, "Derived");
+        assert_eq!(operation["kind"], "stored");
+        assert_eq!(operation["value"]["origin"]["kind"], "imported");
+        assert!(report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some("onshape/history.derived-link-severed")));
+        assert_eq!(
+            design_kinds(&model),
+            ["sketch", "extrude", "stored", "combine"]
+        );
+    }
+}
+
+#[test]
+fn captured_namespace_checks_element_and_microversion() {
+    for matching in [true, false] {
+        let bytes = changed(&fixture("derived"), |path, value| {
+            if path == HOST {
+                value["features"][2]["parameters"][1]["namespace"] =
+                    json!("e444444444444444444444444::m555555555555555555555555");
+                if matching {
+                    for key in ["documentId", "versionId", "elementId"] {
+                        value["features"][2]["parameters"][1]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove(key);
+                    }
+                }
+            }
+            if matching && path.starts_with(SOURCE_STUDIO) {
+                if value.get("document").is_some() {
+                    value["document"]["microversion"] = json!("555555555555555555555555");
+                }
+                for key in ["microversionId", "sourceMicroversion"] {
+                    if value.get(key).is_some() {
+                        value[key] = json!("555555555555555555555555");
+                    }
+                }
+            }
+        });
+        let (model, report) = read(&bytes).unwrap();
+        assert!(!report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some("onshape/history.derived-link-severed")));
+        if matching {
+            assert_eq!(
+                design_kinds(&model),
+                ["sketch", "extrude", "stored", "combine"]
+            );
+            assert!(!has_unsupported(&report), "{:?}", report.losses());
+        } else {
+            assert!(has_unsupported(&report), "{:?}", report.losses());
+        }
+    }
+}
+
+#[test]
+fn a_later_shell_names_the_frozen_derived_face_producer() {
+    let bytes = changed(&fixture("derived"), |path, value| {
+        if path == HOST {
+            let parameter = &mut value["features"][2]["parameters"][1];
+            for key in ["documentId", "versionId", "elementId"] {
+                parameter.as_object_mut().unwrap().remove(key);
+            }
+            parameter["namespace"] = json!("e444444444444444444444444::m555555555555555555555555");
+            value["features"][3]["featureType"] = json!("shell");
+            value["features"][3]["parameters"] = json!([
+                {"parameterId":"entities","queries":[{"deterministicIds":["opening"]}]},
+                {"parameterId":"thickness","expression":"0.5 mm"},
+                {"parameterId":"oppositeDirection","value":false}
+            ]);
+        }
+        if path == "partstudios/studio/bodydetails/3.json" {
+            value["bodies"][1]["faces"] = json!([{
+                "id":"opening", "type":"PLANE",
+                "surface":{"type":"PLANE", "origin":{"x":0.0,"y":0.0,"z":0.002},
+                    "normal":{"x":0.0,"y":0.0,"z":1.0}}
+            }]);
+        }
+    });
+    let (model, _) = read(&bytes).unwrap();
+    let operation = crate::test_support::review::design_operation(&model.ir, "Cut");
+    assert_eq!(operation["kind"], "shell");
+    let pick = &operation["value"]["removed"]["picks"]["value"][0];
+    assert_eq!(pick["native"]["value"]["value"], "opening");
+    assert_eq!(
+        pick["target"]["value"]["within"]["value"],
+        crate::reader::id("feature", "Derived")
+    );
+}
+
+#[test]
+fn incomplete_namespace_does_not_enable_a_frozen_import() {
+    for namespace in [
+        "",
+        "e444444444444444444444444",
+        "e444444444444444444444444::mshort",
+    ] {
+        let bytes = changed(&fixture("derived"), |path, value| {
+            if path == HOST {
+                let parameter = &mut value["features"][2]["parameters"][1];
+                for key in ["documentId", "versionId", "elementId"] {
+                    parameter.as_object_mut().unwrap().remove(key);
+                }
+                parameter["namespace"] = json!(namespace);
+            }
+        });
+        let (_, report) = read(&bytes).unwrap();
+        assert!(!report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some("onshape/history.derived-link-severed")));
+        assert!(has_unsupported(&report));
+    }
+}
+
+#[test]
+fn a_missing_source_whose_insert_changes_a_body_names_both_facts() {
+    let bytes = changed(&fixture("derived"), |path, value| {
+        if path == HOST {
+            let parameter = &mut value["features"][2]["parameters"][1];
+            for key in ["documentId", "versionId", "elementId"] {
+                parameter.as_object_mut().unwrap().remove(key);
+            }
+            parameter["namespace"] = json!("e444444444444444444444444::m555555555555555555555555");
+        }
+        if path == "partstudios/studio/bodydetails/3.json" {
+            let bodies = value["bodies"].as_array_mut().unwrap();
+            bodies.remove(0);
+        }
+    });
+    let (_, report) = read(&bytes).unwrap();
+    assert!(
+        report.losses().iter().any(|loss| loss
+            .detail
+            .contains("the referenced Part Studio is missing")
+            && loss.detail.contains("its inserted bodies are not retained")),
+        "{:?}",
+        report.losses()
+    );
+}

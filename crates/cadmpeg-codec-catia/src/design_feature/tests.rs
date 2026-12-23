@@ -22,7 +22,7 @@ use crate::test_support::test_formula::standard_catpart_with_definition_value;
 use crate::test_support::test_object_graph::{
     catalog_stream, design_object, entity_backed_object_graph, object_graph_from_records,
     object_graph_record, standard_catpart_with_design_class,
-    standard_catpart_with_visualization_values_only, value_block_stream,
+    standard_catpart_with_visualization_values_only, value_block_stream, SeparatorField,
 };
 use crate::CatiaCodec;
 
@@ -100,6 +100,8 @@ fn object_record(
     class_entry: Option<&str>,
 ) -> CatiaObjectRecord {
     CatiaObjectRecord {
+        declared_name: None,
+        field_keys: Vec::new(),
         id: id.to_string(),
         parent: "graph".to_string(),
         design_object: design_object.map(str::to_string),
@@ -320,7 +322,7 @@ fn sketch_owner_native() -> CatiaNative {
             None,
             1,
             "sketch-record",
-            "Sketch",
+            "PRTSketch",
             "sketch-entry",
         )],
         object_graphs: vec![CatiaObjectGraph {
@@ -336,7 +338,7 @@ fn sketch_owner_native() -> CatiaNative {
                 None,
                 Some(1),
                 None,
-                Some("Sketch"),
+                Some("PRTSketch"),
                 Some("sketch-entry"),
             )],
         }],
@@ -574,7 +576,7 @@ fn does_not_promote_an_unadmitted_helper_owner_class() {
 
 #[test]
 fn pattern_schema_definition_does_not_create_a_feature_instance() {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0];
     let mut native = crate::native::CatiaNative::decode(&standard_catpart_with_definition_value(
         &definition,
         &[0xfe],
@@ -642,7 +644,7 @@ fn prt_sketch_schema_field_does_not_create_a_feature_instance() {
 #[test]
 fn exact_sketch_owner_declaration_transfers_identity_without_geometry() {
     let mut native = crate::native::CatiaNative::decode(&standard_catpart_with_definition_value(
-        &[0x00, 0x08, 0x32, 4, 0, 0, 0],
+        &[0x00, 0x08, 0x32, 5, 0, 0, 0],
         &[0xfe],
         &[0xd1, 0x67, 0x88, 0x81, 0xbd, 0xe8, 0x81, 0x49],
     ));
@@ -663,12 +665,12 @@ fn exact_sketch_owner_declaration_transfers_identity_without_geometry() {
         .find(|record| record.id == owner_record_id)
         .expect("mutable synthetic owner declaration record");
     if let Some(class) = &mut owner_record_mut.class {
-        class.name = Some("Sketch".to_string());
+        class.name = Some("PRTSketch".to_string());
         class.entry = Some(owner_class_entry.clone());
     } else {
         owner_record_mut.class = Some(crate::native::CatiaObjectClass {
             ordinal: 0,
-            name: Some("Sketch".to_string()),
+            name: Some("PRTSketch".to_string()),
             entry: Some(owner_class_entry.clone()),
         });
     }
@@ -681,7 +683,7 @@ fn exact_sketch_owner_declaration_transfers_identity_without_geometry() {
     object.owner_design_object = owner_design_object;
     object.owner_class = Some(crate::native::CatiaDesignClass {
         entry: owner_class_entry,
-        name: "Sketch".to_string(),
+        name: "PRTSketch".to_string(),
     });
     let transfer = crate::test_support::with_service_context(|ctx| {
         crate::design_feature::transfer_design_features(
@@ -765,12 +767,11 @@ fn plane_record_without_declaration_class_is_not_a_principal_plane() {
     assert!(super::principal_plane_candidate(&object, &records).is_none());
 }
 
-/// A principal-plane declaration on a record whose compact class is no
+/// A principal-plane declaration on a record whose definition class is no
 /// plane reads no feature; on a `GSMPlane` record it reads one.
 #[test]
 fn a_principal_plane_needs_a_plane_record() {
     use crate::test_support::test_container::outer_container_catpart;
-    use crate::test_support::test_feature_tree::{compact, stream_with_catalog};
     use cadmpeg_ir::codec::Codec;
 
     let catalog = [
@@ -782,12 +783,13 @@ fn a_principal_plane_needs_a_plane_record() {
         "Pad",
         "GSMPlane",
     ];
-    let features = |tag: u8| {
-        let records = [
-            (2, compact(0x08, tag), vec![0xfe]),
-            (3, compact(0x08, tag), vec![0xfe]),
-        ];
-        let bytes = outer_container_catpart(&stream_with_catalog(&records, &catalog)).0;
+    let features = |kind: u8, class: u32| {
+        let field = SeparatorField::new(0x14, kind, 2, class, None)
+            .named(4)
+            .with_payload(&[0xfe]);
+        let mut stream = entity_backed_object_graph(&[field.clone(), field], &[2, 3]);
+        stream.extend(catalog_stream(&catalog));
+        let bytes = outer_container_catpart(&stream).0;
         CatiaCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode")
@@ -796,6 +798,6 @@ fn a_principal_plane_needs_a_plane_record() {
             .features
             .len()
     };
-    assert_eq!(features(0x39), 0);
-    assert_eq!(features(0x3a), 1);
+    assert_eq!(features(0xa5, 5), 0);
+    assert_eq!(features(0xa6, 6), 1);
 }

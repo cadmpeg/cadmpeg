@@ -136,7 +136,7 @@ fn records(result: &DecodeResult) -> Vec<serde_json::Map<String, Value>> {
     result
         .ir()
         .native
-        .namespace("solidedge")
+        .namespace_any("solidedge")
         .and_then(|namespace| namespace.arenas().get("assembly_relations"))
         .map(|records| {
             records
@@ -211,7 +211,12 @@ fn a_ground_relation_states_a_grounded_joint_at_the_occurrence_placement() {
     let records = records(&result);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["kind"], "ground");
-    let arena = &result.ir().native.namespace("solidedge").unwrap().arenas()["assembly_relations"];
+    let arena = &result
+        .ir()
+        .native
+        .namespace_any("solidedge")
+        .unwrap()
+        .arenas()["assembly_relations"];
     assert_eq!(
         joint
             .native_ref
@@ -449,8 +454,8 @@ fn decode_document(bytes: Vec<u8>) -> DecodeResult {
 }
 
 #[test]
-fn a_state_word_other_than_2_or_4_states_no_ground_check() {
-    // §9.6: only the state words 2 and 4 say whether a ground relation exists.
+fn an_unknown_state_word_states_no_ground_check() {
+    // §9.6: only the state words 1, 2 and 4 say whether a ground relation exists.
     let mut odd = occurrences();
     odd[0].state = 6;
     odd[1].state = 0;

@@ -325,7 +325,7 @@ fn inherit_writes_a_schema_two_source_without_its_document_record() {
         .expect("decode schema 2");
     let (mut ir, _, _) = decoded.into_parts();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
         .set_arena::<DocumentFacts>(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "document",
@@ -900,7 +900,7 @@ fn a_geometry_document_with_an_asset_entry_is_written_from_its_topology() {
     let entries = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .and_then(|ns| ns.arenas().get("entries"))
         .map_or(0, Vec::len);
     assert!(
@@ -1007,7 +1007,7 @@ fn a_document_whose_held_digest_does_not_compute_reports_the_edit_dropped() {
     let mut ir = CORE_DESIGN.ir().clone();
     let unknown = crate::native::native_id("unknown", "unread");
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "unknowns",

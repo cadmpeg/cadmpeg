@@ -493,6 +493,7 @@ pub(super) fn resolve_body<'a>(
                 "target body is untracked after a pattern that allocates bodies",
             ));
         }
+        lineage.refuse_omitted_candidate()?;
         Some(&lineage.active_bodies[0])
     } else {
         None

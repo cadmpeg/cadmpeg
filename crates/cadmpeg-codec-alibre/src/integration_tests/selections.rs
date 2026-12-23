@@ -8,8 +8,8 @@
 
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{GenerationRole, NameKind, TopoName};
-use cadmpeg_ir::design::ops::sketch::SketchPlane;
+use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
@@ -327,6 +327,50 @@ fn the_lateral_faces_of_an_extrusion_are_its_sides() {
     let ir = result.ir();
     for face in [PLUS_X, MINUS_X, PLUS_Y, MINUS_Y] {
         assert_eq!(role_at(ir, face), Some(GenerationRole::Side));
+    }
+}
+
+/// The curve of the sketch entity that generated the face at `expected`, for a
+/// face whose name states a generator and no discriminator.
+fn generating_curve(ir: &CadIr, expected: Expected) -> &PlanarCurve {
+    let faces = faces_at(ir, expected);
+    let [face] = faces.as_slice() else {
+        panic!("one face at {expected:?}");
+    };
+    let Some(TopoName::Generated {
+        generator: Some(Generator::SketchEntity(id)),
+        index: None,
+        ..
+    }) = name_of_face(ir, face)
+    else {
+        panic!("a face with a generating sketch entity at {expected:?}");
+    };
+    let entity = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| &entity.id == id)
+        .expect("the generator is a sketch entity of the design");
+    match &entity.definition {
+        EntityDefinition::Free(curve) => curve,
+        EntityDefinition::Defined { .. } => panic!("a free curve"),
+    }
+}
+
+#[test]
+fn each_side_of_an_extrusion_names_the_sketch_line_it_was_swept_from() {
+    let result = decode(T01A);
+    let ir = result.ir();
+    for expected in [PLUS_X, MINUS_X, PLUS_Y, MINUS_Y] {
+        let PlanarCurve::Line { start, end } = generating_curve(ir, expected) else {
+            panic!("a line");
+        };
+        // The sketch lies on the XY plane, so both ends lie on the face.
+        let (normal, through) = expected;
+        for at in [start.get(), end.get()] {
+            let offset = [at.u - through[0], at.v - through[1], 0.0];
+            assert!(dot(offset, normal).abs() <= TOLERANCE_MM, "{expected:?}");
+        }
     }
 }
 

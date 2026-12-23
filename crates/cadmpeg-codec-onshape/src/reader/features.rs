@@ -32,6 +32,60 @@ pub(super) fn value<'a>(feature: &'a Value, key: &str) -> Option<&'a str> {
     parameter(feature, key).ok()?.get("value")?.as_str()
 }
 
+pub(super) fn check_symmetric_bound(feature: &Value) -> Reading<()> {
+    if value(feature, "endBound") == Some("SYMMETRIC") {
+        for key in ["hasSecondDirection", "hasOffset"] {
+            if enabled(feature, key)? {
+                return Err(Refusal::new(
+                    Cause::Parameter(key.to_owned()),
+                    format!("SYMMETRIC endBound with {key} is not proved"),
+                ));
+            }
+        }
+        enabled(feature, "oppositeDirection")?;
+        enabled(feature, "oppositeExtrudeDirection")?;
+    }
+    Ok(())
+}
+
+fn symmetric_depth_assumed(feature: &Value, report: &mut Report) -> Reading<()> {
+    report.push_coded(
+        text(feature, "name").or_else(|_| text(feature, "featureId"))?,
+        crate::loss::OnshapeLossCode::SymmetricDepthAssumed,
+        "legacy SYMMETRIC depth is assumed to be the total distance between caps, half on each side of the sketch plane",
+    );
+    Ok(())
+}
+
+/// The profile of a solid or thin extrude, or none where it is a body face.
+fn extrude_profile(
+    feature: &Value,
+    thin: bool,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+) -> Reading<Option<Profile>> {
+    if !thin && value(feature, "bodyType") != Some("SOLID") {
+        return Err("non-solid extrudes are not supported yet".into());
+    }
+    if !thin && body_face_profile(feature, "entities")? {
+        face_profile(feature, ordinal, inputs)?;
+        return Ok(None);
+    }
+    if !thin {
+        return profile(feature, "entities", inputs).map(Some);
+    }
+    let wall = profile(feature, "wallShape", inputs)?;
+    Ok(Some(Profile::Entities(super::thin::profile(
+        wall,
+        &inputs.sketches.borrow(),
+    )?)))
+}
+
+pub(super) fn symmetric_extrude(feature: &Value) -> Reading<bool> {
+    let flag = enabled(feature, "symmetric")?;
+    Ok(value(feature, "endBound") == Some("SYMMETRIC") || flag)
+}
+
 pub(super) fn enabled(feature: &Value, key: &str) -> Reading<bool> {
     if !rows(feature, "parameters")?
         .iter()
@@ -195,6 +249,18 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
         .map_err(|_| "the sketch-region recovery state is already in use")?
         .check()?;
     let query = queries(feature, key)?;
+    if key == "surfaceEntities"
+        && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
+        && query.iter().all(|query| {
+            super::query::resolved_leaves(query).is_ok_and(|leaves| {
+                leaves
+                    .iter()
+                    .all(|leaf| leaf["queryType"] == "SKETCH_ENTITY")
+            })
+        })
+    {
+        return sketch_entities(query, &inputs.sketches.borrow(), "EDGE").map(Profile::Entities);
+    }
     if query.iter().all(|q| {
         super::query::resolved(q)
             .is_ok_and(|q| q.get("queryType").and_then(Value::as_str) == Some("SKETCH_ENTITY"))
@@ -395,10 +461,10 @@ fn sketch_entity_selection(
             let [operation] = rows(&query, "operationId")? else {
                 return Err("a sketch entity needs one source operation".into());
             };
-            let native = operation
+            let operation = operation
                 .as_str()
-                .and_then(|s| s.strip_suffix(".wireOp"))
                 .ok_or("the source sketch operation is not supported yet")?;
+            let native = operation.strip_suffix(".wireOp").unwrap_or(operation);
             let sketch = id("sketch", native);
             if !multiple_sketches
                 && selected
@@ -420,6 +486,9 @@ fn sketch_entity_selection(
                     "hole locations on sketch curve endpoints are not supported yet".into(),
                 );
             }
+            if entity_type == "EDGE" && entity.geometry.kind() == "point" {
+                return Err("the selected sketch entity is not a curve".into());
+            }
             let selected = selected.get_or_insert_with(|| Entities {
                 sketch: sketch.id.clone(),
                 entities: Vec::new(),
@@ -432,6 +501,63 @@ fn sketch_entity_selection(
     }
     Ok(selected.ok_or("the sketch selection is empty")?)
 }
+pub(super) fn datum_plane(feature: &Value, key: &str) -> Reading<Option<String>> {
+    let queries = queries(feature, key)?;
+    let [source] = queries else {
+        return Ok(None);
+    };
+    let leaves = super::query::resolved_leaves(source)?;
+    let [leaf] = leaves.as_slice() else {
+        return Ok(None);
+    };
+    if leaf.get("queryType").and_then(Value::as_str) != Some("DUMMY")
+        || leaf.get("entityType").and_then(Value::as_str) != Some("FACE")
+        || leaf.get("historyType").and_then(Value::as_str) != Some("CREATION")
+    {
+        return Ok(None);
+    }
+    let [operation] = rows(leaf, "operationId")? else {
+        return Ok(None);
+    };
+    Ok(operation
+        .as_str()
+        .and_then(|operation| operation.strip_suffix(".planeOp"))
+        .map(str::to_owned))
+}
+
+/// The construction planes that bound an extrude, by the parameter that names them.
+pub(super) fn plane_bounds(
+    feature: &Value,
+    history: &History,
+) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
+    let mut bounds = std::collections::BTreeMap::new();
+    if feature.get("featureType").and_then(Value::as_str) != Some("extrude") {
+        return bounds;
+    }
+    let start = enabled(feature, "startOffset").unwrap_or(false)
+        && value(feature, "startOffsetBound") == Some("ENTITY");
+    for (key, active) in [
+        (
+            "endBoundEntityFace",
+            value(feature, "endBound") == Some("UP_TO_SURFACE"),
+        ),
+        ("startOffsetEntity", start),
+    ] {
+        if !active {
+            continue;
+        }
+        if let Ok(Some(native)) = datum_plane(feature, key) {
+            if history.plane(&native).is_ok() {
+                bounds.insert(
+                    key.to_owned(),
+                    std::collections::BTreeMap::from([(native.clone(), native)]),
+                );
+            }
+        }
+    }
+    bounds
+}
+
 /// The selected sketch line of a revolve axis, a construction line or a line that a sketch
 /// mirror produced.
 pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
@@ -570,7 +696,9 @@ pub(super) fn report_evaluated_variables(
             continue;
         };
         let unused = match (key, text(feature, "featureType")) {
-            ("depth", Ok("extrude")) => value(feature, "endBound") != Some("BLIND"),
+            ("depth", Ok("extrude")) => {
+                !matches!(value(feature, "endBound"), Some("BLIND" | "SYMMETRIC"))
+            }
             ("angle", Ok("revolve")) => {
                 value(feature, "revolveType") == Some("FULL") || enabled(feature, "fullRevolve")?
             }
@@ -668,6 +796,22 @@ pub(super) fn validate_dependencies(
             }
             continue;
         }
+        if matches!(value(source, "splitType"), Some("PART" | "FACE"))
+            && matches!(key, "tool" | "faceTools")
+        {
+            if let Some(native) = datum_plane(source, key)? {
+                if matches!(native.as_str(), "Top" | "Front" | "Right") {
+                    continue;
+                }
+                history.plane(&native)?;
+                reference(&native)?;
+                dependencies
+                    .entry(key.to_owned())
+                    .or_default()
+                    .insert(native.clone(), native);
+                continue;
+            }
+        }
         let consumed = match operation {
             Operation::OffsetPlane => key == "entities",
             Operation::Sketch => key == "sketchPlane",
@@ -678,6 +822,9 @@ pub(super) fn validate_dependencies(
                     "entities"
                 } || key == "endBoundEntityFace"
                     && value(source, "endBound") == Some("UP_TO_SURFACE")
+                    || key == "startOffsetEntity"
+                        && enabled(source, "startOffset")?
+                        && value(source, "startOffsetBound") == Some("ENTITY")
                     || key == "booleanScope" && value(source, "operationType") != Some("NEW")
             }
             Operation::Revolve => {
@@ -749,9 +896,15 @@ pub(super) fn validate_dependencies(
                             .as_str()
                             .ok_or("feature dependency operation is unresolved")?;
                         push_unique(&mut identities.operation_ids, full);
-                        let (native, _) = full
-                            .rsplit_once('.')
-                            .ok_or("feature dependency operation is unresolved")?;
+                        let native = if operand.get("queryType").and_then(Value::as_str)
+                            == Some("SKETCH_ENTITY")
+                        {
+                            full.strip_suffix(".wireOp").unwrap_or(full)
+                        } else {
+                            full.rsplit_once('.')
+                                .ok_or("feature dependency operation is unresolved")?
+                                .0
+                        };
                         push_unique(&mut explicit, native);
                     }
                 }
@@ -764,7 +917,8 @@ pub(super) fn validate_dependencies(
                 | (Operation::Hole, "scope") => Some(topology::OperandKind::Body),
                 (Operation::OffsetPlane, "entities")
                 | (Operation::Sketch, "sketchPlane")
-                | (Operation::Extrude { .. }, "endBoundEntityFace") => {
+                | (Operation::Extrude { .. }, "endBoundEntityFace")
+                | (Operation::Extrude { .. }, "startOffsetEntity") => {
                     Some(topology::OperandKind::Face)
                 }
                 (Operation::Fillet { .. } | Operation::Chamfer { .. }, "entities") => {
@@ -1092,9 +1246,6 @@ pub(super) fn map(
             }
             let name = value(feature, "name").ok_or("the variable name is missing")?;
             let suppressed = super::suppression(feature)?;
-            if !suppressed && history.variables().any(|p| p.name == name) {
-                return Err("variable reassignment is not supported yet".into());
-            }
             let (key, dimension) = match value(feature, "variableType") {
                 Some("LENGTH") => ("lengthValue", Dimension::Length),
                 Some("ANGLE") => ("angleValue", Dimension::Angle),
@@ -1146,10 +1297,12 @@ pub(super) fn map(
                             || !history.variables().any(|p| p.name == *var)
                     })
                 });
+            let tabled = history.tabled(name, dimension).filter(|_| !suppressed);
             let cached = (!missing_reference)
                 .then(|| {
                     super::expression::stored(source, dimension)
                         .or_else(|| inputs.variable_value(name, dimension))
+                        .or(tabled)
                 })
                 .flatten();
             if !suppressed && evaluated.is_none() && cached.is_none() {
@@ -1157,9 +1310,12 @@ pub(super) fn map(
             }
             let native = text(feature, "featureId")?;
             let description = value(feature, "description").map(str::to_owned);
+            let row = Row::new(source, dimension, ordinal, ordinal).with_value(tabled);
             staged.parameters.push(Parameter {
                 id: parameter::mint(native)?,
-                owner: suppressed.then(|| parameter::owner(native)).transpose()?,
+                owner: (suppressed || history.variables().any(|parameter| parameter.name == name))
+                    .then(|| parameter::owner(native))
+                    .transpose()?,
                 name: name.to_owned(),
                 dimension,
                 value: evaluated
@@ -1167,7 +1323,7 @@ pub(super) fn map(
                     .map(|evaluated| evaluated.value)
                     .or(cached),
                 definition: stated,
-                row: Row::new(source, dimension, ordinal, ordinal),
+                row,
                 kind: Kind::Variable {
                     display_unit: evaluated.and_then(|evaluated| evaluated.display_unit),
                     description,
@@ -1184,42 +1340,81 @@ pub(super) fn map(
                     usage.account(&[inactive]);
                 }
             }
+            if value(feature, "mode") == Some("ASSIGNED") {
+                usage.account(&[
+                    "measurementMode",
+                    "entityCouple",
+                    "minmax",
+                    "extendEntities",
+                    "measureFromAxis",
+                    "distance",
+                    "xOffset",
+                    "yOffset",
+                    "zOffset",
+                    "componentSelector",
+                    "customDirection",
+                    "customOffset",
+                    "lengthEntities",
+                    "radius",
+                    "diameterEntity",
+                ]);
+                if parameter(feature, "value").is_ok_and(|alias| {
+                    source.get("expression").is_some()
+                        && ["expression", "value", "units"]
+                            .iter()
+                            .all(|field| source.get(*field) == alias.get(*field))
+                }) {
+                    usage.account(&["value"]);
+                }
+            }
             usage.ignore_empty_queries(&["initEntities"]);
             Ok(Operation::Variable)
         }
         "extrude" => {
             let thin = value(feature, "bodyType") == Some("THIN");
-            if !matches!(value(feature, "bodyType"), Some("SOLID" | "THIN")) {
-                return Err("non-solid extrudes are not supported yet".into());
+            let profile = extrude_profile(feature, thin, ordinal, inputs);
+            check_symmetric_bound(feature)?;
+            if profile.is_err() && value(feature, "endBound") == Some("SYMMETRIC") {
+                // The design layer can still state this extrude.
+                symmetric_depth_assumed(feature, report)?;
             }
-            let face_profile = !thin && body_face_profile(feature, "entities")?;
-            let profile = if face_profile {
-                self::face_profile(feature, ordinal, inputs)?;
-                None
-            } else {
-                Some(profile(
-                    feature,
-                    if thin { "wallShape" } else { "entities" },
-                    inputs,
-                )?)
-            };
-            let profile = if thin {
-                Some(Profile::Entities(super::thin::profile(
-                    profile.ok_or("thin profile is missing")?,
-                    &inputs.sketches.borrow(),
-                )?))
-            } else {
-                profile
-            };
-            if enabled(feature, "symmetric")? && value(feature, "endBound") != Some("BLIND") {
+            let profile = profile?;
+            if value(feature, "endBound") == Some("SYMMETRIC") {
+                let normal = profile.as_ref().and_then(|profile| {
+                    let id = match profile {
+                        Profile::Sketch(id) | Profile::Regions { sketch: id, .. } => id,
+                        Profile::Entities(entities) => &entities.sketch,
+                    };
+                    let sketches = inputs.sketches.borrow();
+                    sketch::find(&sketches, id.as_str()).map(|sketch| sketch.frame.normal)
+                });
+                let confirmed = value(feature, "operationType") == Some("NEW")
+                    && inputs.symmetric_caps(
+                        ordinal,
+                        normal,
+                        length(feature, "depth", history)?,
+                    )?;
+                if !confirmed {
+                    symmetric_depth_assumed(feature, report)?;
+                }
+            }
+            if enabled(feature, "symmetric")?
+                && !matches!(value(feature, "endBound"), Some("BLIND" | "SYMMETRIC"))
+            {
                 return Err("symmetric extrudes with this bound are not supported yet".into());
             }
             let end = match value(feature, "endBound") {
-                Some("BLIND") => {
+                Some("BLIND" | "SYMMETRIC") => {
                     length(feature, "depth", history)?;
                     End::Blind
                 }
                 Some("THROUGH_ALL") => End::ThroughAll,
+                Some("UP_TO_SURFACE") if datum_plane(feature, "endBoundEntityFace")?.is_some() => {
+                    let native = datum_plane(feature, "endBoundEntityFace")?
+                        .ok_or("the datum bound has no source plane")?;
+                    history.plane(&native)?;
+                    End::Datum
+                }
                 Some("UP_TO_SURFACE") => {
                     let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
                     let face = state.selection(
@@ -1249,12 +1444,12 @@ pub(super) fn map(
                 }
                 _ => return Err("this extrude bound is not supported yet".into()),
             };
-            if value(feature, "endBound") == Some("BLIND") {
+            if matches!(value(feature, "endBound"), Some("BLIND" | "SYMMETRIC")) {
                 owned_formula(
                     feature,
                     ordinal,
                     "depth",
-                    if enabled(feature, "symmetric")? {
+                    if symmetric_extrude(feature)? {
                         "TotalDistance"
                     } else {
                         "AlongDistance"
@@ -1390,6 +1585,11 @@ pub(super) fn map(
         "loft" => Err(Refusal::form(
             "loft: stored geometry replay is unresolved; design sections are projected separately",
         )),
+        "sheetMetalStart" | "sheetMetalFlange" | "sheetMetalHem" | "sheetMetalCornerBreak" => {
+            Err(Refusal::form(
+                "sheet-metal stored geometry replay is unresolved; design controls are projected separately",
+            ))
+        }
         other => Err(format!("{other} features are not supported yet").into()),
     }
 }

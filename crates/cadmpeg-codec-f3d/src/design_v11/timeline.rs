@@ -37,7 +37,9 @@ use crate::design::features::Feature as Stored;
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
 use crate::records::feature::timeline_group::DesignTimelineGroup;
 
 /// The containers and features of one document's timelines.
@@ -195,7 +197,8 @@ pub(super) fn project(
                     Entry::Follower(record) => order.features.get(&record).copied(),
                     Entry::Item(record) => order.feature(record),
                 };
-                let feature = match entry {
+                let tail = timeline.item_tail(record);
+                let mut feature = match entry {
                     Entry::Follower(record) => match order.features.get(&record) {
                         Some(stored) => resolved_item(stored),
                         None => continue,
@@ -207,10 +210,18 @@ pub(super) fn project(
                         }
                     },
                 };
+                if let Some(tail) = tail {
+                    losses.extend(tail.assumption_notes(&format!("feature {}", feature.id)));
+                    if let Some(suppressed) =
+                        tail_suppression(tail, scope, stored.map(|stored| stored.scope).or(scope))
+                    {
+                        feature.suppressed = Some(Dimension::Literal(suppressed));
+                    }
+                }
                 rolled_back.push(
                     scope
                         .and_then(|scope| scope.tail_flags)
-                        .or_else(|| timeline.item_tail(record).copied())
+                        .or_else(|| tail.copied())
                         .map(|flags| flags.rolled_back),
                 );
                 if let Entry::Item(record) = entry {
@@ -273,7 +284,7 @@ fn rollback(
         .any(|flag| *flag == Some(true));
     if contradicted {
         losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
-            "timeline {id}: a built item follows a rolled-back item; the marker is stated after the last built item (open item DR-523)"
+            "timeline {id}: a built item follows a rolled-back item; the last built item and the unread items directly after it are stated before the marker (open item DR-523)"
         )));
     }
     let Some(first) = rolled_back
@@ -494,6 +505,27 @@ fn beside_thread_companions(
         .collect()
 }
 
+/// The suppression that the item tail `tail` gives the feature of an item
+/// whose own scope is `item` and whose feature has the scope `feature`. A
+/// suppression that the item's scope or the active configuration states
+/// stands. Clear state bytes state none beside a scope that states its own, or
+/// for an `Assemble` item, whose joint can store another suppression.
+fn tail_suppression(
+    tail: &DesignScopeTailFlags,
+    item: Option<&DesignParameterScope>,
+    feature: Option<&DesignParameterScope>,
+) -> Option<bool> {
+    let stored = |scope: &DesignParameterScope| scope.stored_suppression().is_some();
+    let configured = |scope: &DesignParameterScope| scope.configured_suppression.is_some();
+    if item.is_some_and(stored) || item.or(feature).is_some_and(configured) {
+        return None;
+    }
+    let suppressed = tail.suppressed();
+    let joint = |scope: &DesignParameterScope| scope.kind() == DesignFeatureKind::Assemble;
+    let kept = feature.is_some_and(|scope| stored(scope) || joint(scope));
+    (suppressed || !kept).then_some(suppressed)
+}
+
 fn resolved_item(stored: &Stored<'_>) -> Feature {
     Feature {
         unstated: None,
@@ -520,11 +552,7 @@ fn unprojected_item(
     losses: &mut Vec<LossNote>,
 ) -> Feature {
     let id = item_feature_id(stream, record);
-    let tail = timeline.item_tail(record);
-    if let Some(flags) = scope
-        .and_then(|scope| scope.tail_flags)
-        .or_else(|| tail.copied())
-    {
+    if let Some(flags) = scope.and_then(|scope| scope.tail_flags) {
         losses.extend(flags.assumption_notes(&format!("feature {id}")));
     }
     Feature {
@@ -533,7 +561,6 @@ fn unprojected_item(
         name: None,
         suppressed: scope
             .and_then(DesignParameterScope::stored_suppression)
-            .or_else(|| tail.map(DesignScopeTailFlags::suppressed))
             .map(Dimension::Literal),
         definition: definition(types.guid(record).map_or_else(
             || Family::Native("timeline-item".to_owned(), None),

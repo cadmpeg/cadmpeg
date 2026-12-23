@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_core::CodecError;
 
 use crate::bytes::{take_reference, Reference};
 use crate::metastream::{primary_record_frames, MetaStream};
@@ -29,19 +28,22 @@ pub(super) struct ItemTails<'a> {
 }
 
 impl<'a> ItemTails<'a> {
+    /// The items of the stream `bytes` that `meta` indexes. An index whose
+    /// records have no extents gives no item a state.
     pub(super) fn new(
         meta: &MetaStream,
         bytes: &'a [u8],
         types: &'a HashMap<u64, Vec<&'a str>>,
-    ) -> Result<Self, CodecError> {
-        Ok(Self {
+    ) -> Self {
+        Self {
             bytes,
             types,
-            frames: primary_record_frames(meta, bytes.len())?
+            frames: primary_record_frames(meta, bytes.len())
+                .unwrap_or_default()
                 .into_iter()
                 .map(|frame| (frame.entity_id, (frame.start, frame.member_end)))
                 .collect(),
-        })
+        }
     }
 
     /// The stored state of each item of `timeline` whose record ends with an

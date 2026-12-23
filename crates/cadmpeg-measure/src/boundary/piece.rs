@@ -675,7 +675,12 @@ impl<'ir> Piece<'ir> {
             (Chart::Canal(canal), None) if !singular => {
                 canal.foot_partials(eval, lifted, point, tangent)?
             }
-            (_, None) => (chart.partials(eval, lifted[0], lifted[1])?, None),
+            (_, None) => (
+                chart.partials(eval, lifted[0], lifted[1])?,
+                (!singular)
+                    .then(|| chart.closed_inversion_velocity(point, tangent))
+                    .flatten(),
+            ),
         };
         let duv = match foot_velocity {
             Some(duv) => duv,
@@ -810,7 +815,8 @@ impl<'ir> Piece<'ir> {
             nurbs.u_breaks()
         } else {
             nurbs.v_breaks()
-        };
+        }
+        .to_vec();
         knots.retain(|knot| (low < *knot || (period.is_some() && low == *knot)) && *knot < high);
         knots.dedup();
         let crossings = self.crossings(eval, chart, axis, &knots, period)?;

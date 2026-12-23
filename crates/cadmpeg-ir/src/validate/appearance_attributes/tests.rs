@@ -10,6 +10,7 @@ use crate::design::ids::ParameterId;
 use crate::examples::unit_cube;
 use crate::ids::{AppearanceId, AttributeId};
 use crate::report::check::Check;
+use crate::report::Severity;
 use crate::validate::validate_neutral;
 use crate::CadIr;
 
@@ -253,9 +254,23 @@ fn an_unresolved_binding_states_what_the_decoder_read_and_no_instance() {
 }
 
 #[test]
+fn a_blank_source_entity_id_is_a_warning() {
+    let mut ir = unit_cube().unwrap();
+    ir.model.appearances.push(appearance());
+    let mut assigned = binding(AppearanceTarget::Unresolved);
+    assigned.source_entity_id = Some(String::new());
+    ir.model.appearance_bindings.push(assigned);
+    let report = validate_neutral(&ir).unwrap();
+    assert!(report.is_ok());
+    assert!(report.findings.iter().any(|finding| {
+        finding.severity == Severity::Warning && finding.message == "source_entity_id is blank"
+    }));
+}
+
+#[test]
 fn a_binding_native_ref_resolves() {
     let mut ir = unit_cube().unwrap();
-    ir.native.namespace_mut(crate::codec_id!("native"));
+    ir.native.namespace_any_mut(crate::codec_id!("native"));
     ir.model.appearances.push(appearance());
     let mut assigned = binding(AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()));
     assigned.native_ref = Some(crate::ids::Identity::new("test:native:missing#2").unwrap());

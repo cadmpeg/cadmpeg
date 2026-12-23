@@ -18,7 +18,8 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
 use crate::records::entity_header::{
-    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, SegmentType, SegmentTypeData,
+    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, DesignTimelineItemTail, SegmentType,
+    SegmentTypeData,
 };
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
@@ -881,7 +882,7 @@ pub(super) fn parameter(
         display: None,
         dependencies: Vec::new(),
         role: None,
-        hole: None,
+        host: None,
         comment: None,
         driven: None,
     }
@@ -956,6 +957,41 @@ fn parameters_keep_declared_units_and_stored_values() {
         Some(ParameterValue::Number(FiniteReal::new(4.0).unwrap()))
     );
     assert_eq!(projected[3].unit, None);
+}
+
+/// Fusion states a unitless parameter's unit as "No Units". It is a dimensionless real, so an
+/// expression that reads it is a neutral tree that type-checks, not source text.
+#[test]
+fn a_parameter_in_no_units_is_a_dimensionless_real_other_expressions_can_read() {
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    let legacy = [
+        parameter("steps", None, "4", "No Units", 4.0),
+        Parameter {
+            dependencies: vec![parameter_id("steps")],
+            ..parameter("twice", None, "steps * 2", "", 8.0)
+        },
+    ];
+    let projected = super::parameters::project(
+        &legacy,
+        &HashMap::new(),
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(projected[0].kind, Some(ValueKind::Quantity(Quantity::REAL)));
+    assert_eq!(projected[0].unit, None);
+    assert_eq!(
+        projected[0].value,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(4.0).unwrap()
+        ))
+    );
+    assert!(matches!(
+        &projected[1].definition,
+        ParameterDefinition::Expression(Expression::Neutral(_))
+    ));
 }
 
 fn source(tokens: Vec<ExpressionToken<ParameterRef>>) -> Expression {
@@ -1401,6 +1437,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
         &BTreeSet::new(),
         &features,
         &parameters,
+        &[],
         &mut losses,
     );
     assert!(losses.is_empty(), "{losses:?}");
@@ -1491,6 +1528,7 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
         &hosted,
         &features,
         &parameters,
+        &[],
         &mut losses,
     );
     assert_eq!(
@@ -1586,6 +1624,7 @@ fn configuration_properties_are_named_by_a_loss() {
         &BTreeSet::new(),
         &BTreeSet::new(),
         &[],
+        &[],
         &mut losses,
     );
     assert_eq!(projected.records.len(), 3);
@@ -1665,6 +1704,7 @@ fn part_number_and_description_cells_of_other_rows_override_the_scope_definition
         &BTreeSet::new(),
         &BTreeSet::new(),
         &[],
+        &[],
         &mut losses,
     );
     let [base, typed, blank] = projected.records.as_slice() else {
@@ -1693,9 +1733,13 @@ fn part_number_and_description_cells_of_other_rows_override_the_scope_definition
             }
         )])
     );
-    let [properties] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
+    let [properties, assumed] = losses.as_slice() else {
+        panic!("two losses: {losses:?}")
     };
+    assert_eq!(
+        assumed.code,
+        F3dLossCode::ConfigurationPartNumberNameAssumed.kind()
+    );
     assert_eq!(
         properties.code,
         F3dLossCode::ConfigurationPropertyUnprojected.kind()
@@ -1773,9 +1817,12 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
     );
 }
 
+mod active_configuration;
 mod definition_incomplete;
+pub(super) mod joint_origin_parameters;
 mod member_component;
 mod parameter_display;
+mod parameter_only;
 mod timeline_items;
 mod timeline_match;
 

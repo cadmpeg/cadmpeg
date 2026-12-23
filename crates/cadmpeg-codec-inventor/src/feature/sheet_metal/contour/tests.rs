@@ -509,6 +509,72 @@ fn the_contour_result_is_the_new_body_collection_of_the_plate() {
 }
 
 #[test]
+fn a_contour_charges_its_relief_form_and_width_assumptions() {
+    let mut fixture = ContourFixture::new();
+    fixture.edit(31, |kind| {
+        let Kind::SheetMetal {
+            definition: SheetMetalProperty::Enumeration { value, .. },
+        } = kind
+        else {
+            panic!("relief form");
+        };
+        *value = 0;
+    });
+    edit_attachment(&mut fixture, |definition| {
+        let SheetMetalProperty::ContourAttachment { relief_width, .. } = definition else {
+            panic!("contour attachment");
+        };
+        *relief_width = reference(30);
+    });
+    fixture.edit(51, |kind| {
+        let Kind::SheetMetal {
+            definition: SheetMetalProperty::AttachmentState { relief_width, .. },
+        } = kind
+        else {
+            panic!("attachment state");
+        };
+        *relief_width = reference(30);
+    });
+    let values = fixture.operands().expect("contour operands");
+    let node = Node::feature(&fixture.plate.identity, fixture.plate.id(), 0, None).expect("node");
+    let operations = crate::feature::operation::Operations::from([(
+        fixture.plate.id(),
+        crate::feature::operation::Operation::Contour {
+            profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
+            direction: values.direction,
+            distance: values.distance,
+            thickness: values.thickness,
+            inside_radius: values.inside_radius,
+            neutral: None,
+            attachment: None,
+        },
+    )]);
+    let inventory = crate::feature::FeatureInventory {
+        features: vec![fixture.plate.clone()],
+        properties: fixture.properties.clone(),
+        sheet_metal_styles: vec![fixture.style.clone()],
+        ..Default::default()
+    };
+    let losses = super::super::relief_form_losses(
+        &inventory,
+        crate::feature::node::Nodes {
+            nodes: &[node],
+            operations: &operations,
+        },
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        [
+            "feature.sheet-metal-relief-style-assumed",
+            "feature.sheet-metal-relief-width-assumed"
+        ]
+    );
+}
+
+#[test]
 fn projected_contours_report_retained_controls_and_style_forms() {
     let feature = Node {
         kind: crate::feature::node::NodeKind::Feature("InventorFeature".to_owned()),

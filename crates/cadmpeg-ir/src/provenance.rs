@@ -92,7 +92,11 @@ impl JsonSchema for StreamName {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({"type": "string", "minLength": 1})
+        schemars::json_schema!({
+            "description": "Name of a container stream inside a source format.",
+            "type": "string",
+            "minLength": 1
+        })
     }
 }
 
@@ -320,17 +324,21 @@ impl Provenance<SourceLocation> {
     }
 }
 
+/// The source location of an annotated record.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct AnnotationProvenanceWire {
+    /// Container stream that holds the record.
     stream: StreamName,
+    /// Byte offset of the record within its source stream, when known.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_offset"
     )]
     offset: Option<u64>,
+    /// Source record or class name, when the decoder can attribute one.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -366,18 +374,23 @@ impl JsonSchema for Provenance<AnnotationLocation, Option<u64>> {
     }
 }
 
+/// Source provenance attached to a report loss.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct SourceProvenanceWire {
+    /// Source format of the record.
     format: String,
+    /// The named container stream. Absent for the root stream.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_stream"
     )]
     stream: Option<StreamName>,
+    /// Byte offset of the record within its source stream.
     offset: u64,
+    /// Source record or class name, when the decoder can attribute one.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

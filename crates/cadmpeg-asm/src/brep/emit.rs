@@ -159,7 +159,7 @@ use super::dense::{
 use super::geometry::{
     coedge_pcurve_ref, collect_carrier, double_at, pcurve_inline_tail_flags, pcurve_uv_offset,
     record_reversed, reverse_curve_geometry, scale_point, straight_parameter_scale,
-    tolerant_coedge_extension, vertex_point_ref, ExtensionTail,
+    tolerant_coedge_extension, tolerant_coedge_parameter_start, vertex_point_ref, ExtensionTail,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
@@ -5001,11 +5001,7 @@ pub(super) fn emit_coedges_dense(
             .ref_at(pos, r, 5)
             .filter(|&p| reach.has_index(view, p, R_COEDGE));
         let tolerant = if kind == RecordKind::TCoedge {
-            let parameter_start = if matches!(view.chunk(pos, r, 9), Some(Token::Long(_))) {
-                11
-            } else {
-                10
-            };
+            let parameter_start = tolerant_coedge_parameter_start(r);
             match (
                 view.chunk(pos, r, parameter_start),
                 view.chunk(pos, r, parameter_start + 1),

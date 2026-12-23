@@ -204,6 +204,54 @@ fn an_in_context_plane_can_end_with_u32_one_before_the_next_object() {
     });
 }
 
+/// The tail of an in-context box plane: a second frame of `values` f64 after its flag byte, the
+/// trailer words with `kind`, `end`, and a declared object.
+fn context_frame_tail(values: usize, kind: u32, end: &[u8]) -> (Vec<u8>, usize) {
+    let mut bytes = vec![0; 31];
+    bytes.push(1);
+    bytes.extend([0; 15]);
+    bytes.push(u8::from(values == 12));
+    for _ in 0..values {
+        bytes.extend(0.25_f64.to_le_bytes());
+    }
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend([0; 3]);
+    bytes.extend(kind.to_le_bytes());
+    bytes.extend((-1_i32).to_le_bytes());
+    bytes.extend([0; 4]);
+    bytes.extend(77_u32.to_le_bytes());
+    bytes.extend(end);
+    let next = bytes.len();
+    bytes.extend(declaration("moCompFace_c"));
+    (bytes, next)
+}
+
+#[test]
+fn an_in_context_box_plane_tail_ends_after_its_second_frame_and_trailer() {
+    for (values, end) in [
+        (12, &[1, 0][..]),
+        (3, &[1, 0][..]),
+        (12, &[0; 4][..]),
+        (12, &[1, 0, 0, 0, 0, 0, 0, 0][..]),
+    ] {
+        let (bytes, next) = context_frame_tail(values, 2, end);
+        with_reader(&bytes, |r| {
+            assert_eq!(super::context_frame_tail_end(r, 0), Some(next));
+        });
+    }
+    let (sound, _) = context_frame_tail(12, 2, &[1, 0]);
+    let mut no_lead = sound.clone();
+    no_lead[31] = 0;
+    let mut scaled = sound;
+    scaled[48 + 12 * 8..48 + 13 * 8].copy_from_slice(&2.0_f64.to_le_bytes());
+    let (kind, _) = context_frame_tail(12, 9, &[1, 0]);
+    for bytes in [no_lead, scaled, kind] {
+        with_reader(&bytes, |r| {
+            assert_eq!(super::context_frame_tail_end(r, 0), None);
+        });
+    }
+}
+
 #[test]
 fn a_plane_flag_value_tail_can_hold_u32_one_among_its_zero_bytes() {
     let mut bytes = vec![1, 0, 0];
@@ -713,6 +761,29 @@ fn a_line_from_11000_holds_eight_zero_bytes_before_its_endpoint_indices() {
 fn a_line_with_a_short_zero_run_before_its_endpoint_indices_stops() {
     let bytes = line_bytes(4, [0, 1]);
     assert!(matches!(read_line(&bytes, 11000), Err(Stop::Bad(_))));
+}
+
+#[test]
+fn an_open_selector_line_preserves_endpoint_cells_without_resolving_them() {
+    for (zeros, version) in [(0, 10000), (8, 11000)] {
+        for indices in [[0_u16, 1], [3, 4], [u16::MAX, 2]] {
+            let mut bytes = line_bytes(zeros, indices);
+            let end = bytes.len();
+            let selector = crate::layout::sketch_record_head::SELECTOR;
+            bytes[selector..selector + 2].copy_from_slice(&5_u16.to_le_bytes());
+            bytes.extend_from_slice(&[0; 64]);
+            let arena = DecodeArena::new();
+            let (ctx, _root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+                    .expect("context");
+            let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
+            let value = line(&mut reader).expect("line record");
+            assert_eq!(reader.p, end);
+            assert_eq!(value.get("sel"), &V::from(5_u16));
+            assert_eq!(value.get("i0"), &V::from(indices[0]));
+            assert_eq!(value.get("i1"), &V::from(indices[1]));
+        }
+    }
 }
 
 /// A record head up to the f64 `1` at +48 whose object pointer is an `sgExtEnt_c` holding a
@@ -1620,6 +1691,7 @@ mod axis_tail_after_reference;
 
 mod before_8000;
 
+mod handle_ends;
 mod plane_value_tail;
 
 /// A handle tail whose context component is followed by twelve zero bytes,
