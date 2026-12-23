@@ -726,7 +726,7 @@ fn read_current_profile(
     let mut regions = Vec::new();
     let mut lacking = absent.identities.clone();
     let mut current = BTreeSet::new();
-    let mut settled = stored.counted;
+    let mut settled = stored.counted && stored.regions.len() == 1;
     for region in &stored.regions {
         let parts = if region.further.is_empty() {
             std::slice::from_ref(&region.first)

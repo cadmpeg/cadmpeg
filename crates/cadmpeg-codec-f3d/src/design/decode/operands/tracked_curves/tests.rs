@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Records, Registration, TrackedCurve, CURVE, ENTRY, TABLE};
+use crate::design::profile_select::absent_curves::bind_absent_profile_curves;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::metastream::{MetaStream, RecordIndexEntry};
 use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
 use crate::records::identity::ReferenceRun;
+use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::streams_fixture::design_metastream_with_records;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
+use std::collections::BTreeSet;
+use std::io::{Cursor, Write};
 
 const TABLE_RECORD: u32 = 40;
 
@@ -248,4 +261,125 @@ fn a_count_beyond_the_stream_reads_no_table() {
     let table = usize::try_from(stream.meta.records[0].bulk_offset).unwrap();
     stream.bytes[table + 21..table + 25].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(stream.tracked(), None);
+}
+
+const BULK_STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+
+/// An archive whose Design stream holds `stream` after `lead` bytes.
+fn archive(stream: &Stream, lead: usize) -> Vec<u8> {
+    let types = [&TABLE, &ENTRY, &CURVE].map(|registration| {
+        (
+            registration.guid,
+            registration.base,
+            registration.version,
+            registration.module,
+            [].as_slice(),
+        )
+    });
+    let records = stream
+        .meta
+        .records
+        .iter()
+        .map(|record| (record.entity_id, record.bulk_offset + u64_from_index(lead)))
+        .collect::<Vec<_>>();
+    let mut bulk = vec![0; lead];
+    bulk.extend_from_slice(&stream.bytes);
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    for (name, bytes) in [
+        (BULK_STREAM.to_owned(), bulk),
+        (
+            BULK_STREAM.replace("BulkStream", "MetaStream"),
+            design_metastream_with_records(&types, &records),
+        ),
+    ] {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// The curve `primary_id` of Sketch 42 in the stream `scope`.
+fn held(scope: &str, primary_id: u64) -> SketchCurveIdentity {
+    SketchCurveIdentity {
+        id: format!("{scope}:curve#{primary_id}"),
+        record_index: 1,
+        owner_reference: Some(42),
+        geometry_group: None,
+        class_tag: crate::records::references::DesignClassTag::try_from("450".to_owned()).unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(primary_id).unwrap(),
+        secondary_id: 0,
+        geometry: None,
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: None,
+        fixed: None,
+    }
+}
+
+/// An Extrude scope that stores one region of `curves` in Sketch 42.
+fn region_scope(scope: &str, curves: &[u64]) -> DesignParameterScope {
+    let members = curves
+        .iter()
+        .map(|id| {
+            json!({
+                "kind": 3, "kind_offset": 0, "curve_primary_id": id, "curve_primary_id_offset": 4,
+                "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0], "incidence_words_offset": 8,
+            })
+        })
+        .collect::<Vec<_>>();
+    let operand: DesignSketchProfileOperand = json::from_value(json!({
+        "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
+        "class_tag": "343", "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
+        "asset_id_offset": 20, "entity_id": "Sketch_42", "entity_suffix": 42,
+        "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
+        "region_selection": {
+            "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
+            "regions": [{"member_count_offset": 340, "members": members, "hole": false}],
+            "companion_class_tag": "260", "companion_byte_offset": 700,
+        }
+    }))
+    .unwrap();
+    DesignParameterScope::empty(
+        &format!("{scope}:scope#7"),
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: Some(operand),
+            ..Default::default()
+        })),
+        7,
+    )
+}
+
+/// The item tail starts at the feature ordinal of the scope. A curve of the
+/// same identity in another stream is no curve of the Sketch.
+#[test]
+fn an_extrude_with_an_absent_curve_reads_the_table_of_its_stream() {
+    let scope = crate::ids::native_scope(BULK_STREAM);
+    let scopes = [
+        region_scope(&scope, &[103, 115, 109, 112]),
+        region_scope(&scope, &[103, 106, 109, 112]),
+    ];
+    let lead = usize::try_from(scopes[0].feature_ordinal_offset()).unwrap();
+    let mut curves = [103, 106, 109, 112].map(|id| held(&scope, id)).to_vec();
+    curves.push(held(&crate::ids::native_scope("Other/BulkStream.dat"), 115));
+    let mut extrusions = scopes
+        .iter()
+        .map(|scope| {
+            let profile = PlanarProfileRef::Native(String::new());
+            crate::test_support::extrusion::new_body(scope, ProfileRef::Planar(profile))
+        })
+        .collect::<Vec<_>>();
+    let archive = archive(&two_curves(Form::default()), lead);
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        bind_absent_profile_curves(scan, &mut extrusions, &[], &[], &curves)
+    })
+    .unwrap();
+    let absent = extrusions[0].absent_curves.as_ref().unwrap();
+    assert_eq!(absent.identities, BTreeSet::from([115]));
+    assert_eq!(absent.tracked, expected());
+    assert!(extrusions[1].absent_curves.is_none());
 }

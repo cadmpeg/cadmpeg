@@ -95,6 +95,8 @@ struct Case<'a> {
     segments: &'a [Segment],
     /// The loops of one region, each with whether it is the exterior loop.
     loops: &'a [(bool, &'a [Stored])],
+    /// The curves of the exterior loop of a second region.
+    second: &'a [Stored],
     /// Whether the region has itself as its one further region.
     further: bool,
     tracked: Vec<TrackedCurve>,
@@ -112,6 +114,7 @@ impl Default for Case<'_> {
             form: Form::Nested,
             segments: &RECTANGLE,
             loops: &LEFT_REGION,
+            second: &[],
             further: false,
             tracked: grown(),
             profile: &[BOTTOM, RIGHT, TOP, LEFT],
@@ -270,7 +273,9 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     let regions = case
         .loops
         .iter()
-        .map(|(outer, entries)| {
+        .map(|(outer, entries)| (0, *outer, *entries))
+        .chain((!case.second.is_empty()).then_some((1, true, case.second)))
+        .map(|(region, outer, entries)| {
             let members = entries
                 .iter()
                 .map(|(id, reversed, [piece, pieces])| {
@@ -282,7 +287,10 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                     })
                 })
                 .collect::<Vec<_>>();
-            json!({"member_count_offset": 340, "members": members, "hole": !outer})
+            json!({
+                "region_ordinal": region, "member_count_offset": 340, "members": members,
+                "hole": !outer,
+            })
         })
         .collect::<Vec<_>>();
     let atomic_regions = if case.further {
@@ -673,6 +681,30 @@ fn a_region_with_a_further_region_is_an_assumed_reading() {
     bound.assert_assumed("{106}", "{115}");
 }
 
+/// The second region holds all of its curves. The sense of a curve record in a
+/// profile of several regions is open.
+#[test]
+fn a_selection_of_two_regions_is_an_assumed_reading() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([
+        (201, (30.0, 0.0), (40.0, 0.0)),
+        (202, (40.0, 0.0), (40.0, 10.0)),
+        (203, (40.0, 10.0), (30.0, 10.0)),
+        (204, (30.0, 10.0), (30.0, 0.0)),
+    ]);
+    let second = [201, 202, 203, 204].map(|id| (id, false, [1, 1]));
+    let bound = bind(Case {
+        segments: &segments,
+        second: &second,
+        ..Case::default()
+    });
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("no regions: {:?}", bound.losses);
+    };
+    assert_eq!(regions.as_slice().len(), 2);
+    bound.assert_assumed("{106}", "{115}");
+}
+
 #[test]
 fn a_lost_curve_without_one_tracked_reading_keeps_the_native_profile() {
     // Another held curve that the table tracks between the same neighbours.
@@ -775,6 +807,33 @@ fn a_whole_loop_with_every_held_stored_curve_names_the_lost_curve() {
     assert!(bound.losses[0].message.contains("{115}"));
 }
 
+/// The rings are not compared when their budget ends. The loss of the loop
+/// names the lost curve.
+#[test]
+fn a_whole_loop_that_is_not_compared_names_the_lost_curve() {
+    let mut work = ProfileGeometryWork::new();
+    work.isolated_limit = 0;
+    let mut segments = RECTANGLE.to_vec();
+    segments.push((SECOND, (0.0, 5.0), (20.0, 5.0)));
+    let second = RECTANGLE.map(|(id, ..)| (id, false, [1, 1]));
+    let bound = bind_with_work(
+        &work,
+        Case {
+            segments: &segments,
+            second: &second,
+            tracked: Vec::new(),
+            group: true,
+            ..Case::default()
+        },
+    );
+    let code = F3dLossCode::FeatureProfileTransitionRegionAssumed.kind();
+    let Some(loss) = bound.losses.iter().find(|loss| loss.code == code) else {
+        panic!("the loop of the transition: {:?}", bound.losses);
+    };
+    assert!(loss.message.contains("not compared"), "{}", loss.message);
+    assert!(loss.message.contains("{115}"), "{}", loss.message);
+}
+
 /// Another line of the loop lies on the line of a held stored curve. The
 /// regions of a transition meet the same conditions with and without lost
 /// curves.
@@ -833,11 +892,12 @@ fn a_neighbour_that_shares_its_primary_identity_is_an_assumed_reading() {
     }
 }
 
+/// The decoder does not read the tracked curves of such a profile, also when
+/// they replace the lost one.
 #[test]
 fn a_profile_of_the_whole_sketch_names_the_lost_curve() {
     let bound = bind(Case {
         form: Form::WholeSketch,
-        tracked: Vec::new(),
         ..Case::default()
     });
     assert!(matches!(
