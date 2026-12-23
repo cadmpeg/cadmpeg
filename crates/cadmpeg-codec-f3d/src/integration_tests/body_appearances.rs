@@ -282,6 +282,19 @@ fn a_second_appearance_that_several_assets_have_is_not_dropped_silently() {
     }
 }
 
+/// A second record names an appearance that the design does not hold. The body
+/// keeps its own, and a loss names the one that it does not take.
+#[test]
+fn a_second_appearance_without_an_asset_is_not_dropped_silently() {
+    let bytes = f3d_with_appearance_record_and_assets(
+        &synthetic_geometry_smbh(),
+        EARLIER_BODY_PRESENTATION,
+        OTHER_VISUAL,
+        &[(BODY_VISUAL, RED)],
+    );
+    assert_eq!(shown_colors(bytes), (vec![Some(RED[0])], 1, 0));
+}
+
 /// The record of another body can name a body through its browser node. That
 /// the body shows the appearance is assumed, unless its own record gives it.
 #[test]

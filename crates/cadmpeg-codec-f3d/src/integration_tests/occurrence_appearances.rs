@@ -13,7 +13,8 @@ use crate::records::presentation::{
     APPEARANCE_LIBRARY_ID, MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
 };
 use crate::test_support::occurrence_appearance_fixture::{
-    f3d_with_occurrence_appearances, BodyRecord, Record, StoredPath,
+    f3d_with_occurrence_appearances, f3d_without_body_with_occurrence_appearance, BodyRecord,
+    Record, StoredPath, EXTERNAL_OCCURRENCE,
 };
 
 const RED: &str = "11111111-2222-3333-4444-555555555555";
@@ -345,6 +346,33 @@ fn an_unread_occurrence_appearance_charges_a_loss() {
         let result = design(None, &[record]);
         assert!(bound(&result).is_empty());
         assert_eq!(native_losses(&result), 1);
+    }
+}
+
+/// A design without a body of its own can set an appearance on an occurrence
+/// of a component of another document. The charge does not depend on whether
+/// the design holds the appearance.
+#[test]
+fn an_appearance_on_an_external_component_of_a_design_without_a_body_charges_a_loss() {
+    for asset in [false, true] {
+        for (library, native, assumed) in [
+            (APPEARANCE_LIBRARY_ID, 1, 0),
+            (PHYSICAL_MATERIAL_LIBRARY_ID, 0, 1),
+        ] {
+            let record = Record {
+                library,
+                ..Record::set(&[EXTERNAL_OCCURRENCE], RED)
+            };
+            let result = decode(f3d_without_body_with_occurrence_appearance(&record, asset));
+            assert_eq!(result.ir().model.appearances.len(), usize::from(asset));
+            assert!(bound(&result).is_empty());
+            assert_eq!(native_losses(&result), native, "{library}, {asset}");
+            assert_eq!(
+                count_losses(&result, ASSUMED),
+                assumed,
+                "{library}, {asset}"
+            );
+        }
     }
 }
 
