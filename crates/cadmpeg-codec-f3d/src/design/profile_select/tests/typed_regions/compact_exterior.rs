@@ -28,7 +28,7 @@ fn compact_exteriors_resolve_subdivisions_and_refuse_descendant_groups() {
         })
         .collect::<Vec<_>>();
     let curves = (1u32..=5)
-        .map(|id| curve(id + 30, u64::from(id), 0))
+        .map(|id| stream_sketch_curve(id + 30, u64::from(id), 0))
         .collect::<Vec<_>>();
     let sketches = [Sketch {
         id: sketch_id,
@@ -39,7 +39,10 @@ fn compact_exteriors_resolve_subdivisions_and_refuse_descendant_groups() {
         profiles: Vec::new(),
         native_ref: None,
     }];
-    let mut selections = [selection(10, 0, 1, true), selection(11, 1, 1, true)];
+    let mut selections = [
+        loop_selection(10, 0, &[1], true),
+        loop_selection(11, 1, &[1], true),
+    ];
     for value in &mut selections {
         value.groups[0].region[0].entries = (1u64..=4)
             .map(|primary| DesignProfileCurveEntry {
@@ -144,7 +147,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
         })
         .collect::<Vec<_>>();
     let curves = (1u32..=5)
-        .map(|id| curve(id + 30, u64::from(id), 0))
+        .map(|id| stream_sketch_curve(id + 30, u64::from(id), 0))
         .collect::<Vec<_>>();
     let sketches = [Sketch {
         id: sketch_id.clone(),
@@ -165,7 +168,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
         .unwrap();
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id.clone()));
     let groups = [group];
-    let mut selections = [selection(10, 0, 1, true)];
+    let mut selections = [loop_selection(10, 0, &[1], true)];
     for value in &mut selections {
         value.groups[0].region[0].entries = (1u64..=4)
             .map(|primary| DesignProfileCurveEntry {

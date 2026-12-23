@@ -389,29 +389,22 @@ fn differing_inline_historical_native_records_are_content_qualified_and_deduplic
     );
 }
 
-#[test]
-fn a_short_content_suffix_collision_falls_back_to_the_full_digest() {
+/// The walk of one step whose historical state holds a surface of the unknown
+/// spline record `spline`, which links to `links`, over a document that
+/// retains the records `retained`.
+fn carry_spline_surface(
+    retained: Vec<UnknownRecord>,
+    spline: UnknownId,
+    links: Vec<String>,
+) -> Outcome {
     let design = design(&["a", "b"], "b", Vec::new());
-    let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");
-    let digest = cadmpeg_ir::hash::sha256_hex(&[7]);
-    let short_id =
-        UnknownId::mint(format!("{spline}.s{}", &digest[..16])).expect("identity grammar");
-    let full_id = UnknownId::mint(format!("{spline}.s{digest}")).expect("identity grammar");
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
     let mut fidelity = no_fidelity();
     fidelity
-        .attach_native_unknown_records(
-            &mut CadIr::empty(),
-            "f3d",
-            vec![
-                UnknownRecord::retained(spline.clone(), 0, vec![1], Vec::new()),
-                UnknownRecord::retained(short_id, 0, vec![2], Vec::new()),
-            ],
-            &ctx,
-        )
-        .expect("colliding retained records");
+        .attach_native_unknown_records(&mut CadIr::empty(), "f3d", retained, &ctx)
+        .expect("document records");
     let reads = vec![Ok(read(
         2,
         Topology::default(),
@@ -429,7 +422,7 @@ fn a_short_content_suffix_collision_falls_back_to_the_full_digest() {
                     }],
                     ..Topology::default()
                 },
-                unknowns: vec![UnknownRecord::retained(spline, 0, vec![7], Vec::new())],
+                unknowns: vec![UnknownRecord::retained(spline, 0, vec![7], links)],
                 notes: Vec::new(),
                 helix_axes_assumed: 0,
                 sequence: 0,
@@ -438,7 +431,7 @@ fn a_short_content_suffix_collision_falls_back_to_the_full_digest() {
             }),
         )],
     ))];
-    let outcome = run_stopping(
+    run_stopping(
         true,
         &policy,
         &design,
@@ -450,6 +443,23 @@ fn a_short_content_suffix_collision_falls_back_to_the_full_digest() {
         &reads,
         &[Consumed::default()],
         &fidelity,
+    )
+}
+
+#[test]
+fn a_short_content_suffix_collision_falls_back_to_the_full_digest() {
+    let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");
+    let digest = cadmpeg_ir::hash::sha256_hex(&[7]);
+    let short_id =
+        UnknownId::mint(format!("{spline}.s{}", &digest[..16])).expect("identity grammar");
+    let full_id = UnknownId::mint(format!("{spline}.s{digest}")).expect("identity grammar");
+    let outcome = carry_spline_surface(
+        vec![
+            UnknownRecord::retained(spline.clone(), 0, vec![1], Vec::new()),
+            UnknownRecord::retained(short_id, 0, vec![2], Vec::new()),
+        ],
+        spline,
+        Vec::new(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
     assert_eq!(outcome.carried.len(), 1);
@@ -465,68 +475,16 @@ fn a_short_content_suffix_collision_falls_back_to_the_full_digest() {
 
 #[test]
 fn a_disambiguated_historical_record_with_a_missing_link_ends_the_states() {
-    let design = design(&["a", "b"], "b", Vec::new());
     let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
-    let mut fidelity = no_fidelity();
-    fidelity
-        .attach_native_unknown_records(
-            &mut CadIr::empty(),
-            "f3d",
-            vec![UnknownRecord::retained(
-                spline.clone(),
-                0,
-                vec![1],
-                Vec::new(),
-            )],
-            &ctx,
-        )
-        .expect("document record");
-    let reads = vec![Ok(read(
-        2,
-        Topology::default(),
-        vec![(
-            want(1, &[]),
-            Ok(StateRecords {
-                projected_ends: 0,
-                records: Topology {
-                    surfaces: vec![Surface {
-                        id: SurfaceId::mint("f3d:brep:entity#s1").expect("identity grammar"),
-                        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                            record: Some(spline.clone()),
-                        }),
-                        source_object: None,
-                    }],
-                    ..Topology::default()
-                },
-                unknowns: vec![UnknownRecord::retained(
-                    spline,
-                    0,
-                    vec![7],
-                    vec!["f3d:brep:missing#99".to_owned()],
-                )],
-                notes: Vec::new(),
-                helix_axes_assumed: 0,
-                sequence: 0,
-                dirty: None,
-                prior: None,
-            }),
+    let outcome = carry_spline_surface(
+        vec![UnknownRecord::retained(
+            spline.clone(),
+            0,
+            vec![1],
+            Vec::new(),
         )],
-    ))];
-    let outcome = run_stopping(
-        true,
-        &policy,
-        &design,
-        vec![bound(0, 1, None), bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &reads,
-        &[Consumed::default()],
-        &fidelity,
+        spline,
+        vec!["f3d:brep:missing#99".to_owned()],
     );
     assert!(outcome.evaluations.is_empty());
     assert!(outcome.carried.is_empty());

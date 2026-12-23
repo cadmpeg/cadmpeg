@@ -2483,21 +2483,19 @@ mod tests {
         secondary_id: u64,
     ) -> SketchCurveIdentity {
         SketchCurveIdentity {
-            id: format!("f3d:{stream}:sketch-curve-identity#{record_index}"),
-            record_index,
-            owner_reference: Some(owner),
-            geometry_group: None,
-            class_tag: "276".to_owned().try_into().unwrap(),
             byte_offset: u64::from(record_index),
             geometry_offset: 133,
-            entity_genesis: None,
-            primary_id: std::num::NonZeroU64::new(primary_id).unwrap(),
-            secondary_id,
-            geometry: None,
-            planar_z_noise: None,
             tail_marker: Some(0),
             construction: Some(false),
             fixed: Some(false),
+            ..crate::test_support::sketch_curve_identity(
+                format!("f3d:{stream}:sketch-curve-identity#{record_index}"),
+                record_index,
+                owner,
+                "276",
+                primary_id,
+                secondary_id,
+            )
         }
     }
 

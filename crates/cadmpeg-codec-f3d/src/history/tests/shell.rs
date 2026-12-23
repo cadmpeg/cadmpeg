@@ -5,6 +5,7 @@ use crate::history_records::{
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::test_support::history::history_scope;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -106,15 +107,13 @@ fn state(
 }
 
 fn scope(record_index: u32) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(SCOPE_ID, DesignFeatureKind::Shell, record_index);
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(2);
-            draft.previous_history_state_id = Some(1);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
+    history_scope(
+        SCOPE_ID,
+        DesignFeatureKind::Shell,
+        record_index,
+        Some(2),
+        Some(1),
+    )
 }
 
 fn group(scope_record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {

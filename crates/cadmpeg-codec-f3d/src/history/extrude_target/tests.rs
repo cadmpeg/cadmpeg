@@ -203,6 +203,20 @@ fn run_configured(
     (face, operand.resolved_face_slots, losses)
 }
 
+/// The group keeps no target face, and one loss states it.
+#[track_caller]
+fn assert_unresolved_target(face: &Target, slots: &[i64], losses: &[LossNote]) {
+    assert_eq!(
+        *face,
+        Target {
+            group: "f3d:test:group#1448".into(),
+            face: None,
+        }
+    );
+    assert!(slots.is_empty());
+    assert_eq!(losses.len(), 1);
+}
+
 #[test]
 fn recipe_candidate_with_stored_offset_cap_wins_over_preceding_candidate() {
     let (face, slots, losses) = run(false, 18.5);
@@ -215,15 +229,7 @@ fn recipe_candidate_with_stored_offset_cap_wins_over_preceding_candidate() {
 fn conflicting_candidates_without_unique_cap_agreement_stay_native() {
     for (ambiguous, cap) in [(true, 18.5), (false, 17.0)] {
         let (face, slots, losses) = run(ambiguous, cap);
-        assert_eq!(
-            face,
-            Target {
-                group: "f3d:test:group#1448".into(),
-                face: None,
-            }
-        );
-        assert!(slots.is_empty());
-        assert_eq!(losses.len(), 1);
+        assert_unresolved_target(&face, &slots, &losses);
         assert_eq!(
             losses[0].code.local_code(),
             "feature.extrude-target-disputed"
@@ -353,15 +359,7 @@ fn a_start_cap_does_not_prove_a_target_when_a_separate_terminal_cap_exists() {
             .unwrap()
             .origin = Point3::new(0.0, 0.0, 30.0);
     });
-    assert_eq!(
-        face,
-        Target {
-            group: "f3d:test:group#1448".into(),
-            face: None,
-        }
-    );
-    assert!(slots.is_empty());
-    assert_eq!(losses.len(), 1);
+    assert_unresolved_target(&face, &slots, &losses);
 }
 
 #[test]
@@ -376,15 +374,7 @@ fn a_lateral_plane_with_its_origin_on_a_cap_is_not_a_cap_match() {
             .unwrap()
             .normal = Vector3::new(1.0, 0.0, 0.0);
     });
-    assert_eq!(
-        face,
-        Target {
-            group: "f3d:test:group#1448".into(),
-            face: None,
-        }
-    );
-    assert!(slots.is_empty());
-    assert_eq!(losses.len(), 1);
+    assert_unresolved_target(&face, &slots, &losses);
 }
 
 #[test]

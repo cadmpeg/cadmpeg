@@ -960,23 +960,18 @@ mod tests {
     use crate::history::scope_graph::{ScopeHistoryBinding, ScopeHistoryGraph};
     use crate::native::F3dNative;
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::test_support::history::history_scope;
     use crate::test_support::history::{history, linked_state};
     use std::collections::HashMap;
 
     fn scope(record: u32, current: i64, previous: i64) -> DesignParameterScope {
-        let mut scope = DesignParameterScope::empty(
+        history_scope(
             &format!("f3d:Design1:design-parameter-scope#{record}"),
             DesignFeatureKind::Move,
             record,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.history_state_id = Some(current);
-                draft.previous_history_state_id = Some(previous);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        scope
+            Some(current),
+            Some(previous),
+        )
     }
 
     #[test]

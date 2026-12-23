@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::test_support::sketch_with_loops;
 
 const PROFILE_PROGRAM_TOLERANCE: f64 = 1.0e-7;
 
@@ -153,35 +154,6 @@ fn rectangle(
             )
         })
         .collect()
-}
-
-fn sketch_with_loops(id: SketchId, loops: &[&[SketchEntity]]) -> Sketch {
-    let profiles = loops
-        .iter()
-        .map(|entities| {
-            entities
-                .iter()
-                .map(|entity| SketchEntityUse {
-                    entity: entity.id().clone(),
-                    reversed: false,
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    Sketch {
-        id,
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles,
-        native_ref: None,
-    }
 }
 
 /// The member ring that names every curve of `entities` in one direction.

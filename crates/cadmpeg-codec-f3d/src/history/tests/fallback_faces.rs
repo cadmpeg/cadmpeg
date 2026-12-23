@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The fallback face of an Extrude bounded-face operand and its recipe lanes.
 
+use crate::test_support::history::referencing_history_scope;
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -25,35 +25,14 @@ fn face(slot: i64) -> FaceId {
 }
 
 fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    referencing_history_scope(
         "f3d:Design/BulkStream.dat:design-parameter-scope#42",
         kind,
         42,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(2);
-            draft.previous_history_state_id = Some(1);
-            draft.reference_members = {
-                let values: Vec<u32> = vec![100, 110];
-                let offsets = (0..values.len())
-                    .map(|ordinal| 14 + 11 * u64_from_index(ordinal))
-                    .collect();
-                crate::records::identity::ReferenceRun::from_columns(
-                    values,
-                    offsets,
-                    "reference_members",
-                )
-                .unwrap()
-            };
-            draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
+        2,
+        1,
+        vec![100, 110],
+    )
 }
 
 /// The token that names a lane's faces in the fixture topology.

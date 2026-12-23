@@ -2,7 +2,7 @@
 
 use super::super::region_members::resolve_later_curve_boundary;
 use super::super::ScopedExtrudeProfileResolution;
-use super::{curve, placement, profile_region_member};
+use super::{placement, profile_region_member, stream_sketch_curve};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -118,7 +118,7 @@ fn resolve_lines(
     let mut curves = Vec::new();
     let mut entities = Vec::new();
     for (index, (primary, start, end)) in specs.iter().enumerate() {
-        let mut identity = curve(u32::try_from(index).unwrap() + 100, *primary, 0);
+        let mut identity = stream_sketch_curve(u32::try_from(index).unwrap() + 100, *primary, 0);
         if index == specs.len() - 1 {
             identity.owner_reference = Some(later.owner);
             identity.tail_marker = later.tail_marker;

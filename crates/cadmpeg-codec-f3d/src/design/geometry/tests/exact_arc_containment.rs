@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::test_support::sketch_with_loops;
 
 const EPS_EXACT_ARC_REGION: f64 = 1.0e-6;
 
@@ -76,32 +77,7 @@ fn nurbs_topped_square() -> Vec<SketchEntity> {
 }
 
 fn sketch(profiles: &[&[SketchEntity]]) -> Sketch {
-    let profiles = profiles
-        .iter()
-        .map(|profile| {
-            profile
-                .iter()
-                .map(|entity| SketchEntityUse {
-                    entity: entity.id().clone(),
-                    reversed: false,
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    Sketch {
-        id: sketch_id(),
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles,
-        native_ref: None,
-    }
+    sketch_with_loops(sketch_id(), profiles)
 }
 
 /// Resolve the region at `point` and require that no local cap skipped work.

@@ -22,16 +22,13 @@ use crate::records::feature::scope::{
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::extrusion::{distance, extrusion, travel};
+use crate::test_support::history::{cut_history, plane_faces, plane_faces_from};
 use cadmpeg_ir::report::loss::LossNote;
 
 const REGION_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
-use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint, AsmHistoricalRelation,
-    AsmHistoricalTopology,
-};
+use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
     SketchGeometry::line(
         cadmpeg_ir::math::Point2::new(start.0, start.1),
@@ -137,138 +134,6 @@ fn fixture_with_flags(
         10,
     );
     (sketch, entities, curves, scope)
-}
-
-type PlaneFace = (i64, f64, Vec<Vec<(f64, f64)>>);
-
-/// Faces whose edges all have straight carriers.
-fn plane_faces(faces: &[PlaneFace]) -> AsmHistoricalTopology {
-    plane_faces_from(faces, 10_000)
-}
-
-fn plane_faces_from(faces: &[PlaneFace], mut next: i64) -> AsmHistoricalTopology {
-    let mut topology = AsmHistoricalTopology::default();
-    let mut mint = || {
-        next += 1;
-        next
-    };
-    for (face, height, loops) in faces {
-        let surface = mint();
-        topology.faces.push(*face);
-        topology.surfaces.push(surface);
-        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
-            entity: *face,
-            carrier: surface,
-        });
-        topology
-            .surface_planes
-            .push(crate::history_records::AsmHistoricalPlane {
-                surface,
-                origin: Point3::new(0.0, 0.0, *height),
-                normal: Vector3::new(0.0, 0.0, 1.0),
-            });
-        let mut face_loops = Vec::new();
-        for ring in loops {
-            let loop_ = mint();
-            face_loops.push(loop_);
-            topology.loops.push(loop_);
-            let vertices: Vec<i64> = ring
-                .iter()
-                .map(|(u, v)| {
-                    let (vertex, point) = (mint(), mint());
-                    topology.vertices.push(vertex);
-                    topology.points.push(point);
-                    topology.vertex_points.push(AsmHistoricalCarrierBinding {
-                        entity: vertex,
-                        carrier: point,
-                    });
-                    topology.point_positions.push(AsmHistoricalPoint {
-                        point,
-                        position: Point3::new(*u, *v, *height),
-                    });
-                    vertex
-                })
-                .collect();
-            let mut coedges = Vec::new();
-            for k in 0..ring.len() {
-                let (edge, coedge, curve) = (mint(), mint(), mint());
-                let (start, end) = (ring[k], ring[(k + 1) % ring.len()]);
-                topology.edges.push(edge);
-                topology.coedges.push(coedge);
-                topology.curves.push(curve);
-                coedges.push(coedge);
-                topology.coedge_topology.push(AsmHistoricalCoedge {
-                    coedge,
-                    owner_loop: loop_,
-                    edge,
-                    next: 0,
-                    previous: 0,
-                    radial_next: 0,
-                });
-                topology.edge_vertices.push(AsmHistoricalEdge {
-                    edge,
-                    start_vertex: vertices[k],
-                    end_vertex: vertices[(k + 1) % ring.len()],
-                });
-                topology
-                    .edge_curves
-                    .push(AsmHistoricalOptionalCarrierBinding {
-                        entity: edge,
-                        carrier: Some(curve),
-                    });
-                topology.curve_axes.push(AsmHistoricalCurveAxis {
-                    curve,
-                    origin: Point3::new(start.0, start.1, *height),
-                    direction: Vector3::new(end.0 - start.0, end.1 - start.1, 0.0),
-                });
-            }
-            topology.loop_coedges.push(AsmHistoricalRelation {
-                owner_ref: loop_,
-                member_refs: coedges,
-            });
-        }
-        topology.face_loops.push(AsmHistoricalRelation {
-            owner_ref: *face,
-            member_refs: face_loops,
-        });
-    }
-    topology
-}
-
-/// A history whose state 2 follows state 1.
-fn cut_history(
-    before: AsmHistoricalTopology,
-    after: AsmHistoricalTopology,
-) -> crate::history_records::AsmHistory {
-    let state = |state_id: i64, topology| {
-        (
-            crate::history_records::AsmDeltaState {
-                id: format!("synthetic:test:state#{state_id}"),
-                parent: "synthetic:test:history".into(),
-                byte_offset: 0,
-                state_id,
-                version_flag: 1,
-                state_flag: 0,
-                previous_ref: None,
-                next_ref: None,
-                node_index: state_id,
-                partner_ref: None,
-                owner_ref: 0,
-                bulletin_boards: Vec::new(),
-                records: Vec::new(),
-                transition: None,
-            },
-            Some(topology),
-            Vec::new(),
-        )
-    };
-    crate::test_support::history::history(
-        "synthetic:test:history".into(),
-        0,
-        None,
-        false,
-        vec![state(2, after), state(1, before)],
-    )
 }
 
 fn relation(rows: &[AsmHistoricalRelation], owner: i64) -> Option<&[i64]> {

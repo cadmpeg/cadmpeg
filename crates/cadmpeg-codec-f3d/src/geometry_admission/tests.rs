@@ -234,6 +234,16 @@ fn agreeing_line_range_and_in_tolerance_range_are_unchanged() {
     });
 }
 
+/// The one loss is for a line endpoint off its carrier, and ends with `ending`.
+#[track_caller]
+fn assert_off_carrier(losses: &[cadmpeg_ir::report::loss::LossNote], ending: &str) {
+    let [loss] = losses else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
+    assert!(loss.message.ends_with(ending), "{}", loss.message);
+}
+
 #[test]
 fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
     crate::test_support::with_decode_context(|ctx| {
@@ -248,15 +258,9 @@ fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
             [-2.0, 10.0]
         );
         assert_eq!(ir.geometry.vertices, vertices);
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:?}");
-        };
-        assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
-        assert!(
-            loss.message
-                .ends_with("its parameter is its vertex's projection onto the line"),
-            "{}",
-            loss.message
+        assert_off_carrier(
+            &losses,
+            "its parameter is its vertex's projection onto the line",
         );
     });
 }
@@ -271,15 +275,7 @@ fn off_line_vertex_near_the_stored_end_keeps_the_stored_range_and_reports() {
         let mut losses = Vec::new();
         assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
         assert_eq!(ir.geometry, expected);
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:?}");
-        };
-        assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
-        assert!(
-            loss.message.ends_with("its stored parameter is retained"),
-            "{}",
-            loss.message
-        );
+        assert_off_carrier(&losses, "its stored parameter is retained");
     });
 }
 
@@ -292,15 +288,7 @@ fn projection_that_would_unorder_the_range_keeps_the_stored_range_and_reports() 
         let mut losses = Vec::new();
         assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
         assert_eq!(ir.geometry, expected);
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:?}");
-        };
-        assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
-        assert!(
-            loss.message.ends_with("its stored parameter is retained"),
-            "{}",
-            loss.message
-        );
+        assert_off_carrier(&losses, "its stored parameter is retained");
     });
 }
 

@@ -8,6 +8,7 @@ use crate::design::dimensions::project_dimension_constraints;
 use crate::records::dimensions::{
     DesignDimensionPresentationFrame, DesignDimensionPresentationOperand,
 };
+use crate::test_support::sketch_curve_identity;
 
 const STREAM: &str = "f3d:A";
 
@@ -16,23 +17,14 @@ fn class(tag: &str) -> crate::records::references::DesignClassTag {
 }
 
 fn curve(record_index: u32) -> SketchCurveIdentity {
-    SketchCurveIdentity {
-        id: format!("{STREAM}:sketch-curve#{record_index}"),
+    sketch_curve_identity(
+        format!("{STREAM}:sketch-curve#{record_index}"),
         record_index,
-        owner_reference: Some(100),
-        geometry_group: None,
-        class_tag: class("300"),
-        byte_offset: 0,
-        geometry_offset: 0,
-        entity_genesis: None,
-        primary_id: std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
-        secondary_id: 0,
-        geometry: None,
-        planar_z_noise: None,
-        tail_marker: None,
-        construction: None,
-        fixed: None,
-    }
+        100,
+        "300",
+        u64::from(record_index),
+        0,
+    )
 }
 
 fn frame(operands: [u32; 2]) -> DesignDimensionPresentationFrame {

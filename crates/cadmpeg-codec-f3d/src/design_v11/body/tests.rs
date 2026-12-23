@@ -910,37 +910,13 @@ fn a_split_tool_that_selects_a_sketch_curve_or_nothing_named_or_cached_is_unreso
 
 #[test]
 fn body_split_by_an_origin_plane_alone_is_a_split_by_that_plane() {
-    use crate::test_support::origin_types::{component_row, origin_design_types};
-    use cadmpeg_ir::design::selection::PrincipalEntity;
-    let mut document = Document::new([split_scope(false)])
+    let document = Document::new([split_scope(false)])
         .groups([
             group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
             group(2, 102, &[103], DesignOperandRole::BODIES_A),
         ])
         .entities([entity(101, 44, None)]);
-    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
-    document
-        .records
-        .design_types
-        .push(component_row("f3d:Design/MetaStream.dat", [1]));
-    let stated = document.stated();
-    let FeatureOperation::Split(split) = stated.operation else {
-        panic!("expected a split")
-    };
-    let SplitMode::ByTools {
-        tools: SplitTool::Plane(tool),
-        ..
-    } = &split.mode
-    else {
-        panic!("expected a split by a plane")
-    };
-    assert_eq!(
-        picks(reference(&tool.inputs[0]))[0].target,
-        PickTarget::Principal {
-            entity: PrincipalEntity::XzPlane,
-            container: None,
-        }
-    );
+    assert_splits_by_the_origin_xz_plane(document);
 }
 
 #[test]
@@ -1554,6 +1530,76 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
     }
 }
 
+/// The face operand at `record` with the scope-reference `ordinal`, whose
+/// recipe names a face and resolves to none.
+pub(in crate::design_v11) fn face_operand_draft(
+    record: u32,
+    ordinal: u32,
+) -> crate::records::topology::face::DesignFaceOperandDraft {
+    crate::records::topology::face::DesignFaceOperandDraft {
+        id: format!("{STREAM}:face-operand#{record}"),
+        scope_record_index: SCOPE,
+        scope_reference_ordinal: ordinal,
+        group: None,
+        record_index: record,
+        byte_offset: 10,
+        class_tag: "256".to_owned().try_into().unwrap(),
+        paired_byte_offset: 30,
+        paired_class_tag: "257".to_owned().try_into().unwrap(),
+        recipe_record_index: record + 3,
+        recipe_record_byte_offset: 40,
+        recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
+        recipe_prefix_offset: 51,
+        recipe_prefix_bytes: Vec::new(),
+        recipe_references: Vec::new(),
+        recipe_kind: crate::records::recipes::ConstructionRecipeKind::Face,
+        recipe_program_offset: 60,
+        recipe_program: vec![0, -1],
+        recipe_nodes: Vec::new(),
+        candidate_faces: Vec::new(),
+        unreferenced_candidate_faces: Vec::new(),
+        alternate_selector_candidate_faces: Vec::new(),
+        preceding_candidate_faces: Vec::new(),
+        changed_candidate_faces: Vec::new(),
+        historical_support_contexts: Vec::new(),
+        resolved_face_slots: Vec::new(),
+        resolved_active_face: None,
+        next_record_index: record + 4,
+        next_byte_offset: 70,
+    }
+}
+
+/// `document`, whose tool member names the origin XZ plane, states a split by
+/// that plane.
+#[track_caller]
+pub(in crate::design_v11) fn assert_splits_by_the_origin_xz_plane(mut document: Document) {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = document.stated();
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Plane(tool),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected a split by a plane")
+    };
+    assert_eq!(
+        picks(reference(&tool.inputs[0]))[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        }
+    );
+}
+
 /// The face operand at `record` that resolves to the face `slot` of the state
 /// before the feature.
 pub(in crate::design_v11) fn face_operand(
@@ -1562,35 +1608,10 @@ pub(in crate::design_v11) fn face_operand(
 ) -> crate::records::topology::face::DesignFaceOperand {
     crate::records::topology::face::DesignFaceOperand::try_new(
         crate::records::topology::face::DesignFaceOperandDraft {
-            id: format!("{STREAM}:face-operand#{record}"),
-            scope_record_index: SCOPE,
-            scope_reference_ordinal: 0,
-            group: None,
-            record_index: record,
-            byte_offset: 10,
-            class_tag: "256".to_owned().try_into().unwrap(),
-            paired_byte_offset: 30,
-            paired_class_tag: "257".to_owned().try_into().unwrap(),
-            recipe_record_index: record + 3,
-            recipe_record_byte_offset: 40,
-            recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
-            recipe_prefix_offset: 51,
-            recipe_prefix_bytes: Vec::new(),
-            recipe_references: Vec::new(),
             recipe_kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
-            recipe_program_offset: 60,
-            recipe_program: vec![0, -1],
-            recipe_nodes: Vec::new(),
-            candidate_faces: Vec::new(),
-            unreferenced_candidate_faces: Vec::new(),
-            alternate_selector_candidate_faces: Vec::new(),
-            preceding_candidate_faces: Vec::new(),
-            changed_candidate_faces: Vec::new(),
-            historical_support_contexts: Vec::new(),
             resolved_face_slots: vec![slot],
-            resolved_active_face: None,
             next_record_index: record + 20,
-            next_byte_offset: 70,
+            ..face_operand_draft(record, 0)
         },
     )
     .unwrap()

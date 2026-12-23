@@ -62,19 +62,22 @@ fn assert_angles(actual: &[f64], expected: &[f64]) {
     }
 }
 
+fn stated_with_one_seed(scope: DesignParameterScope) -> Stated {
+    Document::new([scope])
+        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
+        .stated()
+}
+
 /// `circular_suppressed.f3d`: six over a full turn with keys 4 and 6
 /// suppressed leaves instances at 0, 60, 120 and 240 degrees.
 #[test]
 fn a_full_turn_with_a_read_payload_spaces_its_instances_by_the_turn_over_the_count() {
-    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
-    let stated = Document::new([circular_with(
+    let stated = stated_with_one_seed(circular_with(
         6,
         std::f64::consts::TAU,
         Some((false, vec![4, 6])),
         false,
-    )])
-    .groups(seeds())
-    .stated();
+    ));
     assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
     let (count, span, sides, skipped) = circular_run(stated);
     assert_eq!((count, span), (6, std::f64::consts::TAU));
@@ -90,15 +93,12 @@ fn a_full_turn_with_a_read_payload_spaces_its_instances_by_the_turn_over_the_cou
 /// charges no assumption.
 #[test]
 fn a_full_turn_without_a_separator_or_a_suppressed_instance_charges_no_assumption() {
-    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
-    let stated = Document::new([circular_with(
+    let stated = stated_with_one_seed(circular_with(
         6,
         std::f64::consts::TAU,
         Some((false, Vec::new())),
         false,
-    )])
-    .groups(seeds())
-    .stated();
+    ));
     assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
 }
 
@@ -107,15 +107,12 @@ fn a_full_turn_without_a_separator_or_a_suppressed_instance_charges_no_assumptio
 /// suppressed instance charges no assumption.
 #[test]
 fn a_full_turn_with_an_axis_separator_and_no_suppressed_instance_charges_no_assumption() {
-    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
-    let stated = Document::new([circular_with(
+    let stated = stated_with_one_seed(circular_with(
         6,
         std::f64::consts::TAU,
         Some((false, Vec::new())),
         true,
-    )])
-    .groups(seeds())
-    .stated();
+    ));
     assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
 }
 
@@ -125,15 +122,12 @@ fn a_full_turn_with_an_axis_separator_and_no_suppressed_instance_charges_no_assu
 /// separator wording.
 #[test]
 fn a_full_turn_with_an_axis_separator_and_suppressed_instances_keeps_the_assumption() {
-    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
-    let stated = Document::new([circular_with(
+    let stated = stated_with_one_seed(circular_with(
         6,
         std::f64::consts::TAU,
         Some((false, vec![4, 6])),
         true,
-    )])
-    .groups(seeds())
-    .stated();
+    ));
     assert!(noted_with(
         &stated,
         F3dLossCode::FeatureCircularPatternControlsAssumed,
@@ -146,15 +140,12 @@ fn a_full_turn_with_an_axis_separator_and_suppressed_instances_keeps_the_assumpt
 /// equal-spacing assumption (DR-1030) and its omitted per-side count and angle.
 #[test]
 fn a_symmetric_run_with_a_read_payload_keeps_the_equal_spacing_assumption() {
-    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
-    let stated = Document::new([circular_with(
+    let stated = stated_with_one_seed(circular_with(
         5,
         std::f64::consts::FRAC_PI_2,
         Some((true, vec![2, 5])),
         false,
-    )])
-    .groups(seeds())
-    .stated();
+    ));
     assert!(noted_with(
         &stated,
         F3dLossCode::FeatureCircularPatternControlsAssumed,
@@ -167,28 +158,23 @@ fn a_symmetric_run_with_a_read_payload_keeps_the_equal_spacing_assumption() {
 /// assumption even when its payload reads (DR-1030).
 #[test]
 fn a_one_sided_partial_turn_with_a_read_payload_keeps_the_equal_spacing_assumption() {
-    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
-    let plain = Document::new([circular_with(
+    let plain = stated_with_one_seed(circular_with(
         3,
         std::f64::consts::FRAC_PI_2,
         Some((false, Vec::new())),
         false,
-    )])
-    .groups(seeds())
-    .stated();
+    ));
     assert!(noted_with(
         &plain,
         F3dLossCode::FeatureCircularPatternControlsAssumed,
         "equal spacing (DR-1030)"
     ));
-    let separated = Document::new([circular_with(
+    let separated = stated_with_one_seed(circular_with(
         3,
         std::f64::consts::FRAC_PI_2,
         Some((false, Vec::new())),
         true,
-    )])
-    .groups(seeds())
-    .stated();
+    ));
     assert!(noted_with(
         &separated,
         F3dLossCode::FeatureCircularPatternControlsAssumed,
@@ -198,18 +184,13 @@ fn a_one_sided_partial_turn_with_a_read_payload_keeps_the_equal_spacing_assumpti
 
 #[test]
 fn a_circular_pattern_without_a_read_payload_assumes_equal_spacing() {
-    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
-    let unread = Document::new([circular_with(6, std::f64::consts::TAU, None, false)])
-        .groups(seeds())
-        .stated();
+    let unread = stated_with_one_seed(circular_with(6, std::f64::consts::TAU, None, false));
     assert!(noted_with(
         &unread,
         F3dLossCode::FeatureCircularPatternControlsAssumed,
         "equal spacing"
     ));
-    let separated = Document::new([circular_with(3, std::f64::consts::FRAC_PI_2, None, true)])
-        .groups(seeds())
-        .stated();
+    let separated = stated_with_one_seed(circular_with(3, std::f64::consts::FRAC_PI_2, None, true));
     assert!(noted_with(
         &separated,
         F3dLossCode::FeatureCircularPatternControlsAssumed,

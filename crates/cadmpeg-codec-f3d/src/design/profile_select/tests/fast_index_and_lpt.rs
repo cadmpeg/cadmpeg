@@ -45,12 +45,12 @@ fn extrude_fast_index_matches_linear_scan_including_duplicate_rejection() {
         native_ref: None,
     }];
     let curves = vec![
-        curve(5, 10, 0),
-        curve(5, 20, 0),
-        curve(5, 30, 7),
-        curve(5, 30, 8),
-        curve(5, 40, 0),
-        curve(5, 40, 1),
+        stream_sketch_curve(5, 10, 0),
+        stream_sketch_curve(5, 20, 0),
+        stream_sketch_curve(5, 30, 7),
+        stream_sketch_curve(5, 30, 8),
+        stream_sketch_curve(5, 40, 0),
+        stream_sketch_curve(5, 40, 1),
     ];
     crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
@@ -137,12 +137,8 @@ fn extrude_fast_index_matches_linear_scan_including_duplicate_rejection() {
 
 #[test]
 fn bind_extrude_profile_selections_lpt_matches_single_thread_order() {
-    use crate::design::profile_select::{
-        bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
-    };
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     use crate::design::sketches::SketchFrame;
-    use crate::records::feature::scope::DesignParameterScope;
 
     crate::test_support::with_decode_context(|ctx| {
         let mut sketches = Vec::new();
@@ -203,59 +199,18 @@ fn bind_extrude_profile_selections_lpt_matches_single_thread_order() {
                 100 + sketch_idx
             };
             if missing_primary < 9000 {
-                curves.push(curve(20 + sketch_idx, u64::from(100 + sketch_idx), 0));
+                curves.push(stream_sketch_curve(
+                    20 + sketch_idx,
+                    u64::from(100 + sketch_idx),
+                    0,
+                ));
             }
-            let operand: DesignSketchProfileOperand =
-                cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                    "scope_reference_ordinal": 0,
-                    "record_index": op_idx,
-                    "byte_offset": 10,
-                    "class_tag": "301",
-                    "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
-                    "asset_id_offset": 20,
-                    "entity_id": "0_42",
-                    "entity_suffix": 42,
-                    "entity_reference_offset": 100,
-                    "paired_class_tag": "259",
-                    "paired_byte_offset": 200,
-                    "region_selection": {
-                        "record_index": region_idx,
-                        "byte_offset": 300,
-                        "class_tag": "302",
-                        "region_count_offset": 336,
-                        "regions": [{
-                            "member_count_offset": 340,
-                            "members": [{
-                                "kind": 3,
-                                "kind_offset": 0,
-                                "curve_primary_id": missing_primary,
-                                "curve_primary_id_offset": 4,
-                                "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0],
-                                "incidence_words_offset": 8
-                            }]
-                        }],
-                        "companion_class_tag": "260",
-                        "companion_byte_offset": 700
-                    }
-                }))
-                .unwrap();
-            let mut scope = DesignParameterScope::empty(
-                &format!("f3d:Design/BulkStream.dat:scope#{scope_idx}"),
-                crate::records::feature::scope::DesignScopePayload::Extrude(Some(
-                    crate::records::feature::scope::DesignExtrudeScope {
-                        extrude_profile: Some(operand),
-                        ..crate::records::feature::scope::DesignExtrudeScope::default()
-                    },
-                )),
+            scopes.push(circle_region_scope(
                 scope_idx,
-            );
-            scope
-                .try_edit(|draft| {
-                    draft.frame_length = 124;
-                    draft.paired_byte_offset = 124;
-                })
-                .unwrap();
-            scopes.push(scope);
+                op_idx,
+                region_idx,
+                missing_primary,
+            ));
         }
         for (sketch_idx, scope) in scopes.iter().enumerate() {
             extrusions.push(crate::test_support::extrusion::new_body(
@@ -268,73 +223,27 @@ fn bind_extrude_profile_selections_lpt_matches_single_thread_order() {
 
         let work_batch = ProfileGeometryWork::new();
         let mut batch_extrusions = extrusions.clone();
-        let batch_losses = bind_extrude_profile_selections(
+        let batch_losses = bind_sketch_profiles(
+            ctx,
             &mut batch_extrusions,
-            &ExtrudeBindInputs {
-                groups: &[],
-                members: &[],
-                sketches: &sketches,
-                curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &[],
-                    curve_identities: &curves,
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
-                },
-                resolution: ExtrudeProfileResolution {
-                    entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_entities: &[],
-                    histories: &[],
-                    scope_histories: &HashMap::new(),
-                    linear_tolerance: 1.0e-6,
-                    angular_tolerance: 1.0e-9,
-                    profile_work: &work_batch,
-                    ctx,
-                },
-            },
-        )
-        .unwrap();
+            &sketches,
+            &entities,
+            &curves,
+            &work_batch,
+        );
 
         let mut serial_losses = Vec::new();
         let mut serial_extrusions = extrusions;
         for ext in &mut serial_extrusions {
             let work_single = ProfileGeometryWork::new();
-            let losses = bind_extrude_profile_selections(
+            let losses = bind_sketch_profiles(
+                ctx,
                 std::slice::from_mut(ext),
-                &ExtrudeBindInputs {
-                    groups: &[],
-                    members: &[],
-                    sketches: &sketches,
-                    curve_resolution: &SketchCurveSelectionResolution {
-                        groups: &[],
-                        operands: &[],
-                        profile_curves: &[],
-                        placements: &[],
-                        curve_identities: &curves,
-                        sketches: &sketches,
-                        sketch_entities: &entities,
-                        spatial_sketches: &[],
-                        spatial_sketch_entities: &[],
-                    },
-                    resolution: ExtrudeProfileResolution {
-                        entities: &entities,
-                        spatial_sketches: &[],
-                        spatial_entities: &[],
-                        histories: &[],
-                        scope_histories: &HashMap::new(),
-                        linear_tolerance: 1.0e-6,
-                        angular_tolerance: 1.0e-9,
-                        profile_work: &work_single,
-                        ctx,
-                    },
-                },
-            )
-            .unwrap();
+                &sketches,
+                &entities,
+                &curves,
+                &work_single,
+            );
             serial_losses.extend(losses);
         }
 
