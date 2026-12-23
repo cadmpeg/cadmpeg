@@ -190,6 +190,22 @@ pub(crate) fn current_pose<'c>(
         .filter(|pose| !superseded.contains_key(&(stream, pose.carrier_record_index)))
 }
 
+/// Mark each current pose whose component path has a superseded occurrence
+/// chain.
+pub(crate) fn mark_superseded(
+    occurrences: &mut [DesignComponentOccurrence],
+    paths: &[DesignComponentPath],
+    components: &BTreeMap<String, StreamComponents>,
+) {
+    let superseded = superseded_paths(paths, occurrences, components);
+    for occurrence in occurrences {
+        let applies = current_pose(occurrence, &superseded).is_some();
+        if let Some(pose) = &mut occurrence.current_pose {
+            pose.superseded = !applies;
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct LocalOccurrencePaths {
     paths: BTreeMap<(String, Vec<String>), Option<OccurrenceId>>,

@@ -4,6 +4,7 @@
 mod numbered;
 mod operation_tables;
 mod superseded;
+mod under_operations;
 
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1051,6 +1052,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         carrier_record_index: 900,
         frame_bytes: Vec::new().into(),
         transform: Some(saved.try_into().unwrap()),
+        superseded: false,
     });
     let operand = |ordinal: u32| {
         let path = DesignAssemblyOperandPath::try_new(
@@ -1538,6 +1540,7 @@ fn a_current_pose_path_naming_an_unplaced_carrier_removes_the_assumption() {
         carrier_record_index: 903,
         frame_bytes: Vec::new().into(),
         transform: Some(pose(EYE, [1.0, 0.0, 0.0]).try_into().unwrap()),
+        superseded: false,
     });
     let unbound_path = path(
         903,
@@ -1606,6 +1609,7 @@ fn an_object_snapshot_with_a_resolved_world_path_uses_the_path_pose() {
         carrier_record_index: 900,
         frame_bytes: Vec::new().into(),
         transform: Some(saved.try_into().unwrap()),
+        superseded: false,
     });
     let projection = project(&carriers, &components, &[]);
     assert_close(
