@@ -5906,7 +5906,6 @@ mod tests {
                             [u_dom, v_dom],
                             placement,
                             &mut hint,
-                            true,
                         )
                         .unwrap()
                         .unwrap();
