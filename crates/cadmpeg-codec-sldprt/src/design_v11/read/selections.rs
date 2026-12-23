@@ -221,6 +221,16 @@ impl Read<'_> {
         })
     }
 
+    /// The modeled thread `record` that the archive walk read.
+    pub(in crate::design_v11) fn thread(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedThread> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.thread(&lane.id, &record.name).is_some())?;
+        exact.thread(&lane.id, &record.name)
+    }
+
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
         self.hops.by_vector.get(vector).map_or(&[], Vec::as_slice)
     }
