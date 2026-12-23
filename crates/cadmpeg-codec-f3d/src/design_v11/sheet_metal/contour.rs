@@ -13,11 +13,11 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Ordered, PickTarget, Picked, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 use super::{
-    bend_radius, positive, rule_bend_radius, sheet_metal, typed_bend_radius, wall_thickness,
-    MM_PER_CM,
+    bend_radius, is_rule_thickness, length_option, positive, rule_bend_radius, rule_thickness,
+    sheet_metal, typed_bend_radius, wall_thickness, MM_PER_CM,
 };
 use crate::design_v11::body::Source;
 use crate::design_v11::extrude::chain;
@@ -154,7 +154,30 @@ fn extent(
     })
 }
 
-/// Where the thickness lies. Side One is the right of the first curve in its
+/// The thickness that `settings` gives by its rule. It governs over the copy
+/// of the scope, and a copy that differs is kept beside it. Without a readable
+/// thickness of the rule the copy is the thickness.
+fn thickness_value(
+    copy: PositiveLength,
+    settings: Option<u32>,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> Option<Dimension<PositiveLength>> {
+    let stored = source.read.settings(source.scope, settings);
+    let Some(ruled) = stored.and_then(rule_thickness) else {
+        let copy = (copy.get() / MM_PER_CM, source.scope.record_index);
+        return wall_thickness(settings, Some(copy), source);
+    };
+    if !is_rule_thickness(copy.get(), settings, source) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:contour_flange_thickness"),
+            length_option(Dimension::Literal(copy)),
+        );
+    }
+    Some(Dimension::Literal(ruled))
+}
+
+/// The thickness and where it lies. Side One is the right of the first curve in its
 /// drawn direction, which is the direction of the chain where the picks walk
 /// it in that direction.
 fn thickness(
@@ -164,16 +187,14 @@ fn thickness(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> Option<Thickness> {
-    let inline = stored.inline_thickness.as_ref()?.value.get();
+    let copy = positive(stored.inline_thickness.as_ref()?.value.get())?;
+    let settings = stored.settings.as_ref().map(|settings| settings.value);
+    let value = thickness_value(copy, settings, native_options, source);
     let (name, side) = match side {
-        DesignFlangeSide::Centered => {
-            return Some(Thickness::Symmetric(Dimension::Literal(positive(inline)?)));
-        }
+        DesignFlangeSide::Centered => return value.map(Thickness::Symmetric),
         DesignFlangeSide::SideOne => (cadmpeg_core::nonblank_literal!("side_one"), WallSide::Right),
         DesignFlangeSide::SideTwo => (cadmpeg_core::nonblank_literal!("side_two"), WallSide::Left),
     };
-    let settings = stored.settings.as_ref().map(|settings| settings.value);
-    let value = wall_thickness(settings, Some((inline, source.scope.record_index)), source);
     let walks = curves.is_some_and(|curves| chain::wall_sides(curves).is_some());
     if !walks {
         keep_side(name, native_options);
