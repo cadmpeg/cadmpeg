@@ -159,6 +159,8 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     .is_ok()
                     || loft_lists_fit_with_unclosed(construction, &groups, unclosed))
                     && loft_flags_hold(scope, construction)
+                    && loft_merge_flag_holds(scope, construction)
+                    && loft_conditions_hold(scope, construction)
             }
             records::feature::scope::DesignScopePayload::Sweep(Some(
                 records::feature::scope::DesignSweepScope {
@@ -399,16 +401,9 @@ fn loft_flags_hold(
     scope: &records::feature::scope::DesignParameterScope,
     construction: &records::feature::path_features::DesignLoftConstruction,
 ) -> bool {
-    use crate::layout::{
-        compact_loft_operation_prefix as compact, standard_loft_operation_prefix as standard,
-    };
     match (construction.closed_flag, construction.solid_flag) {
         (None, None) => true,
         (Some(closed), Some(solid)) => {
-            let form = construction
-                .operation_offset
-                .checked_sub(scope.byte_offset())
-                .and_then(|offset| usize::try_from(offset).ok());
             let first = u64::try_from(LOFT_TRAILER_MIN_DISTANCE)
                 .ok()
                 .and_then(|distance| construction.operation_offset.checked_add(distance));
@@ -416,12 +411,49 @@ fn loft_flags_hold(
                 && closed.offset.checked_add(1) == Some(solid.offset)
                 && first.is_some_and(|first| closed.offset >= first)
                 && solid.offset < scope.reference_count_offset()
-                && form.is_some_and(|offset| {
-                    offset == compact::OPERATION || offset == standard::OPERATION
-                })
+                && construction.has_four_flags(scope.byte_offset())
         }
         _ => false,
     }
+}
+
+/// Whether the tangent-edge merge flag of a Loft construction is absent, or the
+/// last of the four flag bytes before the result operation.
+fn loft_merge_flag_holds(
+    scope: &records::feature::scope::DesignParameterScope,
+    construction: &records::feature::path_features::DesignLoftConstruction,
+) -> bool {
+    construction.merge_flag.is_none_or(|merge| {
+        construction.has_four_flags(scope.byte_offset())
+            && merge.offset.checked_add(1) == Some(construction.operation_offset)
+    })
+}
+
+/// Whether the condition words of the Loft ends lie between the result
+/// operation and the reference table, the last section's before the first
+/// section's, and the scope lists their owners.
+fn loft_conditions_hold(
+    scope: &records::feature::scope::DesignParameterScope,
+    construction: &records::feature::path_features::DesignLoftConstruction,
+) -> bool {
+    let conditions = [construction.last_condition, construction.first_condition];
+    conditions
+        .iter()
+        .flatten()
+        .is_sorted_by(|last, first| last.offset < first.offset)
+        && conditions.into_iter().flatten().all(|condition| {
+            condition.offset > construction.operation_offset
+                && condition.offset < scope.reference_count_offset()
+                && [condition.angle_owner, condition.weight_owner]
+                    .into_iter()
+                    .flatten()
+                    .all(|owner| {
+                        scope
+                            .reference_members()
+                            .values()
+                            .any(|member| *member == owner)
+                    })
+        })
 }
 
 /// Whether the solid flag of a Sweep construction is absent, or a byte of the
