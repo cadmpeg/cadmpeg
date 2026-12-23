@@ -2,7 +2,6 @@
 
 use super::super::super::markers::{marker_coordinates, sketch_input_entities};
 use super::super::super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
-use super::curve_record;
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink, SketchRelationKind};
 use crate::resolved_features::endpoints::alternate_current_indexed_curve_endpoint_indices;
 use crate::resolved_features::endpoints::alternate_current_selected_axis_endpoint_indices;
@@ -27,9 +26,8 @@ use crate::resolved_features::endpoints::packed_legacy_curve_endpoint_indices;
 use crate::resolved_features::endpoints::relation_reference_curve_record;
 use crate::resolved_features::endpoints::roster_curve_endpoint_markers;
 use crate::resolved_features::typed_relations::marker_curve_endpoint_markers;
+use crate::test_support::sketch_records::{lane_marker, marker_links, marker_payload};
 use std::collections::HashMap;
-
-use crate::test_support::sketch_records::lane_marker;
 
 /// A lane marker at offset zero that stores `links`.
 fn linked_marker(
@@ -153,44 +151,26 @@ fn coordinate_profile_line_uses_its_own_coordinate_and_one_point_link() {
         Some([0.0, 1.0]),
     )
     .with_test_identity(Some(2), Some(2));
-    let relation = {
-        let mut constructed_marker = lane_marker(
-            "relation",
-            "feature",
-            2,
-            2,
-            SketchInputKind::Relation(SketchRelationKind::Horizontal),
-            None,
-        )
-        .with_test_identity(Some(3), Some(3));
-        constructed_marker.state_value = None;
-        constructed_marker
-    };
-    let curve = {
-        let mut constructed_marker = lane_marker(
-            "curve",
-            "feature",
-            0,
-            0,
-            SketchInputKind::LineOrCircle,
-            Some([1.0, 0.0]),
-        )
-        .with_test_identity(Some(1), Some(1));
-        constructed_marker.links = crate::records::SketchInputLinks::new(
-            0,
-            vec![
-                SketchInputLink {
-                    local_id: 3,
-                    entity_ref: relation.id().to_string(),
-                },
-                SketchInputLink {
-                    local_id: 2,
-                    entity_ref: point.id().to_string(),
-                },
-            ],
-        );
-        constructed_marker
-    };
+    let mut relation = lane_marker(
+        "relation",
+        "feature",
+        2,
+        2,
+        SketchInputKind::Relation(SketchRelationKind::Horizontal),
+        None,
+    )
+    .with_test_identity(Some(3), Some(3));
+    relation.state_value = None;
+    let mut curve = lane_marker(
+        "curve",
+        "feature",
+        0,
+        0,
+        SketchInputKind::LineOrCircle,
+        Some([1.0, 0.0]),
+    )
+    .with_test_identity(Some(1), Some(1));
+    curve.links = marker_links(0, &[(3, relation.id()), (2, point.id())]);
     let markers = [&curve, &point, &relation];
     let markers_by_id = markers
         .iter()
@@ -709,7 +689,7 @@ fn compact_curve_uses_one_based_endpoint_indices() {
         LEGACY_EXTENDED_SKETCH_MARKER,
         SKETCH_MARKER,
     ] {
-        let mut payload = curve_record(prefix, 84 + prefix.len());
+        let mut payload = marker_payload(prefix, 84 + prefix.len());
         payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
         payload[27..29].copy_from_slice(&2u16.to_le_bytes());
         payload[35..39].copy_from_slice(&[0x00, 0x00, 0x0d, 0x00]);
@@ -781,7 +761,7 @@ fn alternate_current_curve_roster_distinguishes_the_selected_axis() {
 
 #[test]
 fn current_compact_selected_axis_indexes_the_zero_based_coordinate_roster() {
-    let mut payload = curve_record(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0d, 0x00]);
     payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
@@ -805,7 +785,7 @@ fn current_compact_selected_axis_indexes_the_zero_based_coordinate_roster() {
 
 #[test]
 fn unrecognized_role_two_records_are_auxiliary() {
-    let mut payload = curve_record(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00]);
@@ -835,7 +815,7 @@ fn unrecognized_role_two_records_are_auxiliary() {
 
 #[test]
 fn compact_curve_with_relation_endpoint_is_a_display_carrier() {
-    let mut payload = curve_record(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
@@ -886,7 +866,7 @@ fn compact_curve_with_relation_endpoint_is_a_display_carrier() {
 
 #[test]
 fn current_compact_curve_resolves_complete_marker_roster_endpoints() {
-    let mut payload = curve_record(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
@@ -963,7 +943,7 @@ fn current_compact_curve_resolves_complete_marker_roster_endpoints() {
 
 #[test]
 fn compact_complete_marker_roster_rejects_conflicting_index_bases() {
-    let mut payload = curve_record(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
@@ -1010,7 +990,7 @@ fn compact_complete_marker_roster_rejects_conflicting_index_bases() {
 
 #[test]
 fn current_referenced_compact_roster_prefers_complete_roster() {
-    let mut payload = curve_record(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -1055,7 +1035,7 @@ fn current_referenced_compact_roster_prefers_complete_roster() {
 
 #[test]
 fn current_referenced_compact_roster_falls_back_when_complete_slot_is_not_a_point() {
-    let mut payload = curve_record(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -1098,7 +1078,7 @@ fn current_referenced_compact_roster_falls_back_when_complete_slot_is_not_a_poin
 
 #[test]
 fn current_compact_curve_falls_back_to_raw_object_indices() {
-    let mut payload = curve_record(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
@@ -1149,7 +1129,7 @@ fn current_compact_curve_falls_back_to_raw_object_indices() {
 
 #[test]
 fn overlapping_endpoint_index_bases_use_the_marker_roster() {
-    let mut payload = curve_record(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&0u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());

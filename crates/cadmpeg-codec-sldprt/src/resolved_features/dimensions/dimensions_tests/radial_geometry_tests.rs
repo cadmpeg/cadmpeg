@@ -5,6 +5,7 @@ use super::super::{
 };
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
+use crate::test_support::sketch_records::marker_payload;
 
 #[test]
 fn arc_dimension_center_requires_one_matching_radial_witness() {
@@ -203,10 +204,7 @@ fn terminal_radial_address_resolves_every_consecutive_equal_radius_pair() {
 
 #[test]
 fn extended_terminal_radial_record_carries_a_one_based_roster_address() {
-    let mut payload = vec![0; 112];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 112);
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -234,10 +232,10 @@ fn extended_terminal_radial_record_carries_a_one_based_roster_address() {
 
 #[test]
 fn duplicated_extended_curve_address_identifies_a_radial_circle_roster() {
-    let mut payload = vec![0; 112 + LEGACY_EXTENDED_SKETCH_MARKER.len()];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(
+        LEGACY_EXTENDED_SKETCH_MARKER,
+        112 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
+    );
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);

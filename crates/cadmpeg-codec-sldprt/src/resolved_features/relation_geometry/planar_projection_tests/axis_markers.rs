@@ -1,77 +1,19 @@
-use super::{assert_owned_loci_refusal, planar_fixture, project_relation_bindings};
+use super::{
+    assert_owned_loci_refusal, nested_axis_markers, planar_fixture, planar_marker,
+    planar_point_marker, project_relation_bindings, sketch_entity,
+};
 use crate::design_read::relations::{
     SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus, SketchSameCoordinate,
 };
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-use crate::records::{
-    SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks, SketchRelationKind,
-};
+use crate::design_read::sketches::SketchGeometryDefinition;
+use crate::records::{SketchInputKind, SketchRelationKind};
+use crate::test_support::sketch_records::marker_links;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::SketchEntityId;
 
 fn project_nested_axis_markers_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (sketch, feature, mut lane) = planar_fixture();
-    lane.relation_instances.clear();
-    lane.sketch_entities.clear();
-    let mut root = SketchInputEntity::new(
-        "axis-root",
-        "lane",
-        0,
-        0,
-        SketchInputKind::Relation(SketchRelationKind::Horizontal),
-    );
-    root.feature_ref = Some("feature".into());
-    root.links = SketchInputLinks::new(
-        0,
-        vec![SketchInputLink {
-            local_id: 1,
-            entity_ref: "axis-child".into(),
-        }],
-    );
-    let mut child = SketchInputEntity::new(
-        "axis-child",
-        "lane",
-        1,
-        1,
-        SketchInputKind::Relation(SketchRelationKind::Horizontal),
-    );
-    child.feature_ref = Some("feature".into());
-    child.links = SketchInputLinks::new(
-        0,
-        (0u16..2)
-            .map(|index| SketchInputLink {
-                local_id: index + 2,
-                entity_ref: format!("axis-point-{index}"),
-            })
-            .collect(),
-    );
-    lane.sketch_entities.extend([root, child]);
-    let entities: Vec<_> = (0u32..2)
-        .map(|index| {
-            let marker_id = format!("axis-point-{index}");
-            let mut marker = SketchInputEntity::new(
-                marker_id.clone(),
-                "lane",
-                index + 2,
-                u64::from(index) + 2,
-                SketchInputKind::Point,
-            );
-            marker.feature_ref = Some("feature".into());
-            marker.coordinates_m =
-                cadmpeg_ir::units::FiniteVector::new([f64::from(index) * 0.002, 0.0]);
-            lane.sketch_entities.push(marker);
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:id#axis-point-{index}")).unwrap(),
-                sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: cadmpeg_ir::math::Point2::new(f64::from(index) * 2.0, 0.0),
-                })
-                .unwrap(),
-            )
-            .with_native_ref(Some(marker_id))
-        })
-        .collect();
+    let entities = nested_axis_markers(&mut lane, &sketch, 0);
     let expected = SketchConstraintDefinitionInput::SameCoordinate {
         relation: SketchSameCoordinate::try_new(
             SketchLocus::Entity(entities[0].id().clone()),
@@ -110,46 +52,29 @@ fn a_horizontal_relation_its_points_contradict_stays_native() {
     let (sketch, feature, mut lane) = planar_fixture();
     lane.relation_instances.clear();
     lane.sketch_entities.clear();
-    let mut relation = SketchInputEntity::new(
+    let mut relation = planar_marker(
         "axis-relation",
-        "lane",
         0,
         0,
         SketchInputKind::Relation(SketchRelationKind::Horizontal),
     );
-    relation.feature_ref = Some("feature".into());
-    relation.links = SketchInputLinks::new(
-        0,
-        (0u16..2)
-            .map(|index| SketchInputLink {
-                local_id: index + 2,
-                entity_ref: format!("axis-point-{index}"),
-            })
-            .collect(),
-    );
+    relation.links = marker_links(0, &[(2, "axis-point-0"), (3, "axis-point-1")]);
     lane.sketch_entities.push(relation);
     let entities: Vec<_> = (0u32..2)
         .map(|index| {
             let marker_id = format!("axis-point-{index}");
-            let mut marker = SketchInputEntity::new(
-                marker_id.clone(),
-                "lane",
-                index + 2,
-                u64::from(index) + 2,
-                SketchInputKind::Point,
-            );
-            marker.feature_ref = Some("feature".into());
             let position = f64::from(index);
-            marker.coordinates_m =
-                cadmpeg_ir::units::FiniteVector::new([2.0 * position * 0.001, position * 0.001]);
-            lane.sketch_entities.push(marker);
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:id#axis-point-{index}")).unwrap(),
-                sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
+            lane.sketch_entities.push(planar_point_marker(
+                &marker_id,
+                index + 2,
+                [2.0 * position * 0.001, position * 0.001],
+            ));
+            sketch_entity(
+                &format!("synthetic:test:id#axis-point-{index}"),
+                &sketch,
+                SketchGeometryDefinition::Point {
                     position: cadmpeg_ir::math::Point2::new(2.0 * position, position),
-                })
-                .unwrap(),
+                },
             )
             .with_native_ref(Some(marker_id))
         })

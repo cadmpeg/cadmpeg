@@ -7,7 +7,10 @@ use crate::records::{
 use crate::resolved_features::terminations::enrich_history_sweep_profiles;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::bare_lane;
-use crate::test_support::sweeps::{push_class, sweep_operand};
+use crate::test_support::put_class_declaration;
+use crate::test_support::records::feature_node;
+use crate::test_support::sketch_records::sketch_record_head;
+use crate::test_support::sweeps::sweep_operand;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -32,19 +35,6 @@ pub(super) fn operand(
     )
 }
 
-pub(super) fn head(bytes: &mut Vec<u8>) {
-    bytes.extend_from_slice(&[0xff, 0xff, 0x1f, 0, 3]);
-    bytes.extend_from_slice(&[0xff; 8]);
-    bytes.extend_from_slice(&(-1.0f32).to_le_bytes());
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0, 4, 0, 2, 0, 1, 0, 0, 0]);
-    bytes.extend_from_slice(&(-1.0f32).to_le_bytes());
-    bytes.extend_from_slice(&[0, 0, 4, 0]);
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 8]);
-}
-
 pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
     let mut bytes = vec![0; 32];
     let points: &[[f64; 3]] = if spatial {
@@ -62,7 +52,7 @@ pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     for point in points {
-        head(&mut bytes);
+        sketch_record_head(&mut bytes);
         bytes.extend_from_slice(&(if spatial { 0x0eu16 } else { 0x1e }).to_le_bytes());
         for value in &point[..if spatial { 3 } else { 2 }] {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -80,7 +70,7 @@ pub(super) fn sketch(spatial: bool) -> FeatureInputLane {
     let mut offsets = Vec::new();
     for &(start, end, center) in definitions {
         offsets.push(bytes.len());
-        head(&mut bytes);
+        sketch_record_head(&mut bytes);
         bytes.extend_from_slice(&start.to_le_bytes());
         bytes.extend_from_slice(&end.to_le_bytes());
         bytes.extend_from_slice(&1u32.to_le_bytes());
@@ -170,15 +160,12 @@ struct Input {
 }
 
 fn node(id: &str, role: Role) -> Node {
-    Node {
-        id: FeatureId::mint(format!("test:model:feature#{id}")).unwrap(),
-        name: None,
-        suppressed: false,
-        native_ref: id.into(),
+    feature_node(
+        FeatureId::mint(format!("test:model:feature#{id}")).unwrap(),
+        None,
+        id,
         role,
-        references: Vec::new(),
-        repeats: None,
-    }
+    )
 }
 
 fn input(spatial: bool, circular: bool) -> Input {
@@ -677,8 +664,8 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
     let lane_with = |section_short: bool, path_short: Option<bool>| {
         let mut bytes = Vec::new();
         source(&mut bytes, !section_short && path_short != Some(true));
-        let curve = push_class(&mut bytes, "moGeneralCurveRef_w");
-        push_class(&mut bytes, "moCompProfile_c");
+        let curve = put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+        put_class_declaration(&mut bytes, 1, "moCompProfile_c");
         source(&mut bytes, section_short);
         let mut classes = vec![FeatureInputClass {
             id: "section".into(),
@@ -688,7 +675,7 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
             name: "moGeneralCurveRef_w".into(),
         }];
         if let Some(short) = path_short {
-            let contact = push_class(&mut bytes, "moWireContact_c");
+            let contact = put_class_declaration(&mut bytes, 1, "moWireContact_c");
             for value in [0.0f64, 0.0, 1.0] {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
@@ -699,8 +686,8 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
             for value in [0.0f64, 0.0, -1.0] {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
-            push_class(&mut bytes, "moGeneralCurveRef_w");
-            push_class(&mut bytes, "moCompProfile_c");
+            put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+            put_class_declaration(&mut bytes, 1, "moCompProfile_c");
             source(&mut bytes, short);
             classes.push(FeatureInputClass {
                 id: "contact".into(),
@@ -783,8 +770,8 @@ fn a_classless_section_child_states_no_short_source_form() {
         let mut bytes = Vec::new();
         let mut classes = Vec::new();
         if declared {
-            let curve = push_class(&mut bytes, "moGeneralCurveRef_w");
-            push_class(&mut bytes, "moCompProfile_c");
+            let curve = put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+            put_class_declaration(&mut bytes, 1, "moCompProfile_c");
             classes.push(FeatureInputClass {
                 id: "section".into(),
                 parent: "lane".into(),
@@ -847,8 +834,8 @@ fn a_classless_section_child_states_no_short_source_form() {
 #[test]
 fn a_classless_child_does_not_withdraw_a_declared_section() {
     let mut bytes = vec![0; 8];
-    let curve = push_class(&mut bytes, "moGeneralCurveRef_w");
-    push_class(&mut bytes, "moCompProfile_c");
+    let curve = put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+    put_class_declaration(&mut bytes, 1, "moCompProfile_c");
     let declared = section_child(&mut bytes, false);
     let later = section_child(&mut bytes, true);
     let mut lane = lane(bytes);

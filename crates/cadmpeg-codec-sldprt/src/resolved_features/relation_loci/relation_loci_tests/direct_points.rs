@@ -1,24 +1,16 @@
-use super::{dynamic_relation, length_parameter, line_entity, marker, typed_relation_definition};
+use super::{
+    dynamic_relation, length_parameter, line_entity, marker, point_entity,
+    typed_relation_definition,
+};
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperandKind, FeatureInputRelationFamily, SketchInputKind, SketchInputLink,
 };
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use std::collections::HashMap;
-
-fn point_entity(id: &str, sketch: &SketchId, native_ref: &str, position: Point2) -> SketchEntity {
-    let mut entity = SketchEntity::new(
-        SketchEntityId::mint(id).unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-    );
-    entity.native_ref = Some(native_ref.into());
-    entity
-}
 
 #[test]
 fn dynamic_point_distance_uses_direct_point_roster_when_ordinal_pair_misses() {
@@ -46,24 +38,12 @@ fn dynamic_point_distance_uses_direct_point_roster_when_ordinal_pair_misses() {
             Some([0.01, 0.0]),
         ),
     ];
-    let first = point_entity(
-        "synthetic:test:id#first",
-        &sketch,
-        "first-marker",
-        Point2::new(0.0, 0.0),
-    );
-    let wrong = point_entity(
-        "synthetic:test:id#wrong",
-        &sketch,
-        "wrong-marker",
-        Point2::new(30.0, 0.0),
-    );
-    let target = point_entity(
-        "synthetic:test:id#target",
-        &sketch,
-        "target-marker",
-        Point2::new(10.0, 0.0),
-    );
+    let first = point_entity("synthetic:test:id#first", &sketch, Point2::new(0.0, 0.0))
+        .with_native_ref(Some("first-marker".into()));
+    let wrong = point_entity("synthetic:test:id#wrong", &sketch, Point2::new(30.0, 0.0))
+        .with_native_ref(Some("wrong-marker".into()));
+    let target = point_entity("synthetic:test:id#target", &sketch, Point2::new(10.0, 0.0))
+        .with_native_ref(Some("target-marker".into()));
     let entities = vec![
         first.clone(),
         wrong,
@@ -110,12 +90,8 @@ fn dynamic_point_line_uses_roster_line_when_point_is_explicit() {
         SketchInputKind::Point,
         Some([0.0, 0.0]),
     );
-    let point = point_entity(
-        "synthetic:test:id#point",
-        &sketch,
-        "point-marker",
-        Point2::new(0.0, 0.0),
-    );
+    let point = point_entity("synthetic:test:id#point", &sketch, Point2::new(0.0, 0.0))
+        .with_native_ref(Some("point-marker".into()));
     let line = line_entity(
         "synthetic:test:id#line",
         &sketch,
@@ -170,25 +146,18 @@ fn qualified_point_operand_uses_unique_linked_point_carrier() {
             .collect(),
     );
     let line_marker = marker("line-marker", 2, 2, SketchInputKind::LineOrCircle, None);
-    let point = point_entity(
-        "synthetic:test:id#point",
-        &sketch,
-        point_marker.id(),
-        Point2::new(0.0, 1.0),
-    );
+    let point = point_entity("synthetic:test:id#point", &sketch, Point2::new(0.0, 1.0))
+        .with_native_ref(Some(point_marker.id().into()));
     let line = line_entity(
         "synthetic:test:id#line",
         &sketch,
         Point2::new(-10.0, 0.0),
         Point2::new(10.0, 0.0),
     );
-    let mut qualified_proxy = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#qualified-proxy").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 100.0),
-        })
-        .unwrap(),
+    let mut qualified_proxy = point_entity(
+        "synthetic:test:id#qualified-proxy",
+        &sketch,
+        Point2::new(0.0, 100.0),
     );
     qualified_proxy.geometry_ref = Some(arc_marker_id.clone().clone());
     let markers = [

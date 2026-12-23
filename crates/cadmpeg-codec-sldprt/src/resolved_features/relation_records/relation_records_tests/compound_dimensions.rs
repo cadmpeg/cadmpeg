@@ -5,7 +5,16 @@ use super::{
     class, linear, refused_dimension_lane_of, relation_instances, sketch_history,
     token_form_lane_opening, FeatureInputLane, FeatureInputScalarRole,
 };
+use crate::records::FeatureInputRelationInstance;
 use std::collections::BTreeSet;
+
+fn operand_refs(relation: &FeatureInputRelationInstance) -> Vec<Option<String>> {
+    relation
+        .operands
+        .iter()
+        .map(|operand| operand.entity_ref.clone())
+        .collect()
+}
 
 /// The lane of [`refused_dimension_lane`] in a compound-file stream, which
 /// opens with a u16 and a class declaration and does not state where the
@@ -130,11 +139,7 @@ fn a_refused_dimension_of_a_compound_lane_forms_where_its_sketch_points_measure_
         (
             dimension.class_ref.clone(),
             dimension.scalar_refs().to_vec(),
-            dimension
-                .operands
-                .iter()
-                .map(|operand| operand.entity_ref.clone())
-                .collect::<Vec<_>>(),
+            operand_refs(dimension),
         ),
         (
             distance,
@@ -275,11 +280,7 @@ fn a_refused_dimension_on_the_points_of_a_declared_relation_forms_no_second_rela
             .iter()
             .find(|relation| relation.scalar_refs().contains(&lane.scalars[0].id))
             .expect("the declared relation");
-        let mut points = declared
-            .operands
-            .iter()
-            .map(|operand| operand.entity_ref.clone())
-            .collect::<Vec<_>>();
+        let mut points = operand_refs(declared);
         points.sort();
         assert_eq!(
             points,
@@ -357,11 +358,7 @@ fn a_display_only_refused_dimension_of_a_compound_lane_forms_where_its_points_me
         (
             dimension.scalar_refs().to_vec(),
             dimension.parameter_scalar_ref(),
-            dimension
-                .operands
-                .iter()
-                .map(|operand| operand.entity_ref.clone())
-                .collect::<Vec<_>>(),
+            operand_refs(dimension),
         ),
         (
             vec![lane.scalars[3].id.clone()],

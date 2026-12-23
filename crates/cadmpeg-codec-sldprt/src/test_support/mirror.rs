@@ -2,6 +2,7 @@
 //! Synthetic component mirror streams (`docs/formats/sldprt.md` §11.7).
 
 use super::container::{make_block, outer_header};
+use crate::test_support::put_class_declaration;
 use crate::test_support::put_cstring;
 
 /// A plane as the mirror record stores it, in metres: a point, a normal, and
@@ -23,17 +24,6 @@ pub(crate) fn x_plane(x: f64) -> StoredPlane {
         rows: [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
         translation: [x, 0.0, 0.0],
     }
-}
-
-fn declaration(out: &mut Vec<u8>, schema: u16, class: &str) {
-    out.extend([0xff, 0xff]);
-    out.extend(schema.to_le_bytes());
-    out.extend(
-        u16::try_from(class.len())
-            .expect("a class name")
-            .to_le_bytes(),
-    );
-    out.extend(class.as_bytes());
 }
 
 fn named_object(out: &mut Vec<u8>, name: &str, id: u32) {
@@ -67,17 +57,17 @@ pub(crate) fn resolved_features(
     seed_stamps: &[u32],
 ) -> Vec<u8> {
     let mut out = vec![0; 6];
-    declaration(&mut out, 1, "moMirrorCompFeat_c");
+    put_class_declaration(&mut out, 1, "moMirrorCompFeat_c");
     named_object(&mut out, "MirrorComponent1", feature);
-    declaration(&mut out, 1, "moPlaneRef_w");
+    put_class_declaration(&mut out, 1, "moPlaneRef_w");
     out.extend([0; 12]);
     out.extend(plane_bytes(plane));
     out.extend([0; 12]);
-    declaration(&mut out, 1, "moMirrorCompFeatData_c");
+    put_class_declaration(&mut out, 1, "moMirrorCompFeatData_c");
     out.extend(183_u16.to_le_bytes());
     out.extend(code.to_le_bytes());
     out.extend([0; 40]);
-    declaration(&mut out, 0, "su_CDWordArray");
+    put_class_declaration(&mut out, 0, "su_CDWordArray");
     out.extend(
         u16::try_from(seed_stamps.len())
             .expect("a seed count")
@@ -92,7 +82,7 @@ pub(crate) fn resolved_features(
 /// item record name `named` and `item`.
 pub(crate) fn configuration(component: u32, named: u32, item: u32) -> Vec<u8> {
     let mut out = vec![0; 8];
-    declaration(&mut out, 1, "moReferencePattern_c");
+    put_class_declaration(&mut out, 1, "moReferencePattern_c");
     named_object(&mut out, "Pin-2", component);
     out.extend([0; 20]);
     put_cstring(&mut out, "Pin-2");
@@ -101,7 +91,7 @@ pub(crate) fn configuration(component: u32, named: u32, item: u32) -> Vec<u8> {
     out.extend([0; 20]);
     out.extend([0xff; 8]);
     out.extend(item.to_le_bytes());
-    declaration(&mut out, 1, "moLPatternItemId_c");
+    put_class_declaration(&mut out, 1, "moLPatternItemId_c");
     out.extend([0; 20]);
     out
 }

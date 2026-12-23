@@ -174,36 +174,14 @@ pub(crate) fn recover(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::test_support::records::history_feature;
 
     use super::*;
-    use crate::records::Feature;
 
     fn history() -> Vec<FeatureHistory> {
-        vec![FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![Feature {
-                id: "base".into(),
-                parent: "history".into(),
-                xml_tag: "Feature".into(),
-                tree_parent: None,
-                source_id: None,
-                ordinal: 0,
-                name: "Base".into(),
-                kind: "Imported".into(),
-                input_class: Some("moBaseBody_c".into()),
-                suppressed: false,
-                parameters: BTreeMap::new(),
-                dimension_properties: BTreeMap::new(),
-                properties: BTreeMap::new(),
-                text: None,
-                content: Vec::new(),
-            }],
-        }]
+        vec![crate::test_support::history::history(vec![
+            history_feature("base", "Base", "Imported", Some("moBaseBody_c")),
+        ])]
     }
 
     fn body(word: &str) -> BaseBody {

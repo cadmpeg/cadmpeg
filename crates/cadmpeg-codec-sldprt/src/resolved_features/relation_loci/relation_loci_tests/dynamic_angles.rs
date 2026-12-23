@@ -1,32 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{dynamic_relation, line_entity, marker, typed_relation_definition};
-use crate::design_read::parameters::{Parameter, ParameterValue};
+use super::{
+    dimension_parameter, dynamic_relation, line_entity, marker, typed_relation_definition,
+    unmarked_definition,
+};
+use crate::design_read::parameters::ParameterValue;
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
-use crate::records::{FeatureInputRelationFamily, SketchInputKind, SketchInputLink};
-use cadmpeg_ir::design::ids::ParameterId;
+use crate::records::{FeatureInputRelationFamily, SketchInputKind};
+use crate::test_support::sketch_records::marker_links;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Angle;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 #[test]
 fn dynamic_angle_disambiguates_one_marker_scoped_line_by_angle() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let mut first_marker = marker("first-marker", 0, 10, SketchInputKind::LineOrCircle, None);
-    first_marker.links = crate::records::SketchInputLinks::new(
-        0,
-        vec![
-            SketchInputLink {
-                local_id: 0,
-                entity_ref: "first-start".into(),
-            },
-            SketchInputLink {
-                local_id: 1,
-                entity_ref: "first-end".into(),
-            },
-        ],
-    );
+    first_marker.links = marker_links(0, &[(0, "first-start"), (1, "first-end")]);
     let second_marker = marker("second-marker", 1, 20, SketchInputKind::LineOrCircle, None);
     let first_start = marker("first-start", 2, 30, SketchInputKind::Point, None);
     let first_end = marker("first-end", 3, 40, SketchInputKind::Point, None);
@@ -62,21 +53,10 @@ fn dynamic_angle_disambiguates_one_marker_scoped_line_by_angle() {
     let mut relation = dynamic_relation(FeatureInputRelationFamily::Angle, [0, 1]);
     relation.operands[0].entity_ref = Some("first-marker".into());
     relation.operands[1].entity_ref = Some("second-marker".into());
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
-        owner: None,
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "90deg".into(),
-        display: None,
-        value: Some(ParameterValue::Angle(
-            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        )),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    };
+    let parameter = dimension_parameter(
+        "90deg",
+        ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_2).unwrap()),
+    );
 
     assert_eq!(
         typed_relation_definition(
@@ -115,33 +95,13 @@ fn dynamic_angle_uses_the_unoriented_solver_line_witness() {
     );
     second.geometry_ref = Some("feature:solver-line:1".into());
     let relation = dynamic_relation(FeatureInputRelationFamily::Angle, [0, 1]);
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
-        owner: None,
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "45deg".into(),
-        display: None,
-        value: Some(ParameterValue::Angle(
-            Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
-        )),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    };
+    let parameter = dimension_parameter(
+        "45deg",
+        ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_4).unwrap()),
+    );
 
     assert!(matches!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &relation,
-            Some(&parameter),
-            &sketch,
-            &[first, second],
-            &HashMap::new(),
-            &HashMap::new(),
-        )
-        .unwrap(),
+        unmarked_definition(&relation, &parameter, &sketch, &[first, second]),
         Some(SketchConstraintDefinitionInput::Angle { .. })
     ));
 }
@@ -162,33 +122,18 @@ fn dynamic_angle_uses_unique_complete_roster_when_no_line_resolves() {
         Point2::new(10.0, 10.0),
     );
     let relation = dynamic_relation(FeatureInputRelationFamily::Angle, [0, 1]);
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
-        owner: None,
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "45deg".into(),
-        display: None,
-        value: Some(ParameterValue::Angle(
-            Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
-        )),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    };
+    let parameter = dimension_parameter(
+        "45deg",
+        ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_4).unwrap()),
+    );
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        unmarked_definition(
             &relation,
-            Some(&parameter),
+            &parameter,
             &sketch,
-            &[first.clone(), second.clone()],
-            &HashMap::new(),
-            &HashMap::new(),
-        )
-        .unwrap(),
+            &[first.clone(), second.clone()]
+        ),
         Some(SketchConstraintDefinitionInput::Angle {
             first: first.id().clone(),
             second: second.id().clone(),
@@ -230,21 +175,10 @@ fn dynamic_angle_repairs_one_resolved_line_from_the_profile_roster() {
     )]);
     let mut relation = dynamic_relation(FeatureInputRelationFamily::Angle, [0, 1]);
     relation.operands[0].entity_ref = Some("known-marker".into());
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
-        owner: None,
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "45deg".into(),
-        display: None,
-        value: Some(ParameterValue::Angle(
-            Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
-        )),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    };
+    let parameter = dimension_parameter(
+        "45deg",
+        ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_4).unwrap()),
+    );
 
     assert_eq!(
         typed_relation_definition(
@@ -285,33 +219,13 @@ fn dynamic_angle_uses_solver_lines_for_indirect_operand_references() {
     let mut relation = dynamic_relation(FeatureInputRelationFamily::Angle, [0, 1]);
     relation.operands[0].entity_ref = Some("indirect-marker".into());
     relation.operands[1].entity_ref = Some("indirect-point".into());
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
-        owner: None,
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "45deg".into(),
-        display: None,
-        value: Some(ParameterValue::Angle(
-            Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
-        )),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    };
+    let parameter = dimension_parameter(
+        "45deg",
+        ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_4).unwrap()),
+    );
 
     assert!(matches!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &relation,
-            Some(&parameter),
-            &sketch,
-            &[first, second],
-            &HashMap::new(),
-            &HashMap::new(),
-        )
-        .unwrap(),
+        unmarked_definition(&relation, &parameter, &sketch, &[first, second]),
         Some(SketchConstraintDefinitionInput::Angle { .. })
     ));
 }
@@ -342,33 +256,18 @@ fn dynamic_angle_prefers_an_explicit_line_over_a_conflicting_solver_alias() {
     second.geometry_ref = Some("feature:solver-line:1".into());
     let mut relation = dynamic_relation(FeatureInputRelationFamily::Angle, [0, 1]);
     relation.operands[0].entity_ref = Some("line-marker".into());
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
-        owner: None,
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "30deg".into(),
-        display: None,
-        value: Some(ParameterValue::Angle(
-            Angle::new(std::f64::consts::PI / 6.0).unwrap(),
-        )),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
-    };
+    let parameter = dimension_parameter(
+        "30deg",
+        ParameterValue::Angle(Angle::new(std::f64::consts::PI / 6.0).unwrap()),
+    );
 
     assert!(matches!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        unmarked_definition(
             &relation,
-            Some(&parameter),
+            &parameter,
             &sketch,
-            &[explicit, conflicting, second],
-            &HashMap::new(),
-            &HashMap::new(),
-        )
-        .unwrap(),
+            &[explicit, conflicting, second]
+        ),
         Some(SketchConstraintDefinitionInput::Angle { .. })
     ));
 }

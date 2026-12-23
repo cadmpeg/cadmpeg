@@ -1,17 +1,14 @@
-use super::{planar_fixture, project_relation_bindings};
-use crate::design_read::nodes::Role;
-use crate::design_read::parameters::{Parameter, ParameterValue};
-use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-use crate::records::{
-    FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily, SketchInputEntity,
-    SketchInputKind,
+use super::{
+    assert_projects, operand_pair, planar_fixture, planar_point_marker, point_distance,
+    scalar_dimension, sketch_entity,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::design_read::nodes::Role;
+use crate::design_read::sketches::SketchGeometryDefinition;
+use crate::records::{FeatureInputOperandKind, FeatureInputRelationFamily};
+use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use std::collections::BTreeMap;
+use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::math::Point2;
 
 fn project_compact_operand_markers_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (mut sketch, mut feature, mut lane) = planar_fixture();
@@ -19,76 +16,35 @@ fn project_compact_operand_markers_with_policy(policy: &DecodePolicy) -> Result<
     feature.role = Role::Sketch(Some(sketch.id.clone()));
     lane.sketch_entities.clear();
     lane.relation_instances[0].family = FeatureInputRelationFamily::PointPointDistance;
-    lane.relation_instances[0].operands = (0u16..2)
-        .map(|index| FeatureInputOperand {
-            offset: u64::from(index),
-            reference_ref: format!("reference-{index}"),
-            kind: FeatureInputOperandKind::D6,
-            entity_index: index,
-            entity_ref: None,
-        })
-        .collect();
+    lane.relation_instances[0].operands = operand_pair(FeatureInputOperandKind::D6);
     let mut entities = Vec::new();
     for index in 0u32..2 {
         let marker_id = format!("point-{index}");
-        let mut marker = SketchInputEntity::new(
-            marker_id.clone(),
-            "lane",
+        lane.sketch_entities.push(planar_point_marker(
+            &marker_id,
             index,
-            u64::from(index),
-            SketchInputKind::Point,
-        );
-        marker.feature_ref = Some("feature".into());
-        marker.coordinates_m =
-            cadmpeg_ir::units::FiniteVector::new([f64::from(index) * 0.002, 0.0]);
-        lane.sketch_entities.push(marker);
+            [f64::from(index) * 0.002, 0.0],
+        ));
         entities.push(
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:id#compact-point-{index}")).unwrap(),
-                sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: cadmpeg_ir::math::Point2::new(f64::from(index) * 2.0, 0.0),
-                })
-                .unwrap(),
+            sketch_entity(
+                &format!("synthetic:test:id#compact-point-{index}"),
+                &sketch,
+                SketchGeometryDefinition::Point {
+                    position: Point2::new(f64::from(index) * 2.0, 0.0),
+                },
             )
             .with_native_ref(Some(marker_id)),
         );
     }
-    let parameter = Parameter {
-        id: ParameterId::mint("synthetic:test:id#compact-dimension").unwrap(),
-        owner: None,
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "2mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
-        )),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: Some("scalar".into()),
-    };
-    let expected = SketchConstraintDefinitionInput::DistanceLoci {
-        first: SketchLocus::Entity(entities[0].id().clone()),
-        second: SketchLocus::Entity(entities[1].id().clone()),
-        parameter: parameter.id.clone(),
-    };
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy)?;
-    let mut constraints = Vec::new();
-    project_relation_bindings(
-        &ctx,
-        &mut constraints,
-        &[sketch],
-        &[feature],
+    let parameter = scalar_dimension("synthetic:test:id#compact-dimension");
+    let expected = point_distance(&entities, &parameter);
+    assert_projects(
+        policy,
+        (sketch, feature, lane),
         &entities,
-        &[parameter],
-        &[lane],
-    )?;
-    assert_eq!(constraints.len(), 1);
-    assert_eq!(constraints[0].definition.kind(), &expected);
-    Ok(())
+        parameter,
+        &expected,
+    )
 }
 
 #[test]

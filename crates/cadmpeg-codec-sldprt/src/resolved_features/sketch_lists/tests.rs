@@ -1,50 +1,23 @@
 use super::*;
+use crate::test_support::sketch_records::coded_point_record;
 use crate::test_support::sketch_records::{
     sgsketch_header, shorter_arc_record, shorter_line_record, shorter_point_record,
-    shorter_record_head, ShorterHead,
+    shorter_record_head, sketch_record_head, ShorterHead,
 };
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Agreement of computed lengths and angles.
 const EPS_TEST: f64 = 1.0e-12;
 
-/// The 64-byte head of a record (`docs/formats/sldprt.md`, "Sketch objects").
-fn head(out: &mut Vec<u8>) {
-    out.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-    out.extend_from_slice(&[0xff; 8]);
-    out.extend_from_slice(&F32_MINUS_ONE);
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&F32_MINUS_ONE);
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&4u16.to_le_bytes());
-    out.extend_from_slice(&[0; 9]);
-    out.extend_from_slice(&1.0f64.to_le_bytes());
-    out.extend_from_slice(&[0; 8]);
-}
-
 fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
-    let at = out.len();
-    head(out);
-    out.extend_from_slice(&0x1eu16.to_le_bytes());
-    out.extend_from_slice(&u.to_le_bytes());
-    out.extend_from_slice(&v.to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&[0; 6]);
-    out.extend_from_slice(&I32_MINUS_TWO);
-    out.extend_from_slice(&[0; 36]);
-    out.extend_from_slice(&[0; 10]);
-    at
+    coded_point_record(out, 1, u, v)
 }
 
 /// A curve record: endpoint indices, a u32, f64 `-1`, the sense word, and for
 /// an arc the centre index and four i32 `-2`.
 fn curve(out: &mut Vec<u8>, start: u16, end: u16, sense: i32, center: Option<u16>) -> usize {
     let at = out.len();
-    head(out);
+    sketch_record_head(out);
     out[at + STATE..at + STATE + 2].copy_from_slice(&1u16.to_le_bytes());
     write_curve_fields(out, start, end, sense, center);
     at
@@ -458,7 +431,7 @@ fn compact_curve(
     center: Option<u16>,
 ) -> usize {
     let at = out.len();
-    head(out);
+    sketch_record_head(out);
     out.truncate(out.len() - 8);
     write_curve_fields(out, start, end, sense, center);
     at
@@ -508,7 +481,7 @@ fn a_curve_after_a_projected_or_unread_record_belongs_to_the_preceding_sketch() 
         payload.extend_from_slice(&0u32.to_le_bytes());
         curve(&mut payload, 0, 1, 0, None);
         let separator = payload.len();
-        head(&mut payload);
+        sketch_record_head(&mut payload);
         payload[separator + head::OBJECT_POINTER] = u8::from(external);
         payload.extend_from_slice(&[0; 24]);
         let later = curve(&mut payload, 1, 0, 0, None);
@@ -880,7 +853,7 @@ fn selector_bit_three_marks_a_construction_record() {
 /// A record projected from outside the sketch: an object pointer at +35.
 fn projected(out: &mut Vec<u8>) -> usize {
     let at = out.len();
-    head(out);
+    sketch_record_head(out);
     out[at + 35..at + 37].copy_from_slice(&0x8001u16.to_le_bytes());
     out.extend_from_slice(&[0; 40]);
     at
@@ -1069,7 +1042,7 @@ fn spline(
     weights: u32,
 ) -> usize {
     let at = out.len();
-    head(out);
+    sketch_record_head(out);
     out[at + 29..at + 31].copy_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&fit[0].to_le_bytes());
     out.extend_from_slice(&fit[fit.len() - 1].to_le_bytes());

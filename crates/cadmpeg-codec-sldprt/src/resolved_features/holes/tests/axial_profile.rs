@@ -372,8 +372,9 @@ fn single_diameter_axial_profile_resolves_flat_and_drilled_holes() {
     );
 }
 
-#[test]
-fn closed_tapered_axial_profile_resolves_conical_hole() {
+/// The first native feature, with an entry diameter `12.2`, a terminal
+/// diameter `13.66623` and a depth `42`.
+fn tapered_hole_feature() -> crate::records::Feature {
     let mut profile = native_history().features.remove(0);
     profile.parameters = [
         (
@@ -388,6 +389,34 @@ fn closed_tapered_axial_profile_resolves_conical_hole() {
     ]
     .into_iter()
     .collect();
+    profile
+}
+
+/// Asserts the plain, flat-tipped hole of diameter `12.2` and depth `42`
+/// whose wall goes from `entry_radius` to `terminal_radius`.
+#[track_caller]
+fn assert_tapered_hole(
+    construction: &crate::resolved_features::hole_profile::HoleProfile,
+    entry_radius: f64,
+    terminal_radius: f64,
+) {
+    assert_eq!(
+        construction.diameter,
+        cadmpeg_ir::scalar::PositiveLength::new(12.2).unwrap()
+    );
+    assert_eq!(
+        construction.depth,
+        Some(cadmpeg_ir::scalar::PositiveLength::new(42.0).unwrap())
+    );
+    assert_eq!(construction.head, HoleHead::Plain);
+    assert_eq!(construction.tip, Some(HoleTip::Flat));
+    let wall = construction.taper.expect("wall angle").get();
+    assert!((wall - ((entry_radius - terminal_radius) / 42.0_f64).atan()).abs() < EPS_ANGLE);
+}
+
+#[test]
+fn closed_tapered_axial_profile_resolves_conical_hole() {
+    let profile = tapered_hole_feature();
     let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
     let entry_radius = 6.1;
     let terminal_radius = 6.833_115;
@@ -416,36 +445,12 @@ fn closed_tapered_axial_profile_resolves_conical_hole() {
 
     let construction =
         profiled_hole_construction(&profile, &sketch, &entities).expect("exact taper");
-    assert_eq!(
-        construction.diameter,
-        cadmpeg_ir::scalar::PositiveLength::new(12.2).unwrap()
-    );
-    assert_eq!(
-        construction.depth,
-        Some(cadmpeg_ir::scalar::PositiveLength::new(42.0).unwrap())
-    );
-    assert_eq!(construction.head, HoleHead::Plain);
-    assert_eq!(construction.tip, Some(HoleTip::Flat));
-    let wall = construction.taper.expect("wall angle").get();
-    assert!((wall - ((entry_radius - terminal_radius) / 42.0_f64).atan()).abs() < EPS_ANGLE);
+    assert_tapered_hole(&construction, entry_radius, terminal_radius);
 }
 
 #[test]
 fn tapered_profile_reconstructs_missing_edges_from_endpoint_points() {
-    let mut profile = native_history().features.remove(0);
-    profile.parameters = [
-        (
-            cadmpeg_core::nonblank_literal!("entry"),
-            "<MOD-DIAM>12.2".into(),
-        ),
-        (
-            cadmpeg_core::nonblank_literal!("terminal"),
-            "<MOD-DIAM>13.66623".into(),
-        ),
-        (cadmpeg_core::nonblank_literal!("depth"), "42".into()),
-    ]
-    .into_iter()
-    .collect();
+    let profile = tapered_hole_feature();
     let sketch = SketchId::mint("synthetic:test:id#profile").unwrap();
     let point = |ordinal: usize, position| {
         SketchEntity::new(
@@ -470,18 +475,7 @@ fn tapered_profile_reconstructs_missing_edges_from_endpoint_points() {
 
     let construction =
         profiled_hole_construction(&profile, &sketch, &entities).expect("endpoint proof");
-    assert_eq!(
-        construction.diameter,
-        cadmpeg_ir::scalar::PositiveLength::new(12.2).unwrap()
-    );
-    assert_eq!(
-        construction.depth,
-        Some(cadmpeg_ir::scalar::PositiveLength::new(42.0).unwrap())
-    );
-    assert_eq!(construction.head, HoleHead::Plain);
-    assert_eq!(construction.tip, Some(HoleTip::Flat));
-    let wall = construction.taper.expect("wall angle").get();
-    assert!((wall - ((6.1 - 6.833_115) / 42.0_f64).atan()).abs() < EPS_ANGLE);
+    assert_tapered_hole(&construction, 6.1, 6.833_115);
 }
 
 /// Each size of a counterbored hole is the dimension that draws it, and no

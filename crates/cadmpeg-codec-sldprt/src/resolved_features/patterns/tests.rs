@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::history::bare_feature;
+use crate::test_support::records::input_class;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -60,13 +61,12 @@ impl Part {
 
     /// Declare `moLineRef_w` at `offset`.
     fn declared(mut self, offset: usize) -> Self {
-        self.classes.push(FeatureInputClass {
-            id: format!("class-{offset}"),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: u64::try_from(offset).unwrap(),
-            name: "moLineRef_w".into(),
-        });
+        self.classes.push(input_class(
+            &format!("class-{offset}"),
+            "lane",
+            u64::try_from(offset).unwrap(),
+            "moLineRef_w",
+        ));
         self
     }
 

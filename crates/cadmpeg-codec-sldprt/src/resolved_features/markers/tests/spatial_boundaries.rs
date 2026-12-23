@@ -11,6 +11,7 @@ use crate::layout::{
 use crate::resolved_features::markers::marker_spatial_coordinate_offset;
 use crate::resolved_features::markers::marker_spatial_coordinates;
 use crate::resolved_features::markers::spatial_relation_marker_coordinates;
+use crate::test_support::sketch_records::put_spatial_point;
 use cadmpeg_ir::math::Point3;
 
 pub(super) fn current_indexed_xyz_spatial_point(
@@ -76,8 +77,8 @@ fn current_indexed_xyz_spatial_relation_point(object_index: u32, coordinates: [f
     payload
 }
 
-fn compact_spatial_point() -> Vec<u8> {
-    let mut payload = vec![0; compact_spatial::LEN];
+/// Writes the compact spatial point record through its coordinate tag.
+fn put_compact_prefix(payload: &mut [u8]) {
     payload[compact_spatial::MARKER..compact_spatial::HEADER].copy_from_slice(SKETCH_MARKER);
     payload[compact_spatial::HEADER..compact_spatial::SENTINEL].fill(0xff);
     payload[compact_spatial::SENTINEL..compact_spatial::NATIVE_KIND]
@@ -94,6 +95,11 @@ fn compact_spatial_point() -> Vec<u8> {
         .copy_from_slice(&1.0f64.to_le_bytes());
     payload[compact_spatial::COORDINATE_TAG..compact_spatial::COORDINATE_TAG + 2]
         .copy_from_slice(&[0x0e, 0x00]);
+}
+
+fn compact_spatial_point() -> Vec<u8> {
+    let mut payload = vec![0; compact_spatial::LEN];
+    put_compact_prefix(&mut payload);
     for (index, value) in [0.125_f64, -0.25, 0.375].into_iter().enumerate() {
         let start = compact_spatial::COORDINATES + index * 8;
         payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
@@ -127,28 +133,12 @@ fn compact_spatial_point_requires_the_declared_boundary() {
 #[test]
 fn wide_spatial_point_wins_when_compact_tag_is_inside_its_prefix() {
     let mut payload = vec![0; wide_spatial::LEN + SKETCH_MARKER.len()];
-    payload[compact_spatial::MARKER..compact_spatial::HEADER].copy_from_slice(SKETCH_MARKER);
-    payload[compact_spatial::HEADER..compact_spatial::SENTINEL].fill(0xff);
-    payload[compact_spatial::SENTINEL..compact_spatial::NATIVE_KIND]
-        .copy_from_slice(&(-1.0f32).to_le_bytes());
-    payload[compact_spatial::NATIVE_KIND..compact_spatial::NATIVE_KIND + 4]
-        .copy_from_slice(&0u32.to_le_bytes());
-    payload[compact_spatial::PROFILE_LOCUS..compact_spatial::PROFILE_LOCUS + 4]
-        .copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    payload[compact_spatial::PROFILE_ROLE..compact_spatial::PROFILE_ROLE + 2]
-        .copy_from_slice(&1u16.to_le_bytes());
-    payload[compact_spatial::SELECTOR..compact_spatial::SELECTOR + 8]
-        .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
-    payload[compact_spatial::STATE_VALUE..compact_spatial::STATE_VALUE + 8]
-        .copy_from_slice(&1.0f64.to_le_bytes());
-    payload[compact_spatial::COORDINATE_TAG..compact_spatial::COORDINATE_TAG + 2]
-        .copy_from_slice(&[0x0e, 0x00]);
-    payload[wide_spatial::COORDINATE_TAG..wide_spatial::COORDINATE_TAG + 2]
-        .copy_from_slice(&[0x0e, 0x00]);
-    for (index, value) in [0.125_f64, -0.25, 0.375].into_iter().enumerate() {
-        let start = wide_spatial::COORDINATES + index * 8;
-        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_compact_prefix(&mut payload);
+    put_spatial_point(
+        &mut payload,
+        wide_spatial::COORDINATE_TAG,
+        [0.125, -0.25, 0.375],
+    );
     payload[wide_spatial::LEN..].copy_from_slice(SKETCH_MARKER);
 
     assert_eq!(

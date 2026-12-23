@@ -8,6 +8,8 @@ use super::{stream, walk_with_known};
 use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::NODE_NAME;
 use crate::test_support::cstring;
+use crate::test_support::history::history;
+use crate::test_support::records::history_feature;
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::{BTreeMap, HashMap};
@@ -401,30 +403,12 @@ fn a_compact_atom_requires_a_null_name_pointer() {
 }
 
 fn imported_history() -> Vec<crate::records::FeatureHistory> {
-    vec![crate::records::FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![crate::records::Feature {
-            id: "base".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: None,
-            ordinal: 0,
-            name: "Base".into(),
-            kind: "Imported".into(),
-            input_class: Some("moBaseBody_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }]
+    vec![history(vec![history_feature(
+        "base",
+        "Base",
+        "Imported",
+        Some("moBaseBody_c"),
+    )])]
 }
 
 #[test]

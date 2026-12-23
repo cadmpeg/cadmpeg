@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::history::bare_feature;
+use crate::test_support::records::{feature_node, input_name};
 use std::collections::{BTreeMap, HashSet};
 
 use crate::design_read::nodes::{Node, Role};
@@ -35,25 +36,19 @@ fn native_feature(id: &str, ordinal: u32, name: &str) -> crate::records::Feature
 
 fn lane_name(ordinal: u32, offset: u64, value: &str) -> FeatureInputName {
     FeatureInputName {
-        id: format!("name-{ordinal}"),
-        parent: LANE.into(),
         ordinal,
-        offset,
         object_id: ObjectId::from_value(ordinal),
-        value: value.into(),
+        ..input_name(&format!("name-{ordinal}"), LANE, offset, value)
     }
 }
 
 fn feature(native: &str, name: &str, sketch: Option<SketchId>) -> Node {
-    Node {
-        id: FeatureId::mint(format!("synthetic:test:id#feature-{native}")).unwrap(),
-        name: Some(name.into()),
-        suppressed: false,
-        native_ref: native.into(),
-        role: Role::Sketch(sketch),
-        references: Vec::new(),
-        repeats: None,
-    }
+    feature_node(
+        FeatureId::mint(format!("synthetic:test:id#feature-{native}")).unwrap(),
+        Some(name),
+        native,
+        Role::Sketch(sketch),
+    )
 }
 
 fn circle(sketch: &SketchId, name: &str) -> SketchEntity {

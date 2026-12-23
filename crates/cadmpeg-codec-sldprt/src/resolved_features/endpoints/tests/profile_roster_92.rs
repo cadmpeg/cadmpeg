@@ -1,13 +1,12 @@
 //! Compact-legacy 92-byte profile-roster tests.
 
 use super::super::super::LEGACY_SKETCH_MARKER;
-use super::curve_record;
 use crate::records::SketchInputKind;
 use crate::resolved_features::endpoints::coordinate_roster_curve_endpoint_markers;
 use crate::resolved_features::endpoints::coordinate_roster_endpoint_offset;
 use crate::resolved_features::endpoints::roster_curve_endpoint_markers;
 use crate::resolved_features::endpoints::wide_indexed_curve_endpoint_indices;
-use crate::test_support::sketch_records::lane_marker;
+use crate::test_support::sketch_records::{lane_marker, marker_payload};
 
 fn profile_payload(native_code: u32, selector: u8, endpoints: [u16; 2], terminal: bool) -> Vec<u8> {
     let length = if terminal {
@@ -15,7 +14,7 @@ fn profile_payload(native_code: u32, selector: u8, endpoints: [u16; 2], terminal
     } else {
         92 + LEGACY_SKETCH_MARKER.len()
     };
-    let mut payload = curve_record(LEGACY_SKETCH_MARKER, length);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, length);
     payload[17..21].copy_from_slice(&native_code.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, selector, 0x00]);

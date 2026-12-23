@@ -5,6 +5,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
 use crate::test_support::history::bare_feature;
+use crate::test_support::records::input_name;
 use std::collections::BTreeMap;
 
 use crate::test_support::history::bare_lane;
@@ -233,12 +234,8 @@ fn guide(payload: &mut Vec<u8>, form: Guide, source: u32) {
 
 fn name(id: &str, source: u32, offset: u64) -> FeatureInputName {
     FeatureInputName {
-        id: format!("name:{id}"),
-        parent: "lane#7".into(),
-        ordinal: 0,
-        offset,
         object_id: ObjectId::from_value(source),
-        value: id.into(),
+        ..input_name(&format!("name:{id}"), "lane#7", offset, id)
     }
 }
 
@@ -327,6 +324,17 @@ fn read(record: &Record, extra: &[(&str, u32, u64)]) -> LoftOperands {
     read_lanes(&[history()], &[lane("lane#7", record, 0, extra)])
 }
 
+/// Operands of a loft of the sections `12` and `11` with the tail `tail`.
+fn read_two_sections(tail: Tail) -> LoftOperands {
+    read(
+        &Record {
+            tail,
+            ..Record::sections(&[12, 11])
+        },
+        &[],
+    )
+}
+
 /// Operands of a loft whose two sections use the long tail and whose one
 /// profile guide uses `guide`. The guide and both sections name `sketch_source`.
 pub(crate) fn operands_long_sections_short_guide(
@@ -387,13 +395,7 @@ fn sections_name_their_sketches_by_source_in_stored_order() {
 
 #[test]
 fn header_word_sections_name_their_sketches_and_state_the_assumed_form() {
-    let read = read(
-        &Record {
-            tail: Tail::HeaderWord,
-            ..Record::sections(&[12, 11])
-        },
-        &[],
-    );
+    let read = read_two_sections(Tail::HeaderWord);
     assert_eq!(sections(&read), Ok(named(&["b", "a"])));
     assert_eq!(guides(&read), Ok(0));
     assert!(read.short_form);
@@ -486,13 +488,7 @@ fn a_surface_loft_reads_its_guide_curves() {
 
 #[test]
 fn short_form_sections_read_at_prefix_41_with_a_short_tail() {
-    let read = read(
-        &Record {
-            tail: Tail::Short,
-            ..Record::sections(&[12, 11])
-        },
-        &[],
-    );
+    let read = read_two_sections(Tail::Short);
     assert_eq!(sections(&read), Ok(named(&["b", "a"])));
     assert_eq!(guides(&read), Ok(0));
     assert!(read.short_form);
@@ -535,13 +531,7 @@ fn a_section_needs_the_loft_section_tail() {
 #[test]
 fn a_section_reads_an_unconfirmed_pair_of_source_and_tail() {
     for tail in [Tail::Sweep, Tail::HeaderWordLong] {
-        let read = read(
-            &Record {
-                tail,
-                ..Record::sections(&[12, 11])
-            },
-            &[],
-        );
+        let read = read_two_sections(tail);
         assert_eq!(sections(&read), Ok(named(&["b", "a"])), "{tail:?}");
         assert_eq!(guides(&read), Ok(0), "{tail:?}");
         assert!(read.short_form, "{tail:?}");

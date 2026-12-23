@@ -8,8 +8,9 @@ use crate::resolved_features::{
     reference_geometry::{coordinate_systems, resolved_coordinate_system},
     NAME_MARKER,
 };
+use crate::test_support::history::history;
+use crate::test_support::records::history_feature;
 use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
@@ -143,30 +144,15 @@ fn coordinate_system_record(
 }
 
 fn coordinate_system_history() -> FeatureHistory {
-    FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "coordinate-system".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(500),
-            ordinal: 0,
-            name: "CS1".into(),
-            kind: "Coordinate System".into(),
-            input_class: Some("moCoordSys_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }
+    history(vec![Feature {
+        source_id: FeatureSource::from_value(500),
+        ..history_feature(
+            "coordinate-system",
+            "CS1",
+            "Coordinate System",
+            Some("moCoordSys_c"),
+        )
+    }])
 }
 
 #[test]

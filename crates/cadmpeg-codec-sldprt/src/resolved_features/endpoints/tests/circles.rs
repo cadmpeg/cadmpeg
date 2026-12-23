@@ -4,14 +4,13 @@ use super::super::super::relation_loci::same_dimension_length;
 use super::super::super::{
     CLASS_MARKER, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
 };
-use super::curve_record;
 use crate::records::{SketchInputKind, SketchRelationKind};
 use crate::resolved_features::endpoints::coordinate_circle_radius;
 use crate::resolved_features::endpoints::coordinate_roster_full_circle;
 use crate::resolved_features::endpoints::equal_index_coordinate_roster_full_circle;
 use crate::resolved_features::endpoints::extended_geometry_full_circle;
 use crate::resolved_features::endpoints::legacy_coordinate_circle_radius;
-use crate::test_support::sketch_records::lane_marker;
+use crate::test_support::sketch_records::{lane_marker, marker_payload};
 use cadmpeg_core::decode::u64_from_index;
 
 const EPS_RADIUS: f64 = 1.0e-12;
@@ -73,7 +72,7 @@ fn current_coordinate_circle_uses_its_complete_square_handle_grid() {
 
 #[test]
 fn legacy_coordinate_circle_uses_its_trailing_radial_point() {
-    let mut payload = curve_record(LEGACY_SKETCH_MARKER, 162 + LEGACY_SKETCH_MARKER.len());
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 162 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -124,7 +123,7 @@ fn legacy_coordinate_circle_uses_its_trailing_radial_point() {
 
 #[test]
 fn extended_full_circle_uses_center_and_radial_point_roster() {
-    let mut payload = curve_record(
+    let mut payload = marker_payload(
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
@@ -165,7 +164,7 @@ fn extended_full_circle_uses_center_and_radial_point_roster() {
 
 #[test]
 fn extended_geometry_kind_one_full_circle_uses_explicit_center_index() {
-    let mut payload = curve_record(
+    let mut payload = marker_payload(
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
@@ -213,7 +212,7 @@ fn extended_geometry_kind_one_full_circle_uses_explicit_center_index() {
 
 #[test]
 fn extended_profile_circle_accepts_one_unambiguous_radial_interpretation() {
-    let mut payload = curve_record(
+    let mut payload = marker_payload(
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
@@ -314,7 +313,7 @@ fn extended_profile_circle_accepts_one_unambiguous_radial_interpretation() {
 
 #[test]
 fn current_profile_circle_dimension_uses_one_based_radial_roster() {
-    let mut payload = curve_record(SKETCH_MARKER, 145 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 145 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
@@ -591,7 +590,7 @@ fn packed_compact_legacy_curves_use_the_coordinate_roster() {
 
 #[test]
 fn equal_index_coordinate_roster_carries_center_and_following_radial_point() {
-    let mut payload = curve_record(
+    let mut payload = marker_payload(
         LEGACY_EXTENDED_SKETCH_MARKER,
         104 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );
@@ -641,7 +640,7 @@ fn equal_index_coordinate_roster_carries_center_and_following_radial_point() {
 
 #[test]
 fn dimensioned_extended_full_circle_uses_center_and_radial_point_roster() {
-    let mut payload = curve_record(LEGACY_EXTENDED_SKETCH_MARKER, 72);
+    let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 72);
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -699,7 +698,7 @@ fn dimensioned_extended_full_circle_uses_center_and_radial_point_roster() {
 
 #[test]
 fn wide_legacy_full_circle_uses_adjacent_center_and_radial_markers() {
-    let mut payload = curve_record(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
@@ -800,7 +799,7 @@ fn wide_legacy_full_circle_uses_adjacent_center_and_radial_markers() {
 
 #[test]
 fn legacy_profile_radial_circle_requires_one_selected_radial_locus() {
-    let mut payload = curve_record(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 112 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
     payload[29..31].copy_from_slice(&1u16.to_le_bytes());
@@ -849,7 +848,7 @@ fn legacy_profile_radial_circle_requires_one_selected_radial_locus() {
 
 #[test]
 fn extended_coordinate_ellipse_uses_its_complete_corner_grid() {
-    let mut payload = curve_record(
+    let mut payload = marker_payload(
         LEGACY_EXTENDED_SKETCH_MARKER,
         134 + LEGACY_EXTENDED_SKETCH_MARKER.len(),
     );

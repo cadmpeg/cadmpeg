@@ -2,6 +2,7 @@ use super::{final_scale, lane_scales};
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputClass, FeatureInputName};
+use crate::test_support::records::input_name;
 use cadmpeg_ir::report::loss::LossNote;
 
 fn class(name: &str, offset: u64) -> FeatureInputClass {
@@ -15,14 +16,7 @@ fn class(name: &str, offset: u64) -> FeatureInputClass {
 }
 
 fn name(value: &str, offset: u64) -> FeatureInputName {
-    FeatureInputName {
-        id: format!("name-{offset}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
-        object_id: None,
-        value: value.into(),
-    }
+    input_name(&format!("name-{offset}"), "lane", offset, value)
 }
 
 /// Forty zero bytes and the tail of a scale with `identifiers` whose center

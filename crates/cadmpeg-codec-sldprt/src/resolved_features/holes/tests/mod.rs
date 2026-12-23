@@ -1,5 +1,7 @@
 //! Tests for the `holes` module.
 
+use crate::test_support::history::history;
+use crate::test_support::records::history_feature;
 use std::collections::BTreeMap;
 
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
@@ -47,30 +49,11 @@ fn profile_reference_plane_payload(with_component_frame: bool) -> Vec<u8> {
 }
 
 fn native_history() -> FeatureHistory {
-    FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::default(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![crate::records::Feature {
-            id: "native-hole".into(),
-            parent: "history".into(),
-            xml_tag: "HoleWizard".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(7),
-            ordinal: 0,
-            name: "Hole".into(),
-            kind: "HoleWizard".into(),
-            input_class: Some("moHoleWzd_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::default(),
-            dimension_properties: BTreeMap::default(),
-            properties: BTreeMap::default(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }
+    history(vec![crate::records::Feature {
+        xml_tag: "HoleWizard".into(),
+        source_id: FeatureSource::from_value(7),
+        ..history_feature("native-hole", "Hole", "HoleWizard", Some("moHoleWzd_c"))
+    }])
 }
 
 fn lane() -> FeatureInputLane {

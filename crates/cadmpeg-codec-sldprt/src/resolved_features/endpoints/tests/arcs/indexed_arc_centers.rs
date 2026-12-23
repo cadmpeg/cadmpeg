@@ -1,4 +1,3 @@
-use super::super::curve_record;
 use crate::records::SketchInputKind;
 use crate::resolved_features::endpoints::coordinate_roster_arc_center;
 use crate::resolved_features::endpoints::current_indexed_arc_reverses_center_sweep;
@@ -9,7 +8,7 @@ use crate::resolved_features::typed_relations::current_undetailed_bounded_curve_
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
 use crate::resolved_features::SKETCH_MARKER;
-use crate::test_support::sketch_records::lane_marker;
+use crate::test_support::sketch_records::{lane_marker, marker_payload};
 use cadmpeg_ir::math::Point2;
 
 const EPS_ARC_CENTER: f64 = 1.0e-8;
@@ -37,7 +36,7 @@ fn indexed_arcs_use_one_equidistant_center_marker() {
     payload[58..60].copy_from_slice(&10u16.to_le_bytes());
     let entity = |id: String, offset, object_index, coordinates_m: Option<[f64; 2]>| {
         lane_marker(
-            id,
+            &id,
             "sketch",
             0,
             offset,
@@ -187,7 +186,7 @@ fn indexed_arcs_use_one_equidistant_center_marker() {
 
 #[test]
 fn compact_legacy_bounded_arc_uses_its_diameter_center_marker() {
-    let mut payload = curve_record(LEGACY_SKETCH_MARKER, 102);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 102);
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);

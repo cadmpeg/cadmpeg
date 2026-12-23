@@ -3,48 +3,24 @@
 
 use crate::records::{SketchInputKind, SketchRelationKind};
 use crate::resolved_features::markers::sketch_input_entities;
+use crate::test_support::sketch_records::coded_point_record;
 use crate::test_support::sketch_records::{
-    sgsketch_header, shorter_line_record, shorter_point_record, ShorterHead,
+    coded_record_head, sgsketch_header, shorter_line_record, shorter_point_record, ShorterHead,
 };
 
-const F32_MINUS_ONE: [u8; 4] = [0x00, 0x00, 0x80, 0xbf];
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
 const I32_MINUS_TWO: [u8; 4] = [0xfe, 0xff, 0xff, 0xff];
 /// A +17 code that reads as a distance relation under a layout without
 /// coordinates.
 const DISTANCE_CODE: u32 = 1;
 
-/// A 64-byte record head with the +17 code `code`.
-fn head(out: &mut Vec<u8>, code: u32) {
-    out.extend_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
-    out.extend_from_slice(&[0xff; 8]);
-    out.extend_from_slice(&F32_MINUS_ONE);
-    out.extend_from_slice(&code.to_le_bytes());
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&[0x04, 0x00, 0x02, 0x00]);
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&F32_MINUS_ONE);
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&4u16.to_le_bytes());
-    out.extend_from_slice(&[0; 9]);
-    out.extend_from_slice(&1.0f64.to_le_bytes());
-    out.extend_from_slice(&[0; 8]);
-}
-
 fn point(out: &mut Vec<u8>, u: f64, v: f64) {
-    head(out, 0);
-    out.extend_from_slice(&0x1eu16.to_le_bytes());
-    out.extend_from_slice(&u.to_le_bytes());
-    out.extend_from_slice(&v.to_le_bytes());
-    out.extend_from_slice(&[0; 10]);
-    out.extend_from_slice(&I32_MINUS_TWO);
-    out.extend_from_slice(&[0; 46]);
+    coded_point_record(out, 0, u, v);
 }
 
 fn curve(out: &mut Vec<u8>, start: u16, end: u16, center: Option<u16>) -> usize {
     let at = out.len();
-    head(out, DISTANCE_CODE);
+    coded_record_head(out, DISTANCE_CODE, 4);
     out.extend_from_slice(&start.to_le_bytes());
     out.extend_from_slice(&end.to_le_bytes());
     out.extend_from_slice(&1u32.to_le_bytes());

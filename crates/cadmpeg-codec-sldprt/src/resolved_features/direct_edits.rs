@@ -385,6 +385,8 @@ mod tests {
         Feature, FeatureHistory, FeatureInputClass, FeatureInputName, FeatureInputScalar,
         FeatureInputScalarRole,
     };
+    use crate::test_support::history::history;
+    use crate::test_support::records::history_feature;
 
     use cadmpeg_core::decode::u64_from_index;
     use cadmpeg_ir::math::Vector3;
@@ -400,30 +402,11 @@ mod tests {
     }
 
     fn move_face_history() -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![Feature {
-                id: "move-face".into(),
-                parent: "history".into(),
-                xml_tag: "Feature".into(),
-                tree_parent: None,
-                source_id: FeatureSource::from_value(7),
-                ordinal: 0,
-                name: "Move Face".into(),
-                kind: "Move Face".into(),
-                input_class: Some("moMoveFace_c".into()),
-                suppressed: false,
-                parameters: BTreeMap::from([(cadmpeg_core::nonblank_literal!("D1"), "0.2".into())]),
-                dimension_properties: BTreeMap::new(),
-                properties: BTreeMap::new(),
-                text: None,
-                content: Vec::new(),
-            }],
-        }
+        history(vec![Feature {
+            source_id: FeatureSource::from_value(7),
+            parameters: BTreeMap::from([(cadmpeg_core::nonblank_literal!("D1"), "0.2".into())]),
+            ..history_feature("move-face", "Move Face", "Move Face", Some("moMoveFace_c"))
+        }])
     }
 
     fn move_body_enrichment_input() -> (Vec<FeatureHistory>, FeatureInputLane) {

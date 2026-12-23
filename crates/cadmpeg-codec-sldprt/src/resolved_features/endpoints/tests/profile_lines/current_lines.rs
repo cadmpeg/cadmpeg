@@ -1,6 +1,5 @@
 //! Current compact profile-line records.
 
-use super::super::curve_record;
 use crate::records::SketchInputKind;
 use crate::resolved_features::endpoints::{
     coordinate_roster_endpoint_offset, current_compact_104_indexed_line_endpoint_indices,
@@ -8,11 +7,11 @@ use crate::resolved_features::endpoints::{
     roster_curve_endpoint_markers,
 };
 use crate::resolved_features::SKETCH_MARKER;
-use crate::test_support::sketch_records::lane_marker;
+use crate::test_support::sketch_records::{lane_marker, marker_payload};
 
 #[test]
 fn current_compact_104_line_indexes_coordinate_markers() {
-    let mut payload = curve_record(SKETCH_MARKER, 104 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 104 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -40,7 +39,7 @@ fn current_compact_104_line_indexes_coordinate_markers() {
 
 #[test]
 fn current_compact_84_line_falls_back_to_zero_based_point_roster() {
-    let mut payload = curve_record(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 84 + SKETCH_MARKER.len());
     payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
     payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
@@ -116,7 +115,7 @@ fn current_compact_84_line_falls_back_to_zero_based_point_roster() {
 
 #[test]
 fn current_compact_104_profile_record_is_a_line() {
-    let mut payload = curve_record(SKETCH_MARKER, 104 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 104 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -141,7 +140,7 @@ fn current_compact_104_profile_record_is_a_line() {
 
 #[test]
 fn current_direct_92_profile_line_uses_point_object_ids() {
-    let mut payload = curve_record(SKETCH_MARKER, 92 + SKETCH_MARKER.len());
+    let mut payload = marker_payload(SKETCH_MARKER, 92 + SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);

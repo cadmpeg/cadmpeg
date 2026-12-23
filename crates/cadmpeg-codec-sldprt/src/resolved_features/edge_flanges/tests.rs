@@ -1,5 +1,6 @@
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::classed_feature;
+use crate::test_support::records::{input_class, input_name};
 
 use super::*;
 use crate::records::{FeatureInputClass, FeatureInputName};
@@ -23,13 +24,12 @@ fn sheet() -> FeatureHistory {
 }
 
 fn class(name: &str, offset: usize) -> FeatureInputClass {
-    FeatureInputClass {
-        id: format!("class:{offset}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: u64::try_from(offset).unwrap(),
-        name: name.into(),
-    }
+    input_class(
+        &format!("class:{offset}"),
+        "lane",
+        u64::try_from(offset).unwrap(),
+        name,
+    )
 }
 
 fn put_f64(payload: &mut [u8], at: usize, value: f64) {
@@ -262,12 +262,13 @@ fn lanes_that_differ_on_child_count_keep_the_shared_bend_block() {
 
 fn child(source: u32, offset: u64) -> FeatureInputName {
     FeatureInputName {
-        id: format!("name:{source}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
         object_id: ObjectId::from_value(source),
-        value: format!("object-{source}"),
+        ..input_name(
+            &format!("name:{source}"),
+            "lane",
+            offset,
+            &format!("object-{source}"),
+        )
     }
 }
 

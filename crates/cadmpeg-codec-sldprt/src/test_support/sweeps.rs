@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic sweep lane records for crate tests.
 
-/// Appends the declaration of the class `name` and returns its offset.
-pub(crate) fn push_class(bytes: &mut Vec<u8>, name: &str) -> usize {
-    let offset = bytes.len();
-    bytes.extend(super::carchive::declaration(name));
-    offset
-}
+use super::put_class_declaration;
 
 /// Appends the wire contact of a sweep path, its curve wrapper and its
 /// options, and returns the offsets of the contact, the component source and
@@ -18,7 +13,7 @@ pub(crate) fn sweep_operand(
     component: Option<&str>,
     diameter_m: Option<f64>,
 ) -> (usize, usize, usize) {
-    let contact = push_class(bytes, "moWireContact_c");
+    let contact = put_class_declaration(bytes, 1, "moWireContact_c");
     for value in [0.0f64, 0.0, 1.0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -30,8 +25,8 @@ pub(crate) fn sweep_operand(
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     if let Some(component) = component {
-        push_class(bytes, "moGeneralCurveRef_w");
-        push_class(bytes, component);
+        put_class_declaration(bytes, 1, "moGeneralCurveRef_w");
+        put_class_declaration(bytes, 1, component);
     } else {
         bytes.extend_from_slice(&[0x23, 0x81, 0x25, 0x81]);
     }

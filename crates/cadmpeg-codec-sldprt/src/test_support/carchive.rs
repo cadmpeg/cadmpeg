@@ -16,9 +16,8 @@ pub(crate) const PARAMETER_VALUE: f64 = 0.025;
 const CONFIGURATION_MAP_COUNT: u32 = 9;
 
 pub(crate) fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(name.as_bytes());
+    let mut bytes = Vec::new();
+    super::put_class_declaration(&mut bytes, 1, name);
     bytes
 }
 

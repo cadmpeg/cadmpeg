@@ -9,6 +9,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
+use crate::test_support::records::feature_node;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::{design::ids::FeatureId, scalar::Length};
@@ -69,15 +70,12 @@ fn lane(feature: &str, marker: &str, relation: &str) -> FeatureInputLane {
 }
 
 fn feature(feature_ref: &str, sketch: &SketchId) -> Node {
-    Node {
-        id: FeatureId::mint("synthetic:test:id#neutral-feature").expect("identity grammar"),
-        name: None,
-        suppressed: false,
-        native_ref: feature_ref.into(),
-        role: Role::Sketch(Some(sketch.clone())),
-        references: Vec::new(),
-        repeats: None,
-    }
+    feature_node(
+        FeatureId::mint("synthetic:test:id#neutral-feature").expect("identity grammar"),
+        None,
+        feature_ref,
+        Role::Sketch(Some(sketch.clone())),
+    )
 }
 
 fn sketch(sketch: &SketchId, profiles: Vec<Vec<SketchEntityUse>>) -> Sketch {
