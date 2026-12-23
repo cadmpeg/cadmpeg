@@ -39,6 +39,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
+pub(crate) mod loft_guides;
 mod pattern_profile;
 
 /// The class of a feature stored as a part function.
@@ -651,47 +652,6 @@ pub(crate) fn loft_section_words(
     words
 }
 
-/// The guide profile identifiers of a lofted feature with `sections`
-/// sections whose function name ends at `end` (§5.3). A block that is too
-/// short to hold the guide count stores no guide. An error stands for a
-/// guide slot that the block cannot hold or that names no profile object.
-pub(crate) fn loft_guide_words(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    sections: usize,
-) -> Vec<Result<u32, ()>> {
-    let count_at = sections
-        .checked_mul(LOFT_SECTION_STRIDE)
-        .and_then(|span| span.checked_add(LOFT_GUIDE_COUNT_BASE))
-        .and_then(|after| end.checked_add(after));
-    let Some(count) = count_at.and_then(|at| View::u32_le_at(object.bytes, at)) else {
-        return Vec::new();
-    };
-    let mut words = Vec::new();
-    let mut index = 0_usize;
-    while u32::try_from(index).is_ok_and(|done| done < count) {
-        let word = count_at
-            .and_then(|at| at.checked_add(LOFT_GUIDE_FIRST))
-            .and_then(|first| {
-                index
-                    .checked_mul(LOFT_SECTION_STRIDE)
-                    .and_then(|step| first.checked_add(step))
-            })
-            .and_then(|at| View::u32_le_at(object.bytes, at))
-            .filter(|id| pattern_profile::names_profile(cluster, types, *id))
-            .ok_or(());
-        let stop = word.is_err();
-        words.push(word);
-        if stop {
-            break;
-        }
-        index += 1;
-    }
-    words
-}
-
 /// The profile identifiers a feature object stores, in offset order. An
 /// error stands for a stored block that is too short to hold one. Empty where
 /// the object's function stores no profile.
@@ -731,7 +691,7 @@ fn profile_words(
         let mut words = loft_section_words(cluster, types, object, end);
         let sections = words.iter().filter(|word| word.is_ok()).count();
         if sections >= 2 {
-            words.extend(loft_guide_words(cluster, types, object, end, sections));
+            words.extend(loft_guides::loft_guides(cluster, types, object, end, sections).words);
         }
         return words;
     }

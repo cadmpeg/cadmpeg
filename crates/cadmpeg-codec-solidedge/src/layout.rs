@@ -1392,8 +1392,14 @@ pub(crate) mod sweep_profile_lists {
 pub(crate) mod sweep_list_header {
     /// Record length in bytes. Spec §5.3.
     pub(crate) const LEN: usize = 12;
+    /// Stated value of `opening` (`u32`). Spec §5.3.
+    pub(crate) const OPENING_VALUE: u32 = 0x8000_0010;
     /// Offset of `count` (`u32`, little-endian). Spec §5.3.
     pub(crate) const COUNT: usize = 4;
+    /// Offset of `closing` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const CLOSING: usize = 8;
+    /// Stated value of `closing` (`u32`). Spec §5.3.
+    pub(crate) const CLOSING_VALUE: u32 = 0x8000_0000;
 }
 
 /// Byte offsets for the `sweep_list_entry` record.
@@ -2025,6 +2031,26 @@ pub(crate) mod loft_slots {
     pub(crate) const SECOND_EXTENT: usize = 224;
     /// Offset of `guide_count` (`u32`, little-endian). Spec §5.3.
     pub(crate) const GUIDE_COUNT: usize = 440;
+}
+
+/// Byte offsets for the `operand_slot` record.
+///
+/// Spec §5.3. Record length 28 B.
+pub(crate) mod operand_slot {
+    /// Record length in bytes. Spec §5.3.
+    pub(crate) const LEN: usize = 28;
+    /// Stated value of `opening` (`u32`). Spec §5.3.
+    pub(crate) const OPENING_VALUE: u32 = 0x0000_0010;
+}
+
+/// Byte offsets for the `operand_end` record.
+///
+/// Spec §5.3. Record length 8 B.
+pub(crate) mod operand_end {
+    /// Offset of `marker` (`u32`, little-endian). Spec §5.3.
+    pub(crate) const MARKER: usize = 4;
+    /// Stated value of `marker` (`u32`). Spec §5.3.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0001;
 }
 
 /// Byte offsets for the `link_stream_header` record.

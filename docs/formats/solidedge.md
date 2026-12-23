@@ -539,6 +539,28 @@ with no guide curve stores `0`. A guide
 profile lies on its own frame (§5.1), and its curves are in that frame
 (§5.2).
 
+A loft of an older document can end its operands before the guide count. The
+`u32` 436 + 20·`n` bytes after the end of the function name is then not
+`0x80000010`, and the `u32` at the guide-count position is not a count. In
+this form, operand slots and operand lists follow the section list without a
+gap, from 72 + 20·`n` bytes after the end of the function name.
+
+An operand slot has 28 bytes. Its first `u32` is `0x00000010`, and the `u32`
+identifier of its object is 8 bytes after its start. The 16-byte class
+identifier of the object follows. An empty slot has the same size.
+
+An operand list starts with the `u32` `0x80000010` and the `u32` entry count.
+An empty list ends there and has 8 bytes. A list with entries continues with
+the `u32` `0x80000000` and entries of 20 bytes in the form of the sections.
+
+The operands end at the first word that starts neither a slot nor a list. The
+`u32` 4 bytes after the start of that word is `1`. A loft without a profile in
+an operand list has no guide curve. When all entries of an operand list name
+profiles, the decoder reads them as guide curves and charges
+`feature.loft-guides-assumed`. A list that names a profile and an object of
+another class, or operands without the end marker, leave the loft unresolved
+with `feature.extent-unread`.
+
 Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
 after the end of the function name. Both store `44` for an open loft and both
 store `47` for a closed loft. A closed loft has one periodic face through the
@@ -646,7 +668,7 @@ function or pattern feature in the feature order (§4) creates the part body.
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
 value `14` ends at the next face, value `15` runs between two limiting
 planes or a start plane and an end face, and value `16` is an extent through
-all material. For kind `15`, slot +268 names the start
+all material. Value `17` is a full turn of a revolved feature (§6.4). For kind `15`, slot +268 names the start
 `ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names
 an end reference plane, which can be tilted to the profile plane. Otherwise,
 +296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. Slot +128 holds
@@ -748,6 +770,11 @@ The axis of a revolved feature is a `CLSID_JMRefAxis` object. Its byte at
 object offset 12 is `3`. The three `f64` at offset 13 are a point on the
 axis in model space, and the three `f64` at offset 37 are the unit axis
 direction. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
+
+A revolved feature of extent kind `13` turns by the stored angle, which can be
+a full turn. A feature of extent kind `17` stores the same side, axis and angle
+slots, and its angle is `2π`. If the angle of kind `17` is smaller, the decoder
+keeps the stored angle and charges `feature.revolve-angle-assumed`.
 
 ### 6.5 Helical protrusion
 
