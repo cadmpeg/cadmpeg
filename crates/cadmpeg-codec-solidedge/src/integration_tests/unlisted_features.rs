@@ -78,7 +78,7 @@ fn chained(function: &str, previous: u32) -> Vec<u8> {
 }
 
 /// A document whose listed mirror group of `seeds` cutouts names a result
-/// group. The result group names one part for each entry of `results`: the
+/// group. The copy list names one part for each entry of `results`: the
 /// object offset of the identifier and the predecessor of the part.
 fn group_results(seeds: u32, results: &[(usize, u32)]) -> Vec<u8> {
     named_group_results(b"JMMirrorCopyFunction\0", seeds, seeds, results)

@@ -5,7 +5,7 @@ use super::{
     DesignBaseFlangeOperation, DesignBendPosition, DesignEdgeFlangeEdge,
     DesignEdgeFlangeHeightExtent, DesignEdgeFlangeOperation, DesignEdgeFlangeSelection,
     DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeEdgeWidth,
-    DesignHemOperation, DesignHemParameterOwners, DesignRecipeGroupIndex,
+    DesignHemForm, DesignHemOperation, DesignHemParameterOwners, DesignRecipeGroupIndex,
     DesignSheetMetalHeightDatum,
 };
 
@@ -24,6 +24,7 @@ rewrite_native_enum!(DesignEdgeFlangeShape, []; {
 });
 rewrite_native_scalar!(DesignEdgeFlangeWidthParameterSource);
 rewrite_native_record!(DesignFlangeEdgeWidth<T>, [T]; {edge, owners});
+rewrite_native_scalar!(DesignHemForm);
 rewrite_native_scalar!(DesignHemOperation);
 rewrite_native_scalar!(DesignHemParameterOwners);
 rewrite_native_scalar!(DesignRecipeGroupIndex);

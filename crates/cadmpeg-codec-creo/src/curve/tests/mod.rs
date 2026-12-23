@@ -15,6 +15,7 @@ mod relation_text_functions;
 mod relations;
 mod rows;
 mod scan;
+mod seam;
 
 fn evaluate_expression_program(
     lines: &[CurveExpressionLine],

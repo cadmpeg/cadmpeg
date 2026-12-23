@@ -691,6 +691,25 @@ pub(crate) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream(
     )
 }
 
+/// A `.protein` asset with `properties` and their definition catalog.
+pub(crate) fn protein_asset(properties: &[u8]) -> Vec<u8> {
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    nested
+        .start_file("AssetData/InstanceProperties.bin", stored)
+        .unwrap();
+    nested.write_all(properties).unwrap();
+    nested
+        .start_file("AssetData/DefinitionIteratorProperties.bin", stored)
+        .unwrap();
+    nested
+        .write_all(&generated_definition_catalog_for(
+            generated_schema_from_paged(properties),
+        ))
+        .unwrap();
+    nested.finish().unwrap().into_inner()
+}
+
 pub(super) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries(
     smbh: &[u8],
     properties: &[Vec<u8>],
@@ -701,22 +720,7 @@ pub(super) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_a
     let stored = crate::zip_write::file_options(CompressionMethod::Stored);
     let proteins = properties
         .iter()
-        .map(|properties| {
-            let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
-            nested
-                .start_file("AssetData/InstanceProperties.bin", stored)
-                .unwrap();
-            nested.write_all(properties).unwrap();
-            nested
-                .start_file("AssetData/DefinitionIteratorProperties.bin", stored)
-                .unwrap();
-            nested
-                .write_all(&generated_definition_catalog_for(
-                    generated_schema_from_paged(properties),
-                ))
-                .unwrap();
-            nested.finish().unwrap().into_inner()
-        })
+        .map(|properties| protein_asset(properties))
         .collect::<Vec<_>>();
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

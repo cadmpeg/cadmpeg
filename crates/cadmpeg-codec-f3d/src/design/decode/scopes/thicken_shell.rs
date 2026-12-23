@@ -6,6 +6,7 @@ use crate::design::decode::text::fixed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::layout::shell_compact_slot_scope_prefix as shell_compact;
+use crate::layout::shell_counted_slot_scope_prefix as shell_counted;
 use crate::layout::shell_marked_slot_scope_prefix as shell_marked;
 use crate::layout::shell_wall_slot_scope_prefix as shell_slots;
 use crate::layout::thicken_scope_prologue as thicken;
@@ -21,9 +22,11 @@ const WALL_SLOT_LEN: usize = 11;
 const MARKED_REFERENCE_LEN: usize = 11;
 const U32_LEN: usize = 4;
 const TABLE_ZERO_RUN: usize = 3;
+const TYPED_TABLE_ZERO_RUN: usize = 1;
 const CORNERED_ZERO_RUN: usize = 12;
-const MARKED_ZERO_RUN: usize = 8;
+const COMPACT_ZERO_RUN: usize = 8;
 const COUNTED_ZERO_RUN: usize = 4;
+const AUXILIARY_ZERO_RUN: usize = 4;
 
 struct ThickenFrame<'a> {
     groups: &'a [u8],
@@ -272,7 +275,7 @@ impl WallSlotPrefix {
             Self::Cornered => None,
             Self::Compact => Some((shell_compact::FLAG, "compact")),
             Self::Marked => Some((shell_marked::FLAG, "marked")),
-            Self::Counted => Some((shell_marked::FLAG, "counted")),
+            Self::Counted => Some((shell_counted::FLAG, "counted")),
         }
     }
 
@@ -285,13 +288,6 @@ impl WallSlotPrefix {
                 .is_some()
         };
         let flag = |offset: usize| matches!(at(offset), Some(0 | 1));
-        let marked = || {
-            zero(shell_marked::ZERO_RUN_9, shell_marked::FEATURE_FORM)
-                && at(shell_marked::FEATURE_FORM) == Some(shell_marked::FEATURE_FORM_VALUE)
-                && flag(shell_marked::FLAG)
-                && zero(shell_marked::ZERO_RUN_3, shell_marked::SLOT_MARKER)
-                && at(shell_marked::SLOT_MARKER) == Some(1)
-        };
         let (admitted, slots) = match self {
             Self::Cornered => (
                 zero(shell_slots::ZERO_RUN_10, shell_slots::TANGENT_CHAIN)
@@ -309,14 +305,26 @@ impl WallSlotPrefix {
                     && flag(shell_marked::FLAG)
                     && zero(shell_marked::ZERO_RUN_3, shell_marked::SLOT_MARKER)
                     && flag(shell_marked::SLOT_MARKER),
-                shell_marked::MARKED_SLOTS,
+                shell_marked::LEN,
             ),
             Self::Counted => (
-                marked() && flag(shell_marked::MARKED_SLOTS),
-                shell_marked::LEN,
+                zero(shell_counted::ZERO_RUN_9, shell_counted::FEATURE_FORM)
+                    && at(shell_counted::FEATURE_FORM) == Some(shell_counted::FEATURE_FORM_VALUE)
+                    && flag(shell_counted::FLAG)
+                    && zero(shell_counted::ZERO_RUN_3, shell_counted::SLOT_MARKER)
+                    && flag(shell_counted::SLOT_MARKER)
+                    && flag(shell_counted::PREFIX_BYTE),
+                shell_counted::LEN,
             ),
         };
         admitted.then(|| start.checked_add(slots)).flatten()
+    }
+
+    fn admits_table_gap(self, gap: usize, typed: bool) -> bool {
+        gap == TABLE_ZERO_RUN
+            || (typed
+                && gap == TYPED_TABLE_ZERO_RUN
+                && matches!(self, Self::Compact | Self::Marked))
     }
 }
 
@@ -356,6 +364,20 @@ fn zero_run_end(bytes: &[u8], at: usize, len: usize) -> Option<usize> {
         .then_some(end)
 }
 
+/// The counted auxiliary references at `count_at` and the end of the zero run
+/// that follows them.
+fn auxiliary_references(bytes: &[u8], count_at: usize, typed: bool) -> Option<(Vec<u32>, usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let first = count_at.checked_add(U32_LEN)?;
+    let end = first.checked_add(count.checked_mul(reference_len(typed))?)?;
+    let references = bytes
+        .get(first..end)?
+        .chunks_exact(reference_len(typed))
+        .map(|entry| crate::bytes::local_reference_target(entry, 0, typed))
+        .collect::<Option<Vec<_>>>()?;
+    Some((references, zero_run_end(bytes, end, AUXILIARY_ZERO_RUN)?))
+}
+
 fn wall_slot_frame(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -368,21 +390,18 @@ fn wall_slot_frame(
     let mut auxiliary = Vec::new();
     let group_count_at = match prefix {
         WallSlotPrefix::Cornered => zero_run_end(bytes, cursor, CORNERED_ZERO_RUN)?,
-        WallSlotPrefix::Compact => zero_run_end(bytes, cursor, MARKED_ZERO_RUN)
+        WallSlotPrefix::Compact => zero_run_end(bytes, cursor, COMPACT_ZERO_RUN)
             .filter(|&at| View::u32_le_at(bytes, at) == Some(1))
             .or_else(|| zero_run_end(bytes, cursor, CORNERED_ZERO_RUN))?,
-        WallSlotPrefix::Marked => zero_run_end(bytes, cursor, MARKED_ZERO_RUN)?,
-        WallSlotPrefix::Counted => {
-            let count_at = zero_run_end(bytes, cursor, COUNTED_ZERO_RUN)?;
-            let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-            let first = count_at.checked_add(4)?;
-            let end = first.checked_add(count.checked_mul(reference_len(typed))?)?;
-            auxiliary = bytes
-                .get(first..end)?
-                .chunks_exact(reference_len(typed))
-                .map(|entry| crate::bytes::local_reference_target(entry, 0, typed))
-                .collect::<Option<Vec<_>>>()?;
-            zero_run_end(bytes, end, COUNTED_ZERO_RUN)?
+        WallSlotPrefix::Marked | WallSlotPrefix::Counted => {
+            let count_at = if prefix == WallSlotPrefix::Counted {
+                zero_run_end(bytes, cursor, COUNTED_ZERO_RUN)?
+            } else {
+                cursor
+            };
+            let end;
+            (auxiliary, end) = auxiliary_references(bytes, count_at, typed)?;
+            end
         }
     };
     if View::u32_le_at(bytes, group_count_at)? != 1 {
@@ -391,8 +410,13 @@ fn wall_slot_frame(
     let group_at = group_count_at.checked_add(4)?;
     let group = crate::bytes::local_reference_target(bytes, group_at, typed)?;
     let guid_end = fixed_guid_end(bytes, group_at.checked_add(reference_len(typed))?)?;
-    let table_at = zero_run_end(bytes, guid_end, TABLE_ZERO_RUN)?;
-    (u64::try_from(table_at).ok()? == scope.reference_count_offset()).then_some(WallSlotFrame {
+    let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
+    let gap = table_at.checked_sub(guid_end)?;
+    if !prefix.admits_table_gap(gap, typed) {
+        return None;
+    }
+    zero_run_end(bytes, guid_end, gap)?;
+    Some(WallSlotFrame {
         prefix,
         inside,
         outside,
@@ -482,7 +506,7 @@ pub(super) fn exact_shell_wall_slots(
         None => None,
     };
     if frame.prefix == WallSlotPrefix::Counted
-        && bytes.get(start.checked_add(shell_marked::MARKED_SLOTS)?) == Some(&1)
+        && bytes.get(start.checked_add(shell_counted::PREFIX_BYTE)?) == Some(&1)
     {
         losses.push(crate::loss::F3dLossCode::FeatureShellSlotOrderAssumed.note(format!(
             "Shell scope {} assumes the nonzero counted-prefix byte preserves inside-first wall slot ordering.",
@@ -496,9 +520,25 @@ pub(super) fn exact_shell_wall_slots(
             rounded_corners: bytes.get(start + shell_slots::ROUNDED_CORNERS) == Some(&1),
             outside: both,
         });
+    let option_bytes: &[usize] = match frame.prefix {
+        WallSlotPrefix::Cornered | WallSlotPrefix::Compact => &[],
+        WallSlotPrefix::Marked => &[shell_marked::SLOT_MARKER],
+        WallSlotPrefix::Counted => &[shell_counted::SLOT_MARKER, shell_counted::PREFIX_BYTE],
+    };
+    let stored_options = option_bytes
+        .iter()
+        .map(|offset| {
+            let at = start.checked_add(*offset)?;
+            Some(format!(
+                " It also stores byte {} at byte {at} (primary-header offset {offset}), whose option is unresolved (DR-625).",
+                bytes.get(at)?
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?
+        .concat();
     if let Some((flag, header_offset, name)) = prefix_flag {
         losses.push(crate::loss::F3dLossCode::FeatureShellPrefixFlagAssumed.note(format!(
-            "Shell scope {} stores Boolean {} at byte {} (primary-header offset {header_offset} of its {name} prefix); the Shell option this Boolean selects is unresolved (DR-315), and the present wall slot sets the wall direction.",
+            "Shell scope {} stores Boolean {} at byte {} (primary-header offset {header_offset} of its {name} prefix); the Shell option this Boolean selects is unresolved (DR-315), and the present wall slot sets the wall direction.{stored_options}",
             scope.id,
             u8::from(flag.value),
             flag.offset,

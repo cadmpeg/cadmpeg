@@ -1902,6 +1902,11 @@ fn root_instance_path_count(bytes: &[u8], start: usize, end: usize) -> Option<u3
     View::u32_le_at(frame, root_instance::PATH_COUNT)
 }
 
+/// Whether `record` is the instance record of the root component.
+pub(crate) fn is_root_instance(record: &[u8]) -> bool {
+    root_instance_path_count(record, 0, record.len()).is_some()
+}
+
 /// The component definition named by a root-instance placement record.
 fn root_instance_component(bytes: &[u8], start: usize, end: usize) -> Option<u64> {
     let count = root_instance_path_count(bytes, start, end)?;

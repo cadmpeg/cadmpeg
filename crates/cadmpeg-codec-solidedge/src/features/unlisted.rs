@@ -13,10 +13,10 @@ use super::{
 };
 use crate::layout::{feature_predecessor, mirror_group, part_owner_body_entry, section_view_owner};
 use crate::loss::SolidEdgeLossCode;
+use crate::patterns::MIRROR_COPIES_BASE;
 use crate::psm::{Cluster, Object, TypeTable};
 
-/// Offsets in a mirror group with no seed. Each seed adds [`SEED_LEN`] (§8.3).
-const RESULT_GROUP_BASE: usize = 106;
+/// The offset in a mirror group with no seed. Each seed adds [`SEED_LEN`] (§8.3).
 const FUNCTION_LENGTH_BASE: usize = 232;
 const SEED_LEN: usize = 4;
 
@@ -33,7 +33,7 @@ fn predecessor(part: &Object<'_>) -> Option<u32> {
 }
 
 /// The seed identifiers of the mirror group `group` and the identifier of its
-/// result group. `None` for a group of another form (§8.3).
+/// copy list. `None` for a group of another form (§8.3).
 fn mirror_operands(group: &Object<'_>) -> Option<(BTreeSet<u32>, u32)> {
     let count = usize::try_from(View::u32_le_at(group.bytes, mirror_group::SEED_COUNT)?).ok()?;
     let seeds_size = count.checked_mul(SEED_LEN)?;
@@ -49,12 +49,12 @@ fn mirror_operands(group: &Object<'_>) -> Option<(BTreeSet<u32>, u32)> {
         .chunks_exact(SEED_LEN)
         .filter_map(|seed| View::u32_le_at(seed, 0))
         .collect();
-    let result = View::u32_le_at(group.bytes, RESULT_GROUP_BASE.checked_add(seeds_size)?)?;
+    let result = View::u32_le_at(group.bytes, MIRROR_COPIES_BASE.checked_add(seeds_size)?)?;
     Some((seeds, result))
 }
 
 /// The objects that hold the results of the listed mirror group `group`
-/// (§8.3): its result group, and each part that the result group names and
+/// (§8.3): its copy list, and each part that the copy list names and
 /// that follows a seed or another result in the predecessor chain.
 fn results(cluster: &Cluster<'_>, types: &TypeTable, group: &Object<'_>) -> Option<BTreeSet<u32>> {
     let of_class = |id: u32, class: &str| {

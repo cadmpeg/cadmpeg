@@ -66,6 +66,8 @@ const ANGLE_AFTER_NAME: usize = revolve_slots::ANGLE;
 pub(crate) const KIND_FINITE: f64 = 13.0;
 pub(crate) const KIND_THROUGH_NEXT: f64 = 14.0;
 const KIND_FROM_TO: f64 = 15.0;
+/// A full turn of a revolved feature.
+const KIND_FULL_TURN: f64 = 17.0;
 const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 /// The side values (§6.2).
@@ -779,8 +781,10 @@ fn revolve(
     losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
-    if !is(kind, KIND_FINITE) {
-        return Err(format!("the extent kind {kind} of a revolve is not 13"));
+    if !is(kind, KIND_FINITE) && !is(kind, KIND_FULL_TURN) {
+        return Err(format!(
+            "the extent kind {kind} of a revolve is not 13 or 17"
+        ));
     }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
     let axis = axis(cluster, types, object, end)?;
@@ -820,7 +824,7 @@ fn revolve(
             object.id
         )));
     }
-    Ok(FeatureOperation::Revolve(Box::new(Revolve {
+    let operation = FeatureOperation::Revolve(Box::new(Revolve {
         profile: profile_selection(&profile.id)?,
         loops: None,
         axis: Some(Construction::<kinds::Axis> {
@@ -832,7 +836,14 @@ fn revolve(
         output: output(false),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-    })))
+    }));
+    if is(kind, KIND_FULL_TURN) && !is(angle, std::f64::consts::TAU) {
+        losses.push(SolidEdgeLossCode::FeatureRevolveAngleAssumed.note(format!(
+            "feature object {:#x}: extent kind 17 is a full turn, but the stored sweep angle is smaller; the stored angle is assumed to be the extent",
+            object.id
+        )));
+    }
+    Ok(operation)
 }
 
 /// The model-space point of profile coordinates (`u`, `v`), in millimetres.
@@ -1009,12 +1020,12 @@ pub(crate) fn project(
                 };
                 let (mut operation, profile_side_unread) =
                     extrude(cluster, types, &object, end, cut, &run)?;
-                match open_side::read(cluster, types, &object, end, &profiles, &run) {
+                match open_side::read(ir, cluster, types, &object, end, &profiles, &run) {
                     Ok((options, several)) => {
                         if !options.is_empty() {
                             losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
                                 format!(
-                                    "feature object {:#x}: the side of the open profile is assumed to follow the walk that the member with the lowest object key sets, with the profile normal towards the viewer",
+                                    "feature object {:#x}: the side of the open profile is assumed to follow the walk that the first listed member sets, with the profile normal towards the viewer",
                                     object.id
                                 ),
                             ));

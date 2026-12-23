@@ -252,10 +252,10 @@ pub(crate) fn decode(
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
                 stored_bodies.keys.extend(brep::body_keys(&records, stream));
-                let (design, construction) = brep::body_roles(&records);
+                let (design, construction) = brep::body_roles(&records, &displays);
                 stored_bodies.design += design;
                 all_design_bodies_read &= records.is_terminated() && construction == 0;
-                design_bodies.extend(brep::design_bodies(&records, stream));
+                design_bodies.extend(brep::design_bodies(&records, stream, &displays));
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
