@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::chunks::{
-    chunk_at, direct_checksum_ranges, verify_checksum, verify_checksum_ranges, ArchiveVersion,
-    BoundedReader, ChecksumStatus, Chunk, FramingError,
+    checksum_note, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, Chunk,
+    FramingError,
 };
 use crate::container::Record;
 use crate::layout::class_uuid_chunk_body as class_uuid_body;
@@ -484,34 +484,6 @@ fn require_short_zero(chunk: &crate::chunks::Chunk, typecode: u32) -> Result<(),
     Ok(())
 }
 
-fn checksum_warning(
-    bytes: &[u8],
-    chunk: &crate::chunks::Chunk,
-) -> Result<Option<String>, FramingError> {
-    match verify_checksum(bytes, chunk)? {
-        ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            chunk.header_start, chunk.typecode
-        ))),
-        _ => Ok(None),
-    }
-}
-
-fn checksum_warning_excluding(
-    bytes: &[u8],
-    chunk: &crate::chunks::Chunk,
-    children: &[Range<usize>],
-) -> Result<Option<String>, FramingError> {
-    let direct = direct_checksum_ranges(&chunk.body(), children)?;
-    match verify_checksum_ranges(bytes, chunk, &direct)? {
-        ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            chunk.header_start, chunk.typecode
-        ))),
-        _ => Ok(None),
-    }
-}
-
 /// Parses a table-record Rhino class wrapper without decoding its payload.
 pub(crate) fn parse_class_wrapper(
     bytes: &[u8],
@@ -520,6 +492,20 @@ pub(crate) fn parse_class_wrapper(
     warnings: &mut Diagnostics,
 ) -> Result<ClassDescriptor, FramingError> {
     scan_class_wrapper(bytes, body, archive, warnings, None)
+}
+
+/// Parses the class wrapper at the reader position and advances past it.
+pub(crate) fn next_class_wrapper(
+    data: &[u8],
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
+) -> Result<ClassDescriptor, FramingError> {
+    let start = reader.position();
+    let wrapper = chunk_at(data, start, reader.end(), archive, false)?;
+    let class = parse_class_wrapper(data, start..wrapper.next_offset(), archive, warnings)?;
+    reader.skip(wrapper.next_offset() - start)?;
+    Ok(class)
 }
 
 /// Parses a class wrapper and retains its ordered class-userdata descriptors.
@@ -552,7 +538,7 @@ fn scan_class_wrapper(
     )?;
     require_long(&uuid_chunk, CLASS_UUID)?;
     let class_uuid_bytes = class_uuid_wire(bytes, &uuid_chunk)?;
-    if let Some(note) = checksum_warning(bytes, &uuid_chunk)? {
+    if let Some(note) = checksum_note(bytes, &uuid_chunk)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),
@@ -632,7 +618,7 @@ pub(crate) fn parse_userdata(
         let transform_range = transform_start..reader.position();
         let payload = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
         require_long(&payload, ANONYMOUS)?;
-        if let Some(note) = checksum_warning_excluding(bytes, wrapper, &[payload.range()])? {
+        if let Some(note) = direct_checksum_note(bytes, wrapper, &[payload.range()])? {
             warnings.push_coded(
                 crate::loss::RhinoLossCode::IntegrityFailure,
                 format_args!("{note}"),
@@ -659,7 +645,7 @@ pub(crate) fn parse_userdata(
     }
     let header = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
     require_long(&header, CLASS_USERDATA_HEADER)?;
-    if let Some(note) = checksum_warning(bytes, &header)? {
+    if let Some(note) = checksum_note(bytes, &header)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),
@@ -702,9 +688,7 @@ pub(crate) fn parse_userdata(
     require_long(&payload, ANONYMOUS)?;
     reader.skip(payload.next_offset() - reader.position())?;
     reader.skip_remaining()?;
-    if let Some(note) =
-        checksum_warning_excluding(bytes, wrapper, &[header.range(), payload.range()])?
-    {
+    if let Some(note) = direct_checksum_note(bytes, wrapper, &[header.range(), payload.range()])? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),
@@ -1824,7 +1808,7 @@ pub(crate) fn parse_object_record(
     let uuid_chunk = chunk_at(bytes, offset, class.body().end, archive, true)?;
     require_long(&uuid_chunk, CLASS_UUID)?;
     let class_uuid_bytes = class_uuid_wire(bytes, &uuid_chunk)?;
-    if let Some(note) = checksum_warning(bytes, &uuid_chunk)? {
+    if let Some(note) = checksum_note(bytes, &uuid_chunk)? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),
@@ -1896,15 +1880,15 @@ pub(crate) fn parse_object_record(
                 let descriptor = parse_history(bytes, &item, archive)?;
                 let checksum = match (&descriptor.header_range, &descriptor.data_range) {
                     (Some(header), Some(data)) => {
-                        checksum_warning_excluding(bytes, &item, &[header.clone(), data.clone()])?
+                        direct_checksum_note(bytes, &item, &[header.clone(), data.clone()])?
                     }
                     (Some(header), None) => {
-                        checksum_warning_excluding(bytes, &item, std::slice::from_ref(header))?
+                        direct_checksum_note(bytes, &item, std::slice::from_ref(header))?
                     }
                     (None, Some(data)) => {
-                        checksum_warning_excluding(bytes, &item, std::slice::from_ref(data))?
+                        direct_checksum_note(bytes, &item, std::slice::from_ref(data))?
                     }
-                    (None, None) => checksum_warning_excluding(bytes, &item, &[])?,
+                    (None, None) => direct_checksum_note(bytes, &item, &[])?,
                 };
                 if let Some(note) = checksum {
                     warnings.push_coded(
@@ -1956,7 +1940,7 @@ pub(crate) fn parse_object_record(
             .parsed()
             .and_then(|value| value.rendering_range.clone());
         let children = rendering_range.as_slice();
-        if let Some(note) = checksum_warning_excluding(bytes, item, children)? {
+        if let Some(note) = direct_checksum_note(bytes, item, children)? {
             warnings.push_coded(
                 crate::loss::RhinoLossCode::IntegrityFailure,
                 format_args!("{note}"),

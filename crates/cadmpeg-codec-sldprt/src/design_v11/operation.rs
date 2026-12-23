@@ -232,7 +232,7 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::test_support::history::bare_feature;
 
     use super::native;
     use crate::records::Feature;
@@ -240,21 +240,11 @@ mod tests {
 
     fn record(class: &str) -> Feature {
         Feature {
-            id: "sldprt:history:feature#7".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: None,
             ordinal: 7,
             name: "Node".into(),
             kind: "Localized".into(),
             input_class: Some(class.into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature("sldprt:history:feature#7")
         }
     }
 

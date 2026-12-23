@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored construction and timeline regression controls.
-use super::projection::{compact, replace_query, stored_thin};
+use super::projection::{replace_query, stored_thin};
 use crate::reader::id;
 use crate::test_support::fixture;
+use crate::test_support::regions::compact;
 use crate::test_support::review::{
     decode, edit, members, parameter, two_body_step, validate, wire,
 };

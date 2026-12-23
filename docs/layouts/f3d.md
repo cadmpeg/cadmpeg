@@ -960,7 +960,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A chamfer set is one indexed record |
 | 11 | 10 | `zero_run_10_at_11` | `bytes[10]` | little | spec | Every byte that the form does not name is zero |
-| 21 | 1 | `flag` | `u8` | little | spec | `+21: u8 flag` |
+| 21 | 1 | `tangent_chain` | `u8` | little | spec | `+21: u8 tangent chain` |
 | 22 | 2 | `zero_run_2_at_22` | `bytes[2]` | little | spec | Every byte that the form does not name is zero |
 | 24 | 11 | `distance_owner_reference` | `bytes[11]` | little | spec | `+24: distance owner reference` |
 | 35 | 1 | `zero_run_1_at_35` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
@@ -10387,6 +10387,22 @@ Parsed by:
 | 20 | 1 | `fixed_one` | `u8` | little | spec | The circular distribution block comes next · value `1` |
 | 21 | 4 | `entry_count` | `u32` | little | spec | A u32 entry count, that many sixteen-byte entries, a u32 instance count equal to the pattern count |
 
+## `circular_pattern_older_payload_distribution`
+
+Spec §Assembly operands · layout: byte offsets · size: 13 B
+
+Offsets are relative to the byte after the counted reference run.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `compute_option` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel |
+| 4 | 4 | `seed_kind` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel |
+| 8 | 1 | `fixed_one` | `u8` | little | spec | the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel · value `1` |
+| 9 | 4 | `entry_count` | `u32` | little | spec | the u32 Compute option, the u32 seed kind, and byte `1` without a zero run and without a sentinel |
+
 ## `rectangular_pattern_payload_prefix`
 
 Spec §Assembly operands · layout: byte offsets · size: 133 B
@@ -17187,7 +17203,7 @@ Parsed by:
 
 Spec §1.4 · layout: byte offsets · size: 218 B
 
-Offsets start after the complete property-presence block.
+Offsets start after the complete property-presence block, or after the one-byte ordinal prefix when the frame stores one.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/xref.rs`

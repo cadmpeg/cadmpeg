@@ -21,18 +21,16 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
-use super::{code_of, features_of, millimetres, option_key};
-use crate::extents::{double_slot, is, named, slot};
-use crate::features::{feature_id, Listed};
+use super::{code_of, millimetres, option_key};
+use crate::extents::{double_slot, is, named_of_class, slot};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{sheet_edges, UNREAD_EDGE_RECORD};
+use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
 
 /// The function of a hem.
 const FUNCTION: &str = "JMHemAssocFunction";
-/// The class of an edge selection.
-const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 
 /// The form code of a single hem.
 const FORM_SINGLE: f64 = 208.0;
@@ -50,10 +48,7 @@ fn edges(
     end: usize,
 ) -> Result<(OrderedSelection, bool), String> {
     let id = slot(object, end, hem_slots::EDGE)?;
-    let (proxy, class) = named(cluster, types, id, "edge")?;
-    if class != PROXY_CLASS {
-        return Err(format!("the edge object is of class {class}"));
-    }
+    let proxy = named_of_class(cluster, types, id, "edge", PROXY_CLASS)?;
     sheet_edges(&proxy)
 }
 
@@ -87,7 +82,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
+    for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
         let edges = match edges(cluster, types, &object, end) {
             Ok((edges, stated)) => {

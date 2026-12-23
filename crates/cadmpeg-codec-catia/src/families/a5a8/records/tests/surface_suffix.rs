@@ -1,6 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_ir::report::loss::LossNote;
+
+/// The default surface tail with its parameter block replaced.
+fn tail_with_parameters(parameters: [f64; 8]) -> Vec<u8> {
+    use crate::layout::surface_terminal_span_tail as layout;
+    let mut tail = a5_surface_tail();
+    let values = parameters
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect::<Vec<_>>();
+    tail[layout::PARAMETERS..layout::FLAGS].copy_from_slice(&values);
+    tail
+}
+
+fn replace_suffix(tail: &mut Vec<u8>, suffix: &[u8]) {
+    tail.truncate(crate::layout::surface_terminal_span_tail::SUFFIX);
+    tail.extend(suffix);
+}
+
+#[track_caller]
+fn read_owned_surfaces(bytes: &[u8]) -> (Vec<FreeformSurface>, Vec<LossNote>) {
+    let records = crate::wire::records::consolidated_records(bytes);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surfaces = super::super::a5_owned_surfaces_from_records(bytes, &records, &mut refusal)
+        .expect("read the owned surfaces");
+    (surfaces, refusal.take_notes())
+}
+
+/// Losses of the one surface, with unit knots, whose tail holds these parameters and suffix.
+#[track_caller]
+fn unit_surface_notes(parameters: [f64; 8], suffix: &[u8], descending: bool) -> Vec<LossNote> {
+    let mut tail = tail_with_parameters(parameters);
+    if descending {
+        tail[1] = 0x0d;
+    }
+    replace_suffix(&mut tail, suffix);
+    let (surfaces, notes) = read_owned_surfaces(&a5_surface_stream_with_tail(&tail));
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(
+        surfaces[0].geometry.u_knots().as_slice(),
+        &[0.0, 0.0, 1.0, 1.0]
+    );
+    assert_eq!(
+        surfaces[0].geometry.v_knots().as_slice(),
+        &[0.0, 0.0, 1.0, 1.0]
+    );
+    notes
+}
 
 #[test]
 fn owned_surface_suffix_reads_independent_axis_continuations() {
@@ -10,8 +58,7 @@ fn owned_surface_suffix_reads_independent_axis_continuations() {
         vec![0x04, 0x40, 0x01, 0x04, 0x41, 0x09, 0x00, 0x07, 0x07],
     ] {
         let mut tail = a5_surface_tail();
-        tail.truncate(crate::layout::surface_terminal_span_tail::SUFFIX);
-        tail.extend(&suffix);
+        replace_suffix(&mut tail, &suffix);
         assert_eq!(
             super::super::parse_surface_tail(&tail, 0, tail.len(), true),
             Some(tail.len())
@@ -33,7 +80,6 @@ fn owned_surface_suffix_reads_independent_axis_continuations() {
 
 #[test]
 fn owned_surface_reports_fixed_tail_parameters_outside_the_neutral_carrier() {
-    use crate::layout::surface_terminal_span_tail as layout;
     let cases = [
         (
             [0.2_f64, 0.8, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0],
@@ -47,32 +93,7 @@ fn owned_surface_reports_fixed_tail_parameters_outside_the_neutral_carrier() {
         ),
     ];
     for (parameters, suffix, descending) in cases {
-        let mut tail = a5_surface_tail();
-        if descending {
-            tail[1] = 0x0d;
-        }
-        let values = parameters
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect::<Vec<_>>();
-        tail[layout::PARAMETERS..layout::FLAGS].copy_from_slice(&values);
-        tail.truncate(layout::SUFFIX);
-        tail.extend(suffix);
-        let bytes = a5_surface_stream_with_tail(&tail);
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        let surfaces = super::super::a5_owned_surfaces_from_records(&bytes, &records, &mut refusal)
-            .expect("owned surface decode");
-        assert_eq!(surfaces.len(), 1);
-        assert_eq!(
-            surfaces[0].geometry.u_knots().as_slice(),
-            &[0.0, 0.0, 1.0, 1.0]
-        );
-        assert_eq!(
-            surfaces[0].geometry.v_knots().as_slice(),
-            &[0.0, 0.0, 1.0, 1.0]
-        );
-        let notes = refusal.take_notes();
+        let notes = unit_surface_notes(parameters, &suffix, descending);
         assert_eq!(notes.len(), 1);
         assert_eq!(
             notes[0].code.local_code(),
@@ -90,37 +111,21 @@ fn owned_surface_reports_fixed_tail_parameters_outside_the_neutral_carrier() {
 
 #[test]
 fn owned_surface_keeps_full_domain_identity_parameters_without_a_loss() {
-    use crate::layout::surface_terminal_span_tail as layout;
-    let bytes = a5_surface_stream();
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let mut refusal = crate::nurbs::LaneRefusals::new();
-    let surfaces = super::super::a5_owned_surfaces_from_records(&bytes, &records, &mut refusal)
-        .expect("full-domain surface");
+    let (surfaces, notes) = read_owned_surfaces(&a5_surface_stream());
     assert_eq!(surfaces.len(), 1);
-    assert!(refusal.take_notes().is_empty());
+    assert!(notes.is_empty());
 
     // A 1-ULP IEEE-754 rounding residual on unit affine scales (0.9999999999999999)
     // is still an identity parameter map.
-    let mut near_id = a5_surface_tail();
     let near_one = 1.0_f64 - f64::EPSILON * 0.5;
-    let values = [0.0_f64, 1.0, 0.0, 1.0, near_one, 0.0, near_one, 0.0]
-        .into_iter()
-        .flat_map(f64::to_le_bytes)
-        .collect::<Vec<_>>();
-    near_id[layout::PARAMETERS..layout::FLAGS].copy_from_slice(&values);
-    let near_bytes = a5_surface_stream_with_tail(&near_id);
-    let near_records = crate::wire::records::consolidated_records(&near_bytes);
-    let mut near_refusal = crate::nurbs::LaneRefusals::new();
-    let near_surfaces =
-        super::super::a5_owned_surfaces_from_records(&near_bytes, &near_records, &mut near_refusal)
-            .expect("near-identity surface");
+    let near_id = tail_with_parameters([0.0, 1.0, 0.0, 1.0, near_one, 0.0, near_one, 0.0]);
+    let (near_surfaces, near_notes) = read_owned_surfaces(&a5_surface_stream_with_tail(&near_id));
     assert_eq!(near_surfaces.len(), 1);
-    assert!(near_refusal.take_notes().is_empty());
+    assert!(near_notes.is_empty());
 }
 
 #[test]
 fn owned_surface_keeps_shifted_terminal_span_identity_parameters_without_a_loss() {
-    use crate::layout::surface_terminal_span_tail as layout;
     let mut bytes = a5_surface_stream();
     // Shift distinct U knots from [0.0, 1.0] to [10.0, 11.0]; the tail keeps
     // local terminal-span limits [0.0, 1.0] with identity affine map.
@@ -130,39 +135,22 @@ fn owned_surface_keeps_shifted_terminal_span_identity_parameters_without_a_loss(
         .expect("u0 knot");
     bytes[u0_offset..u0_offset + 8].copy_from_slice(&10.0_f64.to_le_bytes());
     bytes[u0_offset + 8..u0_offset + 16].copy_from_slice(&11.0_f64.to_le_bytes());
-    let records = crate::wire::records::consolidated_records(&bytes);
-    let mut refusal = crate::nurbs::LaneRefusals::new();
-    let surfaces = super::super::a5_owned_surfaces_from_records(&bytes, &records, &mut refusal)
-        .expect("shifted terminal-span surface");
+    let (surfaces, notes) = read_owned_surfaces(&bytes);
     assert_eq!(surfaces.len(), 1);
     assert_eq!(
         surfaces[0].geometry.u_knots().as_slice(),
         &[10.0, 10.0, 11.0, 11.0]
     );
-    assert!(refusal.take_notes().is_empty());
+    assert!(notes.is_empty());
 
     // Genuine trimmed sub-domain inside the terminal span still reports a loss.
-    let mut trimmed = a5_surface_tail();
-    let values = [0.2_f64, 0.8, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0]
-        .into_iter()
-        .flat_map(f64::to_le_bytes)
-        .collect::<Vec<_>>();
-    trimmed[layout::PARAMETERS..layout::FLAGS].copy_from_slice(&values);
-    let trimmed_bytes = a5_surface_stream_with_tail(&trimmed);
-    let trimmed_records = crate::wire::records::consolidated_records(&trimmed_bytes);
-    let mut trimmed_refusal = crate::nurbs::LaneRefusals::new();
-    let _ = super::super::a5_owned_surfaces_from_records(
-        &trimmed_bytes,
-        &trimmed_records,
-        &mut trimmed_refusal,
-    )
-    .expect("trimmed surface");
-    assert_eq!(trimmed_refusal.take_notes().len(), 1);
+    let trimmed = tail_with_parameters([0.2, 0.8, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0]);
+    let (_, trimmed_notes) = read_owned_surfaces(&a5_surface_stream_with_tail(&trimmed));
+    assert_eq!(trimmed_notes.len(), 1);
 }
 
 #[test]
 fn new_tail_forms_retain_the_surface_and_report_untransferred_chart_changes() {
-    use crate::layout::surface_terminal_span_tail as layout;
     for (parameters, suffix, descending) in [
         (
             [3.0_f64, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0],
@@ -180,32 +168,7 @@ fn new_tail_forms_retain_the_surface_and_report_untransferred_chart_changes() {
             false,
         ),
     ] {
-        let mut tail = a5_surface_tail();
-        if descending {
-            tail[1] = 0x0d;
-        }
-        let values = parameters
-            .into_iter()
-            .flat_map(f64::to_le_bytes)
-            .collect::<Vec<_>>();
-        tail[layout::PARAMETERS..layout::FLAGS].copy_from_slice(&values);
-        tail.truncate(layout::SUFFIX);
-        tail.extend(suffix);
-        let bytes = a5_surface_stream_with_tail(&tail);
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        let surfaces = super::super::a5_owned_surfaces_from_records(&bytes, &records, &mut refusal)
-            .expect("surface with separate chart parameters");
-        assert_eq!(surfaces.len(), 1);
-        assert_eq!(
-            surfaces[0].geometry.u_knots().as_slice(),
-            &[0.0, 0.0, 1.0, 1.0]
-        );
-        assert_eq!(
-            surfaces[0].geometry.v_knots().as_slice(),
-            &[0.0, 0.0, 1.0, 1.0]
-        );
-        let notes = refusal.take_notes();
+        let notes = unit_surface_notes(parameters, &suffix, descending);
         assert_eq!(notes.len(), 2);
         for code in [
             "geometry.surface-parameters-not-transferred",
@@ -244,15 +207,9 @@ fn owned_surface_reports_nonzero_extrapolation_descriptors_and_flags() {
     ] {
         let mut tail = a5_surface_tail();
         tail[layout::FLAGS..layout::CONTINUATION].copy_from_slice(&flags);
-        tail.truncate(layout::SUFFIX);
-        tail.extend(suffix);
-        let bytes = a5_surface_stream_with_tail(&tail);
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        let surfaces = super::super::a5_owned_surfaces_from_records(&bytes, &records, &mut refusal)
-            .expect("owned surface");
+        replace_suffix(&mut tail, &suffix);
+        let (surfaces, notes) = read_owned_surfaces(&a5_surface_stream_with_tail(&tail));
         assert_eq!(surfaces.len(), 1);
-        let notes = refusal.take_notes();
         assert_eq!(notes.len(), 1);
         assert_eq!(
             notes[0].code.local_code(),

@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parts that a product's shape states only as triangles.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use crate::loss::StepLossCode;
-use crate::StepCodec;
+use crate::test_support::assert_valid;
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::has_loss;
 
 /// A tetrahedron stated only as a triangulated surface set, the product
 /// structure of one part, and the shape representation `shape` that the
@@ -42,12 +40,7 @@ END-ISO-10303-21;
 /// The part's one product definition owns the mesh, the mesh represents no
 /// body, and the model validates.
 fn assert_owned_mesh(source: &str) {
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("the tessellated part decodes");
+    let decoded = decode_source(source.as_bytes());
     let ir = decoded.ir();
     assert!(ir.geometry.bodies.is_empty());
     assert_eq!(ir.model.tessellations.len(), 1);
@@ -65,8 +58,7 @@ fn assert_owned_mesh(source: &str) {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::TessellationItemUndeclared.kind()));
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(ir);
 }
 
 #[test]
@@ -88,18 +80,12 @@ fn a_mesh_related_to_a_part_shape_belongs_to_the_part() {
 
 #[test]
 fn writer_places_one_mesh_in_its_product_for_two_occurrences() {
-    use crate::export::write_step;
-    use crate::{StepSchema, StepWriteOptions};
+    use crate::StepSchema;
     use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
     use cadmpeg_ir::transform::Transform;
 
     let source = tetrahedron_part(13, "");
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode part");
+    let decoded = decode_source(source.as_bytes());
     let mut ir = decoded.ir().clone();
     let part = ir.model.product_definitions[0].id.clone();
     ir.model.product_definitions[0].storage = Storage::Embedded;
@@ -128,21 +114,12 @@ fn writer_places_one_mesh_in_its_product_for_two_occurrences() {
             .push(Occurrence::new(id, part.clone(), Some(transform)));
     }
     ir.model.product_definitions.push(assembly);
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write");
+    let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::TessellationDisplayOmitted.kind()));
-    let written = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode written file");
+    let written = decode_source(bytes);
     let model = &written.ir().model;
     assert_eq!(model.tessellations.len(), 1);
     let cadmpeg_ir::tessellation::Meshed::Definition { definition, .. } =
@@ -166,17 +143,11 @@ fn writer_places_one_mesh_in_its_product_for_two_occurrences() {
 
 #[test]
 fn writer_reports_display_and_unresolved_mesh_roles() {
-    use crate::export::write_step;
-    use crate::{StepSchema, StepWriteOptions};
+    use crate::StepSchema;
     use cadmpeg_ir::tessellation::Meshed;
 
     let source = tetrahedron_part(13, "");
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode part");
+    let decoded = decode_source(source.as_bytes());
     let mut ir = decoded.ir().clone();
     let definition = ir.model.product_definitions[0].id.clone();
     let id = ir.model.tessellations[0].id.to_string();
@@ -196,26 +167,14 @@ fn writer_reports_display_and_unresolved_mesh_roles() {
         (Meshed::Unresolved, true),
     ] {
         ir.model.tessellations[0].of = role;
-        let mut bytes = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut bytes,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .expect("write");
+        let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
         let code = if unresolved {
             StepLossCode::TessellationRoleUnresolved
         } else {
             StepLossCode::TessellationDisplayOmitted
         };
-        assert!(report
-            .losses
-            .iter()
-            .any(|loss| loss.code == code.kind() && loss.message.contains(&id)));
-        let written = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode");
+        assert!(has_loss(&report.losses, code.kind(), &[&id]));
+        let written = decode_source(bytes);
         assert_eq!(
             written.ir().model.tessellations.len(),
             usize::from(unresolved)
@@ -231,16 +190,10 @@ fn writer_reports_display_and_unresolved_mesh_roles() {
 
 #[test]
 fn writer_carries_mesh_body_name_color_and_visibility() {
-    use crate::export::write_step;
-    use crate::{StepSchema, StepWriteOptions};
+    use crate::StepSchema;
     use cadmpeg_ir::tessellation::Meshed;
 
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(tetrahedron_part(13, "").as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let decoded = decode_source(tetrahedron_part(13, "").as_bytes());
     let mut ir = decoded.ir().clone();
     let definition = ir.model.product_definitions[0].id.clone();
     ir.model.tessellations[0].of = Meshed::Definition {
@@ -249,17 +202,8 @@ fn writer_carries_mesh_body_name_color_and_visibility() {
         color: Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("color")),
         visible: Some(false),
     };
-    let mut bytes = Vec::new();
-    write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write");
-    let written = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode written file");
+    let bytes = written_step(&ir, StepSchema::Ap242Edition3).0;
+    let written = decode_source(bytes);
     assert_eq!(written.ir().model.tessellations.len(), 1);
     assert!(matches!(
         written.ir().model.tessellations[0].of,
@@ -272,37 +216,22 @@ fn writer_carries_mesh_body_name_color_and_visibility() {
 
 #[test]
 fn writer_preserves_product_display_mesh_with_exact_body() {
-    use crate::export::write_step;
-    use crate::{StepSchema, StepWriteOptions};
+    use crate::StepSchema;
     use cadmpeg_ir::tessellation::Meshed;
 
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(tetrahedron_part(13, "").as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode mesh");
+    let decoded = decode_source(tetrahedron_part(13, "").as_bytes());
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("cube");
     ir.model.product_definitions[0].label = Some("cube".into());
     let definition = ir.model.product_definitions[0].id.clone();
     let mut mesh = decoded.ir().model.tessellations[0].clone();
     mesh.of = Meshed::Display { definition };
     ir.model.tessellations.push(mesh);
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write");
+    let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::TessellationDisplayOmitted.kind()));
-    let written = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode");
+    let written = decode_source(bytes);
     let [mesh] = written.ir().model.tessellations.as_slice() else {
         panic!("one display mesh")
     };

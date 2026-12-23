@@ -123,6 +123,7 @@ pub(crate) fn decode(
             .iter()
             .map(|frame| (frame.entity_id, frame))
             .collect::<HashMap<_, _>>();
+        let member_byte = super::scope_tables::stores_member_byte(&meta) == Some(true);
         let step_entities = step_type.entities.values().copied().collect::<HashSet<_>>();
         let occurrence_entities = carrier_type
             .entities
@@ -206,13 +207,13 @@ pub(crate) fn decode(
                 continue;
             };
             ctx.charge_entities(1, "F3D new-component group")?;
-            flagged_steps += usize::from(flagged_step);
+            flagged_steps += usize::from(flagged_step && !member_byte);
             out.push(record);
         }
     }
     if flagged_steps != 0 {
         losses.push(F3dLossCode::HistoryNewComponentStepFlagAssumed.note(format!(
-            "{flagged_steps} new-component creation step(s) store the flagged relation form; the flag byte is not interpreted and the carrier reference names the component's occurrence."
+            "{flagged_steps} new-component creation step(s) store the flagged relation form in a segment whose type table registers no version 2 of the scope-member type; the flag byte is not interpreted and the carrier reference names the component's occurrence."
         )));
     }
     Ok(out)
@@ -220,8 +221,83 @@ pub(crate) fn decode(
 
 #[cfg(test)]
 mod tests {
-    use super::step_reference;
+    use super::{decode, step_reference};
     use crate::layout::new_component_group_prefix as group;
+    use crate::loss::F3dLossCode;
+    use crate::records::feature::assembly_features::{
+        DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
+    };
+    use crate::test_support::streams_fixture::design_metastream_with_records;
+    use crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
+    use crate::test_support::{indexed_header, push_marked_reference, with_decode_context};
+
+    /// The number of decoded groups of a segment that registers the versions
+    /// `versions` of the scope-member type, whose one creation step stores
+    /// the byte `flag` after its carrier reference, and the assumption of
+    /// that byte.
+    fn step(versions: &[u32], flag: bool) -> (usize, bool) {
+        let mut bulk = Vec::new();
+        let mut records = vec![(40, 0)];
+        indexed_header(&mut bulk, *b"256", 40);
+        bulk.resize(group::STEP_REFERENCE, 0);
+        push_marked_reference(&mut bulk, 41);
+        records.push((41, u64::try_from(bulk.len()).unwrap()));
+        indexed_header(&mut bulk, *b"257", 41);
+        bulk.extend_from_slice(&[0; 10]);
+        push_marked_reference(&mut bulk, 42);
+        if flag {
+            bulk.push(1);
+        }
+        bulk.extend_from_slice(&[0; 2]);
+        push_marked_reference(&mut bulk, 43);
+        bulk.push(0);
+        push_marked_reference(&mut bulk, 40);
+        records.push((42, u64::try_from(bulk.len()).unwrap()));
+        indexed_header(&mut bulk, *b"258", 42);
+        let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
+            (super::GROUP_TYPE, super::GROUP_BASE, 2, "Fusion", &[40]),
+            (
+                DERIVED_INSTANCE_RELATION_TYPE_GUID,
+                super::STEP_BASE,
+                0,
+                "Fusion",
+                &[41],
+            ),
+            (OCCURRENCE_PLACEMENT_TYPE_GUID, "", 1, "Fusion", &[42]),
+        ];
+        for version in versions {
+            types.push((
+                crate::design::decode::scope_tables::SCOPE_MEMBER_TYPE,
+                "",
+                *version,
+                "Fusion",
+                &[],
+            ));
+        }
+        let archive = f3d_with_smbh_and_instance_properties_and_design_with_metastream(
+            &[],
+            &[],
+            &bulk,
+            &design_metastream_with_records(&types, &records),
+        );
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let mut losses = Vec::new();
+            let groups = with_decode_context(|ctx| decode(ctx, scan, &mut losses)).unwrap();
+            let assumed = F3dLossCode::HistoryNewComponentStepFlagAssumed.kind();
+            assert!(losses.iter().all(|loss| loss.code == assumed));
+            (groups.len(), !losses.is_empty())
+        })
+    }
+
+    #[test]
+    fn version_2_of_the_scope_member_type_states_the_byte_of_a_creation_step() {
+        assert_eq!(step(&[2], true), (1, false));
+        assert_eq!(step(&[1], true), (1, true));
+        assert_eq!(step(&[], true), (1, true));
+        assert_eq!(step(&[1, 2], true), (1, true));
+        assert_eq!(step(&[1], false), (1, false));
+        assert_eq!(step(&[2], false), (1, false));
+    }
 
     #[test]
     fn a_plain_group_reference_names_its_step_only_when_framed() {

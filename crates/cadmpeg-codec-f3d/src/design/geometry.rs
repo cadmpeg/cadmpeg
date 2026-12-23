@@ -2,6 +2,7 @@
 //! Sketch-arrangement and profile-containment computational geometry.
 
 use crate::design::sketches::{SketchEntityUse, SketchGeometry};
+use crate::history_records::sole_relation_members;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_i64, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -16,6 +17,7 @@ use crate::records::{
 use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -46,7 +48,7 @@ mod nurbs_intersections;
 mod trimmed_region;
 
 pub(crate) use trimmed_region::{
-    trimmed_sketch_region, trimmed_sketch_region_cached, TrimmedSketchCache,
+    detached_curves, trimmed_sketch_region, trimmed_sketch_region_cached, TrimmedSketchCache,
 };
 
 /// Radians between the departure tangents of two arrangement edges at one
@@ -82,6 +84,8 @@ type MemberFaceCache = (MemberFaceCacheKey, Arc<Vec<SketchArrangementFace>>);
 /// Local work caps of the sketch-profile geometry that binds extrude profile
 /// selections, and the selections that skipped a search at each cap.
 pub(crate) struct ProfileGeometryWork {
+    /// The arrangement budget of each tracker of [`Self::with_isolated_flags`].
+    pub(crate) isolated_limit: usize,
     join_envelope_limit: Cell<Option<usize>>,
     arrangement: WorkBudget,
     member_faces: std::cell::RefCell<Option<MemberFaceCache>>,
@@ -338,6 +342,7 @@ pub(super) struct ProfileForks {
     arrangement: Arc<AtomicWorkPool>,
     crossing: Arc<AtomicWorkPool>,
     limits: [usize; 2],
+    isolated_limit: usize,
     exhausted: [bool; 2],
 }
 
@@ -351,6 +356,7 @@ pub(super) struct SelectionWork {
 impl ProfileForks {
     pub(super) fn local(&self) -> ProfileGeometryWork {
         let local = ProfileGeometryWork {
+            isolated_limit: self.isolated_limit,
             shared_arrangements: RefCell::new(Some(Arc::clone(&self.shared))),
             arrangement: WorkBudget::drawing_from(&self.arrangement, self.limits[0]),
             crossing_run_matches: WorkBudget::drawing_from(&self.crossing, self.limits[1]),
@@ -380,6 +386,7 @@ impl ProfileGeometryWork {
             arrangement: Arc::new(AtomicWorkPool::new(limits[0], workers)),
             crossing: Arc::new(AtomicWorkPool::new(limits[1], workers)),
             limits,
+            isolated_limit: self.isolated_limit,
             exhausted: [
                 self.arrangement.exhausted(),
                 self.crossing_run_matches.exhausted(),
@@ -458,7 +465,8 @@ impl ProfileGeometryWork {
     /// Creates a fresh work tracker with isolated flags and budgets while
     /// reusing the caller's shared sketch arrangement cache.
     pub(crate) fn with_isolated_flags(&self) -> Self {
-        let work = Self::new();
+        let mut work = Self::with_arrangement_work(self.isolated_limit);
+        work.isolated_limit = self.isolated_limit;
         work.shared_arrangements
             .borrow_mut()
             .clone_from(&self.shared_arrangements.borrow());
@@ -477,8 +485,27 @@ impl ProfileGeometryWork {
         }
     }
 
+    /// Whether the open selection skipped a search at a work cap.
+    pub(super) fn skipped(&self) -> bool {
+        self.arrangement_skipped.get()
+            || self.crossing_run_skipped.get()
+            || self.densification_skipped.get()
+    }
+
+    /// Charge walks over `curves` curves to the arrangement cap. `None` is a
+    /// number that overflows. A refusal notes that the open selection skipped
+    /// a search.
+    pub(super) fn charge_walks(&self, curves: Option<usize>) -> bool {
+        let charged = curves.is_some_and(|curves| self.arrangement.charge_by(curves));
+        if !charged {
+            self.arrangement_skipped.set(true);
+        }
+        charged
+    }
+
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
         Self {
+            isolated_limit: MAX_ARRANGEMENT_WALK_WORK,
             join_envelope_limit: Cell::new(None),
             arrangement: WorkBudget::new(limit),
             member_faces: std::cell::RefCell::new(None),
@@ -1461,6 +1488,25 @@ struct ArrangementFragment {
 }
 
 impl ArrangementFragment {
+    /// The fragment without the curves in `removed`. It keeps its curve and
+    /// traversal range when that curve stays; otherwise its first remaining
+    /// coincident curve takes its place. `None` when no curve remains.
+    fn without(&self, removed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>) -> Option<Self> {
+        let mut kept = std::iter::once(&self.curve)
+            .chain(&self.coincident)
+            .filter(|use_| !removed.contains(&use_.entity))
+            .cloned();
+        let curve = kept.next()?;
+        let range = self.range.filter(|_| curve == self.curve);
+        Some(Self {
+            crossing_join: self.crossing_join,
+            curve,
+            coincident: kept.collect(),
+            range,
+            joint_curves: self.joint_curves.clone(),
+        })
+    }
+
     /// Whether `member` names one of the fragment's curves with that curve's
     /// traversal direction.
     fn names(&self, member: &crate::design::sketches::SketchEntityUse) -> bool {
@@ -1629,10 +1675,9 @@ impl ArrangementRing {
             })
     }
 
-    /// The ring that remains when the curves in `unnamed` are removed from
-    /// every fragment. A fragment keeps its curve and traversal direction
-    /// when that curve is named; otherwise its first named coincident curve
-    /// takes its place. `None` when a fragment has no named curve.
+    /// The ring that remains when the curves in `later` are removed from every
+    /// fragment. A fragment with no other curve leaves the ring. `None` when
+    /// no fragment remains.
     fn without_later(
         &self,
         later: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -1640,24 +1685,11 @@ impl ArrangementRing {
         if later.is_empty() || !self.curves().any(|entity| later.contains(entity)) {
             return Some(std::borrow::Cow::Borrowed(self));
         }
-        let mut fragments = Vec::with_capacity(self.fragments.len());
-        for fragment in &self.fragments {
-            let mut kept = std::iter::once(&fragment.curve)
-                .chain(&fragment.coincident)
-                .filter(|use_| !later.contains(&use_.entity))
-                .cloned();
-            let Some(curve) = kept.next() else {
-                continue;
-            };
-            let range = fragment.range.filter(|_| curve == fragment.curve);
-            fragments.push(ArrangementFragment {
-                crossing_join: fragment.crossing_join,
-                curve,
-                coincident: kept.collect(),
-                range,
-                joint_curves: fragment.joint_curves.clone(),
-            });
-        }
+        let fragments: Vec<_> = self
+            .fragments
+            .iter()
+            .filter_map(|fragment| fragment.without(later))
+            .collect();
         (!fragments.is_empty()).then(|| {
             std::borrow::Cow::Owned(Self {
                 boundary: self.boundary.clone(),
@@ -1681,6 +1713,8 @@ impl ArrangementRing {
         }
     }
 
+    /// The ring that remains when the curves in `unnamed` are removed from
+    /// every fragment. `None` when a fragment has no named curve.
     fn without_unnamed(
         &self,
         unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -1688,22 +1722,11 @@ impl ArrangementRing {
         if unnamed.is_empty() || !self.curves().any(|entity| unnamed.contains(entity)) {
             return Some(std::borrow::Cow::Borrowed(self));
         }
-        let mut fragments = Vec::with_capacity(self.fragments.len());
-        for fragment in &self.fragments {
-            let mut named = std::iter::once(&fragment.curve)
-                .chain(&fragment.coincident)
-                .filter(|use_| !unnamed.contains(&use_.entity))
-                .cloned();
-            let curve = named.next()?;
-            let range = fragment.range.filter(|_| curve == fragment.curve);
-            fragments.push(ArrangementFragment {
-                crossing_join: fragment.crossing_join,
-                curve,
-                coincident: named.collect(),
-                range,
-                joint_curves: fragment.joint_curves.clone(),
-            });
-        }
+        let fragments = self
+            .fragments
+            .iter()
+            .map(|fragment| fragment.without(unnamed))
+            .collect::<Option<Vec<_>>>()?;
         Some(std::borrow::Cow::Owned(Self {
             boundary: self.boundary.clone(),
             fragments,
@@ -6289,7 +6312,7 @@ fn analytic_segment_for_entity(
     }
 }
 
-fn sketch_geometry_parameter_range(
+pub(super) fn sketch_geometry_parameter_range(
     geometry: &crate::design::sketches::SketchGeometry,
 ) -> Option<[f64; 2]> {
     match geometry {
@@ -8484,9 +8507,9 @@ fn historical_owned_faces(
     let mut faces = Vec::new();
     match kind {
         AsmHistoricalEntityKind::Body => {
-            let regions = historical_relation_members(&topology.body_regions, local_id)?;
+            let regions = sole_relation_members(&topology.body_regions, local_id)?;
             for region in regions {
-                let shells = historical_relation_members(&topology.region_shells, *region)?;
+                let shells = sole_relation_members(&topology.region_shells, *region)?;
                 for shell in shells {
                     if !append_historical_shell_faces(*shell, topology, &mut faces) {
                         return None;
@@ -8495,7 +8518,7 @@ fn historical_owned_faces(
             }
         }
         AsmHistoricalEntityKind::Region => {
-            let shells = historical_relation_members(&topology.region_shells, local_id)?;
+            let shells = sole_relation_members(&topology.region_shells, local_id)?;
             for shell in shells {
                 if !append_historical_shell_faces(*shell, topology, &mut faces) {
                     return None;
@@ -8514,23 +8537,12 @@ fn historical_owned_faces(
     (!faces.is_empty()).then_some(faces)
 }
 
-fn historical_relation_members(
-    relations: &[crate::history_records::AsmHistoricalRelation],
-    owner: i64,
-) -> Option<&[i64]> {
-    let mut matches = relations
-        .iter()
-        .filter(|relation| relation.owner_ref == owner);
-    let members = &matches.next()?.member_refs;
-    matches.next().is_none().then_some(members)
-}
-
 fn append_historical_shell_faces(
     shell: i64,
     topology: &crate::history_records::AsmHistoricalTopology,
     faces: &mut Vec<i64>,
 ) -> bool {
-    let Some(members) = historical_relation_members(&topology.shell_faces, shell) else {
+    let Some(members) = sole_relation_members(&topology.shell_faces, shell) else {
         return false;
     };
     for face in members {
@@ -8750,7 +8762,7 @@ pub(super) fn closed_sketch_profiles<'a>(
                 let adjacent = (adjacent_u, adjacent_v);
                 for candidate in endpoint_cells.get(&adjacent).into_iter().flatten() {
                     if sketch_endpoints_close(point, endpoints[*candidate], linear_tolerance) {
-                        union_endpoint_nodes(&mut parents, endpoint, *candidate);
+                        disjoint_set::union(&mut parents, endpoint, *candidate);
                     }
                 }
             }
@@ -8760,8 +8772,8 @@ pub(super) fn closed_sketch_profiles<'a>(
     let mut edge_nodes = Vec::new();
     for edge in 0..edges.len() {
         let nodes = [
-            endpoint_root(&mut parents, edge * 2),
-            endpoint_root(&mut parents, edge * 2 + 1),
+            disjoint_set::root(&mut parents, edge * 2),
+            disjoint_set::root(&mut parents, edge * 2 + 1),
         ];
         edge_nodes.push(nodes);
     }
@@ -9541,21 +9553,6 @@ pub(super) fn sketch_entity_endpoints(
 
 fn sketch_endpoints_close(first: Point2, second: Point2, tolerance: f64) -> bool {
     (first.u - second.u).hypot(first.v - second.v) <= tolerance
-}
-
-fn endpoint_root(parents: &mut [usize], node: usize) -> usize {
-    if parents[node] != node {
-        parents[node] = endpoint_root(parents, parents[node]);
-    }
-    parents[node]
-}
-
-fn union_endpoint_nodes(parents: &mut [usize], first: usize, second: usize) {
-    let first = endpoint_root(parents, first);
-    let second = endpoint_root(parents, second);
-    if first != second {
-        parents[second] = first;
-    }
 }
 
 #[cfg(test)]

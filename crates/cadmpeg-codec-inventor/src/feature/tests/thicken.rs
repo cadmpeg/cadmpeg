@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::reference_list::reference_list_bytes;
+use crate::test_support::test_fixtures::assert_rejects_other_lengths;
 use cadmpeg_core::serde_erase::json;
 
 use super::*;
@@ -11,7 +13,7 @@ use crate::feature::result::FeatureResult;
 fn parses_versioned_thicken_selection_lists_exactly() {
     for (version, stamps) in [(16, &[][..]), (23, &[-1][..]), (29, &[-1, 1][..])] {
         let mut bytes = content_at(3, version, stamps);
-        bytes.extend_from_slice(&references(&[0x8000_0005, 7]));
+        bytes.extend_from_slice(&reference_list_bytes(&[0x8000_0005, 7]));
         parse(&bytes, |ctx, source| {
             let parser = owner::feature_property_parser(owner::SELECTION_LIST_TYPE)
                 .expect("thicken selection parser");
@@ -29,13 +31,8 @@ fn parses_versioned_thicken_selection_lists_exactly() {
             assert_eq!(items.references()[1].index(), 7);
             assert!(!items.references()[1].qualified());
         });
-        bytes.push(0);
-        parse(&bytes, |ctx, source| {
-            assert!(owner::parse_selection_list(ctx, source, version).is_err());
-        });
-        bytes.truncate(bytes.len() - 2);
-        parse(&bytes, |ctx, source| {
-            assert!(owner::parse_selection_list(ctx, source, version).is_err());
+        assert_rejects_other_lengths(bytes, |ctx, source| {
+            owner::parse_selection_list(ctx, source, version).is_err()
         });
     }
 }
@@ -454,7 +451,7 @@ fn thicken_requires_resolved_selection_records_and_native_length_agreement() {
 #[test]
 fn thicken_selection_record_round_trip_retains_its_family_and_qualifiers() {
     let mut bytes = content_at(3, 16, &[]);
-    bytes.extend_from_slice(&references(&[0x8000_0005, 7]));
+    bytes.extend_from_slice(&reference_list_bytes(&[0x8000_0005, 7]));
     let inventory =
         inventory_with_record(owner::SELECTION_LIST_TYPE, &bytes, DecodePolicy::service())
             .expect("selection inventory");

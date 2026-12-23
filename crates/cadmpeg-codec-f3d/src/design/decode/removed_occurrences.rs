@@ -121,7 +121,7 @@ enum Reason {
     Unread,
     Moved,
     Unlisted,
-    MarkerContradicted,
+    RolledBackBeforeBuilt,
     RootInstance,
     NoOccurrence,
 }
@@ -225,16 +225,6 @@ fn remove_records(meta: &MetaStream) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The sides of the rollback marker that the other items of a timeline leave
-/// to an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct MarkerSides {
-    /// No later item is built, so the item can stand after the marker.
-    after: bool,
-    /// The other items do not place the marker before the item.
-    before: bool,
-}
-
 /// What the scopes and the timelines of a stream state about its
 /// `RemoveInstance` records.
 #[derive(Default)]
@@ -243,10 +233,10 @@ struct StreamScopes {
     cut: BTreeSet<u64>,
     /// How many `CutPaste` scopes of the stream do not state their removal.
     partial: usize,
-    /// The rolled-back flag of each scope that stores one.
+    /// The rolled-back flag of each item that stores one.
     rolled_back: HashMap<u64, bool>,
-    /// The items of the decoded timelines.
-    items: HashMap<u64, MarkerSides>,
+    /// Whether a built item follows each item of the decoded timelines.
+    items: HashMap<u64, bool>,
     /// How many timelines are decoded.
     timelines: usize,
 }
@@ -285,36 +275,26 @@ impl StreamScopes {
             let Some(stream) = crate::ids::native_stream(timeline.id()) else {
                 continue;
             };
+            let stated = out.entry(stream).or_default();
             let items = timeline.frame().items().iter().map(|item| item.value);
-            out.entry(stream).or_default().list(items);
+            for item in items.clone() {
+                if let Some(flags) = timeline.item_tail(item) {
+                    stated.rolled_back.entry(item).or_insert(flags.rolled_back);
+                }
+            }
+            stated.list(items);
         }
         out
     }
 
     /// Add the items of one timeline in their order.
     fn list(&mut self, items: impl Iterator<Item = u64>) {
-        let run = items
-            .map(|item| (item, self.rolled_back.get(&item).copied()))
-            .collect::<Vec<_>>();
-        let last_built = run.iter().rposition(|(_, flag)| *flag == Some(false));
-        let after_built = last_built.map_or(0, |last| last + 1);
-        let marker = run
+        let run = items.collect::<Vec<_>>();
+        let last_built = run
             .iter()
-            .skip(after_built)
-            .position(|(_, flag)| *flag == Some(true))
-            .map(|first| after_built + first);
-        for (at, (item, _)) in run.into_iter().enumerate() {
-            let sides = MarkerSides {
-                after: last_built.is_none_or(|last| last <= at),
-                before: marker.is_none_or(|marker| at <= marker),
-            };
-            self.items
-                .entry(item)
-                .and_modify(|stated| {
-                    stated.after &= sides.after;
-                    stated.before &= sides.before;
-                })
-                .or_insert(sides);
+            .rposition(|item| self.rolled_back.get(item) == Some(&false));
+        for (at, item) in run.into_iter().enumerate() {
+            *self.items.entry(item).or_default() |= last_built.is_some_and(|last| at < last);
         }
         self.timelines += 1;
     }
@@ -334,11 +314,11 @@ impl StreamScopes {
                 Reason::Unlisted,
                 "no timeline of the stream lists the record; no occurrence is stated as suppressed for it.",
             )),
-            Some(sides) if rolled_back && sides.after || !rolled_back && sides.before => None,
-            Some(_) => Some((
-                Reason::MarkerContradicted,
-                "the rolled-back flags of the record and of the other items of its timeline give no one marker position; no occurrence is stated as suppressed for it.",
+            Some(true) if rolled_back => Some((
+                Reason::RolledBackBeforeBuilt,
+                "the record is rolled back and a built item follows it in its timeline (open item DR-523); no occurrence is stated as suppressed for it.",
             )),
+            Some(_) => None,
         }
     }
 }
@@ -448,8 +428,11 @@ impl StreamRemovals<'_> {
                     continue;
                 }
             }
-            for note in state.assumption_notes(&record.to_string()) {
-                out.assumed.push(record.placed(note), Reason::TailAssumed);
+            // The timeline item of a record with a decoded tail gives these notes.
+            if !self.stated.rolled_back.contains_key(&entity) {
+                for note in state.assumption_notes(&record.to_string()) {
+                    out.assumed.push(record.placed(note), Reason::TailAssumed);
+                }
             }
             let Some(target) = target else {
                 continue;

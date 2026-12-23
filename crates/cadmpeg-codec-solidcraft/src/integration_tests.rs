@@ -191,18 +191,22 @@ fn the_final_cached_state_decodes_into_one_closed_body() {
         .any(|code| code.ends_with("cache.model-undecoded")));
 }
 
+/// The loss codes of the cached design with `byte` appended to `member`.
+fn loss_codes_after_append(member: &str, byte: u8) -> Vec<String> {
+    let mut content = crate::test_support::members(crate::test_support::CACHED_DESIGN)
+        .into_iter()
+        .find(|(name, _)| name == member)
+        .unwrap()
+        .1;
+    content.push(byte);
+    loss_codes(&crate::test_support::cached_design_with(&[(
+        member, &content,
+    )]))
+}
+
 #[test]
 fn a_cache_of_another_document_is_stale() {
-    let members = crate::test_support::members(crate::test_support::CACHED_DESIGN);
-    let mut document = members
-        .iter()
-        .find(|(name, _)| name == "document.json")
-        .unwrap()
-        .1
-        .clone();
-    document.push(b'\n');
-    let bytes = crate::test_support::cached_design_with(&[("document.json", &document)]);
-    let codes = loss_codes(&bytes);
+    let codes = loss_codes_after_append("document.json", b'\n');
     assert!(
         codes.iter().any(|code| code.ends_with("cache.model-stale")),
         "{codes:?}"
@@ -211,16 +215,7 @@ fn a_cache_of_another_document_is_stale() {
 
 #[test]
 fn a_payload_that_its_digest_does_not_pin_is_malformed() {
-    let members = crate::test_support::members(crate::test_support::CACHED_DESIGN);
-    let mut payload = members
-        .iter()
-        .find(|(name, _)| name == "cache/bodies.bin")
-        .unwrap()
-        .1
-        .clone();
-    payload.push(0);
-    let bytes = crate::test_support::cached_design_with(&[("cache/bodies.bin", &payload)]);
-    let codes = loss_codes(&bytes);
+    let codes = loss_codes_after_append("cache/bodies.bin", 0);
     assert!(
         codes
             .iter()

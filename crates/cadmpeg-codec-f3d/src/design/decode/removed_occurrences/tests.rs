@@ -656,21 +656,14 @@ fn a_remove_beside_an_undecoded_timeline_is_applied_with_the_assumption() {
 }
 
 #[test]
-fn a_rolled_back_flag_that_contradicts_the_timeline_is_unread() {
+fn a_rolled_back_remove_before_a_built_item_is_unread() {
     let remove = u64::from(REMOVE);
-    let mut stated = StreamScopes {
-        rolled_back: HashMap::from([(1, true), (2, false), (3, true)]),
-        ..StreamScopes::default()
-    };
-    stated.list([1, 2, 3, remove].into_iter());
-    assert!(stated.refuse(remove, false, false).is_some());
-    assert!(stated.refuse(remove, true, false).is_none());
     for (state, run, read) in [
         (0, [Some(false), None, Some(false)], true),
         (0, [Some(false), None, Some(true)], true),
         (0, [None, None, None], true),
-        (0, [Some(true), None, None], false),
-        (0, [Some(true), None, Some(true)], false),
+        (0, [Some(true), None, None], true),
+        (0, [Some(true), None, Some(true)], true),
         (0, [Some(true), None, Some(false)], true),
         (1, [Some(false), None, Some(true)], true),
         (1, [Some(true), None, None], true),
@@ -687,13 +680,13 @@ fn a_rolled_back_flag_that_contradicts_the_timeline_is_unread() {
         stated.list([1, remove, 2].into_iter());
         let refused = stated.refuse(remove, state == 1, false);
         assert_eq!(refused.is_none(), read, "{state} {run:?}");
-        assert!(refused.is_none_or(|(reason, _)| reason == Reason::MarkerContradicted));
+        assert!(refused.is_none_or(|(reason, _)| reason == Reason::RolledBackBeforeBuilt));
     }
 }
 
 #[test]
-fn the_scopes_of_the_listed_items_state_their_side_of_the_marker() {
-    const ITEMS: &[u32] = &[RELATION, REMOVE];
+fn the_scope_after_a_rolled_back_remove_states_whether_it_is_built() {
+    const ITEMS: &[u32] = &[REMOVE, RELATION];
     let mut scope = cut_paste::scope(false, 0);
     scope.id = scope
         .id
@@ -704,7 +697,7 @@ fn the_scopes_of_the_listed_items_state_their_side_of_the_marker() {
         items: ITEMS,
         ..Design::default()
     };
-    for (rolled_back, state, refused) in [(true, 0, true), (false, 0, false), (true, 1, false)] {
+    for (rolled_back, state, refused) in [(true, 0, false), (true, 1, false), (false, 1, true)] {
         scope.tail_flags = Some(DesignScopeTailFlags {
             suppression: [false; 2],
             unevaluated: false,
@@ -722,7 +715,7 @@ fn the_scopes_of_the_listed_items_state_their_side_of_the_marker() {
             .native
             .named
             .iter()
-            .map(|note| note.message.contains("no one marker"));
+            .map(|note| note.message.contains("a built item follows it"));
         assert_eq!(texts.collect::<Vec<_>>(), vec![true; usize::from(refused)]);
     }
 }
@@ -730,16 +723,16 @@ fn the_scopes_of_the_listed_items_state_their_side_of_the_marker() {
 #[test]
 fn a_remove_that_two_timelines_list_agrees_with_both() {
     let remove = u64::from(REMOVE);
-    for runs in [[&[1, remove][..], &[remove]], [&[remove], &[1, remove]]] {
+    for runs in [[&[remove, 1][..], &[remove]], [&[remove], &[remove, 1]]] {
         let mut stated = StreamScopes {
-            rolled_back: HashMap::from([(1, true)]),
+            rolled_back: HashMap::from([(1, false)]),
             ..StreamScopes::default()
         };
         for run in runs {
             stated.list(run.iter().copied());
         }
-        assert!(stated.refuse(remove, false, false).is_some());
-        assert!(stated.refuse(remove, true, false).is_none());
+        assert!(stated.refuse(remove, true, false).is_some());
+        assert!(stated.refuse(remove, false, false).is_none());
     }
 }
 
@@ -1220,7 +1213,9 @@ fn a_removed_carrier_without_an_occurrence_is_reported() {
         [F3dLossCode::RemovedOccurrenceNative.kind()]
     );
     assert!(
-        losses[0].message.contains("carrier 12 is bound to no neutral"),
+        losses[0]
+            .message
+            .contains("carrier 12 is bound to no neutral"),
         "{}",
         losses[0].message
     );

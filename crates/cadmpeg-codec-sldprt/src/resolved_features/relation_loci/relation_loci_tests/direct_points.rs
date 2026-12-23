@@ -1,24 +1,14 @@
-use super::{dynamic_relation, length_parameter, line_entity, marker, typed_relation_definition};
+use super::{dynamic_relation, length_parameter, marked_definition, marker};
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperandKind, FeatureInputRelationFamily, SketchInputKind, SketchInputLink,
 };
+use crate::test_support::design::{line_entity, point_entity};
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use std::collections::HashMap;
-
-fn point_entity(id: &str, sketch: &SketchId, native_ref: &str, position: Point2) -> SketchEntity {
-    let mut entity = SketchEntity::new(
-        SketchEntityId::mint(id).unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-    );
-    entity.native_ref = Some(native_ref.into());
-    entity
-}
 
 #[test]
 fn dynamic_point_distance_uses_direct_point_roster_when_ordinal_pair_misses() {
@@ -46,24 +36,12 @@ fn dynamic_point_distance_uses_direct_point_roster_when_ordinal_pair_misses() {
             Some([0.01, 0.0]),
         ),
     ];
-    let first = point_entity(
-        "synthetic:test:id#first",
-        &sketch,
-        "first-marker",
-        Point2::new(0.0, 0.0),
-    );
-    let wrong = point_entity(
-        "synthetic:test:id#wrong",
-        &sketch,
-        "wrong-marker",
-        Point2::new(30.0, 0.0),
-    );
-    let target = point_entity(
-        "synthetic:test:id#target",
-        &sketch,
-        "target-marker",
-        Point2::new(10.0, 0.0),
-    );
+    let first = point_entity("synthetic:test:id#first", &sketch, Point2::new(0.0, 0.0))
+        .with_native_ref(Some("first-marker".into()));
+    let wrong = point_entity("synthetic:test:id#wrong", &sketch, Point2::new(30.0, 0.0))
+        .with_native_ref(Some("wrong-marker".into()));
+    let target = point_entity("synthetic:test:id#target", &sketch, Point2::new(10.0, 0.0))
+        .with_native_ref(Some("target-marker".into()));
     let entities = vec![
         first.clone(),
         wrong,
@@ -75,23 +53,17 @@ fn dynamic_point_distance_uses_direct_point_roster_when_ordinal_pair_misses() {
             Point2::new(10.0, 10.0),
         ),
     ];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let relation = dynamic_relation(FeatureInputRelationFamily::PointPointDistance, [0, 1]);
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(10.0)),
+            &length_parameter(10.0),
             &sketch,
             &entities,
-            &markers_by_id,
-            &HashMap::new(),
-        )
-        .unwrap(),
+            &markers,
+            &HashMap::new()
+        ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(first.id().clone()),
             second: SketchLocus::Entity(target.id().clone()),
@@ -110,33 +82,26 @@ fn dynamic_point_line_uses_roster_line_when_point_is_explicit() {
         SketchInputKind::Point,
         Some([0.0, 0.0]),
     );
-    let point = point_entity(
-        "synthetic:test:id#point",
-        &sketch,
-        "point-marker",
-        Point2::new(0.0, 0.0),
-    );
+    let point = point_entity("synthetic:test:id#point", &sketch, Point2::new(0.0, 0.0))
+        .with_native_ref(Some("point-marker".into()));
     let line = line_entity(
         "synthetic:test:id#line",
         &sketch,
         Point2::new(-10.0, 2.0),
         Point2::new(10.0, 2.0),
     );
-    let markers_by_id = HashMap::from([(point_marker.id(), &point_marker)]);
     let mut relation = dynamic_relation(FeatureInputRelationFamily::PointLineDistance, [0, 9]);
     relation.operands[0].entity_ref = Some(point_marker.id().to_string());
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(2.0)),
+            &length_parameter(2.0),
             &sketch,
             &[point.clone(), line.clone()],
-            &markers_by_id,
-            &HashMap::new(),
-        )
-        .unwrap(),
+            std::slice::from_ref(&point_marker),
+            &HashMap::new()
+        ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(point.id().clone()),
             second: SketchLocus::Entity(line.id().clone()),
@@ -170,25 +135,18 @@ fn qualified_point_operand_uses_unique_linked_point_carrier() {
             .collect(),
     );
     let line_marker = marker("line-marker", 2, 2, SketchInputKind::LineOrCircle, None);
-    let point = point_entity(
-        "synthetic:test:id#point",
-        &sketch,
-        point_marker.id(),
-        Point2::new(0.0, 1.0),
-    );
+    let point = point_entity("synthetic:test:id#point", &sketch, Point2::new(0.0, 1.0))
+        .with_native_ref(Some(point_marker.id().into()));
     let line = line_entity(
         "synthetic:test:id#line",
         &sketch,
         Point2::new(-10.0, 0.0),
         Point2::new(10.0, 0.0),
     );
-    let mut qualified_proxy = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#qualified-proxy").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 100.0),
-        })
-        .unwrap(),
+    let mut qualified_proxy = point_entity(
+        "synthetic:test:id#qualified-proxy",
+        &sketch,
+        Point2::new(0.0, 100.0),
     );
     qualified_proxy.geometry_ref = Some(arc_marker_id.clone().clone());
     let markers = [
@@ -196,10 +154,6 @@ fn qualified_point_operand_uses_unique_linked_point_carrier() {
         arc_marker.clone(),
         line_marker.clone(),
     ];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let loci_by_marker = HashMap::from([
         (
             point_marker.id().to_string(),
@@ -221,16 +175,14 @@ fn qualified_point_operand_uses_unique_linked_point_carrier() {
     relation.operands[1].entity_ref = Some(line_marker.id().to_string());
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(1.0)),
+            &length_parameter(1.0),
             &sketch,
             &[point.clone(), qualified_proxy, line.clone()],
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(point.id().clone()),
             second: SketchLocus::Entity(line.id().clone()),

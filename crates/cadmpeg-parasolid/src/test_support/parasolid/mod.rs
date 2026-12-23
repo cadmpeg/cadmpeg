@@ -1,8 +1,6 @@
 #![allow(missing_docs)]
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Parasolid stream and B-rep body byte builders for crate tests.
-#![allow(clippy::unwrap_used)]
-
 pub mod construction_curve;
 pub mod wide;
 
@@ -494,30 +492,51 @@ fn b_curve(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
     b
 }
 
-pub fn nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
+/// A `B_CURVE` record and the descriptor of one Bezier span of `degree` on the
+/// knots `[0, 1]`. Each pole takes `dimension` of the `poles` values. The
+/// pole, multiplicity and knot arrays follow `descriptor_attr`.
+fn bezier_curve_carrier(
+    wrapper_attr: u16,
+    descriptor_attr: u16,
+    degree: u16,
+    dimension: u16,
+    flags: u32,
+    poles: &[f64],
+) -> Vec<u8> {
     let control_attr = descriptor_attr + 1;
     let mult_attr = descriptor_attr + 2;
     let knot_attr = descriptor_attr + 3;
     let mut b = b_curve(wrapper_attr, descriptor_attr);
     b.extend_from_slice(&[0x00, 0x88]);
     be16(&mut b, descriptor_attr);
-    be16(&mut b, 2);
-    be32(&mut b, 3);
-    be16(&mut b, 3);
+    be16(&mut b, degree);
+    be32(
+        &mut b,
+        u32::try_from(poles.len() / usize::from(dimension))
+            .unwrap_or_else(|error| panic!("pole count fits u32: {error:?}")),
+    );
+    be16(&mut b, dimension);
     be32(&mut b, 2);
     b.push(0);
-    be32(&mut b, 0);
+    be32(&mut b, flags);
     be16(&mut b, control_attr);
     be16(&mut b, mult_attr);
     be16(&mut b, knot_attr);
-    b.extend(f64_array(
-        0x2d,
-        control_attr,
-        &[0.0, 0.0, 0.0, 0.5, 1.0, 0.0, 1.0, 0.0, 0.0],
-    ));
-    b.extend(u16_array(mult_attr, &[3, 3]));
+    b.extend(f64_array(0x2d, control_attr, poles));
+    b.extend(u16_array(mult_attr, &[degree + 1, degree + 1]));
     b.extend(f64_array(0x80, knot_attr, &[0.0, 1.0]));
     b
+}
+
+pub fn nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
+    bezier_curve_carrier(
+        wrapper_attr,
+        descriptor_attr,
+        2,
+        3,
+        0,
+        &[0.0, 0.0, 0.0, 0.5, 1.0, 0.0, 1.0, 0.0, 0.0],
+    )
 }
 
 pub fn typed_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
@@ -542,29 +561,14 @@ pub fn typed_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec
 }
 
 fn rational_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
-    let control_attr = descriptor_attr + 1;
-    let mult_attr = descriptor_attr + 2;
-    let knot_attr = descriptor_attr + 3;
-    let mut bytes = b_curve(wrapper_attr, descriptor_attr);
-    bytes.extend_from_slice(&[0x00, 0x88]);
-    be16(&mut bytes, descriptor_attr);
-    be16(&mut bytes, 2);
-    be32(&mut bytes, 3);
-    be16(&mut bytes, 4);
-    be32(&mut bytes, 2);
-    bytes.push(0);
-    be32(&mut bytes, 0x0000_0100);
-    be16(&mut bytes, control_attr);
-    be16(&mut bytes, mult_attr);
-    be16(&mut bytes, knot_attr);
-    bytes.extend(f64_array(
-        0x2d,
-        control_attr,
+    bezier_curve_carrier(
+        wrapper_attr,
+        descriptor_attr,
+        2,
+        4,
+        0x0000_0100,
         &[0.0, 0.0, 0.0, 1.0, 0.25, 0.5, 0.0, 0.5, 1.0, 0.0, 0.0, 1.0],
-    ));
-    bytes.extend(u16_array(mult_attr, &[3, 3]));
-    bytes.extend(f64_array(0x80, knot_attr, &[0.0, 1.0]));
-    bytes
+    )
 }
 
 pub fn linear_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
@@ -583,50 +587,8 @@ pub fn linear_nurbs_curve_carrier_through(
     first: [f64; 3],
     last: [f64; 3],
 ) -> Vec<u8> {
-    let control_attr = descriptor_attr + 1;
-    let mult_attr = descriptor_attr + 2;
-    let knot_attr = descriptor_attr + 3;
-    let mut b = b_curve(wrapper_attr, descriptor_attr);
-    b.extend_from_slice(&[0x00, 0x88]);
-    be16(&mut b, descriptor_attr);
-    be16(&mut b, 1);
-    be32(&mut b, 2);
-    be16(&mut b, 3);
-    be32(&mut b, 2);
-    b.push(0);
-    be32(&mut b, 0);
-    be16(&mut b, control_attr);
-    be16(&mut b, mult_attr);
-    be16(&mut b, knot_attr);
-    let mut poles = Vec::new();
-    poles.extend(first);
-    poles.extend(last);
-    b.extend(f64_array(0x2d, control_attr, &poles));
-    b.extend(u16_array(mult_attr, &[2, 2]));
-    b.extend(f64_array(0x80, knot_attr, &[0.0, 1.0]));
-    b
-}
-
-pub fn rational_linear_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
-    let mut bytes = linear_nurbs_curve_carrier(wrapper_attr, descriptor_attr);
-    let descriptor = bytes
-        .windows(2)
-        .position(|window| window == [0x00, 0x88])
-        .unwrap();
-    bytes[descriptor + 10..descriptor + 12].copy_from_slice(&4u16.to_be_bytes());
-    bytes[descriptor + 19] = 1;
-    let control = bytes
-        .windows(3)
-        .position(|window| window == [0x00, 0x2d, 0x2b])
-        .unwrap();
-    let old_end = control + 9 + 6 * 8;
-    let mut replacement = f64_array(
-        0x2d,
-        descriptor_attr + 1,
-        &[0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 0.0, 0.5],
-    );
-    bytes.splice(control..old_end, replacement.drain(..));
-    bytes
+    let poles = [first, last].concat();
+    bezier_curve_carrier(wrapper_attr, descriptor_attr, 1, 3, 0, &poles)
 }
 
 pub fn bounded_curve_wrapper(
@@ -856,25 +818,30 @@ pub fn bridge_owned(attr: u16, loop_attr: u16, surface_attr: u16, owner: u16) ->
 pub const FACE_COLOR_DEFINITION_ID: u16 = 16;
 
 pub fn face_color_definition() -> Vec<u8> {
+    face_color_definition_records().concat()
+}
+
+/// The class record and the instance record of the face colour definition.
+pub fn face_color_definition_records() -> [Vec<u8>; 2] {
     let family = b"SDL/TYSA_COLOUR";
-    let mut b = vec![0x00, 0x4f];
+    let mut key = vec![0x00, 0x4f];
     be32(
-        &mut b,
+        &mut key,
         u32::try_from(family.len()).unwrap_or_else(|error| panic!("length fits u32: {error:?}")),
     );
-    be16(&mut b, 15);
-    b.extend_from_slice(family);
-    b.extend_from_slice(&[0x00, 0x50]);
-    be32(&mut b, 1);
-    be16(&mut b, FACE_COLOR_DEFINITION_ID);
-    be16(&mut b, 1);
-    be16(&mut b, 15);
-    be32(&mut b, 8001);
-    b.extend([0; 8]);
-    be16(&mut b, 1);
-    b.extend([0; 14]);
-    b.push(2);
-    b
+    be16(&mut key, 15);
+    key.extend_from_slice(family);
+    let mut definition = vec![0x00, 0x50];
+    be32(&mut definition, 1);
+    be16(&mut definition, FACE_COLOR_DEFINITION_ID);
+    be16(&mut definition, 1);
+    be16(&mut definition, 15);
+    be32(&mut definition, 8001);
+    definition.extend([0; 8]);
+    be16(&mut definition, 1);
+    definition.extend([0; 14]);
+    definition.push(2);
+    [key, definition]
 }
 
 pub fn entity51(flags: u32, attr: u16, disc: u16, slots: &[u16]) -> Vec<u8> {

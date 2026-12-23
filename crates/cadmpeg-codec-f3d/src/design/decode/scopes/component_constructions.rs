@@ -605,6 +605,7 @@ fn component_insert_construction_as(
                     carrier_at,
                     relation_at,
                     carrier_record_index,
+                    "382",
                 )?;
                 let role = role.to_string();
                 (
@@ -613,11 +614,12 @@ fn component_insert_construction_as(
                 )
             } else if scope.class_tag.as_str() == "410" && scope.paired_class_tag.as_str() == "261"
             {
-                let (role, role_offset) = crate::xref::grouped_component_insert_identity_class380(
+                let (role, role_offset) = crate::xref::grouped_component_insert_identity(
                     bytes,
                     carrier_at,
                     relation_at,
                     carrier_record_index,
+                    "380",
                 )?;
                 let role = role.to_string();
                 (
@@ -626,11 +628,12 @@ fn component_insert_construction_as(
                 )
             } else if scope.class_tag.as_str() == "434" && scope.paired_class_tag.as_str() == "266"
             {
-                let (role, role_offset) = crate::xref::grouped_component_insert_identity_class341(
+                let (role, role_offset) = crate::xref::grouped_component_insert_identity(
                     bytes,
                     carrier_at,
                     relation_at,
                     carrier_record_index,
+                    "341",
                 )?;
                 let role = role.to_string();
                 (
@@ -934,11 +937,12 @@ fn exact_component_insert_class_426_relation<'a>(
     }
 
     let carrier_at = unique_indexed_record_before(records, carrier_record_index, relation_at)?;
-    let (role, role_offset) = crate::xref::grouped_component_insert_identity_class369(
+    let (role, role_offset) = crate::xref::grouped_component_insert_identity(
         bytes,
         carrier_at,
         relation_at,
         carrier_record_index,
+        "369",
     )?;
     Some((carrier_record_index, role, role_offset))
 }

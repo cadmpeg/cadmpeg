@@ -72,15 +72,7 @@ struct Reading {
 pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<BaseFlange> {
     let mut flanges = Vec::new();
     for history in histories {
-        let mut by_source = HashMap::<u32, Option<&Feature>>::new();
-        for feature in &history.features {
-            if let Some(source) = feature.source_value() {
-                by_source
-                    .entry(source)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(feature));
-            }
-        }
+        let by_source = history.features_by_source();
         for feature in history
             .features
             .iter()
@@ -238,10 +230,12 @@ fn side_of(words: (u32, u32)) -> Option<Side> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::test_support::history::bare_lane;
+    use crate::test_support::history::classed_feature;
+    use crate::test_support::history::history;
 
     use super::*;
-    use crate::records::{FeatureInputName, FeatureSource};
+    use crate::records::FeatureInputName;
 
     fn closing_block(first: u32, second: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -256,44 +250,10 @@ mod tests {
         bytes
     }
 
-    fn feature(id: &str, source: u32, class: Option<&str>) -> Feature {
-        Feature {
-            id: id.into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(source),
-            ordinal: source,
-            name: id.into(),
-            kind: "Feature".into(),
-            input_class: class.map(Into::into),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }
-    }
-
-    fn history(features: Vec<Feature>) -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features,
-        }
-    }
-
     /// A lane whose objects start at the given offsets, over `payload`.
     fn lane(payload: Vec<u8>, objects: &[(u32, u64)]) -> FeatureInputLane {
         FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
-            classes: Vec::new(),
             names: objects
                 .iter()
                 .map(|&(source, offset)| FeatureInputName {
@@ -305,15 +265,7 @@ mod tests {
                     value: format!("object-{source}"),
                 })
                 .collect(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         }
     }
 
@@ -332,11 +284,11 @@ mod tests {
 
     fn sheet() -> FeatureHistory {
         history(vec![
-            feature("profile", 1, Some("moProfileFeature_c")),
-            feature("template", 2, Some(TEMPLATE_CLASS)),
-            feature("gauge", 3, Some(GAUGE_TABLE_CLASS)),
-            feature("flange", 4, Some(BASE_FLANGE_CLASS)),
-            feature("next", 5, Some("moEdgeFlange_c")),
+            classed_feature("profile", 1, Some("moProfileFeature_c")),
+            classed_feature("template", 2, Some(TEMPLATE_CLASS)),
+            classed_feature("gauge", 3, Some(GAUGE_TABLE_CLASS)),
+            classed_feature("flange", 4, Some(BASE_FLANGE_CLASS)),
+            classed_feature("next", 5, Some("moEdgeFlange_c")),
         ])
     }
 
@@ -427,8 +379,8 @@ mod tests {
         payload.extend_from_slice(&[7; 8]);
         let lane = lane(payload, &[(4, 40), (5, next)]);
         let history = history(vec![
-            feature("flange", 4, Some(BASE_FLANGE_CLASS)),
-            feature("next", 5, None),
+            classed_feature("flange", 4, Some(BASE_FLANGE_CLASS)),
+            classed_feature("next", 5, None),
         ]);
         assert_eq!(read(&[history], &[lane])[0].side, None);
     }

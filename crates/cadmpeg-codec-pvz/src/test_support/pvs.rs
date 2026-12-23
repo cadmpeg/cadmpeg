@@ -1,21 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic `.pvs` structure members built from the specification grammar.
 
-use super::gzip;
+use cadmpeg_test_support::bytes::uleb;
 
-/// ULEB128 bytes of `value` (§2.2).
-pub(crate) fn uleb(mut value: u64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    loop {
-        let group = u8::try_from(value & 0x7f).expect("seven bits fit a byte");
-        value >>= 7;
-        if value == 0 {
-            bytes.push(group);
-            return bytes;
-        }
-        bytes.push(group | 0x80);
-    }
-}
+use super::gzip;
 
 /// An inline string atom (§2.3).
 pub(crate) fn inline_atom(text: &str) -> Vec<u8> {

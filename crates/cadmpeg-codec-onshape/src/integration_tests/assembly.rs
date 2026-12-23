@@ -5,25 +5,6 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use std::path::Path;
 
-fn read(definition: serde_json::Value) -> (crate::reader::Model, Report) {
-    let mut report = Report::default();
-    let model = read_bytes(
-        Path::new("synthetic.onshape-bundle"),
-        &bundle(definition),
-        &mut report,
-    )
-    .unwrap();
-    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir).unwrap();
-    assert!(
-        !validation
-            .findings
-            .iter()
-            .any(|finding| finding.severity == cadmpeg_ir::report::Severity::Error),
-        "{:?}",
-        validation.findings
-    );
-    (model, report)
-}
 #[test]
 fn shared_part_instances_keep_transforms_and_fixed_state() {
     let (model, report) = read(definition());

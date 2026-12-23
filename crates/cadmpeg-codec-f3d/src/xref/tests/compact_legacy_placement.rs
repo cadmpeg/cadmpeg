@@ -16,7 +16,11 @@ const WIDE_GUIDS: usize = 97;
 
 /// The compact envelope: the wide envelope with `u8 0` and `ordinal` after the
 /// instance discriminator in place of `u32 1`, `u8 0`, and `u32 1`.
-fn compact_record(entity_id: u64, ordinal: u32, transform: Option<[[f64; 4]; 4]>) -> Vec<u8> {
+pub(super) fn compact_record(
+    entity_id: u64,
+    ordinal: u32,
+    transform: Option<[[f64; 4]; 4]>,
+) -> Vec<u8> {
     let wide = super::legacy_occurrence_record(ROLE, entity_id, transform);
     let mut bytes = wide[..DISCRIMINATOR + 4].to_vec();
     bytes.push(0);
@@ -267,14 +271,16 @@ fn a_component_path_carrier_states_the_pose_of_a_compact_placement() {
         0x0102_0304_0506_0708,
         current,
     );
-    let pose = super::super::component_path_pose(&carrier, magic).expect("component path pose");
-    assert_eq!(pose.placement_record_index, 10);
+    let posed = super::super::posed_placement(&carrier, magic).expect("component path pose");
+    assert_eq!(posed, 10);
     let mut stated = failures.clone();
-    super::super::retain_unstated_poses(&mut stated, &[pose]);
+    let taken =
+        super::super::take_path_posed(&mut stated, &std::collections::HashSet::from([posed]));
     assert!(stated.is_empty());
+    assert_eq!(taken, failures);
     // Without one, the report stays.
     let mut unstated = failures;
-    super::super::retain_unstated_poses(&mut unstated, &[]);
+    super::super::take_path_posed(&mut unstated, &std::collections::HashSet::new());
     assert_eq!(unstated.len(), 1);
 }
 

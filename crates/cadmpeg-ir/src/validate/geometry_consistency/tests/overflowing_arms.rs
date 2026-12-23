@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validator findings where an evaluator arm reports a non-finite value.
 
-use super::{check_procedural_support_consistency, mapped_surface_curve_with_pcurve};
+use super::mapped_surface_curve_with_pcurve;
+use crate::geometry::intersection_curves::TolerantIntersectionConstruction;
 use crate::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
 use crate::math::{Point2, Point3, Vector3};
@@ -24,13 +25,7 @@ fn a_support_side_whose_nurbs_pcurve_overflows_misses_its_contract_by_nan() {
     };
     let ir = mapped_surface_curve_with_pcurve(pcurve, [2.0, 3.0]);
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    super::check_support(&ir, &mut findings);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(
         findings[0].message,
@@ -62,13 +57,7 @@ fn a_support_side_whose_placed_support_overflows_misses_its_contract_by_inf() {
         ),
     );
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    super::check_support(&ir, &mut findings);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(
         findings[0].message,
@@ -81,58 +70,19 @@ fn a_coedge_placed_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_na
     // The vertical line at u = MAX, placed by a transform that doubles u,
     // reaches u = +inf at every parameter, and the face plane maps it to a
     // point with no finite coordinate.
-    let mut ir = crate::examples::unit_cube().expect("valid unit cube fixture");
-    let id = crate::ids::PcurveId::mint("synthetic:cube:pcurve#placed-overflow")
-        .expect("valid identity");
-    ir.geometry.pcurves.push(crate::geometry::pcurve::Pcurve {
-        id: id.clone(),
-        geometry: PcurveGeometry::Transformed(
-            crate::geometry::pcurve::PlacedPcurve::try_new(
-                Box::new(PcurveGeometry::Line(
-                    crate::geometry::pcurve::LinePcurve::try_new(
-                        Point2::new(f64::MAX, 0.0),
-                        Point2::new(0.0, 1.0),
-                    )
-                    .unwrap(),
-                )),
-                crate::transform::Transform2::affine([[2.0, 0.0, 0.0], [0.0, 1.0, 0.0]]).unwrap(),
-            )
-            .unwrap(),
-        ),
-        metadata: crate::geometry::pcurve::PcurveMetadata::default(),
-    });
-    let coedge = ir
-        .geometry
-        .coedges
-        .iter_mut()
-        .find(|coedge| {
-            coedge.id.as_str().contains("bottom") && coedge.edge.as_str() == "synthetic:cube:edge#0"
-        })
-        .expect("bottom face uses edge #0");
-    coedge.pcurves = vec![crate::topology::PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
-    let coedge_id = coedge.id.as_str().to_owned();
-    let mut findings = Vec::new();
-    super::check_pcurve_surface_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-        None,
-    )
-    .expect("check that the pcurve is consistent with the surface");
-    assert!(
-        findings.iter().any(|finding| {
-            finding.entity.as_deref() == Some(coedge_id.as_str())
-                && finding.message
-                    == "pcurve mapped through the face surface misses the edge's vertex positions \
-                        by NaN"
-        }),
-        "{findings:?}"
-    );
+    super::assert_bottom_pcurve_misses_by_nan(PcurveGeometry::Transformed(
+        crate::geometry::pcurve::PlacedPcurve::try_new(
+            Box::new(PcurveGeometry::Line(
+                crate::geometry::pcurve::LinePcurve::try_new(
+                    Point2::new(f64::MAX, 0.0),
+                    Point2::new(0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+            crate::transform::Transform2::affine([[2.0, 0.0, 0.0], [0.0, 1.0, 0.0]]).unwrap(),
+        )
+        .unwrap(),
+    ));
 }
 
 /// The parabola with vertex `vertex` along x, opening in y, with focal
@@ -168,13 +118,7 @@ fn a_surface_curve_whose_end_overflows_misses_its_support_contract_by_nan() {
         .solved_cache_mut()
         .expect("mapped curve has a solved cache") = parabola(Point3::new(2.0, 0.0, 0.0), f64::MAX);
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    super::check_support(&ir, &mut findings);
     assert_eq!(
         messages(&findings),
         ["procedural support side 0 misses its endpoint distance contract by NaN"]
@@ -190,13 +134,7 @@ fn a_surface_offset_whose_solved_end_overflows_misses_its_offset_distance_by_nan
         .expect("mapped curve has a solved cache") =
         parabola(Point3::new(2.0, 0.0, 25.0), f64::MAX);
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    super::check_support(&ir, &mut findings);
     assert_eq!(
         messages(&findings),
         ["surface-offset solved curve misses its base offset distance by NaN"]
@@ -214,13 +152,7 @@ fn a_surface_offset_whose_base_end_overflows_misses_its_contracts_by_nan() {
         f64::MAX / 8.0,
     ));
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    super::check_support(&ir, &mut findings);
     assert_eq!(
         messages(&findings),
         [
@@ -235,43 +167,12 @@ fn a_charted_tolerant_intersection_whose_end_overflows_misses_its_witnesses_by_n
     // The line pcurve u = MAX (1 + t) reaches u = 0 at t = -1 and u = +inf
     // at t = 1, where neither plane lifts a finite point.
     let mut ir = crate::document::CadIr::empty();
-    let plane = |normal: Vector3| {
-        crate::geometry::SurfaceGeometry::Solved(crate::geometry::SolvedSurfaceGeometry::Plane(
-            crate::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                normal,
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        ))
-    };
     let supports = ["test:model:surface#first", "test:model:surface#second"]
         .map(|id| crate::ids::SurfaceId::mint(id).unwrap());
     ir.geometry.surfaces.extend([
-        crate::geometry::Surface {
-            id: supports[0].clone(),
-            geometry: plane(Vector3::new(0.0, 0.0, 1.0)),
-            source_object: None,
-        },
-        crate::geometry::Surface {
-            id: supports[1].clone(),
-            geometry: plane(Vector3::new(0.0, -1.0, 0.0)),
-            source_object: None,
-        },
+        super::plane_surface(supports[0].clone(), Vector3::new(0.0, 0.0, 1.0)),
+        super::plane_surface(supports[1].clone(), Vector3::new(0.0, -1.0, 0.0)),
     ]);
-    let curve = crate::ids::CurveId::mint("test:model:curve#intersection").unwrap();
-    ir.geometry.curves.push(crate::geometry::Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
     let pcurve = PcurveGeometry::Line(
         crate::geometry::pcurve::LinePcurve::try_new(
             Point2::new(f64::MAX, 0.0),
@@ -279,38 +180,19 @@ fn a_charted_tolerant_intersection_whose_end_overflows_misses_its_witnesses_by_n
         )
         .unwrap(),
     );
-    ir.geometry
-        .add_procedural_curve(
-            &curve,
-            crate::geometry::ProceduralCurve::new(
-                crate::ids::ProceduralCurveId::mint("test:model:procedural#intersection").unwrap(),
-                crate::geometry::procedural_curves::ProceduralCurveDefinition::TolerantIntersection {
-                    construction: crate::geometry::intersection_curves::TolerantIntersectionConstruction::try_new(
-                        supports,
-                        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-                        1.0e-9,
-                    )
-                    .unwrap(),
-                    parameterization: Some(
-                        crate::geometry::intersection_curves::TolerantIntersectionParameterization::try_new(
-                            [pcurve.clone(), pcurve],
-                            [-1.0, 1.0],
-                        )
-                        .unwrap(),
-                    ),
-                    cache: None,
-                },
-            ),
+    super::add_charted_intersection(
+        &mut ir,
+        TolerantIntersectionConstruction::try_new(
+            supports,
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            1.0e-9,
         )
-        .unwrap();
+        .unwrap(),
+        pcurve,
+        [-1.0, 1.0],
+    );
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    super::check_support(&ir, &mut findings);
     assert_eq!(
         messages(&findings),
         ["charted tolerant intersection misses its endpoint witnesses by NaN"]
@@ -574,13 +456,7 @@ fn a_support_side_on_a_blend_whose_support_partial_overflows_misses_its_contract
     let support = ir.geometry.surfaces[0].id.clone();
     make_steep_circular_blend(&mut ir, &support);
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    super::check_support(&ir, &mut findings);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(
         findings[0].message,
@@ -597,36 +473,12 @@ fn a_charted_tolerant_intersection_on_a_blend_whose_support_partial_overflows_mi
     let mut ir = crate::document::CadIr::empty();
     let supports = ["test:model:surface#first", "test:model:surface#second"]
         .map(|id| crate::ids::SurfaceId::mint(id).unwrap());
-    ir.geometry.surfaces.extend(supports.clone().map(|id| {
-        crate::geometry::Surface {
-            id,
-            geometry: crate::geometry::SurfaceGeometry::Solved(
-                crate::geometry::SolvedSurfaceGeometry::Plane(
-                    crate::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, -1.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .unwrap(),
-                ),
-            ),
-            source_object: None,
-        }
-    }));
+    ir.geometry.surfaces.extend(
+        supports
+            .clone()
+            .map(|id| super::plane_surface(id, Vector3::new(0.0, -1.0, 0.0))),
+    );
     make_steep_circular_blend(&mut ir, &supports[0]);
-    let curve = crate::ids::CurveId::mint("test:model:curve#intersection").unwrap();
-    ir.geometry.curves.push(crate::geometry::Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
     let pcurve = PcurveGeometry::Line(
         crate::geometry::pcurve::LinePcurve::try_new(
             Point2::new(0.25, 0.5),
@@ -634,38 +486,19 @@ fn a_charted_tolerant_intersection_on_a_blend_whose_support_partial_overflows_mi
         )
         .unwrap(),
     );
-    ir.geometry
-        .add_procedural_curve(
-            &curve,
-            crate::geometry::ProceduralCurve::new(
-                crate::ids::ProceduralCurveId::mint("test:model:procedural#intersection").unwrap(),
-                crate::geometry::procedural_curves::ProceduralCurveDefinition::TolerantIntersection {
-                    construction: crate::geometry::intersection_curves::TolerantIntersectionConstruction::try_new(
-                        supports,
-                        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-                        1.0e-9,
-                    )
-                    .unwrap(),
-                    parameterization: Some(
-                        crate::geometry::intersection_curves::TolerantIntersectionParameterization::try_new(
-                            [pcurve.clone(), pcurve],
-                            [0.0, 1.0],
-                        )
-                        .unwrap(),
-                    ),
-                    cache: None,
-                },
-            ),
+    super::add_charted_intersection(
+        &mut ir,
+        TolerantIntersectionConstruction::try_new(
+            supports,
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            1.0e-9,
         )
-        .unwrap();
+        .unwrap(),
+        pcurve,
+        [0.0, 1.0],
+    );
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &crate::index::ModelIndex::new_model_only(&ir),
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .expect("check that the procedural support is consistent");
+    super::check_support(&ir, &mut findings);
     assert_eq!(
         messages(&findings),
         ["charted tolerant intersection misses its endpoint witnesses by NaN"]

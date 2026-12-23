@@ -270,7 +270,9 @@ struct BrepScope {
     pcurves: BTreeSet<String>,
 }
 
-struct BrepPayload {
+/// The class data of an object with nested chunks: all of it, and the bytes its
+/// checksum covers.
+struct NestedPayload {
     body: Vec<u8>,
     direct: Vec<u8>,
 }
@@ -1075,13 +1077,6 @@ fn face_components(ir: &CadIr) -> Vec<Vec<&cadmpeg_ir::topology::Face>> {
         .map(|coedge| (coedge.id.as_str(), coedge))
         .collect::<HashMap<_, _>>();
     let mut parent = (0..geometry.faces.len()).collect::<Vec<_>>();
-    let root = |parent: &mut Vec<usize>, mut index: usize| {
-        while parent[index] != index {
-            parent[index] = parent[parent[index]];
-            index = parent[index];
-        }
-        index
-    };
     let mut first_face = HashMap::<&str, usize>::new();
     for (index, face) in geometry.faces.iter().enumerate() {
         let edges = face
@@ -1093,14 +1088,13 @@ fn face_components(ir: &CadIr) -> Vec<Vec<&cadmpeg_ir::topology::Face>> {
             .map(|coedge| coedge.edge.as_str());
         for edge in edges {
             let other = *first_face.entry(edge).or_insert(index);
-            let (left, right) = (root(&mut parent, index), root(&mut parent, other));
-            parent[left.max(right)] = left.min(right);
+            cadmpeg_ir::disjoint_set::union_to_least(&mut parent, index, other);
         }
     }
     let mut components = Vec::<Vec<&cadmpeg_ir::topology::Face>>::new();
     let mut slots = HashMap::<usize, usize>::new();
     for (index, face) in geometry.faces.iter().enumerate() {
-        let key = root(&mut parent, index);
+        let key = cadmpeg_ir::disjoint_set::root(&mut parent, index);
         let slot = *slots.entry(key).or_insert_with(|| {
             components.push(Vec::new());
             components.len() - 1
@@ -1137,7 +1131,9 @@ fn brep_record(
     let bbox = product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point));
     let payload = brep_payload(ctx, &model, archive_version, face_styles)?;
     let body = model.body;
-    let record = brep_object_record(
+    let record = nested_object_record(
+        0x10,
+        BREP_CLASS,
         &payload,
         &scope.identity,
         written_name(body.name.as_deref()),
@@ -1982,7 +1978,14 @@ fn prepare_write(
                 archive_version,
             )?;
             Ok((
-                mesh_object_record(&payload, mesh.id.as_str(), written_mesh_name, style)?,
+                nested_object_record(
+                    0x20,
+                    MESH_CLASS,
+                    &payload,
+                    mesh.id.as_str(),
+                    written_mesh_name,
+                    style,
+                )?,
                 admission.omitted,
             ))
         });
@@ -2549,7 +2552,7 @@ fn brep_payload(
     model: &WritableModel<'_>,
     archive_version: RhinoArchiveVersion,
     face_styles: &HashMap<String, materials::FaceStyle>,
-) -> Result<BrepPayload, CodecError> {
+) -> Result<NestedPayload, CodecError> {
     use cadmpeg_ir::topology::{BodyKind, Sense};
 
     let version = if archive_version.uses_extended_brep_layout() {
@@ -2725,18 +2728,11 @@ fn brep_payload(
         face_styles,
         archive_version,
     )?);
-    let min = model.vertices.iter().fold([f64::INFINITY; 3], |a, vertex| {
+    let corners = bounding_corners(model.vertices.iter().map(|vertex| {
         let p = vertex.point;
-        [a[0].min(p.x), a[1].min(p.y), a[2].min(p.z)]
-    });
-    let max = model
-        .vertices
-        .iter()
-        .fold([f64::NEG_INFINITY; 3], |a, vertex| {
-            let p = vertex.point;
-            [a[0].max(p.x), a[1].max(p.y), a[2].max(p.z)]
-        });
-    for value in min.into_iter().chain(max) {
+        [p.x, p.y, p.z]
+    }));
+    for value in corners {
         let bytes = value.to_le_bytes();
         payload.extend(bytes);
         direct.extend(bytes);
@@ -2766,7 +2762,7 @@ fn brep_payload(
     if archive_version.uses_extended_brep_layout() {
         payload.extend(empty_region_wrapper()?);
     }
-    Ok(BrepPayload {
+    Ok(NestedPayload {
         body: payload,
         direct,
     })
@@ -3809,12 +3805,7 @@ fn indexes(values: &[i32]) -> Result<Vec<u8>, CodecError> {
 }
 
 fn class_wrapper(class_uuid: [u8; 16], payload: &[u8]) -> Result<Vec<u8>, CodecError> {
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let uuid = long_chunk(TCODE_CLASS_UUID, &uuid_body)?;
-    let data = crc_chunk(TCODE_CLASS_DATA, payload)?;
-    let end = short_chunk(TCODE_CLASS_END, 0);
-    long_chunk(TCODE_CLASS_WRAPPER, &[uuid, data, end].concat())
+    class_wrapper_parts(class_uuid, payload, None, &[])
 }
 
 /// What a mesh is written with: its admitted channel kinds, and the mesh
@@ -4194,13 +4185,7 @@ fn point_cloud_payload(points: &[cadmpeg_ir::math::Point3]) -> Result<Vec<u8>, C
     ] {
         payload.extend(value.to_le_bytes());
     }
-    let min = points.iter().fold([f64::INFINITY; 3], |a, p| {
-        [a[0].min(p.x), a[1].min(p.y), a[2].min(p.z)]
-    });
-    let max = points.iter().fold([f64::NEG_INFINITY; 3], |a, p| {
-        [a[0].max(p.x), a[1].max(p.y), a[2].max(p.z)]
-    });
-    for value in min.into_iter().chain(max) {
+    for value in bounding_corners(points.iter().map(|p| [p.x, p.y, p.z])) {
         payload.extend(value.to_le_bytes());
     }
     payload.extend(0_i32.to_le_bytes());
@@ -4269,6 +4254,48 @@ fn nurbs_curve_payload(
     nurbs_curve_payload_dimension(curve, 3)
 }
 
+/// The least corner of the box around `points`, then the greatest.
+fn bounding_corners(points: impl Iterator<Item = [f64; 3]>) -> [f64; 6] {
+    points.fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |a, [x, y, z]| {
+            [
+                a[0].min(x),
+                a[1].min(y),
+                a[2].min(z),
+                a[3].max(x),
+                a[4].max(y),
+                a[5].max(z),
+            ]
+        },
+    )
+}
+
+/// Appends the count of the interior knots, then the knots. The archive does
+/// not hold the first and the last knot.
+fn push_interior_knots(payload: &mut Vec<u8>, knots: &[f64]) -> Result<(), CodecError> {
+    payload.extend(
+        (i32::try_from(knots.len() - 2).map_err(|_| {
+            native_count_limit(
+                2_147_483_647,
+                cadmpeg_core::decode::u64_from_index(knots.len() - 2),
+            )
+        })?)
+        .to_le_bytes(),
+    );
+    for knot in &knots[1..knots.len() - 1] {
+        payload.extend(knot.to_le_bytes());
+    }
+    Ok(())
+}
+
 fn nurbs_curve_payload_dimension(
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     dimension: i32,
@@ -4286,33 +4313,11 @@ fn nurbs_curve_payload_dimension(
     for value in [dimension, rational, order, count, 0, 0] {
         payload.extend(value.to_le_bytes());
     }
-    let min = curve
-        .control_points()
-        .iter()
-        .fold([f64::INFINITY; 3], |a, p| {
-            [a[0].min(p.x), a[1].min(p.y), a[2].min(p.z)]
-        });
-    let max = curve
-        .control_points()
-        .iter()
-        .fold([f64::NEG_INFINITY; 3], |a, p| {
-            [a[0].max(p.x), a[1].max(p.y), a[2].max(p.z)]
-        });
-    for value in min.into_iter().chain(max) {
+    let corners = bounding_corners(curve.control_points().iter().map(|p| [p.x, p.y, p.z]));
+    for value in corners {
         payload.extend(value.to_le_bytes());
     }
-    payload.extend(
-        (i32::try_from(curve.knots().len() - 2).map_err(|_| {
-            native_count_limit(
-                2_147_483_647,
-                cadmpeg_core::decode::u64_from_index(curve.knots().len() - 2),
-            )
-        })?)
-        .to_le_bytes(),
-    );
-    for knot in &curve.knots()[1..curve.knots().len() - 1] {
-        payload.extend(knot.to_le_bytes());
-    }
+    push_interior_knots(&mut payload, curve.knots())?;
     payload.extend(count.to_le_bytes());
     let homogeneous = |value: f64| computed(value, "NURBS curve homogeneous pole coordinate");
     for (index, point) in curve.control_points().iter().enumerate() {
@@ -4402,28 +4407,11 @@ fn nurbs_surface_payload(
         payload.extend(value.to_le_bytes());
     }
     let poles = surface.poles();
-    let min = poles.iter().fold([f64::INFINITY; 3], |a, p| {
-        [a[0].min(p.x), a[1].min(p.y), a[2].min(p.z)]
-    });
-    let max = poles.iter().fold([f64::NEG_INFINITY; 3], |a, p| {
-        [a[0].max(p.x), a[1].max(p.y), a[2].max(p.z)]
-    });
-    for value in min.into_iter().chain(max) {
+    for value in bounding_corners(poles.iter().map(|p| [p.x, p.y, p.z])) {
         payload.extend(value.to_le_bytes());
     }
     for knots in [surface.u_knots(), surface.v_knots()] {
-        payload.extend(
-            (i32::try_from(knots.len() - 2).map_err(|_| {
-                native_count_limit(
-                    2_147_483_647,
-                    cadmpeg_core::decode::u64_from_index(knots.len() - 2),
-                )
-            })?)
-            .to_le_bytes(),
-        );
-        for knot in &knots[1..knots.len() - 1] {
-            payload.extend(knot.to_le_bytes());
-        }
+        push_interior_knots(&mut payload, knots)?;
     }
     payload.extend(pole_count.to_le_bytes());
     let pole_weights = surface.pole_weights();
@@ -4440,11 +4428,6 @@ fn nurbs_surface_payload(
         }
     }
     Ok(payload)
-}
-
-struct MeshPayload {
-    body: Vec<u8>,
-    direct: Vec<u8>,
 }
 
 /// The rows of a 3DM mesh: its vertices, its faces as four vertex indices
@@ -4500,7 +4483,7 @@ fn quantizes(vertices: &[cadmpeg_ir::units::FinitePoint3]) -> bool {
 fn mesh_payload(
     mesh: &MeshRows<'_>,
     archive_version: RhinoArchiveVersion,
-) -> Result<MeshPayload, CodecError> {
+) -> Result<NestedPayload, CodecError> {
     let [uv, curvature, color, surface_parameters] = mesh.channels;
     let writes_double_vertices = archive_version.stores_mesh_vertices_as_f64();
     let payload_version = if writes_double_vertices { 0x38 } else { 0x35 };
@@ -4618,24 +4601,15 @@ fn mesh_payload(
         );
         body.extend(mesh_buffer(&doubles)?);
         payload.extend(crc_chunk(0x4000_8000, &body)?);
-        let min = mesh.vertices.iter().fold([f64::INFINITY; 3], |a, point| {
-            [a[0].min(point.x), a[1].min(point.y), a[2].min(point.z)]
-        });
-        let max = mesh
-            .vertices
-            .iter()
-            .fold([f64::NEG_INFINITY; 3], |a, point| {
-                [a[0].max(point.x), a[1].max(point.y), a[2].max(point.z)]
-            });
-        let bounding_box = min
+        let corners = bounding_corners(mesh.vertices.iter().map(|p| [p.x, p.y, p.z]));
+        let bounding_box = corners
             .into_iter()
-            .chain(max)
             .flat_map(f64::to_le_bytes)
             .collect::<Vec<_>>();
         payload.extend(&bounding_box);
         direct.extend(bounding_box);
     }
-    Ok(MeshPayload {
+    Ok(NestedPayload {
         body: payload,
         direct,
     })
@@ -4702,31 +4676,17 @@ fn attributed_object_record_styled(
     )
 }
 
-fn mesh_object_record(
-    payload: &MeshPayload,
+fn nested_object_record(
+    object_type: i64,
+    class_uuid: [u8; 16],
+    payload: &NestedPayload,
     identity: &str,
     name: Option<&str>,
     style: materials::ObjectStyle,
 ) -> Result<Vec<u8>, CodecError> {
     framed_object_record(
-        0x20,
-        MESH_CLASS,
-        &payload.body,
-        Some(&payload.direct),
-        &[],
-        Some(object_attributes_payload_styled(identity, name, style)?),
-    )
-}
-
-fn brep_object_record(
-    payload: &BrepPayload,
-    identity: &str,
-    name: Option<&str>,
-    style: materials::ObjectStyle,
-) -> Result<Vec<u8>, CodecError> {
-    framed_object_record(
-        0x10,
-        BREP_CLASS,
+        object_type,
+        class_uuid,
         &payload.body,
         Some(&payload.direct),
         &[],
@@ -4852,18 +4812,6 @@ fn is_singular_edge(edge: &cadmpeg_ir::topology::Edge) -> bool {
             .ends
             .as_ref()
             .is_some_and(|ends| ends.start == ends.end)
-}
-
-/// The two vertices that bound an edge. A Rhino Brep edge names both.
-fn edge_ends(
-    edge: &cadmpeg_ir::topology::Edge,
-) -> Result<&cadmpeg_ir::topology::EdgeEnds, CodecError> {
-    edge.ends.as_ref().ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "Rhino writer does not encode edge {} with no vertex",
-            edge.id
-        ))
-    })
 }
 
 fn unit_color_channel(value: f64) -> Result<u8, CodecError> {

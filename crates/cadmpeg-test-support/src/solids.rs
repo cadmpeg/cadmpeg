@@ -2,6 +2,7 @@
 //! A neutral solid cylinder whose two circle edges are closed and store no
 //! parameter range.
 
+use crate::model::id;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -22,14 +23,6 @@ use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 pub const CYLINDER_RADIUS: f64 = 10.0;
 /// Height of [`solid_cylinder`] in millimeters.
 pub const CYLINDER_HEIGHT: f64 = 30.0;
-
-fn id<T>(
-    mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>,
-    kind: &str,
-    key: &str,
-) -> T {
-    mint(format!("test:model:{kind}#{key}")).expect("identity grammar")
-}
 
 /// A closed edge on `curve` whose one vertex is `vertex`, with no stored
 /// parameter range.
@@ -211,5 +204,26 @@ pub fn cylinder_with_curve_sources(
         unstated: None,
     });
     ir.finalize();
+    ir
+}
+
+/// [`cadmpeg_ir::examples::unit_cube`] with no body or face name and no stored
+/// edge parameter range.
+///
+/// # Panics
+///
+/// Panics if the unit cube fixture is not admitted.
+#[must_use]
+pub fn source_less_cube() -> CadIr {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    ir.geometry.bodies[0].name = None;
+    ir.geometry
+        .faces
+        .iter_mut()
+        .for_each(|face| face.name = None);
+    ir.geometry
+        .edges
+        .iter_mut()
+        .for_each(|edge| edge.set_param_range(None));
     ir
 }

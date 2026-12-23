@@ -180,3 +180,61 @@ pub(crate) fn grammar_placement(
         .unwrap()
     })
 }
+
+/// A version 9 construction at record 255, decoded from its frame bytes.
+pub(crate) fn placement() -> crate::records::placement_construction::DesignPlacementConstruction {
+    let mut bytes = Vec::new();
+    super::indexed_header(&mut bytes, *b"317", 255);
+    bytes.extend_from_slice(&[0; 10]);
+    for value in [0.0_f64; 3] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0; 10]);
+    let rows = [
+        [1.0_f64, 0.0, 0.0, 0.1],
+        [0.0, 0.0, 1.0, 0.2],
+        [0.0, -1.0, 0.0, 0.3],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for value in rows.into_iter().flatten() {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0.0_f64.to_le_bytes());
+    bytes.extend_from_slice(&0.0_f64.to_le_bytes());
+    bytes.extend_from_slice(&0.0_f64.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    super::with_decode_context(|ctx| {
+        crate::design::decode::placement_construction::decode_frame(
+            ctx,
+            "f3d:Design/BulkStream.dat:design-placement-construction#0".into(),
+            cadmpeg_core::decode::View::over_retained(&bytes),
+            9,
+        )
+        .unwrap()
+        .unwrap()
+    })
+}
+
+/// A primitive feature scope whose reference members and frame are laid out.
+pub(crate) fn primitive_scope(
+    id: &str,
+    kind: crate::records::feature::scope::DesignFeatureKind,
+    reference_members: Vec<u32>,
+    primitive: crate::records::feature::primitives::DesignSolidPrimitive,
+) -> crate::records::feature::scope::DesignParameterScope {
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(id, kind, 1);
+    scope
+        .try_edit(|draft| {
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(reference_members);
+            draft.payload = primitive.into();
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+    scope
+}

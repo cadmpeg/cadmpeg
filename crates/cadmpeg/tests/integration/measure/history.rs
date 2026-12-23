@@ -7,8 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::binary_support::assert_refused;
+use crate::support::bare_feature;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, OccurrenceOverride, Overrides,
 };
@@ -16,7 +17,7 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
@@ -30,9 +31,9 @@ use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::topology::EdgeCarrier;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::assembly::translation;
 use serde_json::Value;
 
 const SCOPE: &str = "test:measure:product-definition#block";
@@ -70,6 +71,14 @@ fn run(args: &[&str]) -> Ran {
         stdout: String::from_utf8(output.stdout).expect("stdout"),
         stderr: String::from_utf8(output.stderr).expect("stderr"),
     }
+}
+
+/// [`run`], which must exit 0.
+#[track_caller]
+fn succeeded(args: &[&str]) -> Ran {
+    let ran = run(args);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    ran
 }
 
 fn json_at(ran: &Ran) -> Value {
@@ -172,22 +181,11 @@ fn stretch_x(topology: &mut Topology, to: f64) {
 }
 
 fn feature(key: &str) -> Feature {
-    Feature {
-        id: id::<FeatureId>("feature", key),
-        name: Some(key.to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    bare_feature(
+        id::<FeatureId>("feature", key),
+        key,
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    )
 }
 
 fn timeline(key: &str, feature_key: &str) -> Container {
@@ -240,19 +238,7 @@ fn scope_of(
 }
 
 fn configuration(key: &str, scope: &ProductDefinitionId, name: &str) -> DesignConfiguration {
-    DesignConfiguration {
-        id: id("configuration", key),
-        scope: scope.clone(),
-        name: NonBlankString::new(name),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
-    }
+    crate::support::configuration(id("configuration", key), scope, name)
 }
 
 fn full_content(records: Topology) -> StateContent {
@@ -436,22 +422,19 @@ fn file(name: &str, ir: CadIr) -> (tempfile::TempDir, String) {
 #[test]
 fn an_earlier_evaluation_measures_that_state() {
     let (_dir, path) = file("stepped.cadir.json", stepped());
-    let current = run(&[&path, "--json"]);
-    assert_eq!(current.code, 0, "{}", current.stderr);
+    let current = succeeded(&[&path, "--json"]);
     assert!(current.stderr.is_empty(), "{}", current.stderr);
     let current = json_at(&current);
     assert_volume(&current, 2000.0);
     assert!(current["measure"].get("state").is_none(), "{current}");
 
-    let step1 = run(&[&path, "--evaluation", "step1", "--json"]);
-    assert_eq!(step1.code, 0, "{}", step1.stderr);
+    let step1 = succeeded(&[&path, "--evaluation", "step1", "--json"]);
     assert!(step1.stderr.is_empty(), "{}", step1.stderr);
     let step1 = json_at(&step1);
     assert_volume(&step1, 1000.0);
     assert_state(&step1, "evaluation", STEP1, SCOPE, "current");
 
-    let text = run(&[&path, "--evaluation", STEP1]);
-    assert_eq!(text.code, 0, "{}", text.stderr);
+    let text = succeeded(&[&path, "--evaluation", STEP1]);
     assert_eq!(
         text.stdout.lines().next(),
         Some(format!(
@@ -460,8 +443,7 @@ fn an_earlier_evaluation_measures_that_state() {
         .as_deref()
     );
 
-    let tsv = run(&[&path, "--evaluation", "step1", "--tsv"]);
-    assert_eq!(tsv.code, 0, "{}", tsv.stderr);
+    let tsv = succeeded(&[&path, "--evaluation", "step1", "--tsv"]);
     assert!(!tsv.stdout.contains("state:"), "{}", tsv.stdout);
     let mut lines = tsv.stdout.lines();
     let header: Vec<&str> = lines.next().expect("header").split('\t').collect();
@@ -480,8 +462,7 @@ fn an_earlier_evaluation_measures_that_state() {
 #[test]
 fn a_delta_evaluation_composes_its_base() {
     let (_dir, path) = file("delta.cadir.json", stepped());
-    let ran = run(&[&path, "--evaluation", "delta", "--json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let ran = succeeded(&[&path, "--evaluation", "delta", "--json"]);
     assert!(ran.stderr.is_empty(), "{}", ran.stderr);
     let report = json_at(&ran);
     assert_volume(&report, 3000.0);
@@ -491,8 +472,7 @@ fn a_delta_evaluation_composes_its_base() {
 #[test]
 fn a_stored_configuration_measures_its_geometry() {
     let (_dir, path) = file("configured.cadir.json", configured());
-    let ran = run(&[&path, "--config", "ConfigB", "--json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let ran = succeeded(&[&path, "--config", "ConfigB", "--json"]);
     assert!(!ran.stderr.contains("warning:"), "{}", ran.stderr);
     let report = json_at(&ran);
     assert_volume(&report, 3000.0);
@@ -502,8 +482,7 @@ fn a_stored_configuration_measures_its_geometry() {
 #[test]
 fn a_configuration_without_a_stored_state_is_stale() {
     let (_dir, path) = file("stale-config.cadir.json", configured());
-    let kept = run(&[&path, "--config", "ConfigStale", "--json"]);
-    assert_eq!(kept.code, 0, "{}", kept.stderr);
+    let kept = succeeded(&[&path, "--config", "ConfigStale", "--json"]);
     assert!(
         kept.stderr.contains(&format!(
             "warning: measured state {STALE} has status stale; geometry may not reflect the selected state"
@@ -529,8 +508,7 @@ fn a_configuration_without_a_stored_state_is_stale() {
 #[test]
 fn reject_stale_reads_the_current_states() {
     let (_current_dir, current) = file("current.cadir.json", scoped(EvaluationStatus::Current));
-    let accepted = run(&[&current, "--reject-stale", "--json"]);
-    assert_eq!(accepted.code, 0, "{}", accepted.stderr);
+    let accepted = succeeded(&[&current, "--reject-stale", "--json"]);
     let accepted = json_at(&accepted);
     assert_volume(&accepted, 1000.0);
     assert!(accepted["measure"].get("state").is_none(), "{accepted}");
@@ -550,85 +528,60 @@ fn reject_stale_reads_the_current_states() {
         "plain.cadir.json",
         cadmpeg_ir::examples::unit_cube().expect("unit cube"),
     );
-    let plain = run(&[&plain, "--reject-stale", "--json"]);
-    assert_eq!(plain.code, 0, "{}", plain.stderr);
+    let plain = succeeded(&[&plain, "--reject-stale", "--json"]);
     assert!(json_at(&plain)["measure"].get("state").is_none());
 }
 
 #[test]
 fn selectors_reject_empty_unknown_and_ambiguous_ids() {
     let (_dir, path) = file("selectors.cadir.json", stepped());
-    let empty = run(&[&path, "--evaluation", ""]);
-    assert_eq!(empty.code, 2, "{}", empty.stderr);
-    assert!(
-        empty.stderr.contains("--evaluation is empty"),
-        "{}",
-        empty.stderr
+    assert_refused(
+        &["measure", &path, "--evaluation", ""],
+        &["--evaluation is empty"],
     );
-    let missing = run(&[&path, "--evaluation", "missing"]);
-    assert_eq!(missing.code, 2, "{}", missing.stderr);
-    assert!(
-        missing.stderr.contains("no evaluation matches \"missing\""),
-        "{}",
-        missing.stderr
+    assert_refused(
+        &["measure", &path, "--evaluation", "missing"],
+        &["no evaluation matches \"missing\""],
     );
-    let ambiguous = run(&[&path, "--evaluation", "t"]);
-    assert_eq!(ambiguous.code, 2, "{}", ambiguous.stderr);
-    assert!(
-        ambiguous.stderr.contains("ambiguous evaluation \"t\""),
-        "{}",
-        ambiguous.stderr
+    assert_refused(
+        &["measure", &path, "--evaluation", "t"],
+        &["ambiguous evaluation \"t\"", "#left", "#right"],
     );
-    assert!(ambiguous.stderr.contains("#left"), "{}", ambiguous.stderr);
-    assert!(ambiguous.stderr.contains("#right"), "{}", ambiguous.stderr);
 
-    let left = run(&[&path, "--evaluation", "left", "--json"]);
-    assert_eq!(left.code, 0, "{}", left.stderr);
+    let left = succeeded(&[&path, "--evaluation", "left", "--json"]);
     assert_volume(&json_at(&left), 1000.0);
 
-    let conflict = run(&[
-        "missing.cadir.json",
-        "--evaluation",
-        "step1",
-        "--config",
-        "Base",
-    ]);
-    assert_eq!(conflict.code, 2, "{}", conflict.stderr);
-    assert!(
-        conflict.stderr.contains("cannot be used with"),
-        "{}",
-        conflict.stderr
+    assert_refused(
+        &[
+            "measure",
+            "missing.cadir.json",
+            "--evaluation",
+            "step1",
+            "--config",
+            "Base",
+        ],
+        &["cannot be used with"],
     );
-    let scope_alone = run(&["missing.cadir.json", "--scope", "Block"]);
-    assert_eq!(scope_alone.code, 2, "{}", scope_alone.stderr);
-    assert!(
-        scope_alone.stderr.contains("config"),
-        "{}",
-        scope_alone.stderr
+    assert_refused(
+        &["measure", "missing.cadir.json", "--scope", "Block"],
+        &["config"],
     );
 }
 
 #[test]
 fn scope_selects_one_configuration_among_two_scopes() {
     let (_dir, path) = file("scopes.cadir.json", two_scopes());
-    let ambiguous = run(&[&path, "--config", "Wide"]);
-    assert_eq!(ambiguous.code, 2, "{}", ambiguous.stderr);
-    assert!(
-        ambiguous
-            .stderr
-            .contains("ambiguous configuration \"Wide\""),
-        "{}",
-        ambiguous.stderr
+    assert_refused(
+        &["measure", &path, "--config", "Wide"],
+        &["ambiguous configuration \"Wide\""],
     );
-    let bracket = run(&[&path, "--config", "Wide", "--scope", "Bracket", "--json"]);
-    assert_eq!(bracket.code, 0, "{}", bracket.stderr);
+    let bracket = succeeded(&[&path, "--config", "Wide", "--scope", "Bracket", "--json"]);
     assert!(!bracket.stderr.contains("warning:"), "{}", bracket.stderr);
     let report = json_at(&bracket);
     assert_volume(&report, 1000.0);
     assert_state(&report, "configuration", BRACKET_WIDE, BRACKET, "current");
 
-    let block = run(&[&path, "--config", "Wide", "--scope", "block", "--json"]);
-    assert_eq!(block.code, 0, "{}", block.stderr);
+    let block = succeeded(&[&path, "--config", "Wide", "--scope", "block", "--json"]);
     assert_state(
         &json_at(&block),
         "configuration",
@@ -637,20 +590,11 @@ fn scope_selects_one_configuration_among_two_scopes() {
         "current",
     );
 
-    let empty_scope = run(&[&path, "--config", "Wide", "--scope", ""]);
-    assert_eq!(empty_scope.code, 2, "{}", empty_scope.stderr);
-    assert!(
-        empty_scope.stderr.contains("--scope is empty"),
-        "{}",
-        empty_scope.stderr
+    assert_refused(
+        &["measure", &path, "--config", "Wide", "--scope", ""],
+        &["--scope is empty"],
     );
-    let empty_config = run(&[&path, "--config", ""]);
-    assert_eq!(empty_config.code, 2, "{}", empty_config.stderr);
-    assert!(
-        empty_config.stderr.contains("--config is empty"),
-        "{}",
-        empty_config.stderr
-    );
+    assert_refused(&["measure", &path, "--config", ""], &["--config is empty"]);
 }
 
 #[test]
@@ -678,8 +622,7 @@ fn an_empty_current_state_reports_none() {
         .configurations
         .push(configuration("other", &scope, "Other"));
     let (_dir, path) = file("empty-current.cadir.json", ir);
-    let ran = run(&[&path, "--config", "Other", "--json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let ran = succeeded(&[&path, "--config", "Other", "--json"]);
     assert!(ran.stderr.contains("has status none"), "{}", ran.stderr);
     let report = json_at(&ran);
     assert_volume(&report, 1000.0);
@@ -717,15 +660,6 @@ fn assert_chain(body: &Value, chain: &[&str]) {
         .map(|step| step.as_str().expect("occurrence"))
         .collect();
     assert_eq!(listed, chain);
-}
-
-fn translation(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("translation")
 }
 
 fn occurrence_path(occurrence: &OccurrenceId) -> OccurrencePath {
@@ -934,8 +868,7 @@ fn an_active_stale_state_is_not_replaced_by_an_earlier_step() {
         stale_active(&["f1", "f2"], &["f1"]),
     );
     let base = "test:measure:configuration#base";
-    let ran = run(&[&path, "--config", "Base", "--json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let ran = succeeded(&[&path, "--config", "Base", "--json"]);
     assert!(
         ran.stderr.contains(&format!(
             "warning: measured state {base} has status stale; geometry may not reflect the selected state"
@@ -959,8 +892,7 @@ fn two_earlier_steps_do_not_make_an_active_stale_state_ambiguous() {
         "stale-active-two.cadir.json",
         stale_active(&["f1", "f1b", "f2"], &["f1", "f1b"]),
     );
-    let ran = run(&[&path, "--config", "Base", "--json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let ran = succeeded(&[&path, "--config", "Base", "--json"]);
     let report = json_at(&ran);
     assert_volume(&report, 1000.0);
     assert_state(
@@ -975,8 +907,7 @@ fn two_earlier_steps_do_not_make_an_active_stale_state_ambiguous() {
 #[test]
 fn an_inactive_stale_final_state_is_not_replaced_by_an_earlier_step() {
     let (_dir, path) = file("stale-final.cadir.json", inactive_stale_final());
-    let ran = run(&[&path, "--config", "ConfigB", "--json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let ran = succeeded(&[&path, "--config", "ConfigB", "--json"]);
     assert!(ran.stderr.contains("has status stale"), "{}", ran.stderr);
     let report = json_at(&ran);
     assert_volume(&report, 3000.0);
@@ -992,10 +923,10 @@ fn an_inactive_stale_final_state_is_not_replaced_by_an_earlier_step() {
 fn configuration_poses_move_instances_and_the_occurrence() {
     let (mut ir, root, occurrence) = placed_cube();
     let mut content = current_content();
-    content
-        .delta
-        .poses
-        .insert(occurrence_path(&occurrence), Some(translation(20.0)));
+    content.delta.poses.insert(
+        occurrence_path(&occurrence),
+        Some(translation(20.0, 0.0, 0.0)),
+    );
     ir.design
         .configurations
         .push(configuration("shifted", &root, "Shifted"));
@@ -1011,14 +942,13 @@ fn configuration_poses_move_instances_and_the_occurrence() {
     let occurrence = occurrence.as_str().to_owned();
     let (_dir, path) = file("posed.cadir.json", ir);
     let config = "test:measure:configuration#shifted";
-    let instances = run(&[&path, "--config", "Shifted", "--instances", "--json"]);
-    assert_eq!(instances.code, 0, "{}", instances.stderr);
+    let instances = succeeded(&[&path, "--config", "Shifted", "--instances", "--json"]);
     let instances = json_at(&instances);
     assert_state(&instances, "configuration", config, &root, "current");
     let body = super::only_body(&instances);
     assert_chain(body, &[&occurrence]);
     assert_centroid(body, [25.0, 5.0, 5.0]);
-    let occurrence_row = run(&[
+    let occurrence_row = succeeded(&[
         &path,
         "--config",
         "Shifted",
@@ -1026,7 +956,6 @@ fn configuration_poses_move_instances_and_the_occurrence() {
         &occurrence,
         "--json",
     ]);
-    assert_eq!(occurrence_row.code, 0, "{}", occurrence_row.stderr);
     let occurrence_row = json_at(&occurrence_row);
     assert_centroid(super::only_body(&occurrence_row), [25.0, 5.0, 5.0]);
 }
@@ -1039,7 +968,7 @@ fn configuration_overrides_move_and_suppress_instances() {
     moved.overrides.occurrences.insert(
         occurrence.clone(),
         OccurrenceOverride {
-            transform: Some(translation(30.0)),
+            transform: Some(translation(30.0, 0.0, 0.0)),
             ..OccurrenceOverride::default()
         },
     );
@@ -1067,14 +996,13 @@ fn configuration_overrides_move_and_suppress_instances() {
     let occurrence = occurrence.as_str().to_owned();
     let (_dir, path) = file("overrides.cadir.json", ir);
     let moved_id = "test:measure:configuration#moved";
-    let instances = run(&[&path, "--config", "MovedCfg", "--instances", "--json"]);
-    assert_eq!(instances.code, 0, "{}", instances.stderr);
+    let instances = succeeded(&[&path, "--config", "MovedCfg", "--instances", "--json"]);
     let instances = json_at(&instances);
     assert_state(&instances, "configuration", moved_id, &root, "current");
     let body = super::only_body(&instances);
     assert_chain(body, &[&occurrence]);
     assert_centroid(body, [35.0, 5.0, 5.0]);
-    let occurrence_row = run(&[
+    let occurrence_row = succeeded(&[
         &path,
         "--config",
         "MovedCfg",
@@ -1082,12 +1010,10 @@ fn configuration_overrides_move_and_suppress_instances() {
         &occurrence,
         "--json",
     ]);
-    assert_eq!(occurrence_row.code, 0, "{}", occurrence_row.stderr);
     let occurrence_row = json_at(&occurrence_row);
     assert_centroid(super::only_body(&occurrence_row), [35.0, 5.0, 5.0]);
 
-    let suppressed = run(&[&path, "--config", "SuppressedCfg", "--instances", "--json"]);
-    assert_eq!(suppressed.code, 0, "{}", suppressed.stderr);
+    let suppressed = succeeded(&[&path, "--config", "SuppressedCfg", "--instances", "--json"]);
     let suppressed_report = json_at(&suppressed);
     assert!(
         suppressed_report["measure"]["bodies"]
@@ -1103,7 +1029,7 @@ fn configuration_overrides_move_and_suppress_instances() {
         &root,
         "current",
     );
-    let still = run(&[
+    let still = succeeded(&[
         &path,
         "--config",
         "SuppressedCfg",
@@ -1111,17 +1037,15 @@ fn configuration_overrides_move_and_suppress_instances() {
         &occurrence,
         "--json",
     ]);
-    assert_eq!(still.code, 0, "{}", still.stderr);
     let still = json_at(&still);
     assert_centroid(super::only_body(&still), [5.0, 5.0, 5.0]);
 
-    let eval_moved = run(&[&path, "--evaluation", "moved", "--instances", "--json"]);
-    assert_eq!(eval_moved.code, 0, "{}", eval_moved.stderr);
+    let eval_moved = succeeded(&[&path, "--evaluation", "moved", "--instances", "--json"]);
     let eval_moved = json_at(&eval_moved);
     assert_centroid(super::only_body(&eval_moved), [35.0, 5.0, 5.0]);
 
-    let eval_suppressed = run(&[&path, "--evaluation", "suppressed", "--instances", "--json"]);
-    assert_eq!(eval_suppressed.code, 0, "{}", eval_suppressed.stderr);
+    let eval_suppressed =
+        succeeded(&[&path, "--evaluation", "suppressed", "--instances", "--json"]);
     let eval_suppressed = json_at(&eval_suppressed);
     assert!(
         eval_suppressed["measure"]["bodies"]
@@ -1153,12 +1077,16 @@ fn an_evaluation_restores_occurrence_membership() {
     own(
         &mut ir,
         &root,
-        Occurrence::new(occ_a.clone(), comp_a.clone(), Some(translation(10.0))),
+        Occurrence::new(
+            occ_a.clone(),
+            comp_a.clone(),
+            Some(translation(10.0, 0.0, 0.0)),
+        ),
     );
     own(
         &mut ir,
         &root,
-        Occurrence::new(occ_b.clone(), comp_b, Some(translation(100.0))),
+        Occurrence::new(occ_b.clone(), comp_b, Some(translation(100.0, 0.0, 0.0))),
     );
     ir.model
         .occurrences
@@ -1188,20 +1116,18 @@ fn an_evaluation_restores_occurrence_membership() {
     let occ_b = occ_b.as_str().to_owned();
     let occ_p = occ_p.as_str().to_owned();
     let (_dir, path) = file("members.cadir.json", ir);
-    let current = run(&[&path, "--instances", "--json"]);
-    assert_eq!(current.code, 0, "{}", current.stderr);
+    let current = succeeded(&[&path, "--instances", "--json"]);
     let current = json_at(&current);
     let current_body = super::only_body(&current);
     assert_centroid(current_body, [100.0, 5.0, 5.0]);
     assert_chain(current_body, &[&occ_b, &occ_p]);
-    let before = run(&[
+    let before = succeeded(&[
         &path,
         "--evaluation",
         "before_move",
         "--instances",
         "--json",
     ]);
-    assert_eq!(before.code, 0, "{}", before.stderr);
     let before_report = json_at(&before);
     assert_state(
         &before_report,
@@ -1268,8 +1194,7 @@ fn a_configuration_fallback_keeps_another_scopes_body() {
         EvaluationStatus::Current,
     ));
     let (_dir, path) = file("fallback-scope.cadir.json", ir);
-    let ran = run(&[&path, "--config", "Wide", "--scope", "Bracket", "--json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let ran = succeeded(&[&path, "--config", "Wide", "--scope", "Bracket", "--json"]);
     assert!(!ran.stderr.contains("warning:"), "{}", ran.stderr);
     let report = json_at(&ran);
     assert_volume(&report, 1000.0);
@@ -1289,8 +1214,7 @@ fn a_contentless_stale_configuration_keeps_its_status() {
 
 fn assert_contentless(status: EvaluationStatus, word: &str) {
     let (_dir, path) = file("contentless.cadir.json", content_less(status));
-    let ran = run(&[&path, "--config", "ConfigB", "--json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let ran = succeeded(&[&path, "--config", "ConfigB", "--json"]);
     assert!(
         ran.stderr.contains(&format!(
             "warning: measured state {WIDE} has status {word}; geometry may not reflect the selected state"
@@ -1362,8 +1286,7 @@ fn a_configuration_suppressing_the_tail_feature_measures_its_terminal_evaluation
     )];
     let scope_str = scope.as_str().to_owned();
     let (_dir, path) = file("suppressed-tail.cadir.json", ir);
-    let ran = run(&[&path, "--config", "Short", "--reject-stale", "--json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let ran = succeeded(&[&path, "--config", "Short", "--reject-stale", "--json"]);
     assert!(!ran.stderr.contains("warning:"), "{}", ran.stderr);
     let report = json_at(&ran);
     assert_volume(&report, 1000.0);
@@ -1374,15 +1297,13 @@ fn a_configuration_suppressing_the_tail_feature_measures_its_terminal_evaluation
         &scope_str,
         "current",
     );
-    let faces = run(&[&path, "--config", "Short", "--faces", "--json"]);
-    assert_eq!(faces.code, 0, "{}", faces.stderr);
+    let faces = succeeded(&[&path, "--config", "Short", "--faces", "--json"]);
     let faces = json_at(&faces);
     assert_eq!(
         faces["measure"]["faces"].as_array().expect("faces").len(),
         6
     );
-    let edges = run(&[&path, "--config", "Short", "--edges", "--json"]);
-    assert_eq!(edges.code, 0, "{}", edges.stderr);
+    let edges = succeeded(&[&path, "--config", "Short", "--edges", "--json"]);
     let edges = json_at(&edges);
     assert_eq!(
         edges["measure"]["edges"].as_array().expect("edges").len(),
@@ -1393,13 +1314,11 @@ fn a_configuration_suppressing_the_tail_feature_measures_its_terminal_evaluation
 #[test]
 fn a_stale_current_state_warns_when_measured_as_loaded() {
     let (_current_dir, current) = file("current.cadir.json", scoped(EvaluationStatus::Current));
-    let quiet = run(&[&current, "--json"]);
-    assert_eq!(quiet.code, 0, "{}", quiet.stderr);
+    let quiet = succeeded(&[&current, "--json"]);
     assert!(!quiet.stderr.contains("warning:"), "{}", quiet.stderr);
 
     let (_stale_dir, stale) = file("stale.cadir.json", scoped(EvaluationStatus::Stale));
-    let warned = run(&[&stale, "--json"]);
-    assert_eq!(warned.code, 0, "{}", warned.stderr);
+    let warned = succeeded(&[&stale, "--json"]);
     assert!(
         warned.stderr.contains(&format!(
             "warning: the current state of {SCOPE} has status stale; the measured geometry may \
@@ -1432,15 +1351,13 @@ fn reject_stale_refuses_a_document_without_design_records() {
 fn an_evaluation_with_fewer_bodies_than_the_document_is_noted() {
     let path = crate::support::corpus("freecad_fcstd/fixtures/core_operations.FCStd");
     let path = path.to_str().expect("utf-8 path");
-    let document = run(&[path, "--json"]);
-    assert_eq!(document.code, 0, "{}", document.stderr);
+    let document = succeeded(&[path, "--json"]);
     let document_bodies = json_at(&document)["measure"]["bodies"]
         .as_array()
         .expect("bodies")
         .len();
 
-    let state = run(&[path, "--evaluation", "HoleBase.Shape.brp", "--json"]);
-    assert_eq!(state.code, 0, "{}", state.stderr);
+    let state = succeeded(&[path, "--evaluation", "HoleBase.Shape.brp", "--json"]);
     let report = json_at(&state);
     let state_bodies = report["measure"]["bodies"]
         .as_array()

@@ -8,17 +8,16 @@ mod occurrence_limits;
 
 use cadmpeg_test_support::EditableDecodeResult;
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::products::{self, Occurrence, ProductDefinition};
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::{decode_inline, export};
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_inline, export, written_record};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::has_loss;
+use crate::test_support::{assert_valid, reports_loss};
+use crate::StepSchema;
 
 /// Whether the root definition lists `occurrence` among its occurrences.
 fn owned_by_root(ir: &CadIr, occurrence: &Occurrence) -> bool {
@@ -102,17 +101,8 @@ fn product_descriptions_transfer_from_product_and_definition() {
         unstated: None,
         active: None,
     }];
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write described product");
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode described product");
+    let output = written_step(&ir, StepSchema::Ap242Edition3).0;
+    let roundtrip = decode_source(output);
     assert_eq!(
         roundtrip.ir().model.product_definitions[0]
             .description
@@ -170,16 +160,13 @@ fn product_definition_views_keep_distinct_prototypes_and_metadata() {
     assert!(prototypes
         .iter()
         .all(|id| id.as_str().contains("-definition-")));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 pub(crate) fn decode_builds_product_occurrences_with_relative_placement() {
     let bytes = include_bytes!("../../../tests/fixtures/ap242_assembly.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode AP242 assembly");
+    let result = decode_source(bytes);
 
     assert_eq!(result.ir().model.product_definitions.len(), 2);
     assert_eq!(result.ir().model.occurrences.len(), 1);
@@ -194,20 +181,10 @@ pub(crate) fn decode_builds_product_occurrences_with_relative_placement() {
     assert_eq!(child.transform.unwrap().rows()[0][3], 25.0);
     assert_eq!(child.transform.unwrap().rows()[1][3], 0.0);
     assert_eq!(child.transform.unwrap().rows()[2][3], 0.0);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 
-    let mut output = Vec::new();
-    write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write product graph");
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written product graph");
+    let output = written_step(result.ir(), StepSchema::Ap242Edition3).0;
+    let roundtrip = decode_source(output);
     assert_eq!(roundtrip.ir().model.product_definitions.len(), 2);
     assert_eq!(roundtrip.ir().model.occurrences.len(), 1);
     let child = roundtrip
@@ -223,18 +200,12 @@ pub(crate) fn decode_builds_product_occurrences_with_relative_placement() {
 
 #[test]
 fn occurrence_transform_direction_follows_relationship_endpoints() {
-    let source = String::from_utf8(include_bytes!(
-        "../../../tests/fixtures/ap242_assembly.p21"
-    )
-    .to_vec())
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_assembly.p21")
     .replace(
         "#37=(REPRESENTATION_RELATIONSHIP('','',#23,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
         "#37=(REPRESENTATION_RELATIONSHIP('','',#22,#23) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode endpoint-reversed assembly relationship");
+    let result = decode_source(source);
 
     let child = result
         .ir()
@@ -244,19 +215,16 @@ fn occurrence_transform_direction_follows_relationship_endpoints() {
         .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
         .expect("placed child occurrence");
     assert_eq!(child.transform.unwrap().rows()[0][3], -25.0);
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::NauoPlacementUnresolved.kind()
-            && loss.message.contains("NAUO #12")
-    }));
+    assert!(!has_loss(
+        &result.report().losses,
+        StepLossCode::NauoPlacementUnresolved.kind(),
+        &["NAUO #12"]
+    ));
 }
 
 #[test]
 fn ps02_item_defined_transform_items_follow_relationship_endpoint_contexts() {
-    let decode_fixture = |bytes: &[u8]| {
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode PS-02 fixture")
-    };
+    let decode_fixture = |bytes: &[u8]| decode_source(bytes);
 
     let child_to_parent = decode_fixture(include_bytes!(
         "tests/data/ps02_child_to_parent_transform.p21"
@@ -295,11 +263,7 @@ fn ps02_item_defined_transform_items_follow_relationship_endpoint_contexts() {
 
 #[test]
 fn occurrence_transform_requires_direct_definition_representation_endpoints() {
-    let source = String::from_utf8(include_bytes!(
-        "../../../tests/fixtures/ap242_assembly.p21"
-    )
-    .to_vec())
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_assembly.p21")
     .replace(
         "#37=(REPRESENTATION_RELATIONSHIP('','',#23,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
         "#37=(REPRESENTATION_RELATIONSHIP('','',#40,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());",
@@ -308,9 +272,7 @@ fn occurrence_transform_requires_direct_definition_representation_endpoints() {
         "ENDSEC;\nEND-ISO-10303-21;",
         "#40=SHAPE_REPRESENTATION('placed child',(),#21);\n#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#40);\nENDSEC;\nEND-ISO-10303-21;",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode bridge-only shape representation");
+    let result = decode_source(source);
 
     let child = result
         .ir()
@@ -329,23 +291,16 @@ fn occurrence_transform_requires_direct_definition_representation_endpoints() {
 
 #[test]
 fn occurrence_transform_accepts_cartesian_operator_endpoints() {
-    let source =
-        String::from_utf8(include_bytes!("../../../tests/fixtures/ap242_assembly.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#34=AXIS2_PLACEMENT_3D('',#30,#32,#33);",
-                "#34=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#33,$,#30,1.,#32);",
-            )
-            .replace(
-                "#35=AXIS2_PLACEMENT_3D('',#31,#32,#33);",
-                "#35=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#33,$,#31,1.,#32);",
-            );
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.into_bytes()),
-            &DecodeOptions::default(),
+    let source = include_str!("../../../tests/fixtures/ap242_assembly.p21")
+        .replace(
+            "#34=AXIS2_PLACEMENT_3D('',#30,#32,#33);",
+            "#34=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#33,$,#30,1.,#32);",
         )
-        .expect("decode operator-based occurrence transform");
+        .replace(
+            "#35=AXIS2_PLACEMENT_3D('',#31,#32,#33);",
+            "#35=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#33,$,#31,1.,#32);",
+        );
+    let result = decode_source(source.into_bytes());
 
     let child = result
         .ir()
@@ -384,74 +339,84 @@ fn unresolved_occurrence_transform_is_reported_as_error() {
     }));
 }
 
+/// Decodes `input` and checks that the placement of usage `#usage` stays
+/// opaque: no occurrence is admitted, one warning names the usage and each of
+/// `named`, and `opaque` are the records kept with their source bytes.
+#[track_caller]
+fn assert_placement_left_opaque(
+    input: &[u8],
+    usage: u32,
+    named: &[&str],
+    opaque: [&str; 3],
+) -> EditableDecodeResult {
+    let result = EditableDecodeResult::from(decode_source(input));
+    let usage = format!("#{usage}");
+    assert!(
+        !result
+            .ir()
+            .model
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.id.as_str().contains(&usage)),
+        "ambiguous occurrence must not be admitted"
+    );
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.severity == cadmpeg_ir::report::Severity::Warning
+            && loss.message.contains(&format!("NAUO {usage}"))
+            && named.iter().all(|text| loss.message.contains(text))
+            && loss.message.contains("no neutral occurrence was admitted")
+            && loss.message.contains("remain opaque")
+    }));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
+
+    let unknowns = result.ir().native_unknowns("step").unwrap();
+    let (stubs, unknown_ids): (std::collections::BTreeSet<_>, std::collections::BTreeSet<_>) =
+        unknowns
+            .iter()
+            .map(|record| record.id.as_str())
+            .partition(|id| id.starts_with("step:source:part#"));
+    // The usage given up for its ambiguous placements is one part.
+    assert_eq!(stubs.len(), 1);
+    assert_eq!(unknown_ids, std::collections::BTreeSet::from(opaque));
+    for id in &unknown_ids {
+        let retained = result
+            .source_fidelity()
+            .retained_record(id)
+            .expect("ambiguous placement source record is retained");
+        assert_eq!(
+            retained.data(),
+            Some(
+                &input[usize::try_from(retained.offset()).expect("retained offset fits memory")
+                    ..usize::try_from(retained.offset() + retained.byte_len())
+                        .expect("retained end fits memory")]
+            )
+        );
+    }
+    result
+}
+
 #[test]
 fn ps07_duplicate_context_placements_remain_opaque_in_any_order() {
     for input in [
         include_bytes!("tests/data/ps07_duplicate_context_placement_first.p21").as_slice(),
         include_bytes!("tests/data/ps07_duplicate_context_placement_reordered.p21").as_slice(),
     ] {
-        let result = EditableDecodeResult::from(
-            StepCodec::default()
-                .decode(&mut Cursor::new(input), &DecodeOptions::default())
-                .expect("decode PS-07 fixture"),
-        );
-        let occurrence = result
-            .ir()
-            .model
-            .occurrences
-            .iter()
-            .find(|occurrence| occurrence.id.as_str().contains("#12"));
-        assert!(
-            occurrence.is_none(),
-            "ambiguous occurrence must not be admitted"
-        );
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss.severity == cadmpeg_ir::report::Severity::Warning
-                && loss.message.contains("NAUO #12")
-                && loss.message.contains("#38")
-                && loss.message.contains("#43")
-                && loss.message.contains("no neutral occurrence was admitted")
-                && loss.message.contains("remain opaque")
-        }));
-        assert!(!result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
-        let unknowns = result.ir().native_unknowns("step").unwrap();
-        let (stubs, unknown_ids): (std::collections::BTreeSet<_>, std::collections::BTreeSet<_>) =
-            unknowns
-                .iter()
-                .map(|record| record.id.as_str())
-                .partition(|id| id.starts_with("step:source:part#"));
-        // The usage given up for its ambiguous placements is one part.
-        assert_eq!(stubs.len(), 1);
-        assert_eq!(
-            unknown_ids,
-            std::collections::BTreeSet::from([
+        let result = assert_placement_left_opaque(
+            input,
+            12,
+            &["#38", "#43"],
+            [
                 "step:data:context_dependent_shape_representation#38",
                 "step:data:context_dependent_shape_representation#43",
                 "step:data:next_assembly_usage_occurrence#12",
-            ])
+            ],
         );
-        for id in &unknown_ids {
-            let retained = result
-                .source_fidelity()
-                .retained_record(id)
-                .expect("ambiguous placement source record is retained");
-            assert_eq!(
-                retained.data(),
-                Some(
-                    &input[usize::try_from(retained.offset()).expect("retained offset fits memory")
-                        ..usize::try_from(retained.offset() + retained.byte_len())
-                            .expect("retained end fits memory")]
-                )
-            );
-        }
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid(result.ir());
     }
 }
 
@@ -461,76 +426,28 @@ fn ps08_mixed_placement_mechanisms_remain_opaque_in_any_order() {
         include_bytes!("tests/data/ps08_mixed_placement_mechanisms_first.p21").as_slice(),
         include_bytes!("tests/data/ps08_mixed_placement_mechanisms_reordered.p21").as_slice(),
     ] {
-        let result = EditableDecodeResult::from(
-            StepCodec::default()
-                .decode(&mut Cursor::new(input), &DecodeOptions::default())
-                .expect("decode PS-08 fixture"),
-        );
-        assert!(result
-            .ir()
-            .model
-            .occurrences
-            .iter()
-            .all(|occurrence| !occurrence.id.as_str().contains("#12")));
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss.severity == cadmpeg_ir::report::Severity::Warning
-                && loss.message.contains("NAUO #12")
-                && loss
-                    .message
-                    .contains("resolved context-dependent and occurrence-owned mapped placements")
-                && loss.message.contains("#43")
-                && loss.message.contains("#54")
-                && loss.message.contains("no neutral occurrence was admitted")
-                && loss.message.contains("remain opaque")
-        }));
-        assert!(!result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
-        let unknowns = result.ir().native_unknowns("step").unwrap();
-        let (stubs, unknown_ids): (std::collections::BTreeSet<_>, std::collections::BTreeSet<_>) =
-            unknowns
-                .iter()
-                .map(|record| record.id.as_str())
-                .partition(|id| id.starts_with("step:source:part#"));
-        // The usage given up for its ambiguous placements is one part.
-        assert_eq!(stubs.len(), 1);
-        assert_eq!(
-            unknown_ids,
-            std::collections::BTreeSet::from([
+        let result = assert_placement_left_opaque(
+            input,
+            12,
+            &[
+                "resolved context-dependent and occurrence-owned mapped placements",
+                "#43",
+                "#54",
+            ],
+            [
                 "step:data:context_dependent_shape_representation#54",
                 "step:data:next_assembly_usage_occurrence#12",
                 "step:data:shape_definition_representation#43",
-            ])
+            ],
         );
-        for id in &unknown_ids {
-            let retained = result
-                .source_fidelity()
-                .retained_record(id)
-                .expect("competing placement source record is retained");
-            assert_eq!(
-                retained.data(),
-                Some(
-                    &input[usize::try_from(retained.offset()).expect("retained offset fits memory")
-                        ..usize::try_from(retained.offset() + retained.byte_len())
-                            .expect("retained end fits memory")]
-                )
-            );
-        }
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid(result.ir());
     }
 }
 
 #[test]
 pub(crate) fn decode_builds_occurrence_placement_from_mapped_item() {
     let bytes = include_bytes!("../../../tests/fixtures/ap242_mapped_assembly.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode mapped-item assembly");
+    let result = decode_source(bytes);
 
     let child = result
         .ir()
@@ -541,17 +458,12 @@ pub(crate) fn decode_builds_occurrence_placement_from_mapped_item() {
         .unwrap();
     assert_eq!(child.transform.unwrap().rows()[0][3], 40.0);
     assert_eq!(child.transform.unwrap().rows()[1][3], 5.0);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn complex_product_relationships_preserve_mapped_occurrence_placement() {
-    let source = String::from_utf8(include_bytes!(
-        "../../../tests/fixtures/ap242_mapped_assembly.p21"
-    )
-    .to_vec())
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_mapped_assembly.p21")
     .replace(
         "#7=PRODUCT_DEFINITION_SHAPE('','',#6);",
         "#7=(PRODUCT_DEFINITION_SHAPE('','',#6) PROPERTY_DEFINITION());",
@@ -576,9 +488,7 @@ fn complex_product_relationships_preserve_mapped_occurrence_placement() {
         "#40=MAPPED_ITEM('Mapped child',#39,#35);",
         "#40=(MAPPED_ITEM('Mapped child',#39,#35) REPRESENTATION_ITEM());",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex mapped-item assembly");
+    let result = decode_source(source);
 
     let child = result
         .ir()
@@ -593,15 +503,12 @@ fn complex_product_relationships_preserve_mapped_occurrence_placement() {
 
 #[test]
 fn conflicting_standalone_mapped_body_placements_are_not_overwritten() {
-    let source = String::from_utf8(include_bytes!("../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "ENDSEC;\nEND-ISO-10303-21;",
             "#70=CARTESIAN_POINT('',(20.,0.,0.));\n#71=CARTESIAN_POINT('',(40.,0.,0.));\n#72=AXIS2_PLACEMENT_3D('',#70,#9,#10);\n#73=AXIS2_PLACEMENT_3D('',#71,#9,#10);\n#74=REPRESENTATION_MAP(#27,#32);\n#75=MAPPED_ITEM('first',#74,#72);\n#76=MAPPED_ITEM('second',#74,#73);\nENDSEC;\nEND-ISO-10303-21;",
         );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode conflicting standalone body mappings");
+    let result = decode_source(source);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert!(result.ir().geometry.bodies[0].transform.is_none());
@@ -618,11 +525,7 @@ fn conflicting_standalone_mapped_body_placements_are_not_overwritten() {
 
 #[test]
 fn ps03_repeated_mapped_body_placements_require_one_cadir_transform() {
-    let decode_fixture = |bytes: &[u8]| {
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode PS-03 fixture")
-    };
+    let decode_fixture = |bytes: &[u8]| decode_source(bytes);
 
     let same_transform = decode_fixture(include_bytes!(
         "tests/data/ps03_repeated_mapped_placements_same_transform.p21"
@@ -659,70 +562,43 @@ fn ps03_repeated_mapped_body_placements_require_one_cadir_transform() {
 
 #[test]
 fn drawing_mapped_items_do_not_place_exact_bodies() {
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_vertex_loop.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_vertex_loop.p21")
     .replace(
         "ENDSEC;\nEND-ISO-10303-21;",
         "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=DRAUGHTING_MODEL('Drawing',(#22),#2);\nENDSEC;\nEND-ISO-10303-21;",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode drawing mapped item");
+    let result = decode_source(source);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert!(result.ir().geometry.bodies[0].transform.is_none());
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("MAPPED_ITEM #22 has no resolved body placement")
-    }));
+    assert!(!reports_loss(
+        result.report(),
+        "MAPPED_ITEM #22 has no resolved body placement"
+    ));
 }
 
 #[test]
 fn nested_drawing_mapped_items_do_not_place_exact_bodies() {
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_vertex_loop.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_vertex_loop.p21")
     .replace(
         "ENDSEC;\nEND-ISO-10303-21;",
         "#20=ITEM('camera mapping');\n#21=REPRESENTATION_MAP(#20,#19);\n#22=MAPPED_ITEM('',#21,#6);\n#23=GEOMETRIC_SET('Drawing items',(#22));\n#24=DRAUGHTING_MODEL('Drawing',(#23),#2);\nENDSEC;\nEND-ISO-10303-21;",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode nested drawing mapped item");
+    let result = decode_source(source);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert!(result.ir().geometry.bodies[0].transform.is_none());
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("MAPPED_ITEM #22 has no resolved body placement")
-    }));
+    assert!(!reports_loss(
+        result.report(),
+        "MAPPED_ITEM #22 has no resolved body placement"
+    ));
 }
 
 #[test]
 fn two_dimensional_mapping_does_not_change_body_placement() {
     let mut source = export(&unit_cube().expect("unit cube fixture is admitted"));
-    let representation_line = source
-        .lines()
-        .find(|line| line.contains("ADVANCED_BREP_SHAPE_REPRESENTATION("))
-        .expect("written body representation");
-    let representation = representation_line
-        .split_once('=')
-        .and_then(|(id, _)| id.trim().strip_prefix('#'))
-        .and_then(|id| id.parse::<u64>().ok())
-        .expect("body representation id");
-    let next_id = source
-        .lines()
-        .filter_map(|line| {
-            line.strip_prefix('#')
-                .and_then(|line| line.split_once('='))
-                .and_then(|(id, _)| id.trim().parse::<u64>().ok())
-        })
-        .max()
-        .expect("written STEP entity")
-        + 1;
+    let (_, representation, next_id) =
+        written_record(&source, "ADVANCED_BREP_SHAPE_REPRESENTATION");
     let origin_point = next_id;
     let origin_direction = next_id + 1;
     let origin = next_id + 2;
@@ -742,16 +618,14 @@ fn two_dimensional_mapping_does_not_change_body_placement() {
     let end = source.rfind("ENDSEC;").expect("STEP data section end");
     source.insert_str(end, &records);
 
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode 2D mapped presentation item");
+    let result = decode_source(source);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert!(result.ir().geometry.bodies[0].transform.is_none());
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("MAPPED_ITEM has no resolved body placement")
-    }));
+    assert!(!reports_loss(
+        result.report(),
+        "MAPPED_ITEM has no resolved body placement"
+    ));
 }
 
 #[test]
@@ -770,12 +644,7 @@ fn decode_builds_mapped_item_placement_from_canonical_cartesian_operator() {
         "#35=AXIS2_PLACEMENT_3D('',#31,#32,#33);",
         "#35=CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',#33,#36,#31,2.,#32);",
     );
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode canonical mapped-item assembly");
+    let result = decode_source(source.into_bytes());
 
     let child = result
         .ir()
@@ -792,16 +661,13 @@ fn decode_builds_mapped_item_placement_from_canonical_cartesian_operator() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn decode_builds_repeated_occurrence_placements_from_their_shape_representations() {
     let bytes = include_bytes!("../../../tests/fixtures/ap242_occurrence_mapped_assembly.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode occurrence-mapped assembly");
+    let result = decode_source(bytes);
 
     let mut children = result
         .ir()
@@ -828,8 +694,7 @@ fn decode_builds_repeated_occurrence_placements_from_their_shape_representations
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::OccurrencePlacementInferred.kind()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -906,8 +771,7 @@ fn decode_infers_unlinked_occurrence_placements_from_parent_shape_items() {
         "{}",
         inferred[0].message
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -916,9 +780,7 @@ fn ps09_parent_mapped_items_bind_by_child_definition_not_set_order() {
         include_bytes!("tests/data/ps09_unique_parent_items_first.p21").as_slice(),
         include_bytes!("tests/data/ps09_unique_parent_items_reordered.p21").as_slice(),
     ] {
-        let result = StepCodec::default()
-            .decode(&mut Cursor::new(input), &DecodeOptions::default())
-            .expect("decode PS-09 fixture");
+        let result = decode_source(input);
         let first = result
             .ir()
             .model
@@ -942,85 +804,29 @@ fn ps09_parent_mapped_items_bind_by_child_definition_not_set_order() {
             .losses
             .iter()
             .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid(result.ir());
     }
 }
 
 #[test]
 fn ps09_ambiguous_occurrence_owned_placements_remain_opaque() {
-    let input = include_bytes!("tests/data/ps09_ambiguous_occurrence_items.p21");
-    let result = EditableDecodeResult::from(
-        StepCodec::default()
-            .decode(&mut Cursor::new(input), &DecodeOptions::default())
-            .expect("decode PS-09 ambiguous occurrence fixture"),
-    );
-
-    assert!(!result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .any(|occurrence| occurrence.id.as_str().contains("#16")));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains("NAUO #16")
-            && loss.message.contains("occurrence-owned mapped")
-            && loss.message.contains("#47")
-            && loss.message.contains("#48")
-            && loss.message.contains("no neutral occurrence was admitted")
-            && loss.message.contains("remain opaque")
-    }));
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
-
-    let unknowns = result.ir().native_unknowns("step").unwrap();
-    let (stubs, unknown_ids): (std::collections::BTreeSet<_>, std::collections::BTreeSet<_>) =
-        unknowns
-            .iter()
-            .map(|record| record.id.as_str())
-            .partition(|id| id.starts_with("step:source:part#"));
-    // The usage given up for its ambiguous placements is one part.
-    assert_eq!(stubs.len(), 1);
-    assert_eq!(
-        unknown_ids,
-        std::collections::BTreeSet::from([
+    assert_placement_left_opaque(
+        include_bytes!("tests/data/ps09_ambiguous_occurrence_items.p21"),
+        16,
+        &["occurrence-owned mapped", "#47", "#48"],
+        [
             "step:data:next_assembly_usage_occurrence#16",
             "step:data:shape_definition_representation#47",
             "step:data:shape_definition_representation#48",
-        ])
+        ],
     );
-    for id in &unknown_ids {
-        let retained = result
-            .source_fidelity()
-            .retained_record(id)
-            .expect("ambiguous occurrence placement source record is retained");
-        assert_eq!(
-            retained.data(),
-            Some(
-                &input[usize::try_from(retained.offset()).expect("retained offset fits memory")
-                    ..usize::try_from(retained.offset() + retained.byte_len())
-                        .expect("retained end fits memory")]
-            )
-        );
-    }
 }
 
 #[test]
 fn unrelated_representation_mapping_does_not_place_an_occurrence() {
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "tests/data/ps05_unrelated_mapped_representation.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode PS-05 fixture");
+    let result = decode_source(include_bytes!(
+        "tests/data/ps05_unrelated_mapped_representation.p21"
+    ));
 
     let occurrence = result
         .ir()
@@ -1097,11 +903,7 @@ fn repeated_child_uses_without_owned_placements_remain_unresolved() {
 
 #[test]
 fn ps01_repeated_child_binding_requires_occurrence_identity() {
-    let decode_fixture = |bytes: &[u8]| {
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode PS-01 fixture")
-    };
+    let decode_fixture = |bytes: &[u8]| decode_source(bytes);
 
     let single = decode_fixture(include_bytes!(
         "tests/data/ps01_single_child_parent_mapping.p21"
@@ -1367,25 +1169,20 @@ fn product_definition_subtypes_preserve_assembly_occurrences() {
         .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
         .expect("subtype-backed child occurrence");
     assert!(owned_by_root(result.ir(), child));
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("NAUO #10 references an unresolved child definition")
-    }));
+    assert!(!reports_loss(
+        result.report(),
+        "NAUO #10 references an unresolved child definition"
+    ));
 }
 
 #[test]
 fn geometric_bounded_surface_representation_reaches_its_product() {
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_geometric_set.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_geometric_set.p21")
     .replace(
         "ENDSEC;\nEND-ISO-10303-21;",
         "#20=PRODUCT('P','bounded part','',());\n#21=PRODUCT_DEFINITION_FORMATION('','',#20);\n#22=APPLICATION_CONTEXT('mechanical design');\n#23=PRODUCT_DEFINITION_CONTEXT('part definition',#22,'design');\n#24=PRODUCT_DEFINITION('part','',#21,#23);\n#25=PRODUCT_DEFINITION_SHAPE('','',#24);\n#26=SHAPE_DEFINITION_REPRESENTATION(#25,#13);\nENDSEC;\nEND-ISO-10303-21;",
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode product-bound bounded surface");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().model.product_definitions.len(), 1);
     assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
@@ -1397,17 +1194,12 @@ fn geometric_bounded_surface_representation_reaches_its_product() {
 
 #[test]
 fn shape_representation_relationship_reaches_its_product_body() {
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_geometric_set.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_geometric_set.p21")
     .replace(
         "ENDSEC;\nEND-ISO-10303-21;",
         "#14=PRODUCT('P','related shape part','',());\n#15=PRODUCT_DEFINITION_FORMATION('','',#14);\n#16=APPLICATION_CONTEXT('mechanical design');\n#17=PRODUCT_DEFINITION_CONTEXT('part definition',#16,'design');\n#18=PRODUCT_DEFINITION('part','',#15,#17);\n#19=PRODUCT_DEFINITION_SHAPE('','',#18);\n#20=SHAPE_DEFINITION_REPRESENTATION(#19,#21);\n#21=SHAPE_REPRESENTATION('',(),#2);\n#22=SHAPE_REPRESENTATION_RELATIONSHIP('','',#21,#13);\nENDSEC;\nEND-ISO-10303-21;",
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode related shape representation");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().model.product_definitions.len(), 1);
     assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
@@ -1415,38 +1207,29 @@ fn shape_representation_relationship_reaches_its_product_body() {
         decoded.ir().model.product_definitions[0].bodies[0].as_str(),
         "step:data:body#13"
     );
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("has a shape representation with no committed topology body")
-    }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!reports_loss(
+        decoded.report(),
+        "has a shape representation with no committed topology body"
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn complex_shape_representation_relationship_inherits_references() {
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_geometric_set.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_geometric_set.p21")
     .replace(
         "ENDSEC;\nEND-ISO-10303-21;",
         "#14=PRODUCT('P','complex related shape part','',());\n#15=PRODUCT_DEFINITION_FORMATION('','',#14);\n#16=APPLICATION_CONTEXT('mechanical design');\n#17=PRODUCT_DEFINITION_CONTEXT('part definition',#16,'design');\n#18=PRODUCT_DEFINITION('part','',#15,#17);\n#19=PRODUCT_DEFINITION_SHAPE('','',#18);\n#20=SHAPE_DEFINITION_REPRESENTATION(#19,#21);\n#21=SHAPE_REPRESENTATION('',(),#2);\n#22=(REPRESENTATION_RELATIONSHIP('','',#21,#13) SHAPE_REPRESENTATION_RELATIONSHIP());\nENDSEC;\nEND-ISO-10303-21;",
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex related shape representation");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().model.product_definitions.len(), 1);
     assert_eq!(decoded.ir().model.product_definitions[0].bodies.len(), 1);
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("has a shape representation with no committed topology body")
-    }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!reports_loss(
+        decoded.report(),
+        "has a shape representation with no committed topology body"
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -1459,15 +1242,8 @@ fn decode_applies_canonical_cartesian_operator_to_mapped_body() {
     .expect("affine transform");
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].transform = Some(transform);
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write placed body");
-    let mut source = String::from_utf8(output).expect("STEP output is UTF-8");
+    let output = written_step(&ir, StepSchema::Ap214).0;
+    let mut source = output;
 
     let mapped_line = source
         .lines()
@@ -1524,12 +1300,7 @@ fn decode_applies_canonical_cartesian_operator_to_mapped_body() {
         ),
     );
 
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode mapped body with canonical operator");
+    let decoded = decode_source(source.into_bytes());
     assert_eq!(decoded.ir().geometry.bodies[0].transform, Some(transform));
 }
 
@@ -1557,9 +1328,7 @@ END-ISO-10303-21;"
                 "SHAPE_REPRESENTATION('parent',(#116),#2)",
             );
         }
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("assembly");
+        let decoded = decode_source(source);
         let parent = decoded
             .ir()
             .model
@@ -1586,9 +1355,7 @@ END-ISO-10303-21;"
 #[test]
 fn an_assembly_shape_with_no_body_of_its_own_is_not_reported() {
     let bytes = include_bytes!("../../../tests/fixtures/ap242_assembly.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode AP242 assembly");
+    let result = decode_source(bytes);
     let reported = |owner: &str| {
         result.report().losses.iter().any(|loss| {
             loss.message
