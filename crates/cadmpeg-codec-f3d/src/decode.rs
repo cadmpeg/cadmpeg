@@ -2468,6 +2468,11 @@ impl<'a> F3dDecodeSession<'a> {
             .extend(crate::design::decode::components::unbound_roots_loss(
                 &local_components,
             ));
+        crate::design::components::paths::mark_superseded(
+            &mut prereqs.design_component_occurrences,
+            &prereqs.design_component_paths,
+            &local_components,
+        );
         let bodies = finalize_path.component_bodies(
             &self.ir.geometry.bodies,
             !prereqs.design_body_members.is_empty()
