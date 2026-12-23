@@ -44,6 +44,7 @@ const NULL_KEY: &str = "00000000-0000-0000-0000-000000000000";
 /// Zero bytes between the occurrence key and the history state.
 const KEY_ZEROS: usize = run::HISTORY_STATE - run::ZERO_RUN_7;
 /// Most notes of one kind that each name their record.
+// resource-cap: MAX_REMOVE_NOTES = 4
 const MAX_REMOVE_NOTES: usize = 64;
 
 /// A `RemoveInstance` record.
