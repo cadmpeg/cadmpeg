@@ -615,9 +615,12 @@ fn a_record_with_another_operand_proves_nothing() {
     }));
     let others: [(&str, &dyn Fn(&mut Records)); 8] = [
         ("operand group", &|records| {
-            records
-                .design_construction_operand_groups
-                .push(group(0, 100, &[101], DesignOperandRole::BODIES_A));
+            records.design_construction_operand_groups.push(group(
+                0,
+                100,
+                &[101],
+                DesignOperandRole::BODIES_A,
+            ));
         }),
         ("body", &|records| {
             records.design_body_recipe_operands.push(body(None));
