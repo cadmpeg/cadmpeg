@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use super::shared_frames::marked_record_reference;
 
 mod owned_body_runs;
+pub(super) mod paste_groups;
 
 fn marked_u64_reference(bytes: &[u8], marker_offset: usize, marker_value: u8) -> Option<u64> {
     if bytes.get(marker_offset) != Some(&marker_value) {
@@ -861,6 +862,9 @@ pub(crate) const BODY_TO_COMPONENT_TYPE_GUID: &str = "56225BC7-69B7-446A-9AEA-6A
 pub(super) struct TimelineBodyOwner {
     record: u32,
     body_count: usize,
+    /// Offset of the first of the `body_count` counted references. Those of a
+    /// paste object name one body group for each pasted body.
+    groups_at: usize,
     reference_offset: u64,
     /// A same-index paired header closes the object's frame.
     paired: bool,
@@ -877,6 +881,12 @@ pub(super) struct TimelineBodyOwner {
 impl TimelineBodyOwner {
     pub(super) fn keeps_sources(&self) -> bool {
         self.keeps_sources
+    }
+
+    /// Whether this is the paste object `record`, whose owned scope states
+    /// the source and the copy of each pasted body.
+    pub(super) fn is_copy_paste(&self, record: u32) -> bool {
+        self.keeps_sources && self.record == record
     }
 }
 
@@ -1005,7 +1015,8 @@ fn parse_timeline_body_owner(
     if body_count == 0 {
         return None;
     }
-    let mut cursor = count_at + 4;
+    let groups_at = count_at + 4;
+    let mut cursor = groups_at;
     for _ in 0..body_count {
         crate::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
     }
@@ -1019,6 +1030,7 @@ fn parse_timeline_body_owner(
         TimelineBodyOwner {
             record,
             body_count,
+            groups_at,
             reference_offset,
             paired: end.is_some(),
             pastes,
@@ -1068,7 +1080,7 @@ struct PasteGuidPair {
     copy: String,
 }
 
-/// The GUID joins that name the source and the copy of each pasted body.
+/// The joins that name the source and the copy of each pasted body.
 #[derive(Default)]
 pub(super) struct PasteNodes {
     /// Browser-node GUID, in lower case, to the Design entity suffix of the
@@ -1077,6 +1089,8 @@ pub(super) struct PasteNodes {
     /// Body-presentation entity to the scene-node GUID it stores, in lower
     /// case.
     pub(super) copies: HashMap<u64, String>,
+    /// Body group to the source body that its one member selects.
+    pub(super) groups: HashMap<u64, DesignPasteSource>,
 }
 
 /// The source of each pasted body, in the order of the scope's body runs.
@@ -1172,8 +1186,8 @@ pub(super) fn timeline_owned_base_feature(
 /// Read the parallel parameter-body and body-entity runs of an owned scope.
 /// A paste object's scope also stores a GUID pair per body before its
 /// reference table; the source of each copy is read when the paste keeps its
-/// sources. Unread pairs or unresolved sources then leave the copy sources
-/// empty and give a loss.
+/// sources. Where the pairs do not name the sources, the body groups of the
+/// object do. Sources that neither names stay empty and give a loss.
 pub(super) fn exact_timeline_owned_base_feature(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,
@@ -1204,26 +1218,15 @@ pub(super) fn exact_timeline_owned_base_feature(
         )));
     }
     let copy_sources = if owner.keeps_sources {
-        let pairs = usize::try_from(scope.reference_count_offset())
-            .ok()
-            .and_then(|references| stream.window().get(..references))
-            .and_then(|bounded| paste_source_pairs(bounded, end, owner.body_count));
-        match pairs {
-            None => {
-                source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
-                    "{} keeps its pasted bodies; its source GUID pairs are missing or unreadable.",
-                    scope.id
-                )));
-                Vec::new()
-            }
-            Some(pairs) => paste_sources(pairs, &parameter_bodies, nodes).unwrap_or_else(|| {
-                source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
-                    "{} keeps its pasted copies as stored bodies; a source GUID names no unique browser node, or a copy GUID names no unique copy.",
-                    scope.id
-                )));
-                Vec::new()
-            }),
-        }
+        copy_sources(
+            stream.window(),
+            scope,
+            owner,
+            &parameter_bodies,
+            end,
+            nodes,
+            &mut source_losses,
+        )
     } else {
         Vec::new()
     };
@@ -1240,6 +1243,47 @@ pub(super) fn exact_timeline_owned_base_feature(
         },
         source_losses,
     )))
+}
+
+/// The source of each copy of a paste object that keeps its sources: the
+/// source that its GUID pair names, else the one that its body group selects.
+/// `runs_end` is the offset after the body runs of `scope`.
+fn copy_sources(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    owner: TimelineBodyOwner,
+    parameter_bodies: &[DesignBaseFeatureEntry<u64>],
+    runs_end: usize,
+    nodes: &PasteNodes,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Vec<DesignPasteSource> {
+    let pairs = usize::try_from(scope.reference_count_offset())
+        .ok()
+        .and_then(|references| bytes.get(..references))
+        .and_then(|bounded| paste_source_pairs(bounded, runs_end, owner.body_count));
+    let reason = match pairs {
+        None => "its source GUID pairs are missing or unreadable",
+        Some(pairs) => match paste_sources(pairs, parameter_bodies, nodes) {
+            Some(sources) => return sources,
+            None => {
+                "a source GUID names no unique browser node, or a copy GUID names no unique copy"
+            }
+        },
+    };
+    let Some(sources) = paste_groups::selected_sources(bytes, owner, nodes) else {
+        losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
+            "{} keeps its pasted copies as stored bodies: {reason}, and its body groups do not select one source body each.",
+            scope.id
+        )));
+        return Vec::new();
+    };
+    if sources.len() > 1 {
+        losses.push(F3dLossCode::FeatureOwnedBodyPairingAssumed.note(format!(
+            "{} pairs its copies and the sources that its body groups select by position: {reason}.",
+            scope.id
+        )));
+    }
+    sources
 }
 
 /// Read the zero-body frame whose shared-metadata reference starts at offset 36.
