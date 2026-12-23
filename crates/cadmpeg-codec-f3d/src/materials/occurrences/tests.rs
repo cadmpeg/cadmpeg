@@ -329,6 +329,69 @@ fn a_root_appearance_beside_occurrences_of_another_stream_is_counted() {
     }
 }
 
+/// A root appearance that one occurrence takes, and that the bodies directly
+/// in the root component do not, because another occurrence is a record of
+/// another stream, is counted.
+#[test]
+fn a_root_appearance_that_only_an_occurrence_takes_is_counted() {
+    const OTHER: &str = "f3d:Other/BulkStream.dat:design-component-occurrence#2";
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model.appearances = vec![appearance(RED, 1.0)];
+    ir.model.appearance_bindings = Vec::new();
+    let definition = |key: &str, bodies: &[cadmpeg_ir::ids::BodyId]| {
+        let id = ProductDefinitionId::mint(format!("test:model:product-definition#{key}"));
+        let mut definition = ProductDefinition::new(id.expect("identity"), Storage::Embedded);
+        definition.bodies = bodies.to_vec();
+        definition
+    };
+    let bodies = [body];
+    let (root, part, empty) = (
+        definition("root", &bodies),
+        definition("part", &bodies),
+        definition("empty", &[]),
+    );
+    let occurrence = |key: &str, of: &ProductDefinition, native: Option<&str>| {
+        let id = OccurrenceId::mint(format!("test:model:occurrence#{key}")).expect("identity");
+        let mut occurrence = Occurrence::new(id, of.id.clone(), None);
+        occurrence.native_ref = native
+            .map(|native| cadmpeg_ir::ids::Identity::new(native.to_owned()).expect("identity"));
+        occurrence
+    };
+    let whole = occurrence("root-1", &root, None);
+    let placed = occurrence("1", &part, Some(CARRIER));
+    let other = occurrence("2", &empty, Some(OTHER));
+    let parents = BTreeMap::from([
+        (placed.id.clone(), whole.id.clone()),
+        (other.id.clone(), whole.id.clone()),
+    ]);
+    ir.model.product_definitions = vec![root, part, empty];
+    ir.model.occurrences = vec![whole, placed.clone(), other];
+    let unstated = bind(
+        &mut ir,
+        &parents,
+        &HashMap::from([
+            (CARRIER, (STREAM, 1)),
+            (OTHER, ("f3d:Other/BulkStream.dat", 2)),
+        ]),
+        &root_appearance(),
+        MAX_BOUND_INSTANCES,
+    );
+    let expected = Unstated {
+        native: 1,
+        ..Unstated::default()
+    };
+    assert_eq!(unstated, expected);
+    let [binding] = ir.model.appearance_bindings.as_slice() else {
+        panic!("one binding")
+    };
+    let path = binding.target.path.as_ref().expect("an instance path");
+    let [step] = path.0.as_slice() else {
+        panic!("one occurrence")
+    };
+    assert_eq!(step.occurrence, StepRef::Occurrence(placed.id));
+}
+
 const LOWER: &str = "abcdef01-2222-3333-4444-555555555555";
 const UPPER: &str = "ABCDEF01-2222-3333-4444-555555555555";
 
