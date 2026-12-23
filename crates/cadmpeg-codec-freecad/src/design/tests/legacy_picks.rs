@@ -8,6 +8,7 @@ use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
@@ -391,11 +392,11 @@ fn the_witness_of_a_placed_edge_is_where_its_location_puts_it() {
     );
     assert!(placed.direction.is_some());
     assert_eq!(
-        placed.point.map(|point| point.get()),
+        placed.point.map(FinitePoint3::get),
         unplaced.point.map(|point| moved(point.get()))
     );
     assert_eq!(
-        placed.endpoints.map(|ends| ends.map(|end| end.get())),
+        placed.endpoints.map(|ends| ends.map(FinitePoint3::get)),
         unplaced
             .endpoints
             .map(|ends| ends.map(|end| moved(end.get())))
