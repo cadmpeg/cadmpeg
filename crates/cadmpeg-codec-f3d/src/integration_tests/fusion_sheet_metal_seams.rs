@@ -7,7 +7,7 @@ use crate::test_support::design_facts::{feature, operation, picks, rows, scalar,
 
 /// The design of `bytes`, which passes the neutral check, and the sheet-metal
 /// operation of its feature `name`.
-fn sheet(bytes: &[u8], name: &str) -> (Value, Value) {
+fn sheet(bytes: &'static [u8], name: &str) -> (Value, Value) {
     let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
