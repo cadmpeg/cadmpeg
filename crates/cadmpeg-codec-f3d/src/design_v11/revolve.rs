@@ -54,11 +54,13 @@ pub(super) fn revolve(
                 }
             }
             if let Some(sense) = sense {
-                assume_sense(sense, stored.reversed, source);
-                native_options.insert(
-                    cadmpeg_ir::codec_name!("f3d:turns_against_normal"),
-                    NativeOption::Bool(Dimension::Literal(stored.reversed)),
-                );
+                assume_sense(sense, stored, source);
+                if let Some(against) = stored.starts_against() {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("f3d:turns_against_normal"),
+                        NativeOption::Bool(Dimension::Literal(against)),
+                    );
+                }
             }
         }
     }
@@ -77,7 +79,11 @@ pub(super) fn revolve(
     }))
 }
 
-fn assume_sense(sense: DesignAxisSense, against: bool, source: &mut Source<'_>) {
+fn assume_sense(
+    sense: DesignAxisSense,
+    stored: &DesignRevolveConstruction,
+    source: &mut Source<'_>,
+) {
     let basis = match sense {
         DesignAxisSense::NamedCurves => {
             "the side of the axis with most of the curves that the profile selection names"
@@ -87,11 +93,27 @@ fn assume_sense(sense: DesignAxisSense, against: bool, source: &mut Source<'_>) 
         }
         DesignAxisSense::SelectedLine => "the direction of the selected line",
     };
+    let start = stored.starts_against().map(|against| {
+        let toward = if against { "against" } else { "toward" };
+        let (turn, body) = match (stored.travel, stored.second_side) {
+            (DesignRevolveTravel::Angle(travel), Some(second))
+                if second.symmetric || second.angle == travel =>
+            {
+                (
+                    "side one of the turn",
+                    "; both directions sweep the same body",
+                )
+            }
+            (_, Some(_)) => ("side one of the turn", ""),
+            (_, None) => ("the turn", ""),
+        };
+        format!(", and {turn} starts {toward} the normal of the profile plane{body}")
+    });
+    let start = start.unwrap_or_default();
     source.assume(
         F3dLossCode::FeatureRevolveAxisSenseAssumed,
         format_args!(
-            "the direction of the axis is open, because the profile shows no side of the axis; it follows {basis}, and the turn starts {} the normal of the profile plane",
-            if against { "against" } else { "toward" }
+            "the direction of the axis is open, because the profile shows no side of the axis; it follows {basis}{start}"
         ),
     );
 }

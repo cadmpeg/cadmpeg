@@ -281,6 +281,52 @@ fn an_assumed_axis_direction_is_charged_and_keeps_the_stored_side() {
     }
 }
 
+/// f3d.md: a turn to both sides has a side one, and equal sides sweep one body
+/// in both directions of the axis. No record states a side for a turn between
+/// two targets.
+#[test]
+fn an_assumed_axis_direction_names_the_side_that_the_records_state() {
+    let assumed = |stored: &serde_json::Value| {
+        let mut scope = revolution(stored);
+        scope.swept_selection.as_mut().unwrap().axis_sense = Some(DesignAxisSense::SelectedLine);
+        Document::new([scope]).groups(groups()).stated()
+    };
+    let code = F3dLossCode::FeatureRevolveAxisSenseAssumed;
+    let option = cadmpeg_ir::codec_name!("f3d:turns_against_normal");
+    let side_one = "side one of the turn starts toward the normal";
+    let one_body = "both directions sweep the same body";
+
+    let one = assumed(&turn());
+    assert!(noted_with(
+        &one,
+        code,
+        ", and the turn starts toward the normal"
+    ));
+    assert!(!noted_with(&one, code, one_body));
+    for (symmetric, angle, same) in [(true, 1.2, true), (false, 1.2, true), (false, 0.4, false)] {
+        let mut two = turn();
+        two["second_side"] = cadmpeg_core::json!({
+            "symmetric": symmetric, "angle": angle, "angle_record_index": 21, "angle_offset": 3
+        });
+        let two = assumed(&two);
+        assert!(noted_with(&two, code, side_one));
+        assert_eq!(noted_with(&two, code, one_body), same);
+        assert!(revolve(&two).native_options.contains_key(&option));
+    }
+
+    let target = assumed(&to_targets(false));
+    assert!(noted_with(
+        &target,
+        code,
+        "the turn starts toward the normal"
+    ));
+    assert!(revolve(&target).native_options.contains_key(&option));
+    let targets = assumed(&to_targets(true));
+    assert!(targets.noted(code));
+    assert!(!noted_with(&targets, code, "starts"));
+    assert!(revolve(&targets).native_options.is_empty());
+}
+
 /// The records state no side for either of two targets.
 #[test]
 fn two_targets_are_unread_limits() {
