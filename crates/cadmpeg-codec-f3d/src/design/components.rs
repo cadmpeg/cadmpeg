@@ -329,10 +329,11 @@ fn is_world_identity(transform: cadmpeg_ir::transform::Transform) -> bool {
 ///
 /// A body with no Body-container membership takes its entity-cluster
 /// component. The other bodies of its ASM history stream state further
-/// candidates: the components that own them, except through an owner roster. When there is at least one
-/// candidate besides the cluster component, and every instance of every
-/// candidate sits at the identity world pose, each candidate places the body
-/// at its stored frame, so the body stays in the cluster component.
+/// candidates: the components that own them, except through an owner roster.
+/// When there is at least one candidate besides the cluster component, and
+/// every instance of every candidate sits at the identity world pose, each
+/// candidate places the body at its stored frame, so the body stays in the
+/// cluster component.
 fn agreed_fallback_bodies(
     occurrences: &BTreeMap<String, (Occurrence, Option<&DesignComponentOccurrence>)>,
     parents: &BTreeMap<String, OccurrenceId>,
@@ -2027,7 +2028,7 @@ impl<'a> Projector<'a> {
         }
         if roster_owners != 0 {
             losses.push(F3dLossCode::ComponentBodyOwnerRosterAssumed.note(format!(
-                "{roster_owners} solved body binding(s) are in a Body container whose owner is not a component definition; the component definition of the roster that lists that owner is assumed to own them and its occurrences place them (DR-114)"
+                "{roster_owners} solved body binding(s) are in a Body container whose owner is not a component definition; the component definition of the roster that lists that owner is assumed to own them, and each occurrence of it places them (DR-114)"
             )));
         }
         if stored_frame_occurrences != 0 {

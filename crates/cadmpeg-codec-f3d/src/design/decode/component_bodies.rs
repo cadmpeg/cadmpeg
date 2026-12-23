@@ -462,6 +462,10 @@ fn owners_with_frames(
                 complete = false;
                 continue;
             };
+            ctx.retain_bytes(
+                cadmpeg_core::decode::u64_from_index(std::mem::size_of::<OwnerResolution>()),
+                "Fusion component body membership",
+            )?;
             let incoming = if owner.component_for(body) == Some(join.component)
                 && valid_owner(&owner, body, lookup)
             {
@@ -471,10 +475,6 @@ fn owners_with_frames(
                 named.push((body, owner));
                 OwnerResolution::Unadmitted
             };
-            ctx.retain_bytes(
-                cadmpeg_core::decode::u64_from_index(std::mem::size_of::<OwnerResolution>()),
-                "Fusion component body membership",
-            )?;
             match result.entry(body) {
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     entry.insert(incoming);

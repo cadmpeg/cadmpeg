@@ -216,11 +216,11 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
     features
 }
 
-/// The hidden body without an admitted, assumed, or ambiguous component owner whose
-/// body-visibility browser-node member the one source record of an `UnStitch`
-/// scope names in its stream. The table of the scope holds the face group,
-/// followed by one member for each separated body or by the one member of a
-/// body selection, and the source record is none of these records.
+/// The hidden body without an admitted, assumed, or ambiguous component owner
+/// whose body-visibility browser-node member the one source record of an
+/// `UnStitch` scope names in its stream. The table of the scope holds the face
+/// group, followed by one member for each separated body or by the one member
+/// of a body selection, and the source record is none of these records.
 fn consumed_body<'a>(native: &'a F3dNative, scope: &DesignParameterScope) -> Option<&'a BodyId> {
     let operation = scope.unstitch_operation()?;
     let [consumed] = operation.consumed_bodies.as_slice() else {
