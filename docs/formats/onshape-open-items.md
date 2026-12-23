@@ -304,6 +304,18 @@ Conflict: A placement at the selected edge can disagree with the final shape tha
 
 Note: The decoder reads the fold as starting at the selected edge and charges `sheet-metal.hem-placement-assumed`.
 
+## ONSHAPE-044 — Legacy symmetric extrusion cap evidence
+
+Known: The decoder reads the `depth` of an `endBound` SYMMETRIC extrude as the
+total distance between the caps. For `operationType` NEW, exactly two stored
+planes parallel to the sketch plane confirm or refuse this reading.
+
+Need: Save a part with a SYMMETRIC cut and a SYMMETRIC join, with the rollback
+state after each feature, and compare the cap distance with `depth`.
+
+Note: Without a confirming state the decoder charges
+`history.symmetric-depth-assumed` once for the feature.
+
 ## ONSHAPE-4440 — Flange alignment face and height datum
 
 Question: Which face of a `sheetMetalFlange` does `flangeAlignment` `OUTER` or `INNER` keep on the selected edge, and from which point does `distance` run?
