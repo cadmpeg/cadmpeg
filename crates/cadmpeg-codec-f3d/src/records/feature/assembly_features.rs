@@ -32,8 +32,6 @@ const TYPED_INSERT_SCOPE_TAIL: u64 = 196;
 pub(crate) enum InsertPrologueHead {
     /// Ten zero bytes.
     TenZero,
-    /// Fourteen zero bytes.
-    FourteenZero,
     /// Nine zero bytes and `01 00 00 00 00`.
     Marked,
     /// Nine zero bytes, `01 00 00 00 00` and four zero bytes.
@@ -61,18 +59,18 @@ impl InsertPrologueForm {
 
     /// The byte length from the primary header through the null GUID.
     pub(crate) fn length(self) -> u64 {
-        use crate::layout::component_insert_identity_scope_272_prefix as fourteen_zero_identity;
+        use crate::layout::component_insert_identity_scope_272_prefix as fourteen_byte_head_identity;
         use crate::layout::component_insert_identity_scope_276_prefix as shifted_identity;
         use crate::layout::component_insert_identity_scope_shifted_prefix as ten_zero_identity;
-        use crate::layout::component_insert_matrix_scope_400_prefix as fourteen_zero_matrix;
+        use crate::layout::component_insert_matrix_scope_400_prefix as fourteen_byte_head_matrix;
         use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
         use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
-        use InsertPrologueHead::{FourteenZero, Marked, MarkedShifted, TenZero};
+        use InsertPrologueHead::{Marked, MarkedShifted, TenZero};
         let plain = match (self.head, self.matrix) {
             (TenZero, false) => ten_zero_identity::LEN,
             (TenZero, true) => ten_zero_matrix::ZERO_AFTER_NULL_GUID,
-            (FourteenZero | Marked, false) => fourteen_zero_identity::LEN,
-            (FourteenZero | Marked, true) => fourteen_zero_matrix::LEN,
+            (Marked, false) => fourteen_byte_head_identity::LEN,
+            (Marked, true) => fourteen_byte_head_matrix::LEN,
             (MarkedShifted, false) => shifted_identity::LEN,
             (MarkedShifted, true) => shifted_matrix::LEN,
         };
@@ -82,18 +80,6 @@ impl InsertPrologueForm {
         } else {
             plain
         })
-    }
-
-    /// The offset of the transform in a typed matrix prologue: that of the
-    /// 584-byte typed frame, four bytes later behind the marked head.
-    pub(crate) fn typed_transform_offset(self) -> Option<u64> {
-        use crate::layout::component_insert_typed_matrix_scope_584_prefix as typed;
-        let head_shift = match self.head {
-            InsertPrologueHead::TenZero => 0,
-            InsertPrologueHead::Marked => MARKED_HEAD_SHIFT,
-            InsertPrologueHead::FourteenZero | InsertPrologueHead::MarkedShifted => return None,
-        };
-        (self.typed && self.matrix).then(|| u64_from_index(typed::TRANSFORM + head_shift))
     }
 }
 
@@ -118,41 +104,34 @@ pub(crate) struct InsertTailForm {
     pub(crate) tail: u64,
     pub(crate) prologue: InsertPrologueForm,
     pub(crate) read_as: u64,
+    /// The offset of the scope transform in a matrix prologue.
+    pub(crate) transform: Option<usize>,
 }
 
 impl InsertTailForm {
     /// Whether a construction of `scope` fits the frame of the map that this
-    /// form reads it as: the scope matrix at that frame's offset and the
-    /// carrier placement on that frame's side of the role.
+    /// form reads it as: the scope matrix at its offset and the carrier
+    /// placement on that frame's side of the role.
     pub(crate) fn admits(
         &self,
         scope: &super::scope::DesignParameterScope,
         construction: &DesignComponentInsertConstruction,
     ) -> bool {
-        use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
-        use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
-        let at = |offset: u64| scope.byte_offset().checked_add(offset);
         let role = construction.neutron_role_offset;
-        match (self.read_as, construction.placement.as_ref()) {
-            (393, Some(matrix)) => {
-                at(u64_from_index(shifted_matrix::TRANSFORM)) == Some(matrix.scope.offset)
-                    && matrix.carrier_offset.is_some_and(|offset| offset < role)
+        match (self.transform, construction.placement.as_ref()) {
+            (None, None) => true,
+            (Some(transform), Some(matrix)) => {
+                scope.byte_offset().checked_add(u64_from_index(transform))
+                    == Some(matrix.scope.offset)
+                    && match self.read_as {
+                        393 | 404 => matrix.carrier_offset.is_some_and(|offset| offset < role),
+                        395 => matrix.carrier_offset.is_some_and(|offset| role < offset),
+                        TYPED_COMPONENT_INSERT_FRAME_LENGTH => {
+                            matrix.carrier_offset.is_none_or(|offset| role < offset)
+                        }
+                        _ => false,
+                    }
             }
-            (404, Some(matrix)) => {
-                at(u64_from_index(shifted_matrix::TRANSFORM)) == Some(matrix.scope.offset)
-                    && (matrix.carrier_offset.is_some_and(|offset| offset < role)
-                        || construction.carrier_moved())
-            }
-            (395, Some(matrix)) => {
-                at(u64_from_index(ten_zero_matrix::TRANSFORM)) == Some(matrix.scope.offset)
-                    && matrix.carrier_offset.is_some_and(|offset| role < offset)
-            }
-            (276, None) => true,
-            (TYPED_COMPONENT_INSERT_FRAME_LENGTH, Some(matrix)) => {
-                self.prologue.typed_transform_offset().and_then(at) == Some(matrix.scope.offset)
-                    && matrix.carrier_offset.is_none_or(|offset| role < offset)
-            }
-            (TYPED_COMPONENT_INSERT_FRAME_LENGTH, None) => !self.prologue.matrix,
             _ => false,
         }
     }
@@ -161,18 +140,23 @@ impl InsertTailForm {
 /// The `Component Insert` frames outside the generation map that the decoder
 /// reads as a frame of the map.
 pub(crate) const INSERT_TAIL_FORMS: [InsertTailForm; 7] = {
+    use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
+    use crate::layout::component_insert_scope_283_262_385 as ten_zero_matrix;
+    use crate::layout::component_insert_typed_matrix_scope_584_prefix as typed_matrix;
     use InsertPrologueHead::{Marked, MarkedShifted, TenZero};
     const fn form(
         frame_length: u64,
         tail: u64,
         prologue: InsertPrologueForm,
         read_as: u64,
+        transform: Option<usize>,
     ) -> InsertTailForm {
         InsertTailForm {
             frame_length,
             tail,
             prologue,
             read_as,
+            transform,
         }
     }
     [
@@ -181,37 +165,49 @@ pub(crate) const INSERT_TAIL_FORMS: [InsertTailForm; 7] = {
             87,
             InsertPrologueForm::new(MarkedShifted, false, true),
             393,
+            Some(shifted_matrix::TRANSFORM),
         ),
         form(
             394,
             78,
             InsertPrologueForm::new(MarkedShifted, false, true),
             404,
+            Some(shifted_matrix::TRANSFORM),
         ),
-        form(384, 76, InsertPrologueForm::new(TenZero, false, true), 395),
+        form(
+            384,
+            76,
+            InsertPrologueForm::new(TenZero, false, true),
+            395,
+            Some(ten_zero_matrix::TRANSFORM),
+        ),
         form(
             266,
             78,
             InsertPrologueForm::new(MarkedShifted, false, false),
             276,
+            None,
         ),
         form(
             588,
             TYPED_INSERT_SCOPE_TAIL,
             InsertPrologueForm::new(Marked, true, true),
             TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+            Some(typed_matrix::TRANSFORM + MARKED_HEAD_SHIFT),
         ),
         form(
             456,
             TYPED_INSERT_SCOPE_TAIL,
             InsertPrologueForm::new(TenZero, true, false),
             TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+            None,
         ),
         form(
             460,
             TYPED_INSERT_SCOPE_TAIL,
             InsertPrologueForm::new(Marked, true, false),
             TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+            None,
         ),
     ]
 };

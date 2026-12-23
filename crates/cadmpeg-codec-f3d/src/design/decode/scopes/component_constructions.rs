@@ -149,47 +149,44 @@ fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<In
     let relation_record_index = *scope.reference_members().values().next()?;
     let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
     let head_at = start + identity_insert::ZERO_PREFIX;
-    let (head, identity_at, relation_at) =
-        if bytes.get(head_at..start + identity_insert::OCCURRENCE_IDENTITY)? == [0; 14]
-            && bytes.get(start + identity_insert::RELATION_REFERENCE) == Some(&1)
-        {
-            (
-                InsertPrologueHead::FourteenZero,
-                identity_insert::OCCURRENCE_IDENTITY,
-                identity_insert::RELATION_REFERENCE,
-            )
-        } else if bytes.get(head_at..start + component_identity_shifted::OCCURRENCE_IDENTITY)?
-            == [0; 10]
-        {
-            (
-                InsertPrologueHead::TenZero,
-                component_identity_shifted::OCCURRENCE_IDENTITY,
-                component_identity_shifted::RELATION_MARKER,
-            )
-        } else if bytes.get(head_at..start + shifted_matrix_insert::OCCURRENCE_IDENTITY)?
-            == MARKED_SHIFTED_HEAD
-            && bytes.get(
-                start + shifted_matrix_insert::ZERO_AFTER_IDENTITY
-                    ..start + shifted_matrix_insert::RELATION_REFERENCE,
-            )? == [0; 4]
-            && bytes.get(start + shifted_matrix_insert::RELATION_REFERENCE) == Some(&1)
-        {
-            (
-                InsertPrologueHead::MarkedShifted,
-                shifted_matrix_insert::OCCURRENCE_IDENTITY,
-                shifted_matrix_insert::RELATION_REFERENCE,
-            )
-        } else if bytes.get(head_at..start + component_identity_scope::OCCURRENCE_IDENTITY)?
-            == MARKED_HEAD
-        {
-            (
-                InsertPrologueHead::Marked,
-                component_identity_scope::OCCURRENCE_IDENTITY,
-                matrix_insert::RELATION_REFERENCE,
-            )
-        } else {
-            return None;
-        };
+    if bytes.get(head_at..start + identity_insert::OCCURRENCE_IDENTITY)? == [0; 14]
+        && bytes.get(start + identity_insert::RELATION_REFERENCE) == Some(&1)
+    {
+        return None;
+    }
+    let (head, identity_at, relation_at) = if bytes
+        .get(head_at..start + component_identity_shifted::OCCURRENCE_IDENTITY)?
+        == [0; 10]
+    {
+        (
+            InsertPrologueHead::TenZero,
+            component_identity_shifted::OCCURRENCE_IDENTITY,
+            component_identity_shifted::RELATION_MARKER,
+        )
+    } else if bytes.get(head_at..start + shifted_matrix_insert::OCCURRENCE_IDENTITY)?
+        == MARKED_SHIFTED_HEAD
+        && bytes.get(
+            start + shifted_matrix_insert::ZERO_AFTER_IDENTITY
+                ..start + shifted_matrix_insert::RELATION_REFERENCE,
+        )? == [0; 4]
+        && bytes.get(start + shifted_matrix_insert::RELATION_REFERENCE) == Some(&1)
+    {
+        (
+            InsertPrologueHead::MarkedShifted,
+            shifted_matrix_insert::OCCURRENCE_IDENTITY,
+            shifted_matrix_insert::RELATION_REFERENCE,
+        )
+    } else if bytes.get(head_at..start + component_identity_scope::OCCURRENCE_IDENTITY)?
+        == MARKED_HEAD
+    {
+        (
+            InsertPrologueHead::Marked,
+            component_identity_scope::OCCURRENCE_IDENTITY,
+            matrix_insert::RELATION_REFERENCE,
+        )
+    } else {
+        return None;
+    };
     let relation_at = start + relation_at;
     if bytes.get(start + identity_at + IDENTITY_LEN..relation_at)? != [0; 4] {
         return None;
@@ -529,7 +526,6 @@ fn component_insert_construction_as(
                     .iter()
                     .filter(|at| frame_length == 404 && **at < relation_at)
                 {
-                    let mut transforms = None;
                     for at in carrier_at + 11..relation_at {
                         let Some(after_role) = fixed_guid_end(bytes, at) else {
                             continue;
@@ -539,19 +535,13 @@ fn component_insert_construction_as(
                         {
                             continue;
                         }
-                        let transforms = transforms.get_or_insert_with(|| {
-                            (carrier_at + 11..relation_at)
-                                .filter(|&found| {
-                                    rigid_transform_at(bytes, found) == Some(transform)
-                                })
-                                .take(2)
-                                .collect::<Vec<_>>()
-                        });
-                        for &transform_at in transforms.iter().take_while(|&&found| found < at) {
-                            let role = lp_utf16_bounded(bytes, at, 36..=36)?.0;
-                            placements.push((role, at + 4, Some(transform_at)));
-                            if placements.len() > 1 {
-                                break 'carriers;
+                        for transform_at in carrier_at + 11..at {
+                            if rigid_transform_at(bytes, transform_at) == Some(transform) {
+                                let role = lp_utf16_bounded(bytes, at, 36..=36)?.0;
+                                placements.push((role, at + 4, Some(transform_at)));
+                                if placements.len() > 1 {
+                                    break 'carriers;
+                                }
                             }
                         }
                     }

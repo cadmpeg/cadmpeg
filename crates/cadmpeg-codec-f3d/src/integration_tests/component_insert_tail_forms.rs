@@ -234,3 +234,20 @@ fn each_tail_form_refuses_another_head_and_another_placement() {
         assert!(paired_frame_rejected(scope, construction, relation_at));
     }
 }
+
+#[test]
+fn a_typed_reading_needs_no_carrier_matrix_or_one_after_the_role() {
+    let (bytes, scope) = typed_fixture(true, true, Some(TRANSFORM), 30);
+    let relation_at = u64_from_index(usize::try_from(scope.byte_offset()).unwrap() - 177 - 11);
+    let (mut construction, form) = tail_form(&bytes, &scope).unwrap();
+    assert!(!paired_frame_rejected(
+        scope.clone(),
+        construction.clone(),
+        relation_at
+    ));
+    let role = construction.neutron_role_offset;
+    let matrix = construction.placement.as_mut().unwrap();
+    matrix.carrier_offset = Some(role - 1);
+    assert!(!form.admits(&scope, &construction));
+    assert!(paired_frame_rejected(scope, construction, relation_at));
+}

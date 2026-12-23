@@ -336,7 +336,7 @@ fn partial_insert_validation_checks_its_matrix_location_and_relation_carrier() {
 }
 
 #[test]
-fn validation_accepts_a_typed_insert_frame_whatever_its_reference_count_offset() {
+fn validation_reads_the_typed_insert_transform_at_its_fixed_offset() {
     use crate::records::{
         decal::DesignRecordHeader,
         feature::{
@@ -350,8 +350,9 @@ fn validation_accepts_a_typed_insert_frame_whatever_its_reference_count_offset()
     let stream = "f3d:Design/BulkStream.dat";
     let scope_id = format!("{stream}:design-parameter-scope#100");
     let transform = crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM;
-    // The reference count at +293 follows the 290-byte typed prefix; at +297
-    // it stands where the marked head would put it.
+    // The 584-byte typed frame stores its transform at offset 86, whether
+    // the reference count stands at +293, after the 290-byte typed prefix, or
+    // at +297.
     for reference_count_at in [393_u64, 397] {
         let mut scope = DesignParameterScope::empty(
             &scope_id,

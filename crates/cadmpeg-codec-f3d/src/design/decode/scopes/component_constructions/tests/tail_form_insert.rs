@@ -179,9 +179,9 @@ fn each_tail_form_charges_a_note_naming_its_stored_length_and_frame() {
 }
 
 #[test]
-fn tail_form_frames_name_the_relation_of_their_tail_generation() {
-    // The 78-byte tail maps only to the 404-byte frame, whose relation is 58
-    // bytes; the 87-byte tail maps only to the 393-byte frame, whose relation
+fn tail_form_frames_name_the_relation_of_the_frame_they_are_read_as() {
+    // The 394-byte frame is read as the 404-byte frame, whose relation is 58
+    // bytes; the 403-byte frame is read as the 393-byte frame, whose relation
     // is 57 bytes.
     let (bytes, scope, _) = fixture(
         &compact_carrier(2, TRANSFORM),
@@ -371,4 +371,80 @@ fn a_labeled_scope_or_another_tail_length_is_not_read() {
         offset: 0,
     });
     assert!(tail_form(&bytes, &scope).is_none());
+}
+
+/// A class-`334` carrier: the component identity, the direct UTF-16 role
+/// with its URN suffix, the ten-byte discriminator tail and a second
+/// identity.
+fn class_334_carrier() -> Vec<u8> {
+    use crate::layout::component_insert_carrier_334_prefix as carrier;
+    let mut bytes = Vec::new();
+    header(&mut bytes, *b"334", 10);
+    bytes.resize(carrier::COMPONENT_IDENTITY, 0);
+    bytes.extend(crate::bytes::lp_utf16_bytes("11111111-2222-3333-4444-555555555555").unwrap());
+    bytes.resize(carrier::NEUTRON_ROLE, 0);
+    bytes.extend(
+        format!("{ROLE}_urn:x")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
+    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0, 1, 0, 0, 0]);
+    bytes.extend(crate::bytes::lp_utf16_bytes("66666666-7777-8888-9999-aaaaaaaaaaaa").unwrap());
+    bytes
+}
+
+#[test]
+fn a_393_reading_needs_a_carrier_matrix_before_the_role() {
+    // A legacy carrier with identity flag `1` stores no matrix; the scope
+    // stores the identity matrix that the carrier implies.
+    let (mut bytes, scope, scope_at) = fixture(&identity_carrier(), 57, SHIFTED_MATRIX);
+    let translation_z_at = scope_at
+        + crate::layout::component_insert_matrix_scope_404_prefix::TRANSFORM
+        + (2 * 4 + 3) * 8;
+    bytes[translation_z_at..translation_z_at + 8].copy_from_slice(&0.0_f64.to_le_bytes());
+    assert_eq!(scope.canonical_name_frame_length(), Some(403));
+    assert!(tail_form(&bytes, &scope).is_none());
+    let (decoded, losses) = charged(&bytes, &scope);
+    assert!(!decoded && losses.is_empty());
+}
+
+#[test]
+fn a_395_reading_needs_a_carrier_matrix_after_the_role() {
+    // Under the class pair `283` / `262` the carrier is a class-`334`
+    // record, which stores no matrix.
+    let (bytes, mut scope, _) = fixture(
+        &class_334_carrier(),
+        57,
+        Form {
+            head: Head::TenZero,
+            matrix: true,
+            tail: 76,
+            class_tag: *b"283",
+        },
+    );
+    scope.paired_class_tag = "262".to_owned().try_into().unwrap();
+    assert_eq!(scope.canonical_name_frame_length(), Some(384));
+    assert!(tail_form(&bytes, &scope).is_none());
+    let (decoded, losses) = charged(&bytes, &scope);
+    assert!(!decoded && losses.is_empty());
+}
+
+#[test]
+fn typed_frames_with_the_fourteen_zero_head_are_not_read() {
+    for (matrix, carrier_matrix, frame_length) in [(true, Some(TRANSFORM), 588), (false, None, 460)]
+    {
+        let (mut bytes, scope) = typed_fixture(true, matrix, carrier_matrix, 30);
+        assert!(tail_form(&bytes, &scope).is_some());
+        // The `01` of the marked head becomes zero: fourteen zero bytes with
+        // the same stored lengths.
+        let marker_at = usize::try_from(scope.byte_offset()).unwrap()
+            + crate::layout::component_insert_typed_matrix_scope_584_prefix::ZERO_PREFIX
+            + 9;
+        assert_eq!(bytes[marker_at], 1);
+        bytes[marker_at] = 0;
+        assert_eq!(scope.canonical_name_frame_length(), Some(frame_length));
+        assert!(tail_form(&bytes, &scope).is_none());
+        let (decoded, losses) = charged(&bytes, &scope);
+        assert!(!decoded && losses.is_empty());
+    }
 }
