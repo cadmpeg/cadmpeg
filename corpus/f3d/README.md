@@ -104,6 +104,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
 | `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
 
+### Extrude of a face where two bodies touch
+
+Built through the Fusion API in Fusion `2706.1.17`. A `20 × 20 × 10 mm` box is split by a plane at `z = 5 mm` into a lower and an upper body of `2000 mm³` each. The face of each body at `z = 5` has the same outline. One New Body Extrude takes one of these faces as its profile, with a one-sided distance of `3 mm` in the negative direction. The API states the body and the outward normal of the profile face just before the Extrude. The new body has `1200 mm³`.
+
+| File | Profile face | Outward normal | Expression | New body |
+| --- | --- | --- | --- | --- |
+| `extrude_face_low_neg.f3d` | Lower, `z = 5` | `+Z` | `-( 3 mm )` | `z = 2..5 mm` |
+| `extrude_face_up_neg.f3d` | Upper, `z = 5` | `−Z` | `-( 3 mm )` | `z = 5..8 mm` |
+
 ### Thin Extrudes
 
 Built through the Fusion API in Fusion `2706.1.17`, with bodies read at the end of the timeline.

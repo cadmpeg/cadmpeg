@@ -1840,6 +1840,30 @@ sha256 = "0c6405aa32a364540084b89ae6d05eb3021a95d78a644ab1c337f5cbd67931d6"
 notes = "CC0 Fusion API save. A Sketch and a cut Extrude in a suppressed timeline group."
 
 [[file]]
+filename = "f3d/extrude_face_low_neg.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "b5306473b9a9021653f24458911eddc58399823053ce8d5728c5700710fc0731"
+notes = "CC0 Fusion API save. A 20 x 20 x 10 mm box, split at z 5 into two touching bodies, then a one-sided New Body Extrude of the face at z 5 of the lower body (outward normal +Z), distance expression '-( 3 mm )' (NegativeExtentDirection). The new body spans z 2 to z 5, 1200 mm³."
+
+[[file]]
+filename = "f3d/extrude_face_up_neg.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "b00331209bcd7dc6f3138af62ae588b10496ba8004aae3dd476caf55376f4281"
+notes = "CC0 Fusion API save. A 20 x 20 x 10 mm box, split at z 5 into two touching bodies, then a one-sided New Body Extrude of the face at z 5 of the upper body (outward normal -Z), distance expression '-( 3 mm )' (NegativeExtentDirection). The new body spans z 5 to z 8, 1200 mm³."
+
+[[file]]
 filename = "f3d/extrude_offset_start_plus5.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

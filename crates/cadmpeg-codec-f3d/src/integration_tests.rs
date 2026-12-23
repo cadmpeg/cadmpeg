@@ -42,6 +42,7 @@ mod fusion_copy_paste;
 mod fusion_cut_taper;
 mod fusion_cylinder_489;
 mod fusion_extrude_distance_sign;
+mod fusion_extrude_face_side;
 mod fusion_extrude_start_offset;
 mod fusion_folds;
 mod fusion_gated_occurrence_carriers;
