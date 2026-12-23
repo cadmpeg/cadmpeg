@@ -1677,13 +1677,13 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
-### DR-83. Attributed occurrence members
+### DR-83. Attributed occurrence members and occurrence source references
 
 **Question.** What do the two bytes before the occurrence ordinal of an attributed local component occurrence store? What do the marked record reference after its occurrence key, and a source reference to a record without the source type, name?
 
-**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the frame. The two bytes are `00 00` or `01 00`, and `00 00` is the common value. The reference of each frame names a different record, and the named records increase in the order of the frames.
+**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the frame. The two bytes are `00 00` or `01 00`, and `00 00` is the common value. The reference of each frame names a different record, and the named records increase in the order of the frames. A fixed untyped frame with a source reference stores a GUID occurrence key and an empty instance name; the decoder also reads such a frame with a decimal key or a nonempty name.
 
-**Need.** The two bytes can be a grounding state of the occurrence. A controlled attributed occurrence must identify the marked source reference when its target has no type registration.
+**Need.** The two bytes can be a grounding state of the occurrence. A controlled attributed or fixed untyped occurrence must identify the marked source reference when its target has no type registration.
 
 **Conflict.** None.
 

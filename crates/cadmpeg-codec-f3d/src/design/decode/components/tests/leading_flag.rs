@@ -482,3 +482,10 @@ fn a_source_matrix_can_close_with_current_identity() {
     let reread: DesignComponentOccurrence = json::from_value(wire).unwrap();
     assert_eq!(record, reread);
 }
+
+#[test]
+fn a_leading_flag_frame_states_no_source_record() {
+    let record = parse(&frame(true)).unwrap();
+    let source = std::num::NonZeroU64::new(90).unwrap();
+    assert!(record.with_source_record(source).is_err());
+}

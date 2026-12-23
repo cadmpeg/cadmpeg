@@ -28470,7 +28470,7 @@ note = "An LP-UTF16 occurrence GUID of 36 code units or a decimal occurrence key
 [[record.gap]]
 offset = 196
 size = 1
-note = "Zero separator."
+note = "Zero separator, or the first byte of a source reference."
 
 [[record.field]]
 name = "component_reference_repeat"
@@ -43546,7 +43546,7 @@ anchor = "An empty-attribute local component occurrence stores an empty attribut
 [[record.gap]]
 offset = 200
 size = 1
-note = "Zero separator."
+note = "Zero separator, or the first byte of a source reference."
 
 [[record.field]]
 name = "component_reference_repeat"

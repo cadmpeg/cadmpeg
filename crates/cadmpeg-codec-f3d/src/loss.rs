@@ -291,8 +291,9 @@ pub(crate) enum F3dLossCode {
     /// A leading-flag occurrence frame whose record the occurrence-placement
     /// type row does not register.
     LocalOccurrenceTypeUnregistered,
-    /// An attributed occurrence whose source reference names no record of the occurrence source
-    /// type in its Design segment; the occurrence projects from its frame.
+    /// An attributed or fixed untyped occurrence whose source reference names no
+    /// record of the occurrence source type in its Design segment; the
+    /// occurrence projects from its frame.
     LocalOccurrenceSourceUnregistered,
     /// Saved free-edge bodies without a product-definition owner.
     SavedFreeEdgeBodyUnowned,

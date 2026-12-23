@@ -1360,8 +1360,6 @@ fn fixed_component_occurrence_frame(
             || (!empty_attributes
                 && bytes.get(at(prefix::PATH_TERMINATOR)) != Some(&prefix::PATH_TERMINATOR_VALUE))
             || bytes.get(at(prefix::COMPONENT_REFERENCE)) != Some(&1)
-            || (source.is_none()
-                && bytes.get(at(prefix::COMPONENT_REFERENCE_REPEAT - 1)) != Some(&0))
             || bytes.get(at(prefix::COMPONENT_REFERENCE_REPEAT)) != Some(&1)
         {
             return None;
@@ -2509,11 +2507,89 @@ mod tests {
                 let mut null = sourced.clone();
                 null[separator + 1..separator + 9].fill(0);
                 assert!(exact_component_occurrence(&null, 0, STREAM).is_none());
-                let mut tail = sourced;
-                tail[separator + 9] = 7;
-                assert!(exact_component_occurrence(&tail, 0, STREAM).is_none());
+                for refused in [
+                    &[7, 0][..],
+                    &[0, 1, 5, 0, 0, 0],
+                    &[&[36, 0, 0, 0][..], COMPONENT.as_bytes(), &[0; 2]].concat(),
+                ] {
+                    let mut tail = sourced.clone();
+                    tail.splice(separator + 9..separator + 11, refused.iter().copied());
+                    assert!(exact_component_occurrence(&tail, 0, STREAM).is_none());
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_source_reference_moves_a_short_key_frame_and_a_named_frame() {
+        const STREAM: &str = "f3d:Design/BulkStream.dat";
+        const NAME: &str = "Bracket:Left";
+        let name = NAME
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
+        for (key, name) in [("7", &[][..]), (OCCURRENCE, &name)] {
+            let mut frame = plain_fixed_frame(true);
+            frame.splice(341..341, name.iter().copied());
+            frame[337..341].copy_from_slice(&u32::try_from(name.len() / 2).unwrap().to_le_bytes());
+            let units = key.encode_utf16().count();
+            frame.splice(124..196, key.encode_utf16().flat_map(u16::to_le_bytes));
+            frame[120..124].copy_from_slice(&u32::try_from(units).unwrap().to_le_bytes());
+            let without = exact_component_occurrence(&frame, 0, STREAM).unwrap();
+            let sourced = with_source_reference(frame, 124 + 2 * units);
+            let record = exact_component_occurrence(&sourced, 0, STREAM).unwrap();
+            assert_eq!(record.occurrence_guid.as_str(), key);
+            assert_eq!(record.instance_name(), (!name.is_empty()).then_some(NAME));
+            assert_eq!(record.source_record_index(), Some(90));
+            assert_eq!(record.placement(), without.placement());
+            assert_eq!(
+                record.transform().unwrap().offset,
+                without.transform().unwrap().offset + 10
+            );
+            let wire = json::to_value(&record).unwrap();
+            assert_eq!(
+                wire["owner_entity_offset"].as_u64().unwrap(),
+                json::to_value(&without).unwrap()["owner_entity_offset"]
+                    .as_u64()
+                    .unwrap()
+                    + 10
+            );
+            assert_eq!(
+                json::from_value::<super::DesignComponentOccurrence>(wire).unwrap(),
+                record
+            );
+        }
+    }
+
+    #[test]
+    fn a_fixed_source_record_is_a_nonzero_index_inside_the_address_range() {
+        let frame = with_source_reference(plain_fixed_frame(true), 196);
+        let record = exact_component_occurrence(&frame, 0, "f3d:Design/BulkStream.dat").unwrap();
+        let wire = json::to_value(&record).unwrap();
+        for value in [cadmpeg_core::json!(0), cadmpeg_core::json!(null)] {
+            let mut refused = wire.clone();
+            refused["source_record_index"] = value;
+            assert!(json::from_value::<super::DesignComponentOccurrence>(refused).is_err());
+        }
+
+        let mut plain = json::to_value(
+            exact_component_occurrence(&plain_fixed_frame(true), 0, "f3d:Design/BulkStream.dat")
+                .unwrap(),
+        )
+        .unwrap();
+        let moved = u64::MAX - 355;
+        for field in [
+            "byte_offset",
+            "component_guid_offset",
+            "occurrence_guid_offset",
+            "transform_offset",
+            "owner_entity_offset",
+        ] {
+            plain[field] = cadmpeg_core::json!(plain[field].as_u64().unwrap() + moved);
+        }
+        let plain = json::from_value::<super::DesignComponentOccurrence>(plain).unwrap();
+        let source = std::num::NonZeroU64::new(90).unwrap();
+        assert!(plain.with_source_record(source).is_err());
     }
 
     #[test]
