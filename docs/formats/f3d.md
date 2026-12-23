@@ -3768,7 +3768,7 @@ The paired header, eight zero bytes, and a reference to the component aggregate 
 | — | `N` entries | LP-UTF16 link GUID, u32 scope count `k`, `k` scope references |
 | — | reference | the timeline context |
 
-A segment stores one such table for each timeline context, and a scope or a link GUID occurs in one of them only. Each link GUID occurs once in each of the two runs. The scopes of a link include the scope that the timeline names. A feature whose selection lies in several components has one scope for each component. Each of these scopes can store its own history states, also in different histories, and only the named scope is an item of the timeline. With `N = 0` the record is 40 bytes long.
+A segment stores one such table for each timeline context, and a scope or a link GUID occurs in one of them only. Each link GUID occurs once in each of the two runs. The scopes of a link include the scope that the timeline names. A feature whose selection lies in several components has one scope for each component. Each of these scopes can store its own history states, also in different histories, and only the named scope is an item of the timeline. A `Hole` item with a thread links its `Thread` scope, whose preceding state is the state of the hole. With `N = 0` the record is 40 bytes long.
 
 **Persistent-id table.** The record of type `5D89B935-3F04-4CAB-81F5-E7B309E7E13F` maps the persistent feature identities that face names reference to their scope records. Type version `1` stores the forward form:
 

@@ -121,7 +121,7 @@ fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
         .values()
         .map(|(stream, record)| (stream.as_str(), *record))
         .collect();
-    let states = |changed: Tail<'static>| {
+    let states_of = |own: Kind, changed: Tail<'static>| {
         let tails = Tails::from([
             ((STREAM, 11), tail(None, None, LINKED)),
             // The scope 12 is an item of the timeline of its own.
@@ -129,8 +129,11 @@ fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
             ((STREAM, 100), tail(Some(3), Some(2), &[])),
             ((STREAM, 101), changed),
         ]);
-        linked(&tails, &entry(bound(0, 1, None)), &items, &histories)
+        let mut entry = entry(bound(0, 1, None));
+        entry.kind = own;
+        linked(&tails, &entry, &items, &histories)
     };
+    let states = |changed| states_of(Kind::NoState, changed);
     let first = (100, bound(0, 3, Some(2)));
     assert_eq!(
         states(tail(Some(8), Some(7), &[])),
@@ -141,6 +144,12 @@ fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
     assert_eq!(states(tail(Some(8), Some(8), &[])), [first]);
     // No history stores the state 9.
     assert!(states(tail(Some(9), Some(8), &[])).is_empty());
+    // The step of the item from the state 1 to the state 3 holds the step of
+    // the scope 100, as that of a hole holds the step of its thread.
+    assert_eq!(
+        states_of(bound(0, 3, Some(1)), tail(Some(8), Some(7), &[])),
+        [(101, bound(1, 8, Some(7)))]
+    );
 }
 
 #[test]

@@ -791,7 +791,8 @@ impl Entry<'_> {
 /// The state of each scope that the document links to the item `entry`,
 /// which is none of the `items` of the timeline, and that changes its
 /// history, by record. Empty where one of those states does not lie in
-/// one of `histories`.
+/// one of `histories`. A state that the step of `entry` holds, as the step
+/// of a hole holds that of its thread, is none of its own.
 fn linked(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
@@ -824,6 +825,12 @@ fn linked(
                 previous: Some(previous),
                 ..
             } if previous == state => {}
+            Kind::Bound { history, state, .. }
+                if matches!(
+                    entry.kind,
+                    Kind::Bound { history: own, state: last, previous: Some(first) }
+                        if own == history && first < state && state <= last
+                ) => {}
             kind @ Kind::Bound { .. } => out.push((key.1, kind)),
             _ => return Vec::new(),
         }
