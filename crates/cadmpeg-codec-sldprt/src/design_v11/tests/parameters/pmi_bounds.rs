@@ -43,7 +43,7 @@ pub(super) fn parameters_with_records(
 
     let ir = part_with_history(keywords, &[]);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )

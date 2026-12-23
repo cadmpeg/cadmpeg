@@ -8,11 +8,13 @@
 //! it, named by its local id.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
+};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
-    Picks, Propagation, RuleTerm, Selection, SelectionRule, Witness,
+    Picks, PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
@@ -127,6 +129,22 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a
     Ok(ids)
 }
 
+/// The native references the query list states: its explicit ids, and for a
+/// suppressed feature also the text of each query that stores no id.
+pub(super) fn references<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
+    let mut references = ids(source, key)?;
+    if source.suppressed == Some(true) {
+        for query in rows(features::parameter(source.record, key)?, "queries").unwrap_or_default() {
+            let text = query
+                .get("queryString")
+                .and_then(serde_json::Value::as_str)
+                .filter(|text| query::needs_deterministic_ids(query) && !references.contains(text));
+            references.extend(text);
+        }
+    }
+    Ok(references)
+}
+
 pub(super) fn edge_picks(
     source: &Source<'_>,
     key: &str,
@@ -144,6 +162,108 @@ pub(super) fn edge_picks(
         .collect()
 }
 
+/// The construction-plane feature that the one query under `key` names.
+fn datum(source: &Source<'_>, key: &str) -> Reading<Option<cadmpeg_ir::design::ids::FeatureId>> {
+    let Some(native) = features::datum_plane(source.record, key)? else {
+        return Ok(None);
+    };
+    if source
+        .dependencies
+        .get(key)
+        .and_then(|producers| producers.get(&native))
+        != Some(&native)
+    {
+        return Ok(None);
+    }
+    Ok(Some(
+        cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", &native))
+            .map_err(|_| "invalid datum plane feature")?,
+    ))
+}
+
+/// The default plane, or the construction-plane feature, that the one query under `key` names.
+fn plane_target(source: &Source<'_>, key: &str) -> Reading<Option<PickTarget>> {
+    let entity = match features::datum_plane(source.record, key)?.as_deref() {
+        Some("Top") => PrincipalEntity::XyPlane,
+        Some("Front") => PrincipalEntity::XzPlane,
+        Some("Right") => PrincipalEntity::YzPlane,
+        _ => {
+            return Ok(datum(source, key)?.map(|feature| PickTarget::Datum {
+                feature,
+                part: None,
+            }))
+        }
+    };
+    Ok(Some(PickTarget::Principal {
+        entity,
+        container: None,
+    }))
+}
+
+/// The plane coincident with `target`.
+fn coincident_plane(target: PickTarget) -> Reading<Construction<kinds::Plane>> {
+    Ok(Construction {
+        inputs: vec![ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(selection(vec![pick(target)])?)),
+            value: None,
+            reversed: None,
+        }],
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved: None,
+        resolved_in: std::collections::BTreeMap::new(),
+    })
+}
+
+/// The plane of the construction-plane feature that the one query under `key` names.
+pub(super) fn datum_construction(
+    source: &Source<'_>,
+    key: &'static str,
+) -> Reading<Option<Construction<kinds::Plane>>> {
+    let Some(feature) = datum(source, key)? else {
+        return Ok(None);
+    };
+    source.usage.account(&[key]);
+    coincident_plane(PickTarget::Datum {
+        feature,
+        part: None,
+    })
+    .map(Some)
+}
+
+/// The default or construction plane that the one query under `key` names.
+pub(super) fn plane_construction(
+    source: &Source<'_>,
+    key: &'static str,
+) -> Reading<Option<Construction<kinds::Plane>>> {
+    let Some(target) = plane_target(source, key)? else {
+        return Ok(None);
+    };
+    source.usage.account(&[key]);
+    coincident_plane(target).map(Some)
+}
+
+/// The construction plane that the one query under `key` names, as a native reference.
+pub(super) fn datum_native<O: MemberOrder>(
+    source: &Source<'_>,
+    key: &'static str,
+) -> Reading<Option<Selection<O>>> {
+    let Some(feature) = datum(source, key)? else {
+        return Ok(None);
+    };
+    let id = features::datum_plane(source.record, key)?.ok_or("the datum bound has no plane")?;
+    source.usage.account(&[key]);
+    Ok(Some(selection(vec![native(
+        &id,
+        Some(NativeOwner::Feature(feature)),
+    )?])?))
+}
+
 /// A selection of the ids under `key`; each id that names a face of `state`
 /// with a plane or cylinder surface carries that surface's origin and
 /// direction as its witness.
@@ -152,7 +272,11 @@ pub(super) fn selected_in<O: MemberOrder>(
     key: &'static str,
     state: Option<&InputState>,
 ) -> Reading<Selection<O>> {
-    let ids = ids(source, key)?;
+    if let Some(target) = plane_target(source, key)? {
+        source.usage.account(&[key]);
+        return Ok(selection(vec![pick(target)])?);
+    }
+    let ids = references(source, key)?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter(key.to_owned()),
@@ -263,7 +387,7 @@ pub(super) fn selected<O: MemberOrder>(
     source: &Source<'_>,
     key: &'static str,
 ) -> Reading<Selection<O>> {
-    let ids = ids(source, key)?;
+    let ids = references(source, key)?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter(key.to_owned()),

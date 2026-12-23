@@ -212,7 +212,7 @@ fn compact_extended_cylinder_reports_the_support_frame_assumption() {
     cylinder.construction = Some(
         crate::records::feature::primitives::DesignCylinderConstruction {
             placement_record_index: u32::try_from(support.record_index).unwrap(),
-            bodies: crate::records::feature::primitives::DesignCylinderBodies::default(),
+            bodies: Some(crate::records::feature::primitives::DesignCylinderBodies::default()),
             local_frame: None,
         },
     );
@@ -256,7 +256,7 @@ fn extended_cylinder_composes_the_explicit_same_stream_support_on_the_left() {
     cylinder.construction = Some(
         crate::records::feature::primitives::DesignCylinderConstruction {
             placement_record_index: selected,
-            bodies: crate::records::feature::primitives::DesignCylinderBodies::default(),
+            bodies: Some(crate::records::feature::primitives::DesignCylinderBodies::default()),
             local_frame: Some(local),
         },
     );
@@ -342,4 +342,38 @@ fn named_cylinder_binds_version_sixteen_identity_marker() {
             [0.0, 0.0, 0.0, 1.0],
         ]
     );
+}
+
+#[test]
+fn a_cylinder_whose_body_runs_do_not_read_keeps_its_placement_and_reports_them() {
+    let mut support = placement();
+    support.record_index = 44;
+    let mut scope = scope();
+    let DesignScopePayloadMut::CylinderPrimitive(Some(cylinder)) = scope.payload_mut() else {
+        panic!("expected cylinder");
+    };
+    cylinder.construction = Some(
+        crate::records::feature::primitives::DesignCylinderConstruction {
+            placement_record_index: 44,
+            bodies: None,
+            local_frame: Some(crate::records::identity::Located {
+                value: [
+                    [1.0, 0.0, 0.0, 2.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+                .try_into()
+                .unwrap(),
+                offset: 72,
+            }),
+        },
+    );
+    let losses = super::bind(std::slice::from_mut(&mut scope), &[support]);
+    assert_eq!(losses.len(), 1, "{losses:#?}");
+    assert_eq!(losses[0].code, F3dLossCode::CylinderBodiesUnparsed.kind());
+    let DesignScopePayloadMut::CylinderPrimitive(Some(cylinder)) = scope.payload_mut() else {
+        panic!("expected cylinder");
+    };
+    assert!(cylinder.transform.is_some());
 }

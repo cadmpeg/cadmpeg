@@ -154,6 +154,7 @@ mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
+mod own_rings;
 mod region_members;
 mod spatial_regions;
 mod stored_loop_cap;
@@ -296,6 +297,43 @@ pub(crate) fn bind_extrude_profile_selections(
                 profile_work,
                 ctx,
             } = resolution;
+            let extrusion_keys: Vec<(Option<usize>, Option<usize>)> = if extrusions.len() >= 2 {
+                let history_indices: HashMap<&str, usize> = histories
+                    .iter()
+                    .enumerate()
+                    .map(|(i, history)| (history.id.as_str(), i))
+                    .collect();
+                let history_ranks: Vec<HashMap<i64, usize>> = histories
+                    .iter()
+                    .map(|history| {
+                        let Some(order) = history.states_oldest_first() else {
+                            return HashMap::new();
+                        };
+                        order
+                            .into_iter()
+                            .enumerate()
+                            .map(|(rank, state_idx)| (history.states()[state_idx].state_id, rank))
+                            .collect()
+                    })
+                    .collect();
+                extrusions
+                    .iter()
+                    .map(|extrusion| {
+                        let h = scope_histories
+                            .get(&extrusion.scope.id)
+                            .and_then(|id| history_indices.get(id.as_str()).copied());
+                        let r = match (h, extrusion.scope.history_state_id()) {
+                            (Some(h_idx), Some(state_id)) => {
+                                history_ranks[h_idx].get(&state_id).copied()
+                            }
+                            _ => None,
+                        };
+                        (h, r)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let mut done = 0;
             // A round forks a window of extrusions and ends at the first fork
             // that the serial order does not admit. That extrusion binds
@@ -307,7 +345,8 @@ pub(crate) fn bind_extrude_profile_selections(
             let mut limit: Option<usize> = None;
             while done < extrusions.len() {
                 let start = done;
-                let workers = cadmpeg_core::parallelism().min(extrusions.len() - done);
+                let base_workers = cadmpeg_core::parallelism();
+                let workers = base_workers.min(extrusions.len() - done);
                 if workers < 2 {
                     break;
                 }
@@ -323,7 +362,15 @@ pub(crate) fn bind_extrude_profile_selections(
                         .map_or(extrusions.len(), |end| end.min(extrusions.len()));
                     let mut order: Vec<usize> = (done..end).collect();
                     order.sort_by_key(|&idx| {
-                        (std::cmp::Reverse(fast.sketch_weight(&extrusions[idx])), idx)
+                        let weight = fast.sketch_weight(&extrusions[idx]);
+                        let is_heavy = weight >= 64;
+                        let (h_idx, rank) = extrusion_keys[idx];
+                        let h_rank_key = if is_heavy {
+                            (false, None, false, None)
+                        } else {
+                            (h_idx.is_none(), h_idx, rank.is_none(), rank)
+                        };
+                        (!is_heavy, h_rank_key, std::cmp::Reverse(weight), idx)
                     });
                     let results = ctx.fork_each(workers, &order, |ctx, &idx| {
                         let local = forks.local();
@@ -416,23 +463,24 @@ pub(crate) struct ExtrudeBindInputs<'a> {
 }
 
 /// Replace the whole-loop regions of an Extrude's sketch-region profile by
-/// the atomic regions that cover them. True when a region was divided.
+/// the atomic regions that cover them. Returns the profile before the
+/// division when a region was divided.
 fn divide_loop_regions(
     profile: &mut crate::design::profiles::ProfileRef,
     sketches: &[crate::design::sketches::Sketch],
     resolution: &ExtrudeProfileResolution<'_>,
     fast: Option<&ExtrudeFastIndex<'_>>,
-) -> Result<bool, CodecError> {
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) = profile else {
-        return Ok(false);
+        return Ok(None);
     };
     let source = match fast {
         Some(fast) => fast.sketches_by_id.get(sketch.as_str()).copied(),
         None => sketches.iter().find(|source| source.id == *sketch),
     };
     let Some(source) = source else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(atomic) = crate::design::geometry::loop_nesting::atomic_loop_regions(
         source,
@@ -443,13 +491,37 @@ fn divide_loop_regions(
         resolution.ctx,
     )?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let Ok(atomic) = atomic.try_into() else {
-        return Ok(false);
+        return Ok(None);
     };
-    *regions = atomic;
-    Ok(true)
+    let regions = std::mem::replace(regions, atomic);
+    Ok(Some(PlanarProfileRef::SketchRegions {
+        sketch: sketch.clone(),
+        regions,
+    }))
+}
+
+/// The profile that the stored rings of the Extrude of `scope` state. The
+/// reading has a work budget of its own, so it leaves the budget that the
+/// profiles of the design share unchanged.
+fn own_ring_profile(
+    scope: &DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    let work = resolution.profile_work.with_isolated_flags();
+    let histories =
+        histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let scoped = ExtrudeProfileResolution {
+        profile_work: &work,
+        ..*resolution
+    }
+    .scoped(histories);
+    let own = own_rings::of_extrude(scope, selection, scoped)?;
+    resolution.profile_work.note_skips_of(&work);
+    Ok(own)
 }
 
 /// Why the Extrude profile `profile` names no region of its Sketch and stays
@@ -1366,6 +1438,16 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            if let Some(selected) = own_ring_profile(scope, curve_resolution, &resolution)? {
+                *profile = ProfileRef::Planar(selected);
+            }
+        }
         let needs_cap = match (&*profile, planar_source) {
             (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch)) => {
                 regions.iter().any(|region| match region {
@@ -1391,7 +1473,12 @@ fn bind_one_extrude_profile_selection_indexed(
                     crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
                 })
             }
-            (ProfileRef::Planar(PlanarProfileRef::Native(_)), _) => true,
+            (
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
+                ),
+                _,
+            ) => true,
             _ => false,
         };
         if needs_cap {
@@ -1456,12 +1543,15 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        if divide_loop_regions(profile, sketches, &resolution, fast)? {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
-                    "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name."
-                )),
-            );
+        if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
+            let own = own_ring_profile(scope, curve_resolution, &resolution)?;
+            if !own.is_some_and(|own| own_rings::states_loops(&own, &whole, sketches)) {
+                losses.push(
+                    crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
+                        "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name; its stored rings do not state the whole loops with their pieces (DR-4294)."
+                    )),
+                );
+            }
         }
         if let Some(reason) = native_profile_reason(
             profile,

@@ -9,7 +9,7 @@ fn rectangular_pattern_compact_extent_direction_validates_links_and_sense() {
     let parse =
         |bytes: &[u8]| super::super::exact_rectangular_pattern_direction(bytes, 0, 196, 20, 23, 10);
     let direction = parse(&bytes).expect("compact extent direction");
-    assert_eq!(direction.distance_type, 8);
+    assert_eq!(direction.entity_kind, 8);
     assert_eq!(
         direction.displacement,
         crate::test_support::reals([4.0, 0.0, 0.0])
@@ -49,7 +49,7 @@ fn rectangular_pattern_flagged_compact_direction_reads_the_shifted_references() 
     let parse =
         |bytes: &[u8]| super::super::exact_rectangular_pattern_direction(bytes, 0, 196, 20, 23, 10);
     let direction = parse(&bytes).expect("flagged compact direction");
-    assert_eq!(direction.distance_type, 10);
+    assert_eq!(direction.entity_kind, 10);
     assert_eq!(direction.selection_record_index, 23);
     assert_eq!(direction.origin_offset, 25);
     assert_eq!(direction.displacement_offset, 49);

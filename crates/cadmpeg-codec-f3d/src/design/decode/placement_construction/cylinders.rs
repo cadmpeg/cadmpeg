@@ -84,6 +84,15 @@ pub(crate) fn bind(
             continue;
         }
         let construction = cylinder.construction.clone();
+        if construction
+            .as_ref()
+            .is_some_and(|construction| construction.bodies.is_none())
+        {
+            losses.push(F3dLossCode::CylinderBodiesUnparsed.note(format!(
+                "CylinderPrimitive {} stores no readable runs of its created, consumed, and target bodies.",
+                scope.id
+            )));
+        }
         let solved = solved_frame(scope, placements, construction.as_ref());
         let transform = solved.as_ref().map(|solved| solved.frame);
         if solved.is_some_and(|solved| solved.inferred_axis) {

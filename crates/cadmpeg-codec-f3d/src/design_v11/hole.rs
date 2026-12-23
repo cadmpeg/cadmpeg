@@ -26,10 +26,11 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::pattern::has_role;
-use super::{read, selections};
+use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
     hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
+use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
@@ -119,7 +120,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         extent,
         standard,
         thread: None,
-        targets: Some(Targets::unread(Anchor::Input)),
+        targets: Some(targets(source)),
         series: Vec::new(),
         native_options,
         source_settings: NativeOptions::new(),
@@ -140,6 +141,39 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         tapped_bore(&hole, source);
     }
     Some(FeatureOperation::Hole(Box::new(hole)))
+}
+
+/// The participant bodies of the hole: the whole bodies of its one group of
+/// role `0x4` or `0x8`.
+fn targets(source: &mut Source<'_>) -> Targets {
+    const BODIES: &str = "the target bodies";
+    let (read, scope) = (source.read, source.scope);
+    let types = read.index.design_types;
+    let mut groups = read.groups(scope).iter().copied().filter(|group| {
+        matches!(
+            group.role(),
+            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+        )
+    });
+    let group = groups.next().filter(|group| {
+        groups.next().is_none()
+            && !group.members().is_empty()
+            && foreign_bodies(scope, group, types).is_empty()
+    });
+    let Some(group) = group else {
+        source.unread.push(BODIES);
+        return Targets::unread(Anchor::Input);
+    };
+    let unverified = unverified_bodies(scope, group, types);
+    if !unverified.is_empty() {
+        source.assume(
+            F3dLossCode::HoleParticipantBodyUnverified,
+            format_args!(
+                "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
+            ),
+        );
+    }
+    Targets::Selected(source.members(Some(group), BODIES))
 }
 
 /// The tap type of a tapped hole.
@@ -277,11 +311,8 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
         .collect()
 }
 
-/// The face that the hole starts on: the first direct face operand of the
-/// scope, else the origin plane or work plane that the selection of a
-/// plane-point carrier names, else the plane of the Sketch that the face
-/// selection of its carrier names, else the face selection of its carrier. A hole that sketch points
-/// place can start on no face.
+/// The start selection keeps a proven direct face. An unproven direct face
+/// permits the carrier's planar Sketch selection to supply the start.
 fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Option<SetSelection> {
     let face = source
         .read
@@ -296,8 +327,19 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     if let Some(plane) = plane {
         return Some(source.selection(vec![plane], "the start face"));
     }
-    let sketch_plane = face
-        .is_none()
+    let unproven_face = face.is_none_or(|record| {
+        let pick = source.read.pick(source.scope, record);
+        pick.witness.is_none()
+            && pick.resolved.is_none()
+            && source.read.hole_start_face(source.scope, record).is_none()
+            && source
+                .read
+                .face(source.scope, record)
+                .is_some_and(|operand| {
+                    operand.resolved_face_slots.is_empty() && operand.resolved_active_face.is_none()
+                })
+    });
+    let sketch_plane = unproven_face
         .then(|| point?.face_selection.as_ref())
         .flatten()
         .and_then(|selection| source.read.selected_sketch_plane(source.scope, selection));
@@ -435,13 +477,14 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
     }
 }
 
-/// A hole with extent control 0 and a saved depth ends on the face of its
-/// sole group of role 0x5 where it has no depth of its own. A hole with
+/// A hole with extent control 0 and a saved depth ends on the face or plane of
+/// its sole group of role 0x5 where it has no depth of its own. A hole with
 /// extent control 1 and only start-face operands is Through All, whether it
 /// keeps its depth in the saved-depth property or as a `HoleDepth` that does
 /// not bound it. A saved-depth Hole with a sole end-face member keeps that
 /// face. A whole-body extent with further operands is Through All with a
-/// loss. Any other extent stays unread with a loss.
+/// loss, whichever one of the two keeps the depth. Any other extent stays
+/// unread with a loss.
 fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Length>> {
     let Some(extent) = &stored.extent else {
         source.unstated("the extent");
@@ -451,12 +494,16 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
     let saved = extent.saved_non_distance_depth.is_some();
     Some(match (extent.extent_control, depth) {
         (Some(0), None) if saved => {
-            let face = source.group(DesignOperandRole::ROLE_0X5);
-            Limit::ToGeometry {
-                target: source.members(face, "the face of the extent"),
-                offset: None,
-                extend: None,
-                far: None,
+            const TARGET: &str = "the target of the extent";
+            let group = source.group(DesignOperandRole::ROLE_0X5);
+            match group.and_then(|group| extrude::travel_plane(group, TARGET, source)) {
+                Some(plane) => Limit::ToPlane(plane),
+                None => Limit::ToGeometry {
+                    target: source.members(group, TARGET),
+                    offset: None,
+                    extend: None,
+                    far: None,
+                },
             }
         }
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
@@ -470,10 +517,13 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             far: None,
         },
         (Some(1), depth) if saved != depth.is_some() && through_all(source) => Limit::ThroughAll,
-        (Some(1), None) if saved && sole_body(source, DesignOperandRole::ROLE_0X5).is_some() => {
+        (Some(1), depth)
+            if saved != depth.is_some()
+                && sole_body(source, DesignOperandRole::ROLE_0X5).is_some() =>
+        {
             source.assume(
                 F3dLossCode::HoleThroughAllAssumed,
-                "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent and Extents To stores control 0 (DR-470)",
+                "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent, its role-0x5 group holds one whole body, and Extents To stores control 0 and an end face (DR-470)",
             );
             Limit::ThroughAll
         }

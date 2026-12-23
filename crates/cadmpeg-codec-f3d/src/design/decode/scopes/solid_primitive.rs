@@ -29,7 +29,7 @@ use crate::records::{
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 
-pub(in crate::design::decode) mod cylinder;
+mod cylinder;
 
 /// Type GUID of the support-face selection reference of the typed-reference box.
 const TYPE_GUID_SUPPORT_FACE: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";

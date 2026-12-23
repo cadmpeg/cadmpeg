@@ -83,6 +83,17 @@ fn torus(major: f64, minor: f64) -> TorusSurface {
     .expect("valid torus fixture")
 }
 
+fn reversed_torus(major: f64, minor: f64) -> TorusSurface {
+    let torus = torus(major, minor);
+    TorusSurface::with_parameter_frame_reversed(
+        torus.center(),
+        *torus.frame(),
+        torus.major_radius(),
+        torus.minor_radius(),
+        true,
+    )
+}
+
 fn coaxial_circle(height: f64, radius: f64) -> CircleCurve {
     CircleCurve::try_new(
         Point3::new(0.0, 0.0, height),
@@ -190,4 +201,38 @@ fn a_circle_on_a_ring_torus_keeps_its_own_latitude() {
     assert!(u.abs() <= 1.0e-12);
     assert!((v - 1.0_f64.atan2(3.0_f64.sqrt())).abs() <= 1.0e-12);
     assert_maps_the_circle(&brep, 5.0, 2.0, &circle);
+}
+
+#[test]
+fn a_reversed_parameter_frame_mirrors_the_latitude_and_moves_the_azimuth() {
+    // Both sheets of the self-intersecting torus R = 2 and r = 5 at height 3,
+    // and one circle on the ring torus R = 5 and r = 2.
+    for (major, minor, height, radius, azimuth, latitude) in [
+        (2.0, 5.0, 3.0, 2.0, 0.0, 3.0_f64.atan2(4.0)),
+        (2.0, 5.0, 3.0, 6.0, PI, 3.0_f64.atan2(-4.0)),
+        (
+            5.0,
+            2.0,
+            1.0,
+            5.0 + 3.0_f64.sqrt(),
+            PI,
+            1.0_f64.atan2(-(3.0_f64.sqrt())),
+        ),
+    ] {
+        let circle = coaxial_circle(height, radius);
+        let brep = coaxial_circle_fixture(reversed_torus(major, minor), circle);
+        let lines = derived_lines(&brep);
+        assert_eq!(lines.len(), 1);
+        let (u, v, du, dv) = lines[0];
+        assert!((u - azimuth).abs() <= 1.0e-12, "azimuth {u} at {radius}");
+        assert!((v - latitude).abs() <= 1.0e-12, "latitude {v} at {radius}");
+        for t in [0.0, 0.4, 1.0, 3.0, 2.0 * PI] {
+            let image = torus_point(major, minor, u + t * du + PI, PI - (v + t * dv));
+            let on_circle = circle_point(&circle, t);
+            let gap = (image.x - on_circle.x)
+                .hypot(image.y - on_circle.y)
+                .hypot(image.z - on_circle.z);
+            assert!(gap <= 1.0e-12, "the pcurve leaves the circle: {gap}");
+        }
+    }
 }

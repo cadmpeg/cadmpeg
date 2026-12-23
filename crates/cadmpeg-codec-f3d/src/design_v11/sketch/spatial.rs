@@ -77,18 +77,25 @@ pub(super) fn restate(
                 entity.id()
             )));
         }
+        let construction = scope
+            .incidence
+            .construction(entity.native_ref.as_deref())
+            .unwrap_or_else(|| {
+                // No sketch point is construction geometry (f3d.md §3.1).
+                if !matches!(entity.geometry, Geometry::Point { .. }) {
+                    losses.push(F3dLossCode::SketchSpatialConstructionAssumed.note(format!(
+                        "spatial sketch entity {} has no decoded construction flag; it is read as non-construction geometry",
+                        entity.id()
+                    )));
+                }
+                false
+            });
         out.spatial_entities.push(SketchEntity {
             id: entity.id().clone(),
             sketch: record.id.clone(),
             definition,
             roles: Vec::new(),
-            construction: Some(scope.incidence.construction(entity.native_ref.as_deref()).unwrap_or_else(|| {
-                losses.push(F3dLossCode::SketchSpatialConstructionAssumed.note(format!(
-                    "spatial sketch entity {} has no decoded construction flag; it is read as non-construction geometry",
-                    entity.id()
-                )));
-                false
-            })),
+            construction: Some(construction),
             centerline: None,
             native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
@@ -257,6 +264,13 @@ fn relation(kind: &Kind, value: Option<&Value>) -> Option<SketchRelation<Spatial
             a: entity(a),
             b: entity(b),
         }),
+        Kind::Concentric {
+            first: a,
+            second: b,
+        } => Some(SketchRelation::Concentric {
+            a: entity(a),
+            b: entity(b),
+        }),
         Kind::Symmetric {
             first,
             second,
@@ -346,6 +360,7 @@ fn native(
         }
         Kind::Fixed { entity } => ("fixed", vec![entity]),
         Kind::Coincident { first, second } => ("coincident", vec![first, second]),
+        Kind::Concentric { first, second } => ("concentric", vec![first, second]),
         Kind::Symmetric {
             first,
             second,

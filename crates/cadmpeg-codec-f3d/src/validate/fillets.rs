@@ -222,24 +222,21 @@ pub(super) fn validate_fillet_sets<'a>(
                 })
                 .is_some_and(|parameter| parameter.source_kind() == kind)
         };
-        let constant_frame = |set: &records::feature::fillet_set::DesignFilletSet| {
-            set.frame_length == 97
-                && matches!(
-                    set.law,
-                    records::feature::fillet_set::DesignFilletSetLaw::Constant { .. }
-                )
+        let compact_frame = |set: &records::feature::fillet_set::DesignFilletSet| {
+            usize::try_from(set.frame_length) == Ok(crate::layout::fillet_set_compact_constant::LEN)
         };
         let flags_admitted = (list.form
             != records::feature::fillet_set::DesignFilletSetListForm::Compact
             || list.rolling_ball_corner)
-            && list
-                .sets
-                .iter()
-                .all(|set| set.curvature_continuity.is_some() == constant_frame(set));
+            && list.sets.iter().all(|set| {
+                set.curvature_continuity.is_some()
+                    == (set.tangent_chain.is_some() && !compact_frame(set))
+            });
         let valid = flags_admitted
             && list.sets.iter().all(|set| {
                 let options_valid = set.options_match_law()
-                    && (!set.law.has_implicit_ordinal() || list.sets.len() == 1);
+                    && set.frame_length_matches_law()
+                    && (!set.has_implicit_ordinal() || list.sets.len() == 1);
                 let mut owners = HashSet::new();
                 options_valid
                     && set

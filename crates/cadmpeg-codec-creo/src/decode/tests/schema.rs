@@ -224,7 +224,7 @@ fn decode_uses_stored_family_when_row_schema_is_not_registered() {
     let feature = design::feature(result.ir(), 4);
 
     design::assert_unread_round(feature);
-    let rows = &result.ir().native.namespace("creo").unwrap().arenas()["feature_rows"];
+    let rows = &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_rows"];
     assert_eq!(rows[0].fields().unwrap()["root_schema_class"], 1104);
 }
 
@@ -940,17 +940,38 @@ fn to_angle_revolution_with_a_360_degree_dimension_decodes_a_full_turn() {
         })
     );
     let records =
-        &result.ir().native.namespace("creo").unwrap().arenas()["feature_revolution_extents"];
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_revolution_extents"];
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].fields().unwrap()["kind"], "full_turn");
 }
 
 #[test]
-fn revolution_without_a_360_degree_to_angle_dimension_has_no_extent() {
+fn a_to_angle_dimension_below_360_degrees_states_its_magnitude() {
+    let result = revolution_decode(TO_ANGLE_CHOICES, Some(b"\x2f\x66\xe0"));
+    assert_eq!(
+        revolve_extent(&result),
+        Some(&Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::Amount(Dimension::Literal(
+                Angle::new(183.0_f64.to_radians()).unwrap()
+            ))),
+        })
+    );
+    assert!(result
+        .ir()
+        .native
+        .namespace_any("creo")
+        .expect("Native namespace")
+        .arenas()
+        .get("feature_revolution_extents")
+        .is_none_or(Vec::is_empty));
+}
+
+#[test]
+fn revolution_without_a_to_angle_dimension_has_no_extent() {
     let symmetric = b"\x00\x00\xeb\x20\x04\x00\x00\x83\xcf\xf6\xf6\x00\x00\x00\x00";
     for (choices, angle) in [
         (TO_ANGLE_CHOICES, None),
-        (TO_ANGLE_CHOICES, Some(b"\x2f\x66\xe0".as_slice())),
         (symmetric.as_slice(), Some(FULL_TURN_DEGREES)),
     ] {
         let result = revolution_decode(choices, angle);
@@ -958,7 +979,7 @@ fn revolution_without_a_360_degree_to_angle_dimension_has_no_extent() {
         assert!(result
             .ir()
             .native
-            .namespace("creo")
+            .namespace_any("creo")
             .expect("Native namespace")
             .arenas()
             .get("feature_revolution_extents")

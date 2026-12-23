@@ -168,7 +168,10 @@ impl Operands {
             .expect("synthetic operands")
             .into_parts()
             .0;
-        let native = ir.native.namespace("inventor").expect("Inventor namespace");
+        let native = ir
+            .native
+            .namespace_any("inventor")
+            .expect("Inventor namespace");
         let mut sources: Vec<PmDcFeature> = native.arena_as("pm_dc_features").expect("sources");
         Self {
             source: sources.pop().expect("one source"),

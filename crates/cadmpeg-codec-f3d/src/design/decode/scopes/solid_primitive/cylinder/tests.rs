@@ -180,7 +180,7 @@ fn extended_cylinder_reads_counted_compact_and_expanded_frames() {
         );
         assert_eq!(
             prologue.construction.bodies,
-            bodies(form_of(length, member_count))
+            Some(bodies(form_of(length, member_count)))
         );
         assert_eq!(
             prologue
@@ -246,10 +246,10 @@ fn extended_cylinder_reads_typed_roles_in_both_reference_runs() {
     assert_eq!(prologue.construction.placement_record_index, 21);
     assert_eq!(
         prologue.construction.bodies,
-        DesignCylinderBodies {
+        Some(DesignCylinderBodies {
             created: vec![NODE],
             ..DesignCylinderBodies::default()
-        }
+        })
     );
     assert_eq!(
         prologue.construction.local_frame.unwrap().value.rows(),
@@ -275,9 +275,6 @@ fn extended_cylinder_rejects_corrupt_framing_and_nonrigid_matrix() {
         (65, 0),
         (75, 1),
         (76 + 14, 0),
-        (204, 1),
-        (212, 2),
-        (216, 0),
         (227, 35),
         (304, 1),
     ] {
@@ -320,7 +317,7 @@ fn extended_cylinder_reads_three_body_runs_after_the_matrix() {
             prologue.construction.placement_record_index,
             MEMBERS[form.member_count - 4]
         );
-        assert_eq!(prologue.construction.bodies, bodies(form));
+        assert_eq!(prologue.construction.bodies, Some(bodies(form)));
         assert_eq!(
             prologue.construction.local_frame.unwrap().value.rows(),
             FRAME
@@ -345,18 +342,38 @@ fn extended_cylinder_members_open_or_close_the_ordered_table() {
     assert_eq!(prologue.construction.placement_record_index, 24);
     assert_eq!(
         prologue.construction.bodies,
-        DesignCylinderBodies {
+        Some(DesignCylinderBodies {
             created: Vec::new(),
             consumed: vec![NODE],
             target_group: Some(20),
-        }
+        })
     );
 
     let (bytes, scope) = form_frame(Form {
         outside: &[4],
         ..form(false, 8, 0, 8)
     });
-    assert!(read_extended_prologue(&bytes, &scope, 9).is_none());
+    let prologue = read_extended_prologue(&bytes, &scope, 9).unwrap();
+    assert_eq!(prologue.construction.bodies, None);
+}
+
+/// The frame keeps its operation and its placement.
+#[test]
+fn body_runs_that_do_not_fill_their_place_are_unread() {
+    let (bytes, scope) = frame(506, 7);
+    let whole = read_extended_prologue(&bytes, &scope, 9).unwrap();
+    assert!(whole.construction.bodies.is_some());
+    for (offset, value) in [(204, 1), (212, 2), (216, 0)] {
+        let mut changed = bytes.clone();
+        changed[9 + offset] = value;
+        let prologue = read_extended_prologue(&changed, &scope, 9).unwrap();
+        assert_eq!(prologue.construction.bodies, None, "{offset}");
+        assert_eq!(prologue.operation, whole.operation);
+        assert_eq!(
+            prologue.construction.local_frame,
+            whole.construction.local_frame
+        );
+    }
 }
 
 #[test]
@@ -365,9 +382,7 @@ fn a_target_group_is_an_ordered_reference_outside_the_cylinder_members() {
     for target in [NODE, 22, 26] {
         let mut changed = bytes.clone();
         changed[9 + 217..9 + 221].copy_from_slice(&target.to_le_bytes());
-        assert!(
-            read_extended_prologue(&changed, &scope, 9).is_none(),
-            "{target}"
-        );
+        let prologue = read_extended_prologue(&changed, &scope, 9).unwrap();
+        assert_eq!(prologue.construction.bodies, None, "{target}");
     }
 }

@@ -2,9 +2,12 @@
 
 use super::is_class_token;
 use super::operations::repeated_class_token;
+use super::profiles::ExactProfiles;
 use super::scalars::FeatureObjectNames;
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::records::{FeatureInputClassRole, FeatureInputLane};
+use crate::records::{
+    FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
+};
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
@@ -63,6 +66,81 @@ pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     }
 }
 
+/// The classes that `lanes` declare for each object identifier: the class of each declaration that
+/// the object's name record follows.
+fn declared_object_classes<'a>(lanes: &[&'a FeatureInputLane]) -> HashMap<u32, Vec<&'a str>> {
+    let mut classes = HashMap::<u32, Vec<&str>>::new();
+    for lane in lanes {
+        for (object, class) in declared_objects(&lane.classes, &lane.names) {
+            classes.entry(object).or_default().push(class);
+        }
+    }
+    classes
+}
+
+/// Each class of `classes` that declares an object, with the identifier that its name record of
+/// `names` gives.
+pub(super) fn declared_objects<'a>(
+    classes: &'a [FeatureInputClass],
+    names: &[FeatureInputName],
+) -> Vec<(u32, &'a str)> {
+    let names_by_offset = names
+        .iter()
+        .map(|name| (name.offset, name))
+        .collect::<HashMap<_, _>>();
+    classes
+        .iter()
+        .filter_map(|class| {
+            let name =
+                names_by_offset.get(&(class.offset + 6 + u64_from_index(class.name.len())))?;
+            Some((
+                name.object_id.and_then(ObjectId::value)?,
+                class.name.as_str(),
+            ))
+        })
+        .collect()
+}
+
+/// The class that every one of `classes` is.
+fn agreed_class<'a>(classes: &[&'a str]) -> Option<&'a str> {
+    let (&first, rest) = classes.split_first()?;
+    rest.iter().all(|class| *class == first).then_some(first)
+}
+
+/// The class of each named object of `lanes`, by object identifier, from the archive walks:
+/// the class that the walk of the object's lane gives the class tag before the object's name.
+/// A name at or after the stop of a walk, and an identifier that two objects give different
+/// classes, have none.
+pub(crate) fn walked_object_classes(
+    lanes: &[FeatureInputLane],
+    exact: &ExactProfiles,
+) -> HashMap<u32, String> {
+    let mut classes = HashMap::<u32, Option<&str>>::new();
+    for lane in lanes {
+        let stop = exact.walk_stop(&lane.id).map(|stop| stop.at);
+        for name in &lane.names {
+            let class = usize::try_from(name.offset)
+                .ok()
+                .filter(|&offset| stop.is_none_or(|stop| offset < stop))
+                .and_then(|offset| {
+                    exact.class_of_tag_before(&lane.id, &lane.native_payload, offset)
+                });
+            let (Some(object), Some(class)) = (name.object_id.and_then(ObjectId::value), class)
+            else {
+                continue;
+            };
+            classes
+                .entry(object)
+                .and_modify(|held| *held = held.filter(|held| *held == class))
+                .or_insert(Some(class));
+        }
+    }
+    classes
+        .into_iter()
+        .filter_map(|(object, class)| Some((object, class?.to_owned())))
+        .collect()
+}
+
 /// The feature-input object class of every history feature, in history and
 /// then feature order. The classes a feature already carries are not read.
 pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
@@ -76,40 +154,11 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
     let mut bound = vec![None::<&str>; features.len()];
-    let mut classes_by_object = HashMap::<u32, Vec<&str>>::new();
-    for lane in lanes {
-        let names_by_offset = lane
-            .names
-            .iter()
-            .map(|name| (name.offset, name))
-            .collect::<HashMap<_, _>>();
-        for class in &lane.classes {
-            let name_offset = class.offset + 6 + u64_from_index(class.name.len());
-            let Some(name) = names_by_offset.get(&name_offset) else {
-                continue;
-            };
-            if let Some(object_id) = name.object_id.and_then(ObjectId::value) {
-                classes_by_object
-                    .entry(object_id)
-                    .or_default()
-                    .push(&class.name);
-            }
-        }
-    }
-
+    let classes_by_object = declared_object_classes(lanes);
     for (feature, bound) in features.iter().zip(&mut bound) {
-        let classes = feature
+        *bound = feature
             .source_value()
-            .and_then(|object_id| classes_by_object.get(&object_id));
-        let Some(classes) = classes else {
-            continue;
-        };
-        let Some((&first, rest)) = classes.split_first() else {
-            continue;
-        };
-        if rest.iter().all(|class| *class == first) {
-            *bound = Some(first);
-        }
+            .and_then(|object| agreed_class(classes_by_object.get(&object)?));
     }
 
     let mut direct_classes_by_name = HashMap::<&str, Vec<&str>>::new();
@@ -1505,5 +1554,42 @@ mod idless_history_binding_tests {
             .features
             .iter()
             .all(|feature| { feature.input_class.as_deref() == Some("moCosmeticThread_c") }));
+    }
+
+    #[test]
+    fn an_object_takes_the_walked_class_of_a_short_or_a_long_class_tag() {
+        use super::super::profiles::ExactProfiles;
+        use super::walked_object_classes;
+
+        let (_, mut lane) = extrusion_profile_pair(false, 200);
+        let mut payload = vec![0; 32];
+        // Object 41: the tag of class 0x24. Object 42: the long tag of class 0xe266. Object 43: a
+        // long back-reference, which names no class.
+        payload[8..10].copy_from_slice(&[0x24, 0x80]);
+        payload[14..20].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0x80]);
+        payload[24..30].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0]);
+        lane.native_payload = payload.into();
+        for (name, offset) in lane.names.iter_mut().zip([10, 20, 30]) {
+            name.offset = offset;
+        }
+        let mut exact = ExactProfiles::default();
+        exact.insert_face_details(
+            &lane.id,
+            Vec::new(),
+            HashMap::new(),
+            HashMap::from([(0x24, "moProfileFeature_c".to_owned())]),
+        );
+        exact.insert_long_tags(
+            &lane.id,
+            HashMap::from([(0xe266, "moMirrorSolid_c".to_owned())]),
+        );
+        let classes = walked_object_classes(&[lane], &exact);
+        assert_eq!(
+            classes,
+            HashMap::from([
+                (41, "moProfileFeature_c".to_owned()),
+                (42, "moMirrorSolid_c".to_owned()),
+            ])
+        );
     }
 }

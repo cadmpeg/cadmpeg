@@ -363,7 +363,7 @@ fn a_class_proven_ambiguous_scalar_keeps_a_valid_native_index() {
     let decoded = crate::SldprtCodec
         .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let namespace = decoded.ir().native.namespace("sldprt").unwrap();
+    let namespace = decoded.ir().native.namespace_any("sldprt").unwrap();
     let native = crate::test_support::native::load_under(
         namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
@@ -420,6 +420,30 @@ fn a_direct_nonzero_count_cell_states_its_count_without_a_class_map() {
     );
     lane.scalars[1].archive_class = Some(ArchiveParameterClass::Length);
     assert_eq!(stated_by_name(&lane)[1], ("D4".into(), None));
+}
+
+/// The class that the walk gives the object of a scalar settles a zero cell.
+#[test]
+fn a_zero_count_needs_the_class_that_the_walk_gives_its_object() {
+    let mut stream = Stream::compound();
+    stream
+        .declare("moLengthParameter_c")
+        .scalar("D1", &metres(0.1), 0, 7)
+        .token(0x42)
+        .count("D4", VALUE_ONLY_SCALAR_HEADER, 0, 53);
+    let mut lane = stream.lane();
+    lane.scalars[1].value = None;
+    for (class, stated) in [
+        (None, None),
+        (Some(ArchiveParameterClass::Length), None),
+        (
+            Some(ArchiveParameterClass::Integer),
+            Some(StatedParameter::Count(0)),
+        ),
+    ] {
+        lane.scalars[1].archive_class = class;
+        assert_eq!(stated_by_name(&lane)[1], ("D4".into(), stated));
+    }
 }
 
 #[test]

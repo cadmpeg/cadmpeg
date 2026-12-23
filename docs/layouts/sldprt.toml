@@ -7755,6 +7755,28 @@ size = 8
 note = "The zero bytes before the coordinate tag are the same as the non-terminal variant."
 
 [[record]]
+name = "sketch_block_instance_name_tail"
+kind = "byte"
+section = "2"
+anchor = "At name-end +28, a sketch-block instance writes a u16 LE"
+size = 30
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs"
+note = "Offsets begin at the byte after the UTF-16LE feature name."
+
+[[record.field]]
+name = "definition"
+offset = 28
+type = "u16"
+source = "spec"
+anchor = "At name-end +28, a sketch-block instance writes a u16 LE"
+
+[[record.gap]]
+offset = 0
+size = 28
+note = "The named-object header and the head of the feature block."
+
+[[record]]
 name = "reference_point_short_solved_cache"
 kind = "byte"
 section = "2"
@@ -7768,7 +7790,7 @@ name = "object_header"
 offset = 0
 type = "bytes[8]"
 source = "spec"
-anchor = "At name-end +0, the object header is `00 00 00 00 00 00 00 c0`"
+anchor = "At name-end +0, the object header is seven zero bytes and the schema byte `40` or `c0`"
 
 [[record.field]]
 name = "object_id"
@@ -7789,32 +7811,95 @@ name = "zero_before_position"
 offset = 227
 type = "bytes[16]"
 source = "spec"
-anchor = "At name-end +227 or +243, sixteen zero bytes precede the position"
+anchor = "At name-end +227, +231 or +243, sixteen zero bytes precede the position"
 
 [[record.field]]
 name = "position"
 offset = 243
 type = "f64[3]"
 source = "spec"
-anchor = "At name-end +243 or +259, three finite f64 LE values store xyz in metres"
+anchor = "At name-end +243, +247 or +259, three finite f64 LE values store xyz in metres"
 
 [[record.field]]
 name = "construction_form"
 offset = 267
 type = "u16"
 source = "spec"
-anchor = "At name-end +267 or +283, a u16 LE construction form is `4` or `5`"
+anchor = "At name-end +267, +271 or +283, a u16 LE construction form is `4` or `5`"
 
 [[record.field]]
 name = "zero_trailer"
 offset = 269
 type = "bytes[8]"
 source = "spec"
-anchor = "At name-end +269 or +285, eight zero bytes terminate the solved-position cache"
+anchor = "At name-end +269, +273 or +285, eight zero bytes terminate the solved-position cache"
 
 [[record.gap]]
 offset = 16
 size = 211
+note = "Native reference-point construction state; the solved datum position does not depend on its construction family."
+
+[[record]]
+name = "reference_point_middle_solved_cache"
+kind = "byte"
+section = "2"
+anchor = "The middle solved-point layout ends at name-end +281"
+size = 281
+endianness = "little"
+note = "Offsets begin at the byte after the UTF-16LE feature name. Unlisted bytes belong to the native construction state."
+
+[[record.field]]
+name = "object_header"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "At name-end +0, the object header is seven zero bytes and the schema byte `40` or `c0`"
+
+[[record.field]]
+name = "object_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "name-end +8 stores the feature object ID as u32 LE"
+
+[[record.field]]
+name = "zero_after_id"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "name-end +12 stores four zero bytes"
+
+[[record.field]]
+name = "zero_before_position"
+offset = 231
+type = "bytes[16]"
+source = "spec"
+anchor = "At name-end +227, +231 or +243, sixteen zero bytes precede the position"
+
+[[record.field]]
+name = "position"
+offset = 247
+type = "f64[3]"
+source = "spec"
+anchor = "At name-end +243, +247 or +259, three finite f64 LE values store xyz in metres"
+
+[[record.field]]
+name = "construction_form"
+offset = 271
+type = "u16"
+source = "spec"
+anchor = "At name-end +267, +271 or +283, a u16 LE construction form is `4` or `5`"
+
+[[record.field]]
+name = "zero_trailer"
+offset = 273
+type = "bytes[8]"
+source = "spec"
+anchor = "At name-end +269, +273 or +285, eight zero bytes terminate the solved-position cache"
+
+[[record.gap]]
+offset = 16
+size = 215
 note = "Native reference-point construction state; the solved datum position does not depend on its construction family."
 
 [[record]]
@@ -7831,7 +7916,7 @@ name = "object_header"
 offset = 0
 type = "bytes[8]"
 source = "spec"
-anchor = "At name-end +0, the object header is `00 00 00 00 00 00 00 c0`"
+anchor = "At name-end +0, the object header is seven zero bytes and the schema byte `40` or `c0`"
 
 [[record.field]]
 name = "object_id"
@@ -7852,28 +7937,28 @@ name = "zero_before_position"
 offset = 243
 type = "bytes[16]"
 source = "spec"
-anchor = "At name-end +227 or +243, sixteen zero bytes precede the position"
+anchor = "At name-end +227, +231 or +243, sixteen zero bytes precede the position"
 
 [[record.field]]
 name = "position"
 offset = 259
 type = "f64[3]"
 source = "spec"
-anchor = "At name-end +243 or +259, three finite f64 LE values store xyz in metres"
+anchor = "At name-end +243, +247 or +259, three finite f64 LE values store xyz in metres"
 
 [[record.field]]
 name = "construction_form"
 offset = 283
 type = "u16"
 source = "spec"
-anchor = "At name-end +267 or +283, a u16 LE construction form is `4` or `5`"
+anchor = "At name-end +267, +271 or +283, a u16 LE construction form is `4` or `5`"
 
 [[record.field]]
 name = "zero_trailer"
 offset = 285
 type = "bytes[8]"
 source = "spec"
-anchor = "At name-end +269 or +285, eight zero bytes terminate the solved-position cache"
+anchor = "At name-end +269, +273 or +285, eight zero bytes terminate the solved-position cache"
 
 [[record.gap]]
 offset = 16
@@ -22300,3 +22385,81 @@ note = "The second table starts after the first table and the u32 that a nonzero
 path = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs"
 contains = "objat(reader, rest + rest_table::LEN)"
 note = "The next object opens at the end of the second table, which places the end of the block tail."
+
+[[record]]
+name = "three_sentinel_box_block"
+kind = "byte"
+section = "In-context references"
+anchor = "three i32 `-12345`, u32 `0`, the version and twelve zero bytes"
+size = 64
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+note = "The handle block of a face or an edge, from its run of i32 `-12345`, with the face's box after it."
+
+[[record.field]]
+name = "sentinels"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "three i32 `-12345`, u32 `0`, the version and twelve zero bytes"
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
+
+[[record.field]]
+name = "zero"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "three i32 `-12345`, u32 `0`, the version and twelve zero bytes"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "three i32 `-12345`, u32 `0`, the version and twelve zero bytes"
+
+[[record.field]]
+name = "zeros"
+offset = 20
+type = "bytes[12]"
+source = "spec"
+anchor = "three i32 `-12345`, u32 `0`, the version and twelve zero bytes"
+
+[[record.field]]
+name = "box"
+offset = 32
+type = "f64[4]"
+source = "spec"
+anchor = "The box of a face that a sketch entity takes from another feature"
+
+[[record]]
+name = "macro_curve_component_tail"
+kind = "byte"
+section = "2.3"
+anchor = "a flag byte, two i32 `-1` and six zero bytes"
+size = 15
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/macrofeature.rs"
+
+[[record.field]]
+name = "flag"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "a flag byte, two i32 `-1` and six zero bytes"
+
+[[record.field]]
+name = "minus_ones"
+offset = 1
+type = "bytes[8]"
+source = "spec"
+anchor = "a flag byte, two i32 `-1` and six zero bytes"
+value = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "zeros"
+offset = 9
+type = "bytes[6]"
+source = "spec"
+anchor = "a flag byte, two i32 `-1` and six zero bytes"

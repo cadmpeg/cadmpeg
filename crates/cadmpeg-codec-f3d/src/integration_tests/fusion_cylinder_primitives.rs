@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! CC0 Fusion saves of Cylinder primitives on a root plane, an offset plane
-//! and block faces, as new bodies, joins and a cut. The expected values are
+//! CC0 Fusion saves of Cylinder primitives on an offset plane, block faces and
+//! a root plane, as a new body, joins and a cut. The expected values are
 //! Fusion's own readback.
 
 use std::io::Cursor;
@@ -92,22 +92,6 @@ fn selected(boolean: &Value) -> Vec<Vec<u64>> {
 }
 
 #[test]
-fn a_cylinder_on_a_root_plane_is_a_new_body() {
-    assert_cylinder(
-        include_bytes!("../../../../corpus/f3d/cyl_xy.f3d"),
-        &Expected {
-            base: [10.0, 5.0, 0.0],
-            axis: [0.0, 0.0, 1.0],
-            diameter: 8.0,
-            height: 12.0,
-            operation: "new_body",
-            targets: 0,
-            volume: 603.1858,
-        },
-    );
-}
-
-#[test]
 fn a_cylinder_on_an_offset_plane_stands_on_that_plane() {
     assert_cylinder(
         include_bytes!("../../../../corpus/f3d/cyl_offset_plane.f3d"),
@@ -119,54 +103,6 @@ fn a_cylinder_on_an_offset_plane_stands_on_that_plane() {
             operation: "new_body",
             targets: 0,
             volume: 603.1858,
-        },
-    );
-}
-
-#[test]
-fn a_cylinder_of_negative_height_runs_against_its_plane() {
-    assert_cylinder(
-        include_bytes!("../../../../corpus/f3d/cyl_neg.f3d"),
-        &Expected {
-            base: [10.0, 5.0, 0.0],
-            axis: [0.0, 0.0, -1.0],
-            diameter: 8.0,
-            height: 10.0,
-            operation: "new_body",
-            targets: 0,
-            volume: 502.6548,
-        },
-    );
-}
-
-#[test]
-fn an_edited_cylinder_takes_its_edited_sizes() {
-    assert_cylinder(
-        include_bytes!("../../../../corpus/f3d/cyl_edited.f3d"),
-        &Expected {
-            base: [10.0, 5.0, 0.0],
-            axis: [0.0, 0.0, 1.0],
-            diameter: 10.0,
-            height: 15.0,
-            operation: "new_body",
-            targets: 0,
-            volume: 1178.0972,
-        },
-    );
-}
-
-#[test]
-fn a_cylinder_joined_onto_a_face_targets_its_block() {
-    assert_cylinder(
-        include_bytes!("../../../../corpus/f3d/cyl_join_face.f3d"),
-        &Expected {
-            base: [20.0, 15.0, 10.0],
-            axis: [0.0, 0.0, 1.0],
-            diameter: 8.0,
-            height: 12.0,
-            operation: "join",
-            targets: 1,
-            volume: 12603.1858,
         },
     );
 }

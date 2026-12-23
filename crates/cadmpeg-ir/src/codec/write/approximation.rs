@@ -11,7 +11,7 @@ use crate::eval::{
     admission::EvaluationAdmission, decode::pcurve_uv, exact_blend_cap_point,
     exact_blend_rail_point, exact_intersection_point, finite_or_refusal, model_curve_point_by_id,
     model_surface_point_by_id, nurbs_curve_parameter_domain, procedural_surface_breaks,
-    spine_rolling_ball_domain, EvaluationFailure,
+    spine_rolling_ball_domain, EvaluationFailure, SmoothChart,
 };
 use crate::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
@@ -1458,6 +1458,7 @@ fn fit_exact_intersection(
     let free_form = carrier.has_free_form_surface();
     let range = nurbs_curve_parameter_domain(chart)
         .map(crate::topology::IncreasingParameterInterval::endpoints)?;
+    let seeds = &SmoothChart::of(chart)?;
     // A curve on a free-form surface first tries the strict limit. A piecewise support can
     // make that limit unreachable within the work caps, and the curve then keeps the
     // free-form limit, which the export states.
@@ -1485,21 +1486,21 @@ fn fit_exact_intersection(
                             .admission()
                             .within_work_slice(work, |admission| match carrier {
                                 ExactCarrier::Intersection(supports) => {
-                                    exact_intersection_point(admission, supports, chart, u)
+                                    exact_intersection_point(admission, supports, seeds, u)
                                 }
                                 ExactCarrier::BlendRail {
                                     supports,
                                     side,
                                     radius,
                                 } => exact_blend_rail_point(
-                                    admission, supports, side, radius, chart, u,
+                                    admission, supports, side, radius, seeds, u,
                                 ),
                                 ExactCarrier::BlendCap {
                                     supports,
                                     radius,
                                     other,
                                 } => exact_blend_cap_point(
-                                    admission, supports, radius, other, chart, u,
+                                    admission, supports, radius, other, seeds, u,
                                 ),
                             }),
                     );

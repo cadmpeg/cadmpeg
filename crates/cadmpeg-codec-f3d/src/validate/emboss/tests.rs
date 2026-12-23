@@ -306,7 +306,12 @@ fn emboss_validation_reports_missing_profile_and_face_operand_frames() {
                 class_tag: "904".to_owned().try_into().unwrap(),
                 record_index: 72,
             });
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::validate(&ctx, &mut findings);
         assert_eq!(findings.len(), 1);
@@ -334,7 +339,12 @@ fn emboss_auxiliary_members_require_record_headers_without_contour_frames() {
         }
         let mut findings = Vec::new();
         {
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             super::super::extrude_selections::validate_extrude_selection_groups(
                 &ctx,
                 &mut findings,
@@ -346,7 +356,12 @@ fn emboss_auxiliary_members_require_record_headers_without_contour_frames() {
         }
         assert!(findings.is_empty());
         native.design_record_headers.pop();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         super::super::extrude_selections::validate_extrude_selection_groups(&ctx, &mut findings);
         assert_eq!(findings.len(), 1);
     });
@@ -440,7 +455,12 @@ fn emboss_counted_validator_keeps_other_operands_native() {
             assert!(scope.emboss_construction().unwrap().links_match(&scope));
             assert!(scope.emboss_operand_construction().is_none());
             native.design_parameter_scopes.push(scope);
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::validate(&ctx, &mut findings);
             assert!(findings.is_empty());

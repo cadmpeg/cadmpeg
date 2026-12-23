@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod assembly;
 mod base;
 mod giveups;
 mod kernel;
@@ -23,6 +24,7 @@ mod combine;
 mod sketch_graph;
 mod surface_extrusion;
 mod thicken;
+mod torus_sheet;
 
 #[test]
 fn rse_compression_methods_reach_records_and_valid_sphere_geometry() {

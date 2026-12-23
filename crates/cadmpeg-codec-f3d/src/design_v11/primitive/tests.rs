@@ -148,7 +148,7 @@ fn a_negative_height_turns_the_axis_of_the_frame() {
 fn a_cylinder_without_a_frame_names_its_placement_record_or_loses_it() {
     let construction = DesignCylinderConstruction {
         placement_record_index: 44,
-        bodies: DesignCylinderBodies::default(),
+        bodies: Some(DesignCylinderBodies::default()),
         local_frame: None,
     };
     let stated = cylinder(2.0, Some(construction), None);

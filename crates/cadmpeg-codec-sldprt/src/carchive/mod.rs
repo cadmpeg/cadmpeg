@@ -17,6 +17,7 @@ use profile_inputs::recover_profile_inputs;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use crate::archive::{ClassIndexScan, ObjectStream};
 use cadmpeg_core::decode::{DecodeContext, View};
 
 #[cfg(test)]
@@ -24,6 +25,9 @@ mod tests;
 
 pub(crate) mod reader;
 pub(crate) mod rules;
+
+/// The first map index that a class tag states in its long form.
+const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
 
 pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError {
     use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
@@ -64,12 +68,28 @@ pub(crate) struct Walk {
     pub(crate) sketch_planes: Vec<reader::SketchPlanePointer>,
     /// The sketch texts read to their end, in stream order.
     pub(crate) texts: Vec<reader::WalkedText>,
+    /// The sweeps read, by the features of their section and path.
+    pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// What each component of a reference names, with the position after it, in stream order.
+    pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
+    /// The edge references whose every entry has a list, by the place of their marker.
+    pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
+    /// Every `moEndSpec_c` object read, in stream order.
+    pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
+    /// Where each component in an assembly context stands.
+    pub(crate) contexts: Vec<usize>,
+    /// The modeled threads read.
+    pub(crate) threads: Vec<reader::WalkedThread>,
+    /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
+    pub(crate) starts: Vec<reader::WalkedStart>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
     pub(crate) known_tags: std::collections::HashMap<u16, String>,
+    /// The classes whose map index only a long class tag states (`0x7fff` and above), by index.
+    pub(crate) long_tags: std::collections::HashMap<u32, String>,
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
@@ -198,6 +218,8 @@ pub(crate) struct PatternSeeds {
     pub(crate) body_sources: Option<(usize, usize)>,
     /// The position of the serialized axis pointer.
     pub(crate) axis_reference: Option<usize>,
+    /// What the axis reference names.
+    pub(crate) axis_entity: Option<reader::WalkedEntity>,
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
     /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
@@ -232,6 +254,7 @@ fn pattern_seeds(
             body_sources: list.body_sources,
             axis_line: list.axis_line,
             axis_reference: list.axis_reference,
+            axis_entity: list.axis_entity.clone(),
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
             reverse: list.reverse,
@@ -400,6 +423,12 @@ fn read<'b>(
         .iter()
         .filter_map(|(&index, name)| u16::try_from(index).ok().map(|tag| (tag, name.to_string())))
         .collect();
+    let long_tags = r
+        .known
+        .iter()
+        .filter(|(&index, _)| index >= LONG_TAG_INDEX_FROM)
+        .map(|(&index, class)| (index, class.to_string()))
+        .collect();
     let walk = Walk {
         stop_site,
         stop_at: r.p,
@@ -413,9 +442,17 @@ fn read<'b>(
         sketch_profiles: sketch_profiles(&r.profile_bodies, &r.ends),
         sketch_planes: r.sketch_planes,
         texts: r.texts,
+        sweeps: r.sweeps,
         face_refs: r.face_refs,
+        end_specs: r.end_specs,
+        edge_refs: r.edge_refs,
+        entities: r.entity_reads,
+        contexts: r.contexts.iter().map(|context| context.at).collect(),
+        threads: r.threads,
+        starts: r.starts,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
+        long_tags,
         status,
         pattern_seeds: pattern_seeds(&r.pattern_seeds, &r.positions, &r.names),
         sheet_allowances: r.sheet_allowances,
@@ -552,19 +589,18 @@ pub(crate) fn configuration_map(
     let Some(count) = crate::archive::resolved_features_count(resolved) else {
         return Ok(None);
     };
-    let exact = exact_class_index_map(ctx, config, resolved, count, ver)?;
+    let stream = ObjectStream::new(config, resolved, ctx);
+    let exact = exact_class_index_map(ctx, config, &stream, count, ver)?;
     Ok(Some(match exact {
         ExactMap::Read(map) | ExactMap::Seeded(map) => {
             Ok((crate::archive::ClassIndexMap::stated(map), true))
         }
-        ExactMap::None => match crate::archive::class_index_scan(config, count, resolved, ctx)? {
-            Ok(map) => Ok((map, true)),
-            Err(reached) => {
-                match crate::archive::count_matched_class_index_map(config, count, resolved, ctx)? {
-                    Some(map) => Ok((crate::archive::ClassIndexMap::stated(map), false)),
-                    None => Err(reached),
-                }
+        ExactMap::None => match crate::archive::scan_object_stream(&stream, count)? {
+            ClassIndexScan::Reconciled(map) => Ok((map, true)),
+            ClassIndexScan::Ended { reached, classes } if reached == i64::from(count) => {
+                Ok((crate::archive::ClassIndexMap::stated(classes), false))
             }
+            ClassIndexScan::Ended { reached, .. } => Err(reached),
         },
     }))
 }
@@ -805,7 +841,7 @@ enum ExactMap {
 fn exact_class_index_map(
     ctx: &DecodeContext<'_>,
     config: &[u8],
-    resolved: &[u8],
+    stream: &ObjectStream<'_, '_, '_>,
     count: u32,
     ver: Option<u32>,
 ) -> Result<ExactMap, cadmpeg_core::CodecError> {
@@ -831,9 +867,7 @@ fn exact_class_index_map(
             known: known_map(checkpoint),
             next: checkpoint.counter,
         };
-        if let Some(map) =
-            crate::archive::seeded_class_index_map(config, count, resolved, ctx, seed)?
-        {
+        if let Some(map) = crate::archive::seeded_class_index_map(stream, count, seed)? {
             return Ok(ExactMap::Seeded(map));
         }
     }
@@ -851,13 +885,19 @@ fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
 
 /// The version the walk reads a configuration with: the declared `swVersion`
 /// when it is a number, else the u32 at offset 22 of the `Config-N` stream
-/// when it lies in 9000..=40000. `None` when the file declares neither: the
-/// walk does not substitute a grammar for an undeclared dialect.
-pub(crate) fn walk_version(declared: Option<&str>, config: &[u8]) -> Option<u32> {
-    if let Some(version) = declared.and_then(|value| value.trim().parse::<u32>().ok()) {
-        return Some(version);
-    }
-    View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value))
+/// when it lies in 9000..=40000, else `storage`, the version that the
+/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
+/// them: the walk does not substitute a grammar for an undeclared dialect.
+pub(crate) fn walk_version(
+    declared: Option<&str>,
+    config: &[u8],
+    storage: Option<&str>,
+) -> Option<u32> {
+    let decimal = |value: &str| value.trim().parse::<u32>().ok();
+    declared
+        .and_then(decimal)
+        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
+        .or_else(|| storage.and_then(decimal))
 }
 
 #[derive(Debug, Default)]

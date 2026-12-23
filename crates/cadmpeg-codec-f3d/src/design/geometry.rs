@@ -196,8 +196,12 @@ struct SharedArrangements {
     layouts: RwLock<HashMap<ArrangementKey, ProfileLayoutBuild>>,
     /// The atomic sketch regions of each key, with work-charging parity.
     atomic_regions: RwLock<FastMap<ArrangementKey, AtomicBuild>>,
+    /// Per-key single-flight locks for atomic arrangement computation.
+    atomic_locks: std::sync::Mutex<FastMap<ArrangementKey, Arc<std::sync::Mutex<()>>>>,
     /// Cached carrier-refined region sample points per `(sketch, entities, tol)`.
     refined_samples: RwLock<RefinedSamplesMap>,
+    /// Per-key single-flight locks for refined region sample computation.
+    refined_locks: std::sync::Mutex<FastMap<ArrangementKey, Arc<std::sync::Mutex<()>>>>,
     /// Shared trimmed-sketch intersection cache for this scope.
     trimmed: TrimmedSketchCache,
 }
@@ -286,6 +290,8 @@ struct ProfileEntitiesBounds {
 struct ProfileLayout {
     boundaries: Vec<ProfileBoundary>,
     containment: Vec<Vec<bool>>,
+    /// The profiles each profile immediately contains.
+    holes: Vec<Vec<usize>>,
     profile_entities: Vec<ProfileEntitiesBounds>,
 }
 
@@ -459,6 +465,18 @@ impl ProfileGeometryWork {
         work
     }
 
+    /// Note for the open selection each search that `other`, a tracker with a
+    /// budget of its own, skipped at a work cap.
+    pub(super) fn note_skips_of(&self, other: &Self) {
+        for (flag, skipped) in [
+            (&self.arrangement_skipped, &other.arrangement_skipped),
+            (&self.crossing_run_skipped, &other.crossing_run_skipped),
+            (&self.densification_skipped, &other.densification_skipped),
+        ] {
+            flag.set(flag.get() || skipped.get());
+        }
+    }
+
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
         Self {
             join_envelope_limit: Cell::new(None),
@@ -608,7 +626,9 @@ impl ProfileGeometryWork {
                 sketch_members: OnceLock::new(),
                 layouts: RwLock::default(),
                 atomic_regions: RwLock::default(),
+                atomic_locks: std::sync::Mutex::default(),
                 refined_samples: RwLock::default(),
+                refined_locks: std::sync::Mutex::default(),
                 trimmed: TrimmedSketchCache::new(),
             })));
         let result = run();
@@ -775,6 +795,24 @@ impl ProfileGeometryWork {
         let Some(shared) = shared else {
             return compute().map(Arc::new);
         };
+        if let Some(hit) = shared
+            .refined_samples
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+            .cloned()
+        {
+            return hit;
+        }
+        let key_lock = Arc::clone(
+            shared
+                .refined_locks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(key)
+                .or_insert_with(|| Arc::new(std::sync::Mutex::new(()))),
+        );
+        let _flight = key_lock.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(hit) = shared
             .refined_samples
             .read()
@@ -2181,6 +2219,7 @@ pub(super) fn arrangement_regions_matching_member_rings(
         MemberRings {
             uses: rings,
             counted: None,
+            every_ring_counted: false,
             later: &HashSet::new(),
         },
         unnamed,
@@ -2222,9 +2261,42 @@ pub(super) fn arrangement_regions_matching_counted_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            every_ring_counted: false,
             later,
         },
         unnamed,
+        tolerance,
+        work,
+        ctx,
+    )
+}
+
+/// The regions that counted member rings select in the arrangement of `own`,
+/// the curves of the rings themselves. Every member names its piece of the
+/// partition of its ring.
+pub(super) fn arrangement_regions_of_own_rings(
+    sketch: &crate::design::sketches::Sketch,
+    own: &[crate::design::sketches::SketchEntity],
+    rings: &CountedMemberRings,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<MemberRingRegions>, CodecError> {
+    let uses = rings
+        .iter()
+        .map(|ring| ring.iter().map(|(use_, _)| use_.clone()).collect())
+        .collect::<Vec<Vec<_>>>();
+    let none = HashSet::new();
+    member_ring_regions(
+        sketch,
+        own,
+        MemberRings {
+            uses: &uses,
+            counted: Some(rings),
+            every_ring_counted: true,
+            later: &none,
+        },
+        &none,
         tolerance,
         work,
         ctx,
@@ -2574,6 +2646,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            every_ring_counted: false,
             later: &HashSet::new(),
         },
         &HashSet::new(),
@@ -2598,6 +2671,7 @@ fn member_ring_regions(
     MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -2639,6 +2713,7 @@ fn member_ring_regions(
     let rings = MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     };
     if let Some(selected) = match_member_rings(
@@ -2746,6 +2821,7 @@ fn match_member_rings(
     MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -2848,7 +2924,10 @@ fn match_member_rings(
                 if !ring_matched {
                     continue;
                 }
-                if *joined || (counted.is_some() && ring.shared_fragments() != 0) {
+                if *joined
+                    || every_ring_counted
+                    || (counted.is_some() && ring.shared_fragments() != 0)
+                {
                     let program = geometric!(counted.and_then(|counted| counted.get(ring_index)));
                     let mut holds = counted_incidence::ring_holds(
                         ring, program, entities, tolerance, work, ctx,
@@ -2956,6 +3035,9 @@ type CountedMemberRings = [Vec<(crate::design::sketches::SketchEntityUse, [u32; 
 struct MemberRings<'a> {
     uses: &'a [Vec<crate::design::sketches::SketchEntityUse>],
     counted: Option<&'a CountedMemberRings>,
+    /// Whether each ring must hold the counted pieces of its members, also a
+    /// ring that matches a face ring by its curves alone.
+    every_ring_counted: bool,
     later: &'a HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
@@ -3246,28 +3328,52 @@ pub(super) fn atomic_sketch_regions_cached(
         .as_ref()
         .filter(|shared| shared.holds(key))
         .cloned();
-    if let Some(shared) = &shared {
-        let hit = shared
-            .atomic_regions
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-            .cloned();
-        match hit {
-            Some(AtomicBuild::Charged(regions, charged))
-                if !work.arrangement.exhausted()
-                    && work.arrangement.remaining() >= charged
-                    && (charged == 0 || work.arrangement.charge_by(charged)) =>
-            {
-                return Ok(regions);
-            }
-            Some(AtomicBuild::Exhausted(regions, set)) if work.arrangement.exhausted() => {
-                for (flag, set) in work.flag_cells().into_iter().zip(set) {
-                    flag.set(flag.get() || set);
+    let lookup_atomic =
+        |shared: &SharedArrangements| -> Option<Option<Arc<Vec<AtomicSketchRegion>>>> {
+            let hit = shared
+                .atomic_regions
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&key)
+                .cloned();
+            match hit {
+                Some(AtomicBuild::Charged(regions, charged))
+                    if !work.arrangement.exhausted()
+                        && work.arrangement.remaining() >= charged
+                        && (charged == 0 || work.arrangement.charge_by(charged)) =>
+                {
+                    Some(regions)
                 }
-                return Ok(regions);
+                Some(AtomicBuild::Exhausted(regions, set)) if work.arrangement.exhausted() => {
+                    for (flag, set) in work.flag_cells().into_iter().zip(set) {
+                        flag.set(flag.get() || set);
+                    }
+                    Some(regions)
+                }
+                Some(_) | None => None,
             }
-            Some(_) | None => {}
+        };
+    if let Some(shared) = &shared {
+        if let Some(regions) = lookup_atomic(shared) {
+            return Ok(regions);
+        }
+    }
+    let flight = shared.as_ref().map(|shared| {
+        Arc::clone(
+            shared
+                .atomic_locks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(key)
+                .or_insert_with(|| Arc::new(std::sync::Mutex::new(()))),
+        )
+    });
+    let _flight_guard = flight
+        .as_ref()
+        .map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner));
+    if let Some(shared) = &shared {
+        if let Some(regions) = lookup_atomic(shared) {
+            return Ok(regions);
         }
     }
     let exhausted = work.arrangement.exhausted();
@@ -6532,9 +6638,13 @@ fn profile_layout(
             ProfileEntitiesBounds { bounds, members }
         })
         .collect();
+    let holes = (0..boundaries.len())
+        .map(|outer| immediate_containment_children(outer, &containment))
+        .collect();
     Ok(Some(ProfileLayout {
         boundaries,
         containment,
+        holes,
         profile_entities,
     }))
 }
@@ -6558,6 +6668,7 @@ pub(super) fn region_containing_points(
     let ProfileLayout {
         boundaries,
         containment,
+        holes,
         profile_entities,
     } = &*layout;
     let mut projected = Vec::new();
@@ -6583,31 +6694,24 @@ pub(super) fn region_containing_points(
         }
         incidences.push(incident);
     }
-    let region = |outer: usize| -> Result<Option<(usize, Vec<usize>)>, CodecError> {
-        let holes = immediate_containment_children(outer, containment);
-        Ok(projected
-            .iter()
-            .zip(&incidences)
-            .all(|(point, incident)| {
-                incident.contains(&outer)
-                    || holes.iter().any(|hole| incident.contains(hole))
-                    || incident.is_empty()
-                        && boundaries[outer].contains_point(*point)
-                        && holes
-                            .iter()
-                            .all(|hole| !boundaries[*hole].contains_point(*point))
-            })
-            .then_some((outer, holes)))
+    let covers = |outer: usize| {
+        let holes = &holes[outer];
+        projected.iter().zip(&incidences).all(|(point, incident)| {
+            incident.contains(&outer)
+                || holes.iter().any(|hole| incident.contains(hole))
+                || incident.is_empty()
+                    && boundaries[outer].contains_point(*point)
+                    && holes
+                        .iter()
+                        .all(|hole| !boundaries[*hole].contains_point(*point))
+        })
     };
-    let mut closure_matches = Vec::new();
-    for outer in 0..boundaries.len() {
-        if let Some(candidate) = region(outer)? {
-            closure_matches.push(candidate);
-        }
-    }
-    if let [(outer, holes)] = closure_matches.as_slice() {
+    let closure_matches = (0..boundaries.len())
+        .filter(|&outer| covers(outer))
+        .collect::<Vec<_>>();
+    if let [outer] = closure_matches.as_slice() {
         let mut converted_holes = Vec::new();
-        for hole in holes {
+        for hole in &holes[*outer] {
             let hole = geometric!(u32::try_from(*hole).ok());
             converted_holes.push(hole);
         }
@@ -6642,10 +6746,9 @@ pub(super) fn region_containing_points(
             .iter()
             .all(|other| other == *candidate || containment[*other][**candidate])
     }));
-    let holes = immediate_containment_children(outer, containment);
     let mut converted_holes = Vec::new();
-    for hole in holes {
-        let hole = geometric!(u32::try_from(hole).ok());
+    for hole in &holes[outer] {
+        let hole = geometric!(u32::try_from(*hole).ok());
         converted_holes.push(hole);
     }
     Ok(SketchProfileRegion::loops(geometric!(u32::try_from(outer).ok()), converted_holes).ok())

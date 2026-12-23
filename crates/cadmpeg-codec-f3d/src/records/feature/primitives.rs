@@ -36,6 +36,7 @@ cadmpeg_core::named_optional_field!(
     "local_frame"
 );
 cadmpeg_core::named_optional_field!(deserialize_cylinder_target_group, u32, "target_group");
+cadmpeg_core::named_optional_field!(deserialize_cylinder_bodies, DesignCylinderBodies, "bodies");
 /// Exact construction data of a solid primitive scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(rename_all = "snake_case", tag = "primitive")]
@@ -136,8 +137,14 @@ pub(crate) struct DesignCylinderPrimitive {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignCylinderConstruction {
     pub(crate) placement_record_index: u32,
-    /// The bodies that the scope names after its placement.
-    pub(crate) bodies: DesignCylinderBodies,
+    /// The bodies that the scope names after its placement; `None` when its
+    /// body runs do not read.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cylinder_bodies"
+    )]
+    pub(crate) bodies: Option<DesignCylinderBodies>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

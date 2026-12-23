@@ -737,6 +737,126 @@ pub(crate) fn histories(
         })
 }
 
+/// The classes that streams other than the feature-input index give history records, by source
+/// object identifier.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DesignClasses {
+    /// The light classes that scene-object records declare.
+    pub(crate) scene: HashMap<u32, String>,
+    /// The classes that the archive walks give named objects.
+    pub(crate) walked: HashMap<u32, String>,
+    /// The classes that `Config-N` streams declare for named objects, read where the other
+    /// classes leave a record with no class and no role.
+    pub(crate) configured: HashMap<u32, String>,
+}
+
+impl DesignClasses {
+    /// Give each record of no bound class the class that these sources give its own object. The
+    /// bound classes and the classes given here go by object, so both can be a shared object's.
+    fn bind_objects(&self, histories: &mut [FeatureHistory]) {
+        let bind = |histories: &mut [FeatureHistory], classes: &HashMap<u32, String>| {
+            for feature in histories
+                .iter_mut()
+                .flat_map(|history| &mut history.features)
+                .filter(|feature| feature.input_class.is_none())
+            {
+                if let Some(source) = feature.source_value() {
+                    feature.input_class = classes.get(&source).cloned();
+                }
+            }
+        };
+        let drop_shared = |histories: &mut [FeatureHistory]| {
+            for history in histories {
+                drop_shared_object_classes(&mut history.features);
+            }
+        };
+        drop_shared(histories);
+        bind(histories, &self.walked);
+        enrich_scene_classes(histories, &self.scene);
+        bind(histories, &self.configured);
+        drop_shared(histories);
+    }
+
+    /// Whether these classes leave a record of `histories` with no class and no role.
+    pub(crate) fn leave_unclassed(&self, histories: &[FeatureHistory]) -> bool {
+        let mut histories = histories.to_vec();
+        // A sibling's class is a fallback: a class that a `Config-N` stream declares goes before it.
+        self.bind_objects(&mut histories);
+        histories.iter().any(|history| {
+            let roles = classify::HistoryRoles::new(&history.features);
+            let metadata = classify::HistoryMetadata::new(&history.features);
+            history.features.iter().any(|feature| {
+                feature.input_class.is_none()
+                    && !metadata.contains(feature)
+                    && roles.role(feature).is_none()
+            })
+        })
+    }
+}
+
+/// Give each record of no bound class the class that its archive walk gives its object, else, for
+/// a payload-free record, the class that a scene-object record declares, else the class that a
+/// `Config-N` stream declares, else the one class of the classed records of its type token.
+pub(crate) fn enrich_design_classes(histories: &mut [FeatureHistory], classes: &DesignClasses) {
+    classes.bind_objects(histories);
+    for history in histories {
+        let mut by_token = HashMap::<String, Option<String>>::new();
+        for feature in &history.features {
+            if let Some(class) = feature.input_class.as_ref() {
+                by_token
+                    .entry(feature.kind.clone())
+                    .and_modify(|held| {
+                        if held.as_ref() != Some(class) {
+                            *held = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(class.clone()));
+            }
+        }
+        for feature in history
+            .features
+            .iter_mut()
+            .filter(|feature| feature.input_class.is_none() && !feature.kind.is_empty())
+        {
+            feature.input_class = by_token.get(&feature.kind).cloned().flatten().or_else(|| {
+                (feature.kind == DETAIL_FOLDER_TOKEN).then(|| DETAIL_FOLDER_CLASS.into())
+            });
+        }
+    }
+}
+
+/// Take the class from each `Sketch` record that shares its source object identifier, and that
+/// class, with a record of another element. A library feature's own tree numbers its objects apart
+/// from the part's, so one identifier can name two objects; the class is the class of the feature.
+fn drop_shared_object_classes(features: &mut [crate::records::Feature]) {
+    let owners = features
+        .iter()
+        .filter(|feature| feature.xml_tag != SKETCH_ELEMENT)
+        .filter_map(|feature| Some((feature.source_value()?, feature.input_class.clone()?)))
+        .collect::<std::collections::HashSet<_>>();
+    for feature in features
+        .iter_mut()
+        .filter(|feature| feature.xml_tag == SKETCH_ELEMENT)
+    {
+        let shared = feature
+            .source_value()
+            .zip(feature.input_class.clone())
+            .is_some_and(|key| owners.contains(&key));
+        if shared {
+            feature.input_class = None;
+        }
+    }
+}
+
+/// The type token of a detail folder, and its class.
+const DETAIL_FOLDER_TOKEN: &str = "Detail Folder";
+const DETAIL_FOLDER_CLASS: &str = "moDetailFolder_c";
+
+/// The history element of a sketch.
+const SKETCH_ELEMENT: &str = "Sketch";
+
+/// Give each payload-free record of no bound class the class that `scene_classes` holds for its
+/// source object.
 pub(crate) fn enrich_scene_classes(
     histories: &mut [FeatureHistory],
     scene_classes: &HashMap<u32, String>,

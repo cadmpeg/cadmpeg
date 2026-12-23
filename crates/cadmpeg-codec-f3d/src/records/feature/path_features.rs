@@ -29,6 +29,17 @@ cadmpeg_core::named_optional_field!(deserialize_targets, DesignRevolveTargets, "
 cadmpeg_core::named_optional_field!(deserialize_side_two, Located<u32>, "side_two");
 cadmpeg_core::named_optional_field!(deserialize_reference_target, u64, "reference_target");
 cadmpeg_core::named_optional_field!(deserialize_closed_flag, DesignStoredFlag, "closed_flag");
+cadmpeg_core::named_optional_field!(deserialize_merge_flag, DesignStoredFlag, "merge_flag");
+cadmpeg_core::named_optional_field!(
+    deserialize_first_condition,
+    DesignLoftEndCondition,
+    "first_condition"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_last_condition,
+    DesignLoftEndCondition,
+    "last_condition"
+);
 cadmpeg_core::named_optional_field!(deserialize_solid_flag, DesignStoredFlag, "solid_flag");
 /// Exact construction carried by a Revolve, Loft, Sweep, or Pipe scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -282,7 +293,7 @@ pub(crate) struct DesignLoftConstruction {
     pub(crate) operation: DesignExtrudeOperation,
     /// Byte offset of the operation u32.
     pub(crate) operation_offset: u64,
-    /// Target of the non-null marked reference at standard-prefix offset 33.
+    /// Centerline group that the marked reference at standard-prefix offset 33 names.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -307,7 +318,71 @@ pub(crate) struct DesignLoftConstruction {
         deserialize_with = "deserialize_solid_flag"
     )]
     pub(crate) solid_flag: Option<DesignStoredFlag>,
+    /// Tangent-edge merge flag, in a prefix form with four flag bytes.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_merge_flag"
+    )]
+    pub(crate) merge_flag: Option<DesignStoredFlag>,
+    /// End condition of the first section, in a body form that states it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_first_condition"
+    )]
+    pub(crate) first_condition: Option<DesignLoftEndCondition>,
+    /// End condition of the last section, in a body form that states it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_last_condition"
+    )]
+    pub(crate) last_condition: Option<DesignLoftEndCondition>,
 }
+
+impl DesignLoftConstruction {
+    /// Whether the scope prefix has four flag bytes, in a scope that starts at
+    /// `scope`.
+    pub(crate) fn has_four_flags(&self, scope: u64) -> bool {
+        use crate::layout::{compact_loft_operation_prefix, standard_loft_operation_prefix};
+        self.operation_offset
+            .checked_sub(scope)
+            .and_then(|from| usize::try_from(from).ok())
+            .is_some_and(|from| {
+                from == compact_loft_operation_prefix::OPERATION
+                    || from == standard_loft_operation_prefix::OPERATION
+            })
+    }
+}
+
+/// Stored end condition of the first or the last section of a `Loft`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignLoftEndCondition {
+    /// Edge-alignment word, the third word of the head.
+    pub(crate) alignment: u32,
+    /// Stored condition word.
+    pub(crate) value: u32,
+    /// Byte offset of the condition word.
+    pub(crate) offset: u64,
+    /// Parameter owner of the takeoff angle.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_angle_owner"
+    )]
+    pub(crate) angle_owner: Option<u32>,
+    /// Parameter owner of the weight.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_weight_owner"
+    )]
+    pub(crate) weight_owner: Option<u32>,
+}
+cadmpeg_core::named_optional_field!(deserialize_angle_owner, u32, "angle_owner");
+cadmpeg_core::named_optional_field!(deserialize_weight_owner, u32, "weight_owner");
 
 /// A flag byte of a `Loft` or `Sweep` scope and its offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +427,14 @@ pub(crate) struct DesignSweepConstruction {
         deserialize_with = "deserialize_sweep_orientation"
     )]
     pub(crate) orientation: Option<DesignSweepOrientation>,
+    /// Scaling of the section by the guide rail, in a six-lane scope that
+    /// names one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_profile_scaling"
+    )]
+    pub(crate) profile_scaling: Option<DesignSweepProfileScaling>,
     /// Solid flag after the result-operation u32, in a six-lane scope.
     #[serde(
         default,
@@ -386,7 +469,30 @@ pub(crate) enum DesignSweepOrientationKind {
     Parallel,
     /// Stored value `2`: the section stays perpendicular to the path tangent.
     Perpendicular,
+    /// Stored value `3`: a guide rail, which ends where the plane normal to
+    /// the end of the path cuts it.
+    RailToPathEnd,
+    /// Stored value `4`: a guide rail of its own full extent.
+    RailFullExtent,
 }
+
+/// How the guide rail of a `Sweep` scales the section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignSweepProfileScaling {
+    /// The section scales in both of its directions.
+    Scale,
+    /// The section scales toward the rail only.
+    Stretch,
+    /// The section keeps its size.
+    None,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_profile_scaling,
+    DesignSweepProfileScaling,
+    "profile_scaling"
+);
 
 impl DesignSweepOrientationKind {
     /// The orientation a stored u32 names.
@@ -394,6 +500,27 @@ impl DesignSweepOrientationKind {
         match value {
             1 => Some(Self::Parallel),
             2 => Some(Self::Perpendicular),
+            3 => Some(Self::RailToPathEnd),
+            4 => Some(Self::RailFullExtent),
+            _ => None,
+        }
+    }
+
+    /// Whether the orientation belongs to a Sweep with a guide rail.
+    pub(crate) const fn follows_rail(self) -> bool {
+        matches!(self, Self::RailToPathEnd | Self::RailFullExtent)
+    }
+
+    /// Bytes from the result-operation u32 of a Sweep scope with `lanes`
+    /// scalar lanes to the orientation u32 that stores `self`.
+    pub(crate) const fn offset_from_operation(self, lanes: usize) -> Option<usize> {
+        use crate::layout::{six_lane_sweep_controls as six, two_lane_sweep_controls as two};
+        /// A non-null reference is ten bytes longer than a null one.
+        const RAIL_REFERENCE_GROWTH: usize = 10;
+        match (lanes, self.follows_rail()) {
+            (6, false) => Some(six::ORIENTATION),
+            (6, true) => Some(six::ORIENTATION + RAIL_REFERENCE_GROWTH),
+            (2, false) => Some(two::ORIENTATION),
             _ => None,
         }
     }

@@ -114,16 +114,12 @@ pub(super) fn read_extended_prologue(
     {
         return None;
     }
-    let bodies = read_bodies(window.get(body_runs..guid)?)?;
-    let outside = members[..run]
-        .iter()
-        .chain(&members[run + CYLINDER_MEMBERS..]);
-    if bodies
-        .target_group
-        .is_some_and(|group| !outside.into_iter().any(|member| *member == group))
-    {
-        return None;
-    }
+    let outside = [&members[..run], &members[run + CYLINDER_MEMBERS..]].concat();
+    let bodies = read_bodies(window.get(body_runs..guid)?).filter(|bodies| {
+        bodies
+            .target_group
+            .is_none_or(|group| outside.contains(&group))
+    });
     Some(ExtendedCylinderPrologue {
         operation: extrude_operation_at(window, operation)?,
         operation_offset: start + operation,
@@ -182,12 +178,6 @@ fn counted_references(bytes: &[u8], at: &mut usize) -> Option<Vec<u32>> {
         *at += MARKED_REFERENCE_LEN;
     }
     Some(references)
-}
-
-/// Whether the `CylinderPrimitive` scope frame `window` states a join.
-pub(in crate::design::decode) fn states_join(window: &[u8]) -> bool {
-    header_shift(window).and_then(|shift| extrude_operation_at(window, expanded::OPERATION + shift))
-        == Some(DesignExtrudeOperation::Join)
 }
 
 /// The bytes by which the header moves the fields of the shifted form.
@@ -275,11 +265,11 @@ fn read_typed_prologue(
         operation_offset: frame.start() + expanded::OPERATION,
         construction: DesignCylinderConstruction {
             placement_record_index: members.nth(1)?,
-            bodies: DesignCylinderBodies {
+            bodies: Some(DesignCylinderBodies {
                 created: vec![reference],
                 consumed: Vec::new(),
                 target_group: None,
-            },
+            }),
             local_frame: Some(read_rigid_frame(frame, typed::MATRIX, typed::ONE_COUNT)?),
         },
     })

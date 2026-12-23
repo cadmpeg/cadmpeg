@@ -123,7 +123,7 @@ fn configurations_whose_active_one_does_not_resolve_are_named_in_a_note() {
         panic!("one note: {losses:#?}");
     };
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -250,7 +250,7 @@ fn a_configuration_storing_the_active_configurations_values_states_no_override()
     let ir = with_configured_radius("12.34567mm", &[active, 0.05, active]);
     let radius = parameter_named(&ir, "D1");
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
