@@ -8,6 +8,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::body_reference_tails::{for_each_selection, is_selection_type};
 use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID;
@@ -243,11 +244,11 @@ fn consumed_nodes(
         return Ok(consumed);
     }
     let mut named = Vec::new();
-    super::body_reference_tails::for_each_selection(root, meta, &frames, |frame, selected| {
+    for_each_selection(root, meta, &frames, is_selection_type, |frame, _, names| {
         let Some(scope) = owner(bytes, frame, &consumers) else {
             return;
         };
-        for node in selected {
+        for node in names {
             if !nodes.contains(node) {
                 continue;
             }

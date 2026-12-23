@@ -97,7 +97,8 @@ fn a_current_contour_flange_takes_the_radius_of_its_rule_unless_it_has_its_own()
 #[test]
 fn an_earlier_contour_flange_whose_settings_override_the_radius_states_no_rule_radius() {
     let name = cadmpeg_ir::codec_name!("f3d:contour_flange_rule_radius");
-    for overridden in [false, true] {
+    for (mask, owner) in [(0, None), (4, Some(170)), (4, None), (0, Some(170))] {
+        let overridden = mask == 4 || owner.is_some();
         let mut stored = current_contour_flange("one_side", "side_one", None, false);
         stored.current = None;
         stored.travel = None;
@@ -105,13 +106,13 @@ fn an_earlier_contour_flange_whose_settings_override_the_radius_states_no_rule_r
             value: SETTINGS,
             offset: 0,
         });
-        let mut settings = json::to_value(settings(Some(0.2))).unwrap();
-        if overridden {
-            settings["mask"] = cadmpeg_core::json!(4);
-            settings["inputs"]["slots"][1] = cadmpeg_core::json!(170);
-        }
+        let mut settings = settings(Some(0.2));
+        settings.mask = mask;
+        settings.inputs = DesignSheetMetalSettingsInputs::V2 {
+            slots: [None, owner, None, None, None, None, None],
+        };
         let mut document = flange_document(DesignScopePayload::ContourFlange(Some(stored)));
-        document.records.design_sheet_metal_settings = vec![json::from_value(settings).unwrap()];
+        document.records.design_sheet_metal_settings = vec![settings];
         let stated = document.stated();
         assert_eq!(
             sheet(&stated).native_options.contains_key(&name),

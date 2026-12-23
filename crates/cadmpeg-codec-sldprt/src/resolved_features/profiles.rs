@@ -2002,7 +2002,7 @@ fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> 
 
 /// Places in the sketch `sketch` each text of `lane` the archive walk read
 /// (`walked`) whose tag lies in `span` and that no pass placed, its anchor
-/// at its position by `project`.
+/// at its position and its outline by `project`.
 fn place_walked_texts(
     walked: &[crate::carchive::reader::WalkedText],
     lane: &FeatureInputLane,
@@ -2040,6 +2040,7 @@ fn place_walked_texts(
             content: text.content.clone(),
             format,
             anchor,
+            outline: super::text_outline::curves(text, walked, project),
         });
     }
 }
@@ -3900,15 +3901,21 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 // move to this one, anchored in its frame.
                 for text in texts.iter_mut().filter(|text| text.sketch == *bound_sketch) {
                     let walked = lanes.iter().find_map(|other| {
-                        self::walked_texts(cached_context, other)
-                            .iter()
-                            .find(|walked| {
-                                walked_text_id(other, walked.at).as_ref() == Some(&text.id)
-                            })
+                        let texts = self::walked_texts(cached_context, other);
+                        let walked = texts.iter().find(|walked| {
+                            walked_text_id(other, walked.at).as_ref() == Some(&text.id)
+                        })?;
+                        Some((walked, texts))
                     });
                     text.sketch = sketch_id.clone();
-                    text.anchor = walked.filter(|walked| !walked.on_path).and_then(|walked| {
-                        project_coordinates([walked.position[0], walked.position[1]])
+                    text.anchor =
+                        walked
+                            .filter(|(walked, _)| !walked.on_path)
+                            .and_then(|(walked, _)| {
+                                project_coordinates([walked.position[0], walked.position[1]])
+                            });
+                    text.outline = walked.and_then(|(walked, texts)| {
+                        super::text_outline::curves(walked, texts, &project_coordinates)
                     });
                 }
             }
@@ -6159,7 +6166,9 @@ mod detached_legacy_sketch_tests {
     #[test]
     fn a_walked_text_is_placed_in_the_marker_sketch_whose_object_holds_it() {
         use super::{project_marker_backed_sketches_with_cache, ExactProfiles};
-        use crate::carchive::reader::{TextSize, WalkedCharFormat, WalkedText};
+        use crate::carchive::reader::{
+            GlyphOutline, TextSize, WalkedCharFormat, WalkedCharacter, WalkedText,
+        };
         use crate::design_read::sketches::SketchTextSize;
 
         let mut native_feature = feature();
@@ -6198,11 +6207,34 @@ mod detached_legacy_sketch_tests {
             references: Vec::new(),
             sketch_entities: Vec::new(),
         };
+        // A closed triangle of lines, which one character owns.
+        let triangle = std::sync::Arc::new(GlyphOutline {
+            loop_segment_counts: vec![3],
+            segment_kinds: vec![1; 3],
+            segment_point_counts: vec![2; 3],
+            points: [
+                [0.0, 0.0],
+                [0.001, 0.0],
+                [0.001, 0.0],
+                [0.0, 0.001],
+                [0.0, 0.001],
+                [0.0, 0.0],
+            ]
+            .map(|[x, y]| [x, y, 0.0])
+            .to_vec(),
+        });
         let walked = |at, size, on_path| WalkedText {
+            outline: std::sync::Arc::clone(&triangle),
+            characters: vec![WalkedCharacter {
+                position: [0.0; 3],
+                loops: 1,
+                normal: [0.0, 1.0, 0.0],
+            }],
             at,
             content: "Label A".to_owned(),
             position: [0.01, -0.02, 0.0],
             format: Some(WalkedCharFormat {
+                outline: std::sync::Arc::default(),
                 at: 0,
                 font: "Font A".to_owned(),
                 size,
@@ -6272,6 +6304,10 @@ mod detached_legacy_sketch_tests {
         assert!((height.get() - 4.0).abs() < 1e-9);
         assert_eq!(on_path.id.as_str(), id(30));
         assert_eq!(on_path.anchor, None);
+        // Only the text on a path places the outline that all of them store.
+        assert_eq!(placed.outline, None);
+        assert_eq!(on_path.outline.as_ref().map(Vec::len), Some(1));
+        assert_eq!(unread.outline, None);
         assert!(matches!(on_path.format, Some((_, SketchTextSize::Unread))));
         assert_eq!(unread.id.as_str(), id(40));
         assert!(matches!(unread.format, Some((_, SketchTextSize::Unread))));
