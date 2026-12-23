@@ -17,7 +17,7 @@ use crate::test_support::remove_instance::{State, APPLIED, REMOVE};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::protein_asset;
 
-/// Serializer magic of a stream that names no carrier in an operation table.
+/// Serializer magic of a stream whose operation tables name no carrier.
 const MODERN: u32 = 1234;
 /// The carrier of a module of the root component.
 const MODULE: u32 = 401;
@@ -69,7 +69,7 @@ fn suppressed(ir: &CadIr) -> Vec<u32> {
 fn a_remove_suppresses_the_decoded_occurrence_of_its_carrier() {
     for (carrier, magic, path_assumed) in [
         (MODULE, MODERN, false),
-        (PART, MODERN, false),
+        (PART, MODERN, true),
         (MODULE, MODERN - 1, false),
         (PART, MODERN - 1, true),
     ] {
@@ -119,7 +119,7 @@ fn a_remove_and_an_unplaced_mirror_copy_each_suppress_their_own_occurrence() {
             .map(|loss| loss.message.as_str())
             .collect::<Vec<_>>()
     };
-    let removes = messages(F3dLossCode::RemovedOccurrenceSuppressed);
+    let removes = messages(F3dLossCode::RemovedOccurrenceAssumed);
     let [remove] = removes[..] else {
         panic!("one Remove: {removes:?}")
     };

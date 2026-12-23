@@ -2,6 +2,7 @@
 use super::*;
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
 use crate::design::decode::scopes::parameter_scope::{ITEM_BASE_TYPE_GUID, SCOPE_BASE_TYPE_GUID};
+use crate::metastream::MODERN_SERIALIZER_MAGIC;
 use crate::records::feature::occurrence_transfer::{DesignOccurrenceTransfer, DesignPasteOwner};
 use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::records::sketch_placement::SketchPlacementMatrix;
@@ -186,7 +187,6 @@ impl Design<'_> {
             entry: ENTRY,
             scope: STREAM,
             stated,
-            path_unread: false,
         }
         .read(&remove_records(&meta), &mut out)
         .unwrap();
@@ -219,7 +219,6 @@ fn remove(target: u32) -> AppliedRemove {
         },
         stream: STREAM.to_owned(),
         target,
-        path_unread: false,
         timeline_unread: false,
     }
 }
@@ -659,6 +658,13 @@ fn a_remove_beside_an_undecoded_timeline_is_applied_with_the_assumption() {
 #[test]
 fn a_rolled_back_flag_that_contradicts_the_timeline_is_unread() {
     let remove = u64::from(REMOVE);
+    let mut stated = StreamScopes {
+        rolled_back: HashMap::from([(1, true), (2, false), (3, true)]),
+        ..StreamScopes::default()
+    };
+    stated.list([1, 2, 3, remove].into_iter());
+    assert!(stated.refuse(remove, false, false).is_some());
+    assert!(stated.refuse(remove, true, false).is_none());
     for (state, run, read) in [
         (0, [Some(false), None, Some(false)], true),
         (0, [Some(false), None, Some(true)], true),
@@ -1001,10 +1007,7 @@ fn both_record_versions_are_read() {
 
 #[test]
 fn the_design_streams_of_an_archive_give_the_removes() {
-    for (magic, path_unread) in [
-        (MODERN_SERIALIZER_MAGIC, false),
-        (MODERN_SERIALIZER_MAGIC - 1, true),
-    ] {
+    for magic in [MODERN_SERIALIZER_MAGIC, MODERN_SERIALIZER_MAGIC - 1] {
         let design = Design::default();
         let expected = AppliedRemove {
             record: RemoveRecord {
@@ -1013,7 +1016,6 @@ fn the_design_streams_of_an_archive_give_the_removes() {
             },
             stream: crate::ids::native_scope(ARCHIVE_ENTRY),
             target: CARRIER,
-            path_unread,
             timeline_unread: false,
         };
         assert_eq!(
@@ -1218,7 +1220,7 @@ fn a_removed_carrier_without_an_occurrence_is_reported() {
         [F3dLossCode::RemovedOccurrenceNative.kind()]
     );
     assert!(
-        losses[0].message.contains("carrier 12 has no neutral"),
+        losses[0].message.contains("carrier 12 is bound to no neutral"),
         "{}",
         losses[0].message
     );
@@ -1306,10 +1308,7 @@ fn a_further_remove_that_assumes_its_path_keeps_its_text() {
         applied: vec![remove(20); MAX_REMOVE_NOTES + 1],
         ..Removals::default()
     };
-    removals.applied.push(AppliedRemove {
-        path_unread: true,
-        ..remove(10)
-    });
+    removals.applied.push(remove(10));
     let parents = parents(&[("inside", "outer")]);
     let losses = apply(&mut occurrences, &parents, &carriers, removals);
     let further = losses[MAX_REMOVE_NOTES..]
@@ -1354,7 +1353,7 @@ fn a_registered_record_that_the_index_does_not_have_is_unread_without_a_position
 }
 
 #[test]
-fn a_stream_with_occurrence_paths_names_the_assumption_for_an_inner_occurrence() {
+fn a_remove_of_an_inner_occurrence_names_the_placement_assumption() {
     let carriers = [carrier(10), carrier(20)];
     let mut occurrences = vec![
         occurrence("outer", &carriers[1]),
@@ -1362,14 +1361,7 @@ fn a_stream_with_occurrence_paths_names_the_assumption_for_an_inner_occurrence()
     ];
     let parents = parents(&[("inside", "outer")]);
     for (target, assumed) in [(10, true), (20, false)] {
-        let removals = Removals {
-            applied: vec![AppliedRemove {
-                path_unread: true,
-                ..remove(target)
-            }],
-            ..Removals::default()
-        };
-        let losses = apply(&mut occurrences, &parents, &carriers, removals);
+        let losses = apply(&mut occurrences, &parents, &carriers, removes(&[target]));
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].message.contains("DR-4344"), assumed, "{target}");
         let code = if assumed {
@@ -1415,19 +1407,12 @@ fn a_child_of_the_stream_root_stands_in_no_component_that_repeats() {
     let child = occurrence("child", &carriers[0]);
     let parents_of = BTreeMap::from([(child.id.clone(), root)]);
     let mut occurrences = vec![top, child];
-    let removals = Removals {
-        applied: vec![AppliedRemove {
-            path_unread: true,
-            ..remove(10)
-        }],
-        ..Removals::default()
-    };
     let losses = apply_removals(
         &mut occurrences,
         &parents_of,
         &carriers,
         &[],
-        removals,
+        removes(&[10]),
         &components,
     );
     assert_eq!(losses.len(), 1);

@@ -26,7 +26,6 @@ use crate::layout::remove_instance_state_run as run;
 use crate::loss::F3dLossCode;
 use crate::metastream::{
     indexed_header_selects, primary_record_frames, MetaStream, PrimaryRecordFrame,
-    MODERN_SERIALIZER_MAGIC,
 };
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentTypeData};
 use crate::records::feature::assembly_features::{
@@ -105,9 +104,6 @@ struct AppliedRemove {
     stream: String,
     /// Record index of the placement carrier.
     target: u32,
-    /// The stream can store an occurrence path in the operation table of the
-    /// carrier, so the Remove can act on one placement of the container.
-    path_unread: bool,
     /// No decoded timeline lists the Remove, and a timeline of the stream is
     /// not decoded.
     timeline_unread: bool,
@@ -203,8 +199,6 @@ pub(crate) fn decode_removals(
     }
     let mut stated = StreamScopes::by_stream(scopes, timelines);
     for (entry, meta, removals) in found {
-        let meta_name = super::components::meta_stream_name(&entry.name);
-        let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
         let scope = crate::ids::native_scope(&entry.name);
         let stream = StreamRemovals {
             bytes: scan.entry_bytes(&entry.name)?,
@@ -212,7 +206,6 @@ pub(crate) fn decode_removals(
             entry: &entry.name,
             stated: stated.remove(scope.as_str()).unwrap_or_default(),
             scope: &scope,
-            path_unread: magic != MODERN_SERIALIZER_MAGIC,
         };
         stream.read(&removals, &mut out)?;
     }
@@ -304,10 +297,12 @@ impl StreamScopes {
             .map(|item| (item, self.rolled_back.get(&item).copied()))
             .collect::<Vec<_>>();
         let last_built = run.iter().rposition(|(_, flag)| *flag == Some(false));
+        let after_built = last_built.map_or(0, |last| last + 1);
         let marker = run
             .iter()
+            .skip(after_built)
             .position(|(_, flag)| *flag == Some(true))
-            .filter(|first| last_built.is_none_or(|last| last < *first));
+            .map(|first| after_built + first);
         for (at, (item, _)) in run.into_iter().enumerate() {
             let sides = MarkerSides {
                 after: last_built.is_none_or(|last| last <= at),
@@ -356,7 +351,6 @@ struct StreamRemovals<'a> {
     /// Native scope of the stream.
     scope: &'a str,
     stated: StreamScopes,
-    path_unread: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -464,7 +458,6 @@ impl StreamRemovals<'_> {
                 record,
                 stream: self.scope.to_owned(),
                 target,
-                path_unread: self.path_unread,
                 timeline_unread: timeline_unread && !self.stated.items.contains_key(&entity),
             });
         }
@@ -685,7 +678,7 @@ pub(crate) fn apply_removals(
             } else {
                 (
                     Reason::NoOccurrence,
-                    "has no neutral occurrence; no occurrence is stated as suppressed.",
+                    "is bound to no neutral occurrence; no occurrence is stated as suppressed.",
                 )
             };
             native.push(
@@ -704,17 +697,16 @@ pub(crate) fn apply_removals(
         let path_assumed = positions
             .iter()
             .filter(|position| {
-                remove.path_unread
-                    && parents_of
-                        .get(&occurrences[**position].id)
-                        .is_some_and(|parent| !roots.contains_key(parent))
+                parents_of
+                    .get(&occurrences[**position].id)
+                    .is_some_and(|parent| !roots.contains_key(parent))
             })
             .count();
         let mut assumption = if path_assumed == 0 {
             String::new()
         } else {
             format!(
-                " {path_assumed} of its occurrence record(s) stand in a component of a stream that can store an occurrence path for the Remove; the Remove is read as acting on every placement of that component (open item DR-4344)."
+                " {path_assumed} of its occurrence record(s) stand in a component below the root component, and an operation table can store an occurrence path for the Remove; the path is not read, and the Remove is assumed to act on every placement of that component (open item DR-4344)."
             )
         };
         if remove.timeline_unread {
