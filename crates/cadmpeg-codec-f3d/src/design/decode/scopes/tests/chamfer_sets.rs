@@ -833,7 +833,10 @@ impl Stored {
         );
         losses
             .into_iter()
-            .map(|loss| loss.code.to_string())
+            .map(|loss| {
+                assert_eq!(loss.code.to_string(), "feature.chamfer-set-layout-assumed");
+                loss.message
+            })
             .collect()
     }
 }
@@ -875,10 +878,10 @@ fn the_type_table_versions_select_the_prefix_and_the_set_frame() {
                 ..known
             },
         ] {
-            assert_eq!(
-                stored.losses(unknown),
-                ["feature.chamfer-set-layout-assumed"],
-                "{versions:?} as {unknown:?}"
+            let losses = stored.losses(unknown);
+            assert!(
+                matches!(losses.as_slice(), [loss] if loss.contains("known version")),
+                "{versions:?} as {unknown:?}: {losses:?}"
             );
         }
         for other in [
@@ -986,4 +989,51 @@ fn the_prefix_flag_byte_is_kept() {
         ..Stored::BASE
     };
     assert!(stored.read(stored.versions()).is_none());
+}
+
+#[test]
+fn each_assumed_part_of_a_set_list_has_its_loss() {
+    let base = Stored::BASE;
+    let face_only = (None, Some(FACE_GROUP));
+    let cases = [
+        (base, ""),
+        (Stored { kind: 2, ..base }, "two distances or an angle"),
+        (Stored { kind: 3, ..base }, "two distances or an angle"),
+        (
+            Stored {
+                kind: 2,
+                versions: (3, 2, 2),
+                ..base
+            },
+            "",
+        ),
+        (
+            Stored {
+                groups: face_only,
+                ..base
+            },
+            "is the face group",
+        ),
+        (Stored { flag: 0, ..base }, "clear flag byte"),
+        (Stored { entries: 0, ..base }, "without entries"),
+        (
+            Stored {
+                entries: 0,
+                versions: (3, 2, 2),
+                ..base
+            },
+            "",
+        ),
+    ];
+    for (ordinal, (stored, text)) in cases.into_iter().enumerate() {
+        let losses = stored.losses(stored.versions());
+        if text.is_empty() {
+            assert!(losses.is_empty(), "case {ordinal}: {losses:?}");
+        } else {
+            assert!(
+                matches!(losses.as_slice(), [loss] if loss.contains(text) && !loss.contains(';')),
+                "case {ordinal}: {losses:?}"
+            );
+        }
+    }
 }

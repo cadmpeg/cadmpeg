@@ -117,8 +117,8 @@ fn only<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
 }
 
 /// The set list that the prefix of `scope` names, when the prefix and every set
-/// record have the layout of their versions. A list whose versions have no known
-/// layout is read by the one layout that fits it, with a loss.
+/// record have the layout of their versions. A reading by an assumed layout
+/// adds a loss.
 pub(super) fn chamfer_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -142,13 +142,44 @@ pub(super) fn chamfer_set_list(
             .iter()
             .filter_map(|zero_byte| set_list(bytes, records, scope, frame, *zero_byte, versions)),
     )?;
-    if !versions.known() {
-        losses.push(crate::loss::F3dLossCode::FeatureChamferSetLayoutAssumed.note(format!(
-            "Chamfer {}: the type table does not give a known version for each class of its set list, and the list is read by the one known layout that fits it (DR-460).",
-            scope.id
-        )));
-    }
+    losses.extend(layout_assumptions(scope, versions, &list));
     Some(list)
+}
+
+/// The loss for the parts of `list` that are read by an assumed layout (DR-460).
+fn layout_assumptions(
+    scope: &DesignParameterScope,
+    versions: ChamferVersions,
+    list: &DesignChamferSetList,
+) -> Option<LossNote> {
+    let mut assumed = Vec::new();
+    if !versions.known() {
+        assumed.push("the type table does not give a known version for each class of the list, which is read by the one known layout that fits it");
+    }
+    if versions.item == Some(1)
+        && list
+            .sets
+            .iter()
+            .any(|set| !matches!(set.spec, DesignChamferSetSpec::EqualDistance { .. }))
+    {
+        assumed.push("a set with two distances or an angle omits the byte after its set number as an equal-distance set does");
+    }
+    if list.sets.iter().any(|set| set.group_record_index.is_none()) {
+        assumed.push("the group of a set without its first group reference is the face group");
+    }
+    if !list.flag {
+        assumed.push("the clear flag byte before the entry count does not change the list");
+    }
+    if versions.scope == Some(2) && list.entry_keys.is_empty() {
+        assumed.push("the sets of a list without entries have the set number zero");
+    }
+    (!assumed.is_empty()).then(|| {
+        crate::loss::F3dLossCode::FeatureChamferSetLayoutAssumed.note(format!(
+            "Chamfer {}: {} (DR-460).",
+            scope.id,
+            assumed.join("; ")
+        ))
+    })
 }
 
 /// The set list of a prefix that stores `zero_bytes` zero bytes before its flag
