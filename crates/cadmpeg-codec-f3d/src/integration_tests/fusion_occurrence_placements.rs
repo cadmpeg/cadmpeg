@@ -7,6 +7,7 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
+use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::zip_fixture::with_member;
 use crate::F3dCodec;
 
@@ -140,6 +141,19 @@ fn a_component_path_from_before_a_move_into_a_component_gives_no_pose() {
         let superseded = messages(&result, F3dLossCode::LocalOccurrencePathPoseSuperseded);
         assert!(matches!(superseded[..], [message] if !message.contains("assumed")));
         assert!(messages(&result, F3dLossCode::LocalOccurrencePathChainUnresolved).is_empty());
+        let marked = f3d_native(result.ir())
+            .design_component_occurrences
+            .iter()
+            .filter_map(|occurrence| occurrence.current_pose.as_ref())
+            .filter(|pose| pose.superseded)
+            .count();
+        assert_eq!(marked, 1);
+        let findings = crate::test_support::with_decode_context(|ctx| {
+            crate::validate::validate_native(ctx, result.ir()).unwrap()
+        });
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.message.contains("current pose does not match")));
     }
 }
 

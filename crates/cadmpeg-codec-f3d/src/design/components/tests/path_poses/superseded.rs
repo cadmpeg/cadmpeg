@@ -144,6 +144,7 @@ fn a_two_element_path_gives_no_pose_only_without_a_record_of_the_present_chain()
         carrier_record_index: 900,
         frame_bytes: older.frame_bytes.clone(),
         transform: Some(old_pose().try_into().unwrap()),
+        superseded: false,
     });
     let id = carriers[position].id.clone();
     for (paths, expected) in [
@@ -239,6 +240,7 @@ fn a_root_contained_occurrence_ignores_the_pose_of_a_former_container() {
             carrier_record_index: 900,
             frame_bytes: path.frame_bytes.clone(),
             transform: Some(old_pose().try_into().unwrap()),
+            superseded: false,
         });
         let paths = [path];
         let superseded = superseded_paths(&paths, &carriers, &components);

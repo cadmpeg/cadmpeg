@@ -15,8 +15,8 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::features::feature_id;
 use crate::test_support::{
-    mirror_document, mirror_document_listing, mirror_of_mirror_document, pattern_document,
-    Member2d, MirrorSpec, PatternSpec, ProfileFrame, FIRST_COPY, SECOND_MIRROR,
+    mirror_document, mirror_document_listing, mirror_of_mirror_document, older_pattern_document,
+    pattern_document, Member2d, MirrorSpec, PatternSpec, ProfileFrame, FIRST_COPY, SECOND_MIRROR,
 };
 use crate::SolidEdgeCodec;
 
@@ -177,6 +177,33 @@ fn rectangular_three_by_two_along_x_and_y() {
     assert_eq!(count, 2);
     assert!(near(pitch, 8.0));
     assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
+}
+
+#[test]
+fn a_rectangular_pattern_of_one_row_has_no_second_run() {
+    let result = rectangular(
+        &XY,
+        [3, 1],
+        [0.010, 0.0],
+        [[0.005, 0.005, 0.025, 0.005], [0.005, 0.005, 0.005, 0.005]],
+    );
+    let pattern = pattern(&result);
+    assert_seed(pattern);
+    let PatternLayout::Linear(LinearLayout {
+        first,
+        second: None,
+        seed_only: None,
+    }) = &pattern.layout
+    else {
+        panic!("expected one linear run, found {:?}", pattern.layout);
+    };
+    assert!(near3(direction(&first.direction), [1.0, 0.0, 0.0]));
+    let (count, pitch) = length_run(&first.run);
+    assert_eq!(count, 3);
+    assert!(near(pitch, 10.0));
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
 }
 
 #[test]
@@ -553,6 +580,57 @@ fn an_unlisted_seed_is_refused_with_its_class() {
         .unwrap_err()
         .contains("ReferencePlaneObject"));
     assert!(super::seed_of(&cluster, &types, &listed, 9, 3).is_err());
+}
+
+/// The older form of a pattern of `kind` with four instances at 30 degrees.
+fn older(kind: u32, class: &str) -> DecodeResult {
+    decode(older_pattern_document(
+        &PatternSpec {
+            frame: &XY,
+            seed: 10,
+            kind,
+            counts: [4, 1],
+            steps: [FRAC_PI_6, 0.0],
+            geometry: &[Member2d::Arc([0.020, 0.015, 0.01, 0.0, TAU])],
+            guid: true,
+        },
+        class,
+    ))
+}
+
+#[test]
+fn an_older_group_and_pattern_object_store_a_circular_pattern() {
+    let result = older(2, "Rectangular Pattern Object");
+    let pattern = pattern(&result);
+    assert_seed(pattern);
+    let PatternLayout::Circular(CircularLayout { axis, angular, .. }) = &pattern.layout else {
+        panic!("expected a circular layout, found {:?}", pattern.layout);
+    };
+    let origin = axis.resolved.as_ref().unwrap().origin.get();
+    assert!(near(origin.x, 20.0) && near(origin.y, 15.0) && near(origin.z, 0.0));
+    let Spacing::Pitch {
+        count: Some(Dimension::Literal(count)),
+        pitch: Some(Dimension::Literal(step)),
+    } = &angular.spacing
+    else {
+        panic!("expected a literal pitch");
+    };
+    assert_eq!(*count, 4);
+    assert!(near(step.get(), FRAC_PI_6));
+    assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
+}
+
+#[test]
+fn earlier_pattern_parameters_need_the_older_class_and_the_circular_kind() {
+    for (kind, class) in [
+        (2, "CLSID_JPattern2d"),
+        (1, "Rectangular Pattern Object"),
+        (3, "Rectangular Pattern Object"),
+    ] {
+        let result = older(kind, class);
+        assert!(unresolved(&result), "{class} {kind}");
+        assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
+    }
 }
 
 /// The features that the second mirror of a two-mirror document repeats, or

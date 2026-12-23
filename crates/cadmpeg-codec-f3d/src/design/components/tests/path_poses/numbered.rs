@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component paths whose closing run states the numbers of the occurrences.
 
-use super::super::super::paths::{occurrence_chain, superseded_paths};
+use super::super::super::paths::{mark_superseded, occurrence_chain, superseded_paths};
 use super::*;
 
 const MODULE: u64 = 100;
@@ -177,6 +177,7 @@ fn a_root_contained_pose_with_an_unresolved_number_is_reported() {
         carrier_record_index: 900,
         frame_bytes: path.frame_bytes.clone(),
         transform: Some(rows.try_into().unwrap()),
+        superseded: false,
     });
     let projection = project(&carriers, &components, &[path]);
     let module = instance(&carriers, &[400]);
@@ -186,4 +187,43 @@ fn a_root_contained_pose_with_an_unresolved_number_is_reported() {
         &projection,
         F3dLossCode::LocalOccurrencePathChainUnresolved
     ));
+}
+
+#[test]
+fn a_pose_with_a_superseded_chain_of_numbers_is_marked_and_passes_validation() {
+    const SECOND_NUMBER: u32 = 4;
+    let (mut carriers, mut components) = fixture(2);
+    components.get_mut(STREAM).unwrap().occurrence_numbers =
+        [(MODULE_NUMBER, MODULE), (SECOND_NUMBER, SECOND_MODULE)].into();
+    let at = carriers
+        .iter()
+        .position(|carrier| u64::from(carrier.record_index) == SECOND_MODULE)
+        .unwrap();
+    let rows = pose(EYE, [2.0, 3.0, 4.0]);
+    let elements = [(100, Kind::Component), (SECOND_MODULE, Kind::Occurrence)];
+    let mut state = |path: DesignComponentPath| {
+        carriers[at].current_pose = Some(crate::records::xref::XrefCurrentPose {
+            carrier_record_index: 900,
+            frame_bytes: path.frame_bytes.clone(),
+            transform: Some(rows.try_into().unwrap()),
+            superseded: false,
+        });
+        mark_superseded(&mut carriers, &[path], &components);
+        let marked = carriers[at].current_pose.as_ref().unwrap().superseded;
+        assert!(crate::xref::local_current_pose_matches(&carriers[at]));
+        carriers[at].current_pose.as_mut().unwrap().superseded = true;
+        (
+            marked,
+            crate::xref::local_current_pose_matches(&carriers[at]),
+        )
+    };
+    let mut numbered = |numbers: &[u32]| state(numbered_frame(path(900, &elements, rows), numbers));
+    assert_eq!(numbered(&[MODULE_NUMBER, SECOND_NUMBER]), (true, true));
+    // The path does not show which occurrence a number names.
+    assert_eq!(numbered(&[SECOND_NUMBER]), (false, true));
+    assert_eq!(numbered(&[UNKNOWN_NUMBER]), (false, true));
+    // Neither an empty run nor a run to another occurrence is a chain of the pose.
+    assert_eq!(numbered(&[]), (false, false));
+    let referenced = closing_frame(path(900, &elements, rows), &[MODULE]).0;
+    assert_eq!(state(referenced), (false, false));
 }

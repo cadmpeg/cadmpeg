@@ -227,6 +227,7 @@ fn assert_compact_slider(
             carrier_record_index: 400,
             frame_bytes: Vec::new().into(),
             transform: Some(rows.try_into().unwrap()),
+            superseded: false,
         });
         let root = ComponentDefinition {
             root_entity: 1,
@@ -564,6 +565,7 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
                 carrier_record_index: 400,
                 frame_bytes: Vec::new().into(),
                 transform: Some(rows.try_into().unwrap()),
+                superseded: false,
             });
         }
         let root = ComponentDefinition {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::indexing_slicing)]
 
+mod recorded_container;
+
 use std::collections::BTreeSet;
 
 use super::*;
@@ -599,6 +601,7 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
                 path_ordinal: None,
                 table_version: Some(1),
                 record: None,
+                overruled: false,
             },
         )]),
     )
@@ -904,6 +907,7 @@ fn operation_pose_does_not_claim_a_solved_world_pose() {
         carrier_record_index: definition.carrier_record_index,
         frame_bytes: definition.frame_bytes,
         transform: definition.transform,
+        superseded: false,
     });
     assert!(!crate::xref::current_pose_matches(&refs[0]));
 }
