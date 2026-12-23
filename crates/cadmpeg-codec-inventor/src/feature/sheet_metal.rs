@@ -1093,7 +1093,7 @@ pub(crate) fn retained_control_losses(
                 InventorLossCode::FeatureSheetMetalBendControlsRetained,
                 "plate slot-0 construction wire, plate slot-1 direction, attachment control, type-9 first and second modes, direction references, first and second options, state bytes, optional extension state, bend scalar and state, slot-10 Boolean, relief Boolean, and transition Boolean",
             ),
-            Operation::Contour { profile, attachment, .. } => {
+            Operation::Contour { profile, attachment, side, .. } => {
                 let mut losses = vec![
                     InventorLossCode::FeatureSheetMetalContourControlsRetained.note(format!(
                         "Projected {} with the type-9 attachment modes, second attachment direction, attachment Booleans and state bytes, relief, transition, corner control, plate-side enumeration, and the bend and corner records retained in its native records; the neutral factor stays unresolved.",
@@ -1104,6 +1104,11 @@ pub(crate) fn retained_control_losses(
                         node.id
                     )),
                 ];
+                if *side == super::operation::operands::PlateSide::Reverse {
+                    losses.push(InventorLossCode::FeatureSheetMetalContourSideAssumed.note(format!(
+                        "Projected {} with plate-side enumeration 2:1, which the reading takes as the wall side opposite to 2:0.", node.id
+                    )));
+                }
                 if attachment.is_some() {
                     losses.push(
                         InventorLossCode::FeatureSheetMetalContourPositionUnresolved.note(format!(
