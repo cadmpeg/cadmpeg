@@ -294,6 +294,7 @@ pub(crate) fn read(
     let mut geometry = true;
     let mut two_point = None;
     let mut parameters_zero = true;
+    let mut roles_from_rule = false;
     match &candidate.source {
         None => axis.inputs.push(unread_input()),
         Some(DesignWorkAxisSource::DirectCarrier {
@@ -420,6 +421,7 @@ pub(crate) fn read(
                             relation,
                         });
                     }
+                    roles_from_rule = true;
                     losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {}; it assumes that an input without an inline class is a recipe selection, and it does not resolve the inputs to check those roles against the stored line.", scope.id, reference_type.value().map_or_else(String::new, u32::to_string))));
                 } else {
                     losses.push(F3dLossCode::FeatureWorkAxisRuleUnassigned.note(format!("WorkAxis scope {} retains refType {:?} and its input occurrences with unresolved construction roles; its position and direction supply the stored solved line where representable.", scope.id, reference_type.value())));
@@ -519,6 +521,10 @@ pub(crate) fn read(
         axis.line = line_origin
             .zip(line_direction)
             .map(|(origin, direction)| AxisValue { origin, direction });
+    }
+    // The line and the input roles then state all that the carrier says.
+    if roles_from_rule && parameters_zero && axis.line.is_some() {
+        axis.native_options = NativeOptions::new();
     }
     if axis.inputs.iter().all(is_unread) && axis.line.is_none() {
         return Ok(Axis::default());
@@ -714,6 +720,45 @@ mod tests {
             } else {
                 assert!(axis.line.is_none() && axis.inputs.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn an_axis_stated_by_its_rule_keeps_no_carrier_options() {
+        let real = |v| ReadField::Value(FiniteReal::new(v).unwrap());
+        let mut local = vec![1];
+        local.extend_from_slice(&42u64.to_le_bytes());
+        local.extend_from_slice(&[0, 0]);
+        let reference = crate::bytes::reference_fields::read_reference_fields(&local, 0)
+            .fields
+            .into_owned();
+        for (bounding_box_index, reference_type, parameter, stated) in [
+            (8, 6, 0.0, true),
+            (7, 6, 0.0, false),
+            (8, 19, 1.0, false),
+            (8, 7, 0.0, false),
+        ] {
+            let candidate = DesignWorkAxisCandidate {
+                origin: [real(0.0); 3],
+                displacement: [real(0.0), real(0.0), real(1.0)],
+                source: Some(DesignWorkAxisSource::PointDirection {
+                    bounding_box_index: ReadField::Value(bounding_box_index),
+                    point_parameters: [real(parameter); 2],
+                    reference_type: ReadField::Value(reference_type),
+                    tangent_prefix: ReadField::Absent,
+                    tangent: [ReadField::Absent; 3],
+                    inputs: AxisReferenceRun {
+                        declared: ReadField::Value(1),
+                        references: vec![reference.clone()],
+                    },
+                }),
+                complete: true,
+                ..Default::default()
+            };
+            let mut losses = Vec::new();
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let axis = super::read(&ctx, &axis_scope(candidate), &mut losses).unwrap();
+            assert_eq!(axis.native_options.is_empty(), stated);
         }
     }
 
