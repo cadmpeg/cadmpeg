@@ -1296,15 +1296,30 @@ enum JointMotionKind {
 pub(crate) fn conflicting_rotation_limits(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
-    matches!(motion.freedoms.as_slice(), [freedom] if matches!(freedom.value, 0..=2))
-        && motion.limits.as_ref().is_some_and(|lanes| {
+    match motion.freedoms.as_slice() {
+        [freedom] => conflicting_rotation_lane(
+            freedom.value,
+            motion.entry_words.first(),
+            motion.limits.as_ref(),
+        ),
+        _ => false,
+    }
+}
+
+/// Whether a rotation stores limits in its lane of the joint record and, in its
+/// freedom entry, a maximum that the maximum of the lane does not equal.
+pub(crate) fn conflicting_rotation_lane(
+    code: u32,
+    entry: Option<&crate::records::feature::joint_motion::DesignJointFreedomWord>,
+    lanes: Option<&crate::records::feature::joint_motion::DesignJointLimitLanes>,
+) -> bool {
+    matches!(code, 0..=2)
+        && lanes.is_some_and(|lanes| {
             lanes.first_flag == 1
                 && lanes.second_flag == 1
-                && motion
-                    .entry_words
-                    .iter()
-                    .filter_map(|entry| entry.maximum)
-                    .any(|maximum| maximum.to_bits() != lanes.maximum.to_bits())
+                && entry
+                    .and_then(|entry| entry.maximum)
+                    .is_some_and(|maximum| maximum.to_bits() != lanes.maximum.to_bits())
         })
 }
 
@@ -3149,6 +3164,7 @@ mod tests {
                     word: 1,
                     maximum: Some(0.0),
                     value: Some(0.0),
+                    expression: None,
                 },
             );
             let projected = project(&[zero_lane]);

@@ -78,6 +78,13 @@ pub trait FixedLayout {
         None
     }
 
+    /// The `(start, end)` offsets of the first schema declaration at or after
+    /// `from`.
+    fn find_schema_declaration(&self, bytes: &[u8], from: usize) -> Option<(usize, usize)> {
+        (from..bytes.len())
+            .find_map(|at| self.schema_declaration_end(bytes, at).map(|end| (at, end)))
+    }
+
     /// The NURBS descriptor offsets and payload tags.
     fn nurbs(&self) -> NurbsLayout;
 

@@ -2221,6 +2221,81 @@ fn ordered_parameter_loops_with_bounds<'a>(
     Some(ordered)
 }
 
+/// Splits a non-planar face whose simple native parameter polygons are pairwise
+/// disjoint into one region per loop.
+fn disjoint_native_parameter_regions<'a>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    loops: &[&'a crate::topology::Loop],
+    face: (u32, &SurfaceGeometry),
+    incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
+    solved_vertices: &BTreeMap<u32, [f64; 3]>,
+    native_pcurves: &NativePcurveCandidates,
+    curve_evidence: NativeCurveEvidence<'_>,
+) -> Result<Option<Vec<Vec<&'a crate::topology::Loop>>>, cadmpeg_core::CodecError> {
+    if loops.len() < 2 {
+        return Ok(None);
+    }
+    let mut polygons = Vec::with_capacity(loops.len());
+    for lp in loops {
+        let Some(polygon) = native_parameter_loop_polygons(
+            ctx,
+            lp,
+            face,
+            incidence,
+            solved_vertices,
+            native_pcurves,
+            curve_evidence,
+        )?
+        .map(|polygon| polygon.polygon)
+        .or_else(|| {
+            projected_circle_loop_polygon(
+                lp,
+                face,
+                incidence,
+                solved_vertices,
+                native_pcurves,
+                curve_evidence,
+            )
+        }) else {
+            return Ok(None);
+        };
+        if !valid_parameter_polygon(&polygon) || !regions::simple_polygon(&polygon) {
+            return Ok(None);
+        }
+        polygons.push(polygon);
+    }
+    for (index, first) in polygons.iter().enumerate() {
+        for second in polygons.iter().skip(index + 1) {
+            let scale = first
+                .iter()
+                .chain(second)
+                .flatten()
+                .map(|value| value.abs())
+                .fold(1.0_f64, f64::max);
+            let separated = (0..2).any(|axis| {
+                let first_min = first.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
+                let first_max = first
+                    .iter()
+                    .map(|p| p[axis])
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let second_min = second.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
+                let second_max = second
+                    .iter()
+                    .map(|p| p[axis])
+                    .fold(f64::NEG_INFINITY, f64::max);
+                first_max + EPS_GEOMETRY_AGREE * scale < second_min
+                    || second_max + EPS_GEOMETRY_AGREE * scale < first_min
+            });
+            if !separated {
+                return Ok(None);
+            }
+        }
+    }
+    let mut groups: Vec<_> = loops.iter().map(|lp| vec![*lp]).collect();
+    groups.sort_by_key(|group| group[0].half_edges()[0]);
+    Ok(Some(groups))
+}
+
 fn ordered_native_parameter_face_loops<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     loops: &[&'a crate::topology::Loop],
@@ -3558,6 +3633,17 @@ pub(in super::super) fn transfer_native_brep(
                 curve_positions: &model_curves,
                 source_carriers,
             },
+        )? {
+            eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());
+            face_regions.insert(face_id, regions);
+        } else if let Some(regions) = disjoint_native_parameter_regions(
+            ctx,
+            loops,
+            (face_id, source_carriers.surface_geometry(surface)),
+            &incidence,
+            solved_vertices,
+            &native_pcurves,
+            curve_evidence,
         )? {
             eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());
             face_regions.insert(face_id, regions);
