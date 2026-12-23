@@ -138,7 +138,7 @@ pub(in super::super) fn resolved_profile_chains(
         let start_vertex = vertex;
         let mut unused = component;
         let mut profile = Vec::new();
-        while !unused.is_empty() {
+        for _ in 0..unused.len() {
             let mut candidates = incident[&vertex]
                 .iter()
                 .filter(|index| unused.contains(index))
@@ -174,7 +174,7 @@ pub(in super::super) fn resolved_profile_chains(
                     ) && segment.arc_orientation == Some(0)
                 });
             let Some(entity) = sketch_entity_id(sketch, external_id) else {
-                continue;
+                break;
             };
             profile.push(SectionUse {
                 entity,
@@ -251,7 +251,7 @@ fn resolved_segment_profile_chains(
         let start = point;
         let mut unused = component;
         let mut profile = Vec::new();
-        while !unused.is_empty() {
+        for _ in 0..unused.len() {
             let mut candidates = incident[&point]
                 .iter()
                 .filter(|index| unused.contains(index))
@@ -279,7 +279,7 @@ fn resolved_segment_profile_chains(
                 crate::feature::definitions::FeatureSegmentKind::Arc(_)
             ) && segment.arc_orientation == Some(0);
             let Some(entity) = sketch_entity_id(sketch, segment.external_id) else {
-                continue;
+                break;
             };
             profile.push(SectionUse {
                 entity,
@@ -802,8 +802,38 @@ mod tests {
         );
     }
 
+    /// A sketch outside the `creo:model:sketch` namespace, whose entities have
+    /// no identity.
+    fn foreign_sketch() -> cadmpeg_ir::design::ids::SketchId {
+        let sketch =
+            cadmpeg_ir::design::ids::SketchId::mint("creo:test:sketch#917").expect("sketch ID");
+        assert_eq!(super::sketch_entity_id(&sketch, 42), None);
+        sketch
+    }
+
     #[test]
-    fn two_segments_resolve_one_profile_chain() {
+    fn trim_row_without_an_entity_identity_ends_the_chain_walk() {
+        let definition = single_trim_profile();
+        let emitted = std::collections::BTreeSet::from([42]);
+        let profiles = crate::decode::with_service_context(|ctx| {
+            resolved_profile_chains(ctx, &definition, &foreign_sketch(), &emitted)
+        })
+        .expect("resolve the profile chains");
+        assert!(profiles.is_empty());
+    }
+
+    #[test]
+    fn segment_without_an_entity_identity_ends_the_chain_walk() {
+        let definition = two_segment_profile();
+        let emitted = std::collections::BTreeSet::from([10, 11]);
+        let profiles = crate::decode::with_service_context(|ctx| {
+            resolved_profile_chains(ctx, &definition, &foreign_sketch(), &emitted)
+        })
+        .expect("resolve the profile chains");
+        assert!(profiles.is_empty());
+    }
+
+    fn two_segment_profile() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(201, false);
         let segment = |external_id| crate::feature::definitions::FeatureSegment {
             kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
@@ -821,6 +851,12 @@ mod tests {
             segment(10),
             segment(11),
         ]));
+        definition
+    }
+
+    #[test]
+    fn two_segments_resolve_one_profile_chain() {
+        let definition = two_segment_profile();
         let sketch =
             cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([10, 11]);
