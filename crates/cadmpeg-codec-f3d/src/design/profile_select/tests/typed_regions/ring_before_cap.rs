@@ -14,9 +14,11 @@ use crate::records::feature::scope::{
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
+type SketchPoint = (f64, f64);
+
 /// A rectangle of 4 by 3, its divider, and a line across the part left of the
 /// divider that no ring names.
-const SEGMENTS: [(u64, (f64, f64), (f64, f64)); 6] = [
+const SEGMENTS: [(u64, SketchPoint, SketchPoint); 6] = [
     (103, (0.0, 0.0), (4.0, 0.0)),
     (106, (4.0, 0.0), (4.0, 3.0)),
     (109, (4.0, 3.0), (0.0, 3.0)),
