@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use super::unsupported_context;
 use crate::geometry::laws::{LawFormula, LawSurfaceConstruction, LawSurfaceTail};
 use crate::geometry::legacy_cache::{CacheContractError, FitTolerance, LegacyCache};
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -155,21 +155,7 @@ fn replica_definition() -> ProceduralCurveDefinition {
 fn parameterized_curve_definition() -> ProceduralCurveDefinition {
     ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Blend {
-            context: IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
-                [0.0, 1.0],
-                [Vec::new(), Vec::new(), Vec::new()],
-            )
-            .expect("finite ordered support context"),
+            context: unsupported_context(),
             tail: Some(SurfaceCurveCacheFirst {
                 form: SurfaceCurveTail::try_new(
                     7,
@@ -485,21 +471,7 @@ fn scaling_an_existing_revision_tolerance_keeps_its_cache_form() {
 fn scalar_surface_curve() -> ProceduralCurveDefinition {
     ProceduralCurveDefinition::SurfaceCurve {
         family: SurfaceCurveFamily::Parametric {
-            context: IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
-                [0.0, 1.0],
-                [Vec::new(), Vec::new(), Vec::new()],
-            )
-            .expect("finite ordered support context"),
+            context: unsupported_context(),
             tail: None,
         },
         fit_tolerance: None,

@@ -2,15 +2,57 @@
 //! A PMI annotation that loses a member it can clear stays; one that loses
 //! a member it cannot clear is dropped.
 
+use std::num::NonZeroU32;
+
 use super::{assert_closed, run, seed};
+use crate::ids::{FaceId, PmiId};
+use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::topology::Unstated;
+
+/// Adds a dimension on `faces` whose first side is `side`, gives up the face
+/// `lost`, and checks that the dimension stays marked with its first side
+/// cleared. Returns how many targets it keeps.
+#[track_caller]
+fn assert_dimension_stays(
+    ir: &mut crate::document::CadIr,
+    name: &str,
+    kind: PmiDimensionKind,
+    side: u32,
+    faces: &[FaceId],
+    lost: &FaceId,
+) -> usize {
+    let mut dimension = PmiDimension::new(kind);
+    dimension.first_side = NonZeroU32::new(side);
+    let annotation = PmiAnnotation::new(
+        PmiId::mint(format!("test:model:pmi#{name}")).unwrap(),
+        faces
+            .iter()
+            .map(|face| PmiTarget::Face { face: face.clone() }.into())
+            .collect(),
+        PmiDefinition::Dimension(dimension),
+    );
+    let annotation_id = annotation.id.as_str().to_owned();
+    ir.model.pmi.push(annotation);
+    let (outcome, _) = run(ir, seed("geometry", "faces", lost.as_str()));
+    let kept = ir
+        .model
+        .pmi
+        .iter()
+        .find(|item| item.id.as_str() == annotation_id)
+        .expect("dimension remains");
+    assert_eq!(kept.unstated, Some(Unstated::Members));
+    let PmiDefinition::Dimension(dimension) = &kept.definition else {
+        panic!("dimension");
+    };
+    assert!(dimension.first_side.is_none());
+    assert!(outcome.marked.contains(&annotation_id));
+    assert_closed(ir, lost.as_str(), &outcome);
+    kept.targets.len()
+}
 
 #[test]
 fn a_lost_composite_parent_leaves_and_marks_the_lower_tolerance() {
-    use crate::ids::PmiId;
-    use crate::pmi::{
-        GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiValue,
-    };
+    use crate::pmi::{GeometricToleranceKind, PmiMagnitude, PmiQuantity, PmiValue};
 
     let make = |name: &str, parent: Option<PmiId>| {
         PmiAnnotation::new(
@@ -60,77 +102,37 @@ fn a_lost_composite_parent_leaves_and_marks_the_lower_tolerance() {
 
 #[test]
 fn a_lost_target_leaves_the_dimension_and_clears_its_first_side() {
-    use std::num::NonZeroU32;
-
-    use crate::ids::PmiId;
-    use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
-
     let mut ir = crate::examples::unit_cube().unwrap();
     let face = ir.geometry.faces[0].id.clone();
-    let mut dimension = PmiDimension::new(PmiDimensionKind::Location);
-    dimension.first_side = NonZeroU32::new(1);
-    let annotation = PmiAnnotation::new(
-        PmiId::mint("test:model:pmi#width").unwrap(),
-        vec![PmiTarget::Face { face: face.clone() }.into()],
-        PmiDefinition::Dimension(dimension),
+    let targets = assert_dimension_stays(
+        &mut ir,
+        "width",
+        PmiDimensionKind::Location,
+        1,
+        std::slice::from_ref(&face),
+        &face,
     );
-    let annotation_id = annotation.id.as_str().to_owned();
-    ir.model.pmi.push(annotation);
-    let (outcome, _) = run(&mut ir, seed("geometry", "faces", face.as_str()));
-    let kept = ir
-        .model
-        .pmi
-        .iter()
-        .find(|item| item.id.as_str() == annotation_id)
-        .expect("dimension remains");
-    assert!(kept.targets.is_empty());
-    assert_eq!(kept.unstated, Some(Unstated::Members));
-    let PmiDefinition::Dimension(dimension) = &kept.definition else {
-        panic!("dimension");
-    };
-    assert!(dimension.first_side.is_none());
-    assert!(outcome.marked.contains(&annotation_id));
-    assert_closed(&ir, face.as_str(), &outcome);
+    assert_eq!(targets, 0);
 }
 
 #[test]
 fn a_lost_face_of_a_directed_location_is_not_a_pmi_finding() {
-    use crate::ids::PmiId;
-    use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
     use crate::report::check::Check;
 
     let mut ir = crate::examples::unit_cube().unwrap();
-    let lost = ir.geometry.faces[0].id.clone();
-    let mut across = PmiDimension::new(PmiDimensionKind::DirectedLocation);
-    across.first_side = std::num::NonZeroU32::new(2);
-    let annotation = PmiAnnotation::new(
-        PmiId::mint("test:model:pmi#across").unwrap(),
-        ir.geometry.faces[..3]
-            .iter()
-            .map(|face| {
-                PmiTarget::Face {
-                    face: face.id.clone(),
-                }
-                .into()
-            })
-            .collect(),
-        PmiDefinition::Dimension(across),
-    );
-    let annotation_id = annotation.id.as_str().to_owned();
-    ir.model.pmi.push(annotation);
-    let (outcome, _) = run(&mut ir, seed("geometry", "faces", lost.as_str()));
-    let kept = ir
-        .model
-        .pmi
+    let faces: Vec<_> = ir.geometry.faces[..3]
         .iter()
-        .find(|item| item.id.as_str() == annotation_id)
-        .expect("dimension remains");
-    assert_eq!(kept.targets.len(), 2);
-    assert_eq!(kept.unstated, Some(Unstated::Members));
-    let PmiDefinition::Dimension(dimension) = &kept.definition else {
-        panic!("dimension");
-    };
-    assert!(dimension.first_side.is_none());
+        .map(|face| face.id.clone())
+        .collect();
+    let targets = assert_dimension_stays(
+        &mut ir,
+        "across",
+        PmiDimensionKind::DirectedLocation,
+        2,
+        &faces,
+        &faces[0],
+    );
+    assert_eq!(targets, 2);
     let pmi: Vec<_> = crate::validate::validate_neutral(&ir)
         .expect("validation runs")
         .findings
@@ -139,14 +141,11 @@ fn a_lost_face_of_a_directed_location_is_not_a_pmi_finding() {
         .map(|finding| finding.message)
         .collect();
     assert!(pmi.is_empty(), "{pmi:?}");
-    assert!(outcome.marked.contains(&annotation_id));
-    assert_closed(&ir, lost.as_str(), &outcome);
 }
 
 #[test]
 fn a_lost_semantic_leaves_the_presentation() {
-    use crate::ids::PmiId;
-    use crate::pmi::{PmiAnnotation, PmiDefinition, Presentation};
+    use crate::pmi::Presentation;
 
     let semantic = PmiAnnotation::new(
         PmiId::mint("test:model:pmi#datum").unwrap(),
@@ -186,10 +185,7 @@ fn a_lost_semantic_leaves_the_presentation() {
 
 #[test]
 fn a_lost_datum_drops_the_system_that_names_it() {
-    use std::num::NonZeroU32;
-
-    use crate::ids::PmiId;
-    use crate::pmi::{DatumReference, PmiAnnotation, PmiDefinition};
+    use crate::pmi::DatumReference;
 
     let datum = PmiAnnotation::new(
         PmiId::mint("test:model:pmi#datum").unwrap(),
@@ -221,12 +217,8 @@ fn a_lost_datum_drops_the_system_that_names_it() {
 
 #[test]
 fn a_lost_datum_leaves_its_target_and_a_lost_dimension_its_tolerance() {
-    use crate::ids::PmiId;
     use crate::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
-    use crate::pmi::{
-        GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
-        PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
-    };
+    use crate::pmi::{GeometricToleranceKind, PmiMagnitude, PmiQuantity, PmiValue};
 
     let mut ir = crate::examples::unit_cube().unwrap();
     let face = ir.geometry.faces[0].id.clone();

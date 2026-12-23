@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::unsupported_context;
 use crate::test_support::edit;
 use cadmpeg_core::serde_erase::json;
 
@@ -165,21 +166,12 @@ fn offset_payload_preserves_direction_magnitude_and_requires_strict_ranges() {
 
 #[test]
 fn intersection_context_mutation_keeps_checked_ranges_and_cache_tolerance() {
-    use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use crate::ids::SurfaceId;
 
     let mut curve = ProceduralCurve::new(
         id(),
         ProceduralCurveDefinition::Intersection {
-            context: IntcurveSupportContext::try_new(
-                std::array::from_fn(|_| IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                }),
-                [0.0, 1.0],
-                std::array::from_fn(|_| Vec::new()),
-            )
-            .unwrap(),
+            context: unsupported_context(),
             asm: None,
             cache: Some(crate::geometry::legacy_cache::LegacyCache::try_new(0.5).unwrap()),
         },
@@ -419,24 +411,6 @@ fn the_law_curve_version_form_refuses_a_non_finite_interval_bound() {
     }
 }
 
-fn law_support_context() -> crate::geometry::intersection_curves::IntcurveSupportContext {
-    crate::geometry::intersection_curves::IntcurveSupportContext::try_new(
-        [
-            crate::geometry::intersection_curves::IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-            crate::geometry::intersection_curves::IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-        ],
-        [0.0, 1.0],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .expect("finite ordered support context")
-}
-
 fn named_law(variable: crate::geometry::laws::LawExpression) -> crate::geometry::laws::LawFormula {
     crate::geometry::laws::LawFormula::Named {
         name: cadmpeg_core::nonblank_literal!("primary_law"),
@@ -449,7 +423,7 @@ fn law_definition(
     additional: Vec<crate::geometry::laws::FiniteLawFormula>,
 ) -> ProceduralCurveDefinition {
     ProceduralCurveDefinition::Law {
-        context: law_support_context(),
+        context: unsupported_context(),
         version: None,
         extension: 3,
         primary,

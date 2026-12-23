@@ -3,6 +3,7 @@
 
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::UnknownId;
+use crate::process::technology::Technology;
 
 /// Replace the surface of the cube's first face with an unknown surface,
 /// optionally linking a preserved record, and return the face id and its
@@ -22,7 +23,53 @@ pub(crate) fn make_first_face_surface_unknown(
     surface_id
 }
 
+/// A technology that states nothing.
+pub(crate) fn empty_technology() -> Technology {
+    Technology {
+        feeds: std::collections::BTreeMap::new(),
+        spindle: None,
+        spindle_direction: None,
+        coolant: None,
+        stepover: None,
+        stepdown: None,
+        stock_to_leave_radial: None,
+        stock_to_leave_axial: None,
+        tolerance: None,
+        cut_mode: None,
+        stepdown_rule: None,
+        stepover_rule: None,
+        multiple_depths: None,
+        finishing_stepdown: None,
+        finishing_stepover: None,
+        compensation: None,
+        repeat_final_pass: None,
+        closed_pass_overlap: None,
+        corners: None,
+        roughing_passes: None,
+        finishing_passes: None,
+        pass_transition: None,
+        reduce_feed: None,
+        pass_angle: None,
+        roughing_pass_count: None,
+        tabs: None,
+        chamfer: None,
+        jet_cut: None,
+        rest: None,
+        helix_rise: None,
+        thread_hand: None,
+        thread_depth: None,
+        thread_infeed_angle: None,
+        angular_stepover: None,
+        axial_offset: None,
+        intermediate_stepdown: None,
+        stepdown_count: None,
+        bottom_up: None,
+        turning_side: None,
+    }
+}
+
 pub(crate) mod admissibility;
+pub(crate) mod depth;
 pub(crate) mod edit;
 pub(crate) mod evaluation_cycles;
 pub(crate) mod evaluation_work;

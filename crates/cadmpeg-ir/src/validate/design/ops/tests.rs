@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::super::fixture::{self, assert_finding, assert_no_design_finding, design_findings, id};
+use super::super::fixture::{
+    self, assert_finding, assert_no_design_finding, assert_no_finding_containing, assert_warning,
+    design_findings, id,
+};
 use crate::design::configuration::FeatureStateOverride;
 use crate::design::construction::{Construction, ConstructionKind, FrameAxis, PostStep};
 use crate::design::container::Container;
@@ -62,7 +65,6 @@ use crate::document::CadIr;
 use crate::ids::OccurrenceId;
 use crate::math::Point2;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
-use crate::report::Severity;
 use crate::scalar::{Angle, Fraction, Length, NonZeroReal, PositiveLength};
 use crate::transform::Transform;
 use crate::units::{FinitePoint2, UnitVector3};
@@ -206,17 +208,6 @@ fn extruding(change: impl FnOnce(&mut Extrude)) -> CadIr {
         });
     }
     ir
-}
-
-#[track_caller]
-fn assert_warning(ir: &CadIr, fragment: &str) {
-    let findings = design_findings(ir);
-    assert!(
-        findings
-            .iter()
-            .any(|f| f.severity == Severity::Warning && f.message.contains(fragment)),
-        "no design warning containing {fragment:?} in {findings:#?}"
-    );
 }
 
 #[test]
@@ -1340,15 +1331,6 @@ fn a_profile_region_has_boundaries_of_curves() {
 
 // ----------------------------------------------------------------- stated content only
 
-#[track_caller]
-fn assert_no_finding_containing(ir: &CadIr, fragment: &str) {
-    let findings = design_findings(ir);
-    assert!(
-        !findings.iter().any(|f| f.message.contains(fragment)),
-        "a design finding containing {fragment:?} in {findings:#?}"
-    );
-}
-
 fn sweep(extent: PathExtent) -> FeatureOperation {
     FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(unread()),
@@ -1409,59 +1391,55 @@ fn a_connector_placed_by_a_step_has_no_resolved_value_to_state() {
     );
 }
 
+/// A contour flange of an unread profile with `extent`.
+fn contour_flange(extent: Span<Length>) -> FeatureOperation {
+    sheet(SheetMetalKind::ContourFlange {
+        profile: unread(),
+        edges: None,
+        width: None,
+        extent: Some(extent),
+        thickness: None,
+        bend: bend(),
+        vertex_bends: Vec::new(),
+        rule: None,
+    })
+}
+
 #[test]
 fn a_symmetric_contour_flange_extent_is_admitted() {
-    let flange = |extent| {
-        sheet(SheetMetalKind::ContourFlange {
-            profile: unread(),
-            edges: None,
-            width: None,
-            extent: Some(extent),
-            thickness: None,
-            bend: bend(),
-            vertex_bends: Vec::new(),
-            rule: None,
-        })
-    };
     let symmetric = Span::Symmetric {
         amount: Some(Dimension::Literal(length(5.0))),
         measure: None,
         limit: None,
     };
-    assert_no_finding_containing(&with(flange(symmetric)), "ContourFlange.extent");
+    assert_no_finding_containing(&with(contour_flange(symmetric)), "ContourFlange.extent");
     let negative = Span::Between {
         start: Box::new(Limit::AtOrigin),
         end: Box::new(Limit::Amount(Dimension::Literal(length(-1.0)))),
     };
-    assert_finding(&with(flange(negative)), "a ContourFlange.extent end");
+    assert_finding(
+        &with(contour_flange(negative)),
+        "a ContourFlange.extent end",
+    );
     let unread_end = Span::Between {
         start: Box::new(Limit::AtOrigin),
         end: Box::new(Limit::Unread),
     };
-    assert_no_finding_containing(&with(flange(unread_end)), "ContourFlange.extent end");
+    assert_no_finding_containing(
+        &with(contour_flange(unread_end)),
+        "ContourFlange.extent end",
+    );
 }
 
 #[test]
 fn a_contour_flange_extent_follows_the_span_rules() {
-    let flange = |extent| {
-        sheet(SheetMetalKind::ContourFlange {
-            profile: unread(),
-            edges: None,
-            width: None,
-            extent: Some(extent),
-            thickness: None,
-            bend: bend(),
-            vertex_bends: Vec::new(),
-            rule: None,
-        })
-    };
     let zero = Span::Symmetric {
         amount: Some(Dimension::Literal(length(0.0))),
         measure: None,
         limit: None,
     };
     assert_finding(
-        &with(flange(zero)),
+        &with(contour_flange(zero)),
         "ContourFlange.extent is a symmetric span of zero",
     );
     let origins = Span::Between {
@@ -1469,7 +1447,7 @@ fn a_contour_flange_extent_follows_the_span_rules() {
         end: Box::new(Limit::AtOrigin),
     };
     assert_finding(
-        &with(flange(origins)),
+        &with(contour_flange(origins)),
         "ContourFlange.extent is a Span::Between with AtOrigin at both start and end",
     );
 }

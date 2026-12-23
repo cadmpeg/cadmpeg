@@ -269,6 +269,29 @@ pub(in crate::validate) fn assert_finding(ir: &CadIr, fragment: &str) {
     );
 }
 
+#[track_caller]
+pub(in crate::validate) fn assert_warning(ir: &CadIr, fragment: &str) {
+    let findings = design_findings(ir);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.severity == Severity::Warning
+                && finding.message.contains(fragment)),
+        "no design warning containing {fragment:?} in {findings:#?}"
+    );
+}
+
+#[track_caller]
+pub(in crate::validate) fn assert_no_finding_containing(ir: &CadIr, fragment: &str) {
+    let findings = design_findings(ir);
+    assert!(
+        !findings
+            .iter()
+            .any(|finding| finding.message.contains(fragment)),
+        "a design finding containing {fragment:?} in {findings:#?}"
+    );
+}
+
 /// Runs `work` on a 1 MiB stack, the smallest default stack of a supported
 /// target (a Windows main thread). The design walk and the canonical writer
 /// recurse once per JSON level, and a Windows debug frame is larger than a
@@ -281,5 +304,15 @@ pub(in crate::validate) fn on_the_smallest_default_stack<T: Send + 'static>(
         .spawn(work)
         .unwrap()
         .join()
+        .unwrap()
+}
+
+/// An edge that touches no end of edge 0.
+pub(in crate::validate) fn apart(ir: &CadIr) -> usize {
+    let ends: BTreeSet<_> = ir.geometry.edges[0].vertices().collect();
+    ir.geometry
+        .edges
+        .iter()
+        .position(|edge| edge.vertices().all(|end| !ends.contains(end)))
         .unwrap()
 }

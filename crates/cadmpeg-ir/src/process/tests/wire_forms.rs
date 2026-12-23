@@ -132,7 +132,10 @@ fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
     let feeds = &to_value(&technology)["feeds"];
     assert!(feeds.is_array(), "FeedRole keys write [key, value] pairs");
     assert_eq!(feeds[0][0], json!({"kind": "cutting"}));
-    assert_eq!(to_value(&fixtures::empty_technology())["feeds"], json!([]));
+    assert_eq!(
+        to_value(&crate::test_support::empty_technology())["feeds"],
+        json!([])
+    );
     let pair = json!([
         {"kind": "plunge"},
         {"kind": "per_time", "value": {"kind": "literal", "value": 5.0}},

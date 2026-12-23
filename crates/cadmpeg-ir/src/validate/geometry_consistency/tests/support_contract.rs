@@ -379,33 +379,17 @@ fn offset_with_reparameterized_base(height: f64) -> CadIr {
 
 #[test]
 fn offset_used_hull_keeps_base_endpoint_witnesses_on_their_stored_parameters() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let ir = offset_with_reparameterized_base(25.0);
-    let index = crate::index::ModelIndex::new_model_only(&ir);
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &ctx,
-        &index,
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .unwrap();
+    super::check_support(&ir, &mut findings);
     assert!(findings.is_empty(), "{findings:?}");
 }
 
 #[test]
 fn offset_used_hull_above_its_distance_allowance_is_reported() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let ir = offset_with_reparameterized_base(26.0);
-    let index = crate::index::ModelIndex::new_model_only(&ir);
     let mut findings = Vec::new();
-    check_procedural_support_consistency(
-        &ctx,
-        &index,
-        &crate::eval::admission::ModelEvaluationPass::new(),
-        &mut findings,
-    )
-    .unwrap();
+    super::check_support(&ir, &mut findings);
     assert!(
         findings.iter().any(|finding| finding
             .message

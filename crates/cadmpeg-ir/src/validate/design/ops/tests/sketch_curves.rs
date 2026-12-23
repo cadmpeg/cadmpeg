@@ -3,6 +3,8 @@
 
 use cadmpeg_core::json;
 
+use crate::report::Severity;
+
 use super::*;
 use crate::design::ops::sketch::{EntityForm, SketchOffset};
 use crate::design::selection::PrincipalEntity;

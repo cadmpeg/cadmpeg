@@ -2520,21 +2520,22 @@ mod tests {
         assert!(frame.axis().as_raw().dot(*frame.reference().as_raw()).abs() <= 2.0e-12);
     }
 
-    #[test]
-    fn euclidean_right_handed_frames_admit_the_distance_band_and_hold_perpendicular_directions() {
-        use super::{OrthonormalFrame3, UnitVector3};
-        use crate::math::Vector3;
+    type RightHandedRoute =
+        fn(UnitVector3, UnitVector3, UnitVector3) -> Option<super::OrthonormalFrame3>;
 
-        let unit = |x: f64, y: f64, z: f64| UnitVector3::new(Vector3::new(x, y, z)).expect("unit");
+    /// `route` admits the identity and refuses a reversed axis and a binormal
+    /// that is 2e-12 from perpendicular.
+    #[track_caller]
+    fn assert_euclidean_refusals(route: RightHandedRoute) {
         assert_eq!(
-            OrthonormalFrame3::right_handed_euclidean(
+            route(
                 UnitVector3::Z_AXIS,
                 UnitVector3::X_AXIS,
-                UnitVector3::Y_AXIS,
+                UnitVector3::Y_AXIS
             ),
-            Some(OrthonormalFrame3::IDENTITY)
+            Some(super::OrthonormalFrame3::IDENTITY)
         );
-        assert!(OrthonormalFrame3::right_handed_euclidean(
+        assert!(route(
             UnitVector3::Z_AXIS.reversed(),
             UnitVector3::X_AXIS,
             UnitVector3::Y_AXIS,
@@ -2542,13 +2543,50 @@ mod tests {
         .is_none());
         // The cross product is +z exactly, but the reference and the binormal
         // are not perpendicular to 1e-12.
-        let skewed = unit(2.0e-12, 1.0, 0.0);
-        assert!(OrthonormalFrame3::right_handed_euclidean(
-            UnitVector3::Z_AXIS,
-            UnitVector3::X_AXIS,
-            skewed
-        )
-        .is_none());
+        let skewed = UnitVector3::new(Vector3::new(2.0e-12, 1.0, 0.0)).expect("unit");
+        assert!(route(UnitVector3::Z_AXIS, UnitVector3::X_AXIS, skewed).is_none());
+    }
+
+    /// `route` keeps `axis` and the X reference, and `from_units` gives the same frame.
+    #[track_caller]
+    fn assert_admits_axis(route: RightHandedRoute, axis: UnitVector3, message: &str) {
+        let frame = route(axis, UnitVector3::X_AXIS, UnitVector3::Y_AXIS).expect(message);
+        assert_eq!(
+            (*frame.axis(), *frame.reference()),
+            (axis, UnitVector3::X_AXIS)
+        );
+        assert_eq!(
+            super::OrthonormalFrame3::from_units(axis, UnitVector3::X_AXIS),
+            Some(frame)
+        );
+    }
+
+    /// `complete` gives the identity for the X and Y axes, and admits a transverse
+    /// direction 1e-12 from perpendicular but not one 2e-12 from it.
+    #[track_caller]
+    fn assert_completion_band(
+        complete: fn(UnitVector3, UnitVector3) -> Option<super::OrthonormalFrame3>,
+    ) {
+        assert_eq!(
+            complete(UnitVector3::X_AXIS, UnitVector3::Y_AXIS),
+            Some(super::OrthonormalFrame3::IDENTITY)
+        );
+        for (skew, admitted) in [(1.0e-12, true), (2.0e-12, false)] {
+            let transverse = UnitVector3::new(Vector3::new(skew, 1.0, 0.0)).expect("unit");
+            assert_eq!(
+                complete(UnitVector3::X_AXIS, transverse).is_some(),
+                admitted
+            );
+        }
+    }
+
+    #[test]
+    fn euclidean_right_handed_frames_admit_the_distance_band_and_hold_perpendicular_directions() {
+        use super::{OrthonormalFrame3, UnitVector3};
+        use crate::math::Vector3;
+
+        let unit = |x: f64, y: f64, z: f64| UnitVector3::new(Vector3::new(x, y, z)).expect("unit");
+        assert_euclidean_refusals(OrthonormalFrame3::right_handed_euclidean);
 
         // One component 1.5e-12 from the cross product: the componentwise
         // route refuses it and the euclidean route admits it.
@@ -2557,19 +2595,10 @@ mod tests {
             OrthonormalFrame3::right_handed(axis, UnitVector3::X_AXIS, UnitVector3::Y_AXIS)
                 .is_none()
         );
-        let frame = OrthonormalFrame3::right_handed_euclidean(
+        assert_admits_axis(
+            OrthonormalFrame3::right_handed_euclidean,
             axis,
-            UnitVector3::X_AXIS,
-            UnitVector3::Y_AXIS,
-        )
-        .expect("the cross product is within 2e-12 of the axis");
-        assert_eq!(
-            (*frame.axis(), *frame.reference()),
-            (axis, UnitVector3::X_AXIS)
-        );
-        assert_eq!(
-            OrthonormalFrame3::from_units(axis, UnitVector3::X_AXIS),
-            Some(frame)
+            "the cross product is within 2e-12 of the axis",
         );
         // Two components 1.5e-12 from the cross product: the distance is
         // about 2.1e-12.
@@ -2587,10 +2616,6 @@ mod tests {
         use crate::math::Vector3;
 
         let unit = |x: f64, y: f64, z: f64| UnitVector3::new(Vector3::new(x, y, z)).expect("unit");
-        assert_eq!(
-            OrthonormalFrame3::completing(UnitVector3::X_AXIS, UnitVector3::Y_AXIS),
-            Some(OrthonormalFrame3::IDENTITY)
-        );
         let (cosine, sine) = (0.696_706_709_347_165_3_f64, 0.717_356_090_899_522_8_f64);
         let reference = unit(cosine, -sine, 0.0);
         let transverse = unit(sine, cosine, -0.0);
@@ -2606,13 +2631,7 @@ mod tests {
             Some(frame)
         );
 
-        for (skew, admitted) in [(1.0e-12, true), (2.0e-12, false)] {
-            let transverse = unit(skew, 1.0, 0.0);
-            assert_eq!(
-                OrthonormalFrame3::completing(UnitVector3::X_AXIS, transverse).is_some(),
-                admitted
-            );
-        }
+        assert_completion_band(OrthonormalFrame3::completing);
     }
 
     #[test]
@@ -2764,43 +2783,14 @@ mod tests {
         use super::OrthonormalFrame3;
 
         let unit = |x: f64, y: f64, z: f64| UnitVector3::new(Vector3::new(x, y, z)).expect("unit");
-        assert_eq!(
-            OrthonormalFrame3::right_handed_euclidean_1e12(
-                UnitVector3::Z_AXIS,
-                UnitVector3::X_AXIS,
-                UnitVector3::Y_AXIS,
-            ),
-            Some(OrthonormalFrame3::IDENTITY)
-        );
-        assert!(OrthonormalFrame3::right_handed_euclidean_1e12(
-            UnitVector3::Z_AXIS.reversed(),
-            UnitVector3::X_AXIS,
-            UnitVector3::Y_AXIS,
-        )
-        .is_none());
-        let skewed = unit(2.0e-12, 1.0, 0.0);
-        assert!(OrthonormalFrame3::right_handed_euclidean_1e12(
-            UnitVector3::Z_AXIS,
-            UnitVector3::X_AXIS,
-            skewed
-        )
-        .is_none());
+        assert_euclidean_refusals(OrthonormalFrame3::right_handed_euclidean_1e12);
 
         // One component 0.9e-12 from the cross product is inside the band.
         let near = unit(0.0, 0.9e-12, 1.0);
-        let frame = OrthonormalFrame3::right_handed_euclidean_1e12(
+        assert_admits_axis(
+            OrthonormalFrame3::right_handed_euclidean_1e12,
             near,
-            UnitVector3::X_AXIS,
-            UnitVector3::Y_AXIS,
-        )
-        .expect("the cross product is within 1e-12 of the axis");
-        assert_eq!(
-            (*frame.axis(), *frame.reference()),
-            (near, UnitVector3::X_AXIS)
-        );
-        assert_eq!(
-            OrthonormalFrame3::from_units(near, UnitVector3::X_AXIS),
-            Some(frame)
+            "the cross product is within 1e-12 of the axis",
         );
         // One component 1.5e-12 from the cross product: the 2e-12 route
         // admits it and this route refuses it.
@@ -2824,13 +2814,6 @@ mod tests {
         use super::OrthonormalFrame3;
 
         let unit = |x: f64, y: f64, z: f64| UnitVector3::new(Vector3::new(x, y, z)).expect("unit");
-        assert_eq!(
-            OrthonormalFrame3::completing_by_largest_component(
-                UnitVector3::X_AXIS,
-                UnitVector3::Y_AXIS
-            ),
-            Some(OrthonormalFrame3::IDENTITY)
-        );
         let (cosine, sine) = (0.696_706_709_347_165_3_f64, 0.717_356_090_899_522_8_f64);
         let reference = unit(cosine, -sine, 0.0);
         let transverse = unit(sine * 0.6, cosine * 0.6, 0.8);
@@ -2849,14 +2832,7 @@ mod tests {
             Some(frame)
         );
 
-        for (skew, admitted) in [(1.0e-12, true), (2.0e-12, false)] {
-            let transverse = unit(skew, 1.0, 0.0);
-            assert_eq!(
-                OrthonormalFrame3::completing_by_largest_component(UnitVector3::X_AXIS, transverse)
-                    .is_some(),
-                admitted
-            );
-        }
+        assert_completion_band(OrthonormalFrame3::completing_by_largest_component);
     }
 
     #[test]

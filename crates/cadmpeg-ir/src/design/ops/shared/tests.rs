@@ -442,12 +442,13 @@ pub(in crate::design::ops) fn radial_dimension_positive_length_samples(
     ]
 }
 
-pub(in crate::design::ops) fn law_length_samples() -> Vec<Law<Length>> {
+/// One law of each form, its constant and linear values all `value`.
+pub(in crate::design::ops) fn law_samples<Q: Clone>(value: Dimension<Q>) -> Vec<Law<Q>> {
     vec![
-        Law::Constant(lit(length(-1.5))),
+        Law::Constant(value.clone()),
         Law::Linear {
-            start: Some(lit(length(-1.5))),
-            end: Some(lit(length(-1.5))),
+            start: Some(value.clone()),
+            end: Some(value),
         },
         Law::Curve(selection(2)),
         Law::Expression(expression()),
@@ -478,32 +479,6 @@ pub(in crate::design::ops) fn bounds_angle_samples() -> Vec<Bounds<Angle>> {
             min: None,
             max: None,
         },
-    ]
-}
-
-pub(in crate::design::ops) fn law_fraction_samples() -> Vec<Law<Fraction>> {
-    vec![
-        Law::Constant(lit(fraction(0.25))),
-        Law::Linear {
-            start: Some(lit(fraction(0.25))),
-            end: Some(lit(fraction(0.25))),
-        },
-        Law::Curve(selection(2)),
-        Law::Expression(expression()),
-        Law::Native(text("codec:native")),
-    ]
-}
-
-pub(in crate::design::ops) fn law_angle_samples() -> Vec<Law<Angle>> {
-    vec![
-        Law::Constant(bound(1)),
-        Law::Linear {
-            start: Some(bound(1)),
-            end: Some(bound(1)),
-        },
-        Law::Curve(selection(2)),
-        Law::Expression(expression()),
-        Law::Native(text("codec:native")),
     ]
 }
 
@@ -588,11 +563,11 @@ fn every_shared_type_round_trips() {
         "RadialDimension<PositiveLength>",
         radial_dimension_positive_length_samples(),
     );
-    report.check("Law<Length>", law_length_samples());
+    report.check("Law<Length>", law_samples(lit(length(-1.5))));
     report.check("Bounds<Length>", bounds_length_samples());
     report.check("Bounds<Angle>", bounds_angle_samples());
-    report.check("Law<Fraction>", law_fraction_samples());
-    report.check("Law<Angle>", law_angle_samples());
+    report.check("Law<Fraction>", law_samples(lit(fraction(0.25))));
+    report.check("Law<Angle>", law_samples::<Angle>(bound(1)));
     report.check("Span<Length>", span_length_samples());
     report.check("Limit<Length>", limit_length_samples());
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
