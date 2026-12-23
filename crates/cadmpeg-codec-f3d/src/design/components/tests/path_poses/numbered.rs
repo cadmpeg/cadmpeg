@@ -9,7 +9,6 @@ const MODULE_NUMBER: u32 = 1;
 const SUB_NUMBER: u32 = 2;
 const LEAF_NUMBER: u32 = 3;
 const UNKNOWN_NUMBER: u32 = 9;
-const UNKNOWN: u64 = 999;
 const SECOND_MODULE: u64 = 400;
 
 /// `path` with a closing run of no reference and `numbers`.
@@ -108,7 +107,7 @@ fn the_age_of_a_record_is_assumed_unless_numbers_show_that_the_occurrence_moved(
         assert_close(world(&projection, &id), stored);
         assert!(!has(
             &projection,
-            F3dLossCode::LocalOccurrencePathNumbersUnresolved
+            F3dLossCode::LocalOccurrencePathChainUnresolved
         ));
         projection
             .losses
@@ -146,27 +145,22 @@ fn numbers_that_give_no_chain_to_the_target_leave_the_elements_to_decide_with_a_
     ] {
         let projection = project(&carriers, &components, &[leaf_path(numbers, rows)]);
         assert_close(world(&projection, &id), millimetres(rows));
-        assert!(message(
-            &projection,
-            F3dLossCode::LocalOccurrencePathNumbersUnresolved
-        )
-        .starts_with("1 component-path carrier(s)"));
+        assert!(
+            message(&projection, F3dLossCode::LocalOccurrencePathChainUnresolved)
+                .starts_with("1 component-path carrier(s)")
+        );
         assert!(!has(
             &projection,
             F3dLossCode::LocalOccurrencePathPoseSuperseded
         ));
     }
     let numbers = [MODULE_NUMBER, SUB_NUMBER, LEAF_NUMBER];
-    let elements = [(159, Kind::Component), (LEAF, Kind::Occurrence)];
-    let referenced = closing_frame(path(901, &elements, rows), &[UNKNOWN, LEAF]).0;
-    for record in [leaf_path(&numbers, rows), referenced] {
-        let projection = project(&carriers, &components, &[record]);
-        assert_close(world(&projection, &id), millimetres(rows));
-        assert!(!has(
-            &projection,
-            F3dLossCode::LocalOccurrencePathNumbersUnresolved
-        ));
-    }
+    let projection = project(&carriers, &components, &[leaf_path(&numbers, rows)]);
+    assert_close(world(&projection, &id), millimetres(rows));
+    assert!(!has(
+        &projection,
+        F3dLossCode::LocalOccurrencePathChainUnresolved
+    ));
 }
 
 #[test]
@@ -190,6 +184,6 @@ fn a_root_contained_pose_with_an_unresolved_number_is_reported() {
     assert!(has(&projection, F3dLossCode::LocalOccurrenceCurrentPose));
     assert!(has(
         &projection,
-        F3dLossCode::LocalOccurrencePathNumbersUnresolved
+        F3dLossCode::LocalOccurrencePathChainUnresolved
     ));
 }

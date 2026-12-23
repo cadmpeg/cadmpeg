@@ -608,9 +608,9 @@ struct PathPoseOutcome {
     superseded: BTreeMap<paths::Supersession, usize>,
     /// Expanded instances that superseded carriers alone name.
     superseded_instances: BTreeMap<String, paths::Supersession>,
-    /// Carriers whose occurrence numbers give no chain and whose elements name
-    /// an expanded occurrence.
-    unresolved_numbers: usize,
+    /// Carriers whose closing run gives no chain to the target and whose
+    /// elements name an expanded occurrence.
+    unresolved_chains: usize,
 }
 
 /// One expanded local occurrence, for path resolution.
@@ -1418,9 +1418,9 @@ impl<'a> Projector<'a> {
                     })
                     .is_some_and(|root| root.root_entity == carrier.owner_entity)
             });
-            let unresolved_numbers = self
+            let unresolved_chains = self
                 .chain_findings
-                .unresolved_numbers
+                .unresolved_chains
                 .contains(&(stream, path.carrier_record_index));
             // A root-contained current pose is applied by its own route, but
             // only to a carrier that was placed; a path that names an
@@ -1433,7 +1433,7 @@ impl<'a> Projector<'a> {
                     .iter()
                     .any(|instance| instance.stream == stream && instance.record == *target)
             {
-                self.path_poses.unresolved_numbers += usize::from(unresolved_numbers);
+                self.path_poses.unresolved_chains += usize::from(unresolved_chains);
                 continue;
             }
             let named = occurrences
@@ -1475,7 +1475,7 @@ impl<'a> Projector<'a> {
                 .get(&(stream, path.carrier_record_index))
                 .copied();
             if !matching.is_empty() {
-                self.path_poses.unresolved_numbers += usize::from(unresolved_numbers);
+                self.path_poses.unresolved_chains += usize::from(unresolved_chains);
                 if let Some(supersession) = superseded {
                     *self.path_poses.superseded.entry(supersession).or_default() += 1;
                     for ordinal in matching {
@@ -2064,10 +2064,10 @@ impl<'a> Projector<'a> {
                 ),
             }));
         }
-        if self.path_poses.unresolved_numbers != 0 {
-            losses.push(F3dLossCode::LocalOccurrencePathNumbersUnresolved.note(format!(
-                "{} component-path carrier(s) close with occurrence numbers that give no chain of local occurrences to their target; their elements select the occurrence, and the chain is assumed not to be superseded (DR-1244)",
-                self.path_poses.unresolved_numbers
+        if self.path_poses.unresolved_chains != 0 {
+            losses.push(F3dLossCode::LocalOccurrencePathChainUnresolved.note(format!(
+                "{} component-path carrier(s) close with references or occurrence numbers that give no chain of local occurrences to their target; their elements select the occurrence, and the chain is assumed not to be superseded (DR-1244)",
+                self.path_poses.unresolved_chains
             )));
         }
         if self.path_poses.disagreeing != 0 {
