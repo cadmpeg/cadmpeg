@@ -29,7 +29,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -45,6 +45,7 @@ use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
     OriginClassification, OriginEntity,
 };
+use crate::design::face_resolve::placement_origin;
 use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
@@ -2191,12 +2192,12 @@ impl<'a> Read<'a> {
         (selected == record).then_some((slot, true))
     }
 
-    /// The outward normal of the one plane face that `group` selects.
-    pub(super) fn outward(
+    /// A point and the outward normal of the one plane face that `group` selects.
+    pub(super) fn plane_face(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
-    ) -> Option<Vector3> {
+    ) -> Option<(Point3, Vector3)> {
         let [member] = group.members() else {
             return None;
         };
@@ -2209,11 +2210,8 @@ impl<'a> Read<'a> {
             return None;
         };
         let normal = Vector3::from(*plane.frame().axis());
-        Some(if face.reversed {
-            normal.scale(-1.0)
-        } else {
-            normal
-        })
+        let sense = if face.reversed { -1.0 } else { 1.0 };
+        Some((plane.origin().get(), normal.scale(sense)))
     }
 
     /// The geometry of the entity `slot` of `state`.
@@ -2378,16 +2376,22 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// The unit normal of the sketch that holds the profile of `scope`.
-    pub(super) fn profile_normal(&self, scope: &'a DesignParameterScope) -> Option<Vector3> {
+    /// The origin and the unit normal of the sketch that holds the profile of
+    /// `scope`.
+    pub(super) fn profile_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<(Point3, Vector3)> {
         let profile = scope.extrude_profile().or_else(|| {
             self.group(scope, DesignOperandRole::PROFILE)?
                 .sketch_profile
                 .as_ref()
         })?;
         let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
-        let rows = (*self.index.sketch_placements.get(&key)?)?.transform();
-        Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
+        let placement = (*self.index.sketch_placements.get(&key)?)?;
+        let rows = placement.transform();
+        let normal = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
+        Some((placement_origin(placement, false), normal))
     }
 
     /// The profile that `group` selects: the sketch or its regions, where the

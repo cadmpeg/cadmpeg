@@ -3917,7 +3917,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** The decoder states the stored distance along the travel direction for a start face that it does not read as a plane that crosses the travel, and moves a construction plane along its normal. It charges `feature.extrude-start-offset-direction-assumed` for the first reading, and for the second where the normal is not the travel direction.
+**Note.** The decoder states the stored distance along the travel direction for a start face that it does not read as a plane that crosses the travel, and moves a construction plane along its normal. It charges `feature.extrude-start-offset-direction-assumed` for the first reading, for the second where the normal is not the travel direction, and for each offset from a start face or a construction plane where it states no travel direction.
 
 ### DR-326. Extrude start face on another component's body
 
@@ -4264,7 +4264,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The offset from a construction plane moves the plane along its normal, and charges `feature.extrude-target-offset-assumed` where that normal is not the profile normal. The offset from a target that is not a construction plane or a planar face that crosses the profile normal is the native option `f3d:Side1Offset` or `f3d:Side2Offset`. The neutral direction takes the stored direction reversal, and the sign of a neutral target offset is relative to that direction.
+**Note.** The offset from a construction plane moves the plane along its normal, and charges `feature.extrude-target-offset-assumed` where that normal is not the profile normal. The offset from a target that is not a construction plane or a planar face that crosses the profile normal is the native option `f3d:Side1Offset` or `f3d:Side2Offset`. The neutral direction takes the stored direction reversal, and the sign of a neutral target offset is relative to that direction. The same loss is charged for a nonzero offset that the neutral limit states where the target plane is not parallel to the profile plane, where the place of the start plane or the direction is unknown, and where the target plane, with or without its offset, does not lie ahead of the start.
 
 ### DR-465. Matrix Scale prologue word
 

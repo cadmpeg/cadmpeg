@@ -677,7 +677,8 @@ fn a_work_plane_target_and_start_are_planes() {
 }
 
 /// The stored offset runs along the outward normal of the target face, and the
-/// offset of a limit runs the way that the limit is measured.
+/// offset of a limit runs the way that the limit is measured. The face lies
+/// ahead of the start, and behind it where the direction is reversed.
 #[test]
 fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
     for (normal_reversed, back, expected) in [
@@ -692,7 +693,10 @@ fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
         };
         let document = over_face(form, UP, normal_reversed).groups([end(1, 120, 121)]);
         let stated = length(document, "Side1Offset", 2.0).stated();
-        assert!(!stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed),
+            back
+        );
         let offset = target(limits(&stated).1).1;
         assert_eq!(offset, Some(&LimitOffset::Distance(expected)));
     }
@@ -1068,7 +1072,7 @@ fn the_offset_of_an_inclined_target_runs_along_its_normal() {
         let document = over_face(form, inclined, reversed).groups([end(1, 120, 121)]);
         let stated = length(document, "Side1Offset", 2.0).stated();
         assert!(!stated.lost("the side of a target offset"));
-        assert!(!stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
+        assert!(stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
         let offset = target(limits(&stated).1).1;
         assert_eq!(offset, Some(&LimitOffset::Distance(expected)));
     }
@@ -1790,3 +1794,4 @@ mod plane_targets;
 mod side_controls;
 mod symmetric_measure;
 mod tapered_through_all;
+mod target_place;
