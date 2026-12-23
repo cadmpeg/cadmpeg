@@ -16,6 +16,7 @@ mod declared;
 mod empty_scope;
 mod extrusion;
 mod findings;
+mod horn_tori;
 mod instances;
 mod mass;
 mod meshes;

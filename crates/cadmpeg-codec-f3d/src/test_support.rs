@@ -25,6 +25,7 @@ use cadmpeg_ir::{report::export::WritePath, CadIr, SourceFidelity};
 use crate::F3dCodec;
 
 pub(crate) mod act_links;
+pub(crate) mod appended_records;
 pub(crate) mod archive_session;
 pub(crate) mod canvas;
 pub(crate) mod configuration_table;
@@ -38,6 +39,7 @@ pub(crate) mod mesh_design_fixture;
 pub(crate) mod mesh_feature;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
+pub(crate) mod own_path_fixture;
 pub(crate) mod parameter_machinery;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
@@ -478,6 +480,7 @@ pub(crate) mod occurrence_appearance_fixture;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;
+pub(crate) mod fillet_set_fixture;
 pub(crate) mod ruled_surface_fixture;
 pub(crate) mod scope_stream;
 pub(crate) mod streams_fixture;

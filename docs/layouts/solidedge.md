@@ -350,6 +350,28 @@ Unstated regions:
 
 - `0..10` (10 B): §5.2 states no field before the centre x.
 
+## `elliptical_arc_2d`
+
+Spec §5.2 · layout: byte offsets · size: 67 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 10 | 8 | `center_x` | `f64` | little | spec | \| 10 \| two `f64`: centre x and y \| |
+| 18 | 8 | `center_y` | `f64` | little | spec | \| 10 \| two `f64`: centre x and y \| |
+| 26 | 8 | `axis_x` | `f64` | little | spec | \| 26 \| two `f64`: x and y of the axis vector \| |
+| 34 | 8 | `axis_y` | `f64` | little | spec | \| 26 \| two `f64`: x and y of the axis vector \| |
+| 42 | 8 | `ratio` | `f64` | little | spec | \| 42 \| `f64` ratio of the other radius to the length of the axis vector \| |
+| 50 | 1 | `direction` | `u8` | little | spec | \| 50 \| `u8` direction, with the values of an arc \| |
+| 51 | 8 | `start_angle` | `f64` | little | spec | \| 51 \| `f64` start angle \| |
+| 59 | 8 | `end_angle` | `f64` | little | spec | \| 59 \| `f64` end angle \| |
+
+Unstated regions:
+
+- `0..10` (10 B): §5.2 states no field before the centre x.
+
 ## `double_value`
 
 Spec §6.1 · layout: byte offsets · size: 16 B
@@ -549,6 +571,23 @@ Unstated regions:
 
 - `0..106` (106 B): §8.1 states no field before the fast-pattern part identifier.
 - `110..337` (227 B): §8.1 states no field between the fast-pattern part identifier and the seed.
+
+## `pattern_group_older`
+
+Spec §8.1 · layout: byte offsets · size: 343 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 107 | 4 | `fast_pattern_part` | `u32` | little | spec | \| 107 \| `u32` identifier of the pattern part \| |
+| 339 | 4 | `seed` | `u32` | little | spec | \| 339 \| `u32` identifier of the seed feature \| |
+
+Unstated regions:
+
+- `0..107` (107 B): §8.1 states no field before the pattern part identifier.
+- `111..339` (228 B): §8.1 states no field between the pattern part identifier and the seed.
 
 ## `mirror_group`
 
@@ -3147,6 +3186,44 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `zeros` | `bytes[8]` | little | spec | 8 zero bytes follow the header |
 
+## `group_member_slots`
+
+Spec §4.2 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 32 | 4 | `tag` | `u32` | little | spec | \| 32 \| `u32` `0x80000010` \| · value `2147483664` |
+| 36 | 4 | `count` | `u32` | little | spec | \| 36 \| `u32` member count `c` \| |
+| 40 | 4 | `mark` | `u32` | little | spec | \| 40 \| `u32` `0x80000000` \| · value `2147483648` |
+| 44 | 4 | `first_member` | `u32` | little | spec | \| 44 + 20·`k` \| `u32` identifier of member `k`, from 0 to `c` − 1 \| |
+
+Unstated regions:
+
+- `0..32` (32 B): Offsets start after the counted function name. §4.2 states no field before the marker.
+
+## `group_mirror_slots`
+
+Spec §4.2 · layout: byte offsets · size: 104 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `plane` | `u32` | little | spec | \| 68 \| `u32` identifier of the mirror plane \| |
+| 88 | 4 | `tag` | `u32` | little | spec | \| 88 \| `u32` `0x80000010` \| · value `2147483664` |
+| 92 | 4 | `count` | `u32` | little | spec | \| 92 \| `u32` seed count `s` \| |
+| 96 | 4 | `mark` | `u32` | little | spec | \| 96 \| `u32` `0x80000000` \| · value `2147483648` |
+| 100 | 4 | `first_seed` | `u32` | little | spec | \| 100 + 20·`k` \| `u32` identifier of seed `k`, from 0 to `s` − 1 \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Offsets start after the counted function name. The predecessor at 40 is the `feature_predecessor` record.
+- `72..88` (16 B): §4.2 states no field between the mirror plane and the seed list.
+
 ## `part_owner_body_tail`
 
 Spec §12.3 · layout: byte offsets · size: 17 B
@@ -3221,6 +3298,20 @@ Parsed by:
 Unstated regions:
 
 - `4..68` (64 B): The bytes after the count are not read.
+
+## `spline_edge`
+
+Spec §7.6 · layout: byte offsets · size: 5 B
+
+Offsets are relative to the kind byte. The poles follow the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | \| 0 \| `u8` `27` \| · value `27` |
+| 1 | 4 | `pole_count` | `u32` | little | spec | \| 1 \| `u32` pole count `n` \| |
 
 ## Not tabulated
 
