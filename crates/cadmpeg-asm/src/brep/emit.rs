@@ -3607,27 +3607,10 @@ fn emit_carrier_curve_dense(
                     }
                     ProceduralCurveConstruction::Intersection(embedded, discontinuity_flag) => {
                         let [first, second] = embedded.surfaces;
-                        let mut emit_support =
-                            |side,
-                             slot: crate::nurbs::proc_curve::SupportSlot|
-                             -> Result<_, CarrierCurveError> {
-                                let Some(geometry) = slot.into_surface() else {
-                                    return Ok(None);
-                                };
-                                let id = brep_id!(
-                                    format,
-                                    SurfaceId,
-                                    "procedural_curve",
-                                    brep_key!(i, ":support", side)
-                                );
-                                out.surfaces.push(Surface {
-                                    id: id.clone(),
-                                    geometry,
-                                    source_object: None,
-                                });
-                                Ok(Some(id))
-                            };
-                        let surfaces = [emit_support(0, first)?, emit_support(1, second)?];
+                        let mut emit_support = |side, slot| {
+                            emit_support_slot(out, format, brep_key!(i, ":support", side), slot)
+                        };
+                        let surfaces = [emit_support(0, first), emit_support(1, second)];
                         let pcurves = embedded.pcurves.map(|pcurve| {
                             pcurve.map(|nurbs| {
                                 cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
@@ -3713,27 +3696,10 @@ fn emit_carrier_curve_dense(
                             solved_domain.ok_or("missing procedural curve cache domain")?,
                         );
                         let [first, second] = context.surfaces;
-                        let mut emit_support =
-                            |side,
-                             slot: crate::nurbs::proc_curve::SupportSlot|
-                             -> Result<_, CarrierCurveError> {
-                                let Some(geometry) = slot.into_surface() else {
-                                    return Ok(None);
-                                };
-                                let id = brep_id!(
-                                    format,
-                                    SurfaceId,
-                                    "procedural_curve",
-                                    brep_key!(i, ":deformable_support", side)
-                                );
-                                out.surfaces.push(Surface {
-                                    id: id.clone(),
-                                    geometry,
-                                    source_object: None,
-                                });
-                                Ok(Some(id))
-                            };
-                        let support_ids = [emit_support(0, first)?, emit_support(1, second)?];
+                        let mut emit_support = |side, slot| {
+                            emit_support_slot(out, format, brep_key!(i, ":deformable_support", side), slot)
+                        };
+                        let support_ids = [emit_support(0, first), emit_support(1, second)];
                         let pcurves = context.pcurves.map(|pcurve| {
                             pcurve.map(|nurbs| {
                                 cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
@@ -3962,24 +3928,8 @@ fn emit_surface_curve_layout<F>(
     };
     let [first, second] = embedded.surfaces;
     let mut emit_support =
-        |side, slot: crate::nurbs::proc_curve::SupportSlot| -> Result<_, CarrierCurveError> {
-            let Some(geometry) = slot.into_surface() else {
-                return Ok(None);
-            };
-            let id = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_curve",
-                brep_key!(i, ":support", side)
-            );
-            out.surfaces.push(Surface {
-                id: id.clone(),
-                geometry,
-                source_object: None,
-            });
-            Ok(Some(id))
-        };
-    let surfaces = [emit_support(0, first)?, emit_support(1, second)?];
+        |side, slot| emit_support_slot(out, format, brep_key!(i, ":support", side), slot);
+    let surfaces = [emit_support(0, first), emit_support(1, second)];
     let pcurves = embedded.pcurves.map(|pcurve| {
         pcurve.map(|nurbs| {
             cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
@@ -4105,24 +4055,8 @@ fn emit_surface_offset_curve(
     };
     let [first, second] = context.surfaces;
     let mut emit_support =
-        |side, slot: crate::nurbs::proc_curve::SupportSlot| -> Result<_, CarrierCurveError> {
-            let Some(geometry) = slot.into_surface() else {
-                return Ok(None);
-            };
-            let id = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_curve",
-                brep_key!(i, ":support", side)
-            );
-            out.surfaces.push(Surface {
-                id: id.clone(),
-                geometry,
-                source_object: None,
-            });
-            Ok(Some(id))
-        };
-    let support_ids = [emit_support(0, first)?, emit_support(1, second)?];
+        |side, slot| emit_support_slot(out, format, brep_key!(i, ":support", side), slot);
+    let support_ids = [emit_support(0, first), emit_support(1, second)];
     let pcurves = context.pcurves.map(|pcurve| {
         pcurve.map(|nurbs| {
             cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
@@ -4155,6 +4089,43 @@ fn emit_surface_offset_curve(
             .map_err(|_| "surface-offset fields are not finite and ordered")?,
         ),
     )
+}
+
+/// Emit the surface of one curve support slot under `key`, with the
+/// construction of a cacheless slot, and give its id.
+fn emit_support_slot(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    key: cadmpeg_ir::ids::IdentityKey,
+    slot: crate::nurbs::proc_curve::SupportSlot,
+) -> Option<SurfaceId> {
+    use crate::nurbs::proc_curve::SupportSlot;
+    let id = brep_id!(format, SurfaceId, "procedural_curve", key.clone());
+    let geometry = match slot {
+        SupportSlot::Absent | SupportSlot::DeclaredOnly => return None,
+        SupportSlot::Surface(geometry) => geometry,
+        SupportSlot::HelixLine(construction) => {
+            let construction_id = brep_id!(format, ProceduralSurfaceId, "procedural_curve", key);
+            out.procedural_surfaces.push((
+                id.clone(),
+                ProceduralSurface::new(
+                    construction_id.clone(),
+                    ProceduralSurfaceDefinition::Helix { construction },
+                    None,
+                ),
+            ));
+            SurfaceGeometry::Procedural {
+                construction: construction_id,
+                cache: None,
+            }
+        }
+    };
+    out.surfaces.push(Surface {
+        id: id.clone(),
+        geometry,
+        source_object: None,
+    });
+    Some(id)
 }
 
 fn emit_spring_surface(
@@ -4240,22 +4211,30 @@ fn emit_spring_curve(
         EmbeddedSpringLayout::CacheFirst { context } => {
             let (context, form) = (*context)
                 .into_intersection(solved_domain.ok_or("missing procedural curve cache domain")?);
-            let [first_surface, second_surface] = context
-                .surfaces
-                .map(crate::nurbs::proc_curve::SupportSlot::into_surface);
+            let [first_surface, second_surface] = context.surfaces;
+            let first_surface = emit_support_slot(
+                out,
+                format,
+                brep_key!(i, ":support", 0_usize),
+                first_surface,
+            );
+            let second_surface = emit_support_slot(
+                out,
+                format,
+                brep_key!(i, ":support", 1_usize),
+                second_surface,
+            );
             let [first_pcurve, second_pcurve] = context.pcurves;
             cadmpeg_ir::geometry::surface_curves::SpringLayout::CacheFirst {
                 context:
                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                         [
                             cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: first_surface
-                                    .map(|surface| emit_spring_surface(out, i, format, 0, surface)),
+                                surface: first_surface,
                                 pcurve: first_pcurve.map(emit_pcurve).map(Into::into),
                             },
                             cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: second_surface
-                                    .map(|surface| emit_spring_surface(out, i, format, 1, surface)),
+                                surface: second_surface,
                                 pcurve: second_pcurve.map(emit_pcurve).map(Into::into),
                             },
                         ],
@@ -4361,24 +4340,8 @@ fn emit_law_curve(
     };
     let [first, second] = embedded.surfaces;
     let mut emit_support =
-        |side, slot: crate::nurbs::proc_curve::SupportSlot| -> Result<_, CarrierCurveError> {
-            let Some(geometry) = slot.into_surface() else {
-                return Ok(None);
-            };
-            let id = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_curve",
-                brep_key!(i, ":support", side)
-            );
-            out.surfaces.push(Surface {
-                id: id.clone(),
-                geometry,
-                source_object: None,
-            });
-            Ok(Some(id))
-        };
-    let surfaces = [emit_support(0, first)?, emit_support(1, second)?];
+        |side, slot| emit_support_slot(out, format, brep_key!(i, ":support", side), slot);
+    let surfaces = [emit_support(0, first), emit_support(1, second)];
     let pcurves = embedded.pcurves.map(|pcurve| {
         pcurve.map(|nurbs| {
             cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {

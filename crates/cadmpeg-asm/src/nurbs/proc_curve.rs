@@ -13,7 +13,7 @@ use crate::nurbs::core::{
 use crate::nurbs::pcurve::{decode_pcurve_block_with_end, pcurve_block_with_end};
 use crate::nurbs::proc_surface::{
     decode_nullable_embedded_pcurve, ellipse_to_nurbs, law_formula, nullable_embedded_pcurve,
-    EmbeddedLawFormula,
+    DecodedProceduralSurface, DecodedProceduralSurfaceDefinition, EmbeddedLawFormula,
 };
 use crate::nurbs::reader::{
     normalized, take_bool, take_double_payload, take_float_array_payloads, take_native_ident,
@@ -28,6 +28,7 @@ use crate::sab::Token;
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
+use cadmpeg_ir::geometry::helix::{HelixSurfaceConstruction, HelixSurfaceProfile};
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, pcurve::PcurveNurbs, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -98,13 +99,16 @@ pub enum SupportSlot {
     DeclaredOnly,
     /// The support has a standalone geometry cache.
     Surface(SurfaceGeometry),
+    /// A cacheless `helix_spl_line`. Its `(u, v)` are the profile arc length
+    /// and the path angle, as its pcurves store them.
+    HelixLine(Box<HelixSurfaceConstruction>),
 }
 
 impl SupportSlot {
     pub(crate) fn into_surface(self) -> Option<SurfaceGeometry> {
         match self {
             Self::Surface(surface) => Some(surface),
-            Self::Absent | Self::DeclaredOnly => None,
+            Self::Absent | Self::DeclaredOnly | Self::HelixLine(_) => None,
         }
     }
 }
@@ -825,7 +829,7 @@ fn selected_support_pcurve<'a>(
     slot: usize,
 ) -> Option<&'a PcurveNurbs> {
     match surfaces.get(slot)? {
-        SupportSlot::Surface(_) => pcurves.get(slot)?.as_ref(),
+        SupportSlot::Surface(_) | SupportSlot::HelixLine(_) => pcurves.get(slot)?.as_ref(),
         SupportSlot::Absent | SupportSlot::DeclaredOnly => None,
     }
 }
@@ -847,7 +851,8 @@ fn selected_pcurve(decoded: &DecodedProceduralCurve, slot: usize) -> Option<&Pcu
         ProceduralCurveConstruction::Intersection(context, _) => {
             match context.surfaces.get(slot)? {
                 SupportSlot::Absent => return None,
-                SupportSlot::DeclaredOnly | SupportSlot::Surface(_) => {}
+                SupportSlot::DeclaredOnly | SupportSlot::Surface(_) | SupportSlot::HelixLine(_) => {
+                }
             }
             context.pcurves.get(slot)?.as_ref()
         }
@@ -3780,6 +3785,18 @@ impl EmbeddedSurfaceWithBounds {
     }
 }
 
+/// The support slot of a surface that has a construction and no cache.
+fn cacheless_support(decoded: DecodedProceduralSurface) -> SupportSlot {
+    match decoded.into_parts().0 {
+        DecodedProceduralSurfaceDefinition::Helix(construction)
+            if matches!(construction.profile(), HelixSurfaceProfile::Line(_)) =>
+        {
+            SupportSlot::HelixLine(construction)
+        }
+        _ => SupportSlot::DeclaredOnly,
+    }
+}
+
 /// Parse an optional embedded support surface and its U/V bounds.
 pub(super) fn optional_embedded_surface_with_bounds(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -3826,17 +3843,15 @@ pub(super) fn optional_embedded_surface_with_bounds(
                     SupportSlot::Surface(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                         propagate_resource!(surface),
                     )))
-                } else if propagate_resource!(
+                } else if let Some(decoded) = propagate_resource!(
                     crate::nurbs::proc_surface::procedural_surface_resolving_refs(
                         ctx,
                         target.tokens(),
                         table,
                     )
                     .transpose()
-                )
-                .is_some()
-                {
-                    SupportSlot::DeclaredOnly
+                ) {
+                    cacheless_support(decoded)
                 } else if reference.is_some() {
                     SupportSlot::Absent
                 } else {
