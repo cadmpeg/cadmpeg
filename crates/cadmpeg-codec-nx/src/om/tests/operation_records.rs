@@ -3,6 +3,7 @@
 
 use crate::om::operation_record::OperationPayload;
 use crate::om::tests::with_payload;
+use crate::om::tests::{operation_labels, operation_records_with_labels_and_ordinals};
 use crate::om::UnlabeledOperationRecord;
 
 fn operation_body_write_frames(
@@ -15,31 +16,6 @@ fn unlabeled_operation_body_write_frames(
     record: UnlabeledOperationRecord<'_>,
 ) -> Vec<crate::om::body_write::BodyWriteFrame<usize>> {
     crate::om::unlabeled_operation_body_write_frames(record)
-}
-
-fn operation_labels(bytes: &[u8], base_offset: usize) -> Vec<crate::om::OperationLabel<'_>> {
-    {
-        crate::om::operation_labels(
-            bytes,
-            base_offset,
-            &crate::om::validated_operation_headers(bytes, base_offset),
-        )
-    }
-}
-
-fn operation_records_with_labels_and_ordinals<'a>(
-    bytes: &'a [u8],
-    base_offset: usize,
-    labels: &[crate::om::OperationLabel<'a>],
-) -> Vec<(usize, crate::om::operation_record::OperationRecord<'a>)> {
-    {
-        crate::om::operation_records_with_labels_and_ordinals(
-            bytes,
-            base_offset,
-            &crate::om::validated_operation_headers(bytes, base_offset),
-            labels,
-        )
-    }
 }
 
 fn unlabeled_operation_records_with_ordinals<'a>(

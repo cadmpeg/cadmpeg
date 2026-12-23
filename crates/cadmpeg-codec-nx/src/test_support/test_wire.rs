@@ -18,10 +18,7 @@ pub(crate) fn check_wire<T: serde::de::DeserializeOwned + Serialize + std::fmt::
     invalid: serde_json::Value,
 ) {
     assert_canonical_wire::<T>(json);
-    let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-    wire[field] = invalid;
-    let error = json::from_value::<T>(wire).unwrap_err();
-    assert!(error.to_string().contains(field), "{error}");
+    assert_rejects_edit::<T>(json, &format!("/{field}"), invalid, field);
     let original: serde_json::Value = serde_json::from_str(json).unwrap();
     for field in [
         "first_index_source_offset",

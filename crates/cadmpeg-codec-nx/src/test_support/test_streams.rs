@@ -1172,14 +1172,7 @@ pub(crate) fn blend_surface_with_intersection_spine() -> Vec<u8> {
     let blend = find(&stream, &[0, 56, 0, 12]).expect("blend record");
     put_ref(&mut stream, blend + 24, 18);
 
-    let mut intersection = record(38, 31);
-    put_ref(&mut intersection, 2, 18);
-    put_ref(&mut intersection, 8, 1);
-    intersection[18] = b'+';
-    for (index, reference) in [6, 6, 1, 1, 1, 1].into_iter().enumerate() {
-        put_ref(&mut intersection, 19 + index * 2, reference);
-    }
-    stream.extend(intersection);
+    push_intersection_record(&mut stream, 18);
     stream
 }
 
@@ -1206,6 +1199,18 @@ pub(crate) fn blend_surface_with_forward_blend_support() -> Vec<u8> {
     stream
 }
 
+/// An intersection record on surface 6 at both sides, with no charts.
+fn push_intersection_record(stream: &mut Vec<u8>, xmt: u16) {
+    let mut intersection = record(38, 31);
+    put_ref(&mut intersection, 2, xmt);
+    put_ref(&mut intersection, 8, 1);
+    intersection[18] = b'+';
+    for (index, reference) in [6, 6, 1, 1, 1, 1].into_iter().enumerate() {
+        put_ref(&mut intersection, 19 + index * 2, reference);
+    }
+    stream.extend(intersection);
+}
+
 pub(crate) fn intersection_curve_topology_partition_stream() -> Vec<u8> {
     let mut stream = topology_partition_stream();
     for (tag, xmt, offset) in [(16, 8, 24), (17, 7, 18)] {
@@ -1213,14 +1218,7 @@ pub(crate) fn intersection_curve_topology_partition_stream() -> Vec<u8> {
         let record = find(&stream, &marker).expect("topology record");
         put_ref(&mut stream, record + offset, 12);
     }
-    let mut intersection = record(38, 31);
-    put_ref(&mut intersection, 2, 12);
-    put_ref(&mut intersection, 8, 1);
-    intersection[18] = b'+';
-    for (index, reference) in [6, 6, 1, 1, 1, 1].into_iter().enumerate() {
-        put_ref(&mut intersection, 19 + index * 2, reference);
-    }
-    stream.extend(intersection);
+    push_intersection_record(&mut stream, 12);
     stream
 }
 

@@ -226,6 +226,7 @@ mod tests {
     use super::{PartColorDefinitionWire, PartColorTableWire};
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::assert_rejects_edit;
     use crate::test_support::test_wire::with_member;
     use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
@@ -276,10 +277,7 @@ mod tests {
             ("color_index", cadmpeg_core::json!(0)),
             ("raw_components", cadmpeg_core::json!(["00", "01", "02"])),
         ] {
-            let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-            wire[field] = invalid;
-            let error = json::from_value::<PartColorDefinition>(wire).unwrap_err();
-            assert!(error.to_string().contains(field), "{error}");
+            assert_rejects_edit::<PartColorDefinition>(json, &format!("/{field}"), invalid, field);
         }
     }
 

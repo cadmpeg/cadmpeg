@@ -3,6 +3,7 @@
 
 use crate::om::construction_payload_scalar_fields;
 use crate::om::tests::with_payload;
+use crate::om::tests::{operation_labels, operation_records_with_labels_and_ordinals};
 use crate::test_support::test_bytes::with_byte;
 use cadmpeg_core::bytes::find;
 fn data_block_object_frames(bytes: &[u8]) -> Vec<crate::om::compact::LocatedCompactIndex> {
@@ -70,31 +71,6 @@ use crate::test_support::test_om::size_framed_om_section_with_record_area;
 
 const EPS_NAMED_POINT_ROUNDING: f64 = 1.0e-12;
 const EPS_SHIFTED_SCALAR_ROUNDING: f64 = 2.0e-12;
-
-fn operation_labels(bytes: &[u8], base_offset: usize) -> Vec<crate::om::OperationLabel<'_>> {
-    {
-        crate::om::operation_labels(
-            bytes,
-            base_offset,
-            &crate::om::validated_operation_headers(bytes, base_offset),
-        )
-    }
-}
-
-fn operation_records_with_labels_and_ordinals<'a>(
-    bytes: &'a [u8],
-    base_offset: usize,
-    labels: &[crate::om::OperationLabel<'a>],
-) -> Vec<(usize, crate::om::operation_record::OperationRecord<'a>)> {
-    {
-        crate::om::operation_records_with_labels_and_ordinals(
-            bytes,
-            base_offset,
-            &crate::om::validated_operation_headers(bytes, base_offset),
-            labels,
-        )
-    }
-}
 
 fn operation_payload_strings(
     record: crate::om::operation_record::OperationPayload<'_>,

@@ -136,6 +136,7 @@ pub(in crate::native) fn data_block_abr_reference_lanes(
 mod tests {
     use crate::container;
     use crate::test_support::test_om::offset_only_indexed_om_section;
+    use crate::test_support::test_prt::prt_with_indexed_section_tail;
     use crate::test_support::test_prt::prt_with_named_payloads;
 
     use cadmpeg_core::CodecError;
@@ -147,14 +148,7 @@ mod tests {
     ];
 
     fn lane_container(lane: &[u8]) -> container::Container<'static> {
-        let mut store = offset_only_indexed_om_section();
-        store.extend_from_slice(lane);
-        let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
-        let end_at = index_start + 3 * 4;
-        let end = u32::try_from(store.len()).expect("test store length");
-        store[end_at..end_at + 4].copy_from_slice(&end.to_le_bytes());
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", store)]);
-        container::scan_bytes(file).expect("lane container")
+        container::scan_bytes(prt_with_indexed_section_tail(lane)).expect("lane container")
     }
 
     type Route = fn(&container::Container<'_>) -> Result<usize, CodecError>;

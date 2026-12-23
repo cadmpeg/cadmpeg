@@ -342,6 +342,7 @@ mod tests {
     use super::super::{ParasolidGroupMember, GROUP_MEMBER_CLONE_COUNT};
     use super::MemberWire;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_rejects_edit;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -422,12 +423,12 @@ mod tests {
             let member: ParasolidGroupMember = serde_json::from_str(&json).unwrap();
             assert_eq!(json::to_string(&member).unwrap(), json);
             assert_borrowed_matches_owned::<_, MemberWire>(&member);
-            let mut wire: serde_json::Value = serde_json::from_str(&json).unwrap();
-            wire["member_node_id"] = serde_json::Value::Null;
-            assert!(json::from_value::<ParasolidGroupMember>(wire)
-                .unwrap_err()
-                .to_string()
-                .contains("member_node_id"));
+            assert_rejects_edit::<ParasolidGroupMember>(
+                &json,
+                "/member_node_id",
+                serde_json::Value::Null,
+                "member_node_id",
+            );
         }
     }
 

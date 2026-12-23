@@ -4,6 +4,9 @@ use super::{
     FeatureSimpleHoleConstructionGroup, FeatureSimpleHoleRepeatedScalarLane,
     FeatureSimpleHoleRepeatedScalarLaneBlockReferences,
 };
+use crate::native::features::holes::{
+    feature_simple_hole_templates, feature_threaded_hole_templates,
+};
 use crate::native::features::operation_record::FeatureOperationRecord;
 use crate::test_support::test_wire::assert_canonical_wire;
 use crate::test_support::test_wire::with_member;
@@ -29,22 +32,6 @@ fn hole_package_group_uses(
     groups: &[FeatureSimpleHoleConstructionGroup],
 ) -> Vec<crate::native::features::holes::FeatureHolePackageConstructionGroupUse> {
     crate::native::features::holes::feature_hole_package_construction_group_uses(lanes, groups)
-}
-
-fn simple_hole_templates(
-    labels: &[crate::native::features::FeatureOperationLabel],
-    records: &[FeatureOperationRecord],
-    strings: &[crate::native::features::FeaturePayloadString],
-) -> Vec<crate::native::features::holes::FeatureSimpleHoleTemplate> {
-    crate::native::features::holes::feature_simple_hole_templates(labels, records, strings)
-}
-
-fn threaded_hole_templates(
-    labels: &[crate::native::features::FeatureOperationLabel],
-    records: &[FeatureOperationRecord],
-    strings: &[crate::native::features::FeaturePayloadString],
-) -> Vec<crate::native::features::holes::FeatureThreadedHoleTemplate> {
-    crate::native::features::holes::feature_threaded_hole_templates(labels, records, strings)
 }
 
 #[test]
@@ -146,7 +133,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         .unwrap(),
         source_offset: 130,
     };
-    let templates = simple_hole_templates(
+    let templates = feature_simple_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         std::slice::from_ref(&string),
@@ -229,7 +216,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         .unwrap(),
         source_offset: 130,
     };
-    let counterbored_templates = simple_hole_templates(
+    let counterbored_templates = feature_simple_hole_templates(
         &[counterbored_label],
         &[counterbored_record],
         &[counterbored_string],
@@ -256,7 +243,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         .unwrap(),
         source_offset: 130,
     };
-    let countersunk_templates = simple_hole_templates(
+    let countersunk_templates = feature_simple_hole_templates(
         &[countersunk_label],
         &[countersunk_record],
         &[countersunk_string],
@@ -271,7 +258,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
     duplicate.id = "payload-string#3-1".to_string();
     duplicate.ordinal = 1;
     duplicate.source_offset += 64;
-    assert!(simple_hole_templates(
+    assert!(feature_simple_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         &[string.clone(), duplicate],
@@ -285,7 +272,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         value: crate::payload_text::PayloadText::new("Hole_Unknown".to_string()).unwrap(),
         source_offset: 194,
     };
-    assert!(simple_hole_templates(
+    assert!(feature_simple_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         &[string.clone(), unknown],
@@ -297,7 +284,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         "Hole_GeneralHole_Simple_Through_EndChamfer_StartChamfer".to_string(),
     )
     .unwrap();
-    assert!(simple_hole_templates(&[label], &[record], &[malformed]).is_empty());
+    assert!(feature_simple_hole_templates(&[label], &[record], &[malformed]).is_empty());
 }
 
 #[test]
@@ -338,7 +325,7 @@ fn nx_threaded_hole_template_requires_simple_hole_and_exact_tokens() {
         .unwrap(),
         source_offset: 130,
     };
-    let templates = threaded_hole_templates(
+    let templates = feature_threaded_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         std::slice::from_ref(&string),
@@ -367,7 +354,7 @@ fn nx_threaded_hole_template_requires_simple_hole_and_exact_tokens() {
 
     let mut non_simple_label = label.clone();
     non_simple_label.value = "CBORE_HOLE".to_string();
-    assert!(threaded_hole_templates(
+    assert!(feature_threaded_hole_templates(
         &[non_simple_label],
         std::slice::from_ref(&record),
         std::slice::from_ref(&string),
@@ -378,7 +365,7 @@ fn nx_threaded_hole_template_requires_simple_hole_and_exact_tokens() {
     duplicate.id = "payload-string#threaded-1".to_string();
     duplicate.ordinal = 1;
     duplicate.source_offset += 64;
-    assert!(threaded_hole_templates(
+    assert!(feature_threaded_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         &[string.clone(), duplicate],
@@ -390,7 +377,7 @@ fn nx_threaded_hole_template_requires_simple_hole_and_exact_tokens() {
         "Hole_ThreadedHole_M Profile_Blind_Extra".to_string(),
     )
     .unwrap();
-    assert!(threaded_hole_templates(&[label], &[record], &[unknown]).is_empty());
+    assert!(feature_threaded_hole_templates(&[label], &[record], &[unknown]).is_empty());
 }
 
 fn repeated_scalar_lane_container() -> crate::container::Container<'static> {

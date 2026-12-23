@@ -306,6 +306,7 @@ use super::construction_records::unique_offset_data_block_id;
 #[cfg(test)]
 mod tests {
     use super::{DeleteReferenceFieldWire, FeatureDeleteReferenceField};
+    use crate::test_support::placeholder_data_blocks;
     use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
     use cadmpeg_core::serde_erase::json;
     use std::collections::BTreeMap;
@@ -324,15 +325,7 @@ mod tests {
                 "source_offset":100,"object_index_source_offsets":[107,109,111,113,115]}"#,
         )
         .expect("complete DELETE field");
-        let blocks = (32u32..=36)
-            .map(|ordinal| {
-                (
-                    format!("nx:om-data-blocks-0:block#{ordinal}"),
-                    (b"A".as_slice(), u64::from(ordinal)),
-                )
-            })
-            .collect();
-        (field, blocks)
+        (field, placeholder_data_blocks(32..=36))
     }
 
     #[test]

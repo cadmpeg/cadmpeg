@@ -874,6 +874,22 @@ pub(crate) fn offset_only_indexed_om_section_with_named_point() -> Vec<u8> {
     )
 }
 
+/// The global-variable table marker, then one counted expression string for
+/// each of `texts`.
+pub(crate) fn global_variable_expressions(texts: &[&[u8]]) -> Vec<u8> {
+    let mut bytes = b"hostglobalvariables".to_vec();
+    for text in texts {
+        bytes.extend_from_slice(&[
+            0x99,
+            0x04,
+            u8::try_from(text.len() + 2).expect("fixture value fits u8"),
+        ]);
+        bytes.extend_from_slice(text);
+        bytes.push(0);
+    }
+    bytes
+}
+
 pub(crate) fn control_root_offset_only_indexed_om_section() -> Vec<u8> {
     let mut control = vec![0xf0, 1, 0, 0];
     control.extend_from_slice(b"\x05\x01\x0eNX 2027.3102\0control-tail");

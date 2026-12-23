@@ -35,6 +35,7 @@ use crate::native::features::draft::FeatureDraftConstructionIndexLane;
 use crate::native::features::draft::FeatureDraftConstructionReference;
 use crate::native::features::feature_operation_labels;
 use crate::native::features::surface_allocation::feature_surface_construction_payloads;
+use crate::test_support::test_bytes::FIXED_LANE_BYTES;
 use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 
@@ -507,22 +508,9 @@ fn draft_graph_fixture_with_content(
     (container, payloads.remove(0))
 }
 
-fn draft_fixed_bytes() -> Vec<u8> {
-    let discriminator = [
-        0x25, 0x25, 0x41, 0x00, 0x04, 0x01, 0x07, 0x01, 0xc0, 0x45, 0x10, 0x00, 0x80, 0x86, 0x02,
-        0x00, 0x01, 0x00,
-    ];
-    let mut bytes = vec![0xff];
-    bytes.extend_from_slice(&discriminator);
-    bytes.extend_from_slice(&[0x30, 0x40, 0, 0, 0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0xb0, 0xc0, 0, 0, 0, 0, 0, 0]);
-    bytes.push(0);
-    bytes
-}
-
 #[test]
 fn draft_fixed_route_admits_fixture() {
-    let (container, payload) = draft_graph_fixture_with_content(&draft_fixed_bytes());
+    let (container, payload) = draft_graph_fixture_with_content(&FIXED_LANE_BYTES);
     let lanes = feature_draft_construction_binary64_lanes(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &container,

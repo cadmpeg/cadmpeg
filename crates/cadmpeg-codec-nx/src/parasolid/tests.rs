@@ -569,6 +569,28 @@ fn extraction_rejects_zlib_members_with_invalid_integrity_trailers() {
     );
 }
 
+/// A segment index whose one wrapper holds `wrapped` and follows the `leading`
+/// members, which no index row addresses.
+fn indexed_wrapper_payload(leading: &[&[u8]], wrapped: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    for word in [0_u32, 9, 11, 1, 1, 24] {
+        payload.extend_from_slice(&word.to_le_bytes());
+    }
+    for member in leading {
+        payload.extend_from_slice(member);
+    }
+    let wrapper_offset = payload.len();
+    payload[0..4].copy_from_slice(
+        &u32::try_from(wrapper_offset)
+            .expect("synthetic wrapper offset")
+            .to_le_bytes(),
+    );
+    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    payload.extend_from_slice(&u32::try_from(wrapped.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(wrapped);
+    payload
+}
+
 #[test]
 fn extraction_uses_ordered_segment_wrappers_in_indexed_payloads() {
     let decoy = zlib_compress(
@@ -578,20 +600,7 @@ fn extraction_uses_ordered_segment_wrappers_in_indexed_payloads() {
         ": TRANSMIT FILE (deltas) created by test indexed payload",
         "SCH_REAL_1_9999",
     ));
-    let mut payload = Vec::new();
-    for word in [0_u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    payload.extend_from_slice(&decoy);
-    let wrapper_offset = payload.len();
-    payload[0..4].copy_from_slice(
-        &u32::try_from(wrapper_offset)
-            .expect("synthetic wrapper offset")
-            .to_le_bytes(),
-    );
-    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
-    payload.extend_from_slice(&u32::try_from(real.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&real);
+    let payload = indexed_wrapper_payload(&[&decoy], &real);
 
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
     let streams = extract_streams(&file);
@@ -840,25 +849,30 @@ fn supplemental_members_cannot_enclose_an_indexed_member() {
     assert_eq!(streams[0].consumed, u64::try_from(inner.len()).unwrap());
 }
 
+/// A part whose one indexed member sits behind a `0xc000_0000` wrapper header.
+fn c0_wrapper_prt(fixed_len: usize, code: u32, version: u16, member: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(member.len()).unwrap();
+    let mut header = [0].repeat(fixed_len);
+    header[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
+    header[4..8].copy_from_slice(&length.to_le_bytes());
+    header[8..12].copy_from_slice(&code.to_le_bytes());
+    header[12..14].copy_from_slice(&version.to_le_bytes());
+    if fixed_len == 45 {
+        header[14..18].copy_from_slice(&length.to_le_bytes());
+    }
+    header.extend_from_slice(&[0; 4]);
+    prt_with_named_payloads(&[(
+        "/Root/UG_PART/UG_PART",
+        indexed_member_payload(&header, member),
+    )])
+}
+
 #[test]
 fn unresolved_index_targets_do_not_address_nearby_structural_members() {
     let expanded = primary_point_stream();
     let member = zlib_compress(&expanded);
-    let length = u32::try_from(member.len()).unwrap();
     for (fixed_len, code, version) in [(33, 37_u32, 4_u16), (45, 45, 5)] {
-        let mut header = [0].repeat(fixed_len);
-        header[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
-        header[4..8].copy_from_slice(&length.to_le_bytes());
-        header[8..12].copy_from_slice(&code.to_le_bytes());
-        header[12..14].copy_from_slice(&version.to_le_bytes());
-        if fixed_len == 45 {
-            header[14..18].copy_from_slice(&length.to_le_bytes());
-        }
-        header.extend_from_slice(&[0; 4]);
-        let file = prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            indexed_member_payload(&header, &member),
-        )]);
+        let file = c0_wrapper_prt(fixed_len, code, version, &member);
         let container =
             crate::test_support::with_decode_context(|_ctx| container::scan_bytes(file.clone()))
                 .unwrap();
@@ -968,21 +982,7 @@ fn extraction_falls_back_to_unindexed_primary_geometry_when_index_has_no_parasol
     );
     let real = zlib_compress(&primary_point_stream());
     let indexed_preview = zlib_compress(b"preview payload");
-    let mut payload = Vec::new();
-    for word in [0_u32, 9, 11, 1, 1, 24] {
-        payload.extend_from_slice(&word.to_le_bytes());
-    }
-    payload.extend_from_slice(&decoy);
-    payload.extend_from_slice(&real);
-    let wrapper_offset = payload.len();
-    payload[0..4].copy_from_slice(
-        &u32::try_from(wrapper_offset)
-            .expect("synthetic wrapper offset")
-            .to_le_bytes(),
-    );
-    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
-    payload.extend_from_slice(&u32::try_from(indexed_preview.len()).unwrap().to_le_bytes());
-    payload.extend_from_slice(&indexed_preview);
+    let payload = indexed_wrapper_payload(&[&decoy, &real], &indexed_preview);
 
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
     let streams = extract_streams(&file);
@@ -1084,21 +1084,8 @@ fn structural_entity_references_do_not_own_value_records() {
 #[test]
 fn unresolved_index_targets_do_not_probe_for_nonstructural_members() {
     let member = zlib_compress(b"PS\0\0 (partition) SCH_DECOY text without owned records");
-    let length = u32::try_from(member.len()).unwrap();
     for (fixed_len, code, version) in [(33, 37_u32, 4_u16), (45, 45, 5)] {
-        let mut header = [0].repeat(fixed_len);
-        header[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
-        header[4..8].copy_from_slice(&length.to_le_bytes());
-        header[8..12].copy_from_slice(&code.to_le_bytes());
-        header[12..14].copy_from_slice(&version.to_le_bytes());
-        if fixed_len == 45 {
-            header[14..18].copy_from_slice(&length.to_le_bytes());
-        }
-        header.extend_from_slice(&[0; 4]);
-        let file = prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            indexed_member_payload(&header, &member),
-        )]);
+        let file = c0_wrapper_prt(fixed_len, code, version, &member);
         let container =
             crate::test_support::with_decode_context(|_ctx| container::scan_bytes(file.clone()))
                 .unwrap();

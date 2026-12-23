@@ -1337,7 +1337,7 @@ pub(super) struct ParasolidBlendSurfaceRecord {
 mod blend_surface_wire_tests {
     use super::ParasolidBlendSurfaceRecord;
     use crate::test_support::test_wire::assert_canonical_wire;
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_rejects_edit;
 
     #[test]
     fn checked_blend_state_retains_the_flat_native_wire() {
@@ -1347,12 +1347,12 @@ mod blend_surface_wire_tests {
             ("support_xmts", cadmpeg_core::json!([1, 7])),
             ("offsets", cadmpeg_core::json!([3.0, 4.0])),
         ] {
-            let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-            wire[field] = value;
-            assert!(json::from_value::<ParasolidBlendSurfaceRecord>(wire)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
+            assert_rejects_edit::<ParasolidBlendSurfaceRecord>(
+                json,
+                &format!("/{field}"),
+                value,
+                field,
+            );
         }
     }
 }

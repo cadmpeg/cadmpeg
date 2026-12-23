@@ -2,7 +2,10 @@
 
 #![allow(clippy::default_trait_access)]
 
+use crate::decode::tests::support_sides;
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
+use crate::test_support::test_bytes::JPEG_PREVIEW;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 
@@ -75,20 +78,12 @@ fn decode_emits_both_intersection_support_pcurves() {
     let stream = two_support_charted_intersection_curve_stream();
     let result = decode_prt(prt_with_partition(&stream));
 
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
-        context,
-        ..
-    } = &result.ir().geometry.procedural_curves[0].definition()
-    else {
-        panic!("typed intersection");
-    };
-    assert!(context.sides()[0].surface.is_some());
-    assert!(context.sides()[0].pcurve.is_some());
-    assert!(context.sides()[1].surface.is_some());
-    assert!(context.sides()[1].pcurve.is_some());
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    let sides = support_sides(result.ir());
+    assert!(sides[0].surface.is_some());
+    assert!(sides[0].pcurve.is_some());
+    assert!(sides[1].surface.is_some());
+    assert!(sides[1].pcurve.is_some());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -97,15 +92,9 @@ fn decode_discards_serialized_support_uv_lane_that_misses_chart() {
         two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
     let result = decode_prt(prt_with_partition(&stream));
 
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
-        context,
-        ..
-    } = &result.ir().geometry.procedural_curves[0].definition()
-    else {
-        panic!("typed intersection");
-    };
-    assert!(context.sides()[0].pcurve.is_some());
-    let Some(support) = context.sides()[1].pcurve.as_ref() else {
+    let sides = support_sides(result.ir());
+    assert!(sides[0].pcurve.is_some());
+    let Some(support) = sides[1].pcurve.as_ref() else {
         panic!("completed second support pcurve");
     };
     let PcurveGeometry::Nurbs { nurbs } = &support.geometry else {
@@ -120,9 +109,7 @@ fn decode_discards_serialized_support_uv_lane_that_misses_chart() {
         Some(&Point2::new(0.0, 10.0))
     );
     assert!(nurbs.control_points().iter().all(|point| point.u == 0.0));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -167,9 +154,7 @@ fn decode_retains_uncharted_intersection_without_inventing_a_range() {
         .iter()
         .filter(|edge| edge.curve() == Some(owner))
         .all(|edge| edge.param_range().is_none()));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -201,9 +186,7 @@ fn terminal_plane_intersection_without_a_direct_carrier_remains_unresolved() {
         .find(|edge| edge.curve() == result.ir().geometry.procedural_curve_owner(&procedural.id))
         .expect("carrying edge");
     assert_eq!(edge.param_range(), None);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -232,9 +215,7 @@ fn terminal_cylinder_generator_without_a_direct_carrier_remains_unresolved() {
     else {
         panic!("unresolved tolerant intersection");
     };
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 
     let second_point = find(&stream, &[0, 29, 0, 15]).expect("second endpoint");
     put_vec3(&mut stream, second_point + 16, [0.01, -0.002, 0.0]);
@@ -278,9 +259,7 @@ fn terminal_cone_generator_without_a_direct_carrier_remains_unresolved() {
     else {
         panic!("unresolved tolerant intersection");
     };
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -334,9 +313,7 @@ fn terminal_sphere_and_torus_meridians_without_a_direct_carrier_remain_unresolve
             })
             .expect("carrying edge");
         assert_eq!(edge.param_range(), None);
-        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-            .expect("validate the neutral model")
-            .is_ok());
+        assert_valid_ir(result.ir());
     }
 }
 
@@ -377,9 +354,7 @@ fn decode_emits_topology_when_record_xmt_uses_extended_encoding() {
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.edges.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -488,9 +463,7 @@ fn assert_unselected_deltas_keep_primary(partition: &[u8], deltas: &[u8]) {
         json::to_value((&result.ir().geometry, &result.ir().model)).unwrap(),
         json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -524,9 +497,7 @@ fn decode_uses_partner_fin_vertex_for_edge_endpoint() {
         Some([0.25, 0.75])
     );
     assert_eq!(result.ir().geometry.coedges.len(), 2);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -538,9 +509,7 @@ fn decode_resolves_forward_trimmed_curve_chain() {
         edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.25, 0.75])
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -565,9 +534,7 @@ fn decode_retains_a_curve_when_its_trim_range_misses_edge_vertices() {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
     ));
     assert_eq!(edge.param_range(), None);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -578,9 +545,7 @@ fn decode_omits_overflowing_line_trim_range() {
 
     let result = decode_prt(prt_with_partition(&stream));
     assert_eq!(result.ir().geometry.edges[0].param_range(), None);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -612,9 +577,7 @@ fn decode_tracks_extended_face_reference_shift() {
         result.ir().geometry.faces[0].surface,
         result.ir().geometry.surfaces[0].id
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -656,9 +619,7 @@ fn decode_tracks_all_extended_topology_reference_shifts() {
         Some(0.1)
     );
     assert_eq!(result.ir().geometry.points[0].position().get().x, 10.0);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -709,9 +670,7 @@ fn decode_tracks_geometry_envelope_escape_shift() {
         result.ir().geometry.curves[0].geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
     ));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -793,20 +752,14 @@ fn decode_refuses_opaque_container_copy_when_retained_budget_is_exhausted() {
 
 #[test]
 fn decode_refuses_jpeg_preview_asset_copy_when_retained_budget_is_exhausted() {
-    let preview = [
-        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xb9,
-        0x00, 0xf7, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0xff, 0xd9,
-    ];
+    let preview = JPEG_PREVIEW;
     let file = prt_with_named_payloads(&[("/Root/images/preview", preview.to_vec())]);
     assert_retained_refusal(&file, "retain NX JPEG preview asset");
 }
 
 #[test]
 fn decode_refuses_model_view_asset_copy_when_retained_budget_is_exhausted() {
-    let preview = [
-        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xb9,
-        0x00, 0xf7, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0xff, 0xd9,
-    ];
+    let preview = JPEG_PREVIEW;
     let file = prt_with_named_payloads(&[("/Root/images/model_views/Front", preview.to_vec())]);
     assert_retained_refusal(&file, "retain NX JPEG model-view asset");
 }
@@ -834,9 +787,7 @@ fn decode_retains_every_rmfastload_active_body() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("sub-body partition")));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -883,9 +834,7 @@ fn decode_preselection_retains_skipped_rmfastload_stream_as_unknown() {
         .unwrap()
         .iter()
         .any(|unknown| unknown.id.as_str() == "nx:container:parasolid#1"));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -900,9 +849,7 @@ fn decode_resolves_all_terminal_feature_bodies_without_active_selection() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("sub-body partition")));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -920,9 +867,7 @@ fn decode_selects_active_shell_when_body_record_is_absent() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("sub-body partition")));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -1075,21 +1020,25 @@ fn decode_retains_unsupported_named_stream_payloads() {
             .iter()
             .any(|loss| loss.message.contains(name)));
     }
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
-#[test]
-fn decode_typed_saved_toggle_stream_is_not_retained_as_opaque() {
-    let member = b"0123456789abcdef0123456789abcdef:Off";
+/// A saved toggle stream holding one member, then four trailing bytes.
+fn saved_toggle_payload(member: &[u8], trailer: [u8; 4]) -> Vec<u8> {
     let mut toggle = vec![1];
     toggle.extend_from_slice(&1_u32.to_le_bytes());
     toggle.extend_from_slice(
         &(u16::try_from(member.len()).expect("fixture value fits u16")).to_le_bytes(),
     );
     toggle.extend_from_slice(member);
-    toggle.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+    toggle.extend_from_slice(&trailer);
+    toggle
+}
+
+#[test]
+fn decode_typed_saved_toggle_stream_is_not_retained_as_opaque() {
+    let member = b"0123456789abcdef0123456789abcdef:Off";
+    let toggle = saved_toggle_payload(member, [0xde, 0xad, 0xbe, 0xef]);
     let file = prt_with_named_payloads(&[("/Root/UG_PART/LastSavedToggleInfoStream", toggle)]);
 
     let result = decode_prt(file);
@@ -1106,21 +1055,13 @@ fn decode_typed_saved_toggle_stream_is_not_retained_as_opaque() {
         .losses
         .iter()
         .all(|loss| loss.code != crate::loss::NxLossCode::ContainerStreamOpaque.kind()));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
 fn container_only_retains_typed_saved_toggle_payload() {
     let member = b"0123456789abcdef0123456789abcdef:On";
-    let mut toggle = vec![1];
-    toggle.extend_from_slice(&1_u32.to_le_bytes());
-    toggle.extend_from_slice(
-        &(u16::try_from(member.len()).expect("fixture value fits u16")).to_le_bytes(),
-    );
-    toggle.extend_from_slice(member);
-    toggle.extend_from_slice(&[1, 2, 3, 4]);
+    let toggle = saved_toggle_payload(member, [1, 2, 3, 4]);
     let toggle_len = cadmpeg_core::decode::u64_from_index(toggle.len());
     let file = prt_with_named_payloads(&[("/Root/UG_PART/LastSavedToggleInfoStream", toggle)]);
 

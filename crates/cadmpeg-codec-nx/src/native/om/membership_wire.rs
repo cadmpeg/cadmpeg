@@ -152,8 +152,8 @@ mod tests {
     use super::super::RmFastLoadObjectIdTable;
     use super::{MemberWire, TableWire};
     use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::assert_rejects_edit;
     use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
-    use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn membership_table_borrowed_wire_matches_owned_bytes() {
@@ -183,21 +183,21 @@ mod tests {
     fn membership_keeps_wire_order_and_rejects_inconsistent_words() {
         let json = r#"{"id":"table","members":["a","b"],"raw_count":"02000000","source_entry":"entry","registry_source_offset":10,"source_offset":20}"#;
         assert_canonical_wire::<RmFastLoadObjectIdTable>(json);
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["raw_count"] = cadmpeg_core::json!("01000000");
-        assert!(json::from_value::<RmFastLoadObjectIdTable>(wire)
-            .unwrap_err()
-            .to_string()
-            .contains("raw_count"));
+        assert_rejects_edit::<RmFastLoadObjectIdTable>(
+            json,
+            "/raw_count",
+            cadmpeg_core::json!("01000000"),
+            "raw_count",
+        );
 
         let json = r#"{"id":"a","table":"table","ordinal":0,"value":4294967295,"raw":"ffffffff","source_offset":24}"#;
         assert_canonical_wire::<RmFastLoadObjectId>(json);
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["raw"] = cadmpeg_core::json!("00000000");
-        assert!(json::from_value::<RmFastLoadObjectId>(wire)
-            .unwrap_err()
-            .to_string()
-            .contains("raw"));
+        assert_rejects_edit::<RmFastLoadObjectId>(
+            json,
+            "/raw",
+            cadmpeg_core::json!("00000000"),
+            "raw",
+        );
     }
 }
 

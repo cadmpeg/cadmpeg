@@ -8,6 +8,7 @@ use crate::native::features::construction_records::feature_block_constructions;
 use crate::native::features::construction_records::feature_extrude_construction_profiles;
 use crate::native::features::feature_datum_csys_block_uses;
 use crate::native::features::feature_datum_plane_csys_identity_uses;
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 
@@ -530,9 +531,7 @@ fn decode_retains_role_scoped_om_record_area_header() {
         combine.tools.native.as_deref(),
         Some(["nx:om-object-indices#6476,127".to_owned()].as_slice())
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::{test_deltas as d, test_prt, test_streams as s};
 use cadmpeg_core::serde_erase::json;
@@ -90,9 +91,7 @@ fn every_unselected_deltas_family_preserves_its_paired_primary_model() {
             json::to_value((&paired.ir().geometry, &paired.ir().model)).unwrap(),
             json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
         );
-        assert!(cadmpeg_ir::validate::validate_neutral(paired.ir())
-            .unwrap()
-            .is_ok());
+        assert_valid_ir(paired.ir());
     }
 }
 

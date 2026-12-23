@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::default_trait_access)]
 
+use crate::decode::tests::support_sides;
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
@@ -82,15 +84,6 @@ fn edit_support_sides(
     .unwrap();
 }
 
-fn support_sides(result: &EditableDecodeResult) -> &[IntcurveSupportSide; 2] {
-    let ProceduralCurveDefinition::Intersection { context, .. } =
-        &result.ir().geometry.procedural_curves[0].definition()
-    else {
-        panic!("typed intersection");
-    };
-    context.sides()
-}
-
 /// Ask for the support lanes of the first curve over its two-point chart.
 fn two_point_chart_request(
     result: &EditableDecodeResult,
@@ -106,13 +99,6 @@ fn two_point_chart_request(
         0.01,
         support_uv,
     )]
-}
-
-#[track_caller]
-fn assert_neutral_model_is_valid(result: &EditableDecodeResult) {
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
 }
 
 #[test]
@@ -646,9 +632,7 @@ fn decode_lifts_pcurve_only_fin_carrier_to_its_surface() {
         approximator.curve(carrier.id.as_str()),
         Some(SolvedCurveGeometry::Nurbs(_))
     ));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -717,9 +701,7 @@ fn decode_binds_blend_ball_centre_spine() {
             .geometry
             .procedural_curve_owner(&result.ir().geometry.procedural_curves[0].id)
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -742,9 +724,7 @@ fn decode_resolves_forward_blend_support_reference() {
             .geometry
             .procedural_surface_owner(&result.ir().geometry.procedural_surfaces[1].id)
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -769,17 +749,9 @@ fn decode_derives_analytic_support_uv_without_serialized_values() {
         carrier.geometry.solved_cache(),
         Some(SolvedCurveGeometry::Nurbs(_))
     ));
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
-        context,
-        ..
-    } = &result.ir().geometry.procedural_curves[0].definition()
-    else {
-        panic!("intersection definition");
-    };
-    assert!(context.sides()[0].pcurve.is_some());
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    let sides = support_sides(result.ir());
+    assert!(sides[0].pcurve.is_some());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -804,9 +776,7 @@ fn decode_accepts_intersection_terms_within_chart_tolerance() {
         carrier.geometry.solved_cache(),
         Some(SolvedCurveGeometry::Nurbs(_))
     ));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -820,9 +790,7 @@ fn unselected_ext11_deltas_do_not_assign_primary_uv_lanes() {
         json::to_value((&result.ir().geometry, &result.ir().model)).unwrap(),
         json::to_value((&baseline.ir().geometry, &baseline.ir().model)).unwrap()
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -869,17 +837,9 @@ fn decode_replaces_ambiguous_ext11_uv_lanes_from_analytic_supports() {
     let partition = two_support_charted_intersection_curve_stream();
     let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
 
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
-        context,
-        ..
-    } = &result.ir().geometry.procedural_curves[0].definition()
-    else {
-        panic!("typed intersection");
-    };
-    assert!(context.sides().iter().all(|side| side.pcurve.is_some()));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    let sides = support_sides(result.ir());
+    assert!(sides.iter().all(|side| side.pcurve.is_some()));
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -889,18 +849,10 @@ fn decode_completes_one_non_sentinel_ext11_uv_lane_analytically() {
         two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
     let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
 
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
-        context,
-        ..
-    } = &result.ir().geometry.procedural_curves[0].definition()
-    else {
-        panic!("typed intersection");
-    };
-    assert!(context.sides()[0].pcurve.is_some());
-    assert!(context.sides()[1].pcurve.is_some());
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    let sides = support_sides(result.ir());
+    assert!(sides[0].pcurve.is_some());
+    assert!(sides[1].pcurve.is_some());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -1165,10 +1117,10 @@ fn ext11_uv_completion_runs_after_support_incidence_resolution() {
         complete_ext11_support_uv(geometry_ctx, &mut result.ir_mut(), &pending)
             .expect("support-uv lanes pair");
 
-        assert!(support_sides(&result)
+        assert!(support_sides(result.ir())
             .iter()
             .all(|side| side.pcurve.is_some()));
-        assert_neutral_model_is_valid(&result);
+        assert_valid_ir(result.ir());
     });
 }
 
@@ -1192,10 +1144,10 @@ fn analytic_uv_completion_fills_missing_intersection_support_lanes() {
         )
         .unwrap();
 
-        assert!(support_sides(&result)
+        assert!(support_sides(result.ir())
             .iter()
             .all(|side| side.pcurve.is_some()));
-        assert_neutral_model_is_valid(&result);
+        assert_valid_ir(result.ir());
     });
 }
 

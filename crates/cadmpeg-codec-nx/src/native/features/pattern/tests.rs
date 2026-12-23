@@ -4,6 +4,7 @@ use super::{
     FeatureIdenticalInstanceOutputLane, FeatureMultiInstanceOutputLane,
     FeaturePatternConstructionBinary64Lane, FeaturePatternTransformLane,
 };
+use crate::test_support::test_bytes::FIXED_LANE_BYTES;
 use crate::test_support::test_wire::assert_canonical_wire;
 use crate::test_support::test_wire::assert_rejects_edit;
 use cadmpeg_core::serde_erase::json;
@@ -188,17 +189,6 @@ fn pattern_string_bytes() -> Vec<u8> {
     b"\x66\x32\x03\x03A\0".to_vec()
 }
 
-fn pattern_fixed_bytes() -> Vec<u8> {
-    let mut bytes = vec![
-        0xff, 0x25, 0x25, 0x41, 0x00, 0x04, 0x01, 0x07, 0x01, 0xc0, 0x45, 0x10, 0x00, 0x80, 0x86,
-        0x02, 0x00, 0x01, 0x00,
-    ];
-    bytes.extend_from_slice(&[0x30, 0x40, 0, 0, 0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0xb0, 0xc0, 0, 0, 0, 0, 0, 0]);
-    bytes.push(0);
-    bytes
-}
-
 macro_rules! pattern_content_admit_test {
     ($name:ident, $bytes:expr, $route:path) => {
         #[test]
@@ -215,7 +205,7 @@ pattern_content_admit_test!(
 );
 pattern_content_admit_test!(
     pattern_fixed_route_admits_one_record,
-    pattern_fixed_bytes(),
+    FIXED_LANE_BYTES,
     PatternContentRoute::Fixed
 );
 
@@ -316,14 +306,12 @@ fn pattern_counted_references_preserve_wire_and_reject_token_disagreement() {
         json,
     );
     for raw in [vec![240, 2], vec![255], vec![240], vec![240, 1, 0]] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire["raw_object_indices"] =
-            cadmpeg_core::json!([cadmpeg_ir::native::bytes::NativeBytes::from(raw)]);
-        let error = json::from_value::<
-            crate::native::features::pattern::FeaturePatternCountedReferenceLane,
-        >(wire)
-        .unwrap_err();
-        assert!(error.to_string().contains("raw_object_indices"), "{error}");
+        assert_rejects_edit::<crate::native::features::pattern::FeaturePatternCountedReferenceLane>(
+            json,
+            "/raw_object_indices",
+            cadmpeg_core::json!([cadmpeg_ir::native::bytes::NativeBytes::from(raw)]),
+            "raw_object_indices",
+        );
     }
 }
 
@@ -345,10 +333,12 @@ fn pattern_transform_selectors_require_matching_compact_tokens() {
         ("raw_selectors", cadmpeg_core::json!(["900000"])),
         ("raw_selectors", cadmpeg_core::json!(["ff"])),
     ] {
-        let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-        malformed[field] = value;
-        let error = json::from_value::<FeaturePatternTransformLane>(malformed).unwrap_err();
-        assert!(error.to_string().contains("selectors"), "{error}");
+        assert_rejects_edit::<FeaturePatternTransformLane>(
+            json,
+            &format!("/{field}"),
+            value,
+            "selectors",
+        );
     }
 }
 
@@ -362,10 +352,12 @@ fn identical_instance_selectors_check_tokens_and_terminal_count_capacity() {
         ("raw_selectors", cadmpeg_core::json!(["900000"])),
         ("raw_selectors", cadmpeg_core::json!(["ff"])),
     ] {
-        let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-        malformed[field] = value;
-        let error = json::from_value::<FeatureIdenticalInstanceOutputLane>(malformed).unwrap_err();
-        assert!(error.to_string().contains("selectors"), "{error}");
+        assert_rejects_edit::<FeatureIdenticalInstanceOutputLane>(
+            json,
+            &format!("/{field}"),
+            value,
+            "selectors",
+        );
     }
     for count in [253, 254] {
         let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
@@ -409,10 +401,12 @@ fn multi_instance_groups_preserve_interleaving_and_reject_invalid_ordinals() {
             "trailing_object_indices",
         ),
     ] {
-        let mut malformed: serde_json::Value = serde_json::from_str(json).unwrap();
-        malformed[field] = value;
-        let error = json::from_value::<FeatureMultiInstanceOutputLane>(malformed).unwrap_err();
-        assert!(error.to_string().contains(error_field), "{error}");
+        assert_rejects_edit::<FeatureMultiInstanceOutputLane>(
+            json,
+            &format!("/{field}"),
+            value,
+            error_field,
+        );
     }
     let mut incomplete: serde_json::Value = serde_json::from_str(json).unwrap();
     incomplete["declared_count"] = cadmpeg_core::json!(4);

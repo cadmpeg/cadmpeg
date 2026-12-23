@@ -181,6 +181,7 @@ mod tests {
     use super::super::FeatureOperationBodyWrite;
     use super::BodyWriteWire;
     use crate::test_support::test_wire::assert_canonical_wire;
+    use crate::test_support::test_wire::assert_rejects_edit;
     use crate::test_support::test_wire::with_member;
     use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
@@ -249,12 +250,12 @@ mod tests {
             ("byte_len", cadmpeg_core::json!(14)),
             ("source_offset", cadmpeg_core::json!(u64::MAX)),
         ] {
-            let mut invalid: serde_json::Value = serde_json::from_str(WIRE).unwrap();
-            invalid[field] = value;
-            assert!(json::from_value::<FeatureOperationBodyWrite>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains(field));
+            assert_rejects_edit::<FeatureOperationBodyWrite>(
+                WIRE,
+                &format!("/{field}"),
+                value,
+                field,
+            );
         }
     }
 }

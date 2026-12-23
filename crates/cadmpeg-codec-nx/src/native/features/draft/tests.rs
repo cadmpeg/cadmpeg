@@ -146,10 +146,12 @@ fn draft_identity_frame_derives_prefix_form_and_preserves_wire() {
             "payload_offset",
         ),
     ] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire[field] = value;
-        let error = json::from_value::<FeatureDraftConstructionIdentityFrame>(wire).unwrap_err();
-        assert!(error.to_string().contains(expected), "{error}");
+        assert_rejects_edit::<FeatureDraftConstructionIdentityFrame>(
+            json,
+            &format!("/{field}"),
+            value,
+            expected,
+        );
     }
 }
 

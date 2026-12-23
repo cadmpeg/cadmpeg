@@ -729,6 +729,15 @@ mod tests {
         }
     }
 
+    /// The container yields no component, prototype, or occurrence.
+    #[track_caller]
+    fn assert_no_roster(container: &Container) {
+        assert_eq!(
+            fast_load_component_roster(container).unwrap(),
+            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
+        );
+    }
+
     #[test]
     fn extracts_repeated_component_occurrences() {
         let container = container(payload(&["plate", "bolt", "nut"], &[1, 2, 2, 3]));
@@ -842,19 +851,13 @@ mod tests {
     #[test]
     fn rejects_unknown_occurrence_lane_form_atomically() {
         let bytes = payload_with_occurrence_lane(&["plate"], &[1], 2, b"9");
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container(bytes));
     }
 
     #[test]
     fn rejects_unknown_occurrence_marker_atomically() {
         let bytes = payload_with_occurrence_lane(&["plate"], &[1], 0, b"7");
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container(bytes));
     }
 
     #[test]
@@ -894,20 +897,14 @@ mod tests {
     #[test]
     fn rejects_out_of_range_prototype_index_atomically() {
         let container = container(payload(&["plate"], &[1, 2]));
-        assert_eq!(
-            fast_load_component_roster(&container).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container);
     }
 
     #[test]
     fn rejects_mismatched_envelope_length_atomically() {
         let mut container = container(payload(&["plate"], &[1]));
         container.data.to_mut()[11] += 1;
-        assert_eq!(
-            fast_load_component_roster(&container).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container);
     }
 
     #[test]
@@ -917,10 +914,7 @@ mod tests {
         let offset =
             rfind(&bytes, &count_frame).expect("fixture contains terminal occurrence count");
         bytes[offset + 1] = 2;
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container(bytes));
     }
 
     #[test]
@@ -928,10 +922,7 @@ mod tests {
         let mut bytes = payload(&["plate"], &[1]);
         let terminator = find(&bytes, b"MODEL").expect("fixture contains MODEL") + 5;
         bytes[terminator] = b'X';
-        assert_eq!(
-            fast_load_component_roster(&container(bytes)).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container(bytes));
     }
 
     #[test]
@@ -939,10 +930,7 @@ mod tests {
         let mut first = payload(&["plate"], &[1]);
         first.extend(payload(&["bolt"], &[1]));
         let container = container(first);
-        assert_eq!(
-            fast_load_component_roster(&container).unwrap(),
-            (Vec::new(), Vec::new(), FastLoadOccurrences::default())
-        );
+        assert_no_roster(&container);
     }
 
     #[test]

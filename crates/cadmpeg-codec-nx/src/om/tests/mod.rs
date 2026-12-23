@@ -25,6 +25,31 @@ pub(super) fn with_payload<'a>(
     .unwrap()
 }
 
+fn operation_labels(bytes: &[u8], base_offset: usize) -> Vec<crate::om::OperationLabel<'_>> {
+    {
+        crate::om::operation_labels(
+            bytes,
+            base_offset,
+            &crate::om::validated_operation_headers(bytes, base_offset),
+        )
+    }
+}
+
+fn operation_records_with_labels_and_ordinals<'a>(
+    bytes: &'a [u8],
+    base_offset: usize,
+    labels: &[crate::om::OperationLabel<'a>],
+) -> Vec<(usize, crate::om::operation_record::OperationRecord<'a>)> {
+    {
+        crate::om::operation_records_with_labels_and_ordinals(
+            bytes,
+            base_offset,
+            &crate::om::validated_operation_headers(bytes, base_offset),
+            labels,
+        )
+    }
+}
+
 /// `admits` refuses `classes` when any one definition in `required` is renamed.
 #[track_caller]
 pub(super) fn assert_classes_required(

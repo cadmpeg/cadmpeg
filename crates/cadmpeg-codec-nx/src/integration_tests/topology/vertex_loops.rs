@@ -2,6 +2,7 @@
 //! Vertex loops of NX faces: the vertex boundary a resolved vertex-loop FIN
 //! states, and the loss and give-ups of one whose VERTEX does not resolve.
 
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 
 use super::{FaceLoopFailure, Graph, Node, NodeKind};
@@ -63,9 +64,7 @@ fn vertex_loop_fin_emits_a_vertex_boundary_beside_the_ring_loop() {
         .losses
         .iter()
         .any(|loss| loss.code == NxLossCode::TopologyVertexLoopUnresolved.kind()));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -127,9 +126,7 @@ fn an_unresolved_vertex_loop_is_omitted_and_its_face_is_kept() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -162,9 +159,7 @@ fn a_face_keeps_its_ring_loop_when_its_vertex_loop_is_unresolved() {
         .shells
         .iter()
         .any(|shell| shell.id.as_str() == "nx:s0:shell#3"));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]

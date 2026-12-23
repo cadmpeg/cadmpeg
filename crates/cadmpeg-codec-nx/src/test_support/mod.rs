@@ -65,6 +65,28 @@ pub(crate) fn type_definitions<'a>(
         .collect()
 }
 
+/// One-byte data blocks of the first OM store, each at its ordinal offset.
+pub(crate) fn placeholder_data_blocks(
+    ordinals: std::ops::RangeInclusive<u32>,
+) -> std::collections::BTreeMap<String, (&'static [u8], u64)> {
+    ordinals
+        .map(|ordinal| {
+            (
+                format!("nx:om-data-blocks-0:block#{ordinal}"),
+                (b"A".as_slice(), u64::from(ordinal)),
+            )
+        })
+        .collect()
+}
+
+/// Assert that `ir` passes the neutral model check.
+#[track_caller]
+pub(crate) fn assert_valid_ir(ir: &cadmpeg_ir::CadIr) {
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
+    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+}
+
 /// The findings of the NX native check on `ir`, without source fidelity.
 #[track_caller]
 pub(crate) fn native_findings(
@@ -78,6 +100,23 @@ pub(crate) fn native_findings(
         None,
     )
     .expect("native check runs")
+}
+
+/// The identifiers a loss message lists between `opening` and `]`.
+pub(crate) fn listed_ids<'a>(
+    loss: &'a cadmpeg_ir::report::loss::LossNote,
+    opening: &str,
+) -> Vec<&'a str> {
+    loss.message
+        .split_once(opening)
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .map(|(ids, _)| ids.split(", ").filter(|id| !id.is_empty()).collect())
+        .unwrap_or_default()
+}
+
+/// The native findings for `ir` under a default decode context.
+pub(crate) fn validate_native(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
+    with_decode_context(|ctx| native_findings(ctx, ir))
 }
 
 /// Make `records` the NX arena `arena` of `ir`.

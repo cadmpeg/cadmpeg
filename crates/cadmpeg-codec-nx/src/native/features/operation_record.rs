@@ -195,6 +195,7 @@ mod tests {
     use crate::test_support::native_findings;
     use crate::test_support::set_nx_arena;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_rejects_edit;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
@@ -213,12 +214,12 @@ mod tests {
                 ("payload_byte_len", u64::MAX),
                 ("source_offset", 121),
             ] {
-                let mut invalid: serde_json::Value = serde_json::from_str(&wire).unwrap();
-                invalid[field] = cadmpeg_core::json!(value);
-                assert!(json::from_value::<FeatureOperationRecord>(invalid)
-                    .unwrap_err()
-                    .to_string()
-                    .contains(field));
+                assert_rejects_edit::<FeatureOperationRecord>(
+                    &wire,
+                    &format!("/{field}"),
+                    cadmpeg_core::json!(value),
+                    field,
+                );
             }
         }
     }

@@ -2,8 +2,8 @@
 //! Decode-owner unit tests.
 
 use super::{
-    assert_neutral_model_is_valid, decode_two_support_ext11_intersection, edit_support_sides,
-    support_sides, two_point_chart_request,
+    assert_valid_ir, decode_two_support_ext11_intersection, edit_support_sides, support_sides,
+    two_point_chart_request,
 };
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
@@ -48,7 +48,7 @@ fn a_support_lane_whose_solved_value_equals_the_null_value_is_complete() {
                 });
             });
         });
-        let stated_lane = support_sides(&result)[0].pcurve.clone();
+        let stated_lane = support_sides(result.ir())[0].pcurve.clone();
         let pending = two_point_chart_request(&result, SerializedSupportUv::default());
 
         cadmpeg_parasolid::xt::carrier::support_uv::complete_support_uv(
@@ -59,7 +59,7 @@ fn a_support_lane_whose_solved_value_equals_the_null_value_is_complete() {
         .unwrap();
 
         assert!(stated_lane.is_some());
-        assert_eq!(support_sides(&result)[0].pcurve, stated_lane);
+        assert_eq!(support_sides(result.ir())[0].pcurve, stated_lane);
     });
 }
 
@@ -94,6 +94,6 @@ fn analytic_uv_completion_replaces_a_finite_mismatched_support_lane() {
         )
         .unwrap();
 
-        assert_neutral_model_is_valid(&result);
+        assert_valid_ir(result.ir());
     });
 }

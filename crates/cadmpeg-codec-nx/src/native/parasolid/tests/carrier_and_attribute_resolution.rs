@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::parasolid::ParasolidOffsetSurfaceRecord;
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 use crate::test_support::test_bytes::put_ref;
@@ -189,9 +190,7 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
                 &carrier.geometry,
                 SurfaceGeometry::Procedural { construction, .. } if construction == &procedural.id
             ));
-            assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-                .expect("validate the neutral model")
-                .is_ok());
+            assert_valid_ir(result.ir());
         }
     }
 }
@@ -215,9 +214,7 @@ fn decode_resolves_surface_curve_to_its_basis_curve() {
         result.ir().geometry.edges[0].curve(),
         Some(&result.ir().geometry.curves[0].id)
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -275,9 +272,7 @@ fn decode_emits_rolling_ball_blend_surface() {
             .map(|association| association.object_id.as_str()),
         Some(records[0].id.as_str())
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -323,9 +318,7 @@ fn decode_preserves_intersection_curve_as_connected_carrier() {
         loss.code.category() == LossCategory::Geometry
             && loss.message.starts_with("1 surface-intersection record(s)")
     }));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -344,9 +337,7 @@ fn decode_does_not_materialize_unanchored_delta_intersection_payload() {
         "parasolid_intersection_records",
     );
     assert!(records.is_empty());
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .unwrap()
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -453,9 +444,7 @@ fn decode_emits_charted_surface_intersection_construction() {
         loss.code.category() == LossCategory::Geometry
             && loss.message.contains("surface-intersection record(s)")
     }));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -506,9 +495,7 @@ fn decode_resolves_trimmed_edge_to_its_basis_curve_and_range() {
     assert_eq!(records[0].state.basis(), 9);
     assert_eq!(records[0].state.points(), [[0.0; 3]; 2]);
     assert_eq!(records[0].state.parameters(), [0.000_25, 0.000_75]);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]

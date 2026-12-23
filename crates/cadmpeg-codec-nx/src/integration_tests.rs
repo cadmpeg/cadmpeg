@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized NX PRT byte images.
 
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -96,8 +97,7 @@ fn decode_single_operation(label: &str, record: Vec<u8>) -> cadmpeg_ir::codec::D
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
+    assert_valid_ir(result.ir());
     assert!(result.ir().native.namespace_any("nx").is_some());
 }
 

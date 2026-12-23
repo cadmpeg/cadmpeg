@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the active-body selection.
 
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use std::collections::BTreeSet;
 
@@ -115,9 +116,7 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
         .points
         .iter()
         .any(|point| point.id == kept_vertex.point));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(&ir).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(&ir);
 }
 
 fn bodies(ids: &[&str]) -> Vec<BodyId> {

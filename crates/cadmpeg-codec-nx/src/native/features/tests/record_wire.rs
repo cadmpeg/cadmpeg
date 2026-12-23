@@ -778,12 +778,12 @@ fn operation_label_wire_preserves_nullable_header_tokens() {
             ("raw_object_indices", 3, cadmpeg_core::json!("f000")),
             ("raw_object_indices", 3, cadmpeg_core::json!("0000")),
         ] {
-            let mut invalid: serde_json::Value = serde_json::from_str(&wire).unwrap();
-            invalid[field][slot] = value;
-            assert!(json::from_value::<FeatureOperationLabel>(invalid)
-                .unwrap_err()
-                .to_string()
-                .contains("object_indices"));
+            assert_rejects_edit::<FeatureOperationLabel>(
+                &wire,
+                &format!("/{field}/{slot}"),
+                value,
+                "object_indices",
+            );
         }
     }
 }

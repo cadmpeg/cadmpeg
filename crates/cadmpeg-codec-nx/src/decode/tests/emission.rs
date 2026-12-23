@@ -2,6 +2,7 @@
 
 #![allow(clippy::default_trait_access)]
 
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
 use crate::test_support::test_bytes::fin_record;
@@ -313,9 +314,7 @@ fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
         .contains("closed-edge"));
     assert_eq!(result.ir().geometry.loops.len(), 1);
     assert_eq!(result.ir().geometry.coedges.len(), 1);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 fn decode_with_null_vertex_fin(mut stream: Vec<u8>) -> cadmpeg_ir::document::CadIr {
@@ -340,9 +339,7 @@ fn closed_null_vertex_edges_on_circles_and_ellipses_run_one_full_turn() {
             edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
             Some([0.0, std::f64::consts::TAU])
         );
-        assert!(cadmpeg_ir::validate::validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .is_ok());
+        assert_valid_ir(&ir);
     }
 }
 
@@ -388,9 +385,7 @@ fn closed_null_vertex_edges_on_trimmed_circles_take_no_full_turn() {
         edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.0, std::f64::consts::TAU])
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(&ir);
 }
 
 fn vertex_position(
@@ -428,9 +423,7 @@ fn closed_null_vertex_edges_ending_at_a_partner_vertex_take_no_full_turn() {
         edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.0, std::f64::consts::TAU])
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(&ir);
 }
 
 #[test]
@@ -500,9 +493,7 @@ fn decode_aliases_partner_closed_null_vertex_fin_to_edge_start() {
         .contains("closed-edge"));
     assert_eq!(result.ir().geometry.loops.len(), 1);
     assert_eq!(result.ir().geometry.coedges.len(), 1);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -677,9 +668,7 @@ fn decode_does_not_attach_unreferenced_point_to_solid_topology() {
     assert_eq!(result.ir().geometry.vertices.len(), 1);
     assert_eq!(result.ir().geometry.shells[0].free_vertices().count(), 0);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -701,9 +690,7 @@ fn decode_retains_connected_topology_with_unknown_surface_carrier() {
         surface.geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
     ));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -728,9 +715,7 @@ fn decode_retains_unknown_non_null_edge_curve_carrier() {
         curve.geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
     ));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -764,9 +749,7 @@ fn decode_retains_native_carrierless_edge() {
     let edge = &result.ir().geometry.edges[0];
     assert_eq!(edge.curve(), None);
     assert_eq!(edge.param_range(), None);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -848,9 +831,7 @@ fn decode_attaches_rational_pcurve_through_surface_curve() {
             .collect::<Vec<_>>()),
         Some(vec![1.0, 2.0])
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("resource allocation did not fail")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -897,9 +878,7 @@ fn decode_does_not_attach_fin_pcurve_from_a_distinct_coincident_support() {
         // Equal geometry and endpoint incidence do not make distinct XT surface
         // identities the same FIN/FACE support.
         assert!(result.ir().geometry.coedges[0].pcurves.is_empty());
-        let validation = cadmpeg_ir::validate::validate_neutral(result.ir())
-            .expect("resource allocation did not fail");
-        assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+        assert_valid_ir(result.ir());
     }
 }
 
@@ -925,9 +904,7 @@ fn decode_assigns_descending_pcurve_trim_to_the_coedge_use() {
             .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
         Some([1.0, 0.0])
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -942,9 +919,7 @@ fn decode_omits_surface_curve_missing_tolerance_sentinel() {
     let result = decode_prt(prt_with_partition(&stream));
 
     assert_eq!(result.ir().geometry.pcurves[0].fit_tolerance(), None);
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -956,9 +931,7 @@ fn decode_rejects_overflowing_pcurve_parameter_conversion() {
     let result = decode_prt(prt_with_partition(&stream));
     assert!(result.ir().geometry.pcurves.is_empty());
     assert!(result.ir().geometry.coedges[0].pcurves.is_empty());
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
-        .expect("validate the neutral model")
-        .is_ok());
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -978,9 +951,7 @@ fn decode_preserves_multiple_shells_in_one_region() {
             .count(),
         1
     );
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -1293,9 +1264,7 @@ fn decode_emits_connected_primitive_brep() {
         loss.code == LossKind::shared(LossTaxonomy::AssemblyPlacementsNotTransferred)
             && loss.message.contains("Assembly occurrence placements")
     }));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -1470,15 +1439,17 @@ fn graph_reads_the_swept_surface_section_and_direction() {
     assert_eq!(swept[0].pos, 0);
 }
 
-#[test]
-fn graph_reads_a_full_revolution_spun_surface() {
+/// The graph of one spun surface whose first parameter bound is `first_bound`
+/// and whose other three bounds are missing.
+fn spun_surface_graph(first_bound: f64) -> cadmpeg_parasolid::xt::topology::Graph {
     let mut stream = record(68, 165);
     put_ref(&mut stream, 2, 11);
     stream[18] = b'+';
     put_ref(&mut stream, 19, 6);
     put_vec3(&mut stream, 21, [0.0, 0.0, 0.0]);
     put_vec3(&mut stream, 45, [0.0, 0.0, 1.0]);
-    for at in [69, 93, 117, 125] {
+    put_f64(&mut stream, 69, first_bound);
+    for at in [93, 117, 125] {
         put_f64(
             &mut stream,
             at,
@@ -1487,11 +1458,15 @@ fn graph_reads_a_full_revolution_spun_surface() {
     }
     put_vec3(&mut stream, 133, [1.0, 0.0, 0.0]);
     put_f64(&mut stream, 157, 0.5);
-
-    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+    cadmpeg_parasolid::xt::topology::Graph::parse(
         &stream,
         &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
-    );
+    )
+}
+
+#[test]
+fn graph_reads_a_full_revolution_spun_surface() {
+    let graph = spun_surface_graph(cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE);
     let spun = graph.spun_surfaces();
     assert_eq!(spun.len(), 1);
     assert_eq!(spun[0].xmt, 11);
@@ -1502,27 +1477,7 @@ fn graph_reads_a_full_revolution_spun_surface() {
 
 #[test]
 fn graph_reads_a_bounded_revolution_spun_surface() {
-    let mut stream = record(68, 165);
-    put_ref(&mut stream, 2, 11);
-    stream[18] = b'+';
-    put_ref(&mut stream, 19, 6);
-    put_vec3(&mut stream, 21, [0.0, 0.0, 0.0]);
-    put_vec3(&mut stream, 45, [0.0, 0.0, 1.0]);
-    put_f64(&mut stream, 69, 0.25);
-    for at in [93, 117, 125] {
-        put_f64(
-            &mut stream,
-            at,
-            cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
-        );
-    }
-    put_vec3(&mut stream, 133, [1.0, 0.0, 0.0]);
-    put_f64(&mut stream, 157, 0.5);
-
-    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
-        &stream,
-        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
-    );
+    let graph = spun_surface_graph(0.25);
     let spun = graph.spun_surfaces();
     assert_eq!(spun.len(), 1);
     assert!(!spun[0].full_revolution);

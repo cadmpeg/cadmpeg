@@ -370,16 +370,32 @@ pub(crate) fn prt_with_two_terminal_bodies() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-pub(crate) fn prt_with_two_bodies_and_rmfastload() -> Vec<u8> {
+/// A part whose offset-only indexed section ends with `tail`.
+pub(crate) fn prt_with_indexed_section_tail(tail: &[u8]) -> Vec<u8> {
+    let mut section = super::test_om::offset_only_indexed_om_section();
+    section.extend_from_slice(tail);
+    let index_start = 8 + 1 + b"UGS::ModlFeature".len() + 1;
+    let end_at = index_start + 3 * 4;
+    let section_len = u32::try_from(section.len()).expect("test section length");
+    section[end_at..end_at + 4].copy_from_slice(&section_len.to_le_bytes());
+    prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)])
+}
+
+/// A part with two partition bodies and an `RMFastLoad` table of `object_ids`.
+fn two_body_prt_with_rmfastload(object_ids: impl IntoIterator<Item = u32>) -> Vec<u8> {
     let mut part_payload = zlib_compress(&many_face_partition_stream(1_000));
     part_payload.extend(zlib_compress(&many_face_partition_stream(2_000)));
     let mut rm_payload = b"UGS::Solid::Topol".to_vec();
-    append_rmfastload_table(&mut rm_payload, 1_000..1_050);
+    append_rmfastload_table(&mut rm_payload, object_ids);
 
     prt_with_named_payloads(&[
         ("/Root/UG_PART/UG_PART", part_payload),
         ("/Root/FastLoad/RMFastLoad", rm_payload),
     ])
+}
+
+pub(crate) fn prt_with_two_bodies_and_rmfastload() -> Vec<u8> {
+    two_body_prt_with_rmfastload(1_000..1_050)
 }
 
 /// Two partition streams whose bodies store `res_linear` (metres) `first` and
@@ -407,15 +423,7 @@ pub(crate) fn prt_with_rmfastload_over_resolutions(first: f64, second: f64) -> V
 }
 
 pub(crate) fn prt_with_two_active_bodies_and_rmfastload() -> Vec<u8> {
-    let mut part_payload = zlib_compress(&many_face_partition_stream(1_000));
-    part_payload.extend(zlib_compress(&many_face_partition_stream(2_000)));
-    let mut rm_payload = b"UGS::Solid::Topol".to_vec();
-    append_rmfastload_table(&mut rm_payload, (1_000..1_050).chain(2_000..2_050));
-
-    prt_with_named_payloads(&[
-        ("/Root/UG_PART/UG_PART", part_payload),
-        ("/Root/FastLoad/RMFastLoad", rm_payload),
-    ])
+    two_body_prt_with_rmfastload((1_000..1_050).chain(2_000..2_050))
 }
 
 pub(crate) fn prt_with_missing_active_body_record() -> Vec<u8> {

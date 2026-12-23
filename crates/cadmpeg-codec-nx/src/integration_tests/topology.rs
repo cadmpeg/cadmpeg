@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::test_bytes::face_record;
 use crate::test_support::test_bytes::fin_record;
@@ -61,9 +62,7 @@ fn topology_retains_shell_body_identity_without_body_record() {
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.bodies[0].id.as_str(), "nx:s0:body#2");
     assert_eq!(result.ir().geometry.faces.len(), 1);
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -92,9 +91,7 @@ fn topology_accepts_complete_fixed_nodes_across_the_u32_identifier_domain() {
     let result = decode_prt(prt_with_partition(&stream));
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.faces.len(), 1);
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -170,9 +167,7 @@ fn topology_accepts_cached_last_face_and_implicit_region_identity() {
         "nx:s0:region#12"
     );
     assert_eq!(result.ir().geometry.faces.len(), 2);
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]

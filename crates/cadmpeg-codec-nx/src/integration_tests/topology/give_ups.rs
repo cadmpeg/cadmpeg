@@ -3,6 +3,7 @@
 //! stream, or a FACE, LOOP, or EDGE under its own record id, and the records
 //! that need them are named in that charge.
 
+use crate::test_support::listed_ids;
 use cadmpeg_core::bytes::find;
 use std::io::Cursor;
 
@@ -78,24 +79,6 @@ fn record_charge<'l>(losses: &'l [LossNote], id: &str) -> &'l LossNote {
         .unwrap_or_else(|| panic!("the record {id} is given up by its id: {losses:#?}"))
 }
 
-/// The ids a charge names as dropped with its record.
-fn dropped(loss: &LossNote) -> Vec<&str> {
-    loss.message
-        .split_once("dropped=[")
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(ids, _)| ids.split(", ").filter(|id| !id.is_empty()).collect())
-        .unwrap_or_default()
-}
-
-/// The ids a charge marks.
-fn marked(loss: &LossNote) -> Vec<&str> {
-    loss.message
-        .split_once("marked=[")
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(ids, _)| ids.split(", ").filter(|id| !id.is_empty()).collect())
-        .unwrap_or_default()
-}
-
 fn has_id<T: AsRef<str>>(ids: impl IntoIterator<Item = T>, id: &str) -> bool {
     ids.into_iter().any(|candidate| candidate.as_ref() == id)
 }
@@ -123,11 +106,15 @@ fn a_vertex_whose_point_does_not_resolve_is_given_up_with_the_records_that_need_
     ));
     let charge = part_charge(&result.report().losses, vertex);
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         ["nx:s0:edge#8", "nx:s0:fin#7", "nx:s0:loop#5"],
         "{charge:#?}"
     );
-    assert_eq!(marked(charge), ["nx:s0:face#4"], "{charge:#?}");
+    assert_eq!(
+        listed_ids(charge, "marked=["),
+        ["nx:s0:face#4"],
+        "{charge:#?}"
+    );
 
     let pinned = decode_with(&stream, true).expect("a pinned decode accepts the give-up");
     part_charge(&pinned.report().losses, vertex);
@@ -142,7 +129,7 @@ fn an_edge_whose_fin_does_not_resolve_is_given_up_with_its_loop_fin_and_vertex()
     let result = decode(&stream);
     let charge = record_charge(&result.report().losses, "nx:s0:edge#8");
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         ["nx:s0:fin#7", "nx:s0:loop#5", "nx:s0:vertex#10"],
         "{charge:#?}"
     );
@@ -188,7 +175,7 @@ fn a_face_with_no_surface_in_a_kept_shell_is_given_up_with_its_loop() {
     ));
     let charge = record_charge(&result.report().losses, "nx:s0:face#14");
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         ["nx:s0:edge#17", "nx:s0:fin#16", "nx:s0:loop#15"],
         "{charge:#?}"
     );
@@ -217,7 +204,7 @@ fn a_shell_whose_region_another_body_owns_is_given_up_with_its_body_and_faces() 
     ));
     let charge = part_charge(&result.report().losses, shell);
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         [
             "nx:s0:body#20",
             "nx:s0:edge#17",
@@ -281,11 +268,15 @@ fn the_loops_of_a_face_whose_loop_chain_does_not_resolve_are_given_up_with_their
     assert!(model.edges.is_empty());
     let charge = record_charge(&result.report().losses, "nx:s0:loop#5");
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         ["nx:s0:edge#8", "nx:s0:fin#7", "nx:s0:vertex#10"],
         "{charge:#?}"
     );
-    assert_eq!(marked(charge), ["nx:s0:face#4"], "{charge:#?}");
+    assert_eq!(
+        listed_ids(charge, "marked=["),
+        ["nx:s0:face#4"],
+        "{charge:#?}"
+    );
 
     let pinned = decode_with(&stream, true).expect("a pinned decode accepts the give-up");
     record_charge(&pinned.report().losses, "nx:s0:loop#5");
@@ -320,7 +311,7 @@ fn a_vertex_whose_point_the_primary_framing_refuses_is_dropped_with_the_point() 
     let losses = &result.report().losses;
     let charge = part_charge(losses, point);
     assert_eq!(
-        dropped(charge),
+        listed_ids(charge, "dropped=["),
         [
             "nx:s0:edge#8",
             "nx:s0:fin#7",
@@ -329,7 +320,11 @@ fn a_vertex_whose_point_the_primary_framing_refuses_is_dropped_with_the_point() 
         ],
         "{charge:#?}"
     );
-    assert_eq!(marked(charge), ["nx:s0:face#4"], "{charge:#?}");
+    assert_eq!(
+        listed_ids(charge, "marked=["),
+        ["nx:s0:face#4"],
+        "{charge:#?}"
+    );
     assert!(
         !losses.iter().any(|loss| is_part_charge(loss, vertex)),
         "{losses:#?}"

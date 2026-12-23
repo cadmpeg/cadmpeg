@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::assert_valid_ir;
 use crate::test_support::decode_prt;
 use crate::test_support::nx_arena;
+use crate::test_support::test_om::global_variable_expressions;
 use crate::test_support::test_om::offset_only_indexed_om_section;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_control;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_index_values;
@@ -12,6 +14,7 @@ use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_size_framed_om_section;
 use crate::test_support::test_wire::assert_canonical_wire;
+use crate::test_support::test_wire::assert_rejects_edit;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -374,22 +377,17 @@ fn control_form_wire_checks_nonempty_counts_and_derived_length() {
     let json = r#"{"id":"c","data_block":"b","kind":"zero_prefixed","value_count":2,"byte_len":8,"source_offset":0}"#;
     assert_canonical_wire::<super::DataBlockControlForm>(json);
     for (field, invalid) in [("value_count", 0), ("byte_len", 0), ("byte_len", 7)] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire[field] = invalid.into();
-        assert!(json::from_value::<super::DataBlockControlForm>(wire)
-            .unwrap_err()
-            .to_string()
-            .contains(field));
+        assert_rejects_edit::<super::DataBlockControlForm>(
+            json,
+            &format!("/{field}"),
+            invalid,
+            field,
+        );
     }
     let json = r#"{"id":"c","data_block":"b","kind":"product_anchored","value_count":2,"byte_len":1,"source_offset":0}"#;
     assert_canonical_wire::<super::DataBlockControlForm>(json);
     for field in ["value_count", "byte_len"] {
-        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
-        wire[field] = 0.into();
-        assert!(json::from_value::<super::DataBlockControlForm>(wire)
-            .unwrap_err()
-            .to_string()
-            .contains(field));
+        assert_rejects_edit::<super::DataBlockControlForm>(json, &format!("/{field}"), 0, field);
     }
 }
 
@@ -500,14 +498,7 @@ fn offset_store_class_identities_span_ordered_registries() {
 #[test]
 fn om_numeric_expression_retains_formula_without_literal_value() {
     let text = b"(Number [mm]) p9: p2 * 2 + p7_radius; ";
-    let mut bytes = b"hostglobalvariables".to_vec();
-    bytes.extend_from_slice(&[
-        0x99,
-        0x04,
-        u8::try_from(text.len() + 2).expect("fixture value fits u8"),
-    ]);
-    bytes.extend_from_slice(text);
-    bytes.push(0);
+    let bytes = global_variable_expressions(&[text]);
 
     let expressions = crate::om::numeric_expressions(&bytes);
     assert_eq!(expressions.len(), 1);
@@ -670,9 +661,7 @@ fn decode_retains_typed_nx_numeric_expression() {
             .map(cadmpeg_ir::ids::Identity::as_str),
         Some(expressions[0].id.as_str())
     );
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]
@@ -880,9 +869,7 @@ fn decode_retains_nx_arrangement_configurations() {
     let mut duplicate = attributes.clone();
     duplicate.push(attributes[0].clone());
     assert!(super::configuration_attribute_uses(&configurations, &duplicate).is_empty());
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert_valid_ir(result.ir());
 }
 
 #[test]

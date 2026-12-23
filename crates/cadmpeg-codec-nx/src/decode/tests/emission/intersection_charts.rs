@@ -305,9 +305,9 @@ fn opposite_intersection_chart_transfer_fails_closed_at_sample_budget() {
     });
 }
 
-#[test]
-fn opposite_intersection_blend_contact_transfers_many_candidates_within_budget() {
-    const CONTACT_FIT_TOLERANCE: f64 = 1.0e-8;
+/// Transfers 300 candidates and expects each to gain its opposite pcurve.
+#[track_caller]
+fn assert_all_candidates_transfer(fit_tolerance: f64, contact_chart: bool) {
     const CANDIDATE_COUNT: usize = 300;
 
     crate::test_support::with_decode_context(|geometry_ctx| {
@@ -321,13 +321,14 @@ fn opposite_intersection_blend_contact_transfers_many_candidates_within_budget()
         let mut ir = blend_contact_transfer_fixture(
             CANDIDATE_COUNT,
             &source_pcurve,
-            CONTACT_FIT_TOLERANCE,
-            true,
+            fit_tolerance,
+            contact_chart,
         );
 
         cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
-            &mut ir,)
+            &mut ir,
+        )
         .unwrap();
 
         assert!(ir.geometry.procedural_curves[1..].iter().all(|procedural| {
@@ -338,6 +339,13 @@ fn opposite_intersection_blend_contact_transfers_many_candidates_within_budget()
             context.sides()[1].pcurve.is_some()
         }));
     });
+}
+
+#[test]
+fn opposite_intersection_blend_contact_transfers_many_candidates_within_budget() {
+    const CONTACT_FIT_TOLERANCE: f64 = 1.0e-8;
+
+    assert_all_candidates_transfer(CONTACT_FIT_TOLERANCE, true);
 }
 
 #[test]
@@ -404,36 +412,8 @@ fn opposite_intersection_blend_contact_keeps_adaptive_fit_certification() {
 #[test]
 fn opposite_intersection_complete_blend_boundary_transfers_many_candidates_without_contact_chart() {
     const BLEND_BOUNDARY_FIT_TOLERANCE: f64 = 1.0e-8;
-    const CANDIDATE_COUNT: usize = 300;
 
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        let source_pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            )
-            .unwrap(),
-        );
-        let mut ir = blend_contact_transfer_fixture(
-            CANDIDATE_COUNT,
-            &source_pcurve,
-            BLEND_BOUNDARY_FIT_TOLERANCE,
-            false,
-        );
-
-        cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
-            geometry_ctx,
-            &mut ir,)
-        .unwrap();
-
-        assert!(ir.geometry.procedural_curves[1..].iter().all(|procedural| {
-            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
-            else {
-                return false;
-            };
-            context.sides()[1].pcurve.is_some()
-        }));
-    });
+    assert_all_candidates_transfer(BLEND_BOUNDARY_FIT_TOLERANCE, false);
 }
 
 #[test]
