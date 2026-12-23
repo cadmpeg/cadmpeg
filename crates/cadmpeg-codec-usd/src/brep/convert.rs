@@ -1258,16 +1258,6 @@ fn analytic_surface(
     Ok((nurbs, turns))
 }
 
-/// `record` as a curve of the NURBS helpers.
-fn helper<const N: usize>(record: &NurbsCurveRecord<N>) -> Option<super::nurbs::Nurbs<N>> {
-    Some(super::nurbs::Nurbs {
-        degree: record.order.checked_sub(1)?,
-        knots: record.knots.clone(),
-        points: record.points.clone(),
-        weights: record.weights.clone(),
-    })
-}
-
 /// The point at `t` of a NURBS curve record.
 pub(crate) fn evaluate<const N: usize>(curve: &NurbsCurveRecord<N>, t: f64) -> Option<[f64; N]> {
     super::nurbs::point_at(
@@ -1285,7 +1275,7 @@ pub(crate) fn segment<const N: usize>(
     start: f64,
     end: f64,
 ) -> Option<NurbsCurveRecord<N>> {
-    let part = helper(curve)?.segment(start, end)?;
+    let part = super::nurbs::Nurbs::from_record(curve)?.segment(start, end)?;
     Some(NurbsCurveRecord {
         order: part.degree + 1,
         points: part.points,
@@ -1975,7 +1965,7 @@ fn on_edge(
 ) -> bool {
     let build_seeds = || {
         let part = segment(curve, range[0], range[1]).or_else(|| Some(curve.clone()))?;
-        let edge = helper(&part)?;
+        let edge = super::nurbs::Nurbs::from_record(&part)?;
         edge.into_owned_seeds()
     };
     let owned_slot;

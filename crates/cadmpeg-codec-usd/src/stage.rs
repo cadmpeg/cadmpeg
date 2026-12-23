@@ -492,6 +492,12 @@ fn resolve_relative(anchor: &str, path: &str) -> String {
             break;
         }
     }
+    under_prim(&parts, rest)
+}
+
+/// The path of `rest`, a relative remainder, under the prim of the elements
+/// `parts`.
+pub(crate) fn under_prim(parts: &[&str], rest: &str) -> String {
     let base = format!("/{}", parts.join("/"));
     if rest.is_empty() {
         base

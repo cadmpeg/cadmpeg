@@ -5,34 +5,22 @@
 //! virtual dispatch while delegating float, integer, and string escaping
 //! directly to `serde_json::Serializer<&mut Vec<u8>>` for byte-exact parity.
 
+use std::convert::Infallible;
 use std::fmt;
 
 use serde::ser::{self, Error as _, Serialize, Serializer as _};
 
 use super::{SerAdapter, SerAdapterInner, SerError};
-use crate::finite_json::JsonFloats;
+use crate::finite_json::{line_break, JsonFloats};
 
 const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
 
-static LINE: [u8; 2 + 2 * 128] = {
-    let mut line = [b' '; 2 + 2 * 128];
-    line[0] = b',';
-    line[1] = b'\n';
-    line
-};
-
 #[inline]
 fn write_line(out: &mut Vec<u8>, level: usize, comma: bool) {
-    let start = usize::from(!comma);
-    let mut spaces = 2 * level;
-    let first = spaces.min(LINE.len() - 2);
-    out.extend_from_slice(&LINE[start..2 + first]);
-    spaces -= first;
-    while spaces > 0 {
-        let part = spaces.min(LINE.len() - 2);
-        out.extend_from_slice(&LINE[2..2 + part]);
-        spaces -= part;
-    }
+    let Ok(()) = line_break(level, comma, |part| {
+        out.extend_from_slice(part);
+        Ok::<(), Infallible>(())
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -205,101 +193,12 @@ impl PrettyVecRenderer {
         self.leave_depth();
     }
 
+    /// Writes a value that `serde_json` renders on one line.
     #[inline]
-    pub(crate) fn write_i8(&mut self, value: i8) -> Result<(), SerError> {
+    pub(crate) fn write_scalar<T: Serialize>(&mut self, value: T) -> Result<(), SerError> {
         self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_i8(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_i16(&mut self, value: i16) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_i16(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_i32(&mut self, value: i32) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_i32(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_i64(&mut self, value: i64) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_i64(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_i128(&mut self, value: i128) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_i128(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_u8(&mut self, value: u8) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_u8(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_u16(&mut self, value: u16) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_u16(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_u32(&mut self, value: u32) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_u32(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_u64(&mut self, value: u64) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_u64(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_u128(&mut self, value: u128) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_u128(value)
+        let res = value
+            .serialize(&mut serde_json::Serializer::new(&mut self.out))
             .map_err(|e| self.record_json_error(e));
         self.leave_depth();
         res
@@ -307,51 +206,21 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn write_f32(&mut self, value: f32) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = match self.floats {
-            JsonFloats::SerdeJson => serde_json::Serializer::new(&mut self.out)
-                .serialize_f32(value + 0.0)
-                .map_err(|e| self.record_json_error(e)),
-            JsonFloats::Value => serde_json::Serializer::new(&mut self.out)
-                .serialize_f64(f64::from(value) + 0.0)
-                .map_err(|e| self.record_json_error(e)),
-            JsonFloats::Canonical if value.is_finite() => {
-                serde_json::Serializer::new(&mut self.out)
-                    .serialize_f32(value + 0.0)
-                    .map_err(|e| self.record_json_error(e))
-            }
-            JsonFloats::Canonical => Err(self.refuse_float(f64::from(value))),
-        };
-        self.leave_depth();
-        res
+        match self.floats {
+            JsonFloats::Value => self.write_scalar(f64::from(value) + 0.0),
+            JsonFloats::Canonical if !value.is_finite() => Err(self.refuse_float(f64::from(value))),
+            JsonFloats::SerdeJson | JsonFloats::Canonical => self.write_scalar(value + 0.0),
+        }
     }
 
     #[inline]
     pub(crate) fn write_f64(&mut self, value: f64) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = match self.floats {
-            JsonFloats::SerdeJson | JsonFloats::Value => serde_json::Serializer::new(&mut self.out)
-                .serialize_f64(value + 0.0)
-                .map_err(|e| self.record_json_error(e)),
-            JsonFloats::Canonical if value.is_finite() => {
-                serde_json::Serializer::new(&mut self.out)
-                    .serialize_f64(value + 0.0)
-                    .map_err(|e| self.record_json_error(e))
+        match self.floats {
+            JsonFloats::Canonical if !value.is_finite() => Err(self.refuse_float(value)),
+            JsonFloats::SerdeJson | JsonFloats::Value | JsonFloats::Canonical => {
+                self.write_scalar(value + 0.0)
             }
-            JsonFloats::Canonical => Err(self.refuse_float(value)),
-        };
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_char(&mut self, value: char) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_char(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
+        }
     }
 
     #[inline]
@@ -375,7 +244,7 @@ impl PrettyVecRenderer {
         self.open_container(b'[');
         for &byte in value {
             self.begin_element();
-            if let Err(err) = self.write_u8(byte) {
+            if let Err(err) = self.write_scalar(byte) {
                 self.close_container(b']');
                 return Err(err);
             }
@@ -396,16 +265,6 @@ impl PrettyVecRenderer {
     pub(crate) fn write_some<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
         self.enter_depth();
         let res = self.serialize_nested(value);
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    pub(crate) fn write_unit_variant(&mut self, variant: &'static str) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .serialize_str(variant)
-            .map_err(|e| self.record_json_error(e));
         self.leave_depth();
         res
     }
@@ -593,15 +452,6 @@ impl PrettyMapKeySerializer<'_> {
         let err: serde_json::Error = ser::Error::custom("key must be a string");
         self.renderer.record_json_error(err)
     }
-
-    fn write_quoted_display(&mut self, value: impl fmt::Display) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.renderer.out)
-            .collect_str(&value)
-            .map_err(|e| self.renderer.record_json_error(e));
-        self.renderer.leave_depth();
-        res
-    }
 }
 
 impl ser::Serializer for PrettyMapKeySerializer<'_> {
@@ -615,48 +465,41 @@ impl ser::Serializer for PrettyMapKeySerializer<'_> {
     type SerializeStruct = ser::Impossible<(), SerError>;
     type SerializeStructVariant = ser::Impossible<(), SerError>;
 
-    fn serialize_bool(mut self, value: bool) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_bool(self, value: bool) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_i8(mut self, value: i8) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_i8(self, value: i8) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_i16(mut self, value: i16) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_i16(self, value: i16) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_i32(mut self, value: i32) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_i32(self, value: i32) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_i64(mut self, value: i64) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_i64(self, value: i64) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_i128(mut self, value: i128) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_i128(self, value: i128) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_u8(mut self, value: u8) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_u8(self, value: u8) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_u16(mut self, value: u16) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_u16(self, value: u16) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_u32(mut self, value: u32) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_u32(self, value: u32) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_u64(mut self, value: u64) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_u64(self, value: u64) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_u128(mut self, value: u128) -> Result<(), SerError> {
-        self.write_quoted_display(value)
+    fn serialize_u128(self, value: u128) -> Result<(), SerError> {
+        self.renderer.write_collect_str(&value)
     }
-    fn serialize_f32(mut self, value: f32) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let err = if self.renderer.floats == JsonFloats::Canonical && !value.is_finite() {
-            self.renderer.refuse_float(f64::from(value))
-        } else {
-            self.key_must_be_string()
-        };
-        self.renderer.leave_depth();
-        Err(err)
+    fn serialize_f32(self, value: f32) -> Result<(), SerError> {
+        self.serialize_f64(f64::from(value))
     }
     fn serialize_f64(mut self, value: f64) -> Result<(), SerError> {
         self.renderer.enter_depth();
@@ -669,15 +512,10 @@ impl ser::Serializer for PrettyMapKeySerializer<'_> {
         Err(err)
     }
     fn serialize_char(self, value: char) -> Result<(), SerError> {
-        self.renderer.write_char(value)
+        self.renderer.write_scalar(value)
     }
     fn serialize_str(self, value: &str) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.renderer.out)
-            .serialize_str(value)
-            .map_err(|e| self.renderer.record_json_error(e));
-        self.renderer.leave_depth();
-        res
+        self.renderer.write_scalar(value)
     }
     fn serialize_bytes(mut self, _value: &[u8]) -> Result<(), SerError> {
         Err(self.key_must_be_string())
@@ -705,19 +543,14 @@ impl ser::Serializer for PrettyMapKeySerializer<'_> {
         _variant_index: u32,
         variant: &'static str,
     ) -> Result<(), SerError> {
-        self.renderer.write_unit_variant(variant)
+        self.renderer.write_scalar(variant)
     }
     fn serialize_newtype_struct<T: ?Sized + Serialize>(
         self,
         _name: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let res = value.serialize(PrettyMapKeySerializer {
-            renderer: &mut *self.renderer,
-        });
-        self.renderer.leave_depth();
-        res
+        self.serialize_some(value)
     }
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         mut self,

@@ -67,7 +67,7 @@ pub(crate) fn inspect<'a>(
     let mut assets = BTreeMap::<String, BTreeSet<&'static str>>::new();
     collect_layer_assets(&layer, &mut assets);
     for prim in &layer.prims {
-        collect_prim_assets(prim, &mut assets);
+        prim.visit_metadata(&mut |metadata| collect_meta_assets(metadata, &mut assets));
     }
     let kind = match &source.package {
         Some(package) => {
@@ -191,26 +191,6 @@ fn collect_layer_assets(layer: &Layer, assets: &mut BTreeMap<String, BTreeSet<&'
                     .or_default()
                     .insert("subLayers");
             }
-        }
-    }
-}
-
-fn collect_prim_assets(prim: &PrimSpec, assets: &mut BTreeMap<String, BTreeSet<&'static str>>) {
-    collect_meta_assets(&prim.metadata, assets);
-    collect_body_assets(&prim.body, assets);
-}
-
-fn collect_body_assets(
-    body: &crate::text::syntax::PrimBody,
-    assets: &mut BTreeMap<String, BTreeSet<&'static str>>,
-) {
-    for child in &body.children {
-        collect_prim_assets(child, assets);
-    }
-    for set in &body.variant_sets {
-        for variant in &set.variants {
-            collect_meta_assets(&variant.metadata, assets);
-            collect_body_assets(&variant.body, assets);
         }
     }
 }

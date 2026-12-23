@@ -1207,21 +1207,8 @@ impl Builder<'_, '_, '_, '_> {
         let Some((path, outer)) = crate::schema::shading::direct_binding(prim) else {
             return Ok(());
         };
-        if prim
-            .relationship_targets("material:binding:preview")
-            .is_empty()
-        {
-            if let Some((preview, ancestor)) =
-                crate::schema::shading::inherited_preview(self.stage, prim)
-            {
-                self.tallies.binding_drops.insert(format!(
-                    "{}: material:binding {path}, preview {preview} from {ancestor} takes priority",
-                    prim.path
-                ));
-                if prim.in_instance.is_none() {
-                    return Ok(());
-                }
-            }
+        if self.preview_replaces(prim, &path) {
+            return Ok(());
         }
         let surface = match crate::schema::shading::material(self.stage, &path, &mut self.issues) {
             Bound::Surface(surface) => surface,
@@ -1232,17 +1219,57 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(());
             }
         };
-        let appearance = self.appearance(&surface)?;
-        self.ir.model.appearance_bindings.push(AppearanceBinding {
-            id: crate::ids::appearance_binding(&prim.path),
-            target: AppearanceTarget::Occurrence(crate::ids::occurrence(&prim.path)).into(),
-            appearance,
-            precedence: Some(if outer {
+        self.bind_surface(
+            &surface,
+            crate::ids::appearance_binding(&prim.path),
+            AppearanceTarget::Occurrence(crate::ids::occurrence(&prim.path)),
+            Some(if outer {
                 AppearancePrecedence::Outer
             } else {
                 AppearancePrecedence::Nearest
             }),
-            source_entity_id: Some(prim.path.clone()),
+            &prim.path,
+        )
+    }
+
+    /// Records an inherited preview binding that takes priority over
+    /// `target`, the direct binding of `prim`. Returns whether the direct
+    /// binding is then left out, which it is outside an instance.
+    fn preview_replaces(&mut self, prim: &Prim<'_>, target: &str) -> bool {
+        if !prim
+            .relationship_targets("material:binding:preview")
+            .is_empty()
+        {
+            return false;
+        }
+        let Some((preview, ancestor)) = crate::schema::shading::inherited_preview(self.stage, prim)
+        else {
+            return false;
+        };
+        self.tallies.binding_drops.insert(format!(
+            "{}: material:binding {target}, preview {preview} from {ancestor} takes priority",
+            prim.path
+        ));
+        prim.in_instance.is_none()
+    }
+
+    /// Binds the appearance of `surface` to `target` for the prim at
+    /// `source`.
+    fn bind_surface(
+        &mut self,
+        surface: &SurfaceShader,
+        id: cadmpeg_ir::ids::AppearanceBindingId,
+        target: AppearanceTarget,
+        precedence: Option<AppearancePrecedence>,
+        source: &str,
+    ) -> Result<(), CodecError> {
+        let appearance = self.appearance(surface)?;
+        self.ir.model.appearance_bindings.push(AppearanceBinding {
+            id,
+            target: target.into(),
+            appearance,
+            precedence,
+            source_entity_id: Some(source.to_owned()),
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -1276,20 +1303,8 @@ impl Builder<'_, '_, '_, '_> {
         let Some((target, _)) = crate::schema::shading::direct_binding(subset) else {
             return Ok(());
         };
-        if subset
-            .relationship_targets("material:binding:preview")
-            .is_empty()
-        {
-            if let Some((preview, ancestor)) =
-                crate::schema::shading::inherited_preview(self.stage, subset)
-            {
-                self.tallies.binding_drops.insert(format!(
-                    "{path}: material:binding {target}, preview {preview} from {ancestor} takes priority"
-                ));
-                if subset.in_instance.is_none() {
-                    return Ok(());
-                }
-            }
+        if self.preview_replaces(subset, &target) {
+            return Ok(());
         }
         let surface = match crate::schema::shading::material(self.stage, &target, &mut self.issues)
         {
@@ -1301,22 +1316,16 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(());
             }
         };
-        let appearance = self.appearance(&surface)?;
-        self.ir.model.appearance_bindings.push(AppearanceBinding {
-            id: crate::ids::subset_binding(key, path),
-            target: AppearanceTarget::TriangleGroup {
+        self.bind_surface(
+            &surface,
+            crate::ids::subset_binding(key, path),
+            AppearanceTarget::TriangleGroup {
                 tessellation: crate::ids::tessellation(key),
                 group: path.to_owned(),
-            }
-            .into(),
-            appearance,
-            precedence: None,
-            source_entity_id: Some(path.to_owned()),
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
-        self.admit("usd_appearance")
+            },
+            None,
+            path,
+        )
     }
 
     /// The MDL module of `surface`: the identity of the file it names, or

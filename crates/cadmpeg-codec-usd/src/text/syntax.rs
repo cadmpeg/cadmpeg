@@ -64,6 +64,27 @@ pub(crate) struct Variant {
     pub(crate) body: PrimBody,
 }
 
+impl PrimSpec {
+    /// Visits every metadata list of this prim, its descendants and their
+    /// variants, in source order of each body.
+    pub(crate) fn visit_metadata(&self, visit: &mut impl FnMut(&[MetaItem])) {
+        visit(&self.metadata);
+        self.body.visit_metadata(visit);
+    }
+}
+
+impl PrimBody {
+    fn visit_metadata(&self, visit: &mut impl FnMut(&[MetaItem])) {
+        for child in &self.children {
+            child.visit_metadata(visit);
+        }
+        for variant in self.variant_sets.iter().flat_map(|set| &set.variants) {
+            visit(&variant.metadata);
+            variant.body.visit_metadata(visit);
+        }
+    }
+}
+
 /// A list-operation prefix (§4.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ListOp {

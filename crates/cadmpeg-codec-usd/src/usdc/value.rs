@@ -12,7 +12,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::integers::{self, Width};
-use super::sections::{absolute, Structure, Version};
+use super::sections::{self, absolute, Structure, Version};
 use crate::text::syntax::{
     Dictionary, DictionaryEntry, DictionaryValue, ListOp, Number, Numbers, Packed, Reference, Value,
 };
@@ -363,11 +363,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
 
     /// Reads a `u64` count of elements of at least `size` bytes each.
     fn count(&self, view: &mut View<'_>, size: usize) -> Result<usize, CodecError> {
-        let value = view.req_u64_le()?;
-        let count = view
-            .counted(value, size)
-            .map(cadmpeg_core::decode::BoundedCount::get)
-            .ok_or_else(|| malformed("a count exceeds the layer"))?;
+        let count = sections::count(view, size, "a count exceeds the layer")?;
         self.charge(count)?;
         Ok(count)
     }
@@ -676,24 +672,15 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(out)
     }
 
-    fn tokens(&self, view: &mut View<'_>) -> Result<Vec<String>, CodecError> {
+    /// The texts that a vector of `u32` indices names through `text`.
+    fn indexed(
+        &self,
+        view: &mut View<'_>,
+        text: fn(&Self, u64) -> Result<String, CodecError>,
+    ) -> Result<Vec<String>, CodecError> {
         self.u32_vector(view)?
             .into_iter()
-            .map(|index| self.token(u64::from(index)))
-            .collect()
-    }
-
-    fn strings(&self, view: &mut View<'_>) -> Result<Vec<String>, CodecError> {
-        self.u32_vector(view)?
-            .into_iter()
-            .map(|index| self.string(u64::from(index)))
-            .collect()
-    }
-
-    fn paths(&self, view: &mut View<'_>) -> Result<Vec<String>, CodecError> {
-        self.u32_vector(view)?
-            .into_iter()
-            .map(|index| self.path(u64::from(index)))
+            .map(|index| text(self, u64::from(index)))
             .collect()
     }
 
@@ -895,8 +882,8 @@ impl<'s, 'a> Unpacker<'s, 'a> {
             31 if inlined => Datum::Dictionary(Dictionary::default()),
             31 => Datum::Dictionary(self.dictionary(&mut self.at(payload)?)?),
             32..=39 | 55 => Datum::ListOp(self.list_op(&mut self.at(payload)?, ty)?),
-            40 => Datum::Paths(self.paths(&mut self.at(payload)?)?),
-            41 => Datum::Tokens(self.tokens(&mut self.at(payload)?)?),
+            40 => Datum::Paths(self.indexed(&mut self.at(payload)?, Self::path)?),
+            41 => Datum::Tokens(self.indexed(&mut self.at(payload)?, Self::token)?),
             42 => Datum::Specifier(low),
             43 => Datum::Permission(low),
             44 if low == LEGACY_CONFIG_VARIABILITY => Datum::Variability(1),
@@ -932,7 +919,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::LayerOffsets(out)
             }
-            50 => Datum::Strings(self.strings(&mut self.at(payload)?)?),
+            50 => Datum::Strings(self.indexed(&mut self.at(payload)?, Self::string)?),
             51 => Datum::Block,
             52 | 53 => self.boxed_value(&mut self.at(payload)?)?,
             58 => {

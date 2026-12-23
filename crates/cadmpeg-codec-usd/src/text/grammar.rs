@@ -731,31 +731,29 @@ impl<'t> Parser<'_, '_, 't> {
     fn statement_sequence<T>(
         &mut self,
         close: u8,
-        mut item: impl FnMut(&mut Self) -> Parsed<T>,
+        item: impl FnMut(&mut Self) -> Parsed<T>,
     ) -> Parsed<Vec<T>> {
-        self.skip_multiline()?;
-        let mut items = Vec::new();
-        if self.peek() == Some(close) {
-            self.advance(1);
-            return Ok(items);
-        }
-        loop {
-            items.push(item(self)?);
-            let separated = self.statement_separator()?;
-            self.skip_multiline()?;
-            if self.eat(close) {
-                return Ok(items);
-            }
-            if !separated {
-                return self.fail("a line end or `;` between statements");
-            }
-        }
+        let missing = "a line end or `;` between statements";
+        self.separated_items(close, Self::statement_separator, missing, item)
     }
 
     /// A comma list of `item` up to `close`, inside an opened bracket (§3.4).
     fn comma_list<T>(
         &mut self,
         close: u8,
+        item: impl FnMut(&mut Self) -> Parsed<T>,
+    ) -> Parsed<Vec<T>> {
+        let missing = "`,` between list items";
+        self.separated_items(close, Self::list_separator, missing, item)
+    }
+
+    /// Items up to `close`, each pair divided by `separator`; the last item
+    /// may have one too.
+    fn separated_items<T>(
+        &mut self,
+        close: u8,
+        separator: fn(&mut Self) -> Parsed<bool>,
+        missing: &'static str,
         mut item: impl FnMut(&mut Self) -> Parsed<T>,
     ) -> Parsed<Vec<T>> {
         self.skip_multiline()?;
@@ -765,13 +763,13 @@ impl<'t> Parser<'_, '_, 't> {
         }
         loop {
             items.push(item(self)?);
-            let separated = self.list_separator()?;
+            let separated = separator(self)?;
             self.skip_multiline()?;
             if self.eat(close) {
                 return Ok(items);
             }
             if !separated {
-                return self.fail("`,` between list items");
+                return self.fail(missing);
             }
         }
     }
