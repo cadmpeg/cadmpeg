@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular patterns in the v11 design layer (§6.5).
 
+use cadmpeg_ir::design::construction::Construction;
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -20,7 +21,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::body::{construction, input, Source, MM_PER_CM};
+use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
 use super::pattern_layouts::{pattern, seeds};
 use crate::design::feature_project::pattern_seeds::{
@@ -502,7 +503,7 @@ fn run(
         .into_iter()
         .collect();
     Some(LinearRun {
-        direction: construction(inputs, direction),
+        direction: Construction::new(inputs, direction),
         run: PatternRun {
             spacing: if adjacent {
                 Spacing::Pitch {

@@ -2,9 +2,7 @@
 
 use cadmpeg_ir::design::options::NativeOptions;
 use std::collections::BTreeSet;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::modifiers::ToleranceModifier;
 use cadmpeg_ir::pmi::{
@@ -12,9 +10,9 @@ use cadmpeg_ir::pmi::{
     PmiValue,
 };
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::StepSchema;
 
 fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<ToleranceModifier>) -> PmiAnnotation {
     PmiAnnotation {
@@ -69,19 +67,11 @@ fn all_around_scope_round_trips_components_without_sibling_leakage() {
                 Vec::new(),
             ),
         ];
-        let mut output = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut output,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .expect("write scoped profiles");
+        let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
         assert!(!report
             .losses
             .iter()
             .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
-        let text = String::from_utf8(output).expect("STEP text");
         assert!(text.contains("ALL_AROUND_SHAPE_ASPECT("));
         assert!(!text.contains("GEOMETRIC_TOLERANCE_WITH_MODIFIERS(())"));
         let (exchange, _) =
@@ -105,9 +95,7 @@ fn all_around_scope_round_trips_components_without_sibling_leakage() {
             }
         }
         assert_eq!(members.len(), 2);
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(text), &DecodeOptions::default())
-            .expect("decode scoped profiles");
+        let decoded = decode_source(text);
         let faces = |name: &str| {
             let annotation = decoded
                 .ir()
@@ -157,21 +145,12 @@ fn all_around_scope_reports_an_insufficient_component_graph() {
         }],
         vec![ToleranceModifier::AllAround],
     )];
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("report unrepresentable scope");
+    let (output, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(report
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "pmi.all-around-components-unresolved"));
-    assert!(!String::from_utf8(output)
-        .expect("STEP text")
-        .contains("ALL_AROUND_SHAPE_ASPECT("));
+    assert!(!output.contains("ALL_AROUND_SHAPE_ASPECT("));
 }
 
 #[test]
@@ -204,21 +183,12 @@ fn independent_size_dimensions_keep_disjoint_geometric_targets() {
             source_settings: NativeOptions::new(),
         })
         .collect();
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (output, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(output);
     let targets = |name: &str| {
         decoded
             .ir()

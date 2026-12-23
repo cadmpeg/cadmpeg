@@ -1,15 +1,13 @@
 //! Construction-line endpoint resolution tests.
 
 use super::super::super::LEGACY_SKETCH_MARKER;
-use crate::records::{SketchInputEntity, SketchInputKind};
+use crate::records::SketchInputKind;
 use crate::resolved_features::endpoints::roster_curve_endpoint_markers;
+use crate::test_support::sketch_records::{lane_marker, marker_payload};
 
 #[test]
 fn compact_84_construction_line_prefers_points_and_accepts_one_curve_marker() {
-    let mut payload = vec![0; 84 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 84 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&2u16.to_le_bytes());
@@ -23,16 +21,7 @@ fn compact_84_construction_line_prefers_points_and_accepts_one_curve_marker() {
     payload[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     let entity = |id: &str, object_index, coordinates_m: Option<[f64; 2]>, kind| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(marker_id, marker_parent, 0, 0, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(object_index, None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, 0, kind, coordinates_m).with_test_identity(object_index, None)
     };
     let curve = entity("curve", Some(1), None, SketchInputKind::LineOrCircle);
     let point_impostor = entity(

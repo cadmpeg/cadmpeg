@@ -3,8 +3,8 @@
 
 use cadmpeg_test_support::EditableDecodeResult;
 
-use super::{assert_valid, decode};
-use crate::chunks::{ArchiveVersion, TCODE_CRC};
+use super::{assert_retained_object, assert_valid, decode_object};
+use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive as support;
 use crate::wire::Uuid;
 
@@ -46,43 +46,22 @@ fn future_userdata(archive: ArchiveVersion) -> Vec<u8> {
 }
 
 fn point_record(archive: ArchiveVersion, userdata: &[u8]) -> Vec<u8> {
-    let object_type =
-        crate::test_support::test_dump::short_chunk(archive, 0x8200_0071, POINT_OBJECT_TYPE);
-    let class_uuid = crate::test_support::test_dump::long_chunk(
+    crate::test_support::test_dump::object_record_with_class_userdata(
         archive,
-        0x0002_fffb,
-        &[
-            crate::test_support::test_dump::POINT_CLASS.as_slice(),
-            &crc32fast::hash(&crate::test_support::test_dump::POINT_CLASS).to_le_bytes(),
-        ]
-        .concat(),
-    );
-    let class_data = crate::test_support::test_dump::crc_chunk(
-        archive,
-        0x0002_fffc,
+        POINT_OBJECT_TYPE,
+        crate::test_support::test_dump::POINT_CLASS,
         &support::point_payload([1.0, 2.0, 3.0]),
-    );
-    let class_end = crate::test_support::test_dump::short_chunk(archive, 0x8002_7fff, 0);
-    let class = crate::test_support::test_dump::long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata.to_vec(), class_end].concat(),
-    );
-    let object_end = crate::test_support::test_dump::short_chunk(archive, 0x8200_007f, 0);
-    crate::test_support::test_dump::nested_crc_chunk(
-        archive,
-        0x2000_8070 | TCODE_CRC,
-        &[object_type, class, object_end].concat(),
+        userdata,
     )
 }
 
 fn assert_point_record(result: &EditableDecodeResult, record: &[u8]) {
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let retained = result
-        .source_fidelity()
-        .retained_record("rhino:object:record#000000")
-        .expect("unregistered userdata object record is retained");
-    assert_eq!(retained.data(), Some(record));
+    assert_retained_object(
+        result,
+        record,
+        "unregistered userdata object record is retained",
+    );
     assert_valid(result);
 }
 
@@ -90,11 +69,7 @@ fn assert_point_record(result: &EditableDecodeResult, record: &[u8]) {
 fn unregistered_class_userdata_retains_typed_point_and_complete_record() {
     let archive = ArchiveVersion::V5;
     let record = point_record(archive, &unknown_userdata(archive));
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
     assert_point_record(&result, &record);
 }
 
@@ -102,10 +77,6 @@ fn unregistered_class_userdata_retains_typed_point_and_complete_record() {
 fn future_generic_userdata_header_retains_typed_point_and_complete_record() {
     let archive = ArchiveVersion::V5;
     let record = point_record(archive, &future_userdata(archive));
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
     assert_point_record(&result, &record);
 }

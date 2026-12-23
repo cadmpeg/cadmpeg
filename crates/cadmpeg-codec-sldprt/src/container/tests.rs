@@ -492,6 +492,16 @@ fn explicit_source_index_conflict_with_manifest_partition_is_unresolved() {
     assert!(container::select_active_parasolid_site(&scan).is_none());
 }
 
+/// Asserts that no manifest in `source` names an active configuration and no Parasolid site is
+/// selected.
+#[track_caller]
+fn assert_no_manifest_activity(source: &[u8]) {
+    let scan = crate::test_support::container::scan(source);
+    assert_eq!(container::manifest_active_configuration(&scan), None);
+    assert_eq!(container::active_configuration_index(&scan), None);
+    assert!(container::select_active_parasolid_site(&scan).is_none());
+}
+
 #[test]
 fn non_unique_manifest_activity_does_not_select_one_of_multiple_partitions() {
     for manifest in [
@@ -500,10 +510,7 @@ fn non_unique_manifest_activity_does_not_select_one_of_multiple_partitions() {
     ] {
         let mut source = sldprt_with_colliding_sites();
         source.extend(make_block(0x43, "Contents/Features", manifest));
-        let scan = crate::test_support::container::scan(&source);
-        assert_eq!(container::manifest_active_configuration(&scan), None);
-        assert_eq!(container::active_configuration_index(&scan), None);
-        assert!(container::select_active_parasolid_site(&scan).is_none());
+        assert_no_manifest_activity(&source);
     }
 }
 
@@ -515,11 +522,7 @@ fn manifest_activity_is_read_only_from_the_features_stream() {
         "Contents/SolidWorks",
         br#"<swSolidWorks><swConfigurationList><swConfiguration swID="1" swMostRecentConfiguration="YES"/></swConfigurationList></swSolidWorks>"#,
     ));
-    let scan = crate::test_support::container::scan(&source);
-
-    assert_eq!(container::manifest_active_configuration(&scan), None);
-    assert_eq!(container::active_configuration_index(&scan), None);
-    assert!(container::select_active_parasolid_site(&scan).is_none());
+    assert_no_manifest_activity(&source);
 }
 
 const COMPLETE_CONFIGURATION_MANIFEST: &[u8] = br#"<swSolidWorks><swModel id="model" swConfigurationName="Second" swConfigurationId="1"/><swConfiguration swName="Second" swID="1" swModelRef="model" swMostRecentConfiguration="YES" swConfigurationNeedsUpdate="NO"/></swSolidWorks>"#;

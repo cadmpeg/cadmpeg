@@ -8,7 +8,7 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::design_facts::{rows, wire};
+use crate::test_support::design_facts::{rows, sole_operation, wire};
 use crate::test_support::ruled_surface_fixture::{f3d_with_ruled_surface, Controls};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
@@ -34,20 +34,13 @@ fn decoded(controls: Controls) -> (Value, bool) {
         "the generated design states no feature: {:#?}",
         result.report().losses
     );
-    let mut sweeps = rows(&ir["design"]["features"])
-        .iter()
-        .map(|feature| &feature["definition"]["operation"])
-        .filter(|operation| operation["kind"] == "implicit_sweep");
-    let sweep = sweeps
-        .next()
-        .unwrap_or_else(|| panic!("a ruled surface: {}", ir["design"]["features"]));
-    assert!(sweeps.next().is_none(), "one ruled surface");
+    let sweep = sole_operation(&ir, "implicit_sweep", &result.report().losses).clone();
     let assumed = result
         .report()
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::SurfaceRuledHeaderAssumed.kind());
-    (sweep["value"].clone(), assumed)
+    (sweep, assumed)
 }
 
 /// The relation to the support faces, the corners, and whether the opposite

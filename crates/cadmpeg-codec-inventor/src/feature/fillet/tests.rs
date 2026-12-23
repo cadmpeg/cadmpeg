@@ -3,6 +3,7 @@
 use super::*;
 use crate::feature::tests::{reference, reference_list, test_feature, test_property};
 use crate::pmdc::PmDcU32List;
+use crate::test_support::property_by_reference;
 
 pub(crate) fn fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     (
@@ -78,16 +79,9 @@ fn read<'a>(
     length: f64,
     corner: bool,
 ) -> Result<Vec<Operand<'a>>, NativeReason> {
-    operands(
-        source,
-        corner,
-        |r| {
-            properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        },
-        |_| Length::new(length),
-    )
+    operands(source, corner, property_by_reference(properties), |_| {
+        Length::new(length)
+    })
 }
 
 #[test]
@@ -106,16 +100,9 @@ fn fillet_operands_keep_each_constant_radius_edge_set() {
         }
     });
     properties.push(second);
-    let expected = operands(
-        &source,
-        false,
-        |r| {
-            properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        },
-        |r| Length::new(if r.index() == 50 { 2.0 } else { 3.0 }),
-    )
+    let expected = operands(&source, false, property_by_reference(&properties), |r| {
+        Length::new(if r.index() == 50 { 2.0 } else { 3.0 })
+    })
     .expect("two sets");
     assert_eq!(
         expected
@@ -359,26 +346,9 @@ fn read_two<'a>(
     source: &PmDcFeature,
     properties: &'a [PmDcFeatureProperty],
 ) -> Result<Vec<Operand<'a>>, NativeReason> {
-    operands(
-        source,
-        false,
-        |r| {
-            properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        },
-        |r| Length::new(if r.index() == 50 { 2.0 } else { 3.0 }),
-    )
-}
-
-fn property_at<'a>(
-    properties: &'a [PmDcFeatureProperty],
-) -> impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty> {
-    move |r| {
-        properties
-            .iter()
-            .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-    }
+    operands(source, false, property_by_reference(properties), |r| {
+        Length::new(if r.index() == 50 { 2.0 } else { 3.0 })
+    })
 }
 
 #[test]
@@ -387,7 +357,7 @@ fn fillet_operands_omit_an_edge_set_whose_items_are_all_empty() {
     let read = read_two(&source, &properties).expect("the first set closes the fillet");
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].radius.get(), 2.0);
-    assert_eq!(empty_sets(&source, property_at(&properties)), 1);
+    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 1);
 }
 
 #[test]
@@ -395,7 +365,7 @@ fn fillet_operands_keep_an_edge_set_with_listed_items() {
     let (source, properties) = two_set_fixture(&[vec![9]]);
     let read = read_two(&source, &properties).expect("two listed sets");
     assert_eq!(read.len(), 2);
-    assert_eq!(empty_sets(&source, property_at(&properties)), 0);
+    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 0);
 }
 
 #[test]
@@ -404,23 +374,24 @@ fn fillet_operands_keep_the_listed_items_of_a_partly_empty_set() {
     let (source, properties) = two_set_fixture(&[vec![9], vec![]]);
     let read = read_two(&source, &properties).expect("partly empty set");
     assert_eq!(read.len(), 2);
-    assert_eq!(empty_sets(&source, property_at(&properties)), 0);
+    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 0);
     assert_eq!(
-        listed_set_forms(&source, property_at(&properties)),
+        listed_set_forms(&source, property_by_reference(&properties)),
         vec![false, true]
     );
-    let collection = property_at(&properties)(reference(10)).expect("second edge collection");
+    let collection =
+        property_by_reference(&properties)(reference(10)).expect("second edge collection");
     assert_eq!(
         crate::feature::edge_selection::historical::listed_sources(
             collection,
-            property_at(&properties)
+            property_by_reference(&properties)
         ),
         Some(vec![(11, 9)])
     );
     assert_eq!(
         crate::feature::edge_selection::historical::selection_sources(
             collection,
-            property_at(&properties)
+            property_by_reference(&properties)
         ),
         None
     );
@@ -442,8 +413,8 @@ fn fillet_operands_refuse_a_fillet_without_listed_edges() {
         read_two(&source, &properties).err(),
         Some(NativeReason::EmptyItems)
     );
-    assert_eq!(empty_sets(&source, property_at(&properties)), 2);
-    assert!(listed_set_forms(&source, property_at(&properties)).is_empty());
+    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 2);
+    assert!(listed_set_forms(&source, property_by_reference(&properties)).is_empty());
 }
 
 #[test]
@@ -459,7 +430,7 @@ fn fillet_empty_edge_set_keeps_the_selection_and_radius_checks() {
         Some(NativeReason::Selection)
     );
     let (source, properties) = two_set_fixture(&[vec![]]);
-    let zero = operands(&source, false, property_at(&properties), |r| {
+    let zero = operands(&source, false, property_by_reference(&properties), |r| {
         Length::new(if r.index() == 50 { 2.0 } else { 0.0 })
     });
     assert_eq!(zero.err(), Some(NativeReason::Radius));
@@ -660,12 +631,7 @@ fn explicit_edge_controls_require_each_pinned_boolean_and_qualified_reference() 
         assert!(explicit_selection_controls(
             &inventory.features[0],
             !coupled,
-            |r| {
-                inventory
-                    .properties
-                    .iter()
-                    .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-            }
+            property_by_reference(&inventory.properties)
         ));
     }
     for position in [0, 1, 2, 4] {
@@ -684,12 +650,7 @@ fn explicit_edge_controls_require_each_pinned_boolean_and_qualified_reference() 
         assert!(!explicit_selection_controls(
             &inventory.features[0],
             false,
-            |r| {
-                inventory
-                    .properties
-                    .iter()
-                    .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-            }
+            property_by_reference(&inventory.properties)
         ));
     }
     let (mut inventory, _) =
@@ -708,12 +669,7 @@ fn explicit_edge_controls_require_each_pinned_boolean_and_qualified_reference() 
     assert!(!explicit_selection_controls(
         &inventory.features[0],
         false,
-        |r| {
-            inventory
-                .properties
-                .iter()
-                .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-        }
+        property_by_reference(&inventory.properties)
     ));
 }
 
@@ -741,10 +697,7 @@ fn legacy_normal_fillet_accepts_its_false_fifth_control() {
     assert!(explicit_selection_controls(
         &inventory.features[0],
         false,
-        |r| inventory
-            .properties
-            .iter()
-            .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
+        property_by_reference(&inventory.properties)
     ));
 }
 

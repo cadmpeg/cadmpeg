@@ -1,31 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Type 230 parameter-table boundary tests.
 
-use crate::parameter::tests::directory_target_with_form;
+use crate::parameter::tests::{directory_target_with_form, integer_parameter_record};
 use std::collections::BTreeMap;
 
-use super::{entity_primary_end, ParameterRecord, Token, TokenValue};
+use super::entity_primary_end;
 
 #[test]
 fn type230_form1_entity_table_boundary_follows_island_count() {
     let association = directory_target_with_form(1, 212, 0);
     let source = directory_target_with_form(3, 230, 1);
     let directory = BTreeMap::from([(1, &association), (3, &source)]);
-    let values = [230, 0, 2, 0, 0, 0, 1, 0, 1, 1, 1, 1, 0];
-    let record = ParameterRecord {
-        directory_sequence: 3,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values
-            .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
-            .collect(),
-        parameter_end: values.len(),
-        comment: Vec::new(),
-    };
+    let record = integer_parameter_record(3, &[230, 0, 2, 0, 0, 0, 1, 0, 1, 1, 1, 1, 0]);
 
     assert_eq!(entity_primary_end(&record, &directory), Some(10));
     let analysis = super::analyze_trailing_pointer_groups_for_global_table(

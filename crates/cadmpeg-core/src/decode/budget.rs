@@ -370,15 +370,9 @@ impl DecodeBudget {
         additional: u64,
         operation: &'static str,
     ) -> ResourceLimit {
-        self.refuse_resource(ResourceLimit {
-            scope: LimitScope::for_dimension(dimension),
-            dimension,
-            reason,
-            limit,
-            used,
-            additional,
-            operation,
-        })
+        self.refuse_resource(ResourceLimit::new(
+            dimension, reason, limit, used, additional, operation,
+        ))
     }
 
     /// Fuses the session with `resource` and returns it.

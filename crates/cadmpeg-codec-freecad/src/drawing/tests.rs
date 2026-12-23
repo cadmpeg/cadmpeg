@@ -6,7 +6,11 @@
 use cadmpeg_core::serde_erase::json;
 
 use crate::loss::FreecadLossCode;
-use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
+use crate::test_support::native_arena;
+use crate::test_support::test_archive::{
+    archive, archive_entries, assert_malformed_document, assert_valid_document, decode_document,
+    decode_entries,
+};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -83,13 +87,11 @@ pub(crate) fn recovers_techdraw_page_template_and_view_graph() {
   <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("page.svg", b"<svg/>"),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("TechDraw");
+    ])
+    .expect("TechDraw");
     let drawings = result
         .ir()
         .native
@@ -900,15 +902,7 @@ fn rejects_duplicate_drawing_carrier_values() {
 </Properties></Object></ObjectData></Document>"#,
     ];
     for document in documents {
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(document);
     }
 }
 
@@ -932,15 +926,7 @@ fn rejects_noncanonical_drawing_scalar_attributes() {
 </Properties></Object></ObjectData></Document>"#,
     ];
     for document in documents {
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(document);
     }
 }
 
@@ -979,19 +965,8 @@ fn retains_unknown_techdraw_runtime_types_only_in_native_records() {
  <Object name="Unknown"><Properties Count="0"/></Object>
  <Object name="Arch"><Properties Count="0"/></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("drawing registry");
-    let drawings = result
-        .ir()
-        .native
-        .namespace_any("fcstd")
-        .expect("native")
-        .arena_as::<crate::native::DrawingRecord>("drawings")
-        .expect("drawings");
+    let result = decode_document(document).expect("drawing registry");
+    let drawings = native_arena::<crate::native::DrawingRecord>(result.ir(), "drawings");
     assert_eq!(drawings.len(), 1);
     assert!(drawings[0].object.ends_with("#Arch"));
     assert_eq!(result.ir().model.drawings.len(), 1);
@@ -1013,15 +988,7 @@ fn rejects_wrong_drawing_carrier_types() {
 </Properties></Object></ObjectData></Document>"#,
     ];
     for document in documents {
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(document);
     }
 }
 
@@ -1045,15 +1012,7 @@ fn rejects_invalid_drawing_numeric_admission() {
 </Properties></Object></ObjectData></Document>"#,
     ];
     for document in documents {
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default(),
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(document);
     }
 }
 
@@ -1073,19 +1032,8 @@ fn decodes_python_page_kind_with_views_and_template() {
 <Object name="View"><Properties Count="0"/></Object>
 <Object name="Template"><Properties Count="0"/></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode Python page archive");
-    let drawings = result
-        .ir()
-        .native
-        .namespace_any("fcstd")
-        .expect("native namespace")
-        .arena_as::<crate::native::DrawingRecord>("drawings")
-        .expect("drawing records");
+    let result = decode_document(document).expect("decode Python page archive");
+    let drawings = native_arena::<crate::native::DrawingRecord>(result.ir(), "drawings");
     let page = drawings
         .iter()
         .find(|record| record.object == "fcstd:native:object#Page")
@@ -1175,12 +1123,7 @@ fn techdraw_persisted_curves_and_native_losses() {
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View"/></Objects><ObjectData Count="1"><Object name="View"><Properties Count="1"><Property name="CosmeticEdges" type="TechDraw::PropertyCosmeticEdgeList"><CosmeticEdgeList count="1">{edge}</CosmeticEdgeList></Property></Properties></Object></ObjectData></Document>"#
     );
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(&document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_document(&document).unwrap();
     let curves = drawing(&result, "View").curves();
     assert_eq!(curves.len(), 1);
     assert_eq!(
@@ -1200,12 +1143,7 @@ fn techdraw_persisted_curves_and_native_losses() {
         }
     );
     let unsupported = document.replace("Z=\"0\"", "Z=\"1\"");
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(&unsupported)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_document(&unsupported).unwrap();
     assert!(drawing(&result, "View").curves().is_empty());
     assert!(result
         .report()
@@ -1218,15 +1156,8 @@ fn techdraw_persisted_curves_and_native_losses() {
 fn techdraw_unknown_dimension_and_saved_shape_stay_native() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="2"><Property name="Type" type="App::PropertyEnumeration"><Integer value="99"/></Property><Property name="SavedGeometry" type="Part::PropertyTopoShapeList"><ShapeList count="1"><TopoShape file="saved.brp"/></ShapeList></Property></Properties></Object></ObjectData></Document>"#;
     let empty = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*";
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive_entries(&[
-                ("Document.xml", document.as_bytes()),
-                ("saved.brp", empty),
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result =
+        decode_entries(&[("Document.xml", document.as_bytes()), ("saved.brp", empty)]).unwrap();
     let (_, dimension) = crate::test_support::dimension(result.ir(), "Dimension");
     assert_eq!(
         json::to_value(dimension).expect("dimension"),
@@ -1274,12 +1205,7 @@ fn techdraw_circle_center_line_and_format_loss() {
     let document = format!(
         r##"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View"/></Objects><ObjectData Count="1"><Object name="View"><Properties Count="3"><Property name="CosmeticEdges" type="TechDraw::PropertyCosmeticEdgeList"><CosmeticEdgeList count="1">{circle}</CosmeticEdgeList></Property><Property name="CenterLines" type="TechDraw::PropertyCenterLineList"><CenterLineList count="1">{line}</CenterLineList></Property><Property name="GeomFormats" type="TechDraw::PropertyGeomFormatList"><GeomFormatList count="1"><GeomFormat type="TechDraw::GeomFormat"><GeomIndex value="1"/><Style value="1"/><Weight value="0.25"/><Color value="#000000"/><Visible value="1"/></GeomFormat></GeomFormatList></Property></Properties></Object></ObjectData></Document>"##
     );
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(&document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_document(&document).unwrap();
     let curves = drawing(&result, "View").curves();
     assert_eq!(curves.len(), 2);
     assert!(
@@ -1295,12 +1221,7 @@ fn techdraw_circle_center_line_and_format_loss() {
         .iter()
         .any(|loss| loss.code.local_code() == "drawing.geometry-format-not-transferred"));
     let adjusted = document.replace("HShift value=\"0\"", "HShift value=\"1\"");
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(&adjusted)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_document(&adjusted).unwrap();
     assert_eq!(drawing(&result, "View").curves().len(), 1);
     assert!(result
         .report()
@@ -1313,15 +1234,8 @@ fn techdraw_circle_center_line_and_format_loss() {
 fn techdraw_nonempty_saved_geometry_has_loss_without_inferred_value() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="1"><Property name="SavedGeometry" type="Part::PropertyTopoShapeList"><ShapeList count="1"><TopoShape file="saved.brp"/></ShapeList></Property></Properties></Object></ObjectData></Document>"#;
     let vertex = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 2 3 4 0 0 1001000 *\n+1 0 *";
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive_entries(&[
-                ("Document.xml", document.as_bytes()),
-                ("saved.brp", vertex),
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result =
+        decode_entries(&[("Document.xml", document.as_bytes()), ("saved.brp", vertex)]).unwrap();
     let (_, dimension) = crate::test_support::dimension(result.ir(), "Dimension");
     assert_eq!(dimension.nominal, None);
     assert!(result
@@ -1368,15 +1282,11 @@ fn techdraw_cosmetic_vertex_and_blank_title_field_have_losses() {
     let document = format!(
         r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="TechDraw::DrawViewPart" name="View"/><Object type="TechDraw::DrawSVGTemplate" name="Template"/></Objects><ObjectData Count="2"><Object name="View"><Properties Count="1"><Property name="CosmeticVertexes" type="TechDraw::PropertyCosmeticVertexList"><CosmeticVertexList count="1">{vertex}</CosmeticVertexList></Property></Properties></Object><Object name="Template"><Properties Count="2"><Property name="PageResult" type="App::PropertyFileIncluded"><FileIncluded file="sheet.svg"/></Property><Property name="EditableTexts" type="App::PropertyMap"><Map count="1"><Item key=" " value="TEST"/></Map></Property></Properties></Object></ObjectData></Document>"#
     );
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive_entries(&[
-                ("Document.xml", document.as_bytes()),
-                ("sheet.svg", br#"<svg width="20mm" height="30mm"/>"#),
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("sheet.svg", br#"<svg width="20mm" height="30mm"/>"#),
+    ])
+    .unwrap();
     for code in [
         "drawing.cosmetic-vertex-not-transferred",
         "drawing.title-block-not-transferred",

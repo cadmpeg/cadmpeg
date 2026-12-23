@@ -2,10 +2,10 @@
 //! Circle parameter records of a sketch.
 
 use super::super::{circle_parameter, curve, CIRCLE_PARAMETER_TYPE};
+use super::projection;
+use crate::test_support::located;
 
 use super::*;
-use crate::sketch::SketchProjection as Projected;
-
 /// The sketch record ordinal of the square fixture.
 const SKETCH_ORDINAL: u32 = 2;
 /// The sketch reference that entity records of the square fixture store.
@@ -14,22 +14,6 @@ const SKETCH_REFERENCE: u32 = 3;
 const CIRCLE_ORDINAL: u32 = 11;
 /// The ordinal of the circle parameter that the fixture adds.
 const PARAMETER_ORDINAL: u32 = 12;
-
-fn located<T>(value: T, type_id: [u8; 16], ordinal: u32) -> Located<T> {
-    Located::new(
-        value,
-        crate::record_identity::RecordTypeId::from_bytes(type_id),
-        cadmpeg_ir::identity_key!("segment"),
-        ordinal,
-    )
-}
-
-fn projection(inventory: &SketchInventory) -> Projected {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    project(&ctx, inventory, &[]).expect("sketch projection")
-}
 
 /// A circle parameter body after a constraint header with the parameter
 /// reference `parameter`: `state:u32`, the entity reference, and four u32
@@ -66,7 +50,7 @@ fn inventory_with(circle_sketch: u32, constraint: PmDcSketchConstraint) -> Sketc
     inventory
 }
 
-fn list_members(inventory: &mut SketchInventory, indices: &[u32]) {
+pub(super) fn list_members(inventory: &mut SketchInventory, indices: &[u32]) {
     let mut sketch = PmDcSketchPayload::clone(&inventory.sketches[0]);
     let (marker, metadata, mut references) = sketch.entities.into_parts();
     references.extend(indices.iter().copied().map(PmDcReference::from_packed));

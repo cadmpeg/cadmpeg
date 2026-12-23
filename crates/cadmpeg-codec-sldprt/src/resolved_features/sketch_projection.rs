@@ -61,15 +61,15 @@ pub(crate) struct SupportFace {
 
 /// The plane of one planar face: a point on it and its unit normal.
 #[derive(Clone, Copy)]
-struct FacePlane {
-    origin: Point3,
-    normal: Vector3,
+pub(crate) struct FacePlane {
+    pub(crate) origin: Point3,
+    pub(crate) normal: Vector3,
 }
 
 impl FacePlane {
     /// Whether this plane holds the frame of `origin` and `normal`: the two
     /// normals are parallel, either way, and `origin` lies on this plane.
-    fn holds(&self, origin: Point3, normal: Vector3) -> bool {
+    pub(crate) fn holds(&self, origin: Point3, normal: Vector3) -> bool {
         let axis = self.normal;
         let alignment = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
         if (alignment.abs() - 1.0).abs() > AXIS_ALONG {

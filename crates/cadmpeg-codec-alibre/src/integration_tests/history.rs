@@ -212,12 +212,7 @@ fn every_specimen_checks_with_a_design() {
             .collect();
         assert!(errors.is_empty(), "{name}: {errors:?}");
         assert_eq!(result.ir().design.scopes.len(), 1, "{name}");
-        let kinds: Vec<_> = result
-            .report()
-            .losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect();
+        let kinds = super::loss_kinds(&result);
         assert!(
             !kinds.contains(&AlibreLossCode::HistoryStreamUnread.kind()),
             "{name}"
@@ -1183,15 +1178,18 @@ mod synthetic {
         }
     }
 
-    #[test]
-    fn the_initial_extrusion_creates_a_new_body() {
-        let mut h = history();
-        h.features.truncate(2);
+    /// The boolean that an extrusion of the sketch states when it follows the
+    /// features of `h`.
+    #[track_caller]
+    fn appended_extrusion_boolean(
+        mut h: History,
+        cut: Option<bool>,
+    ) -> Option<cadmpeg_ir::design::options::Boolean> {
         h.features.push(feature(
             30,
             "E",
             Operation::Extrude {
-                cut: Some(false),
+                cut,
                 sketch: 1,
                 end: End::Blind(0),
                 reversed: false,
@@ -1201,8 +1199,15 @@ mod synthetic {
         let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
             panic!("extrusion");
         };
+        extrude.output.boolean.clone()
+    }
+
+    #[test]
+    fn the_initial_extrusion_creates_a_new_body() {
+        let mut h = history();
+        h.features.truncate(2);
         assert_eq!(
-            extrude.output.boolean,
+            appended_extrusion_boolean(h, Some(false)),
             Some(cadmpeg_ir::design::options::Boolean::NewBody)
         );
     }
@@ -1215,21 +1220,7 @@ mod synthetic {
             // A state between the sketch and the extrusion did not read: it may
             // have made or removed the bodies that the extrusion joins or cuts.
             h.first_unread = Some(2);
-            h.features.push(feature(
-                30,
-                "E",
-                Operation::Extrude {
-                    cut,
-                    sketch: 1,
-                    end: End::Blind(0),
-                    reversed: false,
-                },
-            ));
-            let (ir, _) = project_of(&h);
-            let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
-                panic!("extrusion");
-            };
-            assert_eq!(extrude.output.boolean, None, "cut {cut:?}");
+            assert_eq!(appended_extrusion_boolean(h, cut), None, "cut {cut:?}");
         }
     }
 

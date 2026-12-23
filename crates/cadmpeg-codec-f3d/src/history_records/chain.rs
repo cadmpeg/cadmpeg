@@ -609,7 +609,7 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
     }
 }
 
-fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) -> bool) -> usize {
+pub(crate) fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) -> bool) -> usize {
     if slice.is_empty() || !pred(&slice[0]) {
         return 0;
     }
@@ -1542,8 +1542,8 @@ impl AsmHistoricalTopology {
             || !self.coedge_pcurves.is_empty()
             || !self.curve_axes.is_empty()
     }
-    /// Whether a family of this topology holds `slot`.
-    pub(crate) fn has_slot(&self, slot: i64) -> bool {
+    /// The slot families, each sorted.
+    pub(crate) fn families(&self) -> [&Vec<i64>; 12] {
         [
             &self.bodies,
             &self.regions,
@@ -1558,29 +1558,17 @@ impl AsmHistoricalTopology {
             &self.curves,
             &self.pcurves,
         ]
-        .into_iter()
-        .any(|family| family.binary_search(&slot).is_ok())
+    }
+
+    /// Whether a family of this topology holds `slot`.
+    pub(crate) fn has_slot(&self, slot: i64) -> bool {
+        self.families()
+            .into_iter()
+            .any(|family| family.binary_search(&slot).is_ok())
     }
 
     pub(crate) fn slots(&self) -> BTreeSet<i64> {
-        [
-            &self.bodies,
-            &self.regions,
-            &self.shells,
-            &self.faces,
-            &self.loops,
-            &self.coedges,
-            &self.edges,
-            &self.vertices,
-            &self.points,
-            &self.surfaces,
-            &self.curves,
-            &self.pcurves,
-        ]
-        .into_iter()
-        .flatten()
-        .copied()
-        .collect()
+        self.families().into_iter().flatten().copied().collect()
     }
 }
 

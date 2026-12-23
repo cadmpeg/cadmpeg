@@ -4,6 +4,7 @@
 use super::container::{make_block, outer_header};
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::favhandle::favhandle;
+use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,11 +15,23 @@ pub(crate) const PARAMETER_VALUE: f64 = 0.025;
 /// The map count the synthetic `Config-0` stream ends at.
 const CONFIGURATION_MAP_COUNT: u32 = 9;
 
+/// A class declaration of schema 1: `ff ff`, schema, name length and name.
 pub(crate) fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(name.as_bytes());
+    declaration_with(name, 1, &[])
+}
+
+/// A class declaration of `schema` followed by `body`.
+pub(crate) fn declaration_with(name: &str, schema: u16, body: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    super::put_class_declaration(&mut bytes, schema, name);
+    bytes.extend(body);
     bytes
+}
+
+/// Writes the declaration of `name` over `bytes` at `offset`.
+pub(crate) fn declare_at(bytes: &mut [u8], offset: usize, name: &str) {
+    let declaration = declaration(name);
+    bytes[offset..offset + declaration.len()].copy_from_slice(&declaration);
 }
 
 /// The in-context support of a face reference in a file of `swVersion` 9000: the u16 gap, the
@@ -139,6 +152,18 @@ pub(crate) fn toleranced_and_integer_parameters_stream(integer: u32, toleranced:
     stream
 }
 
+/// `moPart_c` and `moNodeName_c` declared, then one more name object whose
+/// tag names `name_index`.
+pub(crate) fn part_named_at(name_index: u16) -> Vec<u8> {
+    let mut stream = declaration("moPart_c");
+    stream.extend_from_slice(&[0, 0]);
+    stream.extend(declaration("moNodeName_c"));
+    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'A', 0]);
+    stream.extend_from_slice(&tag(name_index));
+    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'B', 0]);
+    stream
+}
+
 /// `Contents/Config-0`: `moPart_c` and `moNodeName_c` take indices 2 and 4,
 /// one name object takes 6, and `moLengthParameter_c` takes 7, so the map ends
 /// at 9.
@@ -152,12 +177,7 @@ pub(crate) fn config_object_stream_declaring(class: &str) -> Vec<u8> {
     // The walk reads the `swVersion` fallback from offset 22.
     let mut stream = vec![0; 22];
     stream.extend_from_slice(&17_000_u32.to_le_bytes());
-    stream.extend(declaration("moPart_c"));
-    stream.extend_from_slice(&[0, 0]);
-    stream.extend(declaration("moNodeName_c"));
-    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'A', 0]);
-    stream.extend_from_slice(&tag(4));
-    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'B', 0]);
+    stream.extend(part_named_at(4));
     stream.extend(declaration(class));
     stream
 }
@@ -169,15 +189,6 @@ pub(crate) fn config_object_stream_ending_early(class: &str) -> Vec<u8> {
     let mut stream = config_object_stream_declaring(class);
     stream.extend(declaration("moDimTolerance_c"));
     stream
-}
-
-/// A framed UTF-16 `CString`.
-fn cstring(text: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).unwrap()];
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    bytes
 }
 
 /// A `Config-0-ResolvedFeatures` payload for [`config_object_stream_declaring`]
@@ -348,16 +359,43 @@ pub(crate) fn name_body() -> Vec<u8> {
     vec![0xff, 0xfe, 0xff, 0x01, b'A', 0x00]
 }
 
-/// An inline class declaration: `ff ff`, schema, name length and name.
+/// An inline class declaration of schema 0.
 pub(crate) fn inline_declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0, 0];
-    bytes.extend_from_slice(
-        &u16::try_from(name.len())
-            .expect("name fits u16")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
+    declaration_with(name, 0, &[])
+}
+
+/// Runs `read` on a reader at the start of `bytes`, a file of `version`, with an
+/// empty class map.
+pub(crate) fn read_with<T>(
+    bytes: &[u8],
+    version: Option<u32>,
+    read: impl FnOnce(&mut Reader<'_>) -> T,
+) -> T {
+    read_with_classes(bytes, HashMap::new(), 0, version, read)
+}
+
+/// What `read` returns for `body`, which it reads to its end. The file states no
+/// version.
+#[track_caller]
+pub(crate) fn read_whole<T>(body: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+    let (value, end) = read_with(body, None, |reader| (read(reader), reader.p));
+    assert_eq!(end, body.len());
+    value
+}
+
+/// [`read_with`] with the class map `known` and the map counter at `counter`.
+pub(crate) fn read_with_classes<T>(
+    bytes: &[u8],
+    known: HashMap<u32, Arc<str>>,
+    counter: u32,
+    version: Option<u32>,
+    read: impl FnOnce(&mut Reader<'_>) -> T,
+) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, known, counter, version);
+    read(&mut reader)
 }
 
 /// A reader at the start of `bytes` with an empty class map and no version.
@@ -366,6 +404,38 @@ pub(crate) fn reader_over<'a>(
     bytes: &'a [u8],
 ) -> crate::carchive::reader::Reader<'a> {
     crate::carchive::reader::Reader::new(ctx, bytes, 0, std::collections::HashMap::new(), 0, None)
+}
+
+/// A compressed body (spec §2.3) of `payload`, packed at `level`: a zero byte, u32 `a` = `b` + 5,
+/// a zero byte, u32 `b`, `tag`, the length of `payload`, the length of the stream, the stream and
+/// `trailing` zero bytes. `b` counts the bytes from `tag` to the end.
+pub(crate) fn compressed_body(
+    payload: &[u8],
+    level: flate2::Compression,
+    tag: [u8; 16],
+    trailing: usize,
+) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), level);
+    encoder.write_all(payload).expect("encode");
+    let compressed = encoder.finish().expect("finish");
+    let b = 24 + compressed.len() + trailing;
+    let mut body = vec![0];
+    put_u32(&mut body, u32::try_from(b + 5).expect("a fits u32"));
+    body.push(0);
+    put_u32(&mut body, u32::try_from(b).expect("b fits u32"));
+    body.extend_from_slice(&tag);
+    put_u32(
+        &mut body,
+        u32::try_from(payload.len()).expect("payload fits u32"),
+    );
+    put_u32(
+        &mut body,
+        u32::try_from(compressed.len()).expect("cl fits u32"),
+    );
+    body.extend_from_slice(&compressed);
+    body.resize(body.len() + trailing, 0);
+    body
 }
 
 /// Appends a little-endian u32.
@@ -543,13 +613,11 @@ pub(crate) fn read_object(
     version: Option<u32>,
     read: impl FnOnce(&mut Reader<'_>) -> Result<V, Stop>,
 ) -> (Result<V, Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, version);
-    let result = read(&mut reader);
-    (result, reader.p)
+    read_with_classes(bytes, known, 2, version, |reader| {
+        let result = read(reader);
+        (result, reader.p)
+    })
 }
 
 /// The class map with `moNodeName_c` at index 4 and a display class at index 6.

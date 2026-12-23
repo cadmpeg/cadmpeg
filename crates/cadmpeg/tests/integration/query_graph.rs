@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg query graph` integration tests.
 
-use cadmpeg_core::serde_erase::json;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{assert_refused, cadmpeg, success_json};
 use crate::query_support::write;
 
 const CHECK_REPORT: &str = r#"{
@@ -59,13 +58,10 @@ fn graph_input_over_256_mib_is_refused_before_json_parse() {
     let mut file = std::fs::File::create(&path).unwrap();
     std::io::Write::write_all(&mut file, b"{").unwrap();
     file.set_len(256 * 1024 * 1024 + 1).unwrap();
-    cadmpeg()
-        .args(["query", "graph", path.to_str().unwrap(), "geometry.faces"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains(
-            "exceeds the query input limit of 256 MiB",
-        ));
+    assert_refused(
+        &["query", "graph", path.to_str().unwrap(), "geometry.faces"],
+        &["exceeds the query input limit of 256 MiB"],
+    );
 }
 
 #[test]
@@ -87,79 +83,64 @@ fn graph_help_mentions_hops_follow_and_reverse() {
 fn graph_unknown_arena_teaches() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", GRAPH_DOC);
-    let missing = cadmpeg()
-        .args(["query", "graph", doc.to_str().unwrap(), "model.bogus", "f1"])
-        .output()
-        .unwrap();
-    assert_eq!(missing.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert!(stderr.contains("unknown arena model.bogus"), "{stderr}");
-    assert!(stderr.contains("addressable arenas"), "{stderr}");
-    assert!(stderr.contains("query counts"), "{stderr}");
+    assert_refused(
+        &["query", "graph", doc.to_str().unwrap(), "model.bogus", "f1"],
+        &[
+            "unknown arena model.bogus",
+            "addressable arenas",
+            "query counts",
+        ],
+    );
 }
 
 #[test]
 fn graph_rejects_report_and_sidecar() {
     let dir = tempdir().unwrap();
     let report = write(dir.path(), "report.json", CHECK_REPORT);
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "graph",
             report.to_str().unwrap(),
             "geometry.faces",
             "f1",
-        ])
-        .assert()
-        .code(2)
-        .stderr(
-            predicate::str::contains("command report")
-                .and(predicate::str::contains("query findings"))
-                .and(predicate::str::contains("SOURCE` on the CAD file")),
-        );
+        ],
+        &[
+            "command report",
+            "query findings",
+            "SOURCE` on the CAD file",
+        ],
+    );
 
     let sidecar = write(dir.path(), "model.fidelity.json", SIDECAR);
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "graph",
             sidecar.to_str().unwrap(),
             "geometry.faces",
             "f1",
-        ])
-        .assert()
-        .code(2)
-        .stderr(
-            predicate::str::contains("fidelity.json")
-                .and(predicate::str::contains("SOURCE` on the CAD file")),
-        );
+        ],
+        &["fidelity.json", "SOURCE` on the CAD file"],
+    );
 }
 
 #[test]
 fn graph_json_envelope() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "doc.json", GRAPH_DOC);
-    let output = cadmpeg()
-        .args([
-            "query",
-            "graph",
-            "--json",
-            doc.to_str().unwrap(),
-            "design.features",
-            "f1",
-            "--hops",
-            "1",
-            "--follow",
-            "links",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let value = success_json(cadmpeg().args([
+        "query",
+        "graph",
+        "--json",
+        doc.to_str().unwrap(),
+        "design.features",
+        "f1",
+        "--hops",
+        "1",
+        "--follow",
+        "links",
+    ]));
     assert_eq!(value["command"], "query");
     let graph = value["payload"].as_array().unwrap();
     assert_eq!(graph.len(), 2);
@@ -173,26 +154,17 @@ fn graph_json_envelope() {
 fn graph_brep_hops_3_reaches_faces() {
     let dir = tempdir().unwrap();
     let doc = write(dir.path(), "brep.json", BREP_DOC);
-    let output = cadmpeg()
-        .args([
-            "query",
-            "graph",
-            "--json",
-            doc.to_str().unwrap(),
-            "geometry.bodies",
-            "body#1",
-            "--hops",
-            "3",
-            "--reverse",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let value = success_json(cadmpeg().args([
+        "query",
+        "graph",
+        "--json",
+        doc.to_str().unwrap(),
+        "geometry.bodies",
+        "body#1",
+        "--hops",
+        "3",
+        "--reverse",
+    ]));
     let ids: Vec<&str> = value["payload"]
         .as_array()
         .unwrap()
@@ -326,8 +298,8 @@ fn graph_arena_flag_and_default_head_note() {
         "{stderr}"
     );
 
-    let conflict = cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "graph",
             doc.to_str().unwrap(),
@@ -336,10 +308,7 @@ fn graph_arena_flag_and_default_head_note() {
             "face#1",
             "--head",
             "2",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(conflict.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&conflict.stderr);
-    assert!(stderr.contains("cannot be used with"), "{stderr}");
+        ],
+        &["cannot be used with"],
+    );
 }

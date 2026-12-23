@@ -15,6 +15,7 @@ use crate::feature::definitions::variable_table;
 use crate::feature::definitions::FeatureOrderRow;
 use crate::feature::definitions::FeatureOrderTable;
 use crate::feature::definitions::FeatureSavedEntity;
+use crate::feature::definitions::FeatureSavedSpline;
 use crate::feature::definitions::FeatureSegment;
 use crate::feature::definitions::FeatureSegmentKind;
 use crate::feature::definitions::FeatureSegmentTable;
@@ -25,6 +26,7 @@ use crate::feature::operations::FeatureReferenceName;
 use crate::feature::rows::FeatureFieldValue;
 use crate::psb;
 use crate::scalar;
+use crate::test_support::feature_segment;
 
 fn saved_section(
     payload: &[u8],
@@ -48,6 +50,58 @@ fn saved_spline_entities(
         .expect("saved spline entities admitted")
 }
 
+/// An order table and a segment table with one row each, both for `segment`.
+fn one_row_tables(
+    internal_id: u32,
+    segment: FeatureSegment,
+) -> (FeatureOrderTable, FeatureSegmentTable) {
+    let order = crate::test_support::order_table(vec![FeatureOrderRow {
+        external_id: segment.external_id,
+        internal_id,
+        bitmask: 0,
+        offset: 0,
+    }]);
+    let segments = crate::test_support::segment_table(vec![segment]);
+    (order, segments)
+}
+
+/// Segment 42 about center 3.
+fn segment_42(kind: FeatureSegmentKind, vertical_horizontal: Option<u32>) -> FeatureSegment {
+    FeatureSegment {
+        center_id: Some(3),
+        arc_orientation: Some(0),
+        vertical_horizontal,
+        ..feature_segment(kind, 42, 0)
+    }
+}
+
+fn positional_entities(
+    payload: &[u8],
+    order: &FeatureOrderTable,
+    segments: &FeatureSegmentTable,
+) -> Vec<FeatureSavedEntity> {
+    saved_positional_generated_entities(
+        payload,
+        0,
+        payload.len(),
+        &scalar::ScalarCache::default(),
+        Some(order),
+        Some(segments),
+    )
+}
+
+/// The one saved entity of `payload`, which is a spline.
+#[track_caller]
+fn only_saved_spline(payload: &[u8]) -> FeatureSavedSpline {
+    let mut entities =
+        saved_spline_entities(payload, 0, payload.len(), &scalar::ScalarCache::default());
+    let entity = entities.pop().filter(|_| entities.is_empty());
+    let Some(FeatureSavedEntity::Spline(spline)) = entity else {
+        panic!("saved spline");
+    };
+    spline
+}
+
 fn generated_row(
     kind: FeatureSegmentKind,
     vertical_horizontal: Option<u32>,
@@ -56,47 +110,8 @@ fn generated_row(
     let mut payload = vec![0xe3, 7, 0xe2];
     payload.extend(vec![0x0f; scalar_count]);
     payload.push(0xe3);
-    let order = FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![FeatureOrderRow {
-            external_id: 42,
-            internal_id: 7,
-            bitmask: 0,
-            offset: 0,
-        }],
-        offset: 0,
-    };
-    let segments = FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: vec![FeatureSegment {
-            kind,
-            directions: [None; 3],
-            center_id: Some(3),
-            arc_orientation: Some(0),
-            vertical_horizontal,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 42,
-            body: Vec::new(),
-            offset: 0,
-        }]
-        .into_iter()
-        .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-        .collect(),
-        offset: 0,
-    };
-    saved_positional_generated_entities(
-        &payload,
-        0,
-        payload.len(),
-        &scalar::ScalarCache::default(),
-        Some(&order),
-        Some(&segments),
-    )
+    let (order, segments) = one_row_tables(7, segment_42(kind, vertical_horizontal));
+    positional_entities(&payload, &order, &segments)
 }
 
 #[test]
@@ -586,48 +601,9 @@ fn saved_arc_replay_uses_order_table_row_boundaries() {
     let mut payload = vec![0xe3, 7, 0xe2];
     payload.extend([0x0f; 12]);
     payload.push(0xe3);
-    let order = FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![FeatureOrderRow {
-            external_id: 42,
-            internal_id: 7,
-            bitmask: 0,
-            offset: 0,
-        }],
-        offset: 0,
-    };
-    let segments = FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: (vec![FeatureSegment {
-            kind: FeatureSegmentKind::Arc([1, 2]),
-            directions: [None; 3],
-            center_id: Some(3),
-            arc_orientation: Some(0),
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 42,
-            body: Vec::new(),
-            offset: 0,
-        }])
-        .into_iter()
-        .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-        .collect(),
-        offset: 0,
-    };
+    let (order, segments) = one_row_tables(7, segment_42(FeatureSegmentKind::Arc([1, 2]), None));
 
-    let entities = saved_positional_generated_entities(
-        &payload,
-        0,
-        payload.len(),
-        &scalar::ScalarCache::default(),
-        Some(&order),
-        Some(&segments),
-    );
+    let entities = positional_entities(&payload, &order, &segments);
 
     assert_eq!(entities.len(), 1);
     let FeatureSavedEntity::Arc(arc) = &entities[0] else {
@@ -639,14 +615,7 @@ fn saved_arc_replay_uses_order_table_row_boundaries() {
     assert_eq!(arc.body, payload[1..payload.len() - 1]);
     let mut incomplete_segments = segments.clone();
     incomplete_segments.declared_count += 1;
-    let incomplete_entities = saved_positional_generated_entities(
-        &payload,
-        0,
-        payload.len(),
-        &scalar::ScalarCache::default(),
-        Some(&order),
-        Some(&incomplete_segments),
-    );
+    let incomplete_entities = positional_entities(&payload, &order, &incomplete_segments);
     assert_eq!(incomplete_entities, entities);
     let section = positional_saved_section(
         &payload,
@@ -688,48 +657,9 @@ fn saved_arc_replay_retains_a_structurally_terminated_scalar_prefix() {
     let mut payload = vec![0xe3, 7, 0xe2];
     payload.extend([0x0f; 6]);
     payload.push(0xe3);
-    let order = FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![FeatureOrderRow {
-            external_id: 42,
-            internal_id: 7,
-            bitmask: 0,
-            offset: 0,
-        }],
-        offset: 0,
-    };
-    let segments = FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: (vec![FeatureSegment {
-            kind: FeatureSegmentKind::Arc([1, 2]),
-            directions: [None; 3],
-            center_id: Some(3),
-            arc_orientation: Some(0),
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 42,
-            body: Vec::new(),
-            offset: 0,
-        }])
-        .into_iter()
-        .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-        .collect(),
-        offset: 0,
-    };
+    let (order, segments) = one_row_tables(7, segment_42(FeatureSegmentKind::Arc([1, 2]), None));
 
-    let entities = saved_positional_generated_entities(
-        &payload,
-        0,
-        payload.len(),
-        &scalar::ScalarCache::default(),
-        Some(&order),
-        Some(&segments),
-    );
+    let entities = positional_entities(&payload, &order, &segments);
 
     let [FeatureSavedEntity::Arc(arc)] = entities.as_slice() else {
         panic!("expected saved arc");
@@ -748,48 +678,14 @@ fn saved_generated_line_requires_its_orientation_invariant() {
     let payload = [
         0xe3, 8, 0xe2, 0x0f, 0x0f, 0x0f, 0x2a, 0xf0, 0x00, 0x0f, 0x0f, 0xe3,
     ];
-    let order = FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![FeatureOrderRow {
-            external_id: 43,
-            internal_id: 8,
-            bitmask: 0,
-            offset: 0,
-        }],
-        offset: 0,
+    let segment = FeatureSegment {
+        arc_orientation: Some(0),
+        vertical_horizontal: Some(1),
+        ..feature_segment(FeatureSegmentKind::Line([1, 2]), 43, 0)
     };
-    let segments = FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: (vec![FeatureSegment {
-            kind: FeatureSegmentKind::Line([1, 2]),
-            directions: [None; 3],
-            center_id: None,
-            arc_orientation: Some(0),
-            vertical_horizontal: Some(1),
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 43,
-            body: Vec::new(),
-            offset: 0,
-        }])
-        .into_iter()
-        .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-        .collect(),
-        offset: 0,
-    };
+    let (order, segments) = one_row_tables(8, segment);
 
-    let entities = saved_positional_generated_entities(
-        &payload,
-        0,
-        payload.len(),
-        &scalar::ScalarCache::default(),
-        Some(&order),
-        Some(&segments),
-    );
+    let entities = positional_entities(&payload, &order, &segments);
 
     assert_eq!(entities.len(), 1);
     let FeatureSavedEntity::Line(line) = &entities[0] else {
@@ -1024,11 +920,7 @@ fn decodes_count_bounded_saved_spline_interpolation_points() {
             \xe0\x02params\0\xf8\x02\x0f\xe4\
             \xe0\x01tan_cond\0\x00";
 
-    let entities =
-        saved_spline_entities(payload, 0, payload.len(), &scalar::ScalarCache::default());
-    let [FeatureSavedEntity::Spline(spline)] = entities.as_slice() else {
-        panic!("saved spline");
-    };
+    let spline = only_saved_spline(payload);
     assert_eq!(spline.entity_id, Some(7));
     assert_eq!(spline.declared_point_count, Some(2));
     assert_eq!(
@@ -1095,11 +987,7 @@ fn saved_spline_retains_its_declared_count_and_complete_point_prefix() {
             \xe0\x02i_pnts\0\xf9\x02\x03\
             \x0f\x0f\x0f\xe0\x01tan_cond\0\x00";
 
-    let entities =
-        saved_spline_entities(payload, 0, payload.len(), &scalar::ScalarCache::default());
-    let [FeatureSavedEntity::Spline(spline)] = entities.as_slice() else {
-        panic!("saved spline");
-    };
+    let spline = only_saved_spline(payload);
 
     assert_eq!(spline.entity_id, Some(7));
     assert_eq!(spline.declared_point_count, Some(2));
@@ -1116,11 +1004,7 @@ fn saved_spline_retains_its_declared_count_and_complete_point_prefix() {
 fn saved_spline_retains_its_identity_without_a_point_table() {
     let payload = b"\xe0\x00save_entity_ptr(spline)\0\xe3\xe0\x01id\0\x07";
 
-    let entities =
-        saved_spline_entities(payload, 0, payload.len(), &scalar::ScalarCache::default());
-    let [FeatureSavedEntity::Spline(spline)] = entities.as_slice() else {
-        panic!("saved spline");
-    };
+    let spline = only_saved_spline(payload);
 
     assert_eq!(spline.entity_id, Some(7));
     assert_eq!(spline.declared_point_count, None);
@@ -1132,11 +1016,7 @@ fn saved_spline_retains_its_identity_without_a_point_table() {
 fn saved_spline_retains_a_valid_point_wrapper_when_allocation_is_rejected() {
     let payload = b"\xe0\x00save_entity_ptr(spline)\0\xe3\xe0\x02i_pnts\0\xf9\xbf\xff\x03";
 
-    let entities =
-        saved_spline_entities(payload, 0, payload.len(), &scalar::ScalarCache::default());
-    let [FeatureSavedEntity::Spline(spline)] = entities.as_slice() else {
-        panic!("saved spline");
-    };
+    let spline = only_saved_spline(payload);
 
     assert_eq!(spline.declared_point_count, Some(16_383));
     assert!(spline.interpolation_points.is_empty());
@@ -1236,47 +1116,8 @@ fn generated_header_row(
     payload.extend(header);
     payload.extend([0x0f; 12]);
     payload.push(0xe3);
-    let order = FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![FeatureOrderRow {
-            external_id: 42,
-            internal_id: 7,
-            bitmask: 0,
-            offset: 0,
-        }],
-        offset: 0,
-    };
-    let segments = FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: vec![FeatureSegment {
-            kind,
-            directions: [None; 3],
-            center_id: Some(3),
-            arc_orientation: Some(0),
-            vertical_horizontal,
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 42,
-            body: Vec::new(),
-            offset: 0,
-        }]
-        .into_iter()
-        .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-        .collect(),
-        offset: 0,
-    };
-    saved_positional_generated_entities(
-        &payload,
-        0,
-        payload.len(),
-        &scalar::ScalarCache::default(),
-        Some(&order),
-        Some(&segments),
-    )
+    let (order, segments) = one_row_tables(7, segment_42(kind, vertical_horizontal));
+    positional_entities(&payload, &order, &segments)
 }
 
 #[test]
