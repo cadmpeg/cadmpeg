@@ -45,6 +45,7 @@ mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
 mod sweep_rails;
+mod unclosed_groups;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -189,6 +190,18 @@ pub(in crate::design_v11) fn referring(
             draft.layout_fixture_frame();
         })
         .unwrap();
+    scope
+}
+
+/// `scope` with the ordered references `records`, where the groups at
+/// `unclosed` do not close.
+pub(in crate::design_v11) fn with_unclosed(
+    scope: DesignParameterScope,
+    records: &[u32],
+    unclosed: &[u32],
+) -> DesignParameterScope {
+    let mut scope = referring(scope, records);
+    scope.unclosed_construction_operand_groups = unclosed.to_vec();
     scope
 }
 

@@ -145,3 +145,111 @@ fn class_296_two_sided_to_faces_role_0x12_is_a_face_group_only_in_its_exact_scop
             .expect("construction group with otherwise valid frame");
     assert_eq!(group.extrude_role(), None);
 }
+
+/// A face group at reference 1 of an Extrude from a face. The record at
+/// reference 0 is a group that does not close where `unclosed`.
+fn face_role_behind_reference_zero(
+    extent: DesignExtrudeExtent,
+    unclosed: bool,
+) -> Option<DesignExtrudeOperandRole> {
+    use crate::records::topology::construction::{
+        DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
+        DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
+    };
+    use crate::records::topology::extrude_selection::DesignOperandRole;
+
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:scope#10",
+        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        10,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![90, 100, 101]);
+            draft.layout_fixture_frame();
+        })
+        .unwrap();
+    if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
+        scope.payload_mut()
+    {
+        slot.get_or_insert_with(Default::default).extrude_prologue =
+            Some(DesignExtrudePrologue::ReferenceAware {
+                reference: None,
+                operation: DesignExtrudeOperation::Cut,
+                operation_offset: 1028,
+                direction_face_extend_values: [1, 2],
+                side_extent_discriminators: [2, 0],
+                side_extent_discriminator_offsets: [1077, 1090],
+                first_side_target_ordinal: None,
+                distance_tail: None,
+                opaque_distance_word: None,
+                extent,
+                direction_face_extend_offsets: [1032, 1036],
+                direction_reversed: false,
+                direction_reversed_offset: 1040,
+                solid_operation: true,
+                solid_operation_offset: 1041,
+                start: DesignExtrudeStart::FromFace,
+                start_offset: 1042,
+            });
+    }
+    if unclosed {
+        scope.unclosed_construction_operand_groups = vec![90];
+    }
+    let mut group = DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
+        id: "f3d:Design/BulkStream.dat:design-construction-operand-group#100".into(),
+        scope_record_index: 10,
+        scope_reference_ordinal: 1,
+        record_index: 100,
+        byte_offset: 0,
+        class_tag: "262".to_owned().try_into().unwrap(),
+        members: vec![crate::records::identity::Located {
+            value: 101,
+            offset: 0,
+        }],
+        lost_edge_references: Vec::new(),
+        frame: DesignConstructionOperandGroupFrame::try_from(
+            crate::test_support::operand_group_frame(0, 18),
+        )
+        .unwrap(),
+        operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::FACES),
+        role_offset: 0,
+        paired_class_tag: "258".to_owned().try_into().unwrap(),
+        paired_byte_offset: 0,
+    })
+    .unwrap();
+    crate::design::decode::operands::extrude_roles::assign_extrude_face_roles(
+        &scope,
+        std::slice::from_mut(&mut group),
+        None,
+    );
+    group.extrude_role()
+}
+
+#[test]
+fn a_face_group_does_not_take_the_place_of_an_unclosed_start_group() {
+    for (extent, unclosed, role) in [
+        (
+            DesignExtrudeExtent::OneSidedToFace,
+            true,
+            DesignExtrudeFaceRole::Termination,
+        ),
+        (
+            DesignExtrudeExtent::OneSidedToFace,
+            false,
+            DesignExtrudeFaceRole::Start,
+        ),
+        (
+            DesignExtrudeExtent::OneSidedDistance,
+            true,
+            DesignExtrudeFaceRole::Start,
+        ),
+    ] {
+        assert_eq!(
+            face_role_behind_reference_zero(extent, unclosed),
+            Some(DesignExtrudeOperandRole::Faces(role)),
+            "{extent:?} {unclosed}"
+        );
+    }
+}

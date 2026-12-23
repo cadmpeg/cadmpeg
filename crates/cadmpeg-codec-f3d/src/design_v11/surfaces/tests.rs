@@ -3,7 +3,7 @@
 use super::*;
 use crate::design_v11::body::tests::{
     assert_splits_by_the_origin_xz_plane, face_operand, group, names, picks, reference, referring,
-    scope, Document, Stated, SCOPE, STREAM,
+    scope, with_unclosed, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -763,6 +763,35 @@ fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
         ])
         .entities([entity(111, 44, None)]);
     assert_splits_by_the_origin_xz_plane(document);
+}
+
+#[test]
+fn the_tool_of_a_trim_does_not_take_the_place_of_an_unclosed_target_group() {
+    for (unclosed, first) in [(100, false), (120, true)] {
+        let scope = with_unclosed(
+            scope(DesignFeatureKind::SurfaceTrim),
+            &[100, 101, 110, 111, 120],
+            &[unclosed],
+        );
+        let stated = Document::new([scope])
+            .groups([group(2, 110, &[111], BODIES)])
+            .stated();
+        let FeatureOperation::Split(split) = &stated.operation else {
+            panic!("expected a split")
+        };
+        let SplitMode::ByTools {
+            targets: Some(targets),
+            tools: SplitTool::Geometry { tools, .. },
+            ..
+        } = &split.mode
+        else {
+            panic!("expected a split by geometry")
+        };
+        assert_eq!(matches!(targets.picks, Picks::Unread), !first);
+        assert_eq!(matches!(tools.picks, Picks::Unread), first);
+        assert_eq!(names(if first { targets } else { tools }), [111]);
+        assert!(stated.marked);
+    }
 }
 
 #[test]

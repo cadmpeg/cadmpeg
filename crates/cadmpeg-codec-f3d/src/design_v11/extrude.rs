@@ -1066,7 +1066,8 @@ fn origin(
         DesignExtrudeStart::OffsetProfilePlane => true,
         DesignExtrudeStart::FromFace => {
             faces.start.is_empty()
-                && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
+                && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some()
+                    && !source.scope.unclosed_group_precedes(end.scope_reference_ordinal))
                 && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
         }
     };

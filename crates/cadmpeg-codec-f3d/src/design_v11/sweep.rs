@@ -47,6 +47,30 @@ fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
     ]
 }
 
+/// Whether the one path group of a sweep is its guide rail: a group that does
+/// not close comes before it, and the profile and the target bodies are read.
+fn rail_alone(operation: DesignExtrudeOperation, source: &Source<'_>) -> bool {
+    let groups = source.read.groups(source.scope);
+    let count = |roles: &[DesignOperandRole]| {
+        groups
+            .iter()
+            .filter(|group| roles.contains(&group.role()))
+            .count()
+    };
+    let mut paths = groups
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5);
+    let (Some(path), None) = (paths.next(), paths.next()) else {
+        return false;
+    };
+    let bodies = count(&[DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B]);
+    source
+        .scope
+        .unclosed_group_precedes(path.scope_reference_ordinal)
+        && count(&[DesignOperandRole::PROFILE]) == 1
+        && (operation == DesignExtrudeOperation::NewBody || bodies != 0)
+}
+
 /// The pair of fractions that the lanes `along` and `against` hold.
 fn extent(along: Lane, against: Lane, source: &Source<'_>) -> PathExtent {
     let fraction = |(value, record): Lane| {
@@ -83,7 +107,10 @@ pub(super) fn sweep(
         _ => return None,
     };
     let body = source.stored_form(construction.operation, construction.solid_flag);
-    let [path, rail] = paths(source);
+    let [path, rail] = match paths(source) {
+        [Some(rail), None] if rail_alone(construction.operation, source) => [None, Some(rail)],
+        read => read,
+    };
     let guide = source.group(DesignOperandRole::FACES);
     // A guide surface form holds the profile selection beside the sketch
     // record that carries it.

@@ -559,6 +559,15 @@ pub(super) fn project(
         };
         let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
+        if !scope.unclosed_construction_operand_groups.is_empty() {
+            let records = scope
+                .unclosed_construction_operand_groups
+                .iter()
+                .collect::<BTreeSet<_>>();
+            source.unstated(format!(
+                "the construction groups at the records {records:?}, whose frames do not close"
+            ));
+        }
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
             if let FeatureOperation::Extrude(extrude) = operation {
@@ -1244,7 +1253,11 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
     let [tool, targets] = source.read.groups(source.scope) else {
         return None;
     };
-    if targets.role() != DesignOperandRole::BODIES_A {
+    if targets.role() != DesignOperandRole::BODIES_A
+        || source
+            .scope
+            .unclosed_group_precedes(tool.scope_reference_ordinal)
+    {
         return None;
     }
     let (tool, targets) = (*tool, *targets);

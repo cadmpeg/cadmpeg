@@ -19,8 +19,8 @@ use cadmpeg_ir::Exactness;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, entity, face_operand, group, names, picks, reference, scope, state, work_plane,
-    Document, Stated, STREAM,
+    datum, entity, face_operand, group, names, picks, reference, scope, state, with_unclosed,
+    work_plane, Document, Stated, STREAM,
 };
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::path_features::pipe::BODY_GUID;
@@ -1054,6 +1054,25 @@ fn a_start_on_no_face_is_an_offset_only_before_a_face() {
         let stated = document.groups([held]).stated();
         let origin = extrude(&stated).origin.as_ref();
         assert_eq!(matches!(origin, Some(ExtrudeOrigin::Offset(_))), offset);
+    }
+}
+
+/// A group that does not close before the end faces can be the start group.
+#[test]
+fn a_start_group_that_does_not_close_is_no_start_on_no_face() {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..to(DesignExtrudeExtent::OneSidedToFace)
+    };
+    for (unclosed, offset) in [(110, false), (130, true)] {
+        let mut document = length(document(form), "ProfileOffset", 2.0);
+        let scope = &mut document.records.design_parameter_scopes[0];
+        *scope = with_unclosed(scope.clone(), &[100, 101, 110, 120, 121, 130], &[unclosed]);
+        let stated = document.groups([end(3, 120, 121)]).stated();
+        let origin = extrude(&stated).origin.as_ref();
+        assert_eq!(matches!(origin, Some(ExtrudeOrigin::Offset(_))), offset);
+        assert_eq!(stated.lost("the start faces"), !offset);
+        assert_eq!(names(target(limits(&stated).1).0), [121]);
     }
 }
 
