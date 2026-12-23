@@ -1799,7 +1799,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .tessellations
         .into_iter()
         .collect::<std::collections::HashMap<_, _>>();
+    let mut operations = mesh_records
+        .operations
+        .into_iter()
+        .collect::<std::collections::HashMap<_, _>>();
     for scope in &mut design.design_parameter_scopes {
+        scope.mesh_operation = operations.remove(&scope.id);
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
         scope.mesh_tessellation = tessellations.remove(&scope.id);
     }
