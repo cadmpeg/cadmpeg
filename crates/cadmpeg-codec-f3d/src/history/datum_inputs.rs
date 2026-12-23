@@ -6,7 +6,7 @@ use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
-use super::topology_cache::{endpoint_index, EdgeEndpoints};
+use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
 use super::treatment_candidates::face_boundary_edge_index;
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
@@ -23,7 +23,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::recipes::ConstructionRecipeKind;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Largest distance, in millimetres, between the stored geometry of a datum
 /// and an entity that one of its inputs selects.
@@ -188,7 +188,7 @@ fn input_states(
 /// The incidence of the faces, edges and vertices of one state.
 struct Surroundings<'a> {
     topology: &'a AsmHistoricalTopology,
-    boundaries: HashMap<i64, HashSet<i64>>,
+    boundaries: BoundaryEdges,
     edge_faces: HashMap<i64, BTreeSet<i64>>,
     vertex_faces: HashMap<i64, BTreeSet<i64>>,
     ends: EdgeEndpoints,
