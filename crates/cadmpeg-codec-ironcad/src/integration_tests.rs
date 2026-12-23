@@ -256,6 +256,35 @@ fn the_preview_bitmaps_are_document_preview_assets() {
     }
 }
 
+/// The least limit up to `high` under which `holds` is true. `holds` must be
+/// false at zero and stay true above that limit.
+#[track_caller]
+fn least_limit(mut high: u64, holds: impl Fn(u64) -> bool) -> u64 {
+    assert!(holds(high));
+    let mut low = 0;
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if holds(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    high
+}
+
+#[track_caller]
+fn assert_same_bodies_and_faces(left: &DecodeResult, right: &DecodeResult) {
+    assert_eq!(
+        left.ir().geometry.bodies.len(),
+        right.ir().geometry.bodies.len()
+    );
+    assert_eq!(
+        left.ir().geometry.faces.len(),
+        right.ir().geometry.faces.len()
+    );
+}
+
 #[test]
 fn a_scene_whose_entity_budget_has_no_room_for_the_preview_decodes_without_it() {
     let decode_with = |max_entities| {
@@ -266,30 +295,14 @@ fn a_scene_whose_entity_budget_has_no_room_for_the_preview_decodes_without_it() 
     let has_preview = |max_entities| {
         decode_with(max_entities).is_ok_and(|result| result.ir().model.assets.len() == 1)
     };
-    let (mut low, mut high) = (
-        0,
+    let high = least_limit(
         u64::try_from(decode(BOX).ir().entity_count()).unwrap() * 4,
+        has_preview,
     );
-    assert!(has_preview(high));
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        if has_preview(middle) {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
     let fits = decode_with(high).expect("the scene and its preview fit");
     let short = decode_with(high - 1).expect("the scene decodes without its preview");
     assert!(short.ir().model.assets.is_empty());
-    assert_eq!(
-        short.ir().geometry.bodies.len(),
-        fits.ir().geometry.bodies.len()
-    );
-    assert_eq!(
-        short.ir().geometry.faces.len(),
-        fits.ir().geometry.faces.len()
-    );
+    assert_same_bodies_and_faces(&short, &fits);
     let pending = IronCadLossCode::SceneStreamsPending.note("").code;
     assert!(short.report().losses.iter().any(|loss| loss.code == pending
         && loss.message.contains("`Preview`")
@@ -314,27 +327,14 @@ fn a_scene_whose_retained_byte_budget_has_no_room_for_its_properties_decodes_wit
     };
     let full = attributes(&decode(BOX));
     let has_properties = |limit| decode_with(limit).is_ok_and(|result| attributes(&result) == full);
-    let (mut low, mut high) = (0, DecodeOptions::default().policy.limits.max_retained_bytes);
-    assert!(has_properties(high));
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        if has_properties(middle) {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
+    let high = least_limit(
+        DecodeOptions::default().policy.limits.max_retained_bytes,
+        has_properties,
+    );
     let fits = decode_with(high).expect("the scene and its properties fit");
     let short = decode_with(high - 1).expect("the scene decodes without its properties");
     assert!(attributes(&short) < full);
-    assert_eq!(
-        short.ir().geometry.bodies.len(),
-        fits.ir().geometry.bodies.len()
-    );
-    assert_eq!(
-        short.ir().geometry.faces.len(),
-        fits.ir().geometry.faces.len()
-    );
+    assert_same_bodies_and_faces(&short, &fits);
     let pending = IronCadLossCode::SceneStreamsPending.note("").code;
     assert!(short.report().losses.iter().any(|loss| loss.code == pending
         && loss

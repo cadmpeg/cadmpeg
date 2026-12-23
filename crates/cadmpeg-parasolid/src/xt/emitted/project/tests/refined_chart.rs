@@ -26,6 +26,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 
+use super::key;
 use crate::xt::emitted::chart_refine::REFINED_CHORD_TOLERANCE_MM;
 use crate::xt::emitted::project::site::{refine_intersection_charts, restate_refined_chart_edges};
 use crate::xt::emitted::project::ProjectedBrep;
@@ -39,10 +40,6 @@ const REFINED_END_GAP: f64 = 1.0e-4;
 /// The departure a refined polyline pcurve keeps from the circle: the sag of
 /// a chord over a 256th turn, 10 · (1 − cos(π/256)) ≈ 7.5e-4, with margin.
 const REFINED_PCURVE_DEPARTURE: f64 = 1.0e-3;
-
-fn key(name: &str) -> String {
-    format!("test:model:entity#synthetic:{name}")
-}
 
 fn on_circle(angle: f64) -> Point3 {
     Point3::new(RADIUS * angle.cos(), RADIUS * angle.sin(), 0.0)
@@ -279,18 +276,17 @@ fn floor_face_on_quarter_circle() -> ProjectedBrep {
     brep
 }
 
-#[test]
-fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut brep = floor_face_on_quarter_circle();
-    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+/// Refinement refines the one chart of `brep` and restates its edge. The face
+/// pcurve becomes a B-spline that keeps to the quarter circle within its stated
+/// tolerance.
+#[track_caller]
+fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut ProjectedBrep) {
+    let refined = refine_intersection_charts(ctx, None, brep).unwrap();
     assert_eq!(refined.len(), 1);
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
         .into_iter()
         .collect();
-    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
+    restate_refined_chart_edges(ctx, None, brep, &refined, &chart_edges).unwrap();
 
     let pcurve = &brep.pcurves[0];
     let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
@@ -305,16 +301,25 @@ fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
     let stated = pcurve.metadata.fit_tolerance().unwrap().get();
     assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
     // The refined pcurve passes the circle within its stated tolerance.
-    let [low, high] = [0.0, std::f64::consts::FRAC_PI_2 * RADIUS];
+    let span = std::f64::consts::FRAC_PI_2 * RADIUS;
     for sample in 0..=100 {
-        let t = low + (high - low) * f64::from(sample) / 100.0;
-        let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve.geometry, t)
+        let t = span * f64::from(sample) / 100.0;
+        let uv = crate::xt::emitted::evaluate::pcurve_uv(ctx, &pcurve.geometry, t)
             .unwrap()
             .unwrap()
             .get();
         let off = (uv.u.hypot(uv.v) - RADIUS).abs();
         assert!(off <= stated, "{t}: {off}");
     }
+}
+
+#[test]
+fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut brep = floor_face_on_quarter_circle();
+    assert_pcurve_refined_onto_chart(&ctx, &mut brep);
 }
 
 #[test]
@@ -400,32 +405,5 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
         Some(FitTolerance::try_new(REFINED_CHORD_TOLERANCE_MM).unwrap()),
     );
 
-    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
-    assert_eq!(refined.len(), 1);
-    let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
-        .into_iter()
-        .collect();
-    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
-
-    let pcurve = &brep.pcurves[0];
-    let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
-        panic!("expected refined line pcurve to become a B-spline pcurve");
-    };
-    let poles = nurbs.knots().as_slice().len() - usize::try_from(nurbs.degree()).unwrap() - 1;
-    assert!(
-        nurbs.degree() >= 3 || poles > 9,
-        "deg={} poles={poles}",
-        nurbs.degree()
-    );
-    let stated = pcurve.metadata.fit_tolerance().unwrap().get();
-    assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
-    for sample in 0..=100 {
-        let t = span * f64::from(sample) / 100.0;
-        let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve.geometry, t)
-            .unwrap()
-            .unwrap()
-            .get();
-        let off = (uv.u.hypot(uv.v) - RADIUS).abs();
-        assert!(off <= stated, "{t}: {off}");
-    }
+    assert_pcurve_refined_onto_chart(&ctx, &mut brep);
 }

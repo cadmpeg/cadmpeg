@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -75,19 +76,7 @@ fn the_result_record_decodes_and_the_feature_record_is_retained() {
         ]
     );
 
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
-    let decoded = transfer(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
-        CadIr::empty(),
-        bodies,
-        super::Scene::default(),
-        losses,
-        Sha256Digest::digest(&payload),
-    )
-    .unwrap();
+    let decoded = transferred(&payload, bodies, losses);
     assert_eq!(decoded.ir.geometry.bodies.len(), 1);
     assert_eq!(decoded.ir.geometry.faces.len(), 1);
     assert_eq!(
@@ -113,17 +102,13 @@ fn result_records_of_two_parts_keep_disjoint_identities() {
     );
 }
 
-/// The give-up loss of `bodies`' one given-up part, after the transfer
-/// commits it, and the bytes its stub retains.
-fn given_up(payload: &[u8], bodies: Bodies, losses: Vec<LossNote>) -> (LossNote, Vec<u8>) {
-    let [part] = bodies.given_up.as_slice() else {
-        panic!("one given-up part");
-    };
-    let stub = part.id().as_str().to_owned();
+/// The decode of the `bodies` and `losses` that `classified` read from
+/// `payload`, with no scene.
+fn transferred(payload: &[u8], bodies: Bodies<'_>, losses: Vec<LossNote>) -> Decoded {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &policy).unwrap();
-    let decoded = transfer(
+    transfer(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
         CadIr::empty(),
@@ -132,7 +117,28 @@ fn given_up(payload: &[u8], bodies: Bodies, losses: Vec<LossNote>) -> (LossNote,
         losses,
         Sha256Digest::digest(payload),
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// The messages of the losses that report an unreadable part record.
+fn unreadable_charges(decoded: &Decoded) -> Vec<&str> {
+    decoded
+        .body
+        .losses
+        .iter()
+        .filter(|loss| loss.code == record_unreadable_kind())
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+/// The give-up loss of `bodies`' one given-up part, after the transfer
+/// commits it, and the bytes its stub retains.
+fn given_up(payload: &[u8], bodies: Bodies, losses: Vec<LossNote>) -> (LossNote, Vec<u8>) {
+    let [part] = bodies.given_up.as_slice() else {
+        panic!("one given-up part");
+    };
+    let stub = part.id().as_str().to_owned();
+    let decoded = transferred(payload, bodies, losses);
     assert!(decoded.ir.geometry.bodies.is_empty());
     let given_up: Vec<_> = decoded
         .body
@@ -177,19 +183,7 @@ fn a_face_on_an_unrecognized_surface_record_is_charged() {
     let body = face_body("mystery");
     let payload = part(&body, &body);
     let (bodies, losses) = classified(&payload);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
-    let decoded = transfer(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
-        CadIr::empty(),
-        bodies,
-        super::Scene::default(),
-        losses,
-        Sha256Digest::digest(&payload),
-    )
-    .unwrap();
+    let decoded = transferred(&payload, bodies, losses);
     let codes: Vec<_> = decoded
         .body
         .losses
@@ -215,19 +209,7 @@ fn assumed_helix_axes_are_charged() {
     for (assumed, reported) in [(0, 0), (3, 1)] {
         let (mut bodies, losses) = classified(&payload);
         bodies.brep.as_mut().unwrap().stats.helix_axes_assumed = assumed;
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
-        let decoded = transfer(
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
-            CadIr::empty(),
-            bodies,
-            super::Scene::default(),
-            losses,
-            Sha256Digest::digest(&payload),
-        )
-        .unwrap();
+        let decoded = transferred(&payload, bodies, losses);
         assert_eq!(
             count(&decoded.body.losses, IronCadLossCode::HelixAxisAssumed),
             reported
@@ -347,26 +329,8 @@ fn a_face_whose_surface_names_no_record_is_given_up_in_its_result_record() {
     let body = face_body_on("plane", 9);
     let payload = node(&[part(&body, &body), part(&body, &body)]);
     let (bodies, losses) = classified(&payload);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
-    let decoded = transfer(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
-        CadIr::empty(),
-        bodies,
-        super::Scene::default(),
-        losses,
-        Sha256Digest::digest(&payload),
-    )
-    .unwrap();
-    let mut charges: Vec<_> = decoded
-        .body
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
-        .map(|loss| loss.message.as_str())
-        .collect();
+    let decoded = transferred(&payload, bodies, losses);
+    let mut charges = unreadable_charges(&decoded);
     charges.sort_unstable();
     assert_eq!(charges.len(), 2, "{charges:#?}");
     for (charge, ordinal) in charges.iter().zip([1, 3]) {
@@ -395,26 +359,8 @@ fn a_sole_result_record_gives_up_its_withheld_face_under_the_unqualified_id() {
     let payload = part(&body, &body);
     let (bodies, losses) = classified(&payload);
     assert!(bodies.pending.is_empty());
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
-    let decoded = transfer(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
-        CadIr::empty(),
-        bodies,
-        super::Scene::default(),
-        losses,
-        Sha256Digest::digest(&payload),
-    )
-    .unwrap();
-    let charges: Vec<_> = decoded
-        .body
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
-        .map(|loss| loss.message.as_str())
-        .collect();
+    let decoded = transferred(&payload, bodies, losses);
+    let charges = unreadable_charges(&decoded);
     assert_eq!(charges.len(), 1, "{charges:#?}");
     assert!(
         charges[0].starts_with("part face stream=\"ironcad:Brep Data/record-1\" offset="),

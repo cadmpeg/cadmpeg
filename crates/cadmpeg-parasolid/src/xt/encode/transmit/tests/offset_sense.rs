@@ -8,10 +8,10 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Sense;
 
 use super::{
-    derived_model, example_cube, framed, offset, read_back, transmit_profile,
-    METRE_ROUND_TRIP_TOLERANCE,
+    example_cube, framed, offset, read_back, transmit_profile, METRE_ROUND_TRIP_TOLERANCE,
 };
 use crate::records::node_type::{B_SURFACE, FACE, OFFSET_SURF};
+use crate::test_support::derived::derived_model;
 use crate::xt::encode::write_transmit_stream;
 use crate::xt::node_kind::NodeKind;
 

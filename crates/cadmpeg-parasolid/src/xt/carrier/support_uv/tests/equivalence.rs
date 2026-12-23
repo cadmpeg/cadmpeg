@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter-lane equivalence for offset supports.
 
+use crate::test_support::derived::cyclic_offset_model;
 use crate::xt::carrier::support_uv::{
     complete_parameterization_equivalent_support_uv, parameterization_equivalent_surfaces,
 };
@@ -163,44 +164,7 @@ fn equivalent_offset_supports_share_a_complete_parameter_lane() {
 
 #[test]
 fn cyclic_offset_supports_are_not_parameterization_equivalent() {
-    use cadmpeg_ir::geometry::{ProceduralSurface, Surface};
-    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
-
-    let surfaces = [
-        SurfaceId::mint("test:model:entity#cycle-a").expect("identity grammar"),
-        SurfaceId::mint("test:model:entity#cycle-b").expect("identity grammar"),
-    ];
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    for (index, surface) in surfaces.iter().enumerate() {
-        let construction =
-            ProceduralSurfaceId::mint(format!("test:model:entity#cycle-construction-{index}"))
-                .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
-                construction: construction.clone(),
-                cache: None,
-            },
-            source_object: None,
-        });
-        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-            construction,
-            ProceduralSurfaceDefinition::Offset(
-                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                    surfaces[1 - index].clone(),
-                    30.0,
-                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
-                        u_sense: 0,
-                        v_sense: 0,
-                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        cache: None,
-                    },
-                )
-                .expect("offset construction"),
-            ),
-            None,
-        ));
-    }
+    let (ir, surfaces) = cyclic_offset_model(30.0);
 
     assert!(!parameterization_equivalent_surfaces(
         &ir,

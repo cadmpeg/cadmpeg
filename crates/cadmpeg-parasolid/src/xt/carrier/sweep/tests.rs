@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::linear_sweep_surface_parameters_with_index_and_budget;
+use crate::test_support::inversion::invert_surface_point;
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::surface_payloads::{
@@ -106,34 +105,14 @@ fn cubic() -> SolvedCurveGeometry {
 }
 
 fn invert(ir: &CadIr, surface: &SurfaceId, uv: Point2, seed: Option<Point2>) -> Option<Point2> {
-    crate::test_support::with_decode_context(|ctx| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let point =
-            model_surface_point_by_id(EvaluationAdmission::Standard, &index, surface, uv.u, uv.v)
-                .expect("the surface evaluates")
-                .get();
-        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
-        let found = linear_sweep_surface_parameters_with_index_and_budget(
-            &index,
-            surface,
-            point,
-            seed,
-            FIT_TOLERANCE,
-            &budget,
-        )
-        .expect("evaluation stays within session limits")?;
-        let image = model_surface_point_by_id(
-            EvaluationAdmission::Standard,
-            &index,
-            surface,
-            found.u,
-            found.v,
-        )
-        .expect("the found parameters evaluate")
-        .get();
-        assert!(Point3::distance(image, point) <= FIT_TOLERANCE);
-        Some(found)
-    })
+    invert_surface_point(
+        ir,
+        surface,
+        uv,
+        seed,
+        FIT_TOLERANCE,
+        linear_sweep_surface_parameters_with_index_and_budget,
+    )
 }
 
 fn assert_parameters(found: Point2, expected: Point2) {

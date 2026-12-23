@@ -3,9 +3,10 @@
 
 use super::super::{serialized_pcurve_uv, support_pcurve_unit_class, Owners};
 use super::{
-    derived_model, example_cube, framed, linear_sweep, surfaces_by_id, transmit_profile,
-    DERIVED_UNIT_LENGTH_TOLERANCE, METRE_ROUND_TRIP_TOLERANCE,
+    example_cube, framed, surfaces_by_id, transmit_profile, DERIVED_UNIT_LENGTH_TOLERANCE,
+    METRE_ROUND_TRIP_TOLERANCE,
 };
+use crate::test_support::derived::{derived_model, linear_sweep};
 use crate::xt::encode::write_transmit_stream;
 
 #[test]

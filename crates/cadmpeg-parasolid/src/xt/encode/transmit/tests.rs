@@ -3,6 +3,7 @@
 
 use super::{write_transmit_stream, TRANSMIT_DESCRIPTION, TRANSMIT_SCHEMA};
 use crate::records::{PrimaryRead, PrimaryRecords};
+use crate::test_support::derived::{derived_model, linear_sweep};
 use offset_fixture::offset;
 
 /// The emitter profile of the transmit writer tests.
@@ -103,11 +104,7 @@ fn a_transmit_stream_states_the_reference_header() {
 #[test]
 fn a_coloured_cube_writes_its_attribute_family() {
     let stream = coloured_cube_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     let framed: Vec<(u16, usize, usize)> = records
         .nodes()
         .map(|node| (node.kind(), node.range().start, node.range().end))
@@ -579,11 +576,7 @@ fn circle_pcurve_stream() -> Vec<u8> {
 #[test]
 fn a_circular_parameter_space_curve_states_its_record_family() {
     let stream = circle_pcurve_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     assert_eq!(
         records.stop_offset(),
         None,
@@ -656,11 +649,7 @@ fn a_free_vertex_shell_and_local_curve_state_their_records() {
     let ir = extended_model();
     let profile = transmit_profile();
     let stream = write_transmit_stream(&ir, &profile).expect("the extended model writes");
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "every extended record frames");
     let kinds: Vec<u16> = records.nodes().map(|node| node.kind()).collect();
     assert!(
@@ -687,11 +676,7 @@ fn a_free_vertex_shell_and_local_curve_state_their_records() {
 #[test]
 fn a_parameter_space_curve_states_its_record_family() {
     let stream = pcurve_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "the pcurve records frame");
     let kinds: Vec<u16> = records.nodes().map(|node| node.kind()).collect();
     for expected in [133_u16, 134, 135, 136, 137] {
@@ -717,11 +702,7 @@ fn a_pcurve_range_trims_a_use_that_states_no_range() {
             );
         let stream = write_transmit_stream(&ir, &transmit_profile())
             .expect("the pcurve states a transmit stream");
-        let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-            PrimaryRead::Framed(records) => records,
-            PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-            PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-        };
+        let records = framed(&stream);
         records
             .nodes()
             .filter(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE)
@@ -733,11 +714,7 @@ fn a_pcurve_range_trims_a_use_that_states_no_range() {
 #[test]
 fn a_nurbs_and_analytic_carrier_family_states_its_records() {
     let stream = carrier_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "every carrier record frames");
     let kinds: Vec<u16> = records.nodes().map(|node| node.kind()).collect();
     for expected in [
@@ -899,11 +876,7 @@ fn a_point_node_states_its_base_fields() {
 #[test]
 fn every_written_node_frames_under_the_base_schema() {
     let stream = cube_stream();
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     let framed: Vec<(u16, usize, usize)> = records
         .nodes()
         .map(|node| (node.kind(), node.range().start, node.range().end))
@@ -1137,11 +1110,7 @@ fn a_rolling_ball_blend_states_its_blend_surf_fields() {
     let ir = blend_model(2.0, None);
     let stream =
         write_transmit_stream(&ir, &transmit_profile()).expect("the blend states a stream");
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     assert_eq!(records.stop_offset(), None, "every node frames");
     let blend = records
         .nodes()
@@ -1244,11 +1213,7 @@ fn a_blend_whose_radius_sign_disagrees_with_its_first_support_states_the_side_si
     );
     let stream =
         write_transmit_stream(&ir, &transmit_profile()).expect("the blend states its sides");
-    let records = match PrimaryRecords::read_source(&stream).expect("the stream frames") {
-        PrimaryRead::Framed(records) => records,
-        PrimaryRead::UnestablishedBase { base, .. } => panic!("base {base} is unestablished"),
-        PrimaryRead::NotPrimary => panic!("the transmit header is not primary"),
-    };
+    let records = framed(&stream);
     let blend = records
         .nodes()
         .find(|node| node.kind() == crate::records::node_type::BLEND_SURF)
@@ -1414,38 +1379,6 @@ fn example_cube() -> cadmpeg_ir::document::CadIr {
     cadmpeg_ir::examples::unit_cube().expect("the example cube")
 }
 
-/// `ir` with one more cacheless procedural surface over `definition`.
-fn derived_model(
-    mut ir: cadmpeg_ir::document::CadIr,
-    definition: impl FnOnce(
-        &cadmpeg_ir::document::CadIr,
-    )
-        -> cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
-) -> cadmpeg_ir::document::CadIr {
-    use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
-    let ordinal = ir.geometry.procedural_surfaces.len();
-    let construction =
-        cadmpeg_ir::ids::ProceduralSurfaceId::mint(format!("test:model:derived#{ordinal}"))
-            .expect("identity grammar");
-    let surface = cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:derived-surf#{ordinal}"))
-        .expect("identity grammar");
-    let definition = definition(&ir);
-    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-        construction.clone(),
-        definition,
-        None,
-    ));
-    ir.geometry.surfaces.push(Surface {
-        id: surface,
-        geometry: SurfaceGeometry::Procedural {
-            construction,
-            cache: None,
-        },
-        source_object: None,
-    });
-    ir
-}
-
 fn framed(stream: &[u8]) -> PrimaryRecords<'_> {
     match PrimaryRecords::read_source(stream).expect("the stream frames") {
         PrimaryRead::Framed(records) => records,
@@ -1470,19 +1403,6 @@ fn indices_of(records: &PrimaryRecords<'_>, kind: u16) -> Vec<u32> {
         .filter(|node| node.kind() == kind)
         .map(|node| node.index())
         .collect()
-}
-
-fn linear_sweep(
-    ir: &cadmpeg_ir::document::CadIr,
-    direction: [f64; 3],
-) -> cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition {
-    cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::LinearSweep(
-        cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
-            ir.geometry.curves[0].id.clone(),
-            cadmpeg_ir::math::Vector3::new(direction[0], direction[1], direction[2]),
-        )
-        .expect("a sweep direction"),
-    )
 }
 
 #[test]

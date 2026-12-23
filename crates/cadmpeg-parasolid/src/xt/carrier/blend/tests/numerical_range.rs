@@ -2,6 +2,7 @@
 
 use super::super::*;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::units::FinitePoint3;
 
 #[test]
 fn periodic_circle_inverse_refuses_nonfinite_seeds() {
@@ -81,138 +82,110 @@ fn numerical_0922_contact_inverse_ignores_knot_units() {
         }
     });
 }
-#[test]
-fn numerical_0922_large_ellipse_keeps_inverse() {
+/// The closest parameter to `query` on the ellipse of `major` and `minor`
+/// radius about the origin in the xy plane.
+fn closest_on_ellipse(major: f64, minor: f64, query: Point3) -> Option<f64> {
+    let g = SolvedCurveGeometry::Ellipse(
+        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
+            Point3::new(0., 0., 0.),
+            Vector3::new(0., 0., 1.),
+            Vector3::new(1., 0., 0.),
+            major,
+            minor,
+        )
+        .unwrap(),
+    );
     crate::test_support::with_decode_context(|geometry_ctx| {
-        for scale in [1., 1e200] {
-            let g = SolvedCurveGeometry::Ellipse(
-                cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                    Point3::new(0., 0., 0.),
-                    Vector3::new(0., 0., 1.),
-                    Vector3::new(1., 0., 0.),
-                    scale,
-                    0.5 * scale,
-                )
-                .unwrap(),
-            );
-            let r = closest_periodic_analytic_curve_parameter_with_budget(
-                &g,
-                Point3::new(scale, 0., 0.),
-                None,
-                &GeometryWorkBudget::from_context(geometry_ctx, 10000),
-            );
-            println!(
-                "ellipse axes ({scale:e}, {}), exact major tip: {r:?}",
-                scale * 0.5
-            );
-            assert_eq!(r, Some(0.));
-        }
-    });
-}
-#[test]
-fn numerical_0922_far_ellipse_query_keeps_inverse() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        let g = SolvedCurveGeometry::Ellipse(
-            cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                Point3::new(0., 0., 0.),
-                Vector3::new(0., 0., 1.),
-                Vector3::new(1., 0., 0.),
-                2.,
-                1.,
-            )
-            .unwrap(),
-        );
-        let r = closest_periodic_analytic_curve_parameter_with_budget(
+        closest_periodic_analytic_curve_parameter_with_budget(
             &g,
-            Point3::new(2., 0., 1e200),
+            query,
             None,
             &GeometryWorkBudget::from_context(geometry_ctx, 10000),
+        )
+    })
+}
+
+#[test]
+fn numerical_0922_large_ellipse_keeps_inverse() {
+    for scale in [1., 1e200] {
+        let r = closest_on_ellipse(scale, 0.5 * scale, Point3::new(scale, 0., 0.));
+        println!(
+            "ellipse axes ({scale:e}, {}), exact major tip: {r:?}",
+            scale * 0.5
         );
-        println!("ordinary ellipse with query z1e200: {r:?}");
         assert_eq!(r, Some(0.));
+    }
+}
+
+#[test]
+fn numerical_0922_far_ellipse_query_keeps_inverse() {
+    let r = closest_on_ellipse(2., 1., Point3::new(2., 0., 1e200));
+    println!("ordinary ellipse with query z1e200: {r:?}");
+    assert_eq!(r, Some(0.));
+}
+
+/// The quadratic curve over `poles` on `knots`, the point of it at
+/// `parameter`, the parameter the closest search returns for that point, and
+/// the distance from the point to the curve there.
+#[track_caller]
+fn invert_quadratic_point(
+    knots: Vec<f64>,
+    poles: [Point3; 3],
+    parameter: f64,
+) -> (NurbsCurve, FinitePoint3, f64, f64) {
+    let curve = NurbsCurve::from_lanes(2, knots, poles.to_vec(), None, false).unwrap();
+    let point_at = |parameter| {
+        cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &curve,
+            parameter,
+        )
+        .unwrap()
+    };
+    let target = point_at(parameter);
+    let p = crate::test_support::with_decode_context(|geometry_ctx| {
+        let budget = GeometryWorkBudget::from_context(geometry_ctx, 100_000);
+        closest_nurbs_curve_parameter_with_budget(&curve, target.get(), None, &budget).unwrap()
     });
+    let residual = point_at(p).distance(target.get());
+    (curve, target, p, residual)
 }
 
 #[test]
 fn numerical_0922b_unclamped_curve_inverse() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        for knots in [vec![0., 0., 0., 1., 1., 1.], vec![-2., -1., 0., 1., 2., 3.]] {
-            let curve = NurbsCurve::from_lanes(
-                2,
-                knots,
-                vec![
-                    Point3::new(-1., 0., 0.),
-                    Point3::new(0., 1., 0.),
-                    Point3::new(1., 0., 0.),
-                ],
-                None,
-                false,
-            )
-            .unwrap();
-            let target = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &curve,
-                0.,
-            )
-            .unwrap();
-            let budget = GeometryWorkBudget::from_context(geometry_ctx, 100_000);
-            let p = closest_nurbs_curve_parameter_with_budget(&curve, target.get(), None, &budget)
-                .unwrap();
-            let actual = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &curve,
-                p,
-            )
-            .unwrap();
-            println!(
-                "knots{:?}, exact start{target:?}: inverse{p}, residual{}",
-                curve.knots(),
-                actual.distance(target.get())
-            );
-            assert!(actual.distance(target.get()) < 1e-14);
-        }
-    });
+    for knots in [vec![0., 0., 0., 1., 1., 1.], vec![-2., -1., 0., 1., 2., 3.]] {
+        let poles = [
+            Point3::new(-1., 0., 0.),
+            Point3::new(0., 1., 0.),
+            Point3::new(1., 0., 0.),
+        ];
+        let (curve, target, p, residual) = invert_quadratic_point(knots, poles, 0.);
+        println!(
+            "knots{:?}, exact start{target:?}: inverse{p}, residual{residual}",
+            curve.knots(),
+        );
+        assert!(residual < 1e-14);
+    }
 }
+
 #[test]
 fn numerical_0922b_small_domain_inverse() {
-    crate::test_support::with_decode_context(|geometry_ctx| {
-        for d in [1., 1e-16] {
-            let curve = NurbsCurve::from_lanes(
-                2,
-                vec![0., 0., 0., d, d, d],
-                vec![
-                    Point3::new(0.1875, 0., 0.),
-                    Point3::new(-0.3125, 0.05, 0.),
-                    Point3::new(0.1875, 0.1, 0.),
-                ],
-                None,
-                false,
-            )
-            .unwrap();
-            let target = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &curve,
-                0.75 * d,
-            )
-            .unwrap();
-            let budget = GeometryWorkBudget::from_context(geometry_ctx, 100_000);
-            let p = closest_nurbs_curve_parameter_with_budget(&curve, target.get(), None, &budget)
-                .unwrap();
-            let actual = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &curve,
-                p,
-            )
-            .unwrap();
-            println!(
-                "d{d:e},target{target:?}:inverse{},residual{}",
-                p / d,
-                actual.distance(target.get())
-            );
-            assert!(actual.distance(target.get()) < 1e-14);
-        }
-    });
+    for d in [1., 1e-16] {
+        let poles = [
+            Point3::new(0.1875, 0., 0.),
+            Point3::new(-0.3125, 0.05, 0.),
+            Point3::new(0.1875, 0.1, 0.),
+        ];
+        let (_, target, p, residual) =
+            invert_quadratic_point(vec![0., 0., 0., d, d, d], poles, 0.75 * d);
+        println!(
+            "d{d:e},target{target:?}:inverse{},residual{residual}",
+            p / d
+        );
+        assert!(residual < 1e-14);
+    }
 }
+
 #[test]
 fn numerical_0922b_discontinuous_curve_inverse() {
     crate::test_support::with_decode_context(|geometry_ctx| {

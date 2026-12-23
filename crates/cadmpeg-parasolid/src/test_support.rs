@@ -3,7 +3,15 @@
 
 #[cfg(test)]
 pub mod carrier;
+#[cfg(test)]
+pub(crate) mod derived;
+#[cfg(test)]
+pub(crate) mod fixed_layout;
+#[cfg(test)]
+pub(crate) mod fixed_record;
 pub mod intersection;
+#[cfg(test)]
+pub(crate) mod inversion;
 pub mod mesh;
 pub mod owned_deltas;
 #[cfg(test)]
@@ -14,6 +22,8 @@ pub mod replay;
 pub mod sequence;
 pub mod test_pmarks;
 pub mod transmit;
+#[cfg(test)]
+pub(crate) mod wavy;
 pub mod world;
 pub mod xt_nodes;
 
