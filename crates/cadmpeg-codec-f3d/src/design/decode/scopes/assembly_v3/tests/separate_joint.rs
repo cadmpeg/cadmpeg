@@ -863,6 +863,24 @@ fn an_unbound_fixed_span_scope_keeps_its_paths_and_names_the_binding() {
 }
 
 #[test]
+fn a_rolled_back_fixed_span_scope_does_not_bind_a_separate_joint_record() {
+    let mut base = fixed_span(false, true, false);
+    base.set_flags([0, 1]);
+    let design = decode_base(base, &stored(), carriers());
+    assert_eq!(joint_reference(&design.scope), None);
+    let alignment = design.scope.assembly_alignment().unwrap();
+    assert!(alignment.operand_path_refs().is_some());
+    assert_eq!(alignment.frame_sense, Some(DesignJointFrameSense::Opposed));
+    for code in [
+        F3dLossCode::AssemblyMotionBindingAssumed,
+        F3dLossCode::AssemblyNoResultPathsAssumed,
+    ] {
+        let charged = design.losses.iter().filter(|loss| loss.code == code.kind());
+        assert_eq!(charged.count(), 1, "{code:?}");
+    }
+}
+
+#[test]
 fn a_fixed_span_scope_with_an_unprojected_key_keeps_its_paths() {
     let design = decode_fixed_span(&stored());
     let (projection, scope) = project(&design, &[300, 302]);

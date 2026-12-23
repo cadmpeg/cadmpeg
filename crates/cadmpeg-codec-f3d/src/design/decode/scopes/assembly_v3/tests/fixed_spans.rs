@@ -105,7 +105,7 @@ impl Fixture {
     }
 
     /// Store the no-result and rolled-back flags.
-    fn set_flags(&mut self, flags: [u8; 2]) {
+    pub(super) fn set_flags(&mut self, flags: [u8; 2]) {
         let end = usize::try_from(self.scope.paired_byte_offset()).unwrap();
         self.bytes[end - 15..end - 13].copy_from_slice(&flags);
     }
@@ -222,10 +222,13 @@ fn the_paths_of_a_fixed_span_scope_place_their_occurrences() {
         cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
     assert_eq!(restored, decoded);
 
-    // The fixed layout takes four owners, which are the last table entries.
+    // The fixed layout takes four owners at the local ordinals 0 through 3,
+    // which are the last table entries.
     let mut fifth_owner = fixed_span(true, false, true);
     let (_, _, owners, _) = versioned_fixture(3, 4, false, true, false, 0);
     fifth_owner.owners.push(owners[4].clone());
+    let mut ordinal_gap = fixed_span(true, false, true);
+    ordinal_gap.owners[3] = short_owner(&ordinal_gap.owners[3], 4);
     let mut owners_first = table_scope("Assemble", [true, false], 9, 4, 0, NO_RUN);
     let members = owners_first.scope.reference_members();
     let values = members.values().copied().collect::<Vec<_>>();
@@ -248,7 +251,7 @@ fn the_paths_of_a_fixed_span_scope_place_their_occurrences() {
         .unwrap();
     let other_span = fixed_span(false, false, true);
     assert_eq!(other_span.scope.frame_length(), 623);
-    for fixture in [fifth_owner, owners_first, other_span] {
+    for fixture in [fifth_owner, ordinal_gap, owners_first, other_span] {
         let (decoded, losses) = fixture.decode();
         let mut decoded = decoded.unwrap();
         assert!(is_qualified(&decoded));
@@ -296,6 +299,7 @@ fn a_suppressed_fixed_span_scope_states_its_paths_without_a_loss() {
     assert!(is_qualified(&decoded));
     assert!(decoded.paths_place_occurrences);
     assert!(losses.is_empty());
+    assert!(fixture.valid(&decoded));
 }
 
 /// Scope versions 2 and 4 keep the reading of the fixed layout.
@@ -320,26 +324,29 @@ fn variable_reference_scope(class: &str, paired: &str) -> Fixture {
     fixture.owners = fixture
         .owners
         .iter()
-        .map(|owner| {
-            DesignParameterOwner::try_from(DesignParameterOwnerWire {
-                id: owner.id().to_owned(),
-                byte_offset: u64::from(owner.record_index()) * 200,
-                frame_length: 103,
-                class_tag: "289".to_owned().try_into().unwrap(),
-                record_index: owner.record_index(),
-                scope_record_index: 30,
-                local_ordinal: owner.local_ordinal(),
-                evaluated_value: owner.evaluated_value().get(),
-                evaluated_value_offset: owner.evaluated_value_offset(),
-                parameter_record_index: owner.record_index() + 1,
-                owned_ordinal: owner.local_ordinal(),
-                variant: None,
-                companion_record_index: owner.record_index() + 2,
-            })
-            .unwrap()
-        })
+        .map(|owner| short_owner(owner, owner.local_ordinal()))
         .collect();
     fixture
+}
+
+/// `owner` at `local_ordinal`, with class 289 and a 103-byte frame.
+fn short_owner(owner: &DesignParameterOwner, local_ordinal: u32) -> DesignParameterOwner {
+    DesignParameterOwner::try_from(DesignParameterOwnerWire {
+        id: owner.id().to_owned(),
+        byte_offset: u64::from(owner.record_index()) * 200,
+        frame_length: 103,
+        class_tag: "289".to_owned().try_into().unwrap(),
+        record_index: owner.record_index(),
+        scope_record_index: 30,
+        local_ordinal,
+        evaluated_value: owner.evaluated_value().get(),
+        evaluated_value_offset: owner.evaluated_value_offset(),
+        parameter_record_index: owner.record_index() + 1,
+        owned_ordinal: local_ordinal,
+        variant: None,
+        companion_record_index: owner.record_index() + 2,
+    })
+    .unwrap()
 }
 
 /// Append a record of `len` bytes with paired class `264`, the marked
