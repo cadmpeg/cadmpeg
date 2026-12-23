@@ -115,10 +115,6 @@ pub(super) fn read(
         if failure.is_some() {
             return;
         }
-        if !work.charge_by(work_units(versions.len())) {
-            bounded = true;
-            return;
-        }
         let candidates = plates
             .iter()
             .filter(|plate| {
@@ -129,6 +125,10 @@ pub(super) fn read(
             })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
+            return;
+        }
+        if !work.charge_by(work_units(versions.len())) {
+            bounded = true;
             return;
         }
         let Some(table) = materialize_record_table(versions, |revision| archive.get(&revision))
