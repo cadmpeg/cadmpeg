@@ -154,10 +154,13 @@ mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
+mod own_rings;
 mod region_members;
 mod spatial_regions;
 mod stored_loop_cap;
 mod text_picks;
+mod transition_check;
+use transition_check::Checked;
 
 /// Bind each Extrude's counted sketch selection to exact neutral profile loops
 /// when every member identifies one unambiguous loop. Otherwise retain the
@@ -462,23 +465,24 @@ pub(crate) struct ExtrudeBindInputs<'a> {
 }
 
 /// Replace the whole-loop regions of an Extrude's sketch-region profile by
-/// the atomic regions that cover them. True when a region was divided.
+/// the atomic regions that cover them. Returns the profile before the
+/// division when a region was divided.
 fn divide_loop_regions(
     profile: &mut crate::design::profiles::ProfileRef,
     sketches: &[crate::design::sketches::Sketch],
     resolution: &ExtrudeProfileResolution<'_>,
     fast: Option<&ExtrudeFastIndex<'_>>,
-) -> Result<bool, CodecError> {
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) = profile else {
-        return Ok(false);
+        return Ok(None);
     };
     let source = match fast {
         Some(fast) => fast.sketches_by_id.get(sketch.as_str()).copied(),
         None => sketches.iter().find(|source| source.id == *sketch),
     };
     let Some(source) = source else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(atomic) = crate::design::geometry::loop_nesting::atomic_loop_regions(
         source,
@@ -489,13 +493,37 @@ fn divide_loop_regions(
         resolution.ctx,
     )?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let Ok(atomic) = atomic.try_into() else {
-        return Ok(false);
+        return Ok(None);
     };
-    *regions = atomic;
-    Ok(true)
+    let regions = std::mem::replace(regions, atomic);
+    Ok(Some(PlanarProfileRef::SketchRegions {
+        sketch: sketch.clone(),
+        regions,
+    }))
+}
+
+/// The profile that the stored rings of the Extrude of `scope` state. The
+/// reading has a work budget of its own, so it leaves the budget that the
+/// profiles of the design share unchanged.
+fn own_ring_profile(
+    scope: &DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    let work = resolution.profile_work.with_isolated_flags();
+    let histories =
+        histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let scoped = ExtrudeProfileResolution {
+        profile_work: &work,
+        ..*resolution
+    }
+    .scoped(histories);
+    let own = own_rings::of_extrude(scope, selection, scoped)?;
+    resolution.profile_work.note_skips_of(&work);
+    Ok(own)
 }
 
 /// Why the Extrude profile `profile` names no region of its Sketch and stays
@@ -599,6 +627,11 @@ fn bind_one_extrude_profile_selection_indexed(
         // unresolved unless its regions compose below.
         let mut unresolved_profile_group = false;
         let mut planar_source = None;
+        // Whether the stored rings contradict the regions of the transition.
+        let mut transition_refused = false;
+        // The loss of a profile that has the regions of the transition. The cap
+        // of the state after the Extrude can still replace these regions.
+        let mut transition_loss = None;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
                 unresolved_profile_group = scope
@@ -1234,13 +1267,62 @@ fn bind_one_extrude_profile_selection_indexed(
                                 }
                                 _ => false,
                             };
-                        if use_merged {
+                        let checked = match &merged {
+                            ProfileRef::Planar(shown) if explicit_profiles.is_none() => {
+                                if use_merged {
+                                    transition_check::of_extrude(
+                                        shown,
+                                        unresolved_region_operand,
+                                        scope,
+                                        sketch,
+                                        curve_resolution,
+                                        scoped_resolution,
+                                    )?
+                                } else {
+                                    Checked::Refused
+                                }
+                            }
+                            _ if use_merged => Checked::Agrees,
+                            _ => Checked::Refused,
+                        };
+                        let shown = match checked {
+                            Checked::Agrees => Some(merged),
+                            Checked::Assumed(assumed) => {
+                                *inferred = true;
+                                transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; no stored ring contradicts them, and not every stored ring closes with its stored pieces."
+                                )));
+                                Some(ProfileRef::Planar(assumed))
+                            }
+                            Checked::Unread => {
+                                *inferred = true;
+                                transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; the reading of its stored rings reached a work cap, so they are not compared."
+                                )));
+                                Some(merged)
+                            }
+                            Checked::Stored(stored) => {
+                                scoped_resolution
+                                    .profile_work
+                                    .set_inferred_counts(inferred_before);
+                                scoped_resolution
+                                    .profile_work
+                                    .set_assumed_flags(assumed_before);
+                                *profile = ProfileRef::Planar(stored);
+                                break 'feature_edit;
+                            }
+                            Checked::Refused => {
+                                transition_refused = use_merged;
+                                None
+                            }
+                        };
+                        if let Some(shown) = shown {
                             let after = scoped_resolution.profile_work.inferred_counts();
                             scoped_resolution.profile_work.set_inferred_counts((
                                 inferred_before.0 + usize::from(after.0 > inferred_before.0),
                                 inferred_before.1 + usize::from(after.1 > inferred_before.1),
                             ));
-                            *profile = merged;
+                            *profile = shown;
                             break 'feature_edit;
                         }
                     }
@@ -1412,6 +1494,16 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            if let Some(selected) = own_ring_profile(scope, curve_resolution, &resolution)? {
+                *profile = ProfileRef::Planar(selected);
+            }
+        }
         let needs_cap = match (&*profile, planar_source) {
             (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch)) => {
                 regions.iter().any(|region| match region {
@@ -1442,7 +1534,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
                 ),
                 _,
-            ) => true,
+            ) => !transition_refused,
             _ => false,
         };
         if needs_cap {
@@ -1496,6 +1588,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     {
                         *profile = ProfileRef::Planar(selected);
                         *inferred = true;
+                        transition_loss = None;
                         losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
                             format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
                         ));
@@ -1507,12 +1600,16 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        if divide_loop_regions(profile, sketches, &resolution, fast)? {
-            losses.push(
-                crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
-                    "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name."
-                )),
-            );
+        losses.extend(transition_loss);
+        if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
+            let own = own_ring_profile(scope, curve_resolution, &resolution)?;
+            if !own.is_some_and(|own| own_rings::states_loops(&own, &whole, sketches)) {
+                losses.push(
+                    crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
+                        "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name; its stored rings do not state the whole loops with their pieces (DR-4294)."
+                    )),
+                );
+            }
         }
         if let Some(reason) = native_profile_reason(
             profile,
@@ -1522,7 +1619,15 @@ fn bind_one_extrude_profile_selection_indexed(
                 curve_resolution.curve_identities,
                 curve_resolution.sketch_entities,
             ),
-        ) {
+        )
+        .or_else(|| {
+            (transition_refused
+                && matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))))
+            .then(|| {
+                "its stored rings do not close, and the regions of its stored transition contradict them or cannot be compared with them"
+                    .to_owned()
+            })
+        }) {
             losses.push(
                 crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
                     "Feature {feature_id} keeps its profile as a native pick within its Sketch: {reason}."

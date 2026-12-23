@@ -26,6 +26,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::break_corner;
 use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
 use super::typed::listed;
@@ -96,6 +97,9 @@ pub(super) struct Out {
     /// The linear and mirror patterns whose seeds no copy face names, so the
     /// copy identities name them.
     copied_seeds: Vec<FeatureId>,
+    /// The features whose object names their bodies beside the stored
+    /// identifiers or paths of bodies.
+    named_bodies: Vec<FeatureId>,
     /// The patterns whose copy faces name a producer that no single earlier
     /// history record carries, so the roster omits that entry.
     partly_named_seeds: Vec<FeatureId>,
@@ -200,6 +204,13 @@ impl Out {
             notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
                 "{feature}: no copy face names a seed, so the copy identities name the seeds; \
                  the roster can lack seeds and can name features that are not seeds (DI-41)"
+            )));
+        }
+        for feature in &self.named_bodies {
+            notes.push(SldprtLossCode::DesignBodySelectionAssumed.note(format!(
+                "{feature}: the object names the bodies by faces of them, and these are stated; the \
+                 feature-local body identifiers or paths that it also stores are taken to name the \
+                 same bodies, and are kept as the native text of the selection"
             )));
         }
         for feature in &self.partly_named_seeds {
@@ -541,6 +552,42 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         }
     }
     out
+}
+
+/// What the records of the break corners of `features` state.
+pub(super) fn break_corners(
+    features: &[Feature],
+    context: &Context<'_>,
+    out: &mut Out,
+) -> break_corner::Stated {
+    let mut stated = break_corner::Stated::default();
+    let geometry_hole_profiles = std::collections::HashMap::new();
+    for feature in features {
+        let Some(record) = context
+            .read
+            .record(feature)
+            .filter(|record| record.input_class.as_deref() == Some(break_corner::CLASS))
+        else {
+            continue;
+        };
+        let reader = Reader {
+            feature,
+            record,
+            context,
+            geometry_hole_profiles: &geometry_hole_profiles,
+            body: true,
+            out,
+        };
+        match dressup::break_corner(reader) {
+            Ok(operation) => {
+                stated.operations.insert(feature.id.clone(), operation);
+            }
+            Err(reason) => {
+                stated.missing.insert(feature.id.clone(), reason);
+            }
+        }
+    }
+    stated
 }
 
 /// Preserve the ordering of features named in an untyped operation's native paths.

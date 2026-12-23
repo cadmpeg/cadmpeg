@@ -565,6 +565,8 @@ pub(crate) enum SldprtLossCode {
     TopologyLoopChainCut,
     /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
+    /// A body stream holds FACE records, and no face of it is emitted.
+    TopologyFacesNotEmitted,
     /// Invalid FACE sense uses the forward reading.
     TopologyFaceSenseInvalid,
     /// The region has both proven and unresolved shell roles.
@@ -814,6 +816,8 @@ pub(crate) enum SldprtLossCode {
     DesignSheetConvertUnread,
     /// A sheet-metal feature states its source kind, as no stored file settles its operands.
     DesignSheetKindNative,
+    /// A break corner retains native operands because its corners, size or shape are unproven.
+    DesignSheetBreakCornerUnproven,
     /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
@@ -923,6 +927,9 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeDraftSenseUnread,
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread,
+    /// Features whose object names their bodies and stores feature-local body
+    /// identifiers or body paths beside them, read as naming the same bodies.
+    DesignBodySelectionAssumed,
     /// Extrudes of two directions whose second direction is blind and has no
     /// dimension, read as ending on the start plane.
     DesignExtrudeSecondDepthAssumed,
@@ -1359,6 +1366,7 @@ impl SldprtLossCode {
             Self::TessellationDisplayWithoutGeometry => "tessellation.display-without-geometry",
             Self::TopologyBodyHierarchyDerived => "topology.body-hierarchy-derived",
             Self::TopologyOwnershipWithheld => "topology.ownership-withheld",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyFaceSenseInvalid => "topology.face-sense-invalid",
             Self::TopologyShellRoleUnstated => "topology.shell-role-unstated",
             Self::TopologyShellEdgeUnpaired => "topology.shell-edge-unpaired",
@@ -1485,6 +1493,7 @@ impl SldprtLossCode {
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignSheetKindNative => "design.sheet-kind-native",
+            Self::DesignSheetBreakCornerUnproven => "design.sheet-break-corner-unproven",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1518,6 +1527,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileDiffers => "design.extrude-profile-differs",
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
+            Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
@@ -1639,6 +1649,7 @@ impl SldprtLossCode {
             | Self::TopologyGraphNotTransferred
             | Self::SourcePreservedImageUnavailable => Severity::Blocking,
             Self::ContainerNoParasolidStream
+            | Self::TopologyFacesNotEmitted
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred => Severity::Error,
             Self::HistoryConstructionOrderAssumed
@@ -1885,6 +1896,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
+            | Self::DesignBodySelectionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
@@ -1960,6 +1972,7 @@ impl SldprtLossCode {
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetKindNative
+            | Self::DesignSheetBreakCornerUnproven
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -2089,6 +2102,7 @@ impl SldprtLossCode {
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetKindNative
+            | Self::DesignSheetBreakCornerUnproven
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -2106,6 +2120,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
+            | Self::DesignBodySelectionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
@@ -2169,6 +2184,7 @@ impl SldprtLossCode {
                 LossTaxonomy::TopologyGaugeSubstituted
             }
             Self::TopologyOwnershipWithheld
+            | Self::TopologyFacesNotEmitted
             | Self::TopologyShellRoleUnstated
             | Self::TopologyLoopChainCut
             | Self::TopologyFinRecordAmbiguous
@@ -2721,6 +2737,7 @@ mod tests {
                 "topology.body-hierarchy-derived",
                 "topology.loop-chain-cut",
                 "topology.ownership-withheld",
+                "topology.faces-not-emitted",
                 "topology.face-sense-invalid",
                 "topology.shell-role-unstated",
                 "topology.shell-edge-unpaired",
@@ -2816,6 +2833,7 @@ mod tests {
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.sheet-kind-native",
+                "design.sheet-break-corner-unproven",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
@@ -2847,6 +2865,7 @@ mod tests {
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
+                "design.body-selection-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
                 "design.extrude-termination-unread",
