@@ -82,7 +82,7 @@ fn joins(a: Point2, b: Point2) -> bool {
 /// bounds a signed area. Side1 is on the left of the chain and Side2 on its
 /// right where that area is zero or positive, and the reverse where it is
 /// negative.
-pub(super) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[WallSide; 2]> {
+pub(in crate::design_v11) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[WallSide; 2]> {
     let mut pieces = curves.iter().map(|curve| piece(curve));
     let first = pieces.next()??;
     let (start, mut end) = (first.start, first.end);
@@ -111,6 +111,34 @@ pub(super) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[WallSide; 2]> {
     } else {
         [WallSide::Left, WallSide::Right]
     })
+}
+
+/// Whether `curves` form one open chain in any order and in any sense. `None`
+/// where a curve is no line and no circular arc.
+pub(in crate::design_v11) fn is_open(curves: &[&PlanarCurve]) -> Option<bool> {
+    let mut rest = curves
+        .iter()
+        .map(|curve| piece(curve).map(|piece| [piece.start, piece.end]))
+        .collect::<Option<Vec<_>>>()?;
+    let Some([mut low, mut high]) = rest.pop() else {
+        return Some(false);
+    };
+    while let Some(at) = rest
+        .iter()
+        .position(|ends| ends.iter().any(|end| joins(*end, low) || joins(*end, high)))
+    {
+        let [start, end] = rest.swap_remove(at);
+        if joins(start, high) {
+            high = end;
+        } else if joins(end, high) {
+            high = start;
+        } else if joins(start, low) {
+            low = end;
+        } else {
+            low = start;
+        }
+    }
+    Some(rest.is_empty() && !joins(low, high))
 }
 
 #[cfg(test)]

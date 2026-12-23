@@ -50001,6 +50001,35 @@ source = "spec"
 anchor = "A version-7 `ContourFlange` scope stores"
 
 [[record]]
+name = "sheet_metal_profile_chain"
+kind = "byte"
+section = "3.1"
+anchor = "The profile chain stores ten zero bytes after its indexed header"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/contour/current.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The profile chain stores ten zero bytes after its indexed header"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "The profile chain stores ten zero bytes after its indexed header"
+
+[[record.field]]
+name = "member"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "a reference back to the member"
+note = "Presence byte of the member reference. The u32 curve count and the curve references follow it. A complete local reference occupies 11 or 51 bytes."
+
+[[record]]
 name = "sheet_metal_contour_vector_owner"
 kind = "byte"
 section = "3.1"

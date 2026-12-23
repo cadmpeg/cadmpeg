@@ -319,6 +319,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `contour_flange_negative.f3d` | `-25 mm` | `0..25 mm` |
 | `contour_flange_two_sides.f3d` | `25 mm` and `10 mm` | `-25..10 mm` |
 
+### Contour flange side
+
+Built through the Fusion API in Fusion `2706.1.17` with one Contour Flange of `2.5 mm` that runs `25 mm` along the normal of its sketch. Both profiles hold a line between `(0, 0)` and `(30, 0)` and a line from `(30, 0)` to `(30, -20)`.
+
+| File | Sketch | First line drawn | First pick | Side | Volume (mm³) |
+| --- | --- | --- | --- | --- | ---: |
+| `contour_flange_side_two.f3d` | XZ | from `(0, 0)` | first line | Two | `3180.66` |
+| `contour_flange_second_curve_first.f3d` | XY | from `(30, 0)` | second line | One | `2868.16` |
+
 ### Copy/Paste Bodies
 
 Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 mm` boxes (`5`, `6`, `7`, or `8 mm` tall) into a new component `Target`, whose occurrence is at `y = +30 mm`, using one `Copy/Paste Bodies` operation.

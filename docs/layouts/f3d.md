@@ -14670,6 +14670,19 @@ Parsed by:
 | 46 | 1 | `centered` | `u8` | little | spec | A version-7 `ContourFlange` scope stores |
 | 47 | 24 | `direction` | `f64[3]` | little | spec | A version-7 `ContourFlange` scope stores |
 
+## `sheet_metal_profile_chain`
+
+Spec §3.1 · layout: byte offsets · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/contour/current.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The profile chain stores ten zero bytes after its indexed header |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | The profile chain stores ten zero bytes after its indexed header |
+| 21 | 1 | `member` | `u8` | little | spec | Presence byte of the member reference. The u32 curve count and the curve references follow it. A complete local reference occupies 11 or 51 bytes. |
+
 ## `sheet_metal_contour_vector_owner`
 
 Spec §3.1 · layout: byte offsets · size: not stated

@@ -2392,7 +2392,17 @@ impl<'a> Read<'a> {
                 .sketch_profile
                 .as_ref()
         })?;
-        let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
+        self.sketch_normal(scope, profile.entity_id.suffix())
+    }
+
+    /// The unit normal of the sketch whose entity container is `sketch` in the
+    /// stream of `scope`.
+    pub(super) fn sketch_normal(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch: u64,
+    ) -> Option<Vector3> {
+        let key = (native_stream(&scope.id)?, sketch);
         let rows = (*self.index.sketch_placements.get(&key)?)?.transform();
         Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()
     }

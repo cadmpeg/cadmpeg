@@ -1274,6 +1274,30 @@ sha256 = "d1109a95c68e8c965bfe1656f4b8c0e0fa0fc115d51a0356f395ba1d93096859"
 notes = "CC0 Fusion API save. 10 mm box at x = 50 mm, and a Contour Flange of two lines in a sketch on the bottom face of the box, with the sketch normal (0, 0, -1): distance -25 mm, flange from z = 0 to 25 mm."
 
 [[file]]
+filename = "f3d/contour_flange_second_curve_first.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "301c796786db6ed209459805b271d15cf7019e12cc01dddcd03c86adfc35fdc8"
+notes = "CC0 Fusion API save. A Contour Flange of 2.5 mm and 25 mm along the normal of an XY sketch, on the line from (30, 0) to (0, 0) and the line from (30, 0) to (30, -20), the second picked first; 1 body, 2868.16 mm3."
+
+[[file]]
+filename = "f3d/contour_flange_side_two.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "f35a53b5e74cd7e4e8f1748e78839ca347069540e43c360f84bfe643a8e15932"
+notes = "CC0 Fusion API save. A Contour Flange of 2.5 mm and 25 mm along the normal of an XZ sketch, on the line from (0, 0) to (30, 0) and the line from (30, 0) to (30, -20), with its thickness on Side Two; 1 body, 3180.66 mm3."
+
+[[file]]
 filename = "f3d/contour_flange_two_sides.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

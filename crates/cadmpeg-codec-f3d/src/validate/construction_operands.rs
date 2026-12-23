@@ -447,7 +447,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     ) && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::SheetMetalContourFlange) => {
-                    group.role() == DesignOperandRole::PROFILE && group.extrude_role().is_none()
+                    matches!(group.role(), DesignOperandRole::BODIES_A | DesignOperandRole::PROFILE) && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::Emboss) =>
                 {
