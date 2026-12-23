@@ -641,6 +641,7 @@ struct ScannedRecipeReferenceOperand<'a> {
     token_at: usize,
     references_at: usize,
     reference_count: usize,
+    discriminator: u32,
     next: usize,
 }
 
@@ -651,7 +652,9 @@ fn scan_recipe_reference_operand<'a>(
 ) -> Option<ScannedRecipeReferenceOperand<'a>> {
     let selector = View::u32_le_at(prefix, at).filter(|value| *value != 0)?;
     let token_encoding_at = at.checked_add(4)?;
-    let finish = |token: &'a str, token_at: usize, integer_at: usize| {
+    // A standard length-prefixed name closes with its discriminator, and every
+    // other name with zero or with its last reference.
+    let finish = |token: &'a str, token_at: usize, integer_at: usize, standard: bool| {
         let token_integer = View::u32_le_at(prefix, integer_at)?;
         let count_at = integer_at.checked_add(4)?;
         let references_at = count_at.checked_add(4)?;
@@ -661,13 +664,12 @@ fn scan_recipe_reference_operand<'a>(
             prefix.len().checked_sub(references_at)?,
         )?;
         let references_end = references_at.checked_add(reference_count.checked_mul(4)?)?;
-        let next = match token_frame {
-            RecipeReferenceTokenFrame::Packed => references_end,
+        let (discriminator, next) = match token_frame {
+            RecipeReferenceTokenFrame::Packed => (0, references_end),
             RecipeReferenceTokenFrame::Either | RecipeReferenceTokenFrame::LengthPrefixed => {
-                if View::u32_le_at(prefix, references_end) != Some(0) {
-                    return None;
-                }
-                references_end.checked_add(4)?
+                let word = View::u32_le_at(prefix, references_end)
+                    .filter(|word| standard || *word == 0)?;
+                (word, references_end.checked_add(4)?)
             }
         };
         for ordinal in 0..reference_count {
@@ -681,6 +683,7 @@ fn scan_recipe_reference_operand<'a>(
             token_at,
             references_at,
             reference_count,
+            discriminator,
             next,
         })
     };
@@ -689,7 +692,8 @@ fn scan_recipe_reference_operand<'a>(
             lp_ascii_filtered_view(prefix, token_encoding_at, 0..=2000, u8::is_ascii_graphic)
                 .filter(|(token, _)| is_decimal_integer_token(token.as_bytes()))
         {
-            if let Some(operand) = finish(token, token_encoding_at + 4, integer_at) {
+            let standard = matches!(token_frame, RecipeReferenceTokenFrame::Either);
+            if let Some(operand) = finish(token, token_encoding_at + 4, integer_at, standard) {
                 return Some(operand);
             }
         }
@@ -712,6 +716,7 @@ fn scan_recipe_reference_operand<'a>(
             std::str::from_utf8(token).ok()?,
             token_encoding_at,
             integer_at,
+            false,
         ) else {
             continue;
         };
@@ -760,6 +765,7 @@ fn decode_recipe_reference_operand(
             selector_offset,
             token: token_copy,
             token_integer: scanned.token_integer,
+            discriminator: scanned.discriminator,
             token_offset,
             design_reference: i64::from(design_reference),
             design_reference_offset,
@@ -924,6 +930,7 @@ pub(crate) fn bind_recipe_reference_candidates<'a>(
     for tag in tags.into_iter().filter(|tag| {
         tag.token.as_str() == reference.token
             && tag.token_integer == reference.token_integer
+            && tag.discriminator == reference.discriminator
             && tag.design_references.contains(&reference.design_reference)
             && owner_id.is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id))
     }) {

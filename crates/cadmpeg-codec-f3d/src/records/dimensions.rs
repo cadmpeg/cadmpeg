@@ -97,6 +97,10 @@ pub(crate) struct DesignRecipeReference {
     pub(crate) token: String,
     #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
     pub(crate) token_integer: u32,
+    /// The word after the Design references, which separates names with one
+    /// token and the same references. A packed name stores none.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub(crate) discriminator: u32,
     /// Byte offset of the token bytes.
     pub(crate) token_offset: u64,
     /// Persistent Design reference paired with `token`.

@@ -222,6 +222,7 @@ fn stale_reference_face(
             if tag.entity_kind == AsmHistoricalEntityKind::Face
                 && tag.token == reference.token
                 && tag.token_integer == reference.token_integer
+                && tag.discriminator == reference.discriminator
             {
                 reference
                     .candidate_faces
@@ -297,7 +298,7 @@ pub(super) fn bind_historical_recipe_reference_candidates<'a>(
     let index = recipe_topologies.get(topology);
     for tag_index in index.matching_tags(
         &reference.token,
-        reference.token_integer,
+        (reference.token_integer, reference.discriminator),
         reference.design_reference,
     ) {
         let tag = &index.topology.persistent_subentity_tags[*tag_index];

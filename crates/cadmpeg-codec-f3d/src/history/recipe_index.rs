@@ -87,7 +87,9 @@ fn name_faces(
     }
 }
 
-type TokenReferences<'a> = HashMap<&'a str, HashMap<u32, HashMap<i64, Vec<usize>>>>;
+/// The token integer of a persistent name and its discriminator.
+type NameWords = (u32, u32);
+type TokenReferences<'a> = HashMap<&'a str, HashMap<NameWords, HashMap<i64, Vec<usize>>>>;
 
 pub(super) struct RecipeTopologyIndex<'a> {
     pub(super) topology: &'a AsmHistoricalTopology,
@@ -112,7 +114,7 @@ impl<'a> RecipeTopologyIndex<'a> {
             let references = tokens
                 .entry(tag.token.as_str())
                 .or_default()
-                .entry(tag.token_integer)
+                .entry((tag.token_integer, tag.discriminator))
                 .or_default();
             for reference in &tag.design_references {
                 let rows = references.entry(*reference).or_default();
@@ -130,15 +132,10 @@ impl<'a> RecipeTopologyIndex<'a> {
         }
     }
 
-    pub(super) fn matching_tags(
-        &self,
-        token: &str,
-        token_integer: u32,
-        reference: i64,
-    ) -> &[usize] {
+    pub(super) fn matching_tags(&self, token: &str, words: NameWords, reference: i64) -> &[usize] {
         self.tokens
             .get(token)
-            .and_then(|integers| integers.get(&token_integer))
+            .and_then(|names| names.get(&words))
             .and_then(|references| references.get(&reference))
             .map_or(&[], Vec::as_slice)
     }
@@ -168,7 +165,7 @@ impl<'a> RecipeTopologyIndex<'a> {
         {
             for tag_index in self.matching_tags(
                 &reference.token,
-                reference.token_integer,
+                (reference.token_integer, reference.discriminator),
                 reference.design_reference,
             ) {
                 let tag = &self.topology.persistent_subentity_tags[*tag_index];
@@ -190,7 +187,7 @@ impl<'a> RecipeTopologyIndex<'a> {
         self.faces
             .get_or_insert_with(|| {
                 let mut faces: HashMap<_, Vec<_>> = HashMap::new();
-                for references in tokens.values().flat_map(|integers| integers.values()) {
+                for references in tokens.values().flat_map(|names| names.values()) {
                     for (reference, tags) in references {
                         for tag_index in tags {
                             if topology.persistent_subentity_tags[*tag_index].entity_kind
@@ -245,6 +242,7 @@ mod tests {
                 selector,
                 token: "7".into(),
                 token_integer,
+                discriminator: 0,
                 design_references: vec![design_reference],
                 ordinal: 0,
             }
@@ -337,6 +335,7 @@ mod tests {
             selector_offset,
             token: "2".into(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: selector_offset + 8,
             design_reference,
             design_reference_offset: selector_offset + 17,
@@ -384,6 +383,7 @@ mod tests {
             selector_offset,
             token: "1".into(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: selector_offset + 8,
             design_reference,
             design_reference_offset: selector_offset + 17,
@@ -443,6 +443,7 @@ mod tests {
                 selector: 0,
                 token: "rim".into(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![301, 301],
                 ordinal: 0,
             }]
@@ -462,11 +463,11 @@ mod tests {
         for _ in 0..1_000 {
             for (topology, entity) in [(&first, 10), (&second, 20)] {
                 let index = cache.get(topology);
-                assert_eq!(index.matching_tags("rim", 0, 301), &[0]);
+                assert_eq!(index.matching_tags("rim", (0, 0), 301), &[0]);
                 if entity == 10 {
-                    assert_eq!(index.matching_tags("rim", 4012, 301), &[2]);
+                    assert_eq!(index.matching_tags("rim", (4012, 0), 301), &[2]);
                 }
-                assert!(index.matching_tags("rim", 4013, 301).is_empty());
+                assert!(index.matching_tags("rim", (4013, 0), 301).is_empty());
                 assert_eq!(
                     index.face_tags(301),
                     if entity == 10 { &[0, 2][..] } else { &[0][..] }
@@ -475,9 +476,9 @@ mod tests {
                     index.topology.persistent_subentity_tags[0].entity_ref,
                     entity
                 );
-                assert!(index.matching_tags("rim", 0, 302).is_empty());
-                assert!(index.matching_tags("other", 0, 301).is_empty());
-                assert!(index.matching_tags("dead", 0, 301).is_empty());
+                assert!(index.matching_tags("rim", (0, 0), 302).is_empty());
+                assert!(index.matching_tags("other", (0, 0), 301).is_empty());
+                assert!(index.matching_tags("dead", (0, 0), 301).is_empty());
             }
         }
     }
@@ -489,6 +490,7 @@ mod tests {
             selector: 1,
             token: "10".into(),
             token_integer,
+            discriminator: 0,
             design_references: vec![328],
             ordinal: 0,
         };
@@ -499,10 +501,35 @@ mod tests {
         };
         let mut cache = RecipeTopologyCache::default();
         let index = cache.get(&topology);
-        assert_eq!(index.matching_tags("10", 0, 328), &[0]);
-        assert_eq!(index.matching_tags("10", 4012, 328), &[1, 2]);
-        assert!(index.matching_tags("10", 4013, 328).is_empty());
+        assert_eq!(index.matching_tags("10", (0, 0), 328), &[0]);
+        assert_eq!(index.matching_tags("10", (4012, 0), 328), &[1, 2]);
+        assert!(index.matching_tags("10", (4013, 0), 328).is_empty());
         assert_eq!(index.face_tags(328), &[0, 1, 2]);
+    }
+
+    #[test]
+    fn discriminator_recipe_queries_separate_entities() {
+        let tag = |entity_ref, discriminator| AsmHistoricalPersistentSubentityTag {
+            entity_kind: AsmHistoricalEntityKind::Face,
+            entity_ref,
+            selector: 1,
+            token: "2".into(),
+            token_integer: 0,
+            discriminator,
+            design_references: vec![307, 309],
+            ordinal: 0,
+        };
+        let topology = AsmHistoricalTopology {
+            faces: vec![10, 20],
+            persistent_subentity_tags: vec![tag(10, 0), tag(20, 67_109_376)].into(),
+            ..Default::default()
+        };
+        let mut cache = RecipeTopologyCache::default();
+        let index = cache.get(&topology);
+        assert_eq!(index.matching_tags("2", (0, 0), 309), &[0]);
+        assert_eq!(index.matching_tags("2", (0, 67_109_376), 309), &[1]);
+        assert!(index.matching_tags("2", (0, 1), 309).is_empty());
+        assert_eq!(index.face_tags(309), &[0, 1]);
     }
 
     #[test]
@@ -515,6 +542,7 @@ mod tests {
                 selector: 0,
                 token: "rim".into(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![301],
                 ordinal: 0,
             }]
@@ -523,7 +551,7 @@ mod tests {
         };
         let mut cache = RecipeTopologyCache::default();
         for _ in 0..1_000 {
-            assert_eq!(cache.get(&topology).matching_tags("rim", 0, 301), &[0]);
+            assert_eq!(cache.get(&topology).matching_tags("rim", (0, 0), 301), &[0]);
         }
     }
 }

@@ -1967,6 +1967,7 @@ mod tests {
             ordinal: 0,
             token: token.to_owned(),
             token_integer: token.parse().unwrap_or(0),
+            discriminator: 0,
             design_references: vec![design_ref],
         }
     }
@@ -1977,6 +1978,7 @@ mod tests {
             selector_offset,
             token: token.to_owned(),
             token_integer: token.parse().unwrap_or(0),
+            discriminator: 0,
             token_offset: selector_offset,
             design_reference: design_ref,
             design_reference_offset: selector_offset,

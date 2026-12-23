@@ -1578,7 +1578,7 @@ fn bind_cross_history_pattern_direction_edges(
                 !index
                     .matching_tags(
                         &reference.token,
-                        reference.token_integer,
+                        (reference.token_integer, reference.discriminator),
                         reference.design_reference,
                     )
                     .is_empty()
@@ -1662,6 +1662,7 @@ mod tests {
             selector_offset: 0,
             token: String::new(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: 0,
             design_reference: 0,
             design_reference_offset: 0,

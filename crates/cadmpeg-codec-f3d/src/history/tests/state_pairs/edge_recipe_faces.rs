@@ -97,6 +97,7 @@ fn scope_binding_reads_the_blob_of_its_edge_recipe_faces() {
         selector: 1,
         token: cadmpeg_core::text::NonBlankString::new("0").unwrap(),
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![40],
         ordinal,
     };
