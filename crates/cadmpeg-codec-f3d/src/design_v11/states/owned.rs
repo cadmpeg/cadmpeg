@@ -168,7 +168,7 @@ impl<'a> Items<'a> {
         self.owned.is_empty()
     }
 
-    pub(super) fn get(&self, stream: &str, record: u64) -> Option<&[Owned<'a>]> {
+    pub(super) fn get<'b>(&'b self, stream: &'b str, record: u64) -> Option<&'b [Owned<'a>]> {
         self.owned.get(&(stream, record)).map(Vec::as_slice)
     }
 
