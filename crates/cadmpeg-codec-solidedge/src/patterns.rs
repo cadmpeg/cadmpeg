@@ -354,6 +354,18 @@ pub(crate) fn sketch_layout(
             let [first, second, ..] = lines.as_slice() else {
                 return Err("a rectangular pattern references fewer than two lines".to_owned());
             };
+            // One row with no spacing has no second run.
+            let second = if second_count == 1 && second_step == 0.0 {
+                None
+            } else {
+                Some(linear_run(
+                    frame,
+                    second,
+                    count(second_count, "second")?,
+                    second_step,
+                    "second",
+                )?)
+            };
             let layout = PatternLayout::Linear(LinearLayout {
                 first: linear_run(
                     frame,
@@ -362,14 +374,8 @@ pub(crate) fn sketch_layout(
                     first_step,
                     "first",
                 )?,
-                second: Some(linear_run(
-                    frame,
-                    second,
-                    count(second_count, "second")?,
-                    second_step,
-                    "second",
-                )?),
-                seed_only: Some(Dimension::Literal(false)),
+                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
+                second,
             });
             Ok(layout)
         }
