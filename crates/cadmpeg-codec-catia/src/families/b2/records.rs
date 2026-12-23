@@ -1748,8 +1748,13 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<B2AdjacentFaceCountedOwner> {
+    let of_class = |class: u8| {
+        records.iter().enumerate().filter(move |(_, record)| {
+            record.family() == ConsolidatedFamily::B && record.class() == class
+        })
+    };
     let mut nodes = BTreeMap::new();
-    for (record_index, record) in records.iter().enumerate() {
+    for (record_index, record) in of_class(0x5f) {
         for value in b2_face_nodes_5f_from_records(data, std::slice::from_ref(record)) {
             nodes.insert(
                 (record.source_index(), record.byte_offset()),
@@ -1758,7 +1763,7 @@ pub(crate) fn b2_adjacent_face_counted_owners_from_records(
         }
     }
     let mut owners = BTreeMap::new();
-    for (record_index, record) in records.iter().enumerate() {
+    for (record_index, record) in of_class(0x62) {
         for value in b2_counted_owners_from_records(data, std::slice::from_ref(record)) {
             owners.insert((value.source_index, value.pos), (record_index, value));
         }
@@ -2024,7 +2029,7 @@ pub(crate) fn b2_plane_carriers_from_records(
             pos: record.byte_offset(),
             end: record_range.end,
             width: record.width(),
-            flag: record.flag(),
+            flag: record.frame_flag(),
             header_token: record.header_token(),
             payload,
         });
@@ -2550,6 +2555,8 @@ pub(crate) struct B2Sphere {
     pub(crate) direction_y: ExactHypotUnitVector3,
     /// Sphere radius.
     pub(crate) radius: PositiveLength,
+    /// Parameterization radius scaling the native azimuth/latitude chart.
+    pub(crate) construction_radius: PositiveLength,
     /// Active azimuth interval.
     pub(crate) azimuth_range: IncreasingParameterInterval,
     /// Active latitude interval.
@@ -3069,13 +3076,18 @@ pub(crate) fn b2_spheres_from_records<'a>(
         let latitude_range = [values[15], values[16]];
         let construction_radius = values[17];
         let chart_origin = values[18];
+        let expected_chart_origin = construction_radius
+            * ((azimuth_range[0] + azimuth_range[1]) * 0.5 - std::f64::consts::PI);
+        let chart_origin_tolerance = (construction_radius.abs()
+            * (azimuth_range[0].abs() + azimuth_range[1].abs() + std::f64::consts::PI)
+            + expected_chart_origin.abs())
+            * f64::EPSILON;
         (sphere_angular_ranges_are_valid(azimuth_range, latitude_range)
-            && construction_radius.to_bits() == radius.to_bits()
-            && chart_origin.to_bits()
-                == (radius * ((azimuth_range[0] + azimuth_range[1]) * 0.5 - std::f64::consts::PI))
-                    .to_bits())
-        .then_some(())?;
+            && expected_chart_origin.is_finite()
+            && (chart_origin - expected_chart_origin).abs() <= chart_origin_tolerance)
+            .then_some(())?;
         let radius = PositiveLength::new(radius)?;
+        let construction_radius = PositiveLength::new(construction_radius)?;
         let unit_direction =
             |stored: [f64; 3]| ExactHypotUnitVector3::from_scaled(stored, radius.get());
         let direction_x = unit_direction(stored_x)?;
@@ -3087,6 +3099,7 @@ pub(crate) fn b2_spheres_from_records<'a>(
             frame: UnitFrame3::right_handed(axis, direction_x, direction_y)?,
             direction_y,
             radius,
+            construction_radius,
             // The sphere chart check admits strictly increasing azimuth
             // and latitude ranges.
             azimuth_range: IncreasingParameterInterval::new(azimuth_range)?,
