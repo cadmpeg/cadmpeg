@@ -44,7 +44,7 @@ fn form(ref_type: u32) -> Option<Form> {
             refused: "its line input is not one persistent entity selection",
             operand: "the line of the plane",
             relation: Relation::Coincident,
-            unchecked: "the plane takes its angle relation from placement refType 4 and its RotateAngle owner; its table stores one entity selection, taken as the line that the plane holds, and no reference plane, so the reference of the angle remains unread and the relations are not checked against the solved frame",
+            unchecked: "the plane takes its angle relation from placement refType 4 and its RotateAngle owner; the line that its entity selection names is not resolved, so no line is checked against its solved frame and the selection stays native, and the reference of the angle remains unread",
         }),
         TANGENT_ANGLE_REF_TYPE => Some(Form {
             admits: is_recipe,
@@ -61,7 +61,7 @@ fn form(ref_type: u32) -> Option<Form> {
 enum Line {
     /// An origin axis, a construction axis, or a planar sketch line that the
     /// solved plane holds.
-    Held(Picked),
+    Held(Box<Picked>),
     /// A line that does not lie in the solved plane.
     Apart,
     /// The selection names no such line.
@@ -147,7 +147,7 @@ fn line(source: &Source<'_>, record: u32) -> Line {
         .all(|point| between(origin, point).dot(normal).abs() <= linear)
         && direction.dot(normal).abs() <= angular.portable_sin() * length;
     if held {
-        Line::Held(pick)
+        Line::Held(Box::new(pick))
     } else {
         Line::Apart
     }
@@ -219,7 +219,7 @@ pub(super) fn rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'stat
             Line::Unresolved
         };
         let (chosen, unchecked) = match line {
-            Line::Held(pick) => (source.selection(vec![pick], form.operand), LINE_HELD),
+            Line::Held(pick) => (source.selection(vec![*pick], form.operand), LINE_HELD),
             Line::Apart => (source.records([selection], form.operand), LINE_APART),
             Line::Unresolved => (source.records([selection], form.operand), form.unchecked),
         };

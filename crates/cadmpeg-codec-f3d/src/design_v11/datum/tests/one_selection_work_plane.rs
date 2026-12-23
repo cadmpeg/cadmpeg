@@ -501,7 +501,7 @@ fn assert_line_note(losses: &[LossNote], expected: &str) {
 
 const HELD_NOTE: &str = "its solved frame holds the line";
 const APART_NOTE: &str = "does not lie in its solved frame";
-const UNRESOLVED_NOTE: &str = "taken as the line that the plane holds";
+const UNRESOLVED_NOTE: &str = "the line that its entity selection names is not resolved";
 
 #[test]
 fn a_line_angle_work_plane_names_the_sketch_line_that_its_solved_frame_holds() {
