@@ -1757,10 +1757,13 @@ impl<'a> F3dDecodeSession<'a> {
             crate::scoped::join(
                 true,
                 || Some(crate::act::decode(scan)),
-                || build_geometry_ir(ctx, scan, primary_model_brep, brep),
+                || build_geometry_ir(ctx, scan, primary_model_brep, brep, native_compact),
             )
         } else {
-            (None, build_geometry_ir(ctx, scan, primary_model_brep, brep))
+            (
+                None,
+                build_geometry_ir(ctx, scan, primary_model_brep, brep, native_compact),
+            )
         };
         let (mut ir, source_attributes, mut native, asm_remainder) = ir_res?;
         crate::design::decode::up_axis::apply(
@@ -6567,6 +6570,7 @@ fn build_geometry_ir(
     scan: &ContainerScan,
     primary_model_brep: &BrepFacts,
     brep: Brep,
+    compact: NativeCompact,
 ) -> Result<
     (
         CadIr,
@@ -6576,6 +6580,13 @@ fn build_geometry_ir(
     ),
     CodecError,
 > {
+    fn retain<T>(compact: NativeCompact, arena: &str, rows: Vec<T>) -> Vec<T> {
+        if compact.keep_arena(arena) {
+            rows
+        } else {
+            Vec::new()
+        }
+    }
     let mut ir = CadIr::empty();
     let (source_attributes, tolerances) =
         source_attributes_and_tolerances(scan, primary_model_brep)?;
@@ -6591,22 +6602,34 @@ fn build_geometry_ir(
     } = brep;
     let (records, remainder) = transfer_typed(ctx, &mut ir, asm)?;
     let native = F3dNative {
-        edge_continuities: records.edge_continuities,
-        edge_ownerships: records.edge_ownerships,
-        vertex_ownerships: records.vertex_ownerships,
-        face_sidedness: records.face_sidedness,
-        face_native_keys: records.face_native_keys,
-        tolerant_coedge_parameters: records.tolerant_coedge_parameters,
-        tolerant_edge_tails: records.tolerant_edge_tails,
-        tolerant_vertex_tails: records.tolerant_vertex_tails,
-        mesh_surface_sentinels: records.mesh_surface_sentinels,
-        transform_hints: records.transform_hints,
+        edge_continuities: retain(compact, "edge_continuities", records.edge_continuities),
+        edge_ownerships: retain(compact, "edge_ownerships", records.edge_ownerships),
+        vertex_ownerships: retain(compact, "vertex_ownerships", records.vertex_ownerships),
+        face_sidedness: retain(compact, "face_sidedness", records.face_sidedness),
+        face_native_keys: retain(compact, "face_native_keys", records.face_native_keys),
+        tolerant_coedge_parameters: retain(
+            compact,
+            "tolerant_coedge_parameters",
+            records.tolerant_coedge_parameters,
+        ),
+        tolerant_edge_tails: retain(compact, "tolerant_edge_tails", records.tolerant_edge_tails),
+        tolerant_vertex_tails: retain(
+            compact,
+            "tolerant_vertex_tails",
+            records.tolerant_vertex_tails,
+        ),
+        mesh_surface_sentinels: retain(
+            compact,
+            "mesh_surface_sentinels",
+            records.mesh_surface_sentinels,
+        ),
+        transform_hints: retain(compact, "transform_hints", records.transform_hints),
         body_native_keys: records.body_native_keys,
-        wire_topologies: records.wire_topologies,
-        sketch_curve_links,
+        wire_topologies: retain(compact, "wire_topologies", records.wire_topologies),
+        sketch_curve_links: retain(compact, "sketch_curve_links", sketch_curve_links),
         persistent_design_links,
         persistent_subentity_tags,
-        creation_timestamps,
+        creation_timestamps: retain(compact, "creation_timestamps", creation_timestamps),
         ..F3dNative::default()
     };
     Ok((ir, source_attributes, native, remainder))
