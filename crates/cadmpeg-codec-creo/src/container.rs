@@ -469,6 +469,8 @@ pub(crate) struct SurfaceScan {
     /// Owners named by the rows of complete counted frames in the selected
     /// material model geometry namespace.
     pub(crate) row_owners: Vec<crate::surface::owners::SurfaceRowOwner>,
+    /// Visible surface rows reachable from the `qlt_array` quilt roots.
+    pub(crate) quilt_geometry_ids: BTreeSet<u32>,
     /// Typed fixed-prefix surface rows from the DEPDB cross-section geometry
     /// namespace. These are kept separate from model-face surface rows.
     pub(crate) cross_section_rows: Vec<SurfaceRow>,
@@ -3048,6 +3050,12 @@ pub(crate) fn scan_bytes<'a>(
         |record| record.offset,
     )?;
     surface_rows.as_mut_slice().sort_by_key(|left| left.offset);
+    let quilt_roots: Vec<u32> = model_geometry_sections
+        .iter()
+        .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
+        .collect();
+    let quilt_geometry_ids =
+        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows);
     let (cross_rows_per_section, cross_section_surface_rows) =
         cross_section_surface_rows_per_section(sections, &mut local_work_cap_losses);
     let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(
@@ -3416,6 +3424,7 @@ pub(crate) fn scan_bytes<'a>(
             rows: surface_rows,
             nonvisible_rows: nonvisible_surface_rows,
             row_owners: surface_row_owners,
+            quilt_geometry_ids,
             cross_section_rows: cross_section_surface_rows,
             parameters: surface_parameters,
             nonvisible_parameters: nonvisible_surface_parameters,

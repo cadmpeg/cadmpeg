@@ -1011,11 +1011,22 @@ impl CodecBackend for FcstdCodec {
                 &scan.data,
                 &mut transfer_losses,
             )?;
+            product::copies::transfer(
+                ctx,
+                &mut product_layer,
+                &graph.objects,
+                &graph.properties,
+                &scan.data,
+                &entry_records,
+                &mut transfer_losses,
+            )?;
             let deferred = std::mem::take(&mut product_layer.deferred);
             let joint_records =
                 joint::transfer(ctx, &graph.objects, &graph.properties, &mut transfer_losses)?;
             let (mut shapes_read, discarded_shapes) = if ctx.wants(Product::StoredStates) {
-                brep::pipeline::read(ctx, &graph.properties, &entry_records, |_| true)?
+                brep::pipeline::read(ctx, &graph.properties, &entry_records, |property| {
+                    !product::copies::repeats_copies(property, &product_layer.records)
+                })?
             } else {
                 parse_listed_payloads(
                     ctx,
@@ -1025,7 +1036,10 @@ impl CodecBackend for FcstdCodec {
                     &joint_records,
                 )?
             };
-            omitted_states = ctx.depth() == DecodeDepth::Design && !discarded_shapes.is_empty();
+            omitted_states = ctx.depth() == DecodeDepth::Design
+                && discarded_shapes
+                    .iter()
+                    .any(|shape| !product::copies::repeats_copies(shape, &product_layer.records));
             omitted_history = ctx.depth() == DecodeDepth::Design
                 && !ctx.wants(Product::ModelingHistory)
                 && graph
@@ -1271,6 +1285,7 @@ impl CodecBackend for FcstdCodec {
             if ctx.depth() < DecodeDepth::Design {
                 let displayed = discarded_shapes
                     .iter()
+                    .filter(|shape| !product::copies::repeats_copies(shape, product_nodes))
                     .filter(|shape| {
                         gui_graph.providers.iter().any(|provider| {
                             provider
@@ -1692,8 +1707,9 @@ fn parse_listed_payloads<'g>(
         product::definition_shape_owners(records, joints, &graph.objects, &graph.properties)?;
     let intermediate = design::intermediate_shape_owners(&graph.objects, &graph.properties);
     brep::pipeline::read(ctx, &graph.properties, entries, |property| {
-        !design::holds_intermediate(property, &intermediate)
-            || (property.name == "Shape" && listed.contains(property.owner.as_str()))
+        !product::copies::repeats_copies(property, records)
+            && (!design::holds_intermediate(property, &intermediate)
+                || (property.name == "Shape" && listed.contains(property.owner.as_str())))
     })
 }
 

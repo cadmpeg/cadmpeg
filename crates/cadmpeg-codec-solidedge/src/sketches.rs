@@ -8,7 +8,7 @@
 //! projects. Stored lengths are metres; the design states millimetres.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -384,15 +384,26 @@ fn hole_position(bytes: &[u8]) -> Option<PlanarCurve> {
     Some(PlanarCurve::Point(point(bytes, hole_2d::X)?))
 }
 
+/// The two angles of a counterclockwise range, with the start below the end. A
+/// range through angle zero keeps its sweep also for a reader that subtracts the
+/// start from the end.
+fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
+    if end.get() >= start.get() {
+        return Some([start, end]);
+    }
+    let turns = ((start.get() - end.get()) / TAU).floor() + 1.0;
+    Some([Angle::new(start.get() - turns * TAU)?, end])
+}
+
 /// An arc (§5.2). The model arc runs counterclockwise, so a clockwise arc
 /// states its two ends in exchanged order.
 fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
     let first = Angle::new(View::f64_le_at(bytes, arc_2d::START_ANGLE)?)?;
     let last = Angle::new(View::f64_le_at(bytes, arc_2d::END_ANGLE)?)?;
-    let (start, end) = match arc_direction(bytes)? {
-        CLOCKWISE => (last, first),
-        _ => (first, last),
-    };
+    let [start, end] = increasing(match arc_direction(bytes)? {
+        CLOCKWISE => [last, first],
+        _ => [first, last],
+    })?;
     Some(PlanarCurve::Arc {
         center: point(bytes, arc_2d::CENTER_X)?,
         radius: PositiveLength::new(View::f64_le_at(bytes, arc_2d::RADIUS)? * MM_PER_M)?,
@@ -432,7 +443,7 @@ fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
         center: point(bytes, elliptical_arc_2d::CENTER_X)?,
         major,
         radii,
-        range: Some(range),
+        range: Some(increasing(range)?),
     })
 }
 

@@ -1598,7 +1598,7 @@ fn extent_quantities(
             extents.angular_sweep = Some(sweep);
         }
         Chart::Torus(torus) => {
-            extents.angular_sweep = Some(if torus.major > torus.minor.abs() {
+            extents.angular_sweep = Some(if torus.major > torus.minor.abs() && !torus.horn {
                 torus_readings(eval, input, chart, torus.major, torus.minor.abs())?
             } else {
                 Readings::single(unavailable(

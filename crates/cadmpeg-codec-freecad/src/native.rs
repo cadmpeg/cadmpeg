@@ -1618,6 +1618,9 @@ pub(crate) enum ProductNode {
     },
     /// `App::Link` or `App::LinkElement`.
     Occurrence(Box<LinkOccurrence>),
+    /// An object whose definition places copies of one prototype: a `Draft`
+    /// array or a mirrored product.
+    Array(Box<LinkOccurrence>),
 }
 
 /// Shared payload of a non-occurrence product container.
@@ -1775,6 +1778,7 @@ impl ProductNodeRecord {
             ProductNode::Part(_) => "part",
             ProductNode::LinkGroup { .. } => "link_group",
             ProductNode::Occurrence(_) => "occurrence",
+            ProductNode::Array(_) => "array",
         }
     }
 
@@ -1786,7 +1790,7 @@ impl ProductNodeRecord {
             | ProductNode::LinkGroup {
                 container: node, ..
             } => &node.members,
-            ProductNode::Occurrence(node) => &node.members,
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => &node.members,
         }
     }
 
@@ -1798,7 +1802,7 @@ impl ProductNodeRecord {
             | ProductNode::LinkGroup {
                 container: node, ..
             } => node.local_transform,
-            ProductNode::Occurrence(node) => node.local_transform,
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => node.local_transform,
         }
     }
 
@@ -1810,14 +1814,16 @@ impl ProductNodeRecord {
             | ProductNode::LinkGroup {
                 container: node, ..
             } => node.placement_property.as_deref(),
-            ProductNode::Occurrence(node) => node.placement_property.as_deref(),
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => {
+                node.placement_property.as_deref()
+            }
         }
     }
 
-    /// Occurrence payload when this node is a link.
+    /// Occurrence payload when this node is a link or an array.
     pub(crate) fn occurrence(&self) -> Option<&LinkOccurrence> {
         match &self.node {
-            ProductNode::Occurrence(node) => Some(node),
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => Some(node),
             _ => None,
         }
     }
@@ -1838,7 +1844,7 @@ impl ProductNodeRecord {
         self.occurrence().and_then(|node| node.array.count)
     }
 
-    /// Element cardinality of a link occurrence. A non-occurrence node has none.
+    /// Element cardinality of a link or an array. A container has none.
     pub(crate) fn element_cardinality(&self) -> Option<LinkArrayCardinality> {
         self.occurrence().map(|node| node.array.cardinality())
     }
@@ -1918,7 +1924,7 @@ impl ProductNodeRecord {
             ProductNode::LinkGroup {
                 element_objects, ..
             } => element_objects,
-            ProductNode::Occurrence(node) => &node.array.objects,
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => &node.array.objects,
             ProductNode::Group(_) | ProductNode::Part(_) => &[],
         }
     }
@@ -2050,7 +2056,7 @@ impl TryFrom<ProductNodeRecordWire> for ProductNodeRecord {
     type Error = String;
 
     fn try_from(wire: ProductNodeRecordWire) -> Result<Self, Self::Error> {
-        if wire.kind != "occurrence" && wire.has_occurrence_fields() {
+        if !matches!(wire.kind.as_str(), "occurrence" | "array") && wire.has_occurrence_fields() {
             return Err("container product node carries occurrence-only link fields".to_owned());
         }
         if matches!(wire.kind.as_str(), "group" | "part") && !wire.element_objects.is_empty() {
@@ -2076,54 +2082,62 @@ impl TryFrom<ProductNodeRecordWire> for ProductNodeRecord {
                     },
                 }
             }
-            "occurrence" => ProductNode::Occurrence(Box::new(LinkOccurrence {
-                members: wire.members,
-                prototype: wire.prototype,
-                external_document: ExternalDocument::from_wire(
-                    wire.external_document,
-                    wire.external_document_attribute.as_deref(),
-                )?,
-                local_transform: wire
-                    .local_transform
-                    .map(FiniteFrame::try_from)
-                    .transpose()
-                    .map_err(|error| format!("local_transform: {error}"))?,
-                placement_property: wire.placement_property,
-                array: LinkArray::new(
-                    wire.element_count,
-                    wire.element_transforms
-                        .into_iter()
+            "occurrence" | "array" => {
+                let link = Box::new(LinkOccurrence {
+                    members: wire.members,
+                    prototype: wire.prototype,
+                    external_document: ExternalDocument::from_wire(
+                        wire.external_document,
+                        wire.external_document_attribute.as_deref(),
+                    )?,
+                    local_transform: wire
+                        .local_transform
                         .map(FiniteFrame::try_from)
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|error| format!("element_transforms: {error}"))?,
-                    wire.element_scales
-                        .into_iter()
+                        .transpose()
+                        .map_err(|error| format!("local_transform: {error}"))?,
+                    placement_property: wire.placement_property,
+                    array: LinkArray::new(
+                        wire.element_count,
+                        wire.element_transforms
+                            .into_iter()
+                            .map(FiniteFrame::try_from)
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|error| format!("element_transforms: {error}"))?,
+                        wire.element_scales
+                            .into_iter()
+                            .map(|values| {
+                                FiniteVector::new(values)
+                                    .ok_or("scale vector components must be finite")
+                            })
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|error| format!("element_scales: {error}"))?,
+                        wire.element_visibility,
+                        wire.element_objects,
+                    ),
+                    link_transform: wire.link_transform,
+                    linked_subelements: wire.linked_subelements,
+                    claim_child: wire.claim_child,
+                    copy_on_change: CopyOnChange::from_wire(
+                        wire.copy_on_change,
+                        wire.copy_on_change_source,
+                        wire.copy_on_change_group,
+                        wire.copy_on_change_touched,
+                    )?,
+                    scale: wire
+                        .scale
                         .map(|values| {
                             FiniteVector::new(values)
                                 .ok_or("scale vector components must be finite")
                         })
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|error| format!("element_scales: {error}"))?,
-                    wire.element_visibility,
-                    wire.element_objects,
-                ),
-                link_transform: wire.link_transform,
-                linked_subelements: wire.linked_subelements,
-                claim_child: wire.claim_child,
-                copy_on_change: CopyOnChange::from_wire(
-                    wire.copy_on_change,
-                    wire.copy_on_change_source,
-                    wire.copy_on_change_group,
-                    wire.copy_on_change_touched,
-                )?,
-                scale: wire
-                    .scale
-                    .map(|values| {
-                        FiniteVector::new(values).ok_or("scale vector components must be finite")
-                    })
-                    .transpose()
-                    .map_err(|error| format!("scale: {error}"))?,
-            })),
+                        .transpose()
+                        .map_err(|error| format!("scale: {error}"))?,
+                });
+                if wire.kind == "array" {
+                    ProductNode::Array(link)
+                } else {
+                    ProductNode::Occurrence(link)
+                }
+            }
             _ => return Err("unknown product node kind".to_owned()),
         };
         Ok(Self {

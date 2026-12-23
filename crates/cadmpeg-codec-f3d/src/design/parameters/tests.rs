@@ -258,7 +258,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
         thread(50, 20),
     ];
     assert_eq!(holes(&one), [hole_feature.clone(), None, None]);
-    let two = [
+    let two = vec![
         hole.clone(),
         extrude.clone(),
         thread(40, 10),
@@ -267,7 +267,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     ];
     assert_eq!(holes(&two), [None, None, None]);
     let undecoded = |stream: &str| {
-        [
+        vec![
             hole.clone(),
             extrude.clone(),
             thread(40, 10),

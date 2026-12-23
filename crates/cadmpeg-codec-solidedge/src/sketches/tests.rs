@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
@@ -751,7 +751,7 @@ fn an_arc_runs_in_its_stored_direction() {
     const VALUES: [f64; 5] = [0.034, 0.024, 0.006, 0.25, 2.0];
     for (direction, ends, assumed) in [
         (1, [0.25, 2.0], 0),
-        (0, [2.0, 0.25], 0),
+        (0, [2.0 - TAU, 0.25], 0),
         (2, [0.25, 2.0], 1),
     ] {
         let result = with_members(&XY, &[Member2d::DirectedArc(VALUES, direction)]);
@@ -764,6 +764,22 @@ fn an_arc_runs_in_its_stored_direction() {
             messages(&result, "sketch.arc-direction-assumed").len(),
             assumed
         );
+    }
+}
+
+#[test]
+fn an_arc_through_angle_zero_starts_below_its_end() {
+    // Both members run the short way between the angles 6 and 0.25 radians.
+    for (values, direction) in [
+        ([0.034, 0.024, 0.006, 6.0, 0.25], 1),
+        ([0.034, 0.024, 0.006, 0.25, 6.0], 0),
+    ] {
+        let result = with_members(&XY, &[Member2d::DirectedArc(values, direction)]);
+        let [PlanarCurve::Arc { start, end, .. }] = curves(&result)[..] else {
+            panic!("expected one arc");
+        };
+        assert!((start.get() - (6.0 - TAU)).abs() <= EPS_MM);
+        assert!((end.get() - 0.25).abs() <= EPS_MM);
     }
 }
 
