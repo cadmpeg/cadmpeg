@@ -43,6 +43,10 @@ names whose normalized form aliases another entry are invalid. Encryption and un
 size, entry count, nesting depth, and expansion ratio are bounded before allocation or
 decompression.
 
+A ZIP tool can add an entry for a folder: its name ends in one `/`, the path before that `/` obeys
+the rules above, and its uncompressed size is zero. Such an entry holds no payload. A name that ends
+in `/` with content is invalid.
+
 `Document.xml` is the authoritative application object and property graph. `GuiDocument.xml` is a
 presentation graph. Both XML roots use the canonical `SchemaVersion` spelling; the lowercase
 `schemaVersion` alias is invalid. Other entries acquire meaning only from typed references in
@@ -2810,8 +2814,8 @@ No other FreeCAD code carries a strict floor.
 
 The schema-4 target constructs a new document when the input has no retained FCStd
 archive graph, or when a geometry-depth decode holds bodies. Construction uses the
-parametric path when the input carries design history, and topology synthesis when it
-does not.
+parametric path when the input carries design history that the path admits, and topology
+synthesis otherwise.
 
 Parametric construction compiles a resolved design history into `PartDesign::Body`
 objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
@@ -2819,14 +2823,17 @@ objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
 and a `Spreadsheet::Sheet` (`Parameters`) with `ExpressionEngine` entries for
 non-literal parameter references. Admission requires one resolved product definition
 and one ordered scope with no occurrences, assemblies, configurations, suppression,
-rollback, unstated history, or unproduced bodies; typed numeric literal or
-direct-reference parameters without tolerances, display overrides, driven definitions,
-or untranslated source expressions; XY-plane sketches with one simple closed loop of
+rollback, unstated history, or unproduced bodies; typed numeric parameters without
+tolerances, display overrides, or driven definitions; XY-plane sketches with one simple closed loop of
 lines or circles, consistent construction geometry, and supported planar constraints
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
-solid `NewBody` pads or single-resolved-target `Cut` pockets. Any design history outside
-these admission limits is refused rather than replaced by topology synthesis. For a
+solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
+outside these admission limits and the document has bodies, topology synthesis writes the
+bodies, and `fcstd/writer.history-omitted` states that the file holds no history and why.
+`export:evaluation.stale` names each stale or failed current state whose bodies are
+written. The write is refused where topology synthesis can write no body, and where the
+history is malformed: a repeated identity, or a reference to an absent record. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
 `fcstd/writer.plane-assumed`. Omitted metadata fields in the represented design arenas
@@ -2836,7 +2843,16 @@ modifiers, the writer assumes the origin XY plane and reports
 arena vocabulary, and native records from other formats are reported through native
 dispositions.
 
-Topology synthesis applies when the input has no design history. Each supported body
+A parameter becomes one spreadsheet cell with its expression as the formula. Arithmetic,
+comparisons, conditions, and every CADIR function except `sign` have a FreeCAD form. `ln`
+becomes `log`, `if` becomes `?:`, and `and`, `or`, and `not` become nested conditionals.
+A parameter whose expression has no FreeCAD form, such as a source expression that is not
+translated, becomes a cell with its stored value, and `export:parameter.flattened` names the
+parameter and the reason. With no stored value, the design history is outside the admission
+limits.
+
+Topology synthesis applies when the input has no design history, or a history that the
+parametric path does not admit. Each supported body
 becomes a `Part::Feature`. Its `Shape` property requests a text B-rep member. Body
 placement is stored in the root shape location and the `Placement` property. Product
 definitions become `App::Part` containers; occurrences become `App::Link` objects with

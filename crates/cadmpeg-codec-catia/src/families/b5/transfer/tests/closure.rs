@@ -529,28 +529,17 @@ fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
     assert_eq!(ir.geometry.loops.len(), 1);
     assert_eq!(
         ir.geometry.loops[0]
-            .anchored_vertex_uses()
+            .coedges()
             .iter()
-            .map(|use_| use_.vertex.as_str())
+            .map(cadmpeg_ir::ids::CoedgeId::as_str)
             .collect::<Vec<_>>(),
         [
-            "catia:b5:vertex#1",
-            "catia:b5:vertex#2",
-            "catia:b5:vertex#0"
+            "catia:b5:coedge#2-0",
+            "catia:b5:coedge#2-1",
+            "catia:b5:coedge#2-2"
         ]
     );
-    assert_eq!(
-        ir.geometry.loops[0]
-            .anchored_vertex_uses()
-            .iter()
-            .map(|use_| Some(use_.after.as_str()))
-            .collect::<Vec<_>>(),
-        [
-            Some("catia:b5:coedge#2-0"),
-            Some("catia:b5:coedge#2-1"),
-            Some("catia:b5:coedge#2-2")
-        ]
-    );
+    assert!(ir.geometry.loops[0].anchored_vertex_uses().is_empty());
 }
 
 #[test]

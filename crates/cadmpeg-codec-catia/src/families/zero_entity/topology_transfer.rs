@@ -15,8 +15,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense,
-    Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -756,10 +755,7 @@ pub(super) fn transfer_closed_face_topology(
             for (loop_index, loop_record) in face.loops.iter().flatten().enumerate() {
                 let loop_id = &loop_ids[loop_index];
                 let mut coedge_ids = Vec::new();
-                let mut vertex_uses = Vec::new();
-                for (member_index, support_record_ordinal) in
-                    loop_record.support_record_ordinals.iter().enumerate()
-                {
+                for support_record_ordinal in &loop_record.support_record_ordinals {
                     let id = admitted!(crate::resource::compose_u32_id(
                         &cadmpeg_ir::identity_namespace!("catia", "zero-entity", "topology-coedge"),
                         allocation_edges[*edge_for_support.get(support_record_ordinal)?]
@@ -770,13 +766,6 @@ pub(super) fn transfer_closed_face_topology(
                         CoedgeId::mint
                     ));
                     coedge_ids.push(id);
-                    let occurrence_index = *occurrence_by_support.get(support_record_ordinal)?;
-                    let vertex_use = AnchoredVertexUse {
-                        vertex: copied_id!(occurrence_vertex_pairs[occurrence_index][1], VertexId),
-                        after: copied_id!(coedge_ids[member_index], CoedgeId),
-                        pcurves: Vec::new(),
-                    };
-                    vertex_uses.push(vertex_use);
                 }
                 admitted!(annotate(
                     annotations,
@@ -794,12 +783,8 @@ pub(super) fn transfer_closed_face_topology(
                     .derived(loop_id, "boundary.coedges")
                     .map(|_| ())
                     .map_err(cadmpeg_core::CodecError::from));
-                admitted!(annotations
-                    .derived(loop_id, "boundary.vertex_uses")
-                    .map(|_| ())
-                    .map_err(cadmpeg_core::CodecError::from));
                 let ring =
-                    cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), vertex_uses).ok()?;
+                    cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), Vec::new()).ok()?;
                 if let Err(error) = admission.charge() {
                     return Some(Err(error));
                 }

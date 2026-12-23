@@ -7,13 +7,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Face, FaceLoops, Loop, Region, Sense, Shell,
-};
+use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Face, FaceLoops, Loop, Region, Sense, Shell};
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -500,26 +496,11 @@ pub(super) fn emit_faces(
                 let id = coedge_ids_by_member[member].clone();
                 coedge_ids.push(id);
             }
-            let mut vertex_uses = Vec::new();
-            for member in orientation.member_order() {
-                let edge = loop_.members[member].edge;
-                let endpoints = graph.vertices.edges()[&edge];
-                let endpoint = endpoints[1 - usize::from(orientation.members[member].reversed)]
-                    .combined_index(graph.vertices.raw_points().len());
-                let vertex = VertexId::mint(format!("catia:b5:vertex#{endpoint}"))
-                    .map_err(CodecError::malformed)?;
-                let after = coedge_ids_by_member[member].clone();
-                vertex_uses.push(AnchoredVertexUse {
-                    vertex,
-                    after,
-                    pcurves: Vec::new(),
-                });
-            }
             annotations.exactness(&loop_id, Exactness::ByteExact);
-            for field in ["face", "boundary.coedges", "boundary.vertex_uses"] {
+            for field in ["face", "boundary.coedges"] {
                 annotations.derived(&loop_id, field)?;
             }
-            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, vertex_uses) else {
+            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()) else {
                 return Ok(false);
             };
             let loop_record_id = loop_id.clone();
