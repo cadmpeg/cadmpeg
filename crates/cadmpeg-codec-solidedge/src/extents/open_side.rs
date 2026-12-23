@@ -4,57 +4,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::document::CadIr;
 
 use super::{
     double_slot, is, multi_profile_slots, Cluster, Dimension, Object, PlanarCurve, ProfileRun,
     TypeTable,
 };
+use crate::sketches::current_members::{curve_ends, EPS_ENDPOINT};
 
 const KEY: &str = "open-profile-side";
 const LEFT: &str = "left";
 const RIGHT: &str = "right";
-const EPS_ENDPOINT: f64 = 1e-6;
-
-/// The stored start and end of a curve that has them. `Ok(None)` is a curve
-/// with no end, and an error a curve whose ends are not known.
-fn ends(curve: &PlanarCurve) -> Result<Option<[(f64, f64); 2]>, ()> {
-    match curve {
-        PlanarCurve::Point(_) | PlanarCurve::Circle { .. } => Ok(None),
-        PlanarCurve::Line { start, end } => {
-            let (a, b) = (start.get(), end.get());
-            Ok(Some([(a.u, a.v), (b.u, b.v)]))
-        }
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let (c, r) = (center.get(), radius.get());
-            let at = |angle: f64| (c.u + r * angle.cos(), c.v + r * angle.sin());
-            Ok(Some([at(start.get()), at(end.get())]))
-        }
-        PlanarCurve::Nurbs(spline) => {
-            // The reader takes the order from the first knot, so the start is
-            // clamped. The end pole is the curve end only for a clamped end.
-            let knots = spline.knots();
-            let poles = spline.pole_rows().raw_points();
-            let (Some(first), Some(last)) = (poles.first(), poles.last()) else {
-                return Err(());
-            };
-            if knots.get(poles.len()) != knots.last() {
-                return Err(());
-            }
-            Ok(Some([(first.u, first.v), (last.u, last.v)]))
-        }
-        _ => Err(()),
-    }
-}
 
 /// The side of the open chains of a feature.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct OpenSide {
-    /// Whether the side is stated against the first written member.
+    /// Whether the side is stated against the first sketch curve of a chain.
     reverse: bool,
     /// The number of open chains.
     chains: usize,
@@ -73,16 +38,20 @@ impl OpenSide {
     }
 }
 
+/// The side of the open chains of `curves`, which are in member-list order.
+/// `written` holds the curves of the sketch in the order that the document
+/// states them.
 fn chain_side(
     curves: &[(u32, PlanarCurve)],
     unread: bool,
     clockwise: &BTreeSet<u32>,
+    written: &[u32],
 ) -> Result<Option<OpenSide>, String> {
     let mut unread = unread;
     let mut nodes: Vec<(f64, f64)> = Vec::new();
     let mut edges = Vec::new();
     for (key, curve) in curves {
-        let ends = match ends(curve) {
+        let ends = match curve_ends(curve) {
             Ok(Some(ends)) => ends,
             Ok(None) => continue,
             Err(()) => {
@@ -145,11 +114,11 @@ fn chain_side(
         if meets(|d| d > 2) {
             return Err("profile members branch at an endpoint".into());
         }
-        let anchor = *component
+        let anchor = *component.iter().min().ok_or("empty chain")?;
+        let first = written
             .iter()
-            .min_by_key(|i| edges[**i].0)
-            .ok_or("empty chain")?;
-        let first = *component.iter().min().ok_or("empty chain")?;
+            .find_map(|key| component.iter().copied().find(|i| edges[*i].0 == *key))
+            .ok_or("the sketch states no curve of an open chain")?;
         let mut reversed = vec![None; edges.len()];
         reversed[anchor] = Some(degree[edges[anchor].1[0]] == 2);
         let mut pending = vec![anchor];
@@ -183,6 +152,7 @@ fn chain_side(
 }
 
 fn open_chain(
+    ir: &CadIr,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     profiles: &[u32],
@@ -201,7 +171,9 @@ fn open_chain(
             })
             .map(|(key, _)| *key)
             .collect();
-        if let Some(side) = chain_side(&curves, unread, &clockwise)? {
+        let keys = curves.iter().map(|(key, _)| *key);
+        let written = crate::sketches::written_members(ir, *profile, keys);
+        if let Some(side) = chain_side(&curves, unread, &clockwise, &written)? {
             result = Some(
                 side.join(result)
                     .ok_or("open profiles select different sides")?,
@@ -213,6 +185,7 @@ fn open_chain(
 
 /// The side of an open profile, and whether several open chains share it.
 pub(super) fn read(
+    ir: &CadIr,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
@@ -221,7 +194,7 @@ pub(super) fn read(
     run: &ProfileRun<'_>,
 ) -> Result<(BTreeMap<CodecName, NativeOption>, bool), String> {
     let mut options = BTreeMap::new();
-    let Some(open) = open_chain(cluster, types, profiles)? else {
+    let Some(open) = open_chain(ir, cluster, types, profiles)? else {
         return Ok((options, false));
     };
     if run.stored != run.sketches.len() {
@@ -274,6 +247,18 @@ mod tests {
         OpenSide { reverse, chains: 1 }
     }
 
+    /// The side of `curves` in a sketch that states them in key order.
+    fn side_of(
+        curves: &[(u32, PlanarCurve)],
+        unread: bool,
+        clockwise: &[u32],
+    ) -> Result<Option<OpenSide>, String> {
+        let mut written = curves.iter().map(|(key, _)| *key).collect::<Vec<_>>();
+        written.sort_unstable();
+        let clockwise = clockwise.iter().copied().collect();
+        chain_side(curves, unread, &clockwise, &written)
+    }
+
     fn line(key: u32, a: [f64; 2], b: [f64; 2]) -> (u32, PlanarCurve) {
         let point = |p: [f64; 2]| FinitePoint2::new(Point2 { u: p[0], v: p[1] }).unwrap();
         (
@@ -286,27 +271,39 @@ mod tests {
     }
 
     #[test]
-    fn reversed_and_unordered_members_follow_the_lowest_key() {
+    fn the_first_listed_member_sets_the_walk() {
         let a = [0., 0.];
         let b = [1., 0.];
         let c = [2., 1.];
         let d = [3., 1.];
+        // Each side is relative to the line with key 1, which the sketch
+        // states first.
         for (curves, expected) in [
             (vec![line(1, a, b), line(2, c, b)], false),
             (vec![line(1, b, a), line(2, b, c)], true),
-            (vec![line(2, b, c), line(1, a, b)], false),
+            (vec![line(2, b, c), line(1, a, b)], true),
+            (vec![line(2, c, b), line(1, b, a)], false),
+            (vec![line(2, c, b), line(1, a, b)], true),
+            (vec![line(3, c, d), line(2, b, c), line(1, a, b)], true),
+            (vec![line(2, b, c), line(3, c, d), line(1, a, b)], true),
             (vec![line(1, b, c), line(2, a, b), line(3, c, d)], true),
-            (vec![line(1, c, b), line(2, a, b), line(3, c, d)], true),
+            (vec![line(3, a, b), line(1, b, c), line(2, c, d)], false),
         ] {
-            assert_eq!(
-                chain_side(&curves, false, &BTreeSet::new()),
-                Ok(Some(one(expected)))
-            );
+            assert_eq!(side_of(&curves, false, &[]), Ok(Some(one(expected))));
         }
     }
 
     #[test]
-    fn curves_created_first_can_be_written_after_a_line() {
+    fn the_side_is_relative_to_the_curve_that_the_sketch_states_first() {
+        let curves = [line(1, [0., 0.], [1., 0.]), line(2, [2., 0.], [1., 0.])];
+        let side = |written: &[u32]| chain_side(&curves, false, &BTreeSet::new(), written);
+        assert_eq!(side(&[1, 2]), Ok(Some(one(false))));
+        assert_eq!(side(&[2, 1]), Ok(Some(one(true))));
+        assert!(side(&[]).is_err());
+    }
+
+    #[test]
+    fn a_line_listed_before_a_curve_sets_the_walk() {
         use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
         use cadmpeg_ir::scalar::{Angle, PositiveLength};
         let point = |u, v| FinitePoint2::new(Point2 { u, v }).unwrap();
@@ -328,10 +325,7 @@ mod tests {
         );
         for curve in [arc, spline] {
             let curves = vec![line(2, [0., 1.], [-1., 1.]), (1, curve)];
-            assert_eq!(
-                chain_side(&curves, false, &BTreeSet::new()),
-                Ok(Some(one(false)))
-            );
+            assert_eq!(side_of(&curves, false, &[]), Ok(Some(one(true))));
         }
     }
 
@@ -346,10 +340,7 @@ mod tests {
             end: Angle::new(0.).unwrap(),
         };
         let curves = vec![(1, arc), line(2, [1., 0.], [2., 0.])];
-        assert_eq!(
-            chain_side(&curves, false, &BTreeSet::from([1])),
-            Ok(Some(one(true)))
-        );
+        assert_eq!(side_of(&curves, false, &[1]), Ok(Some(one(true))));
     }
 
     #[test]
@@ -366,7 +357,7 @@ mod tests {
             )
             .unwrap(),
         );
-        assert!(ends(&spline).is_err());
+        assert!(curve_ends(&spline).is_err());
     }
 
     #[test]
@@ -376,14 +367,14 @@ mod tests {
             line(2, [1., 0.], [2., 0.]),
             line(3, [1., 0.], [1., 1.]),
         ];
-        assert!(chain_side(&curves, false, &BTreeSet::new()).is_err());
+        assert!(side_of(&curves, false, &[]).is_err());
         let curves = vec![
             line(1, [1., 0.], [0., 0.]),
             line(2, [1., 0.], [2., 0.]),
             line(3, [0., 2.], [1., 2.]),
         ];
-        assert!(chain_side(&curves, false, &BTreeSet::new()).is_err());
-        assert!(chain_side(&curves[..2], true, &BTreeSet::new()).is_err());
+        assert!(side_of(&curves, false, &[]).is_err());
+        assert!(side_of(&curves[..2], true, &[]).is_err());
     }
 
     #[test]
@@ -397,12 +388,9 @@ mod tests {
         };
         let mut curves = Vec::from(triangle(1, 1.));
         curves.extend(triangle(4, -1.));
-        assert_eq!(chain_side(&curves, false, &BTreeSet::new()), Ok(None));
-        assert_eq!(chain_side(&curves, true, &BTreeSet::new()), Ok(None));
+        assert_eq!(side_of(&curves, false, &[]), Ok(None));
+        assert_eq!(side_of(&curves, true, &[]), Ok(None));
         curves.push(line(7, [0., 5.], [1., 5.]));
-        assert_eq!(
-            chain_side(&curves, false, &BTreeSet::new()),
-            Ok(Some(one(false)))
-        );
+        assert_eq!(side_of(&curves, false, &[]), Ok(Some(one(false))));
     }
 }
