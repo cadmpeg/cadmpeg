@@ -33,6 +33,7 @@ mod fillet_set_laws;
 mod flange_heights;
 mod fold_line_angles;
 mod fusion_body_to_component;
+mod fusion_boundary_fill;
 mod fusion_box_primitives;
 mod fusion_chamfer_sides;
 mod fusion_circular_patterns;
