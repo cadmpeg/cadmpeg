@@ -195,10 +195,15 @@ fn operation(
         radius: owner()?.0,
         setback: owner()?.0,
     };
-    let form = DesignHemForm::from_code(view.u32_le()?);
-    if !form.admits(&parameter_owners) {
-        return None;
-    }
+    let form_word = view.u32_le()?;
+    let form = match DesignHemForm::from_code(form_word) {
+        form if form.admits(&parameter_owners) => form,
+        // The owners give the form where the frame itself is assumed.
+        _ if !control_word && DesignHemForm::Unstated.admits(&parameter_owners) => {
+            DesignHemForm::Unknown(form_word)
+        }
+        _ => return None,
+    };
     zeros(&mut view, tail::THICKNESS_COPY - tail::ZERO)?;
     let thickness_copy_offset = u64_from_index(view.position());
     let thickness_copy = PositiveReal::new(view.f64_le()?)?;

@@ -95,6 +95,26 @@ fn hem_operand_indices_derive_from_groups_and_reject_wire_disagreement() {
         invalid[field] = value;
         assert!(json::from_value::<DesignHemOperation>(invalid).is_err());
     }
+    for (owners, admitted) in [
+        (cadmpeg_core::json!({"gap":10, "length":11}), true),
+        (cadmpeg_core::json!({"angle":10, "radius":11}), false),
+        (
+            cadmpeg_core::json!({"gap":10, "length":11, "radius":13}),
+            false,
+        ),
+    ] {
+        let mut unstated = wire.clone();
+        unstated["form"] = cadmpeg_core::json!("unstated");
+        unstated["parameter_owners"] = owners;
+        let hem: DesignHemOperation = json::from_value(unstated.clone()).unwrap();
+        assert!(hem.form_is_derived());
+        assert_eq!(hem.takes_gap_form(), admitted);
+        unstated["gap_form"] = cadmpeg_core::json!("open");
+        assert_eq!(
+            json::from_value::<DesignHemOperation>(unstated).is_ok(),
+            admitted
+        );
+    }
     let mut operation: DesignHemOperation = json::from_value(wire.clone()).unwrap();
     assert_eq!(json::to_value(operation).unwrap(), wire);
     for (group, operand) in [

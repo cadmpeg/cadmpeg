@@ -871,10 +871,19 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
         }
         angle
     });
-    let derived = match (stored.form, stored.gap_form) {
-        (DesignHemForm::Unstated, Some(DesignHemGapForm::Flat)) => Some(DesignHemForm::Flat),
-        (DesignHemForm::Unstated, Some(DesignHemGapForm::Open)) => Some(DesignHemForm::Open),
-        _ => None,
+    let shown = stored.gap_form.filter(|_| stored.takes_gap_form());
+    let form = if !stored.form_is_derived() {
+        stored.form
+    } else if owners.angle.is_some() {
+        DesignHemForm::Rolled
+    } else if owners.radius.is_some() {
+        DesignHemForm::Teardrop
+    } else {
+        match shown {
+            Some(DesignHemGapForm::Flat) => DesignHemForm::Flat,
+            Some(DesignHemGapForm::Open) => DesignHemForm::Open,
+            None => stored.form,
+        }
     };
     if stored.frame_assumed {
         source.assume(
@@ -882,20 +891,24 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
             "the scope is no version-7 record, and the operation after its form word is read in the layout of an edge flange before version 7 (DR-09A)",
         );
     }
-    if stored.form == DesignHemForm::Unstated
-        && (derived.is_some() || owners.angle.is_some() || owners.radius.is_some())
-    {
+    if form != stored.form {
+        if let DesignHemForm::Unknown(code) = stored.form {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:hem_form"),
+                NativeOption::Integer(Dimension::Literal(i64::from(code))),
+            );
+        }
         source.assume(
             F3dLossCode::HemFormAssumed,
-            "the form word is 0, and the form is taken from the parameters and the bends of the hem (DR-09A)",
+            "the form word is 0, or it names no form of these parameters in a scope that is no version-7 record, and the form is taken from the parameters and the bends of the hem (DR-09A)",
         );
     }
-    if derived.is_some() {
+    if shown.is_some() {
         source.mark("value.kind.value.form", Exactness::Derived);
     }
     // A flat or open hem runs from the outer apex of its fold to its free end.
     let length_basis = Some(HemLengthBasis::OuterApex);
-    let form = match derived.unwrap_or(stored.form) {
+    let form = match form {
         DesignHemForm::Flat => HemForm::Flat {
             length,
             length_basis,
@@ -912,12 +925,6 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
         },
         DesignHemForm::Rolled => HemForm::Rolled { radius, angle },
         DesignHemForm::Teardrop => HemForm::Teardrop {
-            radius,
-            length,
-            gap,
-        },
-        DesignHemForm::Unstated if owners.angle.is_some() => HemForm::Rolled { radius, angle },
-        DesignHemForm::Unstated if owners.radius.is_some() => HemForm::Teardrop {
             radius,
             length,
             gap,

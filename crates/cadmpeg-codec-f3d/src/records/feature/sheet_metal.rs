@@ -837,6 +837,17 @@ impl DesignHemForm {
             Self::Unknown(_) => true,
         }
     }
+
+    /// Whether `owners` and the bends select the form, because the word names
+    /// none. The word of an assumed frame that disagrees with its owners is
+    /// [`Self::Unknown`].
+    pub(crate) fn is_derived(self, owners: &DesignHemParameterOwners, frame_assumed: bool) -> bool {
+        match self {
+            Self::Unstated => true,
+            Self::Unknown(_) => frame_assumed && Self::Unstated.admits(owners),
+            _ => false,
+        }
+    }
 }
 
 /// Fixed operation section and parameter-owner layout carried by a sheet-metal
@@ -867,8 +878,8 @@ pub(crate) struct DesignHemOperation {
     pub(crate) frame_assumed: bool,
     /// The stored form.
     pub(crate) form: DesignHemForm,
-    /// The form that the bends of its state show, for a gap-and-length hem
-    /// that stores none.
+    /// The form that the bends of its state show, where
+    /// [`Self::takes_gap_form`] holds.
     pub(crate) gap_form: Option<DesignHemGapForm>,
 }
 
@@ -919,6 +930,18 @@ struct DesignHemOperationWire {
 }
 
 impl DesignHemOperation {
+    /// Whether the parameters and the bends of the hem select its form.
+    pub(crate) fn form_is_derived(&self) -> bool {
+        self.form
+            .is_derived(&self.parameter_owners, self.frame_assumed)
+    }
+
+    /// Whether the bends of the hem select its form: its word names none, and
+    /// it owns a gap and a length alone.
+    pub(crate) fn takes_gap_form(&self) -> bool {
+        self.form_is_derived() && DesignHemForm::Flat.admits(&self.parameter_owners)
+    }
+
     pub(crate) fn edge_operand_record_index(&self) -> u32 {
         self.edge_group_record_index.operand()
     }
@@ -934,9 +957,6 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
         if !wire.form.admits(&wire.parameter_owners) {
             return Err("the Hem parameter owners disagree with its form".into());
         }
-        if wire.gap_form.is_some() && wire.form != DesignHemForm::Unstated {
-            return Err("a Hem with a stored form has no derived form".into());
-        }
         if Some(wire.edge_operand_record_index) != wire.edge_group_record_index.checked_add(3) {
             return Err("edge_operand_record_index must equal edge_group_record_index + 3".into());
         }
@@ -947,7 +967,7 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
                 "aggregate_operand_record_index must equal aggregate_group_record_index + 3".into(),
             );
         }
-        Ok(Self {
+        let operation = Self {
             bend_position: wire.bend_position,
             flipped: wire.flipped,
             edge_wrapper_record_index: wire.edge_wrapper_record_index,
@@ -961,7 +981,11 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
             frame_assumed: wire.frame_assumed,
             form: wire.form,
             gap_form: wire.gap_form,
-        })
+        };
+        if operation.gap_form.is_some() && !operation.takes_gap_form() {
+            return Err("only the bends of a gap-and-length Hem without a form show one".into());
+        }
+        Ok(operation)
     }
 }
 

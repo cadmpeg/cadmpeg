@@ -310,7 +310,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A rope Hem must show its form word and its owners. A Hem saved before version 7 must show the bytes after its form word, and a save with the form word `0` its form. One-control-at-a-time rule overrides must separate the compatibility lanes, individual mask bits, and optional slots. Paired controls must distinguish the two version-3 rule-reference suffix forms. A complete bundle grammar must account for each byte after the verified owner prefixes before a writer generates those bundles.
 
-**Note.** The decoder reads a Hem before version 7 in the layout of the reference-framed `EdgeFlange` of those versions, without the control code after the f64, and reports `feature.hem-earlier-frame-assumed`. For the form word `0` it takes a rolled or a teardrop form from the owners. It takes a gap-and-length Hem as open when `2r0 = t` and as flat when `2r0 < t`. It reports `feature.hem-form-assumed`.
+**Note.** The decoder reads a Hem before version 7 in the layout of the reference-framed `EdgeFlange` of those versions, without the control code after the f64, and reports `feature.hem-earlier-frame-assumed`. For the form word `0`, and before version 7 for a form word that names no form of the owners, it takes a rolled or a teardrop form from the owners. It takes a Hem that owns a gap and a length alone as open when `2r0 = t` and as flat when `2r0 < t`. It reports `feature.hem-form-assumed`.
 
 ### DR-12. Placement `refType` values
 

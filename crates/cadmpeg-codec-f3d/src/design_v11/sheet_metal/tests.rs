@@ -991,6 +991,8 @@ fn a_reference_framed_flange_keeps_its_boundaries_as_options() {
     assert_eq!(boundaries, [111, 120]);
 }
 
+mod hem;
+
 fn hem_document(
     form: DesignHemForm,
     owners: DesignHemParameterOwners,

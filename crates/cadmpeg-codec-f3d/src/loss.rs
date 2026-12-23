@@ -579,7 +579,7 @@ pub(crate) enum F3dLossCode {
     SheetMetalScopeScalarNotThickness,
     /// The operation frame of a Hem that is no version-7 record is read in the layout of an `EdgeFlange`.
     HemEarlierFrameAssumed,
-    /// The form word of a Hem is 0 and the form is taken from its parameters and bends.
+    /// The form word of a Hem is 0, or names no form of its parameters before version 7, and the form is taken from its parameters and bends.
     HemFormAssumed,
     /// Base flanges with a read operation frame and no admitted side bytes project the Forward material side.
     BaseFlangeSideAssumed,

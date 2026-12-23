@@ -209,12 +209,41 @@ fn a_hem_reads_its_position_and_flip() {
 fn a_hem_whose_owners_disagree_with_its_form_or_kinds_is_refused() {
     assert!(Hem { form: 2, ..OPEN }.read().is_none());
     assert!(Hem { form: 4, ..OPEN }.read().is_none());
+    let double = Hem {
+        version: 6,
+        owners: [None, Some(301), Some(304), None, Some(313)],
+        ..OPEN
+    };
+    assert!(double.read().is_none());
     let bytes = OPEN.bytes();
     let swapped = Hem {
         owners: [None, Some(304), Some(301), None, None],
         ..OPEN
     };
     assert!(swapped.read_bytes(&bytes).is_none());
+}
+
+#[test]
+fn an_earlier_hem_whose_owners_disagree_with_its_word_leaves_the_form_to_them() {
+    let gap_length = OPEN.owners;
+    let rolled = [Some(301), None, None, Some(304), None];
+    let teardrop = [None, Some(301), Some(304), Some(313), None];
+    for (form, owners, takes_gap_form) in [
+        (2, gap_length, true),
+        (1, rolled, false),
+        (6, teardrop, false),
+    ] {
+        let hem = Hem {
+            version: 6,
+            form,
+            owners,
+            ..OPEN
+        };
+        let operation = hem.read().expect("hem operation");
+        assert_eq!(operation.form, DesignHemForm::Unknown(form));
+        assert!(operation.form_is_derived());
+        assert_eq!(operation.takes_gap_form(), takes_gap_form);
+    }
 }
 
 #[test]
