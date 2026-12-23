@@ -688,6 +688,8 @@ struct Entry<'a> {
     /// The history whose bodies the item deletes, where its parameter scope
     /// binds one and the item stores no state id.
     deleted_in: Option<usize>,
+    /// The preceding state id that its scope tail stores.
+    previous: Option<i64>,
     kind: Kind,
 }
 
@@ -1550,19 +1552,64 @@ fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation
         .count()
 }
 
+/// Whether the stored state ids show that the item `at` of `entries` changes
+/// none of `histories`: in each history, the state id of the last item before
+/// it is the preceding state id that the next item stores, or the head where
+/// no item follows. Where no item precedes it, the next item starts the
+/// history. An item in `inferred` has a state that its scope tail does not
+/// place, and shows nothing.
+fn proves_unchanged(
+    entries: &[Entry<'_>],
+    at: usize,
+    histories: &[History<'_>],
+    inferred: &BTreeSet<usize>,
+) -> bool {
+    let bound = |index: &usize, wanted: usize| matches!(entries[*index].kind, Kind::Bound { history, .. } if history == wanted);
+    histories.iter().enumerate().all(|(history, stored)| {
+        let earlier = (0..at).rev().find(|index| bound(index, history));
+        let later = (at + 1..entries.len()).find(|index| bound(index, history));
+        if [earlier, later]
+            .iter()
+            .flatten()
+            .any(|index| inferred.contains(index))
+        {
+            return false;
+        }
+        let state = earlier.and_then(|index| match entries[index].kind {
+            Kind::Bound { state, .. } => Some(state),
+            _ => None,
+        });
+        let first = stored.states.keys().next().copied();
+        let head = stored.states.keys().next_back().copied();
+        match (state, later.map(|index| &entries[index])) {
+            (Some(_), Some(later)) => later.previous == state,
+            (Some(_), None) => head == state,
+            (None, Some(later)) => match (later.previous, &later.kind) {
+                (None, Kind::Bound { previous, .. }) => previous.is_none() || *previous == first,
+                (previous, _) => previous == first,
+            },
+            (None, None) => false,
+        }
+    })
+}
+
 /// The loss of the items of `emitted` that store no history state and
 /// create, move, or re-own occurrences, if any: the walk gives each the
-/// state that every history holds at it.
+/// state that every history holds at it. An item whose neighbours show that
+/// state in each of `histories` takes no loss.
 fn holding(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
     emitted: &[Planned],
+    histories: &[History<'_>],
+    inferred: &[(usize, String)],
 ) -> Option<LossNote> {
+    let inferred = inferred.iter().map(|(index, _)| *index).collect();
     let features = emitted
         .iter()
-        .map(|planned| &entries[planned.entry])
-        .filter(|entry| entry.moves == Moves::Holds)
-        .map(|entry| entry.feature.as_str())
+        .filter(|planned| entries[planned.entry].moves == Moves::Holds)
+        .filter(|planned| !proves_unchanged(entries, planned.entry, histories, &inferred))
+        .map(|planned| entries[planned.entry].feature.as_str())
         .collect::<BTreeSet<_>>();
     (!features.is_empty()).then(|| {
         F3dLossCode::HistoryStateHeld.note(format!(
@@ -2397,8 +2444,13 @@ impl<'r> Reader<'r, '_> {
             &entries,
             &planned[..emitted],
         ));
-        self.losses
-            .extend(holding(&scope.definition, &entries, &planned[..emitted]));
+        self.losses.extend(holding(
+            &scope.definition,
+            &entries,
+            &planned[..emitted],
+            &histories,
+            &inferred,
+        ));
         Ok(Ok(()))
     }
 
@@ -2460,6 +2512,7 @@ impl<'r> Reader<'r, '_> {
             role,
             current: false,
             deleted_in,
+            previous: tail.and_then(|tail| tail.previous),
             kind,
         }))
     }
