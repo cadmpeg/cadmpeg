@@ -293,7 +293,7 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
         let stream = "f3d:outer.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
         let mut scope = scope(stream, DesignFeatureKind::Extrude, 10);
         scope.product_owner = Some(owner);
-        crate::design_v11::owning_definition(&definitions, &[], &scope)
+        crate::design_v11::owning_definition(&definitions, &[], &[], &scope)
     };
     let component = |id: &str| {
         crate::records::feature::owner::DesignScopeOwner::Component(
@@ -314,7 +314,8 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
 
 /// The document owns the features of its only component, and they name the root
 /// definition where the scope spans another one. The document of several
-/// components, or of a stream that names none, gives its features no component.
+/// components, also where one alone has a bound naming space, or of a stream that
+/// names none, gives its features no component.
 #[test]
 fn a_feature_of_the_only_component_names_the_root_definition() {
     let root = crate::tree::file_root_id();
@@ -330,10 +331,18 @@ fn a_feature_of_the_only_component_names_the_root_definition() {
         name: None,
         name_offset: None,
     };
-    for (spaces, expected) in [
-        (vec![space(3)], Some(root.clone())),
-        (vec![space(3), space(7)], None),
-        (Vec::new(), None),
+    let meta = STREAM.replace("BulkStream", "MetaStream");
+    let registered = |identities: &[u64]| {
+        vec![crate::test_support::origin_types::component_row(
+            &meta,
+            identities.iter().copied(),
+        )]
+    };
+    for (spaces, types, expected) in [
+        (vec![space(3)], registered(&[3]), Some(root.clone())),
+        (vec![space(3)], registered(&[3, 7]), None),
+        (vec![space(3), space(7)], registered(&[3, 7]), None),
+        (Vec::new(), Vec::new(), None),
     ] {
         let mut file = file_definition(root.as_str());
         let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#part").unwrap();
@@ -352,8 +361,12 @@ fn a_feature_of_the_only_component_names_the_root_definition() {
             ));
         let mut stated = scope(STREAM, DesignFeatureKind::Extrude, 10);
         stated.product_owner = Some(crate::records::feature::owner::DesignScopeOwner::Document);
-        let owner =
-            crate::design_v11::owning_definition(&ir.model.product_definitions, &spaces, &stated);
+        let owner = crate::design_v11::owning_definition(
+            &ir.model.product_definitions,
+            &spaces,
+            &types,
+            &stated,
+        );
         assert_eq!(owner, expected);
         let id = ir.design.features[0].id.clone();
         owners.clear();

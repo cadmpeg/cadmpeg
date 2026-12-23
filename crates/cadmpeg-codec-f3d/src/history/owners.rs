@@ -85,11 +85,21 @@ struct Sources<'a> {
     /// The definition whose collection lists a sketch.
     listed: &'a BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: &'a BTreeSet<ProductDefinitionId>,
-    /// The root entity of the component that owns each scope, by scope id; `None`
-    /// where the scope names none.
-    components: &'a HashMap<String, Option<u64>>,
+    /// What the owner collection of each scope names, by scope id.
+    components: &'a HashMap<String, StoredOwner>,
     /// The owner of the history that a scope changes, by scope id.
     changed: &'a BTreeMap<String, HistoryOwner>,
+}
+
+/// The component that the owner collection of a scope names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StoredOwner {
+    /// The component of the naming space with this root entity.
+    Component(u64),
+    /// The component of this definition record, which binds no naming space.
+    Unbound(u32),
+    /// None, or one that no record of the stream tells apart.
+    Unnamed,
 }
 
 /// The definition that owns every body of one history.
@@ -244,7 +254,7 @@ pub(crate) fn attach(
         },
         losses,
     )?;
-    let owning_components = root_entities(
+    let owning_components = stored_owners(
         component_context::scope_components(
             scan,
             &native.design_parameter_scopes,
@@ -503,8 +513,12 @@ fn read(
     for (index, feature) in features.iter_mut().enumerate() {
         feature.owner = owners.remove(&feature.scope).flatten();
         let scope = &native.design_parameter_scopes[feature.scope];
-        feature.stated =
-            feature.owner.is_some() && matches!(sources.components.get(&scope.id), Some(Some(_)));
+        let stored = sources.components.get(&scope.id);
+        feature.stated = feature.owner.is_some()
+            && matches!(
+                stored,
+                Some(StoredOwner::Component(_) | StoredOwner::Unbound(_))
+            );
         // A feature whose changed bodies a later feature consumes has no
         // output body. It belongs to the definition that owns the bodies of
         // the history that it changes, unless its scope names the owner or it
@@ -610,6 +624,14 @@ fn read(
                 feature.partial = true;
             }
         }
+        if feature.owner.is_none() && matches!(stored, Some(StoredOwner::Unbound(_))) {
+            let listed = feature
+                .sketch
+                .as_ref()
+                .and_then(|sketch| sources.listed.get(sketch));
+            feature.owner = listed.cloned();
+            continue;
+        }
         let Some((sketch, cluster)) = feature.sketch.clone().zip(feature.owner.clone()) else {
             continue;
         };
@@ -710,10 +732,14 @@ fn charge_kinds<'a>(
     let mut kinds = BTreeMap::<&str, usize>::new();
     for feature in features {
         let scope = &native.design_parameter_scopes[feature.scope];
-        let (Some(Some(component)), Some(Some(owner))) = (
+        let (
+            Some(stored @ (StoredOwner::Component(_) | StoredOwner::Unbound(_))),
+            Some(Some(owner)),
+        ) = (
             sources.components.get(&scope.id),
             owners.get(&feature.scope),
-        ) else {
+        )
+        else {
             continue;
         };
         let before = ScopeHistoryGraph::component_namespace_at(
@@ -721,8 +747,13 @@ fn charge_kinds<'a>(
             scope.record_index,
             &native.design_component_naming_spaces,
         );
-        let elsewhere = before != Some(ComponentHistoryNamespace::Component(*component))
-            && before != Some(ComponentHistoryNamespace::Aggregate);
+        let elsewhere = match before {
+            Some(ComponentHistoryNamespace::Component(before)) => {
+                *stored != StoredOwner::Component(before)
+            }
+            Some(ComponentHistoryNamespace::Aggregate) => false,
+            None => true,
+        };
         let bodies = bodies_of(owner);
         let outside = feature.outputs.iter().any(|body| {
             feature.consumed.as_ref() != Some(body)
@@ -749,24 +780,36 @@ fn charge_kinds<'a>(
     }
 }
 
-/// The root entity of the naming space that each component definition record of
-/// `owners` binds, by scope id. A naming space, and the records before it, name
-/// their component by that entity.
-fn root_entities(
+/// The component that each component definition record of `owners` defines, by
+/// scope id. A naming space, and the records before it, name their component by
+/// its root entity. A record without a naming space is told apart only where the
+/// definition record of every naming space of the stream is known.
+fn stored_owners(
     owners: HashMap<String, Option<u32>>,
     streams: &BTreeMap<String, StreamComponents>,
-) -> HashMap<String, Option<u64>> {
+) -> HashMap<String, StoredOwner> {
     owners
         .into_iter()
         .map(|(id, definition)| {
-            let entity = definition.and_then(|definition| {
-                streams
-                    .get(native_stream(&id)?)?
-                    .roots
-                    .get(&u64::from(definition))
-                    .map(|component| component.root_entity)
-            });
-            (id, entity)
+            let stream = native_stream(&id).and_then(|stream| streams.get(stream));
+            let owner = match (definition, stream) {
+                (Some(definition), Some(stream)) => {
+                    if let Some(component) = stream.roots.get(&u64::from(definition)) {
+                        StoredOwner::Component(component.root_entity)
+                    } else if stream.root_entities.iter().all(|entity| {
+                        stream
+                            .roots
+                            .values()
+                            .any(|component| component.root_entity == *entity)
+                    }) {
+                        StoredOwner::Unbound(definition)
+                    } else {
+                        StoredOwner::Unnamed
+                    }
+                }
+                _ => StoredOwner::Unnamed,
+            };
+            (id, owner)
         })
         .collect()
 }
@@ -777,6 +820,36 @@ fn is_joint_scope(native: &F3dNative, id: &str) -> bool {
         .design_parameter_scopes
         .iter()
         .any(|scope| scope.id == id && component_context::is_joint(scope))
+}
+
+/// The definition of the component definition record `record`, which binds no
+/// naming space, as the owner of the scope `id`.
+fn unbound_owner(
+    native: &F3dNative,
+    sources: &Sources<'_>,
+    losses: &mut Vec<LossNote>,
+    id: &str,
+    record: u32,
+) -> Option<ProductDefinitionId> {
+    let owner = native_stream(id)
+        .map(|stream| crate::ids::neutral_component_record_id(stream, u64::from(record)))
+        .filter(|owner| {
+            sources
+                .definitions
+                .iter()
+                .any(|definition| definition.id == *owner)
+        });
+    if owner.is_none() {
+        let reading = if is_joint_scope(native, id) {
+            "A connector without an occurrence path is read in the definition of the design."
+        } else {
+            "Its feature leaves the component out, except a Sketch feature whose sketch a collection lists."
+        };
+        losses.push(F3dLossCode::ScopeOwnerUnresolved.note(format!(
+            "Scope {id} product ownership unresolved: its owner collection names the component definition record {record}, which has no component naming space and no product definition. {reading}"
+        )));
+    }
+    owner
 }
 
 /// The definition that owns the record `record_index` named `id`: for a scope,
@@ -796,11 +869,23 @@ fn resolve(
         &native.design_component_naming_spaces,
     );
     let namespace = match (sources.components.get(id), namespace) {
-        (Some(Some(component)), Some(ComponentHistoryNamespace::Component(_)) | None) => {
-            Some(ComponentHistoryNamespace::Component(*component))
-        }
-        (Some(None), position @ (Some(ComponentHistoryNamespace::Component(_)) | None)) => {
-            if let Some(component) = sole_component(&native.design_component_naming_spaces, id) {
+        (
+            Some(StoredOwner::Component(component)),
+            Some(ComponentHistoryNamespace::Component(_)) | None,
+        ) => Some(ComponentHistoryNamespace::Component(*component)),
+        (
+            Some(StoredOwner::Unbound(record)),
+            Some(ComponentHistoryNamespace::Component(_)) | None,
+        ) => return unbound_owner(native, sources, losses, id, *record),
+        (
+            Some(StoredOwner::Unnamed),
+            position @ (Some(ComponentHistoryNamespace::Component(_)) | None),
+        ) => {
+            if let Some(component) = sole_component(
+                &native.design_component_naming_spaces,
+                &native.design_types,
+                id,
+            ) {
                 Some(ComponentHistoryNamespace::Component(component))
             } else if is_joint_scope(native, id) {
                 losses.push(F3dLossCode::AssemblyJointOwnerUnread.note(format!(
