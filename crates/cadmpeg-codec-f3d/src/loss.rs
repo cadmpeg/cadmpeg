@@ -592,7 +592,8 @@ pub(crate) enum F3dLossCode {
     SheetMetalScopeScalarNotThickness,
     /// Base flanges with a read operation frame and no admitted side bytes project the Forward material side.
     BaseFlangeSideAssumed,
-    /// Decoded feature scopes have no neutral construction-history feature.
+    /// Decoded feature scopes have no neutral construction-history feature. A
+    /// Thread scope that the feature of its Hole states is not one of them.
     FeatureScopeUnprojected,
     FeaturePointDirectionInputsUnrepresented,
     HoleParametersIndependentAssumed,

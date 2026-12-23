@@ -104,11 +104,11 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         let literal = PositiveLength::new(value)?;
         Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
     });
-    let thread = spec_with_geometric_hand(
-        stored,
-        extent(stored, scope, source.read, length),
-        source.read,
-    );
+    let length = extent(stored, scope, source.read, length);
+    if length.is_none() {
+        source.unstated("the length of the thread");
+    }
+    let thread = spec_with_geometric_hand(stored, length, source.read);
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
         if diameter.is_none() && thread.minor_diameter.is_some() {
             diameter.clone_from(&thread.minor_diameter);
@@ -222,7 +222,7 @@ pub(super) fn stated_by_hole<'a>(
         .filter(|(hole, thread)| {
             let own = native_stream(&thread.id)
                 .and_then(|stream| suppressed.get(&(stream, thread.record_index)));
-            own.is_some() && own == suppressed.get(hole)
+            own == suppressed.get(hole)
         })
         .map(|(_, thread)| thread.id.as_str())
         .collect()

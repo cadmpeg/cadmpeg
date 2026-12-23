@@ -165,6 +165,18 @@ fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
     };
     assert!(hole.thread.is_none() && stated.marked);
 
+    stored.full_length = None;
+    let unread = Document::new([
+        scope(DesignFeatureKind::Hole),
+        scope_at(DesignScopePayload::Thread(Some(stored.clone())), 40),
+    ])
+    .stated();
+    assert!(unread.lost("the length of the thread"));
+    let FeatureOperation::Hole(hole) = &unread.operation else {
+        panic!("expected a hole")
+    };
+    assert_eq!(hole.thread.as_ref().unwrap().length, None);
+
     let mut losses = Vec::new();
     unowned(&[], &[thread(40)], &mut losses);
     assert!(matches!(losses.as_slice(), [loss]
@@ -200,14 +212,16 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     };
     let mut without_thread = with_thread.clone();
     without_thread.thread = None;
-    let records = crate::design_v11::records::Records {
-        design_parameter_scopes: vec![hole.clone(), thread.clone()],
-        ..Default::default()
-    };
-    let unprojected = |operation: FeatureOperation, thread_suppressed: bool| {
+    let unprojected = |operation: FeatureOperation,
+                       thread: &DesignParameterScope,
+                       suppressed: [bool; 2]| {
+        let records = crate::design_v11::records::Records {
+            design_parameter_scopes: vec![hole.clone(), thread.clone()],
+            ..Default::default()
+        };
         let entries = [
-            timeline_entry(&hole, false),
-            timeline_entry(&thread, thread_suppressed),
+            timeline_entry(&hole, suppressed[0]),
+            timeline_entry(thread, suppressed[1]),
         ];
         let mut design = cadmpeg_ir::document::Design::default();
         design.features.push(Feature {
@@ -235,12 +249,18 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
             .collect::<Vec<_>>()
     };
     let with_thread = FeatureOperation::Hole(with_thread.clone());
-    assert!(unprojected(with_thread.clone(), false).is_empty());
-    for (operation, thread_suppressed) in [
-        (FeatureOperation::Hole(without_thread), false),
-        (with_thread, true),
+    for suppressed in [[false; 2], [true; 2]] {
+        assert!(unprojected(with_thread.clone(), &thread, suppressed).is_empty());
+    }
+    let mut other_stream = thread.clone();
+    other_stream.id = "f3d:Other/BulkStream.dat:design-parameter-scope#40".into();
+    for (operation, thread, suppressed) in [
+        (FeatureOperation::Hole(without_thread), &thread, [false; 2]),
+        (with_thread.clone(), &thread, [false, true]),
+        (with_thread.clone(), &thread, [true, false]),
+        (with_thread, &other_stream, [false; 2]),
     ] {
-        let [message] = &unprojected(operation, thread_suppressed)[..] else {
+        let [message] = &unprojected(operation, thread, suppressed)[..] else {
             panic!("one note of the thread scope")
         };
         assert!(message.starts_with("1 "), "{message}");
