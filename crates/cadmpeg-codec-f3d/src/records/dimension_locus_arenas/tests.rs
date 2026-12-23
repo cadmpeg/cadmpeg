@@ -1,6 +1,7 @@
 use super::{DesignDimensionLocusPairs, DesignDimensionNullLocusPairs};
 use crate::native::F3dNative;
 use crate::records::dimensions::DesignDimensionLocusPair;
+use crate::test_support::assert_native_arena_preserves;
 use cadmpeg_core::serde_erase::json;
 
 fn pair(null_first: bool) -> DesignDimensionLocusPair {
@@ -73,26 +74,10 @@ fn nonnull_arena_preserves_pair_wire() {
         design_dimension_locus_pairs: vec![pair].try_into().unwrap(),
         ..F3dNative::default()
     };
-    let encoded = json::to_string(&native).unwrap();
-    assert!(encoded.contains(&format!(r#""design_dimension_locus_pairs":[{entry}]"#)));
-    assert_eq!(serde_json::from_str::<F3dNative>(&encoded).unwrap(), native);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut namespace,
-        )
-        .unwrap();
-    let arena: Vec<DesignDimensionLocusPair> =
-        namespace.arena_as("design_dimension_locus_pairs").unwrap();
-    assert_eq!(json::to_string(&arena).unwrap(), format!("[{entry}]"));
-    assert_eq!(
-        F3dNative::load_inner(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &namespace
-        )
-        .unwrap(),
-        native
+    assert_native_arena_preserves::<DesignDimensionLocusPair>(
+        &native,
+        "design_dimension_locus_pairs",
+        &entry,
     );
 }
 

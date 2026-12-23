@@ -7,7 +7,7 @@ use cadmpeg_core::json;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::test_support::design_facts::{picks, rows, scalar, wire};
+use crate::test_support::design_facts::{picks, rows, scalar, sole_operation, wire};
 use crate::F3dCodec;
 
 /// The document and its one Revolve, after checking that the neutral model
@@ -20,12 +20,7 @@ fn symmetric_surface_revolve(bytes: &[u8]) -> Value {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let ir = wire(result.ir());
-    let mut revolves = rows(&ir["design"]["features"])
-        .iter()
-        .map(|feature| &feature["definition"]["operation"])
-        .filter(|operation| operation["kind"] == "revolve");
-    let revolve = revolves.next().expect("one Revolve")["value"].clone();
-    assert!(revolves.next().is_none(), "one Revolve");
+    let revolve = sole_operation(&ir, "revolve", &result.report().losses).clone();
 
     let axis = &revolve["axis"]["resolved"];
     assert_eq!(axis["origin"], json!({"x": 0.0, "y": 0.0, "z": 0.0}));

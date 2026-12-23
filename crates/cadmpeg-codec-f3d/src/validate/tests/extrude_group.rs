@@ -82,17 +82,10 @@ pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
 
 #[test]
 fn extrude_group_valid_slot_has_no_finding() {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let native = native(true, false);
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::extrude_selections::validate_extrude_selection_groups(&ctx, &mut findings);
-        assert!(findings.is_empty());
-    })
+    let native = native(true, false);
+    let findings = super::findings_of(
+        &native,
+        super::super::extrude_selections::validate_extrude_selection_groups,
+    );
+    assert!(findings.is_empty());
 }

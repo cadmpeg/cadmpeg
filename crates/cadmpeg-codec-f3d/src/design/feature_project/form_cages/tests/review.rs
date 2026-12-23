@@ -538,13 +538,13 @@ fn form_body_foreign_references_retain_namespace_and_sibling_facts() {
     document.extend_from_slice(&22u64.to_le_bytes());
     document.push(1);
     document.extend_from_slice(&7u32.to_le_bytes());
-    push_lp_utf16(&mut document, "11111111-2222-3333-4444-555555555555");
+    lp_utf16(&mut document, "11111111-2222-3333-4444-555555555555");
     document.push(0);
     crate::test_support::lp_ascii(&mut document, "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA");
-    push_lp_utf16(&mut document, "foreign link");
+    lp_utf16(&mut document, "foreign link");
     document.push(1);
-    push_lp_utf16(&mut document, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
-    push_lp_utf16(&mut document, "literal:version/1");
+    lp_utf16(&mut document, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+    lp_utf16(&mut document, "literal:version/1");
     for (is_document, foreign, owner_foreign) in [
         (false, segment.clone(), false),
         (true, document.clone(), false),

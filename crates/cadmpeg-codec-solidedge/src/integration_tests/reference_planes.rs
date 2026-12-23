@@ -5,9 +5,7 @@ use super::*;
 fn user_reference_plane_is_a_valid_datum() {
     use cadmpeg_ir::design::{feature::FeatureOperation, ops::datum::DatumElement};
     let bytes = test_support::reference_plane_document([0.0, 0.0, 1.0], 526);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode(bytes);
     let feature = result
         .ir()
         .design
@@ -50,9 +48,7 @@ fn invalid_reference_planes_stay_native() {
         ([f64::NAN, 0.0, 1.0], 526),
     ] {
         let bytes = test_support::reference_plane_document(normal, length);
-        let result = SolidEdgeCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = crate::test_support::decode(bytes);
         let feature = result
             .ir()
             .design
@@ -76,9 +72,7 @@ fn invalid_reference_planes_stay_native() {
 fn plane_without_construction_slots_charges_unread_slots() {
     use cadmpeg_ir::design::{feature::FeatureOperation, ops::datum::DatumElement};
     let bytes = test_support::reference_plane_document([0.0, 0.0, 1.0], 61);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode(bytes);
     let feature = result
         .ir()
         .design

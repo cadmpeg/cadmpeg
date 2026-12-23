@@ -12,6 +12,24 @@ use crate::presentation::{
 use crate::record_identity::Located;
 use crate::rse::RecordReferenceTargets;
 
+/// Asserts that the native projection of `inventory` refuses its first entity
+/// as `operation`, then admits it under the service policy.
+#[track_caller]
+fn assert_first_entity_refused(inventory: &mut PresentationInventory<'_>, operation: &str) {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_entities = 0;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("limited context");
+    assert!(matches!(
+        presentation_native_projection::project(&ctx, inventory),
+        Err(CodecError::ResourceLimit(limit))
+            if limit.dimension == ResourceDimension::Entities && limit.operation == operation
+    ));
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+        .expect("build the decode context");
+    presentation_native_projection::project(&ctx, inventory).expect("admitted records");
+}
+
 #[test]
 fn presentation_default_native_record_refuses_entity_limit_before_creation() {
     let bytes = [];
@@ -41,19 +59,7 @@ fn presentation_default_native_record_refuses_entity_limit_before_creation() {
         issues: Vec::new(),
         reference_targets: RecordReferenceTargets::default(),
     };
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_entities = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("limited context");
-    assert!(matches!(
-        presentation_native_projection::project(&ctx, &mut inventory),
-        Err(CodecError::ResourceLimit(limit))
-            if limit.dimension == ResourceDimension::Entities
-                && limit.operation == "admit Inventor native default style"
-    ));
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("build the decode context");
-    presentation_native_projection::project(&ctx, &mut inventory).expect("admitted default style");
+    assert_first_entity_refused(&mut inventory, "admit Inventor native default style");
 }
 
 #[test]
@@ -211,20 +217,7 @@ fn rendering_conversion_issue_refuses_entity_limit_before_creation() {
         issues: Vec::new(),
         reference_targets: RecordReferenceTargets::default(),
     };
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_entities = 0;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("limited context");
-    assert!(matches!(
-        presentation_native_projection::project(&ctx, &mut inventory),
-        Err(CodecError::ResourceLimit(limit))
-            if limit.dimension == ResourceDimension::Entities
-                && limit.operation == "admit Inventor rendering conversion issue"
-    ));
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("build the decode context");
-    presentation_native_projection::project(&ctx, &mut inventory)
-        .expect("admitted rendering issue");
+    assert_first_entity_refused(&mut inventory, "admit Inventor rendering conversion issue");
     assert_eq!(inventory.issues.len(), 1);
     assert!(inventory.issues[0]
         .detail

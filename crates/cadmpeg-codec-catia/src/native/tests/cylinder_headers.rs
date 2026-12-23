@@ -51,12 +51,7 @@ fn cylinder_is_retained_without_a_preceding_reference_list() {
         cylinder.u_range.endpoints(),
         [0.0, 4.0 * std::f64::consts::PI]
     );
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store cylinder");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("checked cylinder"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]
@@ -84,14 +79,7 @@ fn native_namespace_binds_edges_to_retained_cylinders() {
         Some(CatiaConsolidatedSupportBinding::Cylinder { .. })
     )));
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store cylinder edge binding");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load cylinder edge binding"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]

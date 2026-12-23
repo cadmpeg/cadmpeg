@@ -3,9 +3,7 @@
 //! they copy.
 
 use std::fmt::Write;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::assembly::ComponentPattern;
@@ -14,13 +12,14 @@ use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::{Occurrence, ProductDefinitionKind};
+use cadmpeg_test_support::losses::charged_kind;
 
-use super::shape_placement::{assert_world, group, located_vertex, shape, world_vertices, Frame};
+use super::shape_placement::{
+    assert_world, decode_result, located_vertex, shape, world_vertices, Frame,
+};
 use crate::loss::FreecadLossCode;
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
-use crate::FcstdCodec;
-
-type Object<'a> = (&'a str, &'a str, Vec<String>);
+use crate::test_support::test_archive::assert_valid_document;
+use crate::test_support::{cached_full_decode, link_list_property};
 
 const ARRAY: (&str, &str) = ("draftobjects.array", "Array");
 const POINT_ARRAY: (&str, &str) = ("draftobjects.pointarray", "PointArray");
@@ -111,47 +110,11 @@ fn placement_list(object: &str) -> String {
 
 /// The side entry of a `PlacementList` of translations.
 fn translations(positions: &[[f64; 3]]) -> Vec<u8> {
-    let mut bytes = u32::try_from(positions.len())
-        .expect("placement count")
-        .to_le_bytes()
-        .to_vec();
-    for [x, y, z] in positions {
-        for value in [*x, *y, *z, 0.0, 0.0, 0.0, 1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-    }
-    bytes
-}
-
-fn decode(objects: &[Object<'_>], payloads: &[(&str, Vec<u8>)]) -> cadmpeg_ir::DecodeResult {
-    let mut declarations = String::new();
-    let mut data = String::new();
-    for (name, kind, properties) in objects {
-        write!(declarations, r#"<Object name="{name}" type="{kind}"/>"#).expect("declaration");
-        write!(
-            data,
-            r#"<Object name="{name}"><Properties Count="{}">{}</Properties></Object>"#,
-            properties.len(),
-            properties.concat()
-        )
-        .expect("object data");
-    }
-    let document = format!(
-        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="{0}">{declarations}</Objects><ObjectData Count="{0}">{data}</ObjectData></Document>"#,
-        objects.len()
-    );
-    let mut entries = vec![("Document.xml", document.as_bytes())];
-    entries.extend(
-        payloads
-            .iter()
-            .map(|(name, bytes)| (*name, bytes.as_slice())),
-    );
-    FcstdCodec
-        .decode(
-            &mut Cursor::new(archive_entries(&entries)),
-            &DecodeOptions::default(),
-        )
-        .expect("archive of copies")
+    let stored = positions
+        .iter()
+        .map(|&[x, y, z]| [x, y, z, 0.0, 0.0, 0.0, 1.0])
+        .collect::<Vec<_>>();
+    placements(&stored)
 }
 
 fn object_id(name: &str) -> String {
@@ -212,13 +175,13 @@ fn a_link_array_places_its_base_once_for_each_stored_placement() {
     };
     let mut properties = array(ARRAY, "Base", 3, &at([0.0, 0.0, 7.0]));
     properties.push(placement_list("Array"));
-    let result = decode(
+    let result = decode_result(
         &[
             (
                 "Outer",
                 "App::Part",
                 vec![
-                    group("Group", &["Base", "Array"]),
+                    link_list_property("Group", &["Base", "Array"]),
                     outer.property("Placement"),
                 ],
             ),
@@ -273,7 +236,7 @@ fn an_array_of_an_array_places_the_inner_array() {
     inner.push(placement_list("Inner"));
     let mut outer = array(ARRAY, "Inner", 2, &origin);
     outer.push(placement_list("Outer"));
-    let result = decode(
+    let result = decode_result(
         &[
             (
                 "Base",
@@ -320,7 +283,7 @@ fn point_array(base: [f64; 3], stored: &str) -> cadmpeg_ir::DecodeResult {
     let base = at(base);
     let mut properties = array(POINT_ARRAY, "Base", 2, &at([0.0, 0.0, 0.0]));
     properties.push(shape("Array"));
-    decode(
+    decode_result(
         &[
             (
                 "Base",
@@ -361,7 +324,7 @@ fn an_array_with_a_list_and_a_shape_places_the_copies_both_state() {
         let base = at([1.0, 0.0, 0.0]);
         let mut properties = array(ARRAY, "Base", 2, &at([0.0, 0.0, 0.0]));
         properties.extend([placement_list("Array"), shape("Array")]);
-        let result = decode(
+        let result = decode_result(
             &[
                 (
                     "Base",
@@ -447,7 +410,7 @@ fn an_array_whose_copies_are_not_proved_is_reported() {
         if lists {
             properties.push(placement_list("Array"));
         }
-        let result = decode(
+        let result = decode_result(
             &[
                 (
                     "Base",
@@ -482,13 +445,13 @@ fn an_array_whose_copies_are_not_proved_is_reported() {
 #[test]
 fn a_mirrored_part_is_a_reflected_occurrence_of_its_source() {
     let origin = at([0.0, 0.0, 0.0]);
-    let result = decode(
+    let result = decode_result(
         &[
             (
                 "Source",
                 "App::Part",
                 vec![
-                    group("Group", &["Base"]),
+                    link_list_property("Group", &["Base"]),
                     at([3.0, 0.0, 0.0]).property("Placement"),
                 ],
             ),
@@ -545,7 +508,7 @@ fn a_hidden_array_hides_its_own_occurrence_and_not_its_copies() {
     let mut properties = array(ARRAY, "Base", 2, &origin);
     properties.push(placement_list("Array"));
     let gui = r#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Array"><Properties Count="1"><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
-    let result = decode(
+    let result = decode_result(
         &[
             (
                 "Base",
@@ -629,7 +592,7 @@ fn patterned(count: usize, numbers: Vec<String>, list: Vec<u8>) -> cadmpeg_ir::D
     let mut properties = array(ARRAY, "Base", count, &at([0.0, 0.0, 7.0]));
     properties.push(placement_list("Array"));
     properties.extend(numbers);
-    decode(
+    decode_result(
         &[
             (
                 "Base",
@@ -656,12 +619,9 @@ fn pattern(ir: &CadIr) -> &ComponentPattern {
 }
 
 fn losses_of(result: &cadmpeg_ir::DecodeResult, code: FreecadLossCode) -> Vec<String> {
-    let code = code.note("").code;
-    let losses = &result.report().losses;
-    losses
-        .iter()
-        .filter(|loss| loss.code == code)
-        .map(|loss| loss.message.clone())
+    charged_kind(&result.report().losses, &code.note("").code)
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 
@@ -890,14 +850,10 @@ fn a_polar_array_is_a_component_pattern_about_its_axis() {
 /// copies at 360), `Array002` (4 at -360), and `Array003` (4 at 180).
 #[test]
 fn stored_polar_arrays_divide_their_angle_as_their_copies_stand() {
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../../corpus/freecad_fcstd/fixtures/polar_arrays.FCStd"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("authored polar arrays");
+    let result = cached_full_decode(include_bytes!(
+        "../../../../corpus/freecad_fcstd/fixtures/polar_arrays.FCStd"
+    ))
+    .expect("authored polar arrays");
     let ir = result.ir();
     assert_eq!(refusals(&result), Vec::<String>::new());
 

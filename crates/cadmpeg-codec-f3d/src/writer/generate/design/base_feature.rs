@@ -91,10 +91,10 @@ struct PlannedBody<'a> {
     edges: usize,
 }
 
-/// The persistent identity of the `Base Feature` after `items` `Sketch` and
-/// `WorkPlane` items.
-fn persistent_id(items: usize) -> Result<u64, CodecError> {
-    u64::try_from(items)
+/// The persistent identity of a `Base Feature` or swept scope after
+/// `preceding` timeline items; a swept scope owns it and the next.
+pub(super) fn persistent_id(preceding: usize) -> Result<u64, CodecError> {
+    u64::try_from(preceding)
         .ok()
         .and_then(|items| FIRST_IDENTITY.checked_add(items))
         .ok_or_else(|| CodecError::NotImplemented("persistent identity overflow".into()))

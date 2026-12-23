@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part and assembly records of the `Public Access` stream (`ironcad.md` §5).
 
+use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::transform::Transform;
 
@@ -153,7 +154,7 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
     let mut features = false;
     let mut at = 0;
     let mut previous = 0;
-    while let Some(found) = find(payload, &NAME_MARKER, at) {
+    while let Some(found) = find_from(payload, &NAME_MARKER, at) {
         at = found + NAME_MARKER.len();
         let Some(name) = record_name(payload, found) else {
             continue;
@@ -213,7 +214,7 @@ fn record_name(payload: &[u8], at: usize) -> Option<String> {
 fn object_markers(payload: &[u8]) -> Vec<(usize, u32)> {
     let mut out = Vec::new();
     let mut at = 0;
-    while let Some(found) = find(payload, &OBJECT_MARKER, at) {
+    while let Some(found) = find_from(payload, &OBJECT_MARKER, at) {
         at = found + 1;
         if let Some(id) = View::u32_le_at(payload, found + OBJECT_MARKER.len()) {
             out.push((found, id));
@@ -310,7 +311,7 @@ fn scene_record(name: String, role: Role, class: u32, record: &[u8]) -> SceneRec
 /// The class of the first property set that `bytes` holds and the bytes
 /// after its class GUID.
 fn embedded_set(bytes: &[u8]) -> Option<(u32, &[u8])> {
-    let tail = find(bytes, &CLASS_TAIL, scene_object_header::CLASS_TAIL)?;
+    let tail = find_from(bytes, &CLASS_TAIL, scene_object_header::CLASS_TAIL)?;
     let class = View::u32_le_at(
         bytes,
         tail - scene_object_header::CLASS_TAIL + scene_object_header::CLASS,
@@ -379,20 +380,12 @@ fn rigid(bytes: &[u8], at: usize) -> bool {
 /// The offset of the next marker at or after `from` that opens a record.
 fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
     loop {
-        let found = find(payload, &NAME_MARKER, from)?;
+        let found = find_from(payload, &NAME_MARKER, from)?;
         if record_name(payload, found).is_some() {
             return Some(found);
         }
         from = found + NAME_MARKER.len();
     }
-}
-
-pub(crate) fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    haystack
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|offset| from + offset)
 }
 
 /// The printable UTF-16LE name after the marker at `at`.
@@ -426,7 +419,7 @@ fn properties(record: &[u8]) -> (Vec<Property>, Option<String>) {
     let mut out = Vec::new();
     let mut unread = None;
     let mut at = 0;
-    while let Some(found) = find(record, &PROPERTY_MARKER, at) {
+    while let Some(found) = find_from(record, &PROPERTY_MARKER, at) {
         at = found + PROPERTY_MARKER.len();
         let Some(length) = View::u32_le_at(record, at)
             .filter(|length| *length >= 2 && *length <= MAX_PROPERTY_NAME && length % 2 == 0)

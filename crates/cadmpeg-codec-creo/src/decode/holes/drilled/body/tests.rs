@@ -160,59 +160,33 @@ fn boundary_circles_off_the_axis_or_without_depth_are_refused() {
 }
 
 mod boundaries {
+    use crate::test_support::circle_curve;
+    use crate::test_support::feature_entity_table;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
-    use cadmpeg_ir::ids::{CurveId, FaceId, ShellId, SurfaceId};
+    use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
     use crate::decode::source_carriers::SourceUnitCarriers;
     use crate::surface::SurfaceKind;
+    use crate::test_support::table_entry;
 
     const FEATURE: u32 = 9;
 
     fn row(id: u32, kind: SurfaceKind, feature_id: u32) -> crate::surface::SurfaceRow {
-        crate::surface::SurfaceRow {
-            id,
-            kind,
-            feature_id,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        }
+        crate::test_support::surface_row(id, kind, feature_id, 0)
     }
 
     fn edge(id: u32, faces: [u32; 2]) -> crate::curve::CurveTopologyRow {
-        crate::curve::CurveTopologyRow {
-            id,
-            type_byte: 0,
-            feature_id: FEATURE,
-            directions: [1, 1],
-            faces: faces.map(std::num::NonZeroU32::new),
-            next_edges: [id, id],
-            offset: 0,
-        }
+        crate::test_support::curve_topology_row(id, FEATURE, faces)
     }
 
     fn circle(id: u32, height: f64) -> Curve {
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                CircleCurve::try_new(
-                    Point3::new(1.0, 2.0, height),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    super::RADIUS,
-                )
-                .expect("valid CircleCurve fixture"),
-            )),
-            source_object: None,
-        }
+        circle_curve(id, [1.0, 2.0, height], super::RADIUS, [1.0, 0.0, 0.0])
     }
 
     fn solid(id: u32, geometry: SolvedSurfaceGeometry, ir: &mut CadIr) {
@@ -289,29 +263,9 @@ mod boundaries {
     fn table_of(entity_ids: [u32; 4]) -> crate::feature::entity::FeatureEntityTable {
         let entries = entity_ids
             .into_iter()
-            .map(
-                |entity_id| crate::feature::entity::FeatureEntityTableEntry {
-                    payload: crate::feature::entity::entry_payload(
-                        200,
-                        Some(entity_id),
-                        None,
-                        None,
-                    ),
-                    entity_id,
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-            )
+            .map(|entity_id| table_entry(entity_id, 200, Some(entity_id)))
             .collect();
-        crate::feature::entity::FeatureEntityTable::new(
-            FEATURE,
-            29,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids(entity_ids)
+        feature_entity_table(FEATURE, 29, entries).with_surface_ids(entity_ids)
     }
 
     #[test]
@@ -331,18 +285,23 @@ mod boundaries {
         assert!((hole.depth - 10.0).abs() < 1e-12);
     }
 
-    #[test]
-    fn cone_circles_that_do_not_agree_give_no_hole() {
-        let (scan, ir) = scene([0.0, 1.0]);
+    #[track_caller]
+    fn assert_no_hole(scan: &crate::container::ContainerScan<'_>, ir: &CadIr) {
         assert!(super::super::drilled_hole_from_boundaries(
-            &scan,
-            &ir,
+            scan,
+            ir,
             &SourceUnitCarriers::default(),
             FEATURE,
             &table(),
         )
         .expect("scan reads")
         .is_none());
+    }
+
+    #[test]
+    fn cone_circles_that_do_not_agree_give_no_hole() {
+        let (scan, ir) = scene([0.0, 1.0]);
+        assert_no_hole(&scan, &ir);
     }
 
     #[test]
@@ -351,30 +310,14 @@ mod boundaries {
         ir.geometry
             .curves
             .retain(|curve| curve.id.as_str() != "creo:visibgeom:curve#24");
-        assert!(super::super::drilled_hole_from_boundaries(
-            &scan,
-            &ir,
-            &SourceUnitCarriers::default(),
-            FEATURE,
-            &table(),
-        )
-        .expect("scan reads")
-        .is_none());
+        assert_no_hole(&scan, &ir);
     }
 
     #[test]
     fn a_table_without_two_cylinders_and_two_cones_gives_no_hole() {
         let (mut scan, ir) = scene([0.0, 0.0]);
         scan.surfaces.rows[4].kind = SurfaceKind::Plane;
-        assert!(super::super::drilled_hole_from_boundaries(
-            &scan,
-            &ir,
-            &SourceUnitCarriers::default(),
-            FEATURE,
-            &table(),
-        )
-        .expect("scan reads")
-        .is_none());
+        assert_no_hole(&scan, &ir);
     }
 
     fn read_hole(

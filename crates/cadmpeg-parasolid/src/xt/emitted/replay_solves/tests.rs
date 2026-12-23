@@ -116,26 +116,38 @@ fn a_reused_fit_replays_admission_and_reruns_at_the_original_refusal() {
     assert_eq!(calls.get(), 2);
 }
 
-#[test]
-fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let replay = ReplaySolves::default();
-    let calls = Cell::new(0);
-    let solve = |word: u64| {
-        let mut key = CompactInputKey::default();
-        key.add([word].into_iter()).unwrap();
-        replay.fit(
-            &ctx,
+/// One section fit keyed by `word` alone, whose result takes `bytes` of heap.
+/// `calls` counts the runs that no cached result answered.
+fn fit_word(
+    ctx: &DecodeContext<'_>,
+    replay: &ReplaySolves,
+    calls: &Cell<usize>,
+    word: u64,
+    bytes: u64,
+) -> Result<(), CodecError> {
+    let mut key = CompactInputKey::default();
+    key.add([word].into_iter()).unwrap();
+    replay
+        .fit(
+            ctx,
             &replay.shared.sections,
             Some(key),
             || {
                 calls.set(calls.get() + 1);
                 Ok(None)
             },
-            |_| Some(0),
+            |_| Some(bytes),
         )
-    };
+        .map(drop)
+}
+
+#[test]
+fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let solve = |word| fit_word(&ctx, &replay, &calls, word, 0);
     let full = u64::try_from(GEOMETRY_CACHE_ENTRIES).unwrap();
     for word in 0..full {
         solve(word).unwrap();
@@ -157,20 +169,7 @@ fn a_budget_full_of_its_own_state_admits_what_fits_and_evicts_in_the_next_state(
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let replay = ReplaySolves::default();
     let calls = Cell::new(0);
-    let solve = |word: u64, bytes: u64| {
-        let mut key = CompactInputKey::default();
-        key.add([word].into_iter()).unwrap();
-        replay.fit(
-            &ctx,
-            &replay.shared.sections,
-            Some(key),
-            || {
-                calls.set(calls.get() + 1);
-                Ok(None)
-            },
-            |_| Some(bytes),
-        )
-    };
+    let solve = |word, bytes| fit_word(&ctx, &replay, &calls, word, bytes);
     let large = FIT_CACHE_BYTES / 16 * 5;
     for word in 0..3 {
         solve(word, large).unwrap();

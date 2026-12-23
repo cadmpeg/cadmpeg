@@ -3,13 +3,43 @@
 
 use super::quotient::MeshQuotient;
 use super::selection_search::direction_work_estimate;
-use super::selection_state::MeshSelectionSearch;
+use super::selection_state::{possible_face_choices, possible_face_equations, MeshSelectionSearch};
 use super::SearchOutcome;
 use crate::solve::missing_edge::{MeshBoundaryEdgeCandidate, MeshFaceBoundaryAssignment};
-use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
+
+/// A search that has selected nothing: the face equations and choices follow
+/// `assignments`, every face costs one work unit, and no rows, points, gauge,
+/// ports or fixed directions constrain it.
+fn open_selection_search<'a, 'ctx>(
+    ctx: &'a DecodeContext<'ctx>,
+    assignments: &'a [Vec<MeshFaceBoundaryAssignment>],
+    edge_candidates: &'a [Vec<[usize; 2]>],
+) -> MeshSelectionSearch<'a, 'ctx> {
+    let possible_face_equations = possible_face_equations(assignments);
+    MeshSelectionSearch {
+        ctx,
+        assignments,
+        possible_face_choices: possible_face_choices(assignments, &possible_face_equations),
+        possible_face_equations,
+        face_work: vec![Some(1); assignments.len()],
+        edge_candidates,
+        edge_rows: &[],
+        vertex_points: &[],
+        candidate_gauge: None,
+        port_identities: None,
+        fixed_face_directions: Vec::new(),
+        fixed_edge_orientations: Vec::new(),
+        edge_has_fixed_direction: Vec::new(),
+        selected: vec![None; assignments.len()],
+        visited_states: HashSet::new(),
+        outcome: SearchOutcome::Open,
+        face_equation_cache: RefCell::default(),
+    }
+}
 
 #[test]
 fn direction_work_estimate_states_no_figure_the_work_counter_cannot_hold() {
@@ -57,23 +87,10 @@ fn a_face_the_work_counter_cannot_estimate_exhausts_the_search() {
             domains.push(domain);
         }
         let mut search = MeshSelectionSearch {
-            ctx: &ctx,
-            assignments: &assignments,
             possible_face_equations: vec![Vec::new()],
             possible_face_choices: vec![Vec::new()],
-            face_work: vec![Some(1)],
-            edge_candidates: &edge_candidates,
-            edge_rows: &[],
             vertex_points: &[[0.0; 3], [1.0, 0.0, 0.0]],
-            candidate_gauge: None,
-            port_identities: None,
-            fixed_face_directions: Vec::new(),
-            fixed_edge_orientations: Vec::new(),
-            edge_has_fixed_direction: Vec::new(),
-            selected: vec![None],
-            visited_states: HashSet::new(),
-            outcome: SearchOutcome::Open,
-            face_equation_cache: RefCell::default(),
+            ..open_selection_search(&ctx, &assignments, &edge_candidates)
         };
         let quotient = MeshQuotient::new(domains);
         let budget = WorkBudget::new(10_000);
