@@ -285,6 +285,15 @@ Built through the Fusion API in Fusion `2706.1.17`. A `40 × 30 × 10 mm` box fr
 | `S5` | `P5`, tangent to the cylinder | `(0, 5, 0)` |
 | `S6` | box top face | `(0, 0, 10)` |
 
+### Construction geometry inputs
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each design holds a `40 × 30 × 10 mm` block with one corner at the design origin.
+
+| File | Description |
+| --- | --- |
+| `axis_two_vertices.f3d` | Block with a `10 mm` through hole; construction axis through the vertices `(0, 0, 0)` and `(40, 30, 10) mm` |
+| `ucs_face_center.f3d` | User Coordinate System at the centre `(20, 15, 10) mm` of the top face, with zero offsets and angles |
+
 ### Combine tools
 
 Built through the Fusion API in Fusion `2704.1.53`. A target box (`Extrude 1`) is joined with tool boxes created by separate Extrudes that partly overlap it (`Keep Tools` off).

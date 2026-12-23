@@ -402,7 +402,7 @@ pub(crate) fn read(
                         relation,
                     });
                 }
-                losses.push(F3dLossCode::FeatureWorkAxisNormalAtPointRolesAssumed.note(format!("WorkAxis scope {} states its first input as the face and its second as the point of an axis normal to a face at a point; the decoder does not resolve the face, and checks the input classes and the point only where the carrier stores them.", scope.id)));
+                losses.push(F3dLossCode::FeatureWorkAxisNormalAtPointRolesAssumed.note(format!("WorkAxis scope {} states its first input as the face and its second as the point of an axis normal to a face at a point; the decoder checks the input classes only where the carrier stores them, and does not check every input against the stored line.", scope.id)));
             } else if reference_type.value().is_some() {
                 if let Some(relations) = rule_roles(*reference_type, run, &candidate.endpoints)
                     .filter(|relations| {
@@ -420,7 +420,9 @@ pub(crate) fn read(
                             relation,
                         });
                     }
-                    losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {}; it assumes that an input without an inline class is a recipe selection, and it does not resolve the inputs to check those roles against the stored line.", scope.id, reference_type.value().map_or_else(String::new, u32::to_string))));
+                    if !inputs_agree_with_line(scope, run) {
+                        losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {}; it assumes that an input without an inline class is a recipe selection, and it does not check those roles against the stored line for every input.", scope.id, reference_type.value().map_or_else(String::new, u32::to_string))));
+                    }
                 } else {
                     losses.push(F3dLossCode::FeatureWorkAxisRuleUnassigned.note(format!("WorkAxis scope {} retains refType {:?} and its input occurrences with unresolved construction roles; its position and direction supply the stored solved line where representable.", scope.id, reference_type.value())));
                 }
@@ -524,6 +526,19 @@ pub(crate) fn read(
         return Ok(Axis::default());
     }
     Ok(axis)
+}
+
+/// Whether each input of `run` selects an entity that agrees with the stored
+/// line of `scope`.
+fn inputs_agree_with_line(scope: &DesignParameterScope, run: &AxisReferenceRun) -> bool {
+    run.references.iter().all(|reference| {
+        reference.local().is_some_and(|(target, _)| {
+            scope
+                .datum_inputs
+                .iter()
+                .any(|input| u64::from(input.record_index) == target && input.entity.is_some())
+        })
+    })
 }
 
 /// The relations that the inputs of a run take under the rule of
