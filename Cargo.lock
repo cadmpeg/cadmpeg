@@ -537,6 +537,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zip",
+ "zmij",
 ]
 
 [[package]]

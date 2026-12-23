@@ -1549,6 +1549,18 @@ pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
             return true;
         }
     }
+    if (1.0e-5..1.0e15).contains(&v.abs()) {
+        // `zmij` uses plain fixed decimal across `dec_exp` -5..=15 for f64,
+        // matching Rust `Display` except for a trailing `0` after `.` on integers.
+        let mut buf = zmij::Buffer::new();
+        let text = buf.format_finite(v);
+        let trimmed = text
+            .strip_suffix('0')
+            .filter(|prefix| prefix.ends_with('.'))
+            .unwrap_or(text);
+        out.push_str(trimmed);
+        return true;
+    }
     let start = out.len();
     if write!(out, "{v}").is_err() {
         // Writing to a `String` cannot fail.
@@ -1582,16 +1594,113 @@ pub(crate) fn push_ref(out: &mut String, r: Ref) {
 }
 
 pub(crate) fn push_refs(out: &mut String, items: &[Ref]) {
+    let mut itoa_buf = itoa::Buffer::new();
     out.push('(');
     for (i, r) in items.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
         out.push('#');
-        out.push_str(itoa::Buffer::new().format(r.0));
+        out.push_str(itoa_buf.format(r.0));
     }
     out.push(')');
 }
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod part21_real_parity_tests {
+    use super::push_part21_real;
+    use std::fmt::Write as _;
+
+    fn ref_push_part21_real(out: &mut String, v: f64) -> bool {
+        if !v.is_finite() {
+            return false;
+        }
+        if v == 0.0 {
+            out.push_str(if v.is_sign_negative() { "-0." } else { "0." });
+            return true;
+        }
+        if v.abs() < 1.0e15 && v.trunc() == v {
+            if let Some(integer) = cadmpeg_core::convert::truncate_f64_to_i64(v) {
+                out.push_str(itoa::Buffer::new().format(integer));
+                out.push('.');
+                return true;
+            }
+        }
+        let start = out.len();
+        if write!(out, "{v}").is_err() {
+            out.truncate(start);
+            return false;
+        }
+        if !out[start..].contains('.') {
+            out.push('.');
+        }
+        true
+    }
+
+    fn next_u64(state: &mut u64) -> u64 {
+        let mut x = *state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *state = x;
+        x
+    }
+
+    #[test]
+    fn zmij_push_part21_real_matches_std_fmt_byte_for_byte() {
+        let boundaries = [
+            0.0_f64,
+            -0.0,
+            1.0,
+            -1.0,
+            2.0,
+            -42.0,
+            1000.0,
+            1e-6,
+            -1e-6,
+            9.999_999_999_999_999e-6,
+            1e-5,
+            -1e-5,
+            1.000_000_000_000_001e-5,
+            0.1,
+            0.125,
+            std::f64::consts::PI,
+            9.999_999_999_999_998e14,
+            1e14,
+            1e15,
+            -1e15,
+            1e16,
+            f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE * 0.5,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ];
+        let mut fast = String::new();
+        let mut reference = String::new();
+        for v in boundaries {
+            fast.clear();
+            reference.clear();
+            assert_eq!(
+                push_part21_real(&mut fast, v),
+                ref_push_part21_real(&mut reference, v)
+            );
+            assert_eq!(fast, reference, "mismatch on boundary f64 {v:?}");
+        }
+        let mut rng = 0x9E37_79B9_7F4A_7C15_u64;
+        for _ in 0..100_000 {
+            let v = f64::from_bits(next_u64(&mut rng));
+            fast.clear();
+            reference.clear();
+            assert_eq!(
+                push_part21_real(&mut fast, v),
+                ref_push_part21_real(&mut reference, v)
+            );
+            assert_eq!(fast, reference, "mismatch on f64 {v:?}");
+        }
+    }
+}

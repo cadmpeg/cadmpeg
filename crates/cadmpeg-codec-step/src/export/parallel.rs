@@ -34,7 +34,7 @@ use crate::writer::{
 };
 
 const WAVE_REGIONS: usize = 256;
-const WAVE_FACES: usize = 65_536;
+const WAVE_FACES: usize = 131_072;
 
 impl<'a> Builder<'a> {
     /// Emit all shape items in deterministic document order.
@@ -1344,28 +1344,29 @@ impl ChunkEmitter {
                 continue;
             }
             if bytes[i] == b'#' && !quoted {
-                let digits = bytes[i + 1..]
-                    .iter()
-                    .take_while(|b| b.is_ascii_digit())
-                    .count();
-                if digits > 0 {
-                    if let Ok(val) = input[i + 1..i + 1 + digits].parse::<usize>() {
-                        if val >= 1 && val <= op_count {
-                            if i > lit_start {
-                                let t_start =
-                                    checked_span_u32(self.text.len(), &mut self.span_overflow);
-                                self.text.push_str(&input[lit_start..i]);
-                                let t_end =
-                                    checked_span_u32(self.text.len(), &mut self.span_overflow);
-                                self.pieces.push(ChunkPiece::Lit(t_start, t_end));
-                            }
-                            let local_ref = checked_span_u32(val - 1, &mut self.span_overflow);
-                            self.pieces.push(ChunkPiece::LocalRef(local_ref));
-                            i += 1 + digits;
-                            lit_start = i;
-                            continue;
-                        }
+                let mut pos = i + 1;
+                let mut val = 0_usize;
+                let mut overflow = false;
+                while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+                    let digit = usize::from(bytes[pos] - b'0');
+                    match val.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+                        Some(next) => val = next,
+                        None => overflow = true,
                     }
+                    pos += 1;
+                }
+                if pos > i + 1 && !overflow && val >= 1 && val <= op_count {
+                    if i > lit_start {
+                        let t_start = checked_span_u32(self.text.len(), &mut self.span_overflow);
+                        self.text.push_str(&input[lit_start..i]);
+                        let t_end = checked_span_u32(self.text.len(), &mut self.span_overflow);
+                        self.pieces.push(ChunkPiece::Lit(t_start, t_end));
+                    }
+                    let local_ref = checked_span_u32(val - 1, &mut self.span_overflow);
+                    self.pieces.push(ChunkPiece::LocalRef(local_ref));
+                    i = pos;
+                    lit_start = i;
+                    continue;
                 }
             }
             i += 1;
