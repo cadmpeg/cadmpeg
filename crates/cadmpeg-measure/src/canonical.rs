@@ -361,6 +361,7 @@ fn analytic_chart(geometry: &SolvedSurfaceGeometry, placement: Placement) -> Sha
                 minor: torus.minor_radius().get() * s,
                 sheet: None,
                 reversed: torus.parameter_frame_reversed(),
+                horn: false,
             })
         }
         SolvedSurfaceGeometry::Nurbs(_)
