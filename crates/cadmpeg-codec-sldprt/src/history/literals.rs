@@ -25,6 +25,21 @@ pub(crate) fn valid_direction(direction: Vector3) -> bool {
     direction.norm().is_finite() && direction.norm() > f64::EPSILON
 }
 
+const MM_PER_INCH: f64 = 25.4;
+
+/// The value of a decimal number, a fraction or a whole number and a fraction, as a dimension in
+/// inches shows it: `0.5`, `25/32` or `1 1/4`.
+fn mixed_number(text: &str) -> Option<f64> {
+    let Some((above, below)) = text.split_once('/') else {
+        return text.parse().ok();
+    };
+    let (whole, above) = above.trim().rsplit_once(' ').unwrap_or(("0", above));
+    let [whole, above, below] =
+        [whole, above, below].map(|part| part.trim().parse::<u32>().ok().map(f64::from));
+    let below = below.filter(|below| *below > 0.0)?;
+    Some(whole? + above? / below)
+}
+
 pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
     let value = value.trim();
     let (value, display_length) = value
@@ -35,7 +50,7 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
         ("mil", 0.0254),
         ("mm", 1.0),
         ("cm", 10.0),
-        ("in", 25.4),
+        ("in", MM_PER_INCH),
         ("ft", 304.8),
         ("nm", EPS_LITERALS_PARSE_LENGTH_MM_E6),
         ("um", 1.0e-3),
@@ -53,6 +68,9 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
                 .ok()
                 .and_then(|value| Length::new(value * scale));
         }
+    }
+    if let Some(number) = value.strip_suffix('"') {
+        return mixed_number(number.trim()).and_then(|value| Length::new(value * MM_PER_INCH));
     }
     display_length
         .then(|| value.parse::<f64>().ok())
@@ -365,8 +383,23 @@ mod direction_tests {
 
 #[cfg(test)]
 mod literal_tests {
-    use super::{format_length_mm, LengthLiteral};
+    use super::{format_length_mm, parse_length_mm, LengthLiteral};
     use cadmpeg_ir::scalar::Length;
+
+    #[test]
+    fn an_inch_mark_ends_a_decimal_a_fraction_or_a_mixed_number() {
+        for (text, inches) in [
+            ("0.5\"", 0.5),
+            ("25/32\"", 25.0 / 32.0),
+            ("1 1/4\"", 1.25),
+            ("R1/8\"", 0.125),
+        ] {
+            assert_eq!(parse_length_mm(text), Length::new(inches * 25.4), "{text}");
+        }
+        for text in ["25/32", "1/0\"", "1 1/\"", "1/4\"Min Thread", "\""] {
+            assert_eq!(parse_length_mm(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn length_literal_keeps_decimal_and_scientific_boundaries() {
