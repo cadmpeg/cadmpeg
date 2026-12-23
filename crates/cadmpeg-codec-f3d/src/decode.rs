@@ -3108,16 +3108,20 @@ fn projection_tails(
     crate::design::decode::body_reference_tails::decode(ctx, scan).map(|tails| tails.nodes)
 }
 
+type PreCompactHook =
+    fn(NativeToken, &mut CadIr, Option<&mut cadmpeg_ir::annotations::Annotations>);
+
 fn project_document(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     mut decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: crate::design_v11::states::HistorySource<'_>,
-    pre_compact: Option<fn(NativeToken, &mut CadIr) -> Vec<String>>,
+    pre_compact: Option<PreCompactHook>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let depth = decoded.body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
+    let mut annotations = std::mem::take(&mut decoded.source_fidelity.annotations);
     let sources = crate::design_v11::Sources {
         body_tails,
         records: &mut decoded.records,
@@ -3149,6 +3153,7 @@ fn project_document(
                     retain_member_scopes: false,
                     member_scope_histories: None,
                     pre_compact,
+                    pre_compact_annotations: pre_compact.is_some().then_some(&mut annotations),
                     ..Default::default()
                 },
                 losses,
@@ -3156,6 +3161,7 @@ fn project_document(
             Ok(())
         },
     )?;
+    decoded.source_fidelity.annotations = annotations;
     if projected.modeling_history_omitted {
         decoded.body.omit(Product::ModelingHistory);
     }
@@ -3163,13 +3169,6 @@ fn project_document(
         decoded
             .body
             .omit(cadmpeg_core::decode::Product::StoredStates);
-    }
-    for id in &projected.pre_compact_dropped {
-        decoded
-            .source_fidelity
-            .annotations
-            .provenance
-            .remove(id.as_str());
     }
     crate::geometry_admission::record_projected(
         &mut decoded.body.coverage,
@@ -5400,19 +5399,29 @@ fn collect_native_refs<'a>(
     linked
 }
 
-fn compact_root_source_backed_for_states(token: NativeToken, ir: &mut CadIr) -> Vec<String> {
-    compact_root_source_backed_except(token, ir, &["asm_delta_states", "design_parameter_scopes"])
+fn compact_root_source_backed_for_states(
+    token: NativeToken,
+    ir: &mut CadIr,
+    annotations: Option<&mut cadmpeg_ir::annotations::Annotations>,
+) {
+    compact_root_source_backed_except(
+        token,
+        ir,
+        &["asm_delta_states", "design_parameter_scopes"],
+        annotations,
+    );
 }
 
 /// Remove unlinked root-scope source-backed native records except in arenas
-/// listed in `except`, returning the dropped record IDs.
+/// listed in `except`, pruning dropped IDs from `annotations.provenance`
+/// immediately when provided.
 pub(crate) fn compact_root_source_backed_except(
     token: NativeToken,
     ir: &mut CadIr,
     except: &[&str],
-) -> Vec<String> {
+    mut annotations: Option<&mut cadmpeg_ir::annotations::Annotations>,
+) {
     let linked = collect_native_refs(&ir.model, &ir.design, &ir.process);
-    let mut dropped_ids = Vec::new();
     if let Some(namespace) = ir.native.own_get_mut(token) {
         namespace.arenas_mut().retain(|name, records| {
             let arena_name = name.as_str();
@@ -5425,7 +5434,9 @@ pub(crate) fn compact_root_source_backed_except(
                     .strip_prefix("f3d:")
                     .is_some_and(|rest| !rest.contains('@'));
                 if is_root && !linked.contains(id) {
-                    dropped_ids.push(id.to_owned());
+                    if let Some(annotations) = annotations.as_deref_mut() {
+                        annotations.provenance.remove(id);
+                    }
                     false
                 } else {
                     true
@@ -5441,7 +5452,6 @@ pub(crate) fn compact_root_source_backed_except(
     {
         ir.native.own_remove(token);
     }
-    dropped_ids
 }
 
 /// Remove unlinked source-backed native records (and their provenance entries)
