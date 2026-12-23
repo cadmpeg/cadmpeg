@@ -2816,6 +2816,24 @@ Unstated regions:
 
 - `0..106` (106 B): §8.2 states the seed count and the seed list; each seed moves the identifier by four bytes.
 
+## `section_view_owner`
+
+Spec §4.1 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `name_length` | `u32` | little | spec | \| 12 \| `u32` `19`, the byte count of the name with its zero byte \| · value `19` |
+| 16 | 18 | `name` | `bytes[18]` | little | spec | \| 16 \| ASCII `SECTIONVIEWMANAGER` and one zero byte \| · value `"SECTIONVIEWMANAGER"` |
+| 44 | 4 | `entry_count` | `u32` | little | spec | \| 44 \| `u32` count `N` of section views \| |
+
+Unstated regions:
+
+- `0..12` (12 B): Object frame and flag word.
+- `34..44` (10 B): The zero byte of the name, then bytes that §4.1 does not state.
+
 ## `part_owner_bodies`
 
 Spec §12.3 · layout: byte offsets · size: 37 B
@@ -2830,6 +2848,20 @@ Parsed by:
 Unstated regions:
 
 - `0..33` (33 B): §12.3 states no field before the entry count.
+
+## `part_owner_body_entry`
+
+Spec §12.3 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `feature_object` | `u32` | little | spec | offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a |
+| 4 | 4 | `marker` | `bytes[4]` | little | spec | feature object identifier, the bytes `2c 04 02 01`, the owner object |
+| 8 | 4 | `owner_object` | `u32` | little | spec | feature object identifier, the bytes `2c 04 02 01`, the owner object |
+| 12 | 4 | `feature_object_repeat` | `u32` | little | spec | identifier, and the feature object identifier again. |
 
 ## `part_owner_rollback`
 

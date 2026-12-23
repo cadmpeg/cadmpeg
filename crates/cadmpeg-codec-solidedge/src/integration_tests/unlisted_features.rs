@@ -149,6 +149,59 @@ fn the_results_of_a_listed_group_are_not_omitted_features() {
     assert!(found[0].contains("(1 JMCutoutFunction)"));
 }
 
+/// A document with one listed feature and a part owner of the name `name` that
+/// holds the parts `held`, which have no function name.
+fn named_owner(name: &[u8], held: &[u32]) -> Vec<u8> {
+    let object = |id, form, body| Object {
+        id,
+        form,
+        flags: 0,
+        body,
+    };
+    let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
+    objects.push(object(10, 1, part_body("JMProtrusionFunction")));
+    // The frame takes the first 8 bytes of the object.
+    let mut owner = vec![0; 4];
+    owner.extend_from_slice(&u32::try_from(name.len() + 1).unwrap().to_le_bytes());
+    owner.extend_from_slice(name);
+    owner.extend_from_slice(&[0; 10]);
+    owner.extend_from_slice(&u32::try_from(held.len()).unwrap().to_le_bytes());
+    owner.resize(owner.len() + held.len().div_ceil(8), 0);
+    for id in held {
+        for word in [*id, 0x0102_042c, 50, *id] {
+            owner.extend_from_slice(&word.to_le_bytes());
+        }
+        objects.push(object(*id, 1, vec![0; 278]));
+    }
+    objects.push(object(50, 2, owner));
+    objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10])));
+    let (cluster, map) = cluster_and_map(&objects);
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "CLSID_JMPartOwner",
+        "FeatureNavigatorObject",
+    ];
+    document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ])
+}
+
+#[test]
+fn a_section_view_is_not_an_omitted_feature() {
+    for held in [&[30][..], &[30, 31]] {
+        let result = decode(named_owner(b"SECTIONVIEWMANAGER", held));
+        assert_eq!(result.ir().design.features.len(), 1);
+        assert!(messages(&result, "feature.unlisted").is_empty());
+    }
+    let result = decode(named_owner(b"SECTIONVIEWMANAGES", &[30]));
+    let found = messages(&result, "feature.unlisted");
+    assert_eq!(found.len(), 1);
+    assert!(found[0].contains("(1 CLSID_JMPart)"));
+}
+
 /// A document with a solver navigator of `sections`, the owner of the
 /// synchronous section having `bodies` body entries.
 fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
@@ -262,11 +315,32 @@ fn the_ordered_section_states_the_rollback_position() {
 }
 
 #[test]
-fn an_unknown_section_kind_leaves_the_navigator_unread() {
+fn a_rollback_at_a_section_object_that_is_not_an_item_keeps_its_position() {
+    use cadmpeg_ir::design::container::Rollback;
+    // The ordered section states no last feature, so the synchronous section
+    // states the omitted direct-edit feature. The other ordered section states
+    // its link entry.
+    for last in [0, 13] {
+        let ordered = NavigatorSection { last, ..ORDERED };
+        let result = decode(sectioned(&[ordered, SYNCHRONOUS, FLAT], 0));
+        let (_, rollback) = timeline(&result);
+        assert_eq!(rollback, Some(&Rollback::Before(feature(10))), "{last}");
+        assert!(messages(&result, "feature.rollback-unread").is_empty());
+    }
+}
+
+#[test]
+fn an_unknown_or_repeated_section_kind_leaves_the_navigator_unread() {
     let unknown = NavigatorSection { kind: 3, ..ORDERED };
-    let result = decode(sectioned(&[unknown, SYNCHRONOUS, FLAT], 0));
-    assert!(result.ir().design.features.is_empty());
-    assert_eq!(messages(&result, "feature.storage-unread").len(), 1);
+    let repeated = NavigatorSection { kind: 1, ..FLAT };
+    for sections in [
+        [unknown, SYNCHRONOUS, FLAT],
+        [ORDERED, SYNCHRONOUS, repeated],
+    ] {
+        let result = decode(sectioned(&sections, 0));
+        assert!(result.ir().design.features.is_empty());
+        assert_eq!(messages(&result, "feature.storage-unread").len(), 1);
+    }
 }
 
 #[test]

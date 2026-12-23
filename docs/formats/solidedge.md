@@ -299,13 +299,15 @@ The link word is `0` for a feature-tree item. The link word `1` marks the
 of another section as its input. It is not a feature-tree item. In a
 document with one section, each link word is `0`.
 
-The build order is the synchronous section, then the ordered section. The
+No two sections have the same kind. The build order is the synchronous
+section, then the ordered section. The
 stored order of the sections does not state the build order. The first three
 entries in build order are the three base reference planes, of class
 `ReferencePlaneObject`. The other entries with the link word `0` are the
 feature-tree items in order. The rollback position is the last feature of the
 ordered section, or of the synchronous section when the ordered section
-states `0`.
+states `0`. When that identifier names an entry that is not a feature-tree
+item, the items before that entry in build order are built.
 
 The flat-pattern section holds the features of the flat pattern. The decoder
 does not state them and charges `feature.flat-section-unread`.
@@ -319,10 +321,24 @@ feature is a native operation. See DR-4065A.
 
 A `CLSID_JMPart` or `CLSID_JMGroup` object can be absent from all sections.
 The carrier part of a listed group (§4.2) and the results of a listed group
-(§8.3) belong to that group. The decoder charges `feature.unlisted` for each
+(§8.3) belong to that group. A part that the section view owner holds is a
+section view and not a feature. The decoder charges `feature.unlisted` for each
 other absent object and names its function. When the document stores a body
 without the construction role (§12.1) and no active listed feature can change
 a body, the decoder charges `feature.body-source-unread`.
+
+The section view owner is the `CLSID_JMPartOwner` object with the name
+`SECTIONVIEWMANAGER`:
+
+| Offset | Field |
+| ---: | --- |
+| 12 | `u32` `19`, the byte count of the name with its zero byte |
+| 16 | ASCII `SECTIONVIEWMANAGER` and one zero byte |
+| 44 | `u32` count `N` of section views |
+
+`ceil(N / 8)` bytes follow the count. `N` entries of 16 bytes with the layout
+of §12.3 follow. Each entry names one `CLSID_JMPart` object, which has no
+function name.
 
 A feature is an object of class `CLSID_JMPart` or
 `CLSID_JMGroup`. A feature-tree folder is an object of class

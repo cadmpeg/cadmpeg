@@ -8,11 +8,17 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    carrier_candidates, function_name, function_span, Kind, Listed, GROUP_CLASS, PART_CLASS,
+    carrier_candidates, function_name, function_span, Kind, Listed, GROUP_CLASS, OWNER_CLASS,
+    PART_CLASS,
 };
-use crate::layout::{feature_predecessor, mirror_group, result_group};
+use crate::layout::{
+    feature_predecessor, mirror_group, part_owner_body_entry, result_group, section_view_owner,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+
+/// The entries that one byte of the block before the entry table covers (§4.1).
+const ENTRIES_PER_BLOCK_BYTE: usize = 8;
 
 /// The object that the predecessor slot of `part` names (§4.2).
 fn predecessor(part: &Object<'_>) -> Option<u32> {
@@ -63,6 +69,29 @@ fn results(cluster: &Cluster<'_>, types: &TypeTable, group: &Object<'_>) -> Opti
     Some(found)
 }
 
+/// The parts that a section view owner holds (§4.1). `None` where `owner` is
+/// another owner object or its entries do not fit.
+fn section_views(owner: &Object<'_>) -> Option<Vec<u32>> {
+    let name_end = section_view_owner::NAME.checked_add(section_view_owner::NAME_VALUE.len())?;
+    if View::u32_le_at(owner.bytes, section_view_owner::NAME_LENGTH)
+        != Some(section_view_owner::NAME_LENGTH_VALUE)
+        || owner.bytes.get(section_view_owner::NAME..name_end)
+            != Some(&section_view_owner::NAME_VALUE[..])
+    {
+        return None;
+    }
+    let count = View::u32_le_at(owner.bytes, section_view_owner::ENTRY_COUNT)?;
+    let count = usize::try_from(count).ok()?;
+    let start = section_view_owner::LEN.checked_add(count.div_ceil(ENTRIES_PER_BLOCK_BYTE))?;
+    let end = start.checked_add(count.checked_mul(part_owner_body_entry::LEN)?)?;
+    owner
+        .bytes
+        .get(start..end)?
+        .chunks_exact(part_owner_body_entry::LEN)
+        .map(|entry| View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT))
+        .collect()
+}
+
 /// The number of feature objects of each kind that neither `listed` nor
 /// `apart` holds. A group states its carrier part and its results.
 fn unlisted(
@@ -72,6 +101,13 @@ fn unlisted(
     apart: &[u32],
 ) -> BTreeMap<String, usize> {
     let mut known: BTreeSet<u32> = apart.iter().copied().collect();
+    known.extend(
+        cluster
+            .objects()
+            .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
+            .filter_map(|object| section_views(&object))
+            .flatten(),
+    );
     for entry in listed {
         known.insert(entry.object);
         if entry.kind != Kind::Group {

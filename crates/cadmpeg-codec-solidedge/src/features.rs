@@ -142,6 +142,9 @@ pub(crate) struct SectionList {
     flat: usize,
     /// Whether the synchronous section states no body.
     empty_synchronous: bool,
+    /// Where `last` names a section object that is not an item: the number of
+    /// items before it in build order.
+    built: Option<usize>,
 }
 
 /// What a feature object states of its kind.
@@ -507,11 +510,13 @@ fn entries(bytes: &[u8]) -> Option<Entries> {
         .then(|| sections(bytes, at, count))
         .flatten()
         .filter(|read| {
+            // Each section has a known kind, and no kind occurs twice.
+            let mut kinds = BTreeSet::new();
             read.sections.iter().all(|section| {
                 matches!(
                     section.kind,
                     section_kind::FLAT | section_kind::ORDERED | section_kind::SYNCHRONOUS
-                )
+                ) && kinds.insert(section.kind)
             })
         })
         .or_else(|| sections(bytes, at, 1))?;
@@ -550,6 +555,8 @@ fn section_list(
         return list;
     }
     sections.sort_by_key(|section| section.kind != section_kind::SYNCHRONOUS);
+    // Each object apart from the items, with the number of items before it.
+    let mut skipped = Vec::new();
     let mut planes = BASE_PLANES;
     for section in sections {
         if section.kind == section_kind::FLAT {
@@ -573,8 +580,10 @@ fn section_list(
             if planes > 0 {
                 planes -= 1;
             } else if link != 0 {
+                skipped.push((object, list.objects.len()));
                 list.apart.push(object);
             } else if empty && direct_edit() {
+                skipped.push((object, list.objects.len()));
                 list.apart.push(object);
                 list.empty_synchronous = true;
             } else {
@@ -582,6 +591,10 @@ fn section_list(
             }
         }
     }
+    list.built = skipped
+        .into_iter()
+        .find(|&(object, _)| object == list.last)
+        .map(|(_, built)| built);
     list
 }
 
@@ -963,6 +976,22 @@ fn crosses(first: &Folder, second: &Folder) -> bool {
     overlap && !first_holds && !second_holds
 }
 
+/// The rollback position after the first `built` listed items: before the next
+/// timeline member.
+fn rollback_after(
+    built: usize,
+    objects: &[u32],
+    listed: &[Listed],
+    members: &[Member],
+) -> Rollback {
+    listed
+        .iter()
+        .skip(built)
+        .find_map(|entry| objects.iter().position(|&object| object == entry.object))
+        .and_then(|next| members.get(next))
+        .map_or(Rollback::End, |next| Rollback::Before(next.clone()))
+}
+
 /// The rollback position that the navigator's last-feature identifier states
 /// over the timeline `members`. An unreadable listed object uses the next
 /// decoded member and adds `feature.rollback-unread`. An absent identifier
@@ -1240,7 +1269,7 @@ pub(crate) fn project<'a>(
         ));
         return Ok(());
     };
-    let (last, listed, apart) = match navigator(&cluster, &types) {
+    let (last, listed, apart, built) = match navigator(&cluster, &types) {
         Navigator::Features {
             last,
             listed,
@@ -1266,7 +1295,7 @@ pub(crate) fn project<'a>(
                      the feature order is transferred"
                 )));
             }
-            (last, listed, sections.apart)
+            (last, listed, sections.apart, sections.built)
         }
         Navigator::Absent => {
             assembly_copies(&cluster, &types, definition, ir, losses);
@@ -1360,7 +1389,10 @@ pub(crate) fn project<'a>(
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    let rollback = rollback(last, &objects, &listed, &members, losses);
+    let rollback = match built {
+        Some(built) => Some(rollback_after(built, &objects, &listed, &members)),
+        None => rollback(last, &objects, &listed, &members, losses),
+    };
     let id = container_id();
     let current = current_position(&id, rollback.as_ref(), &members).map(|at| CurrentState {
         at,
