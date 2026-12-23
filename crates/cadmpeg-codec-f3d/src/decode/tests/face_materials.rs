@@ -103,6 +103,71 @@ fn repeated_complete_face_material_token_binds_once_without_loss() {
     );
 }
 
+/// Apply display members with opacity `0.5` to the first body of `ir`, and
+/// return the codes of the charged losses.
+fn halve_opacity(ir: &mut cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    use crate::records::bodies::{BodyDisplay, BodyVisibility, BodyVisibilityWire};
+
+    let visibility = BodyVisibility::try_from(BodyVisibilityWire {
+        id: "f3d:Breps/BREP.synthetic.smbh:body-visibility#3".to_owned(),
+        body: ir.geometry.bodies[0].id.clone(),
+        stream: "Design/BulkStream.dat".to_owned(),
+        byte_offset: 10,
+        asm_body_key_offset: 20,
+        asm_body_key: 3,
+        entity_suffix: 7,
+        browser_node_entity: 8,
+        visible: true,
+        display: Some(BodyDisplay {
+            flag_offset: 30,
+            shown: true,
+            opacity: 0.5,
+            record_version: 19,
+        }),
+    })
+    .expect("body visibility");
+    super::super::apply_body_opacities(ir, &[visibility])
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect()
+}
+
+/// The opacity of a body reaches the colour of a painted face, and the
+/// assumption is charged.
+#[test]
+fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+    let color = Color::new(0.25, 0.5, 0.75, 1.0);
+    ir.geometry.bodies[0].color = color;
+    ir.geometry.faces[0].color = color;
+    let losses = halve_opacity(&mut ir);
+    let faded = Color::new(0.25, 0.5, 0.75, 0.5);
+    assert_eq!(ir.geometry.bodies[0].color, faded);
+    assert_eq!(ir.geometry.faces[0].color, faded);
+    assert_eq!(ir.geometry.faces[1].color, None);
+    assert_eq!(
+        losses,
+        [crate::loss::F3dLossCode::BodyDisplayAssumed.kind()]
+    );
+}
+
+/// The opacity of a body multiplies the alpha of a transparent colour, and
+/// the assumption is charged. An opaque colour charges nothing.
+#[test]
+fn a_translucent_body_with_a_transparent_colour_charges_the_assumption() {
+    let assumed = vec![crate::loss::F3dLossCode::BodyDisplayAssumed.kind()];
+    for (alpha, faded, charged) in [(1.0, 0.5, Vec::new()), (0.5, 0.25, assumed)] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+        ir.geometry.bodies[0].color = Color::new(0.25, 0.5, 0.75, alpha);
+        let losses = halve_opacity(&mut ir);
+        assert_eq!(
+            ir.geometry.bodies[0].color,
+            Color::new(0.25, 0.5, 0.75, faded)
+        );
+        assert_eq!(losses, charged, "alpha {alpha}");
+    }
+}
+
 #[test]
 fn a_face_token_without_an_appearance_charges_a_loss() {
     let mut ir = model();
@@ -118,6 +183,98 @@ fn a_face_token_without_an_appearance_charges_a_loss() {
         crate::loss::F3dLossCode::FaceAppearanceUnresolved.kind()
     );
     assert!(ir.model.appearance_bindings.is_empty());
+}
+
+/// Two appearances can have the token of an entry in another letter case.
+#[test]
+fn a_face_token_that_several_appearances_have_takes_one_or_charges_a_loss() {
+    use crate::loss::F3dLossCode::{FaceAppearanceUnresolved, VisualTokenAssumed};
+
+    let tokens = [
+        "abcdef01-2222-3333-4444-555555555555",
+        "ABCDEF01-2222-3333-4444-555555555555",
+    ];
+    let mixed = "Abcdef01-2222-3333-4444-555555555555";
+    for (token, differ, expected, code) in [
+        (tokens[0], true, Some(0), VisualTokenAssumed),
+        (tokens[1], true, Some(1), VisualTokenAssumed),
+        (mixed, false, Some(0), VisualTokenAssumed),
+        (mixed, true, None, FaceAppearanceUnresolved),
+    ] {
+        let mut ir = model();
+        for (appearance, token) in ir.model.appearances.iter_mut().zip(tokens) {
+            appearance.visual_guid = Some(token.into());
+        }
+        if differ {
+            ir.model.appearances[1].base_color = Color::new(0.5, 0.5, 0.5, 1.0);
+        }
+        let losses = super::super::resolve_face_appearance_bindings(
+            &mut ir,
+            &[assignment(FACE_GUID, token)],
+        )
+        .expect("a visual token of several appearances is admitted");
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:#?}")
+        };
+        assert_eq!(loss.code, code.kind(), "{token}, {differ}");
+        let bound = ir.model.appearance_bindings.iter();
+        let bound = bound.map(|binding| &binding.appearance).collect::<Vec<_>>();
+        let expected = expected.map(|index: usize| &ir.model.appearances[index].id);
+        assert_eq!(bound, expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
+/// Two entries of one face GUID whose tokens differ in letter case alone are
+/// two candidates when they select two appearances.
+#[test]
+fn face_tokens_in_two_letter_cases_are_two_candidates_when_they_select_two_appearances() {
+    use crate::loss::F3dLossCode::{self, FaceAppearanceAmbiguous, VisualTokenAssumed};
+
+    let lower = "abcdef01-2222-3333-4444-555555555555";
+    let upper = "ABCDEF01-2222-3333-4444-555555555555";
+    for (second_token, entries, expected, code) in [
+        (
+            Some(upper),
+            [lower, upper],
+            None,
+            Some(FaceAppearanceAmbiguous),
+        ),
+        (
+            Some(upper),
+            [upper, lower],
+            None,
+            Some(FaceAppearanceAmbiguous),
+        ),
+        (
+            Some(upper),
+            [upper, upper],
+            Some(1),
+            Some(VisualTokenAssumed),
+        ),
+        (None, [lower, upper], Some(0), None),
+        (None, [upper, lower], Some(0), None),
+    ] {
+        let mut ir = model();
+        ir.model.appearances[0].visual_guid = Some(lower.into());
+        ir.model.appearances[1].visual_guid = second_token.map(Into::into);
+        ir.model.appearances[1].base_color = Color::new(0.5, 0.5, 0.5, 1.0);
+        let losses = super::super::resolve_face_appearance_bindings(
+            &mut ir,
+            &entries.map(|token| assignment(FACE_GUID, token)),
+        )
+        .expect("the entries are admitted");
+        let codes = losses.iter().map(|loss| &loss.code);
+        let wanted = code.map(F3dLossCode::kind);
+        assert_eq!(
+            codes.collect::<Vec<_>>(),
+            wanted.iter().collect::<Vec<_>>(),
+            "{entries:?}"
+        );
+        let bound = ir.model.appearance_bindings.iter();
+        let bound = bound.map(|binding| &binding.appearance).collect::<Vec<_>>();
+        let expected = expected.map(|index: usize| &ir.model.appearances[index].id);
+        assert_eq!(bound, expected.into_iter().collect::<Vec<_>>());
+    }
 }
 
 fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8>, Vec<u8>) {

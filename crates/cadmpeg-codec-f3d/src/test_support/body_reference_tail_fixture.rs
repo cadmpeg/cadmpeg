@@ -22,6 +22,24 @@ pub(crate) fn frame(inline: bool, trailer: u32, leading: usize) -> (Vec<u8>, Pri
     )
 }
 
+/// A recipe selection that stores `zeros` zero bytes and the byte `flag` after
+/// its indexed header, a nested reference to the record `nested`, and one
+/// body-node reference.
+pub(crate) fn recipe_frame(zeros: usize, flag: u8, nested: u64) -> (Vec<u8>, PrimaryRecordFrame) {
+    let (bytes, mut whole_body) = frame(false, 33, 0);
+    let bytes = [
+        &bytes[..11],
+        &[0].repeat(zeros),
+        &[flag, 1],
+        &nested.to_le_bytes(),
+        &bytes[34..],
+    ]
+    .concat();
+    whole_body.member_end = whole_body.member_end + zeros + 1 - 14;
+    whole_body.end = whole_body.end + zeros + 1 - 14;
+    (bytes, whole_body)
+}
+
 /// A tail frame whose context UUID is stored as the string `context`.
 pub(crate) fn frame_with_context(
     inline: bool,
@@ -61,6 +79,11 @@ pub(crate) fn frame_with_context(
 }
 
 pub(crate) fn metadata(frame: PrimaryRecordFrame, version: u32) -> Vec<u8> {
+    metadata_of("9716F783-676D-42E0-93F9-EBF273E7C035", frame, version)
+}
+
+/// A type table that registers `frame` as a record of the type `guid`.
+pub(crate) fn metadata_of(guid: &str, frame: PrimaryRecordFrame, version: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     lp_ascii(&mut bytes, "Design");
     bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -72,7 +95,7 @@ pub(crate) fn metadata(frame: PrimaryRecordFrame, version: u32) -> Vec<u8> {
     lp_ascii(&mut bytes, "");
     bytes.extend_from_slice(&0u64.to_le_bytes());
     bytes.extend_from_slice(&2u32.to_le_bytes());
-    lp_ascii(&mut bytes, "9716F783-676D-42E0-93F9-EBF273E7C035");
+    lp_ascii(&mut bytes, guid);
     lp_ascii(&mut bytes, "6144EA59-3ACA-4172-9F14-A6531E94D69B");
     bytes.extend_from_slice(&version.to_le_bytes());
     lp_ascii(&mut bytes, "Fusion");

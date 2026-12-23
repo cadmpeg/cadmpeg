@@ -266,3 +266,51 @@ fn intersection_charts_with_numeric_and_null_errors_report_separately() {
         ]
     );
 }
+
+/// A triangle whose second edge runs on a closed intersection chart: a
+/// rectangle whose seam lies between the edge's two vertices. The stored senses
+/// run the edge from `(0, 0, 0)` to `(1, 0, 0)` in the chart's direction,
+/// through the seam.
+fn closed_chart_source() -> Vec<u8> {
+    use crate::test_support::parasolid::{triangle_line, triangle_sheet, Triangle};
+    let origin = [0.0; 3];
+    let seam = [0.5, 0.0, 0.0];
+    let mut nodes = triangle_sheet(&[Triangle::at(10, origin).with_curves([70, 190, 72])]);
+    triangle_line(&mut nodes, 10, origin, 0);
+    triangle_line(&mut nodes, 10, origin, 2);
+    nodes
+        .plane(200, origin, [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
+        .intersection(190, [100, 200], 194, (195, 196))
+        .chart(
+            194,
+            (0.0, 1.0),
+            0.0,
+            &[
+                seam,
+                [1.0, 0.0, 0.0],
+                [1.0, -1.0, 0.0],
+                [0.0, -1.0, 0.0],
+                [0.0, 0.0, 0.0],
+                seam,
+            ],
+        )
+        .limit(195, b'L', seam)
+        .limit(196, b'L', seam);
+    crate::test_support::container::sldprt_with_body(&nodes.stream_body())
+}
+
+#[test]
+fn an_edge_through_the_seam_of_a_closed_chart_keeps_the_arc_of_its_senses() {
+    let decoded = decode_service(closed_chart_source());
+    let (range, _) = chart_edge(&decoded);
+    // The other arc between the vertices has the range [0.5, 3.5].
+    let [low, high] = range.expect("edge range");
+    assert!((low - 3.5).abs() <= EPS_VALUE, "{low}");
+    assert!((high - 4.5).abs() <= EPS_VALUE, "{high}");
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::GeometryCarrierAssumed.kind()
+            && loss
+                .message
+                .contains("closed chart whose edge runs through its seam")
+    }));
+}

@@ -74,7 +74,7 @@ fn against(
     let mut normal: Option<Vector3> = None;
     let mut points = Vec::new();
     for slot in slots {
-        let outward = super::extrude_start_offset::historical_outward(topology, *slot)?.unit()?;
+        let outward = topology.outward_normal(*slot)?.unit()?;
         match normal {
             None => normal = Some(outward),
             Some(held) if 1.0 - held.dot(outward) <= EPS_SAME_NORMAL => {}

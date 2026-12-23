@@ -39,6 +39,8 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
+pub(crate) mod current_members;
+pub(crate) mod loft_guides;
 mod pattern_profile;
 
 /// The class of a feature stored as a part function.
@@ -234,20 +236,81 @@ pub(crate) fn stated_sketch(
     }
 }
 
-fn entity_id(member: u32) -> SketchEntityId {
-    SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
-        member,
-    )
+/// A curve that a stated sketch lists.
+struct ListedCurve {
+    /// The profile object of the sketch.
+    profile: u32,
+    /// The member identifier of the curve.
+    member: u32,
+    /// Whether the profile is a pattern profile (§5.4).
+    pattern: bool,
+    curve: PlanarCurve,
 }
 
-/// The entity of `member` in the sketch of pattern profile `profile`. Several
-/// profiles list the same member (§5.4), so the profile is part of the key.
-fn pattern_entity_id(profile: u32, member: u32) -> SketchEntityId {
-    SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
-        IdentityKey::from(profile).dash(member),
-    )
+/// The identity of the curve `member` in the sketch of `profile`. A curve of a
+/// pattern profile, and a curve that several stated sketches list, is one
+/// entity in each sketch, so its key names the profile too (§5.1, §5.4).
+fn entity_id(profile: u32, member: u32, per_profile: bool) -> SketchEntityId {
+    let namespace = cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity");
+    if per_profile {
+        SketchEntityId::compose(&namespace, IdentityKey::from(profile).dash(member))
+    } else {
+        SketchEntityId::compose(&namespace, member)
+    }
+}
+
+/// The entities of `curves`, and the number of curve objects that several
+/// sketches list, pattern profiles aside.
+fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, usize) {
+    let mut seen = BTreeSet::new();
+    let shared: BTreeSet<u32> = curves
+        .iter()
+        .filter(|listed| !listed.pattern && !seen.insert(listed.member))
+        .map(|listed| listed.member)
+        .collect();
+    let entities = curves
+        .into_iter()
+        .map(|listed| SketchEntity::<Planar> {
+            id: entity_id(
+                listed.profile,
+                listed.member,
+                listed.pattern || shared.contains(&listed.member),
+            ),
+            sketch: sketch_id(listed.profile),
+            definition: EntityDefinition::Free(listed.curve),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        })
+        .collect();
+    (entities, shared.len())
+}
+
+/// The curves of `members` that the sketch of `profile` states, in the order
+/// of their identities, which is the order of the document.
+pub(crate) fn written_members(
+    ir: &CadIr,
+    profile: u32,
+    members: impl Iterator<Item = u32>,
+) -> Vec<u32> {
+    let keys = members
+        .flat_map(|member| {
+            [false, true].map(|per_profile| (entity_id(profile, member, per_profile), member))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let sketch = sketch_id(profile);
+    let written = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch)
+        .filter_map(|entity| keys.get_key_value(&entity.id))
+        .collect::<BTreeMap<_, _>>();
+    written.into_values().copied().collect()
 }
 
 /// Three consecutive `f64` at `at`.
@@ -440,6 +503,8 @@ struct Profile {
     assumed_empty: usize,
     /// Entries that name a deleted object.
     deleted: usize,
+    /// The stated curves that only the second member table names.
+    current: BTreeSet<u32>,
     polynomial_assumed: usize,
     /// Arcs whose direction byte holds neither known value.
     direction_assumed: usize,
@@ -485,10 +550,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         .object(id)
         .ok_or_else(|| "the cluster holds no such object".to_owned())?;
     let inline = pattern_profile::members(types, &object);
-    let (frame, ids, extended_members, pattern_sources) = if let Some(ids) = inline {
+    let (frame, ids, extended_members, pattern_sources, replacements) = if let Some(ids) = inline {
         let frame = pattern_profile::frame(&object, ids.len())?;
         let sources = pattern_profile::source_profiles(cluster, types, &ids);
-        (frame, ids, false, Some(sources))
+        (frame, ids, false, Some(sources), BTreeMap::new())
     } else {
         match types.class_name(object.form, object.flags) {
             Some(PROFILE_CLASS) => {}
@@ -498,7 +563,8 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
         let (list, extended) = profile_list(cluster, types, &object)?;
         let ids = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
-        (frame, ids, extended, None)
+        let replacements = current_members::replacements(cluster, types, &list, &ids);
+        (frame, ids, extended, None, replacements)
     };
     let mut profile = Profile {
         frame,
@@ -507,6 +573,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         unread: 0,
         assumed_empty: 0,
         deleted: 0,
+        current: BTreeSet::new(),
         polynomial_assumed: 0,
         direction_assumed: 0,
         extended_members,
@@ -516,10 +583,14 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         pattern_sources,
     };
     let mut seen = BTreeSet::new();
-    for member_id in ids {
-        if member_id == NO_MEMBER {
+    let mut null_entries = Vec::new();
+    for (index, stored) in ids.into_iter().enumerate() {
+        let replacement = replacements.get(&index).copied();
+        if stored == NO_MEMBER {
+            null_entries.extend(replacement);
             continue;
         }
+        let member_id = replacement.unwrap_or(stored);
         if member_id == ASSUMED_EMPTY_MEMBER {
             profile.assumed_empty += 1;
             continue;
@@ -543,10 +614,29 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 {
                     profile.direction_assumed += 1;
                 }
+                if replacement.is_some() {
+                    profile.current.insert(member_id);
+                }
                 profile.curves.push((member_id, curve));
             }
             Member::Keypoint | Member::Other => profile.unstated += 1,
             Member::Unread => profile.unread += 1,
+        }
+    }
+    for member_id in null_entries {
+        if !seen.insert(member_id) {
+            continue;
+        }
+        // A null entry can name the axis line, which bounds the region only
+        // where it closes the profile.
+        match member(cluster, types, member_id) {
+            Member::Curve(curve @ PlanarCurve::Line { .. })
+                if current_members::joins_free_ends(&profile.curves, &curve) =>
+            {
+                profile.current.insert(member_id);
+                profile.curves.push((member_id, curve));
+            }
+            _ => profile.unstated += 1,
         }
     }
     Ok(profile)
@@ -663,47 +753,6 @@ pub(crate) fn loft_section_words(
     words
 }
 
-/// The guide profile identifiers of a lofted feature with `sections`
-/// sections whose function name ends at `end` (§5.3). A block that is too
-/// short to hold the guide count stores no guide. An error stands for a
-/// guide slot that the block cannot hold or that names no profile object.
-pub(crate) fn loft_guide_words(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    sections: usize,
-) -> Vec<Result<u32, ()>> {
-    let count_at = sections
-        .checked_mul(LOFT_SECTION_STRIDE)
-        .and_then(|span| span.checked_add(LOFT_GUIDE_COUNT_BASE))
-        .and_then(|after| end.checked_add(after));
-    let Some(count) = count_at.and_then(|at| View::u32_le_at(object.bytes, at)) else {
-        return Vec::new();
-    };
-    let mut words = Vec::new();
-    let mut index = 0_usize;
-    while u32::try_from(index).is_ok_and(|done| done < count) {
-        let word = count_at
-            .and_then(|at| at.checked_add(LOFT_GUIDE_FIRST))
-            .and_then(|first| {
-                index
-                    .checked_mul(LOFT_SECTION_STRIDE)
-                    .and_then(|step| first.checked_add(step))
-            })
-            .and_then(|at| View::u32_le_at(object.bytes, at))
-            .filter(|id| pattern_profile::names_profile(cluster, types, *id))
-            .ok_or(());
-        let stop = word.is_err();
-        words.push(word);
-        if stop {
-            break;
-        }
-        index += 1;
-    }
-    words
-}
-
 /// The profile identifiers a feature object stores, in offset order. An
 /// error stands for a stored block that is too short to hold one. Empty where
 /// the object's function stores no profile.
@@ -717,7 +766,7 @@ fn profile_words(
     };
     if matches!(
         function.as_str(),
-        "JMProtrusionFunction" | "JMCutoutFunction"
+        "JMProtrusionFunction" | "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION
     ) {
         let run = profile_run(cluster, types, object, end);
         if !run.is_empty() {
@@ -743,7 +792,7 @@ fn profile_words(
         let mut words = loft_section_words(cluster, types, object, end);
         let sections = words.iter().filter(|word| word.is_ok()).count();
         if sections >= 2 {
-            words.extend(loft_guide_words(cluster, types, object, end, sections));
+            words.extend(loft_guides::loft_guides(cluster, types, object, end, sections).words);
         }
         return words;
     }
@@ -782,7 +831,7 @@ pub(crate) fn project(
         .collect::<std::collections::BTreeMap<_, _>>();
     let mut claimed = BTreeSet::new();
     let mut sketches = Vec::new();
-    let mut entities = Vec::new();
+    let mut curves = Vec::new();
     let mut unstated = 0_usize;
     let standalone =
         |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
@@ -917,6 +966,14 @@ pub(crate) fn project(
                     profile.deleted
                 )));
             }
+            if !profile.current.is_empty() {
+                losses.push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} member entries that name no profile \
+                     item; the curves at the same entries of the second member table are read as \
+                     the members",
+                    profile.current.len()
+                )));
+            }
             if profile.direction_assumed > 0 {
                 losses.push(SolidEdgeLossCode::SketchArcDirectionAssumed.note(format!(
                     "profile object {profile_id:#x} has {} arcs with an unknown direction value; \
@@ -935,7 +992,6 @@ pub(crate) fn project(
                 .checked_add(profile.unstated)
                 .ok_or_else(|| CodecError::malformed("sketch member count overflows"))?;
             ctx.charge_entities(1, "project Solid Edge sketch")?;
-            let id = sketch_id(profile_id);
             let mut native_options = BTreeMap::new();
             if let Some(plane) = profile.plane_reference {
                 if let Some(key) =
@@ -960,7 +1016,7 @@ pub(crate) fn project(
             }
             sketches.push(Sketch {
                 loops: Vec::new(),
-                id: id.clone(),
+                id: sketch_id(profile_id),
                 owner: feature_id(entry.object),
                 name: None,
                 plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
@@ -978,21 +1034,11 @@ pub(crate) fn project(
             });
             for (member_id, curve) in profile.curves {
                 ctx.charge_entities(1, "project Solid Edge sketch entity")?;
-                entities.push(SketchEntity::<Planar> {
-                    id: if profile.pattern_sources.is_some() {
-                        pattern_entity_id(profile_id, member_id)
-                    } else {
-                        entity_id(member_id)
-                    },
-                    sketch: id.clone(),
-                    definition: EntityDefinition::Free(curve),
-                    roles: Vec::new(),
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                    native_ref: None,
+                curves.push(ListedCurve {
+                    profile: profile_id,
+                    member: member_id,
+                    pattern: profile.pattern_sources.is_some(),
+                    curve,
                 });
             }
         }
@@ -1004,6 +1050,15 @@ pub(crate) fn project(
         )));
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
+    let (mut entities, shared) = sketch_entities(curves);
+    if shared > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchSharedCurveLinkNotTransferred.note(format!(
+                "{shared} curve object(s) are members of several stated sketches; each sketch \
+                 states a copy, and an edit of one sketch does not change the others"
+            )),
+        );
+    }
     entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);

@@ -223,6 +223,7 @@ fn work_plane_frame_wire_refuses_a_null_key() {
         "work_plane_reference_offset",
         "work_plane_construction",
         "work_plane_input_selections",
+        "work_plane_entity",
     ] {
         let mut wire = cadmpeg_core::json!({});
         wire[key] = serde_json::Value::Null;
@@ -270,6 +271,7 @@ fn work_plane_input_selections_round_trip_through_the_borrowed_writer() {
                     recipe_kind: crate::records::recipes::ConstructionRecipeKind::Face,
                 }),
             ]),
+            work_plane_entity: Some(6),
         })),
         1,
     );
@@ -288,6 +290,7 @@ fn work_plane_input_selections_round_trip_through_the_borrowed_writer() {
             "recipe_kind": "face"
         })
     );
+    assert_eq!(wire["work_plane_entity"], cadmpeg_core::json!(6));
     let restored: super::DesignParameterScope = json::from_value(wire.clone()).unwrap();
     assert_eq!(restored, scope);
     let mut mixed = wire.clone();
@@ -459,6 +462,7 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
             reference: None,
             work_plane_construction: Some(plane),
             input_selections: None,
+            work_plane_entity: None,
         })),
         1,
     );
