@@ -499,10 +499,10 @@ pub(crate) enum F3dLossCode {
     FeatureOwnedBodyPairingAssumed,
     FeatureDerivedInstanceComponentInsertAssumed,
     FeatureComponentInsertMembershipAssumed,
-    /// A Component Insert frame outside the generation map read as a frame of
-    /// the map: a plain frame as the frames with the same prologue and a scope
-    /// tail of the same relation generation, or a typed frame with the marked
-    /// head or the identity placement as the typed frame.
+    /// A Component Insert frame outside the generation map read as one frame
+    /// of the map: a listed plain frame as the frame with the same prologue,
+    /// or a typed frame with the marked head or the identity placement as the
+    /// typed frame.
     FeatureComponentInsertFrameFormAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,

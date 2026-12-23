@@ -1158,21 +1158,8 @@ pub(super) fn validate_parameter_scopes(
             Some(construction) => {
                 let relation =
                     records_by_index.get(&(native_stream, construction.relation_record_index));
-                let typed_prologue =
-                    crate::records::feature::assembly_features::component_insert_prologue_length(
-                        scope,
-                    )
-                    .and_then(crate::records::feature::assembly_features::typed_insert_prologue);
-                let typed_transform = typed_prologue.and_then(
-                    crate::records::feature::assembly_features::InsertPrologueForm::typed_transform_offset,
-                );
-                let typed_identity_prologue = typed_prologue.is_some_and(|form| !form.matrix);
-                let read_frames =
-                    crate::records::feature::assembly_features::component_insert_read_frame_lengths(
-                        scope,
-                    );
-                let frame_matches_transform = read_frames.into_iter().any(|frame_length| match (
-                    frame_length,
+                let frame_matches_transform = match (
+                    scope.canonical_name_frame_length().unwrap_or_default(),
                     scope.paired_class_tag.as_str(),
                     construction.placement.as_ref(),
                 ) {
@@ -1228,14 +1215,10 @@ pub(super) fn validate_parameter_scopes(
                         _,
                         Some(matrix),
                     ) if matrix.carrier_offset.is_none() => {
-                        typed_transform.and_then(|offset| scope.byte_offset().checked_add(offset))
-                            == Some(matrix.scope.offset)
+                        scope.byte_offset().checked_add(u64_from_index(
+                            crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
+                        )) == Some(matrix.scope.offset)
                     }
-                    (
-                        crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
-                        _,
-                        None,
-                    ) => typed_identity_prologue,
                     (frame_length, paired, Some(matrix)) => {
                         let scope_delta = match (frame_length, paired) {
                             (399, _) => Some(50),
@@ -1245,7 +1228,9 @@ pub(super) fn validate_parameter_scopes(
                             (
                                 crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
                                 _,
-                            ) => typed_transform,
+                            ) => Some(u64_from_index(
+                                crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
+                            )),
                             _ => None,
                         };
                         scope_delta.is_some_and(|delta| {
@@ -1260,7 +1245,14 @@ pub(super) fn validate_parameter_scopes(
                             .is_some_and(|offset| construction.neutron_role_offset < offset)
                     }
                     _ => false,
-                });
+                };
+                let frame_matches_transform =
+                    match crate::records::feature::assembly_features::component_insert_tail_form(
+                        scope,
+                    ) {
+                        Some(form) => form.admits(scope, construction),
+                        None => frame_matches_transform,
+                    };
                 let role_valid = valid_component_insert_role(&construction.neutron_role);
                 scope
                     .reference_members()

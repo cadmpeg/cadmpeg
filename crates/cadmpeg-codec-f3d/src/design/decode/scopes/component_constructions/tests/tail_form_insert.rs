@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `Component Insert` frames whose prologue and scope tail form no frame of
-//! the generation map.
+//! `Component Insert` frames outside the generation map that the decoder
+//! reads as a frame of the map: the entries of `INSERT_TAIL_FORMS`.
 
 use cadmpeg_core::decode::u64_from_index;
 
-use super::super::FrameFormReading;
 use super::{compact_carrier, header, legacy_target, NULL_GUID, ROLE, TRANSFORM};
 use crate::records::feature::scope::DesignParameterScope;
 
@@ -231,7 +230,7 @@ fn tail_form(
     scope: &DesignParameterScope,
 ) -> Option<(
     crate::records::feature::assembly_features::DesignComponentInsertConstruction,
-    FrameFormReading,
+    &'static crate::records::feature::assembly_features::InsertTailForm,
 )> {
     super::super::tail_form_component_insert_construction(
         bytes,
@@ -277,88 +276,347 @@ const SHIFTED_MATRIX: Form = Form {
 };
 
 #[test]
-fn tail_form_frames_read_as_the_mapped_frame_with_their_prologue() {
-    // The shifted matrix prologue with the 87- and 76-byte tails is the
-    // 393-byte frame with its 77-byte tail; the fourteen-zero and the marked
-    // matrix prologues with the 76-byte tail are the 399-byte frame with its
-    // 87-byte tail, the frame that both heads of that prologue length have.
-    let carrier = compact_carrier(2, TRANSFORM);
+fn each_tail_form_decodes_and_validates_as_its_frame() {
     let shifted_transform = crate::layout::component_insert_matrix_scope_404_prefix::TRANSFORM;
-    let transform = crate::layout::component_insert_matrix_scope_400_prefix::TRANSFORM;
-    for (form, frame_length, mapped, transform_at) in [
-        (SHIFTED_MATRIX, 403, 393, shifted_transform),
+    let ten_zero_transform = crate::layout::component_insert_scope_283_262_385::TRANSFORM;
+    for (carrier, relation_length, form, frame_length, read_as, transform_at) in [
         (
+            compact_carrier(2, TRANSFORM),
+            57,
+            SHIFTED_MATRIX,
+            403,
+            393,
+            Some(shifted_transform),
+        ),
+        (
+            shifted_matrix_carrier(),
+            58,
+            Form {
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+            394,
+            404,
+            Some(shifted_transform),
+        ),
+        (
+            generic_carrier(),
+            57,
+            Form {
+                head: Head::TenZero,
+                tail: 76,
+                ..SHIFTED_MATRIX
+            },
+            384,
+            395,
+            Some(ten_zero_transform),
+        ),
+        (
+            crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, 10),
+            58,
+            Form {
+                matrix: false,
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+            266,
+            276,
+            None,
+        ),
+    ] {
+        let relation_at = u64_from_index(carrier.len());
+        let (bytes, scope, scope_at) = fixture(&carrier, relation_length, form);
+        assert_eq!(scope.canonical_name_frame_length(), Some(frame_length));
+        assert!(exact(&bytes, &scope).is_none());
+        let (construction, entry) = tail_form(&bytes, &scope).expect("tail form");
+        assert_eq!((entry.frame_length, entry.read_as), (frame_length, read_as));
+        assert_eq!(construction.relation_record_index, 20);
+        assert_eq!(construction.carrier_record_index, 10);
+        assert_eq!(construction.occurrence_identity, Some(IDENTITY));
+        assert_eq!(construction.neutron_role, ROLE);
+        assert_eq!(
+            construction.transform_offset(),
+            transform_at.map(|at| u64_from_index(scope_at + at))
+        );
+        assert!(!paired_frame_rejected(scope, construction, relation_at));
+    }
+    for (marked, matrix, carrier_matrix, frame_length) in [
+        (true, true, Some(TRANSFORM), 588),
+        (false, false, None, 456),
+        (true, false, None, 460),
+    ] {
+        let (bytes, scope) = typed_fixture(marked, matrix, carrier_matrix, 30);
+        assert_eq!(scope.canonical_name_frame_length(), Some(frame_length));
+        assert!(exact(&bytes, &scope).is_none());
+        let (construction, entry) = tail_form(&bytes, &scope).expect("typed tail form");
+        assert_eq!(
+            (entry.frame_length, entry.read_as),
+            (
+                frame_length,
+                crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH
+            )
+        );
+        assert_eq!(construction.neutron_role, ROLE);
+        assert_eq!(construction.occurrence_identity, Some(IDENTITY));
+        assert_eq!(construction.transform_offset().is_some(), matrix);
+        let relation_at = usize::try_from(scope.byte_offset()).unwrap() - 177 - 11;
+        assert!(!paired_frame_rejected(
+            scope,
+            construction,
+            u64_from_index(relation_at)
+        ));
+    }
+}
+
+#[test]
+fn each_tail_form_refuses_another_head_and_another_placement() {
+    let untyped = [
+        (compact_carrier(2, TRANSFORM), 57, SHIFTED_MATRIX),
+        (
+            shifted_matrix_carrier(),
+            58,
+            Form {
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+        ),
+        (
+            generic_carrier(),
+            57,
+            Form {
+                head: Head::TenZero,
+                tail: 76,
+                ..SHIFTED_MATRIX
+            },
+        ),
+        (
+            crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, 10),
+            58,
+            Form {
+                matrix: false,
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+        ),
+    ];
+    for (carrier, relation_length, form) in untyped {
+        let relation_at = u64_from_index(carrier.len());
+        let (bytes, scope, scope_at) = fixture(&carrier, relation_length, form);
+        // Another head with the same stored lengths.
+        let mut other_head = bytes.clone();
+        other_head[scope_at + 20] ^= 1;
+        assert!(tail_form(&other_head, &scope).is_none());
+        // A construction whose scope matrix stands elsewhere, or that states
+        // a placement the frame does not have, fails validation.
+        let (mut construction, _) = tail_form(&bytes, &scope).unwrap();
+        match construction.placement.as_mut() {
+            Some(placement) => placement.scope.offset += 1,
+            None => {
+                construction.placement = Some(
+                    crate::records::feature::assembly_features::DesignComponentInsertMatrix {
+                        scope: crate::records::identity::Located {
+                            value: TRANSFORM.try_into().unwrap(),
+                            offset: scope.byte_offset() + 50,
+                        },
+                        carrier_offset: None,
+                    },
+                );
+            }
+        }
+        assert!(paired_frame_rejected(scope, construction, relation_at));
+    }
+    for (marked, matrix, carrier_matrix) in [
+        (true, true, Some(TRANSFORM)),
+        (false, false, None),
+        (true, false, None),
+    ] {
+        let (bytes, scope) = typed_fixture(marked, matrix, carrier_matrix, 30);
+        let relation_at = u64_from_index(usize::try_from(scope.byte_offset()).unwrap() - 177 - 11);
+        let (mut construction, _) = tail_form(&bytes, &scope).unwrap();
+        if matrix {
+            construction.placement = None;
+        } else {
+            construction.placement = Some(
+                crate::records::feature::assembly_features::DesignComponentInsertMatrix {
+                    scope: crate::records::identity::Located {
+                        value: TRANSFORM.try_into().unwrap(),
+                        offset: scope.byte_offset() + 90,
+                    },
+                    carrier_offset: None,
+                },
+            );
+        }
+        assert!(paired_frame_rejected(scope, construction, relation_at));
+    }
+}
+
+#[test]
+fn other_frames_outside_the_map_stay_unread() {
+    let compact = compact_carrier(2, TRANSFORM);
+    let identity = Form {
+        head: Head::FourteenZero,
+        matrix: false,
+        tail: 76,
+        class_tag: *b"388",
+    };
+    for (carrier, relation_length, form, frame_length) in [
+        // Marked-shifted matrix with the 76-byte tail.
+        (
+            compact.clone(),
+            57,
             Form {
                 tail: 76,
                 ..SHIFTED_MATRIX
             },
             392,
-            393,
-            shifted_transform,
         ),
+        // Fourteen-zero and marked matrix with the 76-byte tail.
         (
+            compact.clone(),
+            57,
             Form {
                 head: Head::FourteenZero,
                 tail: 76,
                 ..SHIFTED_MATRIX
             },
             388,
-            399,
-            transform,
+        ),
+        (
+            generic_carrier(),
+            57,
+            Form {
+                head: Head::Marked,
+                tail: 76,
+                ..SHIFTED_MATRIX
+            },
+            388,
+        ),
+        // Fourteen-zero matrix with the 77- and 78-byte tails.
+        (
+            compact.clone(),
+            57,
+            Form {
+                head: Head::FourteenZero,
+                tail: 77,
+                ..SHIFTED_MATRIX
+            },
+            389,
+        ),
+        (
+            shifted_matrix_carrier(),
+            58,
+            Form {
+                head: Head::FourteenZero,
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+            390,
+        ),
+        // Identity prologues with other tails.
+        (identity_carrier(), 57, identity, 260),
+        (
+            identity_carrier(),
+            58,
+            Form {
+                tail: 78,
+                ..identity
+            },
+            262,
+        ),
+        (
+            identity_carrier(),
+            57,
+            Form {
+                head: Head::Marked,
+                tail: 87,
+                ..identity
+            },
+            271,
+        ),
+        (
+            identity_carrier(),
+            57,
+            Form {
+                head: Head::MarkedShifted,
+                ..identity
+            },
+            264,
+        ),
+        (
+            identity_carrier(),
+            57,
+            Form {
+                head: Head::MarkedShifted,
+                tail: 77,
+                ..identity
+            },
+            265,
         ),
     ] {
-        let (bytes, scope, scope_at) = fixture(&carrier, 57, form);
+        let (bytes, scope, _) = fixture(&carrier, relation_length, form);
         assert_eq!(scope.canonical_name_frame_length(), Some(frame_length));
-        assert!(exact(&bytes, &scope).is_none());
-        let (construction, form) = tail_form(&bytes, &scope).expect("tail-form insert");
-        assert_eq!(
-            form,
-            FrameFormReading::Tail {
-                read: vec![mapped],
-                candidates: vec![mapped]
-            }
-        );
-        assert_eq!(construction.relation_record_index, 20);
-        assert_eq!(construction.carrier_record_index, 10);
-        assert_eq!(construction.occurrence_identity, Some(IDENTITY));
-        assert_eq!(construction.neutron_role, ROLE);
-        assert_eq!(*construction.transform(), TRANSFORM.try_into().unwrap());
-        assert_eq!(
-            construction.transform_offset(),
-            Some(u64_from_index(scope_at + transform_at))
-        );
-        assert_eq!(
-            construction.carrier_transform_offset(),
-            Some(u64_from_index(compact_carrier_matrix_at(&carrier)))
-        );
+        assert!(tail_form(&bytes, &scope).is_none(), "{frame_length}");
+        let (decoded, losses) = charged(&bytes, &scope);
+        assert!(!decoded && losses.is_empty(), "{frame_length}");
     }
-    // The shifted matrix prologue with the 78-byte tail is the 404-byte frame
-    // with its 88-byte tail and the 58-byte relation.
-    let form = Form {
-        tail: 78,
-        ..SHIFTED_MATRIX
-    };
-    let (bytes, scope, scope_at) = fixture(&shifted_matrix_carrier(), 58, form);
-    assert_eq!(scope.canonical_name_frame_length(), Some(394));
-    assert!(exact(&bytes, &scope).is_none());
-    let (construction, form) = tail_form(&bytes, &scope).expect("tail-form insert");
-    assert_eq!(
-        form,
-        FrameFormReading::Tail {
-            read: vec![404],
-            candidates: vec![404]
-        }
+}
+
+#[test]
+fn each_tail_form_charges_a_note_naming_its_stored_length_and_frame() {
+    for (carrier, relation_length, form, text) in [
+        (
+            compact_carrier(2, TRANSFORM),
+            57,
+            SHIFTED_MATRIX,
+            "the 403-byte Component Insert frame is read as the 393-byte frame with the same prologue; its 87-byte scope tail",
+        ),
+        (
+            generic_carrier(),
+            57,
+            Form {
+                head: Head::TenZero,
+                tail: 76,
+                ..SHIFTED_MATRIX
+            },
+            "the 384-byte Component Insert frame is read as the 395-byte frame with the same prologue; its 76-byte scope tail",
+        ),
+    ] {
+        let (bytes, scope, _) = fixture(&carrier, relation_length, form);
+        let (decoded, losses) = charged(&bytes, &scope);
+        assert!(decoded);
+        assert_eq!(
+            losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>(),
+            [crate::loss::F3dLossCode::FeatureComponentInsertFrameFormAssumed.kind()]
+        );
+        assert!(losses[0].message.contains(&scope.id));
+        assert!(losses[0].message.contains(text), "{}", losses[0].message);
+        assert!(losses[0].message.contains("(DR-4360)."));
+    }
+    // A mapped frame decodes without the note.
+    let (bytes, scope, _) = fixture(
+        &compact_carrier(2, TRANSFORM),
+        57,
+        Form {
+            tail: 77,
+            ..SHIFTED_MATRIX
+        },
     );
-    assert_eq!(construction.carrier_record_index, 10);
-    assert_eq!(construction.neutron_role, ROLE);
-    assert_eq!(
-        construction.transform_offset(),
-        Some(u64_from_index(scope_at + shifted_transform))
-    );
-    assert_eq!(
-        construction.carrier_transform_offset(),
-        Some(u64_from_index(header_length()))
-    );
+    let (decoded, losses) = charged(&bytes, &scope);
+    assert!(decoded && losses.is_empty());
+    for (marked, matrix, carrier_matrix, text) in [
+        (true, true, Some(TRANSFORM), "the 588-byte typed Component Insert frame is read as the 584-byte typed frame; its marked head is assumed"),
+        (false, false, None, "the 456-byte typed Component Insert frame is read as the 584-byte typed frame; its identity placement is assumed"),
+        (true, false, None, "the 460-byte typed Component Insert frame is read as the 584-byte typed frame; its marked head and identity placement is assumed"),
+    ] {
+        let (bytes, scope) = typed_fixture(marked, matrix, carrier_matrix, 30);
+        let (decoded, losses) = charged(&bytes, &scope);
+        assert!(decoded);
+        assert!(losses[0].message.contains(text), "{}", losses[0].message);
+        assert!(losses[0].message.contains("(DR-4360A)."));
+    }
 }
 
 #[test]
@@ -376,59 +634,6 @@ fn tail_form_frames_name_the_relation_of_their_tail_generation() {
     );
     assert!(tail_form(&bytes, &scope).is_none());
     let (bytes, scope, _) = fixture(&shifted_matrix_carrier(), 58, SHIFTED_MATRIX);
-    assert!(tail_form(&bytes, &scope).is_none());
-}
-
-#[test]
-fn mapped_and_unframed_tails_have_no_tail_form_reading() {
-    let carrier = compact_carrier(2, TRANSFORM);
-    // The 393-byte frame is in the map: its exact reading alone applies.
-    let mapped = Form {
-        tail: 77,
-        ..SHIFTED_MATRIX
-    };
-    let (bytes, scope, _) = fixture(&carrier, 57, mapped);
-    assert!(exact(&bytes, &scope).is_some());
-    assert!(tail_form(&bytes, &scope).is_none());
-    // A tail length that no fixed scope tail has.
-    for tail in [72, 80, 86, 90] {
-        let (bytes, scope, _) = fixture(
-            &carrier,
-            57,
-            Form {
-                tail,
-                ..SHIFTED_MATRIX
-            },
-        );
-        assert!(tail_form(&bytes, &scope).is_none(), "tail {tail}");
-    }
-    // The marked matrix prologue with the 77-byte tail is the 389-byte frame
-    // of the map, whatever its class pair, and the fourteen-zero matrix
-    // prologue with the 77-byte tail under that frame's class pair is not
-    // read as another frame either.
-    for (head, class_tag, paired) in [
-        (Head::Marked, *b"388", "260"),
-        (Head::FourteenZero, *b"414", "264"),
-    ] {
-        let (bytes, mut scope, _) = fixture(
-            &carrier,
-            57,
-            Form {
-                head,
-                tail: 77,
-                class_tag,
-                ..SHIFTED_MATRIX
-            },
-        );
-        scope.paired_class_tag = paired.to_owned().try_into().unwrap();
-        assert!(tail_form(&bytes, &scope).is_none(), "{paired}");
-    }
-    // A labeled scope.
-    let (bytes, mut scope, _) = fixture(&carrier, 57, SHIFTED_MATRIX);
-    scope.label = Some(crate::records::identity::Located {
-        value: "Insert".to_owned(),
-        offset: 0,
-    });
     assert!(tail_form(&bytes, &scope).is_none());
 }
 
@@ -467,198 +672,6 @@ fn tail_form_prologue_reads_from_its_bytes() {
     for end in [scope_at + 30, scope_at + 100, scope_at + 250] {
         assert!(tail_form(&bytes[..end], &scope).is_none(), "end {end}");
     }
-}
-
-/// A class-`334` carrier: the component identity, the direct UTF-16 role
-/// with its URN suffix, the ten-byte discriminator tail and a second
-/// identity.
-fn class_334_carrier() -> Vec<u8> {
-    use crate::layout::component_insert_carrier_334_prefix as carrier;
-    let mut bytes = Vec::new();
-    header(&mut bytes, *b"334", 10);
-    bytes.resize(carrier::COMPONENT_IDENTITY, 0);
-    bytes.extend(crate::bytes::lp_utf16_bytes("11111111-2222-3333-4444-555555555555").unwrap());
-    bytes.resize(carrier::NEUTRON_ROLE, 0);
-    bytes.extend(
-        format!("{ROLE}_urn:x")
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes),
-    );
-    bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0, 1, 0, 0, 0]);
-    bytes.extend(crate::bytes::lp_utf16_bytes("66666666-7777-8888-9999-aaaaaaaaaaaa").unwrap());
-    bytes
-}
-
-/// A ten-zero matrix scope with the 76-byte tail under the class pair
-/// `283` / `262`, whose relation names a class-`334` carrier: the 385- and
-/// 395-byte frames both decode it.
-fn agreeing_fixture() -> (Vec<u8>, DesignParameterScope) {
-    let (mut bytes, mut scope, _) = fixture(
-        &class_334_carrier(),
-        57,
-        Form {
-            head: Head::TenZero,
-            matrix: true,
-            tail: 76,
-            class_tag: *b"283",
-        },
-    );
-    scope.paired_class_tag = "262".to_owned().try_into().unwrap();
-    let ordinal_at = usize::try_from(scope.feature_ordinal_offset()).unwrap();
-    // The 385-byte frame reads the preceding history-state identity at tail
-    // offset 31.
-    bytes[ordinal_at + 31..ordinal_at + 35].copy_from_slice(&u32::MAX.to_le_bytes());
-    (bytes, scope)
-}
-
-#[test]
-fn tail_form_reading_takes_the_construction_that_every_decoding_frame_gives() {
-    let (bytes, scope) = agreeing_fixture();
-    assert_eq!(scope.canonical_name_frame_length(), Some(384));
-    assert!(exact(&bytes, &scope).is_none());
-    let (construction, form) = tail_form(&bytes, &scope).expect("agreeing frames");
-    assert_eq!(
-        form,
-        FrameFormReading::Tail {
-            read: vec![385, 395],
-            candidates: vec![385, 395]
-        }
-    );
-    assert_eq!(construction.neutron_role, format!("{ROLE}_urn:x"));
-    assert_eq!(construction.carrier_transform_offset(), None);
-}
-
-#[test]
-fn shared_head_prologues_read_only_the_frames_both_heads_have() {
-    // The fourteen-zero and the marked identity prologues have one length;
-    // with the 76-byte tail the frame both heads have is the 261-byte frame.
-    let identity = Form {
-        head: Head::FourteenZero,
-        matrix: false,
-        tail: 76,
-        class_tag: *b"388",
-    };
-    let (bytes, scope, _) = fixture(&identity_carrier(), 57, identity);
-    assert_eq!(scope.canonical_name_frame_length(), Some(260));
-    let (construction, form) = tail_form(&bytes, &scope).expect("tail-form insert");
-    assert_eq!(
-        form,
-        FrameFormReading::Tail {
-            read: vec![261],
-            candidates: vec![261]
-        }
-    );
-    assert_eq!(construction.neutron_role, ROLE);
-    assert_eq!(construction.transform_offset(), None);
-    // Class `296` keeps the 261-byte frame for its compact generation.
-    let (bytes, scope, _) = fixture(
-        &identity_carrier(),
-        57,
-        Form {
-            class_tag: *b"296",
-            ..identity
-        },
-    );
-    assert!(tail_form(&bytes, &scope).is_none());
-    // With the 78-byte tail the fourteen-zero head maps to the 88-byte tail
-    // and the marked head to none, so no frame is shared: neither the
-    // identity nor the matrix prologue is read.
-    for matrix in [false, true] {
-        let (bytes, scope, _) = fixture(
-            &identity_carrier(),
-            58,
-            Form {
-                matrix,
-                tail: 78,
-                ..identity
-            },
-        );
-        assert!(tail_form(&bytes, &scope).is_none(), "matrix {matrix}");
-    }
-}
-
-#[test]
-fn frames_that_decode_to_different_constructions_give_none() {
-    let construction = |role: &str| {
-        crate::records::feature::assembly_features::DesignComponentInsertConstruction {
-            relation_record_index: 20,
-            carrier_record_index: 10,
-            occurrence_identity: Some(IDENTITY),
-            neutron_role: role.to_owned(),
-            neutron_role_offset: 15,
-            occurrence_key: None,
-            placement: None,
-        }
-    };
-    let (agreed, forms) = super::super::agreeing_construction(vec![
-        (construction(ROLE), 261),
-        (construction(ROLE), 271),
-    ])
-    .expect("equal constructions");
-    assert_eq!(agreed, construction(ROLE));
-    assert_eq!(forms, [261, 271]);
-    assert!(super::super::agreeing_construction(vec![
-        (construction(ROLE), 261),
-        (construction("other-role"), 271),
-    ])
-    .is_none());
-    assert!(super::super::agreeing_construction(Vec::new()).is_none());
-}
-
-#[test]
-fn marked_and_ten_zero_prologues_select_their_own_mapped_frames() {
-    // The marked identity prologue with the 87-byte tail stays unread: the
-    // fourteen-zero head of the same prologue length has a frame of the map
-    // with that tail (271). The ten-zero matrix prologue with the 76-byte tail
-    // maps to the 385- and 395-byte frames; only the 395-byte frame closes
-    // outside the class-`283` generation.
-    let (bytes, scope, _) = fixture(
-        &identity_carrier(),
-        57,
-        Form {
-            head: Head::Marked,
-            matrix: false,
-            tail: 87,
-            class_tag: *b"388",
-        },
-    );
-    assert_eq!(scope.canonical_name_frame_length(), Some(271));
-    assert!(exact(&bytes, &scope).is_none());
-    assert!(tail_form(&bytes, &scope).is_none());
-    let carrier = generic_carrier();
-    let (bytes, scope, scope_at) = fixture(
-        &carrier,
-        57,
-        Form {
-            head: Head::TenZero,
-            matrix: true,
-            tail: 76,
-            class_tag: *b"388",
-        },
-    );
-    assert_eq!(scope.canonical_name_frame_length(), Some(384));
-    assert!(exact(&bytes, &scope).is_none());
-    let (construction, form) = tail_form(&bytes, &scope).expect("tail-form insert");
-    assert_eq!(
-        form,
-        FrameFormReading::Tail {
-            read: vec![395],
-            candidates: vec![385, 395]
-        }
-    );
-    assert_eq!(construction.neutron_role, ROLE);
-    let role_at = header_length() + 4;
-    assert_eq!(construction.neutron_role_offset, u64_from_index(role_at));
-    assert_eq!(
-        construction.transform_offset(),
-        Some(u64_from_index(
-            scope_at + crate::layout::component_insert_scope_283_262_385::TRANSFORM
-        ))
-    );
-    assert_eq!(
-        construction.carrier_transform_offset(),
-        Some(u64_from_index(role_at - 4 + LP_ROLE_LENGTH + 2))
-    );
 }
 
 /// A repeated-target carrier that stores `carrier_matrix`, the typed 177-byte
@@ -711,60 +724,6 @@ fn typed_fixture(
 }
 
 #[test]
-fn typed_prologue_variants_read_as_the_typed_frame() {
-    // The marked head with the matrix placement is the 588-byte frame.
-    let (bytes, scope) = typed_fixture(true, true, Some(TRANSFORM), 30);
-    assert_eq!(scope.canonical_name_frame_length(), Some(588));
-    assert!(exact(&bytes, &scope).is_none());
-    let (construction, form) = tail_form(&bytes, &scope).expect("typed marked insert");
-    assert_eq!(
-        form,
-        FrameFormReading::TypedPrologue {
-            marked: true,
-            identity: false
-        }
-    );
-    assert_eq!(construction.relation_record_index, 20);
-    assert_eq!(construction.carrier_record_index, 10);
-    assert_eq!(construction.occurrence_identity, Some(IDENTITY));
-    assert_eq!(construction.neutron_role, ROLE);
-    assert_eq!(*construction.transform(), TRANSFORM.try_into().unwrap());
-    assert!(construction.carrier_transform_offset().is_some());
-    // The ten-zero head with the identity placement is the 456-byte frame.
-    let (bytes, scope) = typed_fixture(false, false, None, 30);
-    assert_eq!(scope.canonical_name_frame_length(), Some(456));
-    let (construction, form) = tail_form(&bytes, &scope).expect("typed identity insert");
-    assert_eq!(
-        form,
-        FrameFormReading::TypedPrologue {
-            marked: false,
-            identity: true
-        }
-    );
-    assert_eq!(construction.neutron_role, ROLE);
-    assert_eq!(construction.transform_offset(), None);
-    assert_eq!(construction.carrier_transform_offset(), None);
-    // The marked head with the identity placement is the 460-byte frame.
-    let (bytes, scope) = typed_fixture(true, false, None, 30);
-    assert_eq!(scope.canonical_name_frame_length(), Some(460));
-    let (construction, form) = tail_form(&bytes, &scope).expect("typed marked identity insert");
-    assert_eq!(
-        form,
-        FrameFormReading::TypedPrologue {
-            marked: true,
-            identity: true
-        }
-    );
-    assert_eq!(construction.occurrence_identity, Some(IDENTITY));
-    assert_eq!(construction.transform_offset(), None);
-    // The documented 584-byte frame keeps its exact reading.
-    let (bytes, scope) = typed_fixture(false, true, Some(TRANSFORM), 30);
-    assert_eq!(scope.canonical_name_frame_length(), Some(584));
-    assert!(exact(&bytes, &scope).is_some());
-    assert!(tail_form(&bytes, &scope).is_none());
-}
-
-#[test]
 fn typed_prologue_variants_need_the_typed_relation_of_the_scope() {
     // The relation names another scope.
     let (bytes, scope) = typed_fixture(true, true, Some(TRANSFORM), 31);
@@ -792,100 +751,7 @@ fn charged(
 }
 
 #[test]
-fn a_tail_form_construction_charges_the_frame_form_loss() {
-    let carrier = compact_carrier(2, TRANSFORM);
-    let (bytes, scope, _) = fixture(&carrier, 57, SHIFTED_MATRIX);
-    let (decoded, losses) = charged(&bytes, &scope);
-    assert!(decoded);
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>(),
-        [crate::loss::F3dLossCode::FeatureComponentInsertFrameFormAssumed.kind()]
-    );
-    assert!(losses[0].message.contains(&scope.id));
-    assert!(losses[0].message.contains("403-byte"));
-    assert!(losses[0].message.contains("393-byte"));
-    // The mapped frame decodes without the loss.
-    let (bytes, scope, _) = fixture(
-        &carrier,
-        57,
-        Form {
-            tail: 77,
-            ..SHIFTED_MATRIX
-        },
-    );
-    let (decoded, losses) = charged(&bytes, &scope);
-    assert!(decoded && losses.is_empty());
-    // A frame that neither reading decodes charges nothing here.
-    let (bytes, scope, _) = fixture(&shifted_matrix_carrier(), 58, SHIFTED_MATRIX);
-    let (decoded, losses) = charged(&bytes, &scope);
-    assert!(!decoded && losses.is_empty());
-    // Two agreeing frames: the note names both.
-    let (bytes, scope) = agreeing_fixture();
-    let (decoded, losses) = charged(&bytes, &scope);
-    assert!(decoded);
-    assert!(losses[0]
-        .message
-        .contains("read as the 385- and 395-byte frames;"));
-    // A ten-zero matrix frame with the 76-byte tail outside the class-283
-    // generation: one of the two candidates decodes.
-    let (bytes, scope, _) = fixture(
-        &generic_carrier(),
-        57,
-        Form {
-            head: Head::TenZero,
-            matrix: true,
-            tail: 76,
-            class_tag: *b"388",
-        },
-    );
-    let (decoded, losses) = charged(&bytes, &scope);
-    assert!(decoded);
-    assert!(losses[0]
-        .message
-        .contains("384-byte Component Insert frame is read as the 395-byte frame;"));
-    assert!(losses[0]
-        .message
-        .contains("are the 385- and 395-byte frames;"));
-    assert!(losses[0].message.contains("scope tail"));
-}
-
-#[test]
-fn a_typed_prologue_construction_charges_the_prologue_assumption() {
-    for (marked, matrix, carrier_matrix, variant) in [
-        (true, true, Some(TRANSFORM), "its marked head is"),
-        (false, false, None, "its identity placement is"),
-        (
-            true,
-            false,
-            None,
-            "its marked head and identity placement is",
-        ),
-    ] {
-        let (bytes, scope) = typed_fixture(marked, matrix, carrier_matrix, 30);
-        let (decoded, losses) = charged(&bytes, &scope);
-        assert!(decoded, "{variant}");
-        assert_eq!(
-            losses
-                .iter()
-                .map(|loss| loss.code.clone())
-                .collect::<Vec<_>>(),
-            [crate::loss::F3dLossCode::FeatureComponentInsertFrameFormAssumed.kind()]
-        );
-        assert!(losses[0].message.contains(variant), "{variant}");
-        assert!(losses[0].message.contains("584-byte typed frame"));
-        assert!(losses[0].message.contains("DR-4360A"));
-        assert!(!losses[0].message.contains("scope tail"));
-    }
-}
-
-#[test]
 fn a_typed_identity_scope_whose_carrier_stores_a_matrix_has_no_construction() {
-    // The scope stores `01 01`; the carrier stores flag `0` and a matrix,
-    // the identity or another one. Main reads no such scope; a carrier that
-    // stores a pose of its own is the moved insert of another reading.
     let identity_matrix = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -989,151 +855,6 @@ fn paired_frame_rejected(
 }
 
 #[test]
-fn tail_form_constructions_validate_as_the_frame_they_are_read_as() {
-    let compact = compact_carrier(2, TRANSFORM);
-    let identity = Form {
-        head: Head::FourteenZero,
-        matrix: false,
-        tail: 76,
-        class_tag: *b"388",
-    };
-    let shifted_identity = Form {
-        head: Head::MarkedShifted,
-        ..identity
-    };
-    let matrix_76 = |head| Form {
-        head,
-        tail: 76,
-        ..SHIFTED_MATRIX
-    };
-    for (carrier, relation_length, form, read) in [
-        (compact.clone(), 57, SHIFTED_MATRIX, 393),
-        (compact.clone(), 57, matrix_76(Head::MarkedShifted), 393),
-        (compact.clone(), 57, matrix_76(Head::FourteenZero), 399),
-        (generic_carrier(), 57, matrix_76(Head::Marked), 399),
-        (generic_carrier(), 57, matrix_76(Head::TenZero), 395),
-        (
-            shifted_matrix_carrier(),
-            58,
-            Form {
-                tail: 78,
-                ..SHIFTED_MATRIX
-            },
-            404,
-        ),
-        (identity_carrier(), 57, identity, 261),
-        (identity_carrier(), 57, shifted_identity, 275),
-        (
-            identity_carrier(),
-            57,
-            Form {
-                tail: 77,
-                ..shifted_identity
-            },
-            275,
-        ),
-        (
-            crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, 10),
-            58,
-            Form {
-                tail: 78,
-                ..shifted_identity
-            },
-            276,
-        ),
-    ] {
-        let relation_at = u64_from_index(carrier.len());
-        let (bytes, scope, _) = fixture(&carrier, relation_length, form);
-        let (construction, reading) = tail_form(&bytes, &scope).expect("tail-form insert");
-        let FrameFormReading::Tail { read: forms, .. } = &reading else {
-            panic!("{reading:?}");
-        };
-        assert_eq!(forms, &[read]);
-        assert!(
-            !paired_frame_rejected(scope.clone(), construction, relation_at),
-            "{reading:?}"
-        );
-        // The same scope with the scope matrix one byte away is refused.
-        if let Some((mut moved, _)) = tail_form(&bytes, &scope) {
-            if let Some(placement) = moved.placement.as_mut() {
-                placement.scope.offset += 1;
-                assert!(
-                    paired_frame_rejected(scope, moved, relation_at),
-                    "{reading:?}"
-                );
-            }
-        }
-    }
-    // Two agreeing frames: the construction validates as the 385-byte frame.
-    let (bytes, scope) = agreeing_fixture();
-    let (construction, _) = tail_form(&bytes, &scope).expect("agreeing frames");
-    assert!(!paired_frame_rejected(
-        scope,
-        construction,
-        u64_from_index(class_334_carrier().len())
-    ));
-    // An identity construction on a 260-byte scope whose class keeps the
-    // 261-byte frame for its compact generation is refused, as on a scope
-    // whose tail no frame shares.
-    let (bytes, scope, _) = fixture(&identity_carrier(), 57, identity);
-    let relation_at = u64_from_index(identity_carrier().len());
-    for (class_tag, tail) in [("296", 76), ("388", 72)] {
-        let (construction, _) = tail_form(&bytes, &scope).expect("tail-form insert");
-        let mut other = scope.clone();
-        other.class_tag = class_tag.to_owned().try_into().unwrap();
-        if tail != 76 {
-            let (other_bytes, other_scope, _) =
-                fixture(&identity_carrier(), 57, Form { tail, ..identity });
-            assert!(tail_form(&other_bytes, &other_scope).is_none());
-            other = other_scope;
-        }
-        assert!(
-            paired_frame_rejected(other, construction, relation_at),
-            "{class_tag} {tail}"
-        );
-    }
-    for (marked, matrix, carrier_matrix) in [
-        (true, true, Some(TRANSFORM)),
-        (false, false, None),
-        (true, false, None),
-    ] {
-        let (bytes, scope) = typed_fixture(marked, matrix, carrier_matrix, 30);
-        let relation_at = usize::try_from(scope.byte_offset()).unwrap() - 177 - 11;
-        let (construction, reading) = tail_form(&bytes, &scope).expect("typed insert");
-        assert!(
-            !paired_frame_rejected(scope.clone(), construction, u64_from_index(relation_at)),
-            "{reading:?}"
-        );
-        if matrix {
-            let (mut moved, _) = tail_form(&bytes, &scope).unwrap();
-            moved.placement.as_mut().unwrap().scope.offset -= 4;
-            assert!(paired_frame_rejected(
-                scope,
-                moved,
-                u64_from_index(relation_at)
-            ));
-        }
-    }
-    // A typed matrix scope, documented or with the marked head, whose
-    // construction states no placement is refused.
-    for marked in [false, true] {
-        let (bytes, scope) = typed_fixture(marked, true, Some(TRANSFORM), 30);
-        let relation_at = usize::try_from(scope.byte_offset()).unwrap() - 177 - 11;
-        let read = if marked {
-            tail_form(&bytes, &scope).map(|(construction, _)| construction)
-        } else {
-            exact(&bytes, &scope)
-        };
-        let mut construction = read.expect("typed insert");
-        construction.placement = None;
-        assert!(
-            paired_frame_rejected(scope, construction, u64_from_index(relation_at)),
-            "marked {marked}"
-        );
-    }
-}
-
-#[test]
 fn a_404_byte_reading_with_two_carrier_placements_has_no_construction() {
     let form = Form {
         tail: 78,
@@ -1161,4 +882,26 @@ fn a_404_byte_reading_with_two_carrier_placements_has_no_construction() {
     }
     let (bytes, scope, _) = fixture(&shifted_matrix_carrier(), 58, form);
     assert!(tail_form(&bytes, &scope).is_some());
+}
+
+#[test]
+fn a_labeled_scope_or_another_tail_length_is_not_read() {
+    let carrier = compact_carrier(2, TRANSFORM);
+    for tail in [72, 80, 86, 90] {
+        let (bytes, scope, _) = fixture(
+            &carrier,
+            57,
+            Form {
+                tail,
+                ..SHIFTED_MATRIX
+            },
+        );
+        assert!(tail_form(&bytes, &scope).is_none(), "tail {tail}");
+    }
+    let (bytes, mut scope, _) = fixture(&carrier, 57, SHIFTED_MATRIX);
+    scope.label = Some(crate::records::identity::Located {
+        value: "Insert".to_owned(),
+        offset: 0,
+    });
+    assert!(tail_form(&bytes, &scope).is_none());
 }
