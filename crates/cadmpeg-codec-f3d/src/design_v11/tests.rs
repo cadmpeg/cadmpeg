@@ -18,7 +18,8 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
 use crate::records::entity_header::{
-    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, SegmentType, SegmentTypeData,
+    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, DesignTimelineItemTail, SegmentType,
+    SegmentTypeData,
 };
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,

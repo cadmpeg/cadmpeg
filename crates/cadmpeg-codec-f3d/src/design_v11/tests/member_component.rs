@@ -149,7 +149,7 @@ fn a_group_scope_excludes_unreachable_member_bodies() {
             "member.f3d@",
             vec![feature],
             &[],
-            &HashMap::default(),
+            (&HashMap::default(), &HashMap::default()),
             &mut projected,
             &mut Vec::new(),
         )
@@ -195,7 +195,7 @@ fn a_group_scope_with_its_own_bodies_is_retained() {
             "",
             Vec::new(),
             &[],
-            &HashMap::default(),
+            (&HashMap::default(), &HashMap::default()),
             &mut projected,
             &mut Vec::new(),
         )
@@ -255,7 +255,7 @@ fn a_root_group_excludes_unplaced_member_bodies() {
             "",
             vec![feature],
             &[],
-            &HashMap::default(),
+            (&HashMap::default(), &HashMap::default()),
             &mut projected,
             &mut Vec::new(),
         )
@@ -330,6 +330,7 @@ fn a_feature_of_the_only_component_names_the_root_definition() {
         context_uuid_offset: 0,
         name: None,
         name_offset: None,
+        body_context: None,
     };
     let document = Some(crate::records::feature::owner::DesignScopeOwner::Document);
     for (spaces, product_owner, expected) in [

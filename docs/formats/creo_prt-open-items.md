@@ -1186,10 +1186,12 @@ class-200 entries and a source-less class-200 cylinder entry outside the defined
 four-entry circular forms?
 
 **Known.** `creo_prt.md` §6 defines the general cap-pair rule with unique
-source-less class-204 and class-203 entries and populated source identifiers on
-every remaining class-200 entry. The separate circular forms define exactly four
-entries. Placed cap planes and a materialized cylinder do not select the current
-source profile in a table outside those forms.
+source-less class-204 and class-203 entries and populated source identifiers
+on every remaining class-200 entry. The separate circular forms define exactly
+four entries. Placed cap planes and a materialized cylinder do not select the
+current source profile in a table outside those forms. In the two-cap table
+with one source-less class-200 cylinder entry, the decoder infers the circle
+profile by elimination and reports `creo/feature.sweep-profile-inferred`.
 
 **Need.** Define current profile selection and the source-profile and cap-use
 roles of all entries before deriving an operation span from the cap pair.

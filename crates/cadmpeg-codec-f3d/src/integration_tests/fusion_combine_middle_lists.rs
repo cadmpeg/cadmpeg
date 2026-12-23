@@ -8,6 +8,10 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
+use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+use crate::test_support::body_map_fixture::f3d_with_empty_model_maps;
+use crate::test_support::history_stream::DesignScale;
+use crate::test_support::native_fixture::{decode_full, f3d_native};
 use crate::F3dCodec;
 
 /// The native operation of the one Combine scope of a corpus file and the
@@ -131,4 +135,106 @@ fn a_companion_consumes_the_tool_from_another_component() {
     let tools = tool_nodes(&operation);
     assert_eq!(tools.len(), 2);
     assert_eq!(records(&operation["consumed_body_nodes"]), tools[1..]);
+}
+
+#[test]
+fn a_tool_of_another_component_is_valid_beside_a_document_that_keeps_its_history_rows() {
+    let part = include_bytes!("../../../../corpus/f3d/combine_cross_component.f3d");
+    // Every body of this member is consumed: its body maps name none, and its
+    // BREP stream holds a history.
+    let consumed = f3d_with_empty_model_maps(
+        &DesignScale {
+            states: 4,
+            bodies: 4,
+            faces_per_body: 1,
+            updates_per_state: 1,
+        }
+        .history_smbh(),
+        &[],
+    );
+    let root = f3d_without_brep(
+        "assembly-design",
+        "root.f3d",
+        &[("part.f3d", XREF_ROLE), ("consumed.f3d", XREF_ROLE)],
+    );
+    let archive = f3z_archive(
+        "root.f3d",
+        &[
+            ("root.f3d", &root),
+            ("part.f3d", part),
+            ("consumed.f3d", &consumed),
+        ],
+    );
+    let decoded = decode_full(&archive);
+    let ir = decoded.ir();
+    let native = f3d_native(ir);
+    let scope_of = |finalized: bool| {
+        native
+            .asm_histories
+            .iter()
+            .filter(|history| {
+                crate::history::projection_was_finalized(std::slice::from_ref(*history))
+                    == finalized
+            })
+            .map(|history| crate::ids::document_prefix(&history.id))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let tool = native
+        .design_body_recipe_operands
+        .iter()
+        .find(|operand| operand.component_body.is_some())
+        .expect("a tool of another component");
+    let document = crate::ids::document_prefix(&tool.id);
+    assert!(scope_of(true).contains(document));
+    assert!(!scope_of(false).is_empty() && !scope_of(false).contains(document));
+    let findings = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, ir).expect("validate the native namespace")
+    });
+    let invalid = findings
+        .iter()
+        .filter(|finding| {
+            [
+                "Fusion Design body recipe operand has an invalid nested frame",
+                "Fusion native namespace does not match the expected arena shape",
+            ]
+            .contains(&finding.message.as_str())
+        })
+        .collect::<Vec<_>>();
+    assert!(invalid.is_empty(), "{invalid:#?}");
+}
+
+#[test]
+fn a_tool_of_another_component_is_the_body_of_that_component() {
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(include_bytes!(
+                "../../../../corpus/f3d/combine_cross_component.f3d"
+            )),
+            &DecodeOptions::default(),
+        )
+        .expect("decode the corpus file");
+    let ir = json::to_value(result.ir()).expect("serialize the IR");
+    let combine = ir["design"]["features"]
+        .as_array()
+        .expect("feature list")
+        .iter()
+        .map(|feature| &feature["definition"]["operation"])
+        .find(|operation| operation["kind"] == "combine")
+        .expect("Combine feature");
+    let bodies = |selection: &Value| {
+        selection["picks"]["value"]
+            .as_array()
+            .expect("named picks")
+            .iter()
+            .map(|pick| pick["resolved"][0]["value"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let body = |source: &str, slot: u32| Some(format!("f3d:brep/{source}.smbh/brep:entity#{slot}"));
+    let owner = "c548ae2f-94c4-48bb-82e7-5f304c03ef04";
+    let other = "446a790a-1e84-41f0-a934-69a400866998";
+    assert_eq!(bodies(&combine["value"]["target"]), [body(owner, 1)]);
+    assert_eq!(
+        bodies(&combine["value"]["tools"]),
+        [body(other, 1), body(owner, 2)]
+    );
 }
