@@ -215,6 +215,14 @@ fn a_cut_and_paste_links_the_moved_body_to_its_source() {
     let origin = &stored["origin"];
     assert_eq!(origin["kind"], "linked");
     assert_eq!(pick_records(&origin["source"]), [vec![moved.source.value]]);
+    let after = &wire["design"]["scopes"][0]["current"][0]["at"];
+    assert_eq!(after["value"]["value"], paste["id"]);
+    let state = rows(&wire["design"]["evaluations"])
+        .iter()
+        .find(|evaluation| evaluation["of"]["value"] == *after)
+        .expect("the state after the paste");
+    assert_eq!(state["content"]["base"]["kind"], "current");
+    assert_eq!(state["content"]["base"]["value"], *after);
     let link = result
         .ir()
         .design
