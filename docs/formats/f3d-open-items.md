@@ -1649,9 +1649,9 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** Is the component that the owner collection of a scope names the component of the feature for every scope kind?
 
-**Known.** `f3d.md` "Owner of a scope" gives the reference. The kinds `Arrange`, `As-built`, `Assemble`, `Base Feature`, `C-Pattern`, `Chamfer`, `CoilPrimitive`, `Combine`, `CopyPaste`, `CopyPasteBodies`, `CutPaste`, `CutPasteBodies`, `DeleteFace`, `Draft`, `Extrude`, `Fillet`, `GeometricRelationship`, `JointOrigin`, `Loft`, `Mirror`, `MotionLink`, `Move`, `OffsetFaces`, `Pipe`, `R-Pattern`, `RemoveBody`, `Revolve`, `Sketch`, `Split`, `Sweep`, `Thread` and `WorkPlane` have that component. The decoder applies the rule to every kind. For another kind, it charges `scope.owner-kind-assumed` where the last component stored before the scope is a different one.
+**Known.** `f3d.md` "Owner of a scope" gives the reference. The kinds `Arrange`, `As-built`, `Assemble`, `Base Feature`, `C-Pattern`, `Chamfer`, `CoilPrimitive`, `Combine`, `CopyPaste`, `CopyPasteBodies`, `CutPaste`, `CutPasteBodies`, `DeleteFace`, `Draft`, `Extrude`, `Fillet`, `GeometricRelationship`, `JointOrigin`, `Loft`, `Mirror`, `MotionLink`, `Move`, `OffsetFaces`, `Pipe`, `R-Pattern`, `RemoveBody`, `Revolve`, `Sketch`, `Split`, `Sweep`, `Thread` and `WorkPlane` have that component. The decoder applies the rule to every kind. For another kind, it charges `scope.owner-kind-assumed` where the last component stored before the scope is a different one, or where an output body of the feature is not a body of that component.
 
-**Need.** The parent component of features of the other kinds, in designs where another component is stored last before the scope.
+**Need.** The parent component of features of the other kinds, in designs where another component is stored last before the scope, or holds the output bodies.
 
 **Conflict.** None.
 

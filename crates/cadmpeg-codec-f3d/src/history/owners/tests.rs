@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::design::test_support::{placed_sketch, synthetic_feature_timelines};
+use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
 use crate::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_core::serde_erase::json;
@@ -394,6 +395,93 @@ fn the_stored_owner_of_an_unsettled_kind_is_charged() {
         assert!(losses
             .iter()
             .all(|loss| loss.code == F3dLossCode::ScopeOwnerKindAssumed.kind()));
+    }
+}
+
+/// The stored owner of a kind without a settled owner is charged where the
+/// position agrees with it and an output body lies in another component, or in
+/// none that its records admit.
+#[test]
+fn the_stored_owner_of_an_unsettled_kind_with_foreign_outputs_is_charged() {
+    let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
+    for (kind, outputs, charged) in [
+        (DesignFeatureKind::Web, &[Some(1)][..], 1),
+        (DesignFeatureKind::Web, &[Some(0), Some(1)][..], 1),
+        (DesignFeatureKind::Web, &[None][..], 1),
+        (DesignFeatureKind::Web, &[Some(0)][..], 0),
+        (DesignFeatureKind::Extrude, &[Some(1)][..], 0),
+    ] {
+        let mut document = Document::new([(20, kind.clone())]);
+        for (at, definition) in outputs.iter().enumerate() {
+            let body = body(&format!("output-{at}"));
+            document.scope(20).output_bodies.push(body.clone());
+            match definition {
+                Some(definition) => document.definitions[*definition].bodies.push(body),
+                None => document
+                    .native
+                    .design_body_bindings
+                    .push(unadmitted_binding(&body, 0)),
+            }
+        }
+        let id = document.scope(20).id.clone();
+        document.components.insert(id, Some(10));
+        assert_eq!(document.owner(20), Some(0), "{kind:?} {outputs:?}");
+        let (owned, losses) = document.read();
+        assert_eq!(document.feature(&owned, 20).outputs.len(), outputs.len());
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            vec![assumed.clone(); charged],
+            "{kind:?} {outputs:?}"
+        );
+    }
+}
+
+/// A linked Reverse Normal scope stays in the component that it names. It keeps
+/// the bodies of that component, and every body where it names none of them or
+/// where the component of one is unadmitted.
+#[test]
+fn a_linked_reverse_normal_keeps_its_stored_owner() {
+    let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
+    let unresolved = F3dLossCode::ScopeOutputOwnerUnresolved.kind();
+    let mismatch = F3dLossCode::ScopeOutputOwnerMismatch.kind();
+    for (outputs, kept, codes) in [
+        (&[Some(0), Some(1)][..], 1, vec![assumed.clone(), mismatch]),
+        (&[Some(0), None][..], 2, vec![assumed.clone(), unresolved]),
+        (&[Some(1)][..], 1, vec![assumed.clone()]),
+        (&[None][..], 1, vec![assumed]),
+        (&[Some(0)][..], 1, vec![]),
+    ] {
+        let mut document = Document::new([(20, DesignFeatureKind::ReverseNormal)]);
+        let operation = crate::test_support::reverse_normal::linked(
+            20,
+            Some("33333333-3333-4333-8333-333333333333"),
+        );
+        let DesignScopePayloadMut::ReverseNormal(slot) = document.scope(20).payload_mut() else {
+            panic!("a Reverse Normal scope")
+        };
+        *slot = operation.reverse_normal_operation().cloned();
+        for (at, definition) in outputs.iter().enumerate() {
+            let body = body(&format!("output-{at}"));
+            document.scope(20).output_bodies.push(body.clone());
+            match definition {
+                Some(definition) => document.definitions[*definition].bodies.push(body),
+                None => document
+                    .native
+                    .design_body_bindings
+                    .push(unadmitted_binding(&body, 0)),
+            }
+        }
+        let id = document.scope(20).id.clone();
+        document.components.insert(id, Some(10));
+        let (owned, losses) = document.read();
+        let feature = document.feature(&owned, 20);
+        assert_eq!(feature.owner.as_ref(), Some(&document.definitions[0].id));
+        assert_eq!(feature.outputs.len(), kept, "{outputs:?}");
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            codes,
+            "{outputs:?}"
+        );
     }
 }
 

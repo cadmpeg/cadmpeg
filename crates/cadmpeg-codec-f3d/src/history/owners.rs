@@ -301,7 +301,6 @@ fn read(
             (position, owner)
         })
         .collect::<HashMap<_, _>>();
-    charge_kinds(native, sources, &owners, losses);
     let member_root = crate::ids::archive_product_definition_id();
     let held = sources
         .definitions
@@ -339,6 +338,12 @@ fn read(
                 .or_insert(Some(&definition.id));
         }
     }
+    let bodies_of = |owner: &ProductDefinitionId| {
+        bodies_by_owner
+            .get(owner)
+            .or_else(|| (*owner == member_root).then_some(&unowned))
+    };
+    charge_kinds(native, sources, &features, &owners, bodies_of, losses);
     for (index, feature) in features.iter_mut().enumerate() {
         feature.owner = owners.remove(&feature.scope).flatten();
         let id = &native.design_parameter_scopes[feature.scope].id;
@@ -346,15 +351,13 @@ fn read(
             feature.owner.is_some() && matches!(sources.components.get(id), Some(Some(_)));
         // A feature whose scope states its owner can create and change bodies
         // of other components: they stay its outputs. A linked scope of a
-        // Reverse Normal keeps the bodies of its own component.
+        // Reverse Normal keeps the bodies of its own component where it names
+        // any.
         let linked = native.design_parameter_scopes[feature.scope]
             .reverse_normal_operation()
             .is_some_and(|operation| operation.link.is_some());
-        let filtering = feature.owner.as_ref().filter(|_| !feature.stated || linked);
-        let owned_bodies = filtering.and_then(|owner| {
-            bodies_by_owner
-                .get(owner)
-                .or_else(|| (*owner == member_root).then_some(&unowned))
+        let owned_bodies = feature.owner.as_ref().and_then(bodies_of).filter(|owned| {
+            !feature.stated || linked && feature.outputs.iter().any(|body| owned.contains(body))
         });
         if let Some(owned_bodies) = owned_bodies {
             // The body that an `UnStitch` consumes keeps its output link and
@@ -403,11 +406,16 @@ fn read(
                 feature.owner = Some(holder.clone());
                 moved.push((index, holder));
             } else if outside != 0 && unresolved {
+                let owner = if feature.stated {
+                    "it stays in the component that its scope names, and the component of an output body is unresolved"
+                } else {
+                    feature.owner = None;
+                    "its product ownership is unresolved"
+                };
                 losses.push(F3dLossCode::ScopeOutputOwnerUnresolved.note(format!(
-                    "Feature {} retains all output body links; its product ownership is unresolved because output body membership is unadmitted.",
+                    "Feature {} retains all output body links; {owner} because output body membership is unadmitted.",
                     feature.id
                 )));
-                feature.owner = None;
             } else if outside != 0 {
                 losses.push(F3dLossCode::ScopeOutputOwnerMismatch.note(format!(
                     "Feature {} has {} output body link(s) outside its product definition; those links remain native.",
@@ -501,31 +509,40 @@ fn follow_consumed_inputs(
     }
 }
 
-/// Charge the scopes of `owners` whose owner collection names another component
-/// than the last one stored before them, and whose kind has no settled owner.
-fn charge_kinds(
+/// Charge the scopes of `owners` whose kind has no settled owner, where the owner
+/// collection names another component than the last one stored before the scope,
+/// or than the one of an output body. `bodies_of` gives the bodies of a
+/// definition.
+fn charge_kinds<'a>(
     native: &F3dNative,
     sources: &Sources<'_>,
+    features: &[Owned],
     owners: &HashMap<usize, Option<ProductDefinitionId>>,
+    bodies_of: impl Fn(&ProductDefinitionId) -> Option<&'a BTreeSet<&'a BodyId>>,
     losses: &mut Vec<LossNote>,
 ) {
     let mut kinds = BTreeMap::<&str, usize>::new();
-    for (position, owner) in owners {
-        let scope = &native.design_parameter_scopes[*position];
-        let Some(Some(component)) = sources.components.get(&scope.id) else {
+    for feature in features {
+        let scope = &native.design_parameter_scopes[feature.scope];
+        let (Some(Some(component)), Some(Some(owner))) = (
+            sources.components.get(&scope.id),
+            owners.get(&feature.scope),
+        ) else {
             continue;
         };
-        let stored = ComponentHistoryNamespace::Component(*component);
         let before = ScopeHistoryGraph::component_namespace_at(
             &scope.id,
             scope.record_index,
             &native.design_component_naming_spaces,
         );
-        if owner.is_some()
-            && before != Some(stored)
-            && before != Some(ComponentHistoryNamespace::Aggregate)
-            && !component_context::owner_is_settled(scope)
-        {
+        let elsewhere = before != Some(ComponentHistoryNamespace::Component(*component))
+            && before != Some(ComponentHistoryNamespace::Aggregate);
+        let bodies = bodies_of(owner);
+        let outside = feature.outputs.iter().any(|body| {
+            feature.consumed.as_ref() != Some(body)
+                && bodies.is_none_or(|bodies| !bodies.contains(body))
+        });
+        if (elsewhere || outside) && !component_context::owner_is_settled(scope) {
             *kinds.entry(scope.kind_name()).or_default() += 1;
         }
     }
