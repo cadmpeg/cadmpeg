@@ -76,6 +76,7 @@ pub(crate) mod projected_curve;
 mod rational;
 mod sketch_offset;
 mod spine_rolling_ball;
+pub(crate) mod surface_clearance;
 mod surface_local;
 pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
