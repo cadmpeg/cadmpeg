@@ -1411,6 +1411,12 @@ pub(crate) enum Dress {
     Edges(&'static [([f64; 3], [f64; 3], f64)]),
     /// A `CLSID_JMTopologyProxy` that holds a vertex, in metres.
     Vertex([f64; 3]),
+    /// A `CLSID_JMTopologyProxy` that holds one polynomial spline edge, with
+    /// its poles in metres and its knots.
+    Spline {
+        poles: &'static [[f64; 3]],
+        knots: &'static [f64],
+    },
     /// A `CLSID_JMHolePropData`.
     Props(HoleProps),
 }
@@ -1508,6 +1514,12 @@ fn slotted_document(
                     body: bytes,
                 })
             }
+            Dress::Spline { poles, knots } => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: spline_edge_record(0, poles, knots),
+            }),
             Dress::Vertex(point) => {
                 let mut bytes = proxy_geometry_prefix();
                 for value in point {
@@ -1561,6 +1573,9 @@ pub(crate) mod pattern_profile;
 pub(crate) mod sweep;
 
 pub(crate) mod loft;
+
+mod spline_edge;
+pub(crate) use spline_edge::spline_edge_record;
 
 mod container;
 use container::name;

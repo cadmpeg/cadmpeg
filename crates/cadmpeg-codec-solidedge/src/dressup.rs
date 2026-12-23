@@ -39,8 +39,9 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::construction;
 use crate::extents::{
     dimension_value, double_slot, is, measure_slot, named, profile_selection, real_at, slot,
-    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
-    MM_PER_M, PART_CLASS, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    DIMENSION_CLASS, DOUBLE_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL,
+    KIND_THROUGH_NEXT, MM_PER_M, PART_CLASS, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
+    SIDE_BOTH,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
@@ -131,6 +132,9 @@ struct Read {
     thread_unread: bool,
     /// The feature states its stored thread depth as a blind length.
     thread_depth_assumed: bool,
+    /// The sets of the round that state the value of a `Double Value Object` as
+    /// their radius.
+    radii_assumed: usize,
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
@@ -611,7 +615,28 @@ fn hole(
         selection_unread: false,
         thread_unread,
         thread_depth_assumed,
+        radii_assumed: 0,
     })
+}
+
+/// The radius that the radius slot of a constant-radius set names, and
+/// whether a `Double Value Object` holds it (§7.3). `None` where the slot
+/// holds `0`.
+fn set_radius(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+) -> Result<Option<(f64, bool)>, String> {
+    let id = slot(object, end, after)?;
+    if id == 0 {
+        return Ok(None);
+    }
+    let (_, class) = named(cluster, types, id, "radius")?;
+    let assumed = class == DOUBLE_CLASS;
+    let value = measure_slot(cluster, types, object, end, after, "radius")?;
+    Ok(Some((value, assumed)))
 }
 
 /// The round of a `JMRoundFunction` feature (§7.3).
@@ -638,6 +663,7 @@ fn round(
     }
     let mut sets = Vec::new();
     let mut selection_unread = false;
+    let mut radii_assumed = 0_usize;
     for k in 0..count {
         let (edges, stated) = edges_of(
             cluster,
@@ -664,8 +690,9 @@ fn round(
         )?;
         let kind = double_slot(cluster, types, object, end, kind_at, "set kind")?;
         let size = if is(kind, SET_CONSTANT_RADIUS) {
-            let radius = dimension_slot(cluster, types, object, end, radius_at, "radius")?
+            let (radius, assumed) = set_radius(cluster, types, object, end, radius_at)?
                 .ok_or_else(|| format!("set {k} has no radius"))?;
+            radii_assumed += usize::from(assumed);
             FilletSize::Radius(length(radius, "radius")?)
         } else if is(kind, SET_VARIABLE_RADIUS) && count == 1 {
             let vertices_at = stride(ROUND_VERTICES_BASE, count, ROUND_VERTICES_PER_SET)?;
@@ -694,6 +721,7 @@ fn round(
         selection_unread,
         thread_unread: false,
         thread_depth_assumed: false,
+        radii_assumed,
     })
 }
 
@@ -760,6 +788,7 @@ fn chamfer(
         selection_unread: !stated || has_reference,
         thread_unread: false,
         thread_depth_assumed: false,
+        radii_assumed: 0,
     })
 }
 
@@ -811,6 +840,7 @@ fn thinwall(
         selection_unread: true,
         thread_unread: false,
         thread_depth_assumed: false,
+        radii_assumed: 0,
     })
 }
 
@@ -830,6 +860,7 @@ pub(crate) fn project(
     let mut selections = 0_usize;
     let mut threads = 0_usize;
     let mut depths = 0_usize;
+    let mut radii = 0_usize;
     for entry in listed {
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
@@ -892,6 +923,7 @@ pub(crate) fn project(
                     selections += usize::from(read.selection_unread);
                     threads += usize::from(read.thread_unread);
                     depths += usize::from(read.thread_depth_assumed);
+                    radii += read.radii_assumed;
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureDressupUnread.note(format!(
@@ -917,6 +949,12 @@ pub(crate) fn project(
         losses.push(SolidEdgeLossCode::FeatureThreadDepthAssumed.note(format!(
             "{depths} tapped hole feature(s) store a thread depth and no known thread depth \
              method; each states the depth as a blind thread length"
+        )));
+    }
+    if radii > 0 {
+        losses.push(SolidEdgeLossCode::FeatureRoundRadiusAssumed.note(format!(
+            "{radii} round set(s) name a double object in place of a dimension in the radius slot; \
+             its value is read as the constant radius of the set"
         )));
     }
 }
