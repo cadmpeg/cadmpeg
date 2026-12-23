@@ -13,6 +13,7 @@ use cadmpeg_core::decode::u64_from_index;
 use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
 use super::axial_assembly::bind_joint_origin_frames_from_assemblies;
+use super::axial_assembly::fill_identity_joint_origins;
 use super::base_feature::{
     exact_base_feature_construction, timeline_body_owners, timeline_owned_base_feature,
     TimelineBodyOwner,
@@ -279,8 +280,8 @@ struct HeaderChunkOutput {
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
     direct_joint_origin_offsets: HashSet<u64>,
-    /// The identity frames by scope offset. The frame of an assembly that names
-    /// the origin has priority.
+    /// The frames of identity carriers by scope offset, for
+    /// `fill_identity_joint_origins`.
     identity_joint_origins: HashMap<u64, scope::DesignJointOriginTransform>,
 }
 
@@ -493,12 +494,11 @@ fn read_streams(
             &mut losses,
         );
         bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
-        for scope in &mut out[stream_scope_start..] {
-            let offset = scope.byte_offset();
-            if let scope::DesignScopePayloadMut::JointOrigin(slot @ None) = scope.payload_mut() {
-                *slot = identity_joint_origins.remove(&offset);
-            }
-        }
+        fill_identity_joint_origins(
+            bytes,
+            &mut out[stream_scope_start..],
+            identity_joint_origins,
+        );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
     }
     Ok(DecodedParameterScopes {

@@ -21,6 +21,7 @@ use crate::records::feature::assembly::DesignAssemblyOperandFrame;
 use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
 use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -140,6 +141,44 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
                     assembly.id,
                 )));
             }
+        }
+    }
+}
+
+/// Give the frame of its identity carrier to each origin that has no frame,
+/// unless a joint scope that names the origin stores another matrix.
+pub(super) fn fill_identity_joint_origins(
+    bytes: &[u8],
+    scopes: &mut [DesignParameterScope],
+    mut identity_origins: HashMap<u64, scope::DesignJointOriginTransform>,
+) {
+    if identity_origins.is_empty() {
+        return;
+    }
+    let mut other_matrix = HashSet::new();
+    for scope in scopes.iter() {
+        let frames = scope
+            .assembly_alignment()
+            .and_then(assembly::DesignAssemblyAlignment::operand_frames)
+            .into_iter()
+            .flatten()
+            .map(|frame| (frame.reference_record_index, frame.transform));
+        let envelope = exact_single_joint_origin_frame(bytes, scope)
+            .map(|(joint_origin, frame)| (joint_origin, frame.transform));
+        other_matrix.extend(
+            frames
+                .chain(envelope)
+                .filter(|(_, transform)| *transform != SketchPlacementMatrix::IDENTITY)
+                .map(|(joint_origin, _)| joint_origin),
+        );
+    }
+    for scope in scopes {
+        if other_matrix.contains(&scope.record_index) {
+            continue;
+        }
+        let offset = scope.byte_offset();
+        if let scope::DesignScopePayloadMut::JointOrigin(slot @ None) = scope.payload_mut() {
+            *slot = identity_origins.remove(&offset);
         }
     }
 }

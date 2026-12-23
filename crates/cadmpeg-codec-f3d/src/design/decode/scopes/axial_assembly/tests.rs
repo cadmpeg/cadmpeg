@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::HashMap;
 use std::io::{Cursor, Write};
 
 use super::super::parameter_scope::{decode_parameter_scopes, ParameterScopeSources};
+use super::fill_identity_joint_origins;
 use crate::layout::{
     joint_origin_direct_carrier_369 as carrier, joint_origin_direct_carrier_v16 as counted,
     joint_origin_identity_carrier_v16 as identity, joint_origin_scope_carrier_separation,
 };
 use crate::records::entity_header::SegmentType;
+use crate::records::feature::assembly::{
+    DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
+};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope, DesignScopePayloadMut,
+};
+use crate::records::identity::Located;
 use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
@@ -53,7 +62,7 @@ fn shifted(x: f64) -> impl Iterator<Item = [u8; 8]> {
 /// The envelope scope with the X coordinate `envelope_x`, and its origin with
 /// a carrier that has the X coordinate `carrier_x`, or the identity marker for
 /// `None`.
-fn scope_archive(
+fn scope_bytes(
     owners: &[DesignParameterOwner],
     envelope_x: f64,
     carrier_x: Option<f64>,
@@ -115,19 +124,20 @@ fn scope_archive(
         write_marked_reference(&mut bytes, start + identity::INPUT_COUNT + 4, CONSTRUCTION);
     }
 
+    (bytes, u64_from_index(matrix_at))
+}
+
+fn scope_archive(bytes: &[u8]) -> Vec<u8> {
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(BULK, stored).unwrap();
-    zip.write_all(&bytes).unwrap();
-    (
-        zip.finish().unwrap().into_inner(),
-        u64_from_index(matrix_at),
-    )
+    zip.write_all(bytes).unwrap();
+    zip.finish().unwrap().into_inner()
 }
 
 #[test]
-fn assembly_envelope_keeps_a_registered_joint_origin_with_either_matrix() {
+fn assembly_envelope_keeps_a_registered_joint_origin_with_each_carrier() {
     const EPS: f64 = 1.0e-12;
     let types = |carrier_version| {
         [
@@ -198,7 +208,8 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_either_matrix() {
             ..Default::default()
         };
         let x = carrier_x.unwrap_or(envelope_x);
-        let (archive, matrix_at) = scope_archive(&owners, envelope_x, carrier_x);
+        let (bytes, matrix_at) = scope_bytes(&owners, envelope_x, carrier_x);
+        let archive = scope_archive(&bytes);
         let decoded = with_scan(&archive, |scan| {
             decode_parameter_scopes(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -238,5 +249,97 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_either_matrix() {
             .filter(|note| note.code.local_code() == LOSS_CODE)
             .count();
         assert_eq!(losses, expected_losses);
+
+        let mut scopes = decoded.scopes;
+        let origin = scopes
+            .iter_mut()
+            .find(|scope| scope.record_index == ORIGIN)
+            .unwrap();
+        let offset = origin.byte_offset();
+        let DesignScopePayloadMut::JointOrigin(slot) = origin.payload_mut() else {
+            panic!("a JointOrigin payload");
+        };
+        *slot = None;
+        let identity_origins = HashMap::from([(offset, identity_frame())]);
+        fill_identity_joint_origins(&bytes, &mut scopes, identity_origins);
+        let filled = scopes
+            .iter()
+            .find(|scope| scope.record_index == ORIGIN)
+            .unwrap()
+            .joint_origin_transform();
+        assert_eq!(filled.is_some(), envelope_x == 0.0, "envelope {envelope_x}");
+    }
+}
+
+fn identity_frame() -> DesignJointOriginTransform {
+    DesignJointOriginTransform {
+        joint_origin_transform: SketchPlacementMatrix::IDENTITY,
+        joint_origin_transform_offset: 7,
+        reference: None,
+        carrier: None,
+    }
+}
+
+#[test]
+fn an_identity_carrier_fills_an_origin_that_no_joint_places_elsewhere() {
+    let mut moved = SketchPlacementMatrix::IDENTITY.rows();
+    moved[1][3] = 2.5;
+    let moved = SketchPlacementMatrix::try_from(moved).unwrap();
+    let identity = SketchPlacementMatrix::IDENTITY;
+    for (kind, named, transform, present, filled) in [
+        (DesignFeatureKind::Assemble, ORIGIN, identity, None, true),
+        (DesignFeatureKind::Assemble, ORIGIN, moved, None, false),
+        (DesignFeatureKind::AsBuilt, ORIGIN, moved, None, false),
+        (DesignFeatureKind::Assemble, ORIGIN + 9, moved, None, true),
+        (
+            DesignFeatureKind::Assemble,
+            ORIGIN,
+            identity,
+            Some(moved),
+            false,
+        ),
+    ] {
+        let frame = |reference_record_index, transform| DesignAssemblyOperandFrame {
+            reference_record_index,
+            reference_offset: 1,
+            transform,
+            transform_offset: 2,
+        };
+        let located = |value| Located { value, offset: 1 };
+        let alignment = DesignAssemblyAlignment::try_new(
+            0.0,
+            [0.0; 3],
+            vec![located(90), located(91)],
+            Some(DesignAssemblyAlignmentForm::Frames {
+                frames: [frame(ORIGIN + 20, moved), frame(named, transform)],
+            }),
+        )
+        .unwrap();
+        let mut joint = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#3",
+            kind,
+            ASSEMBLY,
+        );
+        if let DesignScopePayloadMut::Assemble(slot) | DesignScopePayloadMut::AsBuilt(slot) =
+            joint.payload_mut()
+        {
+            *slot = Some(alignment);
+        }
+        let mut origin = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#91",
+            DesignFeatureKind::JointOrigin,
+            ORIGIN,
+        );
+        if let DesignScopePayloadMut::JointOrigin(slot) = origin.payload_mut() {
+            *slot = present.map(|joint_origin_transform| DesignJointOriginTransform {
+                joint_origin_transform,
+                ..identity_frame()
+            });
+        }
+        let identity_origins = HashMap::from([(origin.byte_offset(), identity_frame())]);
+        let mut scopes = [joint, origin];
+        fill_identity_joint_origins(&[], &mut scopes, identity_origins);
+        let expected = if filled { Some(identity) } else { present };
+        assert_eq!(scopes[1].joint_origin_transform(), expected);
     }
 }
