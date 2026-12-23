@@ -8,7 +8,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 
-use crate::chunks::{checked_count_bytes, BoundedReader, FramingError};
+use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
 use crate::curves::GeometryError;
 use crate::layout::uuid_wire_form as uuid_wire;
 use crate::settings::MillimeterScale;
@@ -207,6 +207,29 @@ pub(crate) fn element_count(
         reader.position() - 4,
     )?;
     Ok(bytes / width)
+}
+
+/// Frames the anonymous chunk at `offset` and reads its version. Returns the
+/// body reader, the offset after the chunk, and the major and minor version.
+pub(crate) fn anonymous_record<'a>(
+    data: &'a [u8],
+    offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+    family: &str,
+) -> Result<(BoundedReader<'a>, usize, i32, i32), GeometryError> {
+    const ANONYMOUS: u32 = 0x4000_8000;
+    let chunk = chunk_at(data, offset, end, archive, false)?;
+    if chunk.typecode != ANONYMOUS || chunk.short() {
+        return Err(GeometryError::malformed(
+            offset,
+            format!("{family} is not anonymous"),
+        ));
+    }
+    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let major = reader.i32()?;
+    let minor = reader.i32()?;
+    Ok((reader, chunk.next_offset(), major, minor))
 }
 
 #[cfg(test)]

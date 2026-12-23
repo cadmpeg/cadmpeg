@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid primitives in the v11 design layer (§6.3).
 
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::RadialDimension;
@@ -8,9 +9,8 @@ use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
 use cadmpeg_ir::design::options::{BodyForm, NativeOptions};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::UnitVector3;
 
-use super::body::{construction, input, output, Source, MM_PER_CM};
+use super::body::{input, output, Source, MM_PER_CM};
 use crate::design::datum::Frame;
 use crate::design::primitive::{self, Shape, Size};
 
@@ -70,8 +70,8 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
         .collect();
     // A frame stored as the identity with no placement record binds nothing:
     // the primitive has no placement (§6.3).
-    let placement = (!inputs.is_empty() || !resolved.as_ref().is_some_and(is_identity))
-        .then(|| construction(inputs, resolved));
+    let placement = (!inputs.is_empty() || !resolved.as_ref().is_some_and(FrameValue::is_identity))
+        .then(|| Construction::new(inputs, resolved));
     let targets = super::extrude::targets(stored.operation, source);
     Some(FeatureOperation::Primitive(Box::new(Primitive {
         shape,
@@ -80,16 +80,6 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
-}
-
-fn is_identity(frame: &FrameValue) -> bool {
-    let origin = frame.origin.get();
-    origin.x == 0.0
-        && origin.y == 0.0
-        && origin.z == 0.0
-        && frame.x_axis == UnitVector3::X_AXIS
-        && frame.y_axis == UnitVector3::Y_AXIS
-        && frame.z_axis == UnitVector3::Z_AXIS
 }
 
 #[cfg(test)]

@@ -40,6 +40,33 @@ fn revisions(revision: i64) -> Revisions {
     [(7, revision), (10, 10), (30, 30)].into_iter().collect()
 }
 
+/// The delta of the step from `before` to `after`, the head of its history,
+/// over the current geometry `current`.
+#[track_caller]
+fn stepped(
+    before: &Topology,
+    after: &Topology,
+    current: &Topology,
+    diff: &RevisionDiff,
+    dirty: Option<Dirty<'_>>,
+) -> StateDelta {
+    let mut delta = StateDelta::default();
+    step_with_revisions(
+        before,
+        after,
+        Geometry {
+            head: after,
+            current,
+        },
+        &Versions::new(after, &Current::new(current)),
+        diff,
+        dirty,
+        &mut delta,
+    )
+    .unwrap();
+    delta
+}
+
 #[test]
 fn archived_revision_switch_restores_edge_without_a_local_bulletin() {
     let current = topology(edge(31, 20.0));
@@ -53,20 +80,7 @@ fn archived_revision_switch_restores_edge_without_a_local_bulletin() {
         &WorkBudget::new(3),
     )
     .unwrap();
-    let mut delta = StateDelta::default();
-    step_with_revisions(
-        &target,
-        &target,
-        Geometry {
-            head: &target,
-            current: &current,
-        },
-        &Versions::new(&target, &Current::new(&current)),
-        &diff,
-        None,
-        &mut delta,
-    )
-    .unwrap();
+    let delta = stepped(&target, &target, &current, &diff, None);
     assert_eq!(delta.records.edges, target.edges);
     assert!(delta.removed.is_empty());
 
@@ -112,20 +126,7 @@ fn changed_edge_uses_archived_value_instead_of_equal_head_value() {
         &WorkBudget::new(3),
     )
     .unwrap();
-    let mut delta = StateDelta::default();
-    step_with_revisions(
-        &before,
-        &after,
-        Geometry {
-            head: &after,
-            current: &before,
-        },
-        &Versions::new(&after, &Current::new(&before)),
-        &diff,
-        None,
-        &mut delta,
-    )
-    .unwrap();
+    let delta = stepped(&before, &after, &before, &diff, None);
     assert_eq!(delta.records.edges, after.edges);
 }
 
@@ -140,24 +141,17 @@ fn a_revised_record_outside_the_dirty_candidates_is_stepped() {
     )
     .unwrap();
     let candidates = DirtyArenas::default();
-    let mut delta = StateDelta::default();
-    step_with_revisions(
+    let delta = stepped(
         &state,
         &state,
-        Geometry {
-            head: &state,
-            current: &state,
-        },
-        &Versions::new(&state, &Current::new(&state)),
+        &state,
         &diff,
         Some(Dirty {
             arenas: &candidates,
             after_here: true,
             revised_included: false,
         }),
-        &mut delta,
-    )
-    .unwrap();
+    );
     assert_eq!(delta.records.edges, state.edges);
     assert!(delta.removed.is_empty());
 }
@@ -173,20 +167,7 @@ fn equal_active_revisions_leave_the_delta_empty() {
         &WorkBudget::new(3),
     )
     .unwrap();
-    let mut delta = StateDelta::default();
-    step_with_revisions(
-        &state,
-        &state,
-        Geometry {
-            head: &state,
-            current: &state,
-        },
-        &Versions::new(&state, &Current::new(&state)),
-        &diff,
-        None,
-        &mut delta,
-    )
-    .unwrap();
+    let delta = stepped(&state, &state, &state, &diff, None);
     assert_eq!(delta, StateDelta::default());
 }
 

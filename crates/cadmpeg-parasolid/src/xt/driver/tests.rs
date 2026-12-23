@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Host-contract tests of the shared XT decode driver.
 
+use crate::test_support::with_decode_context;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::ids::BodyId;
@@ -123,15 +124,6 @@ fn unexpected(phase: &str) -> CodecError {
     CodecError::malformed(format_args!(
         "host hook {phase} ran without an emitted carrier"
     ))
-}
-
-/// A service-policy decode context over empty root bytes.
-fn with_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty test input fits the service policy");
-    f(&ctx)
 }
 
 fn empty_stream() -> XtStream<'static> {

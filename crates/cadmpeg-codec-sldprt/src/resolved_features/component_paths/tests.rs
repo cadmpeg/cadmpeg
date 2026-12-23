@@ -7,27 +7,20 @@ use crate::records::{
     FeatureSource, ObjectId,
 };
 use crate::resolved_features::feature_sources::FeatureIndex;
+use crate::test_support::history::bare_feature;
 use std::collections::BTreeMap;
+
+use crate::test_support::history::bare_lane;
 
 fn feature(source: u32) -> Feature {
     Feature {
-        id: format!("synthetic:feature#{source}"),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: Some(FeatureSource::Id(
             FeatureSourceId::try_from(source).unwrap(),
         )),
         ordinal: source,
         name: format!("Feature{source}"),
         kind: "Extrude".into(),
-        input_class: None,
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(&format!("synthetic:feature#{source}"))
     }
 }
 
@@ -111,20 +104,8 @@ fn block_instance_host_requires_a_owned_serialized_sequence() {
         })
         .collect();
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     let hosts = sketch_block_hosts(std::slice::from_ref(&history), std::slice::from_ref(&lane));
     assert_eq!(

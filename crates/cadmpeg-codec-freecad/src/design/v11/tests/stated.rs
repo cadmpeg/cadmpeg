@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operations stated from the operands their properties store.
 
+use crate::test_support::link_list_property;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase;
@@ -405,19 +406,6 @@ fn a_hole_of_a_cut_no_wider_than_its_bore_stays_native() {
     };
     assert_eq!(hole(9.0), json!("hole"));
     assert_eq!(hole(6.0), json!("native"));
-}
-
-fn linked_list(name: &str, objects: &[&str]) -> String {
-    let links = objects
-        .iter()
-        .map(|object| format!("<Link value=\"{object}\"/>"))
-        .collect::<Vec<_>>()
-        .concat();
-    property(
-        name,
-        "LinkList",
-        &format!("<LinkList count=\"{}\">{links}</LinkList>", objects.len()),
-    )
 }
 
 fn placed(name: &str, [x, y, z]: [f64; 3]) -> String {
@@ -839,7 +827,7 @@ fn a_section_and_a_face_state_the_shapes_they_read() {
     let face = alone(
         "Part::Face",
         &[
-            linked_list("Sources", &["Box"]),
+            link_list_property("Sources", &["Box"]),
             property(
                 "FaceMakerClass",
                 "String",
@@ -922,13 +910,17 @@ fn pattern(kind: &str, properties: &str) -> Value {
         (
             "Body",
             "PartDesign::Body",
-            &linked_list("Group", &["Seed", "Pattern"]),
+            &link_list_property("Group", &["Seed", "Pattern"]),
         ),
         ("Seed", "PartDesign::AdditiveBox", &sizes),
         (
             "Pattern",
             kind,
-            &[linked_list("Originals", &["Seed"]), properties.to_owned()].concat(),
+            &[
+                link_list_property("Originals", &["Seed"]),
+                properties.to_owned(),
+            ]
+            .concat(),
         ),
     ]);
     operation(&ir, "Pattern")
@@ -998,8 +990,8 @@ fn a_multi_transform_of_one_stage_states_that_stage() {
                 "Multi",
                 "PartDesign::MultiTransform",
                 &[
-                    linked_list("Originals", &["Seed"]),
-                    linked_list("Transformations", stages),
+                    link_list_property("Originals", &["Seed"]),
+                    link_list_property("Transformations", stages),
                 ]
                 .concat(),
             ),
@@ -1079,7 +1071,7 @@ fn polar(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
 /// A polar pattern in a Body with an `Angle` of 360 degrees and `Spacings`.
 fn polar_pattern(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
     let stored = [
-        linked_list("Originals", &["Seed"]),
+        link_list_property("Originals", &["Seed"]),
         vector("Axis", [0.0, 0.0, 1.0]),
         integer("Mode", "Enumeration", mode),
         float("Angle", "Angle", 360.0),
@@ -1168,7 +1160,7 @@ fn a_pattern_of_one_instance_is_typed() {
 #[test]
 fn a_pattern_of_one_instance_with_no_spacing_is_marked() {
     let stored = [
-        linked_list("Originals", &["Seed"]),
+        link_list_property("Originals", &["Seed"]),
         vector("Axis", [0.0, 0.0, 1.0]),
         integer("Occurrences", "IntegerConstraint", 1),
     ]
@@ -1192,8 +1184,8 @@ fn a_stage_of_two_directions_is_typed() {
     ]
     .concat();
     let stored = [
-        linked_list("Originals", &["Seed"]),
-        linked_list("Transformations", &["Grid", "Grow"]),
+        link_list_property("Originals", &["Seed"]),
+        link_list_property("Transformations", &["Grid", "Grow"]),
     ]
     .concat();
     let grow = [
@@ -1241,7 +1233,7 @@ fn a_pattern_of_the_whole_shape_repeats_the_body_before_it() {
 
 #[test]
 fn a_feature_in_a_cycle_is_typed() {
-    let linear = |seed: &str| [linked_list("Originals", &[seed]), linear(3, "")].concat();
+    let linear = |seed: &str| [link_list_property("Originals", &[seed]), linear(3, "")].concat();
     let ir = document(&[
         ("First", "PartDesign::LinearPattern", &linear("Second")),
         ("Second", "PartDesign::LinearPattern", &linear("First")),
@@ -1253,7 +1245,7 @@ fn a_feature_in_a_cycle_is_typed() {
 
 #[test]
 fn an_operand_that_is_a_body_is_the_result_of_its_container() {
-    let body = |member| linked_list("Group", &[member]);
+    let body = |member| link_list_property("Group", &[member]);
     let cut = [link("Base", "Body"), link("Tool", "Other")].concat();
     let mirror = [
         link("Source", "Body"),
@@ -1357,7 +1349,7 @@ fn a_pick_of_a_sketch_resolves_in_the_current_state_unproduced_body() {
 #[test]
 fn a_pattern_of_an_unread_transform_mode_is_marked() {
     let stored = [
-        linked_list("Originals", &["Seed"]),
+        link_list_property("Originals", &["Seed"]),
         linear(3, &integer("TransformMode", "Enumeration", 2)),
     ]
     .concat();
@@ -1420,7 +1412,11 @@ fn a_ruled_surface_of_a_body_leaves_that_curve_unread() {
     let ruled = [link("Curve1", "Body"), link("Curve2", "Sketch")].concat();
     let ir = document(&[
         SKETCH,
-        ("Body", "PartDesign::Body", &linked_list("Group", &[])),
+        (
+            "Body",
+            "PartDesign::Body",
+            &link_list_property("Group", &[]),
+        ),
         ("Ruled", "Part::RuledSurface", &ruled),
     ]);
     let sections = &operation(&ir, "Ruled")["value"]["sections"];
@@ -1430,7 +1426,7 @@ fn a_ruled_surface_of_a_body_leaves_that_curve_unread() {
 
 #[test]
 fn copies_imports_and_binders_are_typed() {
-    let body = linked_list("Group", &["Base", "Binder"]);
+    let body = link_list_property("Group", &["Base", "Binder"]);
     let source = link("Source", "Box");
     let import = property("FileName", "String", "<String value=\"part.step\"/>");
     let binder = property(
@@ -1564,7 +1560,7 @@ fn a_primitive_is_typed_in_each_attachment_mode() {
 /// A document whose only current state is that of an empty Body, so that no
 /// state holds an object outside it.
 fn beside_a_body(objects: &[(&str, &str, &str)]) -> CadIr {
-    let group = linked_list("Group", &[]);
+    let group = link_list_property("Group", &[]);
     let body = ("Body", "PartDesign::Body", group.as_str());
     document(&[&[body], objects].concat())
 }
@@ -1618,7 +1614,7 @@ fn operands_with_no_stored_shape_are_picked_by_name() {
         "<LinkList count=\"2\"><Link value=\"First\"/><Link value=\"Second\"/></LinkList>",
     );
     let seeds = [
-        linked_list("Originals", &["First", "Second"]),
+        link_list_property("Originals", &["First", "Second"]),
         linear(3, ""),
     ]
     .concat();
@@ -1656,7 +1652,7 @@ fn operands_with_no_stored_shape_are_picked_by_name() {
 #[test]
 fn the_angle_of_a_polar_pattern_is_an_angle() {
     let stored = [
-        linked_list("Originals", &["Seed"]),
+        link_list_property("Originals", &["Seed"]),
         vector("Axis", [0.0, 0.0, 1.0]),
         float("Angle", "Float", 180.0),
         integer("Occurrences", "IntegerConstraint", 3),
@@ -1713,7 +1709,11 @@ fn the_placement_of_a_sub_shape_binder_moves_its_copy() {
         let ir = document(&[
             ("Box", "Part::Box", &box_sizes()),
             ("Binder", "PartDesign::SubShapeBinder", &stored),
-            ("Body", "PartDesign::Body", &linked_list("Group", members)),
+            (
+                "Body",
+                "PartDesign::Body",
+                &link_list_property("Group", members),
+            ),
         ]);
         operation(&ir, "Binder")["value"].clone()
     };
@@ -1775,7 +1775,7 @@ fn a_sub_shape_binder_states_its_controls() {
             (
                 "Body",
                 "PartDesign::Body",
-                &linked_list("Group", &["Binder"]),
+                &link_list_property("Group", &["Binder"]),
             ),
         ]);
         let value = operation(&ir, "Binder")["value"].clone();
@@ -1908,8 +1908,8 @@ fn a_cycle_of_parameters_leaves_the_resolved_faces() {
 fn a_tool_that_is_the_target_is_left_out() {
     let boxed = box_sizes();
     let same = [link("Base", "Box"), link("Tool", "Box")].concat();
-    let group = linked_list("Group", &["Box", "Box"]);
-    let more = linked_list("Group", &["Other", "Box", "Box"]);
+    let group = link_list_property("Group", &["Box", "Box"]);
+    let more = link_list_property("Group", &["Other", "Box", "Box"]);
     let cut = |group: &str| [integer("Type", "Enumeration", 1), group.to_owned()].concat();
     let ir = document(&[
         ("Box", "Part::Box", &boxed),

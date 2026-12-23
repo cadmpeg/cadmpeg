@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The chain rules on profiles that pick the curves of a sketch.
 
+use crate::validate::design::fixture::{line, point2};
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -12,7 +13,7 @@ use crate::design::ids::SketchEntityId;
 use crate::design::ops::sheet_metal::SheetMetalKind;
 use crate::design::ops::sketch::{
     BoundedCurve, EntityDefinition, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
-    SpatialCurve, SpatialSketch,
+    SketchSpace, SpatialCurve, SpatialSketch,
 };
 use crate::design::ops::swept::Revolve;
 use crate::design::options::{BodyForm, CornerRound, SolidOutput, Thickness, ThinWall, WallSide};
@@ -29,18 +30,7 @@ use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, PositiveLength};
 use crate::topology::IncreasingParameterInterval;
 use crate::units::FinitePoint3;
-use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
-
-fn point(u: f64, v: f64) -> FinitePoint2 {
-    FinitePoint2::new(Point2 { u, v }).unwrap()
-}
-
-fn line(start: [f64; 2], end: [f64; 2]) -> PlanarCurve {
-    PlanarCurve::Line {
-        start: point(start[0], start[1]),
-        end: point(end[0], end[1]),
-    }
-}
+use crate::units::{UnitVector2, UnitVector3};
 
 /// The square of side 10 at the sketch origin, counterclockwise from the
 /// origin.
@@ -51,6 +41,35 @@ fn square() -> Vec<PlanarCurve> {
         line([10.0, 10.0], [0.0, 10.0]),
         line([0.0, 10.0], [0.0, 0.0]),
     ]
+}
+
+/// The free entities `c0`, `c1`, … of `sketch`, one for each curve in order.
+fn free_entities<S>(
+    kind: &str,
+    sketch: &S::Sketch,
+    curves: impl IntoIterator<Item = S::Curve>,
+) -> Vec<SketchEntity<S>>
+where
+    S: SketchSpace,
+    S::Entity: TryFrom<String>,
+    <S::Entity as TryFrom<String>>::Error: std::fmt::Debug,
+{
+    curves
+        .into_iter()
+        .enumerate()
+        .map(|(at, curve)| SketchEntity {
+            id: id(kind, &format!("c{at}")),
+            sketch: sketch.clone(),
+            definition: EntityDefinition::Free(curve),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        })
+        .collect()
 }
 
 /// Gives the fixture the current sketch of the extrude that holds `curves`,
@@ -71,22 +90,7 @@ fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
         source_settings: BTreeMap::new(),
         native_ref: None,
     }];
-    ir.design.sketch_entities = curves
-        .into_iter()
-        .enumerate()
-        .map(|(at, curve)| SketchEntity {
-            id: id("sketch-entity", &format!("c{at}")),
-            sketch: id("sketch", "profile"),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        })
-        .collect();
+    ir.design.sketch_entities = free_entities("sketch-entity", &id("sketch", "profile"), curves);
     ir.design
         .sketch_entities
         .iter()
@@ -188,7 +192,7 @@ fn a_thin_wall_side_and_corners_fit_whether_its_sketch_profile_closes() {
     assert!(ruled(&ir, lines).is_empty());
     let mut bent = square();
     bent[1] = PlanarCurve::Arc {
-        center: point(10.0, 5.0),
+        center: point2(10.0, 5.0),
         radius: PositiveLength::new(5.0).unwrap(),
         start: Angle::new(-FRAC_PI_2).unwrap(),
         end: Angle::new(FRAC_PI_2).unwrap(),
@@ -292,7 +296,7 @@ fn a_profile_chain_reads_the_ends_of_splines_and_elliptical_arcs() {
     let mut spanned = square();
     spanned[1] = spline([(10.0, 0.0), (15.0, 5.0), (10.0, 10.0)].map(|(u, v)| Point2 { u, v }));
     spanned[3] = PlanarCurve::Ellipse {
-        center: point(0.0, 5.0),
+        center: point2(0.0, 5.0),
         major: UnitVector2::new([0.0, 1.0]).unwrap(),
         radii: [5.0, 2.0].map(|radius| PositiveLength::new(radius).unwrap()),
         range: Some([0.0, PI].map(|angle| Angle::new(angle).unwrap())),
@@ -326,22 +330,11 @@ fn spatially_sketched(ir: &mut CadIr, pieces: Vec<BoundedCurve>) -> Vec<PickTarg
         source_settings: BTreeMap::new(),
         native_ref: None,
     }];
-    ir.design.spatial_sketch_entities = pieces
-        .into_iter()
-        .enumerate()
-        .map(|(at, piece)| SketchEntity {
-            id: id("spatial-sketch-entity", &format!("c{at}")),
-            sketch: id("spatial-sketch", "path"),
-            definition: EntityDefinition::Free(SpatialCurve::Bounded(piece)),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        })
-        .collect();
+    ir.design.spatial_sketch_entities = free_entities(
+        "spatial-sketch-entity",
+        &id("spatial-sketch", "path"),
+        pieces.into_iter().map(SpatialCurve::Bounded),
+    );
     ir.design
         .spatial_sketch_entities
         .iter()

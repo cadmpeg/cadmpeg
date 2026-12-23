@@ -541,19 +541,11 @@ fn fast_rows<'a, T>(
 }
 
 fn face(sample: &AsmHistoricalFaceSample) -> DesignInputEntity {
-    let surface = match &sample.surface {
-        HistoricalFaceSurface::Plane(value) => InlineSurface::Plane(*value),
-        HistoricalFaceSurface::Cylinder(value) => InlineSurface::Cylinder(*value),
-        HistoricalFaceSurface::Cone(value) => InlineSurface::Cone(*value),
-        HistoricalFaceSurface::Sphere(value) => InlineSurface::Sphere(*value),
-        HistoricalFaceSurface::Torus(value) => InlineSurface::Torus(*value),
-        HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.0.as_ref().clone()),
-    };
     DesignInputEntity {
         entity: DesignGroupEntity::Face,
         slot: sample.face,
         witness: Witness {
-            surface: Some(surface),
+            surface: Some(sample.surface.inline()),
             ..Witness::default()
         },
         reversed: sample.reversed,

@@ -1888,6 +1888,30 @@ sha256 = "7eda6f659038da501d90d085b5150990b1ce50642b8f68fc41125fde9d6d6eea"
 notes = "CC0 Fusion API save. Timeline marker directly after a new-component occurrence item."
 
 [[file]]
+filename = "f3d/timeline_position_rolled_back.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "978e34143a5f5e99fa0ee45c594606ecdf7fe4f799684c27f4aa45a89a1ea8aa"
+notes = "CC0 Fusion API save. Components A and B hold one box each; B is moved by 60 mm along X and the position is captured. The Position item is the last of seven and stands after the timeline marker."
+
+[[file]]
+filename = "f3d/timeline_position_suppressed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "25de4d3d0bacd372cfea9faca21548255030c9caaaeb7a38abcb9bcdb744b51e"
+notes = "CC0 Fusion API save. Components A and B hold one box each; B is moved by 60 mm along X and the position is captured. The Position item is suppressed, and the marker is at the end."
+
+[[file]]
 filename = "f3d/timeline_group_suppressed.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -6,6 +6,9 @@ use crate::om::identical_instance_output_payload_lane;
 use crate::om::indexed_sections;
 use crate::om::offset_store_control_class_ordinals;
 use crate::om::tests::section_budget;
+use crate::om::tests::with_payload;
+use crate::test_support::test_bytes::with_byte;
+use cadmpeg_core::bytes::find;
 fn thru_curve_payload_branch_group_for_test(
     record: crate::om::operation_record::OperationPayload<'_>,
 ) -> Option<crate::om::thru_curve_branches::ThruCurveGroup<()>> {
@@ -198,38 +201,16 @@ fn om_multi_instance_output_lane_requires_consistent_counts_and_groups() {
         [0x90, 0x3d, 0xea]
     );
 
-    let mut incomplete_group = payload.clone();
-    incomplete_group[76] = 2;
-    assert!(multi_instance_output_payload_lane(
-        crate::om::operation_record::OperationPayload::new(
-            &incomplete_group,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
-    let mut wrong_row_index = payload.clone();
-    wrong_row_index[77] = 6;
-    assert!(multi_instance_output_payload_lane(
-        crate::om::operation_record::OperationPayload::new(
-            &wrong_row_index,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        multi_instance_output_payload_lane(with_payload(record, &with_byte(&payload, 76, 2)))
+            .is_none()
+    );
+    assert!(
+        multi_instance_output_payload_lane(with_payload(record, &with_byte(&payload, 77, 6)))
+            .is_none()
+    );
     let ambiguous = [payload.as_slice(), payload.as_slice()].concat();
-    assert!(multi_instance_output_payload_lane(
-        crate::om::operation_record::OperationPayload::new(
-            &ambiguous,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(multi_instance_output_payload_lane(with_payload(record, &ambiguous)).is_none());
 }
 
 #[test]
@@ -272,38 +253,10 @@ fn om_identical_instance_output_lane_requires_complete_ordered_rows() {
         [210, 219, 227]
     );
 
-    let mut wrong_ordinal = payload.to_vec();
-    wrong_ordinal[21] = 4;
-    assert!(scan(
-        crate::om::operation_record::OperationPayload::new(
-            &wrong_ordinal,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
-    let mut wrong_terminal_count = payload.to_vec();
-    wrong_terminal_count[32] = 4;
-    assert!(scan(
-        crate::om::operation_record::OperationPayload::new(
-            &wrong_terminal_count,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(scan(with_payload(record, &with_byte(payload, 21, 4))).is_none());
+    assert!(scan(with_payload(record, &with_byte(payload, 32, 4))).is_none());
     let ambiguous = [payload.as_slice(), payload.as_slice()].concat();
-    assert!(scan(
-        crate::om::operation_record::OperationPayload::new(
-            &ambiguous,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(scan(with_payload(record, &ambiguous)).is_none());
 }
 
 #[test]
@@ -317,15 +270,7 @@ fn om_geometry_instance_reference_requires_one_complete_field() {
     assert_eq!(references[0].offset, 205);
 
     let ambiguous = [payload.as_slice(), payload.as_slice()].concat();
-    assert!(PatternReferences::read(
-        crate::om::operation_record::OperationPayload::new(
-            &ambiguous,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(PatternReferences::read(with_payload(record, &ambiguous)).is_none());
 }
 
 #[test]
@@ -338,55 +283,22 @@ fn om_point_feature_header_requires_the_complete_leading_envelope() {
     assert_eq!(header.reference.offset, 207);
     assert_eq!(u8::from(header.mode), 0x02);
 
-    let mut alternate_mode = payload.to_vec();
-    alternate_mode[52] = 0x03;
     assert_eq!(
-        point_feature_payload_header(
-            crate::om::operation_record::OperationPayload::new(
-                &alternate_mode,
-                record.payload_offset(),
-                record.name()
-            )
-            .unwrap()
-        )
-        .expect("alternate mode")
-        .mode,
+        point_feature_payload_header(with_payload(record, &with_byte(payload, 52, 0x03)))
+            .expect("alternate mode")
+            .mode,
         crate::om::discriminators::PointHeaderMode::Form03
     );
 
     for malformed_offset in [0, 10, 51, 72] {
         let mut malformed = payload.to_vec();
         malformed[malformed_offset] ^= 0x01;
-        assert!(point_feature_payload_header(
-            crate::om::operation_record::OperationPayload::new(
-                &malformed,
-                record.payload_offset(),
-                record.name()
-            )
-            .unwrap()
-        )
-        .is_none());
+        assert!(point_feature_payload_header(with_payload(record, &malformed)).is_none());
     }
-    let mut unsupported_mode = payload.to_vec();
-    unsupported_mode[52] = 0x04;
-    assert!(point_feature_payload_header(
-        crate::om::operation_record::OperationPayload::new(
-            &unsupported_mode,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
-    assert!(point_feature_payload_header(
-        crate::om::operation_record::OperationPayload::new(
-            &payload[..72],
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        point_feature_payload_header(with_payload(record, &with_byte(payload, 52, 0x04))).is_none()
+    );
+    assert!(point_feature_payload_header(with_payload(record, &payload[..72])).is_none());
 }
 
 #[test]
@@ -418,9 +330,7 @@ fn om_point_feature_scalar_lane_spans_the_preceding_block_atomically() {
     );
     assert_eq!(lane.value_offsets(), [2, 10, 18, 26, 34, 42]);
 
-    let mut malformed = target.clone();
-    malformed[45] = 0x01;
-    assert!(point_feature_scalar_lane(&preceding, &malformed).is_none());
+    assert!(point_feature_scalar_lane(&preceding, &with_byte(&target, 45, 0x01)).is_none());
     assert!(point_feature_scalar_lane(&preceding[..2], &target).is_none());
     assert!(point_feature_scalar_lane(&preceding, &target[..63]).is_none());
 
@@ -476,62 +386,34 @@ fn om_draft_feature_references_require_one_complete_graph() {
     );
     assert_eq!(terminal_lane.tail(), [0x29, 0x29, 0x0c]);
 
-    let mut malformed = payload.clone();
-    malformed[53] = 0x00;
     assert!(
-        crate::om::draft_references::draft_feature_payload_references(
-            crate::om::operation_record::OperationPayload::new(
-                &malformed,
-                record.payload_offset(),
-                record.name()
-            )
-            .unwrap()
-        )
+        crate::om::draft_references::draft_feature_payload_references(with_payload(
+            record,
+            &with_byte(&payload, 53, 0x00)
+        ))
         .is_none()
     );
-    let mut malformed_lane = payload.clone();
-    malformed_lane[23] = 4;
-    assert!(crate::om::draft_leading::scan(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed_lane,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        crate::om::draft_leading::scan(with_payload(record, &with_byte(&payload, 23, 4))).is_none()
+    );
     let ambiguous = [prefix.as_slice(), graph.as_slice(), graph.as_slice()].concat();
     assert!(
-        crate::om::draft_references::draft_feature_payload_references(
-            crate::om::operation_record::OperationPayload::new(
-                &ambiguous,
-                record.payload_offset(),
-                record.name()
-            )
-            .unwrap()
-        )
+        crate::om::draft_references::draft_feature_payload_references(with_payload(
+            record, &ambiguous
+        ))
         .is_none()
     );
     assert!(
-        crate::om::draft_references::draft_feature_payload_references(
-            crate::om::operation_record::OperationPayload::new(
-                &payload[..prefix.len() + graph.len() - 2],
-                record.payload_offset(),
-                record.name()
-            )
-            .unwrap()
-        )
+        crate::om::draft_references::draft_feature_payload_references(with_payload(
+            record,
+            &payload[..prefix.len() + graph.len() - 2]
+        ))
         .is_none()
     );
-    assert!(crate::om::draft_terminal::scan(
-        crate::om::operation_record::OperationPayload::new(
-            &payload[..payload.len() - 1],
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        crate::om::draft_terminal::scan(with_payload(record, &payload[..payload.len() - 1]))
+            .is_none()
+    );
 }
 
 #[test]
@@ -563,27 +445,17 @@ fn om_surface_feature_references_require_the_complete_common_envelope() {
     let last = malformed.len() - 1;
     malformed[last] = 0x00;
     assert!(
-        crate::om::surface_envelope::surface_feature_payload_references(
-            crate::om::operation_record::OperationPayload::new(
-                &malformed,
-                record.payload_offset(),
-                record.name()
-            )
-            .unwrap()
-        )
+        crate::om::surface_envelope::surface_feature_payload_references(with_payload(
+            record, &malformed
+        ))
         .is_none()
     );
 
     let ambiguous = [payload.as_slice(), &payload[51..]].concat();
     assert!(
-        crate::om::surface_envelope::surface_feature_payload_references(
-            crate::om::operation_record::OperationPayload::new(
-                &ambiguous,
-                record.payload_offset(),
-                record.name()
-            )
-            .unwrap()
-        )
+        crate::om::surface_envelope::surface_feature_payload_references(with_payload(
+            record, &ambiguous
+        ))
         .is_none()
     );
 }
@@ -615,14 +487,9 @@ fn om_thru_curve_references_require_the_complete_leading_envelope() {
     alternate[16..24].copy_from_slice(&[7, 3, 3, 4, 1, 2, 4, 1]);
     alternate[44] = 6;
     alternate[46..48].copy_from_slice(&[0x5d, 0xfc]);
-    let alternate = crate::om::surface_envelope::thru_curve_payload_references(
-        crate::om::operation_record::OperationPayload::new(
-            &alternate,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
+    let alternate = crate::om::surface_envelope::thru_curve_payload_references(with_payload(
+        record, &alternate,
+    ))
     .expect("alternate controls");
     assert_eq!(alternate.discriminator.get(), 0x17);
     assert_eq!(
@@ -632,27 +499,21 @@ fn om_thru_curve_references_require_the_complete_leading_envelope() {
     assert_eq!(alternate.trailing_control.get(), 6);
     assert_eq!(alternate.trailing_value, [0x5d, 0xfc]);
 
-    let mut malformed = payload.to_vec();
-    malformed[24] = 0x09;
-    assert!(crate::om::surface_envelope::thru_curve_payload_references(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        crate::om::surface_envelope::thru_curve_payload_references(with_payload(
+            record,
+            &with_byte(payload, 24, 0x09)
+        ))
+        .is_none()
+    );
 
-    assert!(crate::om::surface_envelope::thru_curve_payload_references(
-        crate::om::operation_record::OperationPayload::new(
-            &payload[..payload.len() - 2],
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        crate::om::surface_envelope::thru_curve_payload_references(with_payload(
+            record,
+            &payload[..payload.len() - 2]
+        ))
+        .is_none()
+    );
 
     let mut branched = payload[..payload.len() - 1].to_vec();
     branched.push(3);
@@ -665,15 +526,8 @@ fn om_thru_curve_references_require_the_complete_leading_envelope() {
     append_standard_branch(&mut branched, 0x15, 0x33, 0x34);
     branched.extend([0, 0, 0, 0, 0, 0, 0xff, 0, 0xff, 1]);
     branched.extend([0xaa, 0xbb]);
-    let group = thru_curve_payload_branch_group_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &branched,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .expect("complete branch group");
+    let group = thru_curve_payload_branch_group_for_test(with_payload(record, &branched))
+        .expect("complete branch group");
     assert_eq!(group.branches().declared_count(), 3);
     assert_eq!(group.branches().len(), 2);
     assert_eq!(group.branches().as_slice()[0].mode.get(), 0x15);
@@ -703,15 +557,8 @@ fn om_thru_curve_references_require_the_complete_leading_envelope() {
     extended.extend([1, 5, 0, 0, 0, 0, 1, 5, 2, 3, 3, 2, 1, 5, 0, 1, 1, 1, 0, 0]);
     extended.extend([0xff, 1, 2, 0xf0, 0x45, 0, 0x81, 0x48]);
     extended.extend([0, 0, 0, 0, 0, 0, 0xff, 0xff, 1]);
-    let group = thru_curve_payload_branch_group_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &extended,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .expect("extended branch state");
+    let group = thru_curve_payload_branch_group_for_test(with_payload(record, &extended))
+        .expect("extended branch state");
     assert_eq!(
         group.branches().as_slice()[0].members.state_lane().len(),
         18
@@ -764,28 +611,14 @@ fn om_surface_feature_branches_require_one_complete_counted_group() {
     .unwrap();
     assert!(surface_feature_payload_branches_for_test(studio).is_some());
 
-    let mut malformed = payload.to_vec();
-    malformed[19] = 0x03;
-    assert!(surface_feature_payload_branches_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
+    assert!(surface_feature_payload_branches_for_test(with_payload(
+        record,
+        &with_byte(payload, 19, 0x03)
+    ))
     .is_none());
 
     let ambiguous = [payload.as_slice(), payload.as_slice()].concat();
-    assert!(surface_feature_payload_branches_for_test(
-        crate::om::operation_record::OperationPayload::new(
-            &ambiguous,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(surface_feature_payload_branches_for_test(with_payload(record, &ambiguous)).is_none());
 }
 
 #[test]
@@ -822,15 +655,7 @@ fn om_sketch_payload_reference_field_is_counted_ordered_and_canonical() {
         ]
     );
     let zero = b"\x01\x00\x00\x00\x00\xf0\x42\x01\x00\x00\x00";
-    let field = sketch_payload_references(
-        crate::om::operation_record::OperationPayload::new(
-            zero,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let field = sketch_payload_references(with_payload(record, zero)).unwrap();
     assert_eq!(
         field.declared_count(),
         crate::om::sketch_references::SketchReferenceCount::from_count_byte(0)
@@ -838,15 +663,7 @@ fn om_sketch_payload_reference_field_is_counted_ordered_and_canonical() {
     assert_eq!(field.references().len(), 1);
     assert_eq!(field.references()[0].token.value(), 0x42);
     let two = b"\x01\x00\x01\x02\xf0\x41\x00\x00\xf0\x42\x01\x00\x00\x00";
-    let field = sketch_payload_references(
-        crate::om::operation_record::OperationPayload::new(
-            two,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let field = sketch_payload_references(with_payload(record, two)).unwrap();
     assert_eq!(
         field.declared_count(),
         crate::om::sketch_references::SketchReferenceCount::from_count_byte(2)
@@ -860,17 +677,7 @@ fn om_sketch_payload_reference_field_is_counted_ordered_and_canonical() {
         [0x41, 0x42]
     );
 
-    let mut noncanonical = payload.to_vec();
-    noncanonical[7] = 0;
-    assert!(sketch_payload_references(
-        crate::om::operation_record::OperationPayload::new(
-            &noncanonical,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(sketch_payload_references(with_payload(record, &with_byte(payload, 7, 0))).is_none());
     assert!(sketch_payload_references(
         crate::om::operation_record::OperationPayload::new(
             record.payload(),
@@ -901,40 +708,16 @@ fn om_extrude_profile_references_require_matching_witness_field() {
     assert_eq!(references[1].1, 207);
 
     let without_witness = &payload[..14];
-    let field = extrude_profile_references_test(
-        crate::om::operation_record::OperationPayload::new(
-            without_witness,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let field = extrude_profile_references_test(with_payload(record, without_witness)).unwrap();
     assert!(field.references().all(|row| row.2.is_none()));
     assert_eq!(field.references().count(), 2);
     let mut alternate_tag = payload.to_vec();
     alternate_tag[2] = 0x5d;
-    let field = extrude_profile_references_test(
-        crate::om::operation_record::OperationPayload::new(
-            &alternate_tag,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let field = extrude_profile_references_test(with_payload(record, &alternate_tag)).unwrap();
     assert_eq!(field.field_tag(), 0x5d);
     let mut ambiguous = payload.to_vec();
     ambiguous.extend_from_slice(&alternate_tag);
-    assert!(extrude_profile_references_test(
-        crate::om::operation_record::OperationPayload::new(
-            &ambiguous,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(extrude_profile_references_test(with_payload(record, &ambiguous)).is_none());
     assert!(extrude_profile_references_test(
         crate::om::operation_record::OperationPayload::new(
             record.payload(),
@@ -966,17 +749,7 @@ fn om_extrude_header_decodes_shifted_ieee_scalars() {
         payload[5..21]
     );
 
-    let mut invalid = payload.to_vec();
-    invalid[5] = 0xf0;
-    assert!(extrude_payload_header(
-        crate::om::operation_record::OperationPayload::new(
-            &invalid,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(extrude_payload_header(with_payload(record, &with_byte(payload, 5, 0xf0))).is_none());
 }
 
 #[test]
@@ -1016,30 +789,16 @@ fn om_swp104_leading_branch_preserves_counts_state_and_references() {
     assert_eq!(record.payload_offset() + branch.byte_len(), 259);
 
     for (offset, value) in [(41, 0), (43, 0x31), (43, 0x33), (57, 0x32), (57, 0x34)] {
-        let mut invalid = payload.clone();
-        invalid[offset] = value;
-        assert!(swp104_payload_leading_branch(
-            crate::om::operation_record::OperationPayload::new(
-                &invalid,
-                record.payload_offset(),
-                record.name(),
-            )
-            .unwrap(),
-        )
+        assert!(swp104_payload_leading_branch(with_payload(
+            record,
+            &with_byte(&payload, offset, value)
+        ),)
         .is_none());
     }
 
-    let mut malformed_witness = payload.clone();
-    malformed_witness[45] = 1;
-    assert!(swp104_payload_leading_branch(
-        crate::om::operation_record::OperationPayload::new(
-            &malformed_witness,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(
+        swp104_payload_leading_branch(with_payload(record, &with_byte(&payload, 45, 1))).is_none()
+    );
 
     let mut unwitnessed = vec![0x21, 0, 0, 1, 0];
     for _ in 0..4 {
@@ -1048,29 +807,14 @@ fn om_swp104_leading_branch_preserves_counts_state_and_references() {
     unwitnessed.extend([0, 0x23, 1, 2, 0xf0, 0x41]);
     unwitnessed.extend([0; 5]);
     unwitnessed.extend([0xff, 1, 2, 0xf0, 0x42, 0]);
-    let branch = swp104_payload_leading_branch(
-        crate::om::operation_record::OperationPayload::new(
-            &unwitnessed,
-            record.payload_offset(),
-            record.name(),
-        )
-        .unwrap(),
-    )
-    .expect("unwitnessed leading branch");
+    let branch = swp104_payload_leading_branch(with_payload(record, &unwitnessed))
+        .expect("unwitnessed leading branch");
     assert!(branch.leading_zero);
     assert_eq!(branch.state_lane.witnessed_count(), None);
     assert_eq!(branch.state_lane.bytes(), [0; 5]);
 
     unwitnessed[43] = 1;
-    assert!(swp104_payload_leading_branch(
-        crate::om::operation_record::OperationPayload::new(
-            &unwitnessed,
-            record.payload_offset(),
-            record.name()
-        )
-        .unwrap()
-    )
-    .is_none());
+    assert!(swp104_payload_leading_branch(with_payload(record, &unwitnessed)).is_none());
 }
 
 #[test]
@@ -1218,11 +962,9 @@ fn om_extrude_body_32_branch_decodes_counted_lanes() {
     assert_eq!(branch.terminal().raw(), [0x73]);
     assert_eq!(branch.terminal_offset(), 142);
 
-    let mut invalid = bytes.to_vec();
-    invalid[36] = 0xff;
     assert!(extrude_payload_32_branch_test(
         crate::om::operation_record::OperationBodyInput::new(
-            &invalid,
+            &with_byte(bytes, 36, 0xff),
             record.offset(),
             record.payload_start(),
             record.name()
@@ -1231,11 +973,9 @@ fn om_extrude_body_32_branch_decodes_counted_lanes() {
     )
     .is_none());
 
-    let mut invalid_atom = bytes.to_vec();
-    invalid_atom[18] = 0x3c;
     assert!(extrude_payload_32_branch_test(
         crate::om::operation_record::OperationBodyInput::new(
-            &invalid_atom,
+            &with_byte(bytes, 18, 0x3c),
             record.offset(),
             record.payload_start(),
             record.name()
@@ -1244,11 +984,9 @@ fn om_extrude_body_32_branch_decodes_counted_lanes() {
     )
     .is_none());
 
-    let mut wrong_terminal_body = bytes.to_vec();
-    wrong_terminal_body[43] = 0x72;
     assert!(extrude_payload_32_branch_test(
         crate::om::operation_record::OperationBodyInput::new(
-            &wrong_terminal_body,
+            &with_byte(bytes, 43, 0x72),
             record.offset(),
             record.payload_start(),
             record.name()
@@ -1278,17 +1016,11 @@ fn om_block_construction_field_decodes_ordered_canonical_references() {
     assert_eq!(field.references()[18].0.raw().to_vec(), [0xf1, 0x01, 0x00]);
     assert_eq!(field.references()[0].1, 206);
 
-    let mut invalid = payload.clone();
-    invalid[42] = 0xf0;
     assert!(
-        crate::om::block_construction::block_construction_references(
-            crate::om::operation_record::OperationPayload::new(
-                &invalid,
-                record.payload_offset(),
-                record.name()
-            )
-            .unwrap()
-        )
+        crate::om::block_construction::block_construction_references(with_payload(
+            record,
+            &with_byte(&payload, 42, 0xf0)
+        ))
         .is_none()
     );
 }
@@ -1296,10 +1028,7 @@ fn om_block_construction_field_decodes_ordered_canonical_references() {
 #[test]
 fn om_index_accepts_length_framed_root_version_text() {
     let mut bytes = indexed_om_section();
-    let marker = bytes
-        .windows(b"\x04\x01\x0eNX 2027.3102\0".len())
-        .position(|window| window == b"\x04\x01\x0eNX 2027.3102\0")
-        .expect("root record");
+    let marker = find(&bytes, b"\x04\x01\x0eNX 2027.3102\0").expect("root record");
     bytes[marker + 2] = 0x0f;
     bytes.insert(marker + 3 + 12, b' ');
     let index = bytes
@@ -1435,10 +1164,7 @@ fn om_offset_only_index_ignores_product_marker_crossing_record_boundary() {
 
     let mut bytes = control_root_offset_only_indexed_om_section();
     let class_name = b"UGS::ModlFeature";
-    let class_start = bytes
-        .windows(class_name.len())
-        .position(|window| window == class_name)
-        .expect("class declaration");
+    let class_start = find(&bytes, class_name).expect("class declaration");
     let index_start = class_start + class_name.len() + 1;
     let first = usize::try_from(View::u32_le_at(&bytes, index_start + 4).unwrap()).unwrap();
     let product = b"\x04\x01\x0eNX 2027.3102\0";
@@ -1467,20 +1193,14 @@ fn om_product_record_count_respects_containment_boundaries() {
 #[test]
 fn om_offset_only_index_requires_one_supported_product_record() {
     let mut duplicate = control_root_offset_only_indexed_om_section();
-    let first_column = duplicate
-        .windows(32)
-        .position(|window| window == [0; 32])
-        .expect("zero first column");
+    let first_column = find(&duplicate, &[0; 32]).expect("zero first column");
     let duplicate_product = b"\x04\x01\x0eNX 2027.3102\0";
     duplicate[first_column..first_column + duplicate_product.len()]
         .copy_from_slice(duplicate_product);
     assert!(indexed_sections(&duplicate, &section_budget()).is_empty());
 
     let mut unsupported = control_root_offset_only_indexed_om_section();
-    let product = unsupported
-        .windows(b"\x05\x01\x0eNX 2027.3102\0".len())
-        .position(|window| window == b"\x05\x01\x0eNX 2027.3102\0")
-        .expect("product record");
+    let product = find(&unsupported, b"\x05\x01\x0eNX 2027.3102\0").expect("product record");
     unsupported[product] = 0x03;
     assert!(indexed_sections(&unsupported, &section_budget()).is_empty());
 }
@@ -1543,7 +1263,7 @@ fn om_offset_store_control_class_lane_is_a_distinct_in_range_prefix() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[0],
             |_| {},
             |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 0, 4, 8, 3]))
@@ -1551,22 +1271,26 @@ fn om_offset_store_control_class_lane_is_a_distinct_in_range_prefix() {
         .expect("test OM class ordinals"),
         Some(vec![2, 0])
     );
-    assert!(crate::test_support::with_decode_context_over(
-        &[0],
-        |_| {},
-        |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 2, 4]))
-    )
-    .expect("test OM class ordinals")
-    .is_none());
-    assert!(crate::test_support::with_decode_context_over(
-        &[0],
-        |_| {},
-        |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 4, 1]))
-    )
-    .expect("test OM class ordinals")
-    .is_none());
+    assert!(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
+            &[0],
+            |_| {},
+            |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 2, 4]))
+        )
+        .expect("test OM class ordinals")
+        .is_none()
+    );
+    assert!(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
+            &[0],
+            |_| {},
+            |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 4, 1]))
+        )
+        .expect("test OM class ordinals")
+        .is_none()
+    );
     assert_eq!(
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[0],
             |_| {},
             |ctx| offset_store_control_class_ordinals(ctx, &encode(&[4, 8]))

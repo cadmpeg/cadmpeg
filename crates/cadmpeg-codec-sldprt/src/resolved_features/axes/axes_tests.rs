@@ -18,9 +18,12 @@ use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{
-    Feature, FeatureHistory, FeatureInputLane, FeatureInputName, SketchInputEntity,
-    SketchInputKind, SketchRelationKind,
+    Feature, FeatureHistory, FeatureInputLane, FeatureInputName, SketchInputKind,
+    SketchRelationKind,
 };
+use crate::test_support::history::{authored_temporary_axis, bare_lane};
+use crate::test_support::put_f64_fields;
+use crate::test_support::sketch_records::lane_marker;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -108,19 +111,21 @@ fn compact_line_reference_rejects_conflicting_eight_and_nine_scalar_directions()
     let mut payload = vec![0; 112];
     payload[..8].copy_from_slice(&HANDLES);
     payload[12..16].copy_from_slice(&7000u32.to_le_bytes());
-    for (offset, value) in [
-        (24, 0.1f64),
-        (32, 0.2),
-        (40, 0.3),
-        (48, 0.4),
-        (56, 0.5),
-        (64, 1.0),
-        (72, 0.0),
-        (80, 0.0),
-        (88, 1.0),
-    ] {
-        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        0,
+        &[
+            (24, 0.1f64),
+            (32, 0.2),
+            (40, 0.3),
+            (48, 0.4),
+            (56, 0.5),
+            (64, 1.0),
+            (72, 0.0),
+            (80, 0.0),
+            (88, 1.0),
+        ],
+    );
 
     assert!(compact_line_reference_directions_test(&payload, 0, payload.len(), &[]).is_empty());
 }
@@ -131,15 +136,17 @@ fn compact_line_reference_rejects_conflicting_layout_candidates() {
     let handles = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     payload[..8].copy_from_slice(&handles);
     payload[12..16].copy_from_slice(&7000u32.to_le_bytes());
-    for (offset, value) in [
-        (56, 1.0f64),
-        (64, 0.0),
-        (72, 0.0),
-        (80, 0.0),
-        (88, f64::from_bits(0x3ff0_0000_0000_0001)),
-    ] {
-        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_f64_fields(
+        &mut payload,
+        0,
+        &[
+            (56, 1.0f64),
+            (64, 0.0),
+            (72, 0.0),
+            (80, 0.0),
+            (88, f64::from_bits(0x3ff0_0000_0000_0001)),
+        ],
+    );
     payload[96..104].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
     payload[116..118].copy_from_slice(&0x8200u16.to_le_bytes());
     payload[134..136].copy_from_slice(&[0xff; 2]);
@@ -449,13 +456,28 @@ fn revolution_binds_the_profile_and_axis_of_a_ten_scalar_line_reference() {
     assert!(notes.is_empty(), "{notes:?}");
 }
 
+/// Writes a run of `count` handle markers at `at`.
+fn write_handles(payload: &mut [u8], at: usize, count: usize) {
+    for marker in payload[at..at + 4 * count].chunks_exact_mut(4) {
+        marker.copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    }
+}
+
+/// Asserts that the line reference of the object after byte 32 places the axis.
+#[track_caller]
+fn assert_reads_axis(payload: &[u8], origin: Point3, direction: Vector3) {
+    assert_eq!(
+        revolution_line_reference_inputs(payload, 32, payload.len(), &HashSet::from([SOURCE])),
+        Some((SOURCE, origin, direction))
+    );
+}
+
 #[test]
 fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
     let mut payload = vec![0; 240];
     let handles = 96;
     write_source_cell(&mut payload, 64, word(1), token(0));
-    payload[handles..handles + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    payload[handles + 4..handles + 8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    write_handles(&mut payload, handles, 2);
     payload[handles + 12..handles + 16].copy_from_slice(&word(2).to_le_bytes());
     write_values(
         &mut payload,
@@ -463,13 +485,10 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
         &[length(0), length(1), -length(2), length(3), 0.0, 1.0, 0.0],
     );
     payload[handles + 73..handles + 77].copy_from_slice(CLASS_MARKER);
-    assert_eq!(
-        revolution_line_reference_inputs(&payload, 32, payload.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(mm(1), -mm(2), mm(3)),
-            Vector3::new(0.0, 1.0, 0.0)
-        ))
+    assert_reads_axis(
+        &payload,
+        Point3::new(mm(1), -mm(2), mm(3)),
+        Vector3::new(0.0, 1.0, 0.0),
     );
 
     payload[handles + 8..handles + 12].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
@@ -494,19 +513,15 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
         ],
     );
     payload[handles + 93..handles + 97].copy_from_slice(CLASS_MARKER);
-    assert_eq!(
-        revolution_line_reference_inputs(&payload, 32, payload.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(mm(1), -mm(2), mm(3)),
-            Vector3::new(0.0, 0.0, -1.0)
-        ))
+    assert_reads_axis(
+        &payload,
+        Point3::new(mm(1), -mm(2), mm(3)),
+        Vector3::new(0.0, 0.0, -1.0),
     );
 
     payload.fill(0);
     write_source_cell(&mut payload, 64, word(1), token(0));
-    payload[handles..handles + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    payload[handles + 4..handles + 8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    write_handles(&mut payload, handles, 2);
     payload[handles + 12..handles + 16].copy_from_slice(&word(2).to_le_bytes());
     // Eight values: one zero value and a scalar, then the axis line.
     write_values(
@@ -524,13 +539,10 @@ fn revolution_line_reference_inputs_decode_profile_owner_and_placed_axis() {
         ],
     );
     payload[handles + 81..handles + 85].copy_from_slice(CLASS_MARKER);
-    assert_eq!(
-        revolution_line_reference_inputs(&payload, 32, payload.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(mm(1), -mm(2), mm(3)),
-            Vector3::new(0.0, 1.0, 0.0)
-        ))
+    assert_reads_axis(
+        &payload,
+        Point3::new(mm(1), -mm(2), mm(3)),
+        Vector3::new(0.0, 1.0, 0.0),
     );
 }
 
@@ -544,8 +556,7 @@ fn revolution_line_reference_source_cell_names_the_axis_line() {
         let handles = 96;
         write_source_cell(&mut payload, 64, word(1), token(0));
         payload[64 + 10..64 + 12].copy_from_slice(&line.to_le_bytes());
-        payload[handles..handles + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-        payload[handles + 4..handles + 8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        write_handles(&mut payload, handles, 2);
         payload[handles + 12..handles + 16].copy_from_slice(&word(2).to_le_bytes());
         write_values(
             &mut payload,
@@ -571,8 +582,7 @@ fn revolution_line_reference_inputs_decode_repeated_instance_frame() {
     let mut payload = vec![0; 240];
     let handles = 96;
     write_source_cell(&mut payload, 64, word(3), token(1));
-    payload[handles..handles + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    payload[handles + 4..handles + 8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    write_handles(&mut payload, handles, 2);
     payload[handles + 12..handles + 16].copy_from_slice(&word(4).to_le_bytes());
     write_values(
         &mut payload,
@@ -581,13 +591,10 @@ fn revolution_line_reference_inputs_decode_repeated_instance_frame() {
     );
     payload[handles + 81..handles + 83].copy_from_slice(&token(2).to_le_bytes());
 
-    assert_eq!(
-        revolution_line_reference_inputs(&payload, 32, payload.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(mm(1), -mm(2), mm(3)),
-            Vector3::new(0.0, 0.0, 1.0)
-        ))
+    assert_reads_axis(
+        &payload,
+        Point3::new(mm(1), -mm(2), mm(3)),
+        Vector3::new(0.0, 0.0, 1.0),
     );
 }
 
@@ -600,8 +607,7 @@ fn revolution_line_reference_inputs_decode_declared_pre_handle_address() {
     payload[source + 16..source + 20].copy_from_slice(&1u32.to_le_bytes());
     payload[source + 20..source + 24].copy_from_slice(&1u32.to_le_bytes());
     payload[source + 28..source + 32].copy_from_slice(&word(6).to_le_bytes());
-    payload[handles..handles + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    payload[handles + 4..handles + 8].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    write_handles(&mut payload, handles, 2);
 
     // Seven values, the scalar and the axis line whose last value is zero,
     // end one zero byte before the class declaration.
@@ -611,13 +617,10 @@ fn revolution_line_reference_inputs_decode_declared_pre_handle_address() {
         &[length(6), 0.0, length(7), 0.0, 0.0, -1.0, 0.0],
     );
     payload[handles + 81..handles + 85].copy_from_slice(CLASS_MARKER);
-    assert_eq!(
-        revolution_line_reference_inputs(&payload, 32, payload.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(0.0, mm(7), 0.0),
-            Vector3::new(0.0, -1.0, 0.0)
-        ))
+    assert_reads_axis(
+        &payload,
+        Point3::new(0.0, mm(7), 0.0),
+        Vector3::new(0.0, -1.0, 0.0),
     );
 }
 
@@ -632,9 +635,7 @@ fn revolution_line_reference_inputs_decode_declared_three_handle_layouts() {
             .copy_from_slice(&(if versioned { word(8) } else { word(9) }).to_le_bytes());
         payload[source + 24..source + 28].copy_from_slice(&1u32.to_le_bytes());
         payload[source + 32..source + 36].copy_from_slice(&word(10).to_le_bytes());
-        for offset in [handles, handles + 4, handles + 8] {
-            payload[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-        }
+        write_handles(&mut payload, handles, 3);
         let handles_end = handles + 12;
         let (frame, values, marker) = if versioned {
             payload[handles_end + 4..handles_end + 8].copy_from_slice(&word(11).to_le_bytes());
@@ -656,23 +657,17 @@ fn revolution_line_reference_inputs_decode_declared_three_handle_layouts() {
         payload
     };
 
-    assert_eq!(
-        revolution_line_reference_inputs(&make_payload(true), 32, 320, &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(0.0, mm(9), 0.0),
-            Vector3::new(0.0, 0.0, 1.0)
-        ))
+    assert_reads_axis(
+        &make_payload(true),
+        Point3::new(0.0, mm(9), 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
     );
-    assert_eq!(
-        revolution_line_reference_inputs(&make_payload(false), 32, 320, &HashSet::from([SOURCE])),
-        // The record holds ten values: the class declaration follows one zero
-        // byte after a tenth zero value, so the axis line is the last six.
-        Some((
-            SOURCE,
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0)
-        ))
+    // The record holds ten values: the class declaration follows one zero
+    // byte after a tenth zero value, so the axis line is the last six.
+    assert_reads_axis(
+        &make_payload(false),
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
     );
 }
 
@@ -685,35 +680,27 @@ fn revolution_line_reference_inputs_decode_extended_two_handle_layouts() {
     declared[source + 20..source + 24].copy_from_slice(&word(13).to_le_bytes());
     declared[source + 24..source + 28].copy_from_slice(&1u32.to_le_bytes());
     declared[source + 32..source + 36].copy_from_slice(&word(14).to_le_bytes());
-    for offset in [handles, handles + 4] {
-        declared[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    }
+    write_handles(&mut declared, handles, 2);
     write_values(
         &mut declared,
         handles + 8,
         &[0.0, 0.0, 0.0, length(11), 0.0, 0.0, 0.0, 1.0],
     );
     declared[handles + 89..handles + 93].copy_from_slice(CLASS_MARKER);
-    assert_eq!(
-        revolution_line_reference_inputs(&declared, 32, declared.len(), &HashSet::from([SOURCE])),
-        // Ten values end one zero byte before the class declaration: two
-        // zero values follow the eight written here.
-        Some((
-            SOURCE,
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0)
-        ))
+    // Ten values end one zero byte before the class declaration: two
+    // zero values follow the eight written here.
+    assert_reads_axis(
+        &declared,
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
     );
     let mut tokened = declared.clone();
     tokened[handles + 89..handles + 91].copy_from_slice(&token(6).to_le_bytes());
     tokened[handles + 91..handles + 93].copy_from_slice(&[0x01, 0x00]);
-    assert_eq!(
-        revolution_line_reference_inputs(&tokened, 32, tokened.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0)
-        ))
+    assert_reads_axis(
+        &tokened,
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
     );
 
     let mut nested = vec![0; 300];
@@ -723,9 +710,7 @@ fn revolution_line_reference_inputs_decode_extended_two_handle_layouts() {
     nested[source + 16..source + 20].copy_from_slice(&word(16).to_le_bytes());
     nested[source + 20..source + 24].copy_from_slice(&1u32.to_le_bytes());
     nested[source + 28..source + 32].copy_from_slice(&word(17).to_le_bytes());
-    for offset in [handles, handles + 4] {
-        nested[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    }
+    write_handles(&mut nested, handles, 2);
     nested[handles + 12..handles + 16].copy_from_slice(&word(18).to_le_bytes());
     write_values(
         &mut nested,
@@ -733,13 +718,10 @@ fn revolution_line_reference_inputs_decode_extended_two_handle_layouts() {
         &[length(12), -length(13), -length(14), 0.0, 1.0, 0.0, 0.0],
     );
     nested[handles + 85] = word(19).to_le_bytes()[0];
-    assert_eq!(
-        revolution_line_reference_inputs(&nested, 32, nested.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(-mm(13), -mm(14), 0.0),
-            Vector3::new(1.0, 0.0, 0.0)
-        ))
+    assert_reads_axis(
+        &nested,
+        Point3::new(-mm(13), -mm(14), 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
     );
 }
 
@@ -752,9 +734,7 @@ fn revolution_line_reference_inputs_decode_declared_post_handle_address() {
     payload[source + 20..source + 24].copy_from_slice(&1u32.to_le_bytes());
     payload[source + 24..source + 28].copy_from_slice(&1u32.to_le_bytes());
     payload[source + 32..source + 36].copy_from_slice(&word(21).to_le_bytes());
-    for offset in [handles, handles + 4, handles + 8] {
-        payload[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    }
+    write_handles(&mut payload, handles, 3);
     payload[handles + 16..handles + 20].copy_from_slice(&word(22).to_le_bytes());
     write_values(
         &mut payload,
@@ -763,13 +743,10 @@ fn revolution_line_reference_inputs_decode_declared_post_handle_address() {
     );
     payload[handles + 97..handles + 101].copy_from_slice(CLASS_MARKER);
 
-    assert_eq!(
-        revolution_line_reference_inputs(&payload, 32, payload.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(mm(10), 0.0, 0.0),
-            Vector3::new(-1.0, 0.0, 0.0)
-        ))
+    assert_reads_axis(
+        &payload,
+        Point3::new(mm(10), 0.0, 0.0),
+        Vector3::new(-1.0, 0.0, 0.0),
     );
 }
 
@@ -789,9 +766,7 @@ fn two_handle_axis_payload_padded(values: &[f64], padding: usize) -> Vec<u8> {
     payload[source + 20..source + 24].copy_from_slice(&1u32.to_le_bytes());
     payload[source + 24..source + 28].copy_from_slice(&1u32.to_le_bytes());
     payload[source + 32..source + 36].copy_from_slice(&word(24).to_le_bytes());
-    for offset in [handles, handles + 4] {
-        payload[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-    }
+    write_handles(&mut payload, handles, 2);
     payload[handles + 12..handles + 16].copy_from_slice(&word(25).to_le_bytes());
     write_values(&mut payload, handles + 16, values);
     let class = handles + 16 + values.len() * 8 + padding;
@@ -804,23 +779,17 @@ fn two_handle_axis_record_takes_nine_values_over_eight() {
     // Nine values whose last is zero also end an eight-value read in zero
     // bytes before the class declaration.
     let nine = two_handle_axis_payload(&[0.0, 0.0, length(5), 0.0, 0.0, 0.0, -1.0, 0.0, 0.0]);
-    assert_eq!(
-        revolution_line_reference_inputs(&nine, 32, nine.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(-1.0, 0.0, 0.0)
-        ))
+    assert_reads_axis(
+        &nine,
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(-1.0, 0.0, 0.0),
     );
 
     let eight = two_handle_axis_payload(&[0.0, length(6), 0.0, -length(7), 0.0, 0.0, 1.0, 0.0]);
-    assert_eq!(
-        revolution_line_reference_inputs(&eight, 32, eight.len(), &HashSet::from([SOURCE])),
-        Some((
-            SOURCE,
-            Point3::new(0.0, -mm(7), 0.0),
-            Vector3::new(0.0, 1.0, 0.0)
-        ))
+    assert_reads_axis(
+        &eight,
+        Point3::new(0.0, -mm(7), 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
     );
 }
 
@@ -867,36 +836,13 @@ fn axis_record_direction_must_be_stored_with_unit_length() {
     );
 }
 
-fn authored_temporary_axis(point: [f64; 3], compact: bool) -> Vec<u8> {
-    let mut payload = vec![0; 360];
-    payload[..4].copy_from_slice(&temporary_axis::CLASS_MARKER_VALUE);
-    payload[4..6].copy_from_slice(&temporary_axis::NAME_LENGTH_VALUE.to_le_bytes());
-    payload[6..21].copy_from_slice(&temporary_axis::NAME_VALUE);
-    payload[223..231].copy_from_slice(&temporary_axis::HANDLES_VALUE);
-    for (index, value) in [
-        0.09, -0.08, 0.07, point[0], point[1], point[2], 0.0, 1.0, 0.0,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let offset = temporary_axis::AXIS_FRAME + index * 8;
-        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    if compact {
-        payload[318..324].copy_from_slice(&[255, 254, 255, 0, 4, 0]);
-    } else {
-        payload[312..318].copy_from_slice(&[255, 255, 1, 0, 11, 0]);
-        payload[318..329].copy_from_slice(b"AxisChild_c");
-    }
-    payload
-}
-
 #[test]
 fn temporary_axis_reference_decodes_middle_point_and_zero_address() {
     for compact in [false, true] {
         for address in [0u32, 5000] {
             for start in [0, 40] {
-                let mut record = authored_temporary_axis([0.011, -0.023, 0.037], compact);
+                let mut record =
+                    authored_temporary_axis([0.011, -0.023, 0.037], [0.0, 1.0, 0.0], compact);
                 record[temporary_axis::VERSION..temporary_axis::VERSION + 4]
                     .copy_from_slice(&address.to_le_bytes());
                 let mut payload = vec![0; start];
@@ -912,14 +858,14 @@ fn temporary_axis_reference_decodes_middle_point_and_zero_address() {
 
 #[test]
 fn temporary_axis_reference_requires_complete_exact_boundary() {
-    let valid = authored_temporary_axis([0.011, -0.023, 0.037], true);
+    let valid = authored_temporary_axis([0.011, -0.023, 0.037], [0.0, 1.0, 0.0], true);
     for offset in 311..324 {
         let mut payload = valid.clone();
         payload[offset] ^= 1;
         assert_eq!(temporary_axis_reference(&payload, 0, payload.len()), None);
     }
     assert_eq!(temporary_axis_reference(&valid, 0, 323), None);
-    let declared = authored_temporary_axis([0.011, -0.023, 0.037], false);
+    let declared = authored_temporary_axis([0.011, -0.023, 0.037], [0.0, 1.0, 0.0], false);
     assert_eq!(temporary_axis_reference(&declared, 0, 328), None);
     let mut empty_name = declared.clone();
     empty_name[316..318].fill(0);
@@ -940,7 +886,7 @@ fn temporary_axis_reference_requires_complete_exact_boundary() {
 
 #[test]
 fn temporary_axis_reference_does_not_extend_eight_scalar_body() {
-    let mut payload = authored_temporary_axis([0.011, -0.023, 0.037], true);
+    let mut payload = authored_temporary_axis([0.011, -0.023, 0.037], [0.0, 1.0, 0.0], true);
     payload[303..324].fill(0);
     payload[310..316].copy_from_slice(&[255, 254, 255, 0, 4, 0]);
     assert_eq!(temporary_axis_reference(&payload, 0, payload.len()), None);
@@ -948,8 +894,12 @@ fn temporary_axis_reference_does_not_extend_eight_scalar_body() {
 
 #[test]
 fn temporary_axis_reference_rejects_conflicting_records() {
-    let mut payload = authored_temporary_axis([0.011, -0.023, 0.037], true);
-    payload.extend(authored_temporary_axis([0.021, -0.023, 0.037], true));
+    let mut payload = authored_temporary_axis([0.011, -0.023, 0.037], [0.0, 1.0, 0.0], true);
+    payload.extend(authored_temporary_axis(
+        [0.021, -0.023, 0.037],
+        [0.0, 1.0, 0.0],
+        true,
+    ));
     assert_eq!(temporary_axis_reference(&payload, 0, payload.len()), None);
 }
 
@@ -965,43 +915,27 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     payload[260..264].copy_from_slice(&[1, 0, 0, 0]);
     let marker =
         |id: &str, offset: u64, object_index: Option<u32>, coordinates_m: Option<[f64; 2]>| {
-            let marker_id: String = id.into();
-            let marker_parent: String = "lane".into();
-            let mut constructed_marker = SketchInputEntity::new(
-                marker_id,
-                marker_parent,
+            let mut constructed_marker = lane_marker(
+                id,
+                "profile-native",
                 object_index.unwrap_or(3),
                 offset,
                 SketchInputKind::Point,
-            );
-            constructed_marker.feature_ref = Some("profile-native".into());
-            constructed_marker = constructed_marker.with_test_identity(object_index, None);
+                coordinates_m,
+            )
+            .with_test_identity(object_index, None);
             constructed_marker.state_value = None;
-            constructed_marker.coordinates_m =
-                coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-            constructed_marker.links = None;
             constructed_marker
         };
     let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![
             marker("first", 0, Some(1), Some([0.0, 0.0195])),
             marker("relation", 50, None, None),
             marker("second", 100, Some(2), Some([0.008, 0.0195])),
             marker("axis", 200, None, None),
         ],
+        ..bare_lane("lane")
     };
     lane.sketch_entities[1].reclassify(SketchInputKind::Relation(SketchRelationKind::Distance));
     lane.sketch_entities[3].reclassify(SketchInputKind::LineOrCircle);
@@ -1153,42 +1087,26 @@ fn compact_profile_construction_role_places_a_revolution_axis() {
     payload[292..297].copy_from_slice(LEGACY_SKETCH_MARKER);
     let marker =
         |id: &str, offset: u64, object_index: Option<u32>, coordinates_m: Option<[f64; 2]>| {
-            let marker_id: String = id.into();
-            let marker_parent: String = "lane".into();
-            let mut constructed_marker = SketchInputEntity::new(
-                marker_id,
-                marker_parent,
+            let mut constructed_marker = lane_marker(
+                id,
+                "profile-native",
                 object_index.unwrap_or(3),
                 offset,
                 SketchInputKind::Point,
-            );
-            constructed_marker.feature_ref = Some("profile-native".into());
-            constructed_marker = constructed_marker.with_test_identity(object_index, None);
+                coordinates_m,
+            )
+            .with_test_identity(object_index, None);
             constructed_marker.state_value = None;
-            constructed_marker.coordinates_m =
-                coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-            constructed_marker.links = None;
             constructed_marker
         };
     let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![
             marker("first", 0, Some(1), Some([0.0, 0.0195])),
             marker("second", 100, Some(2), Some([0.008, 0.0195])),
             marker("axis", 200, None, None),
         ],
+        ..bare_lane("lane")
     };
     lane.sketch_entities[2].reclassify(SketchInputKind::LineOrCircle);
     let sketch = Sketch {
@@ -1234,37 +1152,20 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     payload[curve + 84..curve + 84 + SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
     let marker =
         |id: &str, offset: u64, object_index: Option<u32>, coordinates_m: Option<[f64; 2]>| {
-            let marker_id: String = id.into();
-            let marker_parent: String = "lane".into();
-            let mut constructed_marker = SketchInputEntity::new(
-                marker_id,
-                marker_parent,
+            let mut constructed_marker = lane_marker(
+                id,
+                "profile-native",
                 object_index.unwrap_or(4),
                 offset,
                 SketchInputKind::Point,
-            );
-            constructed_marker.feature_ref = Some("profile-native".into());
-            constructed_marker = constructed_marker.with_test_identity(object_index, None);
+                coordinates_m,
+            )
+            .with_test_identity(object_index, None);
             constructed_marker.state_value = None;
-            constructed_marker.coordinates_m =
-                coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-            constructed_marker.links = None;
             constructed_marker
         };
     let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![
             marker("first", 0, Some(1), Some([0.0, 0.0])),
             marker("second", 100, Some(2), Some([0.0, 0.02])),
@@ -1276,6 +1177,7 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
                 None,
             ),
         ],
+        ..bare_lane("lane")
     };
     lane.sketch_entities[3].reclassify(SketchInputKind::Arc);
     let sketch = Sketch {
@@ -1474,21 +1376,16 @@ fn omitted_origin_and_principal_axes_use_unique_maximum_incidence_support_lines(
     curve(&mut payload, 484, 1, 2);
     curve(&mut payload, 568, 2, 0);
     let marker = |id: &str, offset, object_index, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker = SketchInputEntity::new(
-            marker_id,
-            marker_parent,
+        let mut constructed_marker = lane_marker(
+            id,
+            "profile-native",
             u32::try_from(offset).unwrap(),
             offset,
             SketchInputKind::Point,
-        );
-        constructed_marker.feature_ref = Some("profile-native".into());
-        constructed_marker = constructed_marker.with_test_identity(object_index, None);
+            coordinates_m,
+        )
+        .with_test_identity(object_index, None);
         constructed_marker.state_value = None;
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
         constructed_marker
     };
     let mut entities = vec![
@@ -1504,20 +1401,9 @@ fn omitted_origin_and_principal_axes_use_unique_maximum_incidence_support_lines(
         entity.reclassify(SketchInputKind::LineOrCircle);
     }
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: entities,
+        ..bare_lane("lane")
     };
     let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
     assert_eq!(
@@ -1580,10 +1466,7 @@ fn revolution_consumes_the_preceding_profile_object() {
         ],
     }];
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: vec![0; 256].into(),
-        classes: Vec::new(),
         names: vec![
             FeatureInputName {
                 id: "profile-name".into(),
@@ -1618,15 +1501,7 @@ fn revolution_consumes_the_preceding_profile_object() {
                 value: "cut".into(),
             },
         ],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
 
     enrich_history_revolution_inputs_test(&mut histories, std::slice::from_ref(&lane));
@@ -1664,9 +1539,7 @@ fn revolution_with_tail_records(
 ) -> ([FeatureHistory; 1], FeatureInputLane) {
     let mut payload = vec![0; 640];
     for &(handles, point, direction) in records {
-        for offset in [handles, handles + 4] {
-            payload[offset..offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-        }
+        write_handles(&mut payload, handles, 2);
         let tail = handles + 8 + 24;
         let values = std::iter::once(length(8))
             .chain(point)
@@ -1718,20 +1591,9 @@ fn revolution_with_payload(payload: Vec<u8>) -> ([FeatureHistory; 1], FeatureInp
         value: id.into(),
     };
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![name("profile", 0, 100, 23), name("revolution", 1, 200, 28)],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     (histories, lane)
 }

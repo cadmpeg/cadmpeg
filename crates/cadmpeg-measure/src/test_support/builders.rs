@@ -34,7 +34,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::report::MeasureReport;
 use crate::select::Selection;
-use crate::session::{MeasureInput, MeasureOptions, Measurer};
+use crate::session::{MeasureError, MeasureInput, MeasureOptions, Measurer};
 
 /// A service-policy decode context for tests that read no source file.
 pub(crate) fn service_context() -> DecodeContext<'static> {
@@ -42,6 +42,32 @@ pub(crate) fn service_context() -> DecodeContext<'static> {
     DecodeContext::from_root_bytes(&[], arena, &DecodePolicy::service())
         .expect("empty test input fits the service policy")
         .0
+}
+
+/// Measure `ir` with `selection` under the default options, keeping a refusal.
+pub(crate) fn try_measure(
+    ir: &CadIr,
+    selection: &Selection,
+) -> Result<MeasureReport, MeasureError> {
+    let ctx = service_context();
+    let input = MeasureInput {
+        ir,
+        fidelity: None,
+        geometry_transferred: true,
+    };
+    Measurer::new(input, MeasureOptions::default()).measure(&ctx, selection)
+}
+
+/// Appends a solved curve named `name` to `ir`.
+pub(crate) fn add_curve(ir: &mut CadIr, name: &str, geometry: SolvedCurveGeometry) -> CurveId {
+    let id = CurveId::mint(format!("test:model:curve#{name}")).unwrap();
+    ir.geometry.curves.push(Curve {
+        id: id.clone(),
+        geometry: CurveGeometry::Solved(geometry),
+        parameter_range: None,
+        source_object: None,
+    });
+    id
 }
 
 /// Measure `ir` with `selection` under the desktop profile.
@@ -354,24 +380,29 @@ impl Builder {
         )
     }
 
-    /// A closed edge on the degree-1 B-spline through `corners` and back to
-    /// the first, on `[0, corners.len()]` with one knot per corner, whose
-    /// one vertex is `vertex`. It stores no parameter range.
-    pub(crate) fn closed_polyline(&mut self, corners: &[[f64; 3]], vertex: &VertexId) -> EdgeId {
-        let points = corners
-            .iter()
-            .chain(corners.first())
+    /// A degree-1 NURBS curve through `corners` in order.
+    fn polyline_curve<'a>(&mut self, corners: impl IntoIterator<Item = &'a [f64; 3]>) -> CurveId {
+        let points: Vec<_> = corners
+            .into_iter()
             .map(|&[x, y, z]| Point3::new(x, y, z))
             .collect();
-        let curve = self.curve(SolvedCurveGeometry::Nurbs(
+        let segments = points.len() - 1;
+        self.curve(SolvedCurveGeometry::Nurbs(
             NurbsCurve::new(
                 1,
-                polyline_knots(corners.len()),
+                polyline_knots(segments),
                 NurbsPoles3::from_lanes(points, None).expect("poles"),
                 false,
             )
             .expect("polyline"),
-        ));
+        ))
+    }
+
+    /// A closed edge on the degree-1 B-spline through `corners` and back to
+    /// the first, on `[0, corners.len()]` with one knot per corner, whose
+    /// one vertex is `vertex`. It stores no parameter range.
+    pub(crate) fn closed_polyline(&mut self, corners: &[[f64; 3]], vertex: &VertexId) -> EdgeId {
+        let curve = self.polyline_curve(corners.iter().chain(corners.first()));
         self.edge(
             EdgeCarrier::unbounded(Some(curve)),
             vertex.clone(),
@@ -387,20 +418,8 @@ impl Builder {
         start: &VertexId,
         end: &VertexId,
     ) -> EdgeId {
+        let curve = self.polyline_curve(corners);
         let segments = corners.len() - 1;
-        let points = corners
-            .iter()
-            .map(|&[x, y, z]| Point3::new(x, y, z))
-            .collect();
-        let curve = self.curve(SolvedCurveGeometry::Nurbs(
-            NurbsCurve::new(
-                1,
-                polyline_knots(segments),
-                NurbsPoles3::from_lanes(points, None).expect("poles"),
-                false,
-            )
-            .expect("polyline"),
-        ));
         let last = f64::from(u32::try_from(segments).expect("segment count"));
         self.edge(
             EdgeCarrier::new(Some(curve), Some([0.0, last])).expect("carrier"),
@@ -418,19 +437,7 @@ impl Builder {
         start: &VertexId,
         end: &VertexId,
     ) -> EdgeId {
-        let points = corners
-            .iter()
-            .map(|&[x, y, z]| Point3::new(x, y, z))
-            .collect();
-        let curve = self.curve(SolvedCurveGeometry::Nurbs(
-            NurbsCurve::new(
-                1,
-                polyline_knots(corners.len() - 1),
-                NurbsPoles3::from_lanes(points, None).expect("poles"),
-                false,
-            )
-            .expect("polyline"),
-        ));
+        let curve = self.polyline_curve(corners);
         self.edge(
             EdgeCarrier::unbounded(Some(curve)),
             start.clone(),
