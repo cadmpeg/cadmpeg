@@ -64,6 +64,7 @@ mod history_scale;
 mod inconsistent_records;
 mod inline_mesh;
 mod measured_geometry;
+mod mesh_current_bodies;
 mod modeling_history_slice;
 mod module_layering;
 mod occurrence_appearances;
