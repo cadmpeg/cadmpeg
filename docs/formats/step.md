@@ -3415,7 +3415,10 @@ order. A tolerance that the dimension cannot hold beside the tolerance it
 already holds is given up as a `data_record` part over its statement. The
 give-up is `record.unreadable` where an earlier `PLUS_MINUS_TOLERANCE`
 tolerances the same dimension, and `record.undecoded` where the dimension
-holds a tolerance from its own representation.
+holds a tolerance from its own representation. The give-up is
+`record.unreadable` also where the two deviations measure different
+quantities, or a quantity other than that of the dimension. The dimension
+stays without that tolerance.
 
 An `APLL_POINT` or `APLL_POINT_WITH_SURFACE` referenced by an annotation
 placeholder, annotation-to-annotation, annotation-to-model, or auxiliary
