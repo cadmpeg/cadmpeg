@@ -4318,6 +4318,18 @@ sha256 = "4a09c082cad06bbd4cb886989bdcccd1af835d57e9ce9953d8b99c3f0f12c141"
 notes = "CC0 Fusion save, created by me with AI assistance. A linked sub-assembly of three 20 mm cube components a, b and c is inserted twice into the root: at the origin with b hidden from the root's browser inside it, and at x 100 mm with nothing hidden. A linked single-part design is inserted twice, at y -60 mm and at (50, -60) mm, and the second insertion is hidden whole."
 
 [[file]]
+filename = "f3d/hole_on_edge_midpoint.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "4d97b33065f448a8d68cd0acad2631ccafcb181abf77b774a6170cd52ad80dc0"
+notes = "CC0 Fusion API save. Simple 4 mm Hole, 6 mm deep, placed at the midpoint of the 40 mm edge at y = 0, z = 10 mm of a 40 x 30 x 10 mm box."
+
+[[file]]
 filename = "f3d/hole_participants_edited.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

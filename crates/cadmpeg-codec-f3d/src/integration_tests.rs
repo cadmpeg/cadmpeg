@@ -52,6 +52,7 @@ mod fusion_extrude_start_offset;
 mod fusion_folds;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;
+mod fusion_hole_on_edge;
 mod fusion_hole_participants;
 mod fusion_join_participants;
 mod fusion_joint_record_lanes;

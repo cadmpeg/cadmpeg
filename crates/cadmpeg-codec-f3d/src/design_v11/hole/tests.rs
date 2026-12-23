@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    face_operand_draft, group, names, reference, scope, scope_at, Document, Stated, SCOPE, STREAM,
+    edge_at, entity, face_operand_draft, group, names, reference, scope, scope_at, state, Document,
+    Stated, SCOPE, STREAM,
 };
 use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
+use crate::records::feature::hole::{DesignHoleEdge, DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -598,6 +599,87 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
     ] {
         assert!(unpaired.marked && unpaired.lost("the distances of a position"));
     }
+}
+
+/// A document whose hole has one more point record of `reference_type`, on
+/// the edge that the operand at record 90 selects.
+fn edge_document(reference_type: u32, fraction: Option<f64>) -> Document {
+    let mut document = document(extent());
+    let DesignScopePayloadMut::Hole(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("hole scope")
+    };
+    let locations = &mut slot.point.as_mut().unwrap().locations;
+    let mut location = locations[0].clone();
+    location.reference_type = reference_type;
+    location.edge = Some(DesignHoleEdge {
+        record_index: 90,
+        fraction: fraction.map(|value| located(FiniteReal::new(value).unwrap())),
+    });
+    locations.push(location);
+    document
+}
+
+#[test]
+fn a_point_record_on_an_edge_states_the_edge_and_the_place_on_it() {
+    let input = |stated: &Stated| {
+        let HolePositions::Placed(points) = &hole(stated).positions else {
+            panic!("expected a placed point")
+        };
+        assert_eq!(
+            points[0].resolved,
+            FinitePoint3::new(Point3::new(10.0, 20.0, 30.0))
+        );
+        let [input] = points[0].inputs.as_slice() else {
+            panic!("expected one input")
+        };
+        assert_eq!(names(reference(input)), [90]);
+        (
+            input.role.as_ref().unwrap().relation.clone(),
+            input.value.clone(),
+        )
+    };
+    for (fraction, assumed) in [(0.0, false), (0.5, true), (1.0, false)] {
+        let stated = edge_document(11, Some(fraction)).stated();
+        assert!(stated.complete());
+        assert_eq!(stated.noted(F3dLossCode::HoleEdgeFractionAssumed), assumed);
+        let ratio = Dimension::Literal(FiniteReal::new(fraction).unwrap());
+        assert_eq!(
+            input(&stated),
+            (Relation::AtParameter, Some(ScalarDimension::Ratio(ratio)))
+        );
+    }
+    let center = edge_document(5, None).stated();
+    assert!(center.complete());
+    assert_eq!(input(&center), (Relation::Center, None));
+    for fraction in [None, Some(1.5)] {
+        let stated = edge_document(11, fraction).stated();
+        assert!(stated.marked && stated.lost("the place of a position on its edge"));
+        assert_eq!(input(&stated), (Relation::Coincident, None));
+    }
+}
+
+#[test]
+fn a_fraction_of_a_straight_edge_is_a_fraction_of_its_length() {
+    let mut document = edge_document(11, Some(0.5));
+    document.records.design_parameter_scopes[0]
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    document.records.design_entity_selection_operands = vec![entity(90, 900, Some(7))];
+    let mut assumed = |end: f64| {
+        let point = |x: f64| FinitePoint3::new(Point3::new(x, 20.0, 30.0)).unwrap();
+        let mut side = edge_at(7, point(10.0));
+        side.witness.endpoints = Some([point(0.0), point(end)]);
+        document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![side])];
+        let stated = document.stated();
+        stated.noted(F3dLossCode::HoleEdgeFractionAssumed)
+    };
+    assert!(!assumed(20.0));
+    assert!(assumed(24.0));
 }
 
 /// A whole-body recipe operand of the hole at `record`, named by the scope

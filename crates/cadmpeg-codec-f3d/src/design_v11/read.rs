@@ -1905,7 +1905,7 @@ impl<'a> Read<'a> {
             _ => {
                 let [start, end] = pick.witness.as_ref()?.endpoints?;
                 let (start, end) = (start.get(), end.get());
-                Vector3::new(end.x - start.x, end.y - start.y, end.z - start.z).unit()
+                end.vector_from(start).unit()
             }
         }
     }
