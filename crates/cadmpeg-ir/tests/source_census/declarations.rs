@@ -56,6 +56,7 @@ mod unread_impls;
 mod uses;
 
 pub(crate) use holders::check_newtype_holders;
+use holders::HolderMention;
 pub(crate) use uses::initializer_items;
 use uses::{span_text, transcribed_items};
 
@@ -239,6 +240,12 @@ pub(crate) struct Declarations {
     parameter_cache: RefCell<ParameterFillCache>,
     /// Memoized associated-type `Ok(optional)` results keyed by `(trait, associated_name)`.
     associated_cache: RefCell<BTreeMap<(Declaration, String), bool>>,
+    /// Memoized holder mentions of what fills a parameter, keyed by
+    /// `(owner, position, holder)`.
+    parameter_holders: RefCell<BTreeMap<(Declaration, usize, Declaration), HolderMention>>,
+    /// Memoized holder mentions of what the impls of a trait state for an
+    /// associated type, keyed by `(trait, associated_name, holder)`.
+    associated_holders: RefCell<BTreeMap<(Declaration, String, Declaration), HolderMention>>,
     /// Each parameter position whose instantiations are being read, so a
     /// declaration that instantiates itself states no new type.
     enumerating: RefCell<BTreeSet<(Declaration, usize)>>,
@@ -289,6 +296,8 @@ impl Declarations {
             foreign: RefCell::new(BTreeMap::new()),
             parameter_cache: RefCell::new(BTreeMap::new()),
             associated_cache: RefCell::new(BTreeMap::new()),
+            parameter_holders: RefCell::new(BTreeMap::new()),
+            associated_holders: RefCell::new(BTreeMap::new()),
             enumerating: RefCell::new(BTreeSet::new()),
         }
     }

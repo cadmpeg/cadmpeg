@@ -975,9 +975,9 @@ impl Reader<'_, '_> {
         let mesh = &mut self.ir.model.tessellations[index];
         match &mesh.of {
             Meshed::Unresolved | Meshed::Display { .. } => {
-                *mesh = mesh.clone().with_of(Meshed::Presentation {
+                mesh.of = Meshed::Presentation {
                     presentation: pmi_id(unit),
-                });
+                };
                 true
             }
             Meshed::Presentation { presentation } if *presentation == pmi_id(unit) => true,

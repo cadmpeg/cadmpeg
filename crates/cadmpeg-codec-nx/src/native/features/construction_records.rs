@@ -19,14 +19,13 @@ use super::{
     FeatureBodyReference, FeatureConstructionMember, FeatureConstructionOwner,
     FeatureConstructionPayload, FeatureExtrudeConstructionProfile,
     FeatureExtrudeConstructionProfileReference, FeatureExtrudePayloadHeader,
-    FeatureExtrudeProfileReference, FeatureInputBlock, FeatureOperationBody11Continuation,
-    FeatureOperationBodyMember, FeatureOperationBodyOperand, FeatureOperationBodyReferenceLane,
-    FeatureOperationBodyReferences, FeatureOperationLabel, FeatureParameterBinding,
-    FeaturePayloadScalar, FeaturePayloadScalarPair, FeaturePointConstructionHeader,
-    FeatureProjectedCurveConstructionString, FeatureProjectedCurveKind,
-    FeatureProjectedCurveReference, FeatureScalarPairPayload, FeatureScalarPayload,
-    FeatureSurfaceConstructionReference, FeatureSurfaceConstructionString,
-    FeatureThruCurveConstructionEnvelope,
+    FeatureExtrudeProfileReference, FeatureOperationBody11Continuation, FeatureOperationBodyMember,
+    FeatureOperationBodyOperand, FeatureOperationBodyReferenceLane, FeatureOperationBodyReferences,
+    FeatureOperationLabel, FeatureParameterBinding, FeaturePayloadScalar, FeaturePayloadScalarPair,
+    FeaturePointConstructionHeader, FeatureProjectedCurveConstructionString,
+    FeatureProjectedCurveKind, FeatureProjectedCurveReference, FeatureScalarPairPayload,
+    FeatureScalarPayload, FeatureSurfaceConstructionReference, FeatureSurfaceConstructionString,
+    FeatureThruCurveConstructionEnvelope, OperationStores,
 };
 use crate::container::Container;
 use crate::native::om::{ExpressionDeclaration, ParameterFormula};
@@ -1045,31 +1044,37 @@ pub(in crate::native) fn feature_operation_body_members(
 pub(in crate::native) fn feature_operation_body_operands(
     members: &[FeatureOperationBodyMember],
     references: &[FeatureBodyReference],
-    inputs: &[FeatureInputBlock],
+    stores: &OperationStores<'_>,
     blocks: &[crate::native::om::DataBlock],
     bindings: &[SegmentBodyBinding],
 ) -> Vec<FeatureOperationBodyOperand> {
+    let store_of = |operation: &str| (stores.has_inputs(operation), stores.unique(operation));
+    let block_ids = blocks
+        .iter()
+        .map(|block| block.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let reference_stores = references
+        .iter()
+        .map(|reference| store_of(&reference.operation_label))
+        .collect::<BTreeSet<_>>();
     let mut operands = Vec::new();
     for member in members {
         if member.member.atom.value() == member.body_object_index {
             continue;
         }
-        let (has_inputs, member_store) = unique_operation_store(inputs, &member.operation_label);
+        let (has_inputs, member_store) = store_of(&member.operation_label);
         if member_store.is_none() && has_inputs {
             continue;
         }
         let operand_data_block = member_store
             .map(|store| format!("{store}:block#{}", member.member.atom.value()))
-            .filter(|id| blocks.iter().any(|block| block.id == *id));
+            .filter(|id| block_ids.contains(id.as_str()));
         if member_store.is_some() && operand_data_block.is_none() {
             continue;
         }
-        let same_namespace_reference = references.iter().any(|reference| match member_store {
-            Some(store) => {
-                unique_operation_store(inputs, &reference.operation_label).1 == Some(store)
-            }
-            None => !unique_operation_store(inputs, &reference.operation_label).0,
-        });
+        // Without a store, the member's operation has no inputs either.
+        let same_namespace_reference =
+            reference_stores.contains(&(member_store.is_some(), member_store));
         let mut segment_body_bindings = Vec::new();
         if member_store.is_none() {
             for binding in bindings.iter().filter(|binding| {
@@ -1097,28 +1102,6 @@ pub(in crate::native) fn feature_operation_body_operands(
         });
     }
     operands
-}
-
-fn unique_operation_store<'a>(
-    inputs: &'a [FeatureInputBlock],
-    operation: &str,
-) -> (bool, Option<&'a str>) {
-    let mut has_inputs = false;
-    let mut store = None;
-    for input in inputs
-        .iter()
-        .filter(|input| input.operation_label == operation)
-    {
-        has_inputs = true;
-        if let Some((candidate, _)) = input.data_block.rsplit_once(":block#") {
-            match store {
-                None => store = Some(candidate),
-                Some(existing) if existing != candidate => return (true, None),
-                Some(_) => {}
-            }
-        }
-    }
-    (has_inputs, store)
 }
 
 /// Decode exact continuations following `TRIM BODY` branch-`11` member lanes.
