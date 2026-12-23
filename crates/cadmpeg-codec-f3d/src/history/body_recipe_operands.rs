@@ -318,6 +318,17 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         }
         if let Some((history, previous)) = state {
             jobs.push((history, previous, (position, body_slot)));
+        } else {
+            let sources = by_history
+                .keys()
+                .filter_map(|history| histories.get().get(*history))
+                .map(|history| history.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            losses.push(F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
+                "body-recipe operand {} of scope {}: the scope and the operand select no state pair of one history; the operand is assumed to select body slot {body_slot} of {sources}, which the operands with the same recipe select",
+                operand.id, operand.scope_record_index
+            )));
         }
     }
     let face_batches = visit_histories_with_topology(

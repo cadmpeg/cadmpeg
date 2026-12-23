@@ -320,11 +320,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-09A. Sheet-metal settings compatibility and override encoding
 
-**Question.** What is the Hem Tangent bend-position code, what do the compatibility values `1` and `4` encode, what does the version-3 rule-reference suffix encode, and how do the settings mask bits, optional slots, and override bundle tails map to independent rule controls?
+**Question.** Which form does the Hem form word `5` store, does a Hem store the form word `0`, which operation frame does a Hem before version 7 store, what do the compatibility values `1` and `4` of a Hem encode, what does the version-3 rule-reference suffix encode, and how do the settings mask bits, optional slots, and override bundle tails map to independent rule controls?
 
-**Known.** `f3d.md` §3.1 "The common Hem controls start" defines Adjacent code `3`, Flip `0`/`1`, the two null legacy references, and the form-specific owner layouts. "The common sheet-metal settings carrier" defines the versioned optional-reference runs, typed rule and presentation links, feature owner, paired header, and context. Mask `4` with slot 1 reaches BendRadius; mask `240` with slot 2 reaches BendWidth, BendDepth, and BendRemnant. The version-3 rule-reference suffix is `00 00` or `01 00 00`; its byte form remains native. Those joins do not assign each mask bit a meaning or define the suffix control, remaining slots, and bundle tails.
+**Known.** `f3d.md` §3.1 "The common Hem controls start" defines the bend-position codes, Flip `0`/`1`, the two null references and the compatibility values. The form words `1`, `2`, `3`, `4` and `6` name an open, a rolled, a double, a teardrop and a flat hem. An open Hem whose gap equals the sheet thickness `t`, and a flat Hem, insert two coaxial cylinders parallel to the selected edge with radii `r0` and `r0 + t`; `2r0` is `t` in that open Hem and smaller than `t` in the flat Hem. "The common sheet-metal settings carrier" defines the versioned optional-reference runs, typed rule and presentation links, feature owner, paired header, and context. Mask `4` with slot 1 reaches BendRadius; mask `240` with slot 2 reaches BendWidth, BendDepth, and BendRemnant. The version-3 rule-reference suffix is `00 00` or `01 00 00`; its byte form remains native. Those joins do not assign each mask bit a meaning or define the suffix control, remaining slots, and bundle tails.
 
-**Need.** A controlled Tangent Hem and one-control-at-a-time rule overrides must separate the bend-position code, compatibility lanes, individual mask bits, and optional slots. Paired controls must distinguish the two version-3 rule-reference suffix forms. A complete bundle grammar must account for each byte after the verified owner prefixes before a writer generates those bundles.
+**Need.** A rope Hem must show its form word and its owners. A Hem saved before version 7 must show the bytes after its form word, and a save with the form word `0` its form. One-control-at-a-time rule overrides must separate the compatibility lanes, individual mask bits, and optional slots. Paired controls must distinguish the two version-3 rule-reference suffix forms. A complete bundle grammar must account for each byte after the verified owner prefixes before a writer generates those bundles.
+
+**Note.** The decoder reads a Hem before version 7 in the layout of the reference-framed `EdgeFlange` of those versions, without the control code after the f64. A frame that does not close in the grammar of its version is read at the places of that earlier layout with one result record, when it runs `494 + S` bytes to the paired header with a gap and a length or a radius and an angle, or `515 + S` bytes with a gap, a length and a radius. Its other bytes stay unread. Both readings report `feature.hem-earlier-frame-assumed`. For the form word `0`, and in such an assumed frame for a form word that names no form of the owners, it takes a rolled or a teardrop form from the owners. It takes a Hem that owns a gap and a length alone as open when `2r0 = t` and as flat when `2r0 < t`. It reports `feature.hem-form-assumed`.
 
 ### DR-12. Placement `refType` values
 
@@ -1095,6 +1097,30 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Need.** A design of one Sketch and one one-sided new-body `Revolve`, saved in a stream with serializer magic `1234`: the `Body` owner of its result body compared with the 103-byte form.
 
+### DR-4387. Body group whose first value is not the length of its Design id
+
+**Question.** Does a body group of a generic-tag attribute link the Design entity of its Design id when its first value is not the length of the Design id text?
+
+**Known.** `f3d.md` §3.1 "After the `generic_tag_attrib_def` family name" gives the fields of a body group. A writer that stores the constant `3` as the first value makes such a group for each Design id of another length than three digits.
+
+**Need.** A Fusion save with a body group whose first value is not the length of its Design id.
+
+**Conflict.** None.
+
+**Note.** The group is read as a link and reports `geometry.body-link-length-assumed`.
+
+### DR-4387A. First value of a face or edge group in a form-three clause
+
+**Question.** Which field of a face or edge tag group does a form-three clause of a `Combine` body recipe compare with the recipe selector?
+
+**Known.** `f3d.md` §3.1 "A form-three body-recipe reference" compares the recipe selector with the first value of the group. That value is the length of the token text. The Design reference of the clause names the feature that made the face.
+
+**Need.** `Combine` saves with form-three clauses whose recipe selector differs from the token length of the faces of the selected body.
+
+**Conflict.** The recipe selector of a face or edge recipe is not compared with the first value of a tag group (`f3d.md` §3.1 "A face or edge recipe reference").
+
+**Note.** The comparison can leave a clause without a candidate face.
+
 ### DR-4206. Body operand whose design link and face clauses name two bodies
 
 **Question.** Which body does a body-recipe member select when its design link names one body of the preceding state and its persistent-face clauses agree on another one?
@@ -1478,6 +1504,18 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 **Need.** Controlled saves of a multi-component design with at least two separate `.smbh` histories whose state-identity counters overlap, tracing any explicit history-blob reference on the scope or operand records.
 
 **Note.** Inferred bindings report `history.body-recipe-history-inferred` and `history.edge-recipe-history-inferred`.
+
+### DR-4387B. Body slot of an operand without a state pair of one history
+
+**Question.** Which history holds the body of a body-recipe operand whose scope stores no history state, or whose state pair occurs in several histories without a candidate face that selects one?
+
+**Known.** A body slot is local to one history. Operands with one recipe identity (`f3d.md` §3.1 "A form-three body-recipe reference") select one body when their scopes enter states of one history. DR-4065F asks for the field that selects the history of a shared state pair.
+
+**Need.** A design with bodies in two histories and a `RemoveBody` without a history state that removes the body of one of them, after another feature selects the same body.
+
+**Conflict.** None.
+
+**Note.** The operand takes the slot on which the operands with its recipe identity agree, and reports `history.body-recipe-history-inferred` with the histories of these operands.
 
 ### DR-4065G. `SplitFace` tool-group members selecting Sketch curves
 

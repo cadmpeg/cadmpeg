@@ -375,7 +375,7 @@ A body persistent-link group has five fields:
 04 i64 = 0
 ```
 
-The persistent design ID string contains ASCII decimal digits. `id_length` is the number of characters of that string. Every group identifies the solved body. The groups are ordered from older assignments to the current final body assignment.
+The persistent design ID string contains ASCII decimal digits. `id_length` is the number of characters of that string. Each group identifies the solved body. For a group whose first value is not that length, this is an assumed reading (`f3d-open-items.md` DR-4387). The groups are ordered from older assignments to the current final body assignment.
 
 A face- or edge-owned group is variable-width:
 

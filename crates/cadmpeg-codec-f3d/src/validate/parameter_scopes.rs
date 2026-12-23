@@ -402,25 +402,7 @@ pub(super) fn validate_parameter_scopes(
                     operation.aggregate_operand_record_index(),
                     operation.settings_record_index,
                 ];
-                match &operation.parameter_owners {
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::GapLength {
-                        gap_owner_record_index,
-                        length_owner_record_index,
-                    } => claimed.extend([*gap_owner_record_index, *length_owner_record_index]),
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::RadiusAngle {
-                        radius_owner_record_index,
-                        angle_owner_record_index,
-                    } => claimed.extend([*radius_owner_record_index, *angle_owner_record_index]),
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::GapLengthRadius {
-                        gap_owner_record_index,
-                        length_owner_record_index,
-                        radius_owner_record_index,
-                    } => claimed.extend([
-                        *gap_owner_record_index,
-                        *length_owner_record_index,
-                        *radius_owner_record_index,
-                    ]),
-                }
+                claimed.extend(operation.parameter_owners.slots().into_iter().flatten());
                 claimed.iter().copied().collect::<HashSet<_>>().len() == claimed.len()
                     && claimed.len() == scope.reference_members().len()
                     && claimed.iter().all(|index| {
