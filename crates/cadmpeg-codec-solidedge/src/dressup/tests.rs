@@ -16,9 +16,12 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::options::{NativeOption, Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
 
-use crate::test_support::{dressup_document, Dress, HoleProps, Member2d, ProfileFrame, Slot};
+use crate::test_support::{
+    dressup_document, face_record, topology_proxy, Dress, HoleProps, Member2d, ProfileFrame, Slot,
+};
 use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
@@ -784,15 +787,16 @@ fn a_designation_that_is_not_printable_ascii_leaves_the_thread_unread() {
     assert!(codes(&result).contains(&"feature.thread-unread".to_owned()));
 }
 
-/// A thin wall of `kind` and `thickness` (metres).
-fn thinwall_with(kind: f64, thickness: Slot) -> DecodeResult {
+/// A thin wall of `kind` and `thickness` (metres) with the open-face proxy
+/// `faces`.
+fn thinwall_with(kind: f64, thickness: Slot, faces: Dress) -> DecodeResult {
     decode(dressup_document(
         THINWALL,
         None,
         &[
             (68, Dress::Value(Slot::Double(kind))),
             (96, Dress::Value(thickness)),
-            (124, Dress::Proxy),
+            (124, faces),
         ],
     ))
 }
@@ -806,7 +810,7 @@ fn shell(result: &DecodeResult) -> &ShellFeature {
 
 #[test]
 fn thin_wall_of_two_millimetres_hollows_inward() {
-    let result = thinwall_with(4.0, Slot::Dim(0.002));
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Proxy);
     let shell = shell(&result);
     match shell.thickness.as_ref().unwrap() {
         Thickness::OneSide {
@@ -821,7 +825,103 @@ fn thin_wall_of_two_millimetres_hollows_inward() {
 
 #[test]
 fn thin_wall_of_another_type_stays_unresolved() {
-    let result = thinwall_with(5.0, Slot::Dim(0.002));
+    let result = thinwall_with(5.0, Slot::Dim(0.002), Dress::Proxy);
+    assert!(unresolved(&result, OperationFamily::Shell));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+}
+
+/// The surfaces of the open faces, each of a pick with a native name.
+fn open_surfaces(shell: &ShellFeature) -> Vec<Option<&InlineSurface>> {
+    let Picks::Named(members) = &shell.removed.picks else {
+        panic!("expected named faces, found {:?}", shell.removed.picks);
+    };
+    members
+        .as_slice()
+        .iter()
+        .map(|pick| {
+            assert!(matches!(pick.target, PickTarget::Native { within: None }));
+            assert!(pick.native.is_some());
+            pick.witness.as_ref().and_then(|w| w.surface.as_ref())
+        })
+        .collect()
+}
+
+fn one_open_face() -> Vec<u8> {
+    topology_proxy(1, 0, 1, &face_record(14, [0.0, 0.0, 0.02], 1.0))
+}
+
+fn two_open_faces() -> Vec<u8> {
+    let plane = face_record(14, [0.0, 0.0, 0.02], 1.0);
+    let cylinder = face_record(23, [0.01, 0.0, 0.0], 0.005);
+    topology_proxy(10, 0, 2, &[plane, cylinder].concat())
+}
+
+fn a_plane_and_an_unread_face() -> Vec<u8> {
+    let plane = face_record(14, [0.0, 0.0, 0.02], 1.0);
+    let unread = face_record(9, [0.01, 0.0, 0.0], 0.005);
+    topology_proxy(10, 0, 2, &[plane, unread].concat())
+}
+
+fn one_record_of_two() -> Vec<u8> {
+    topology_proxy(10, 0, 2, &face_record(14, [0.0, 0.0, 0.02], 1.0))
+}
+
+#[test]
+fn thin_wall_states_its_open_face_with_the_stored_plane() {
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Proxied(one_open_face));
+    let surfaces = open_surfaces(shell(&result));
+    let [Some(InlineSurface::Plane(plane))] = surfaces.as_slice() else {
+        panic!("expected one plane, found {surfaces:?}");
+    };
+    assert!(near(plane.origin().get().z, 20.0));
+    assert!(!codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn thin_wall_states_each_of_several_open_faces() {
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Proxied(two_open_faces));
+    let surfaces = open_surfaces(shell(&result));
+    let [Some(InlineSurface::Plane(_)), Some(InlineSurface::Cylinder(cylinder))] =
+        surfaces.as_slice()
+    else {
+        panic!("expected a plane and a cylinder, found {surfaces:?}");
+    };
+    assert!(near(cylinder.origin().get().x, 10.0));
+    assert!(near(cylinder.radius().get(), 5.0));
+    assert!(!codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn thin_wall_keeps_the_faces_that_read_beside_an_unread_record() {
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Proxied(one_record_of_two));
+    assert_eq!(open_surfaces(shell(&result)).len(), 1);
+    assert!(result
+        .ir()
+        .design
+        .features
+        .iter()
+        .any(|feature| feature.unstated.is_some()));
+    assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn thin_wall_names_an_open_face_whose_record_does_not_read() {
+    let result = thinwall_with(
+        4.0,
+        Slot::Dim(0.002),
+        Dress::Proxied(a_plane_and_an_unread_face),
+    );
+    let surfaces = open_surfaces(shell(&result));
+    assert!(matches!(
+        surfaces.as_slice(),
+        [Some(InlineSurface::Plane(_)), None]
+    ));
+    assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn thin_wall_without_a_proxy_stays_unresolved() {
+    let result = thinwall_with(4.0, Slot::Dim(0.002), Dress::Value(Slot::Empty));
     assert!(unresolved(&result, OperationFamily::Shell));
     assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
 }
@@ -1036,5 +1136,62 @@ fn a_chamfer_of_four_edges_states_four_picks() {
             .findings
             .iter()
             .all(|finding| finding.severity < cadmpeg_ir::report::Severity::Error));
+    }
+}
+
+#[test]
+fn round_of_a_spline_edge_states_the_edge() {
+    let result = decode(dressup_document(
+        ROUND,
+        None,
+        &[
+            (
+                72,
+                Dress::Spline {
+                    poles: &[[0.0, 0.0, 0.0], [0.01, 0.01, 0.0], [0.02, 0.0, 0.0]],
+                    knots: &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                },
+            ),
+            (104, Dress::Value(Slot::Double(1.0))),
+            (136, Dress::Value(Slot::Dim(0.002))),
+        ],
+    ));
+    let FilletSet::Edges { edges, .. } = &fillet(&result).sets[0] else {
+        panic!("expected an edge set");
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("expected a named selection");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("expected one pick");
+    };
+    let [start, end] = pick.witness.as_ref().unwrap().endpoints.unwrap();
+    assert!(near(start.get().x, 0.0) && near(end.get().x, 20.0));
+    let found = codes(&result);
+    assert!(!found.contains(&"feature.selection-unread".to_owned()));
+    assert!(!found.contains(&"feature.round-radius-assumed".to_owned()));
+}
+
+#[test]
+fn round_with_a_double_object_in_a_radius_slot_states_the_radius_and_the_assumption() {
+    let result = round_with(&[Slot::Dim(0.002), Slot::Double(0.003)], &[1.0, 1.0]);
+    let fillet = fillet(&result);
+    assert!(near(radius(&fillet.sets[0]), 2.0));
+    assert!(near(radius(&fillet.sets[1]), 3.0));
+    let found = codes(&result);
+    let assumed = found
+        .iter()
+        .filter(|code| *code == "feature.round-radius-assumed");
+    assert_eq!(assumed.count(), 1);
+}
+
+#[test]
+fn round_with_a_double_object_that_is_no_length_stays_unresolved() {
+    for value in [0.0, -0.002, f64::NAN] {
+        let result = round_with(&[Slot::Double(value)], &[1.0]);
+        assert!(unresolved(&result, OperationFamily::Fillet));
+        let found = codes(&result);
+        assert!(found.contains(&"feature.dressup-unread".to_owned()));
+        assert!(!found.contains(&"feature.round-radius-assumed".to_owned()));
     }
 }

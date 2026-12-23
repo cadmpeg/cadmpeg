@@ -12,6 +12,7 @@ use cadmpeg_core::text::NonBlankString;
 use super::Decoded;
 use crate::history::bind::{repeats_sketch_record, sketch_alias_base_name};
 use crate::records::{Feature, FeatureHistory};
+use crate::resolved_features::edge_flanges::EdgeFlange;
 
 const SKETCH_TAG: &str = "Sketch";
 
@@ -58,6 +59,113 @@ impl<'a> Decoded<'a> {
             }
         }
     }
+}
+
+/// The class of the folder that holds the transformation of a sketch of a
+/// folded sheet. It stands between the sketch and the feature that shows it.
+const TRANSFORM_FOLDER_CLASS: &str = "moFoldUpDownSketchFolder_c";
+/// The classes of the features that consume one sketch that can stand away
+/// from them in the history.
+const DETACHED_CLASSES: [&str; 2] = ["moPLine_c", "moPlanarSurface_c"];
+/// The least number of dimensions by which a detached sketch is identified.
+const DETACHED_DIMENSIONS: usize = 2;
+
+/// The records whose dimensions each record of `histories` shows again, by
+/// record id: a sketch alias shows its base, a feature the sketch that it
+/// consumes, and each bend of an edge flange of `flanges` also the flange.
+pub(in crate::design_v11) fn shown_records<'a>(
+    histories: &'a [FeatureHistory],
+    flanges: &'a [EdgeFlange],
+) -> HashMap<&'a str, Vec<&'a str>> {
+    let mut shown = HashMap::<_, Vec<_>>::new();
+    for history in histories {
+        let mut records = history.features.iter().collect::<Vec<_>>();
+        records.sort_by_key(|record| record.ordinal);
+        for (index, &record) in records.iter().enumerate() {
+            let earlier = &records[..index];
+            let source = consumed(record, earlier)
+                .or_else(|| base(record, earlier))
+                .or_else(|| detached(record, earlier));
+            if let Some(source) = source {
+                shown
+                    .entry(record.id.as_str())
+                    .or_default()
+                    .push(source.id.as_str());
+            }
+        }
+    }
+    for flange in flanges {
+        for bend in &flange.bends {
+            shown
+                .entry(bend.as_str())
+                .or_default()
+                .push(flange.feature.as_str());
+        }
+    }
+    shown
+}
+
+/// The sketch just before the feature `record`, where the feature lists the
+/// dimensions of that sketch among its own: with no other one between, or with
+/// the text of each.
+fn consumed<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature> {
+    let sketch = *earlier
+        .iter()
+        .rev()
+        .find(|other| other.input_class.as_deref() != Some(TRANSFORM_FOLDER_CLASS))?;
+    if record.xml_tag == SKETCH_TAG
+        || sketch.xml_tag != SKETCH_TAG
+        || sketch.content.is_empty()
+        || sketch.parameters.is_empty()
+    {
+        return None;
+    }
+    let mut runs = record.content.windows(sketch.content.len());
+    let run = runs.any(|run| run == sketch.content);
+    let mut dimensions = sketch.parameters.iter();
+    let texts = dimensions.all(|(name, text)| record.parameters.get(name) == Some(text));
+    (run || texts).then_some(sketch)
+}
+
+/// The one earlier sketch that the sketch alias `record` names, where both
+/// show the same dimensions and content. Its class does not matter: an alias
+/// of a spatial sketch can have the class of a planar one.
+fn base<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature> {
+    let name = sketch_alias_base_name(&record.name)?;
+    one_equal(record, earlier, |other| other.name == name)
+}
+
+/// The one earlier sketch whose dimensions and content `record` repeats,
+/// where `record` is a split line, a planar surface, or an alias of a sketch
+/// that has another name now.
+fn detached<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature> {
+    let class = record.input_class.as_deref();
+    let consumes = class.is_some_and(|class| DETACHED_CLASSES.contains(&class));
+    let alias = record.xml_tag == SKETCH_TAG && sketch_alias_base_name(&record.name).is_some();
+    if !(consumes || alias) || record.parameters.len() < DETACHED_DIMENSIONS {
+        return None;
+    }
+    one_equal(record, earlier, |other| {
+        sketch_alias_base_name(&other.name).is_none()
+    })
+}
+
+/// The one sketch of `earlier` that `named` holds for and that shows exactly
+/// the dimensions and the content of `record`.
+fn one_equal<'a>(
+    record: &Feature,
+    earlier: &[&'a Feature],
+    named: impl Fn(&Feature) -> bool,
+) -> Option<&'a Feature> {
+    let mut sketches = earlier.iter().copied().filter(|other| {
+        other.xml_tag == SKETCH_TAG
+            && !other.parameters.is_empty()
+            && other.parameters == record.parameters
+            && other.content == record.content
+            && named(other)
+    });
+    let sketch = sketches.next()?;
+    sketches.next().is_none().then_some(sketch)
 }
 
 /// The one sketch record that the sketch alias `record` repeats.
@@ -206,5 +314,111 @@ mod tests {
             record(5, "Feature", "Split", &SHOWN),
         ];
         assert_eq!(held(records, "Split"), BOTH);
+    }
+
+    fn listed(mut record: Feature, class: Option<&str>, content: &[&str]) -> Feature {
+        use crate::records::FeatureContent;
+        let item = |name: &&str| FeatureContent::Dimension((*name).to_owned());
+        record.input_class = class.map(str::to_owned);
+        record.content = content.iter().map(item).collect();
+        record
+    }
+
+    /// The records that the last of `records` shows, the bends of `flanges`
+    /// among them.
+    fn sources(records: Vec<Feature>, flanges: &[super::EdgeFlange]) -> Vec<String> {
+        let last = records.last().unwrap().id.clone();
+        let histories = [FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: records,
+        }];
+        let shown = super::shown_records(&histories, flanges);
+        let sources = shown.get(last.as_str()).cloned().unwrap_or_default();
+        sources.into_iter().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_feature_shows_the_sketch_whose_dimensions_it_lists_among_its_own() {
+        let sketch = || listed(record(1, "Sketch", "Base", &SHOWN), None, &["D2", "D1"]);
+        let folder = || {
+            let class = Some(super::TRANSFORM_FOLDER_CLASS);
+            listed(record(2, "Feature", "Folder", &[]), class, &[])
+        };
+        let bend = |dimensions: &[(&str, &str)], content: &[&str]| {
+            let bend = record(3, "Feature", "Bend", dimensions);
+            listed(bend, Some("moOneBend_c"), content)
+        };
+        let own = [("D1", "28"), ("D2", "33"), ("D4", "90°")];
+        // A run of the sketch's dimensions, whose last can have the text of its own.
+        let run = bend(&own, &["D1", "D2", "D1", "D4"]);
+        assert_eq!(sources(vec![sketch(), folder(), run], &[]), ["Base"]);
+        let hidden = bend(&[("D1", "28"), ("D2", "7")], &["D2", "D1", "D2"]);
+        assert_eq!(sources(vec![sketch(), folder(), hidden], &[]), ["Base"]);
+        // No run, and the text of each.
+        let texts = bend(&own, &["D2", "D4", "D1"]);
+        assert_eq!(sources(vec![sketch(), texts], &[]), ["Base"]);
+        let neither = bend(&[("D1", "28"), ("D2", "7")], &["D2", "D4", "D1"]);
+        assert!(sources(vec![sketch(), neither], &[]).is_empty());
+        let other = record(2, "Feature", "Boss", &[]);
+        let apart = bend(&own, &["D2", "D1"]);
+        assert!(sources(vec![sketch(), other, apart], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_split_line_shows_the_one_equal_sketch_before_it() {
+        let sketch = |ordinal, name| listed(record(ordinal, "Sketch", name, &SHOWN), None, &["D1"]);
+        let boss = || record(3, "Feature", "Boss", &[]);
+        let split = |class| listed(record(4, "Feature", "Split", &SHOWN), Some(class), &["D1"]);
+        assert_eq!(
+            sources(vec![sketch(1, "Base"), boss(), split("moPLine_c")], &[]),
+            ["Base"]
+        );
+        let two = vec![
+            sketch(1, "Base"),
+            sketch(2, "Twin"),
+            boss(),
+            split("moPLine_c"),
+        ];
+        assert!(sources(two, &[]).is_empty());
+        let boss_like = vec![sketch(1, "Base"), boss(), split("moICE_c")];
+        assert!(sources(boss_like, &[]).is_empty());
+    }
+
+    /// An alias of a spatial sketch has the class of a planar one, and an
+    /// alias keeps the name that its sketch had.
+    #[test]
+    fn a_sketch_alias_shows_its_base_under_any_class_and_name() {
+        let base = |name| {
+            let sketch = record(1, "Sketch", name, &SHOWN);
+            listed(sketch, Some("mo3DProfileFeature_c"), &[])
+        };
+        let alias = || {
+            let alias = record(5, "Sketch", "Base<2>", &SHOWN);
+            listed(alias, Some("moProfileFeature_c"), &[])
+        };
+        assert_eq!(sources(vec![base("Base"), alias()], &[]), ["Base"]);
+        assert_eq!(sources(vec![base("Renamed"), alias()], &[]), ["Renamed"]);
+    }
+
+    #[test]
+    fn a_bend_shows_the_edge_flange_that_makes_it() {
+        let flange = super::EdgeFlange {
+            feature: "Flange".into(),
+            source: None,
+            bend: Some("Bend".into()),
+            bends: vec!["Bend".into()],
+            children_disagree: false,
+            form: None,
+            picks: None,
+        };
+        let records = vec![
+            record(1, "Feature", "Flange", &SHOWN),
+            record(4, "Feature", "Bend", &SHOWN),
+        ];
+        assert_eq!(sources(records, &[flange]), ["Flange"]);
     }
 }

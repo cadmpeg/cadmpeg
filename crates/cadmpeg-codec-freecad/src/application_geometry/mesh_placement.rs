@@ -173,11 +173,21 @@ pub(crate) fn project(
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|object| scene.records.get(object))
-            .filter(|record| matches!(record.node, ProductNode::Occurrence(_)))
+            .filter(|record| {
+                matches!(
+                    record.node,
+                    ProductNode::Occurrence(_) | ProductNode::Array(_)
+                )
+            })
         else {
             continue;
         };
-        let Some(prototype) = scene.prototype(occurrence) else {
+        // The copies of an array place its meshes; its own occurrence repeats
+        // them.
+        let Some(prototype) = scene
+            .prototype(occurrence)
+            .filter(|prototype| *prototype != record.object)
+        else {
             continue;
         };
         if !scene.reachable.contains(prototype) {
@@ -306,7 +316,7 @@ impl Scene<'_, '_> {
         };
         if !matches!(
             record.node,
-            ProductNode::Part(_) | ProductNode::LinkGroup { .. }
+            ProductNode::Part(_) | ProductNode::LinkGroup { .. } | ProductNode::Array(_)
         ) {
             sink.loss(self.ctx, object)?;
             return Ok(());

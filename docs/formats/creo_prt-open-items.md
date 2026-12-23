@@ -1528,7 +1528,10 @@ assigns each visible face to its body (`creo_prt.md` §3 and §5); grouping
 considers admitted faces that are not active-datum rows without a visible row,
 keeps quilt-only or null-owned components native, reports quilt-only and
 non-visible/active-datum components as non-body rather than unowned, and leaves
-mixed body/non-body visible ownership unresolved. An unmaterialized next target
+mixed body/non-body visible ownership unresolved. A `qlt_array` entry with
+`data_type = 39` names a quilt `first_geom_ptr`; following `next_geom_ptr`
+over `srf_array` rows resolves that quilt's visible faces and keeps them native
+as a non-body component. An unmaterialized next target
 prevents a complete roster; equal opaque body-ID images alone do not establish
 a general multibody grammar.
 
