@@ -3,6 +3,7 @@ use super::*;
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
 use crate::design::decode::scopes::parameter_scope::{ITEM_BASE_TYPE_GUID, SCOPE_BASE_TYPE_GUID};
 use crate::metastream::MODERN_SERIALIZER_MAGIC;
+use crate::records::entity_header::DesignTimelineItemTail;
 use crate::records::feature::occurrence_transfer::{DesignOccurrenceTransfer, DesignPasteOwner};
 use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::records::sketch_placement::SketchPlacementMatrix;
@@ -718,6 +719,51 @@ fn the_scope_after_a_rolled_back_remove_states_whether_it_is_built() {
             .map(|note| note.message.contains("a built item follows it"));
         assert_eq!(texts.collect::<Vec<_>>(), vec![true; usize::from(refused)]);
     }
+}
+
+#[test]
+fn the_item_tails_of_a_timeline_state_its_items_without_a_scope() {
+    let flags = DesignScopeTailFlags {
+        suppression: [false; 2],
+        unevaluated: false,
+        wide_state: None,
+        state_offset: 0,
+        no_result: false,
+        rolled_back: false,
+        no_result_offset: 0,
+        envelope_offset: None,
+    };
+    let read = |remove: State, item: u32| {
+        let archive = archive(
+            &Design {
+                remove: plain_removal(remove),
+                items: &[REMOVE, RELATION],
+                ..Design::default()
+            },
+            MODERN_SERIALIZER_MAGIC,
+        );
+        with_scan(&archive, |scan| {
+            let timelines =
+                crate::design::decode::meta::decode_feature_timelines(scan, &mut Vec::new())
+                    .unwrap()
+                    .into_iter()
+                    .map(|timeline| {
+                        timeline
+                            .with_item_tails(vec![DesignTimelineItemTail {
+                                record_index: u64::from(item),
+                                flags,
+                            }])
+                            .unwrap()
+                    })
+                    .collect::<Vec<_>>();
+            decode_removals(scan, &[], &timelines).unwrap()
+        })
+    };
+    // The item after the rolled-back Remove is built.
+    assert_eq!(read(([0; 3], 0, 1), RELATION).native.named.len(), 1);
+    // The timeline item of the Remove gives the note of its no-result flag.
+    assert_eq!(read(([0; 3], 1, 0), RELATION).assumed.named.len(), 1);
+    assert!(read(([0; 3], 1, 0), REMOVE).assumed.named.is_empty());
 }
 
 #[test]
