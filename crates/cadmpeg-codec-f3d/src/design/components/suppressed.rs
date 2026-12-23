@@ -79,7 +79,7 @@ pub(crate) fn state(occurrences: &mut [Occurrence], sources: &Sources<'_>) -> Ve
     let mut losses = Vec::new();
     if assumed != 0 {
         losses.push(F3dLossCode::FeatureOccurrenceSuppressionAssumed.note(format!(
-            "{assumed} occurrence(s) that a suppressed Component Insert or component pattern creates are stated as suppressed (open item DR-9001)"
+            "{assumed} occurrence(s) that a suppressed Component Insert or component pattern creates are stated as suppressed (open item DR-4567)"
         )));
     }
     losses.extend(unjoined(sources));
@@ -246,7 +246,7 @@ fn unjoined(sources: &Sources<'_>) -> Vec<LossNote> {
                 continue;
             };
             losses.push(F3dLossCode::FeatureOccurrenceSuppressionAssumed.note(format!(
-                "{kind} item {} of {stream} is {state}; the occurrences that it creates are not joined to it and are stated in the product (open item DR-9001)",
+                "{kind} item {} of {stream} is {state}; the occurrences that it creates are not joined to it and are stated in the product (open item DR-4567)",
                 item.value
             )));
         }

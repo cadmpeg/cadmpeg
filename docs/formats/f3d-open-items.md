@@ -241,7 +241,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Saves of a `Combine` whose target and tool come from two `Extrude` features, with the `Combine` and each `Extrude` suppressed in each order, and the same saves with the `Combine` after the marker, with the state bytes of each compared. A save that sets state byte 2, with the application state that causes it. Saves of a sole `Sketch` and of a `Form` before and after a compute, with their `s0` compared. A save with the timeline marker moved before a new body-making feature that was never computed, with the result-body records of that feature compared with those of the same feature after a compute.
 
-### DR-9001. Occurrences of suppressed Component Insert, component pattern, body-to-component and PCB items
+### DR-4567. Occurrences of suppressed Component Insert, component pattern, body-to-component and PCB items
 
 **Question.** Does a suppressed Component Insert or component pattern take the occurrences that it creates out of the product? Which occurrences does a body-to-component item or a PCB item create?
 
