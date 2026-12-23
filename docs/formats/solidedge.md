@@ -3196,8 +3196,8 @@ direction of the first curve of the sketch. The value is the sheet thickness at
 offset 96.
 
 The decoder assumes that the member list of the profile (§5.1) gives the
-direction of a walk along the open chain of lines and arcs, and that value `1`
-is the left of the walk, with the profile normal towards the viewer, and value
+direction of a walk along the open chain of lines, arcs and elliptical arcs,
+and that value `1` is the left of the walk, with the profile normal towards the viewer, and value
 `2` the right (DR-4247). It assumes that the projection side does not change the
 thickness side. The start of the walk is read in this way:
 
@@ -3213,7 +3213,7 @@ read and the value is the thickness of the sheet-metal rule (§15.1). Without a
 rule, the value stays unstated with `sheet-metal.contour-flange-unread`.
 
 A closed or branched profile, separate chains, an unread member or a curve that
-is not a line or an arc leaves the side unstated with
+is not a line, an arc or an elliptical arc leaves the side unstated with
 `sheet-metal.contour-flange-unread`.
 
 The stored scalar fields also remain native options. Neutral
