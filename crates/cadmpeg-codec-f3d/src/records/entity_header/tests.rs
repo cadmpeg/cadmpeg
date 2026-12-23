@@ -41,9 +41,9 @@ fn a_timeline_item_history_matches_its_owned_wire() {
         ))
     };
     for stated in [
-        r#"{"associated_scopes":[7],"previous_state":4}"#,
-        r#"{"state":5}"#,
-        "{}",
+        r#"{"scope_base_version":4,"associated_scopes":[7],"previous_state":4}"#,
+        r#"{"scope_base_version":3,"state":5}"#,
+        r#"{"scope_base_version":1}"#,
     ] {
         let record = with(stated).unwrap();
         assert!(record.item_tails()[0].history.is_some());
@@ -58,9 +58,10 @@ fn a_timeline_item_history_matches_its_owned_wire() {
     }
     for refused in [
         "null",
-        r#"{"state":null}"#,
-        r#"{"previous_state":null}"#,
-        r#"{"next_state":5}"#,
+        "{}",
+        r#"{"scope_base_version":4,"state":null}"#,
+        r#"{"scope_base_version":4,"previous_state":null}"#,
+        r#"{"scope_base_version":4,"next_state":5}"#,
     ] {
         assert!(with(refused).is_err(), "{refused}");
     }

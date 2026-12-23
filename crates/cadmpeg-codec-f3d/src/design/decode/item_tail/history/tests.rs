@@ -239,8 +239,9 @@ fn a_timeline_item_states_the_history_of_its_block() {
         state: u32::MAX,
         ..stored.clone()
     };
-    let history = |state| {
+    let history = |scope_base_version, state| {
         Some(DesignTimelineItemHistory {
+            scope_base_version,
             state,
             associated_scopes: vec![9],
             previous_state: Some(4),
@@ -250,11 +251,11 @@ fn a_timeline_item_states_the_history_of_its_block() {
     for (version, zeros) in [(1, 1), (3, 3), (4, 3)] {
         assert_eq!(
             tails(version, SCOPE, &stored.record(zeros, 1)),
-            [(item, true, history(Some(5)))]
+            [(item, true, history(version, Some(5)))]
         );
         assert_eq!(
             tails(version, SCOPE, &null.record(zeros, 0)),
-            [(item, false, history(None))]
+            [(item, false, history(version, None))]
         );
         assert_eq!(
             tails(version, MIDDLE, &null.record(zeros, 0)),

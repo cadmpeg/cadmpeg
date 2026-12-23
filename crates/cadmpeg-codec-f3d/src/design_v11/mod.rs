@@ -1092,6 +1092,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 /// repeating `derived_base_result_scopes` or quadratic thread-scope scans.
 pub(crate) struct StateTailsIndex<'a> {
     timelines: &'a [DesignFeatureTimeline],
+    listed: HashSet<(&'a str, u64)>,
     derived: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     thread_results: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
@@ -1140,6 +1141,7 @@ impl<'a> StateTailsIndex<'a> {
         }
         Self {
             timelines: &records.design_feature_timelines,
+            listed: timeline_items(&records.design_feature_timelines),
             derived,
             thread_results,
             entries,
@@ -1178,21 +1180,42 @@ impl<'a> StateTailsIndex<'a> {
                     flags: scope.tail_flags,
                     history: histories.get(&scope.id).map(String::as_str),
                     linked: &scope.linked_scopes,
-                    of_item: false,
+                    item: None,
                 },
             );
         }
-        add_item_tails(&mut out, self.timelines);
+        add_item_tails(&mut out, self.timelines, &self.listed);
         out
     }
 }
 
 /// Add the history states of the timeline items without a parameter scope. An
 /// item with no state id takes the tail of the one scope that it owns and
-/// that stores a state id. It has no tail where it owns several, or a scope
-/// that the decoder does not read.
-fn add_item_tails<'a>(tails: &mut states::Tails<'a>, timelines: &'a [DesignFeatureTimeline]) {
-    let listed = timeline_items(timelines);
+/// that stores a state id. It has no tail where it owns several, one that
+/// another item also associates, or a scope that the decoder does not read.
+fn add_item_tails<'a>(
+    tails: &mut states::Tails<'a>,
+    timelines: &'a [DesignFeatureTimeline],
+    listed: &HashSet<(&str, u64)>,
+) {
+    let mut associations = HashMap::<(&str, u64), usize>::new();
+    for timeline in timelines {
+        let Some(stream) = crate::ids::native_stream(timeline.id()) else {
+            continue;
+        };
+        let associated = timeline.item_tails().iter().filter_map(|item| {
+            let history = item.history.as_ref()?;
+            Some(
+                history
+                    .associated_scopes
+                    .iter()
+                    .map(move |scope| (stream, *scope)),
+            )
+        });
+        for scope in associated.flatten() {
+            *associations.entry(scope).or_default() += 1;
+        }
+    }
     for timeline in timelines {
         let Some(stream) = crate::ids::native_stream(timeline.id()) else {
             continue;
@@ -1207,14 +1230,22 @@ fn add_item_tails<'a>(tails: &mut states::Tails<'a>, timelines: &'a [DesignFeatu
                 flags: Some(item.flags),
                 history: None,
                 linked: &[],
-                of_item: true,
+                item: Some(states::ItemTail {
+                    version: history.scope_base_version,
+                    associated: false,
+                }),
             };
             let owned = history
                 .associated_scopes
                 .iter()
                 .map(|record| (stream, *record))
                 .filter(|key| own.state.is_none() && !listed.contains(key))
-                .map(|key| tails.get(&key).copied())
+                .map(|key| {
+                    tails
+                        .get(&key)
+                        .filter(|tail| tail.state.is_none() || associations.get(&key) == Some(&1))
+                        .copied()
+                })
                 .collect::<Option<Vec<_>>>();
             let Some(owned) = owned else {
                 continue;
@@ -1222,7 +1253,13 @@ fn add_item_tails<'a>(tails: &mut states::Tails<'a>, timelines: &'a [DesignFeatu
             let mut stated = owned.into_iter().filter(|tail| tail.state.is_some());
             let tail = match (stated.next(), stated.next()) {
                 (None, _) => own,
-                (Some(owned), None) => owned,
+                (Some(owned), None) => states::Tail {
+                    item: own.item.map(|item| states::ItemTail {
+                        associated: true,
+                        ..item
+                    }),
+                    ..owned
+                },
                 (Some(_), Some(_)) => continue,
             };
             tails.entry((stream, item.record_index)).or_insert(tail);
@@ -1279,12 +1316,16 @@ pub(crate) fn state_tails<'a>(
                         .or_else(|| histories.and_then(|histories| histories.get(&scope.id)))
                         .map(String::as_str),
                     linked: &scope.linked_scopes,
-                    of_item: false,
+                    item: None,
                 },
             ))
         })
         .collect();
-    add_item_tails(&mut out, &records.design_feature_timelines);
+    add_item_tails(
+        &mut out,
+        &records.design_feature_timelines,
+        &timeline_items(&records.design_feature_timelines),
+    );
     out
 }
 

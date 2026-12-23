@@ -636,7 +636,7 @@ fn an_item_whose_preceding_state_is_its_state_changes_no_state_and_the_walk_goes
         flags: None,
         history: None,
         linked: &[],
-        of_item: false,
+        item: None,
     };
     assert_eq!(bind(&histories(&stored), &tail, 1), bound(0, 1, Some(1)));
     let (entries, inferred) = walk(
@@ -782,7 +782,7 @@ fn two_items_of_the_one_history_that_stores_their_state_are_not_contested_and_th
         flags: None,
         history: None,
         linked: &[],
-        of_item: false,
+        item: None,
     };
     let kinds = [(2, 1), (2, 1), (3, 2)]
         .into_iter()

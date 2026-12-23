@@ -30,6 +30,7 @@ fn item_tail(
             record_index: ITEM,
             flags: tail_flags([false; 2], false, false),
             history: Some(DesignTimelineItemHistory {
+                scope_base_version: 3,
                 state,
                 associated_scopes: associated.to_vec(),
                 previous_state: Some(3),
@@ -52,6 +53,9 @@ fn item_tail(
     };
     let read = |tails: crate::design_v11::states::Tails<'_>| {
         let tail = tails.get(&(STREAM, ITEM))?;
+        if let Some(item) = tail.item {
+            assert_eq!((item.version, item.associated), (3, tail.history.is_some()));
+        }
         Some((tail.state, tail.previous, tail.history.map(str::to_owned)))
     };
     let first = read(crate::design_v11::state_tails(
@@ -91,6 +95,41 @@ fn an_item_of_several_stateful_scopes_or_an_unread_scope_has_no_tail() {
     );
     assert_eq!(item_tail(&[ITEM], (None, &[20, 40]), vec![owned()]), None);
     assert_eq!(item_tail(&[ITEM], (None, &[40]), vec![]), None);
+}
+
+#[test]
+fn a_scope_that_two_items_associate_gives_neither_a_state() {
+    let associating = |record_index, state| DesignTimelineItemTail {
+        record_index,
+        flags: tail_flags([false; 2], false, false),
+        history: Some(DesignTimelineItemHistory {
+            scope_base_version: 4,
+            state,
+            associated_scopes: vec![20],
+            previous_state: None,
+        }),
+    };
+    let state = |items: Vec<DesignTimelineItemTail>| {
+        let records = Records {
+            design_feature_timelines: vec![timeline(STREAM, 0, &[ITEM, 11])
+                .with_item_tails(items)
+                .unwrap()],
+            design_parameter_scopes: vec![base_feature(20, Some(7))],
+            ..Records::default()
+        };
+        let histories = HashMap::new();
+        let tails = crate::design_v11::StateTailsIndex::new(&records).tails(&histories);
+        [ITEM, 11].map(|item| tails.get(&(STREAM, item)).map(|tail| tail.state))
+    };
+    assert_eq!(state(vec![associating(ITEM, None)]), [Some(Some(7)), None]);
+    assert_eq!(
+        state(vec![associating(ITEM, None), associating(11, None)]),
+        [None, None]
+    );
+    assert_eq!(
+        state(vec![associating(ITEM, None), associating(11, Some(5))]),
+        [None, Some(Some(5))]
+    );
 }
 
 #[test]

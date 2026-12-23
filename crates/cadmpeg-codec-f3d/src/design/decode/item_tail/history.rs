@@ -10,6 +10,7 @@ use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::records::entity_header::{
     DesignTimelineItemHistory, SegmentTypeData, DESIGN_MODULE_FUSION,
 };
+use crate::records::feature::scope_layout::sole;
 
 const SCOPE_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 const KEY_UNITS: usize = 36;
@@ -17,9 +18,10 @@ const TEXT_UNITS: usize = 256;
 
 /// The blocks of one Design stream.
 pub(super) struct ScopeBlocks {
-    /// The zero bytes between the occurrence key and the reference count,
-    /// `None` where the scope base type has no specified version.
-    key_zeros: Option<usize>,
+    /// The version of the scope base type, and the zero bytes between the
+    /// occurrence key and the reference count that it selects. `None` where
+    /// the type table gives no one version with a specified layout.
+    layout: Option<(u32, usize)>,
     /// The records whose types have the scope base type in their chain of
     /// base types.
     records: HashSet<u64>,
@@ -36,11 +38,11 @@ impl ScopeBlocks {
         }))
         .map(|row| row.version);
         Self {
-            key_zeros: match version {
-                Some(1) => Some(1),
-                Some(3 | 4) => Some(3),
+            layout: version.and_then(|version| match version {
+                1 => Some((version, 1)),
+                3 | 4 => Some((version, 3)),
                 _ => None,
-            },
+            }),
             records: scope_records(types),
         }
     }
@@ -54,10 +56,12 @@ impl ScopeBlocks {
         head: &[u8],
         previous_state: Option<u32>,
     ) -> Option<DesignTimelineItemHistory> {
-        let key_zeros = self.key_zeros.filter(|_| self.records.contains(&item))?;
+        let (scope_base_version, key_zeros) =
+            self.layout.filter(|_| self.records.contains(&item))?;
         let (state, associated) = read(head, key_zeros)?;
         let mut named = HashSet::from([item]);
         Some(DesignTimelineItemHistory {
+            scope_base_version,
             state,
             associated_scopes: associated
                 .into_iter()
@@ -89,11 +93,6 @@ fn scope_records(types: &[SegmentTypeData]) -> HashSet<u64> {
         }
     }
     records
-}
-
-fn sole<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let value = values.next()?;
-    values.next().is_none().then_some(value)
 }
 
 /// The current history state and the associated references of the one block

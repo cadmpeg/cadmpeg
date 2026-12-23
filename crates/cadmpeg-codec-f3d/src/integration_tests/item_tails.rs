@@ -12,6 +12,7 @@ const EVALUATION: &str = "E8BDB9D4-2E39-405C-B05E-E2206AD3F125";
 const ITEM: &str = "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74";
 const REMOVE_INSTANCE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
 const EXTERNAL_DERIVE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
+const PASTE: &str = "BA3059E4-4B23-4D02-9D18-E7BB95C991F3";
 const PCB: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
 const BASE_FEATURE: &str = "428956BD-9A5B-462C-82AF-52C5305D22F7";
 const RESULTS: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
@@ -24,10 +25,15 @@ const UNREAD: u32 = 650;
 /// The members of an item that stores no history state and associates the
 /// records `associated`, for the versions 4, 3 and 2 of its base types.
 fn item(kind: &str, associated: &[u32]) -> Vec<u8> {
+    stateful_item(kind, u32::MAX, associated)
+}
+
+/// [`item`] with the current history state `state`.
+fn stateful_item(kind: &str, state: u32, associated: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0; 19];
     lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
     bytes.extend_from_slice(&[0; 7]);
-    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    bytes.extend_from_slice(&state.to_le_bytes());
     lp_utf16(&mut bytes, kind);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 8]);
@@ -113,6 +119,12 @@ fn a_removal_or_an_external_derive_with_a_null_state_holds_every_history() {
         longer.push(0);
         assert_unread(&state_losses(class, &longer));
     }
+}
+
+#[test]
+fn an_assembly_item_whose_state_no_history_stores_holds_every_history() {
+    let [unread, held] = state_losses(PASTE, &stateful_item("Paste", 900, &[]));
+    assert_eq!((unread.len(), held.len()), (0, 1), "{unread:?}");
 }
 
 #[test]

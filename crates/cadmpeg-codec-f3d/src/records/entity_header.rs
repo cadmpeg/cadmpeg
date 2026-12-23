@@ -512,6 +512,8 @@ pub(crate) struct DesignTimelineItemTail {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignTimelineItemHistory {
+    /// The version of the scope base type, which selects the block layout.
+    pub(crate) scope_base_version: u32,
     /// The state after the item, where the item commits one.
     #[serde(
         default,

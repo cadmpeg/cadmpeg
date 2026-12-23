@@ -53,6 +53,7 @@ mod held_states;
 mod helix_axes;
 mod hidden_bodies;
 mod independent_stops;
+mod item_tails;
 mod linked_scopes;
 mod member_bindings;
 mod native_carry;
@@ -285,7 +286,7 @@ fn rolled_back(record: u64, state: i64) -> Tails<'static> {
             flags: Some(flags),
             history: None,
             linked: &[],
-            of_item: false,
+            item: None,
         },
     )])
 }
@@ -337,7 +338,7 @@ fn stateless_tails(records: &[u64]) -> Tails<'static> {
                     flags: None,
                     history: None,
                     linked: &[],
-                    of_item: false,
+                    item: None,
                 },
             )
         })
@@ -516,6 +517,7 @@ fn walk_deleting<'d>(
                 kind,
                 state_of: StateOf::Item,
                 creates: creates(&design.ir, feature, None, &mut placed),
+                item: None,
             }
         })
         .collect::<Vec<_>>();
@@ -1273,7 +1275,7 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
         flags: None,
         history,
         linked: &[],
-        of_item: false,
+        item: None,
     };
     assert_eq!(
         bind(&histories, &tail(Some("f3d:Breps/BREP.y:asm-history")), 5),

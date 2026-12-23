@@ -15,7 +15,7 @@ fn tail(state: i64, history: Option<&'static str>) -> Tail<'static> {
         flags: None,
         history,
         linked: &[],
-        of_item: false,
+        item: None,
     }
 }
 

@@ -107,7 +107,7 @@ fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
         flags: None,
         history: None,
         linked,
-        of_item: false,
+        item: None,
     };
     let entry = |kind| {
         let (mut entries, _) = walk(&design, vec![kind, Kind::NoState, Kind::NoState], &STORED);
