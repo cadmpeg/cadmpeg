@@ -761,7 +761,7 @@ impl FeatureWrite<'_> {
         let mut found = BTreeSet::new();
         if self.suppressed.is_empty()
             || self.independent.is_some()
-            || !assembly.holds_bodies(ir)
+            || (!ir.geometry.bodies.is_empty() && !assembly.holds_bodies(ir))
             || !features.iter().any(|item| self.emits_record(item))
         {
             return Ok(found);

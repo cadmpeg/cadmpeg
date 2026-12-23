@@ -56,7 +56,7 @@ fn refuse_configured_suppression(ir: &CadIr) -> Result<(), cadmpeg_core::CodecEr
             };
             if state.suppressed.unwrap_or(false) != occurrence.suppressed.unwrap_or(false) {
                 return Err(cadmpeg_core::CodecError::NotImplemented(format!(
-                    "the active configuration changes the suppression of occurrence {}",
+                    "the active configuration or arrangement changes the suppression of occurrence {}",
                     occurrence.id
                 )));
             }
