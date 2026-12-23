@@ -415,17 +415,17 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** None.
 
-### DR-273. Member order of a Scale record with typed references
+### DR-273. Member order of a Scale record with other contents
 
-**Question.** Does a `Scale` scope record store the members of `f3d.md` §3.1 "A Scale scope of type `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C`" in the same order when it has typed references, another GUID than the null GUID, or several body groups? What does the GUID name? Does a factor other than `0` beside three axis owners change the scale?
+**Question.** Does a `Scale` scope record store the members of `f3d.md` §3.1 "A Scale scope of type `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C`" in the same order when it has typed references, another GUID than the null GUID, or several body groups? What does the GUID name? Does a factor other than `0` beside three axis owners change the scale? Does a `Scale` record of type `548B7CBE-2184-4DB5-8B56-24418E5005DF` have these members?
 
-**Known.** Each uniform and owner-backed record with marked references, the null GUID, and one body group has this order after either head. The payload length and the frame length change with the reference table, the kind spelling, and the scope tail, and select no order. The decoder assumes the same order for a record with 51-byte typed references, another GUID than the null GUID, or a group count above `1`, and for a `Scale` record of another type that has these members. It takes the scale from the axis owners when the factor beside them is not `0`. It charges `feature.scale-layout-assumed` for each of these. The inline type of a typed reference is `D91D429C-1BB5-4640-B49F-69AF14F463E9` for an owner, `2CA5A1CD-C99B-4C9B-91AF-57989148E841` for a group, and `69EE2FA7-BCC7-449E-9CA9-976CEFDFED44` for the center; the decoder refuses another one. It also refuses a record whose reference table has the owners, the groups, or the center in another order.
+**Known.** Each uniform and owner-backed record with marked references, the null GUID, and one body group has this order after either head. The payload length and the frame length change with the reference table, the kind spelling, and the scope tail, and select no order. The decoder assumes the same order for a record with 51-byte typed references, another GUID than the null GUID, or a group count above `1`, and for a `Scale` record of another type that has these members. It takes the scale from the axis owners when the factor beside them is not `0`. It charges `feature.scale-layout-assumed` for each of these. The inline type of a typed reference is `D91D429C-1BB5-4640-B49F-69AF14F463E9` for an owner, `2CA5A1CD-C99B-4C9B-91AF-57989148E841` for a group, and `69EE2FA7-BCC7-449E-9CA9-976CEFDFED44` for the center; the decoder refuses another one. It also refuses a record whose reference table does not start with the owners and the first group in the order of the record, does not end with the center, or lists the groups in another relative order.
 
-**Need.** One uniform and one per-axis `Scale` scope with typed references, one with another GUID, one with two body groups, and one per-axis scope that was uniform before, each with its factor and center checked against the result volume.
+**Need.** One uniform and one per-axis `Scale` scope with typed references, one with another GUID, one with two body groups, and one per-axis scope that was uniform before, each with its factor and center checked against the result volume. One `Scale` scope of type `548B7CBE-2184-4DB5-8B56-24418E5005DF`.
 
 **Conflict.** None.
 
-**Note.** The decoder reads such a record in this order. Each typed reference must have the inline type of its role, and the reference table must list its target. The decoder charges `feature.scale-layout-assumed`.
+**Note.** The decoder does not compare the members of the group, or the companion reference, with the reference table. It charges no loss for a record whose type the type table does not give.
 
 ### DR-25. Base Feature six-byte fields
 
@@ -4297,11 +4297,11 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The decoder applies the stored matrix and records `feature.scale-matrix-word-assumed` for a nonzero word.
 
-### DR-464. Matrix Scale body groups outside the prologue
+### DR-464. Scale body groups outside the record
 
-**Question.** How do owned body groups absent from the matrix prologue, or from the record of a uniform or per-axis Scale, contribute to the operation?
+**Question.** How do owned body groups that the record of a matrix, counted-group, uniform, or per-axis Scale does not list contribute to the operation?
 
-**Known.** The prologue lists the body groups for the stored transform. A scope can own additional body groups with the same body-selection role.
+**Known.** The matrix prologue, the counted-group prefix, and the record of a uniform or per-axis Scale list the body groups for the stored transform. A scope can own additional body groups with the same body-selection role.
 
 **Need.** Paired saves that vary the listed and additional selections independently.
 

@@ -1152,8 +1152,9 @@ pub(crate) enum F3dLossCode {
     FeatureFormTrackingFixedSlotsAssumed,
     FeatureFormSerializerReferenceUnresolved,
     FeatureFormMembershipConflict,
-    /// A Scale record has a typed reference, another GUID than the null GUID, or
-    /// several body groups; its members are read in the order of the other records.
+    /// A Scale record has a typed reference, another GUID than the null GUID,
+    /// several body groups, a factor beside axis owners, or another record type;
+    /// its members are read in the order of the other records.
     FeatureScaleLayoutAssumed,
     FeatureScaleMatrixWordAssumed,
     FeatureScaleUnlistedGroupsAssumed,

@@ -359,12 +359,27 @@ fn a_scale_requires_the_table_order_of_its_owner_group_and_center() {
 }
 
 #[test]
+fn a_scale_with_two_groups_lists_each_group_before_its_members() {
+    let members = ScaleMembers {
+        groups: vec![102, 110],
+        ..ScaleMembers::uniform()
+    };
+    let read = |table: &[u32]| {
+        decode_scale(&members.fixture(table), 0, &HashMap::new())
+            .map(|operation| operation.further_body_group_record_indices)
+    };
+    assert_eq!(read(&[101, 102, 103, 110, 111, 104, 105]), Some(vec![110]));
+    assert_eq!(read(&[101, 110, 111, 102, 103, 104, 105]), None);
+    assert_eq!(read(&[101, 102, 103, 111, 104, 105]), None);
+}
+
+#[test]
 fn a_scale_record_of_another_type_charges_its_assumed_layout() {
     let bytes = ScaleMembers::uniform().fixture(&[101, 102, 103, 104, 105]);
     for (type_guid, expected) in [
         (SCALE_TYPE_GUID, &[][..]),
         (
-            "548B7CBE-0000-0000-0000-000000000000",
+            "548B7CBE-2184-4DB5-8B56-24418E5005DF",
             &["feature.scale-layout-assumed"][..],
         ),
     ] {

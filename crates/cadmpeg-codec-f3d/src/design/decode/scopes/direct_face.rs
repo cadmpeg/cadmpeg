@@ -1289,8 +1289,11 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
     let mut table = scope.reference_members().values().copied();
     if table.next_back() != Some(center)
         || !named_owners
-            .chain(groups.iter().copied())
+            .chain(groups.first().copied())
             .all(|named| table.next() == Some(named))
+        || !groups[1..]
+            .iter()
+            .all(|group| table.any(|listed| listed == *group))
     {
         return None;
     }

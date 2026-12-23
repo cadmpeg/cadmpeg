@@ -370,7 +370,11 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             ),
         );
     }
-    if stored.center_position.is_none() {
+    let resolved = stored.center_position.and_then(|center| {
+        let [x, y, z] = center.value.map(FiniteReal::get);
+        FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
+    });
+    if resolved.is_none() {
         source.unstated("the position of the center");
     }
     let factor = |value, role, source: &Source<'_>| match source
@@ -388,10 +392,6 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             frame: None,
         },
     };
-    let resolved = stored.center_position.and_then(|center| {
-        let [x, y, z] = center.value.map(FiniteReal::get);
-        FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
-    });
     let reference = super::body::input(
         source.records([stored.center_record_index], "the center"),
         Some((
