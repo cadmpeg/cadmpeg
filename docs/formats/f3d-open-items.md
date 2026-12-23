@@ -1412,7 +1412,7 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Question.** What does a one-byte ordinal prefix with value `1` state in an attributed local component occurrence or a compact legacy external placement, in place of value `0`?
 
-**Known.** `f3d.md` §3.1 "A version-two attributed local occurrence also permits a one-byte zero ordinal prefix." defines both prefix values and the shared frame layout. `f3d.md` §1.4 "A compact legacy external placement can store a one-byte ordinal prefix" gives the prefix of an external placement. A class-`416` carrier in an inserted document stores prefix byte `1` and u32 ordinal `1`, followed by the carrier GUID and the occurrence key. The rest of its frame has the zero-prefix layout: a null identity reference, the repeated component reference, identity flag `1`, nine zero bytes, and the root owner entity. The carrier instances a body-owning component definition that no other carrier instances.
+**Known.** `f3d.md` §3.1 "A version-two attributed local occurrence also permits a one-byte zero ordinal prefix." defines both prefix values and the shared frame layout. `f3d.md` §1.4 "A compact legacy external placement can store a one-byte ordinal prefix" gives the prefix of an external placement. The two-byte prefix form stores `isGroundToParent` as its first byte, and the one-byte prefix can be the same member. A class-`416` carrier in an inserted document stores prefix byte `1` and u32 ordinal `1`, followed by the carrier GUID and the occurrence key. The rest of its frame has the zero-prefix layout: a null identity reference, the repeated component reference, identity flag `1`, nine zero bytes, and the root owner entity. The carrier instances a body-owning component definition that no other carrier instances.
 
 **Need.** Saves that change only this prefix byte while the occurrence and its placement stay fixed, or a writer-side definition of the byte.
 
@@ -1770,13 +1770,21 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
+### DR-4242. Occurrence that a pin fixes
+
+**Question.** Which occurrence does a timeline item of type `21E03EC1-0E53-406D-A852-6D088D4D1E95` fix, and which state of the item releases it?
+
+**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives `isGroundToParent` and names the pin type. The record after the pin record is a locator of type `2E3AC990-483D-4A55-8662-C064B976A957`, and the next record is an occurrence path of type `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. In a document with a pin, the decoder states no grounding for an occurrence of that document whose `isGroundToParent` is `0`, and charges `assembly.occurrence-pin-native`.
+
+**Need.** Saves of a pin on a root occurrence, on an occurrence inside another component, and on an occurrence of a linked design, each with the pin active, suppressed, and after the timeline marker, with the application's grounding of every occurrence.
+
 ### DR-83. Attributed occurrence members and occurrence source references
 
-**Question.** What do the two bytes before the occurrence ordinal of an attributed local component occurrence store? What do the marked record reference after its occurrence key, and a source reference to a record without the source type, name? Can a fixed untyped frame store a source reference beside a decimal key, a library component key or a nonempty instance name? When such a frame and a frame of another form state one occurrence key, which one is the occurrence? When both place one component with different keys, which one is the source of a `CopyPaste`, the seed of a component `R-Pattern`, and the carrier that gives an external reference its owner? Which link of a cycle of the component owner graph holds, and is a component path current when its occurrence chain leaves its containers through such a frame?
+**Question.** What does the second byte before the occurrence ordinal of an attributed or a leading-flag local component occurrence store, and what does the marked record reference after the occurrence key of the attributed form store? What does a source reference to a record without the source type name? Can a fixed untyped frame store a source reference beside a decimal key, a library component key or a nonempty instance name? When such a frame and a frame of another form state one occurrence key, which one is the occurrence? When both place one component with different keys, which one is the source of a `CopyPaste`, the seed of a component `R-Pattern`, and the carrier that gives an external reference its owner? Which link of a cycle of the component owner graph holds, and is a component path current when its occurrence chain leaves its containers through such a frame?
 
-**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the frame. The two bytes are `00 00` or `01 00`, and `00 00` is the common value. The reference of each frame names a different record, and the named records increase in the order of the frames. Each known fixed untyped frame with a source reference stores a GUID occurrence key and an empty instance name, with or without an empty attribute list. In the known attributed frames and fixed untyped frames, a source reference that names a registered record names an `ExternalDerived` record, type `8ACBA2E5-5A4C-4438-8351-276DE96E6982`.
+**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the attributed frame, and "A leading-flag local component occurrence stores its identity flag before its GUIDs." gives the other form. In both forms the first byte before the ordinal is `isGroundToParent`, and the second byte is `0`. The reference of each attributed frame names a different record, and the named records increase in the order of the frames. Each known fixed untyped frame with a source reference stores a GUID occurrence key and an empty instance name, with or without an empty attribute list. In the known attributed frames and fixed untyped frames, a source reference that names a registered record names an `ExternalDerived` record, type `8ACBA2E5-5A4C-4438-8351-276DE96E6982`.
 
-**Need.** The two bytes can be a grounding state of the occurrence. A controlled attributed or fixed untyped occurrence must identify the marked source reference when its target has no type registration. For the candidates: a save of an occurrence with a source reference whose instance is renamed, or whose occurrence key is decimal or a library component key. For the choice between two frames: a save that stores a fixed untyped frame with a source reference and a frame of another form for one component, with a copy, a component pattern and an external reference below that component, and a move of that component after a component path names an occurrence in it. For the cycle: a file whose component owner graph has a cycle through such a frame, with the instances that its stored preview shows.
+**Need.** A save whose second byte is nonzero. A controlled attributed or fixed untyped occurrence must identify the marked source reference when its target has no type registration. For the candidates: a save of an occurrence with a source reference whose instance is renamed, or whose occurrence key is decimal or a library component key. For the choice between two frames: a save that stores a fixed untyped frame with a source reference and a frame of another form for one component, with a copy, a component pattern and an external reference below that component, and a move of that component after a component path names an occurrence in it. For the cycle: a file whose component owner graph has a cycle through such a frame, with the instances that its stored preview shows.
 
 **Conflict.** None.
 
@@ -3215,18 +3223,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Conflict.** None.
 
 **Note.** The decoder reads the pixel size of the image from its PNG or JPEG header. It states a mirrored image where an odd number of these hold: the second byte after `V` is set, the third byte is set, `N` is opposite to `U x V`. It keeps the scope code and the first byte as the Decal options `f3d:decal_scope_code` and `f3d:decal_flag`.
-
-### DR-256. Ordinal prefix of a leading-flag local component occurrence
-
-**Question.** What does the u16 ordinal prefix at offset 44 of a leading-flag local component occurrence state?
-
-**Known.** The prefix is `1` for the first new component of a Design and for a pasted second instance of that component, and `0` for a later new component. Its value is independent of the occurrence's grounded, light-bulb, visibility, active, and isolated states. The attributed frame stores two bytes after its attribute run, before its ordinal.
-
-**Need.** A Fusion control that changes the prefix of one occurrence with all other carrier fields equal.
-
-**Conflict.** None.
-
-**Note.** The decoder validates `ordinal_prefix` as one byte (`0` or `1`, only when no GUID marker is present) or two bytes, keeps it in the native occurrence frame, and checks the one-byte value `1` during placement handling.
 
 ### DR-294. Flag bytes of the three-flag Loft prefixes
 
