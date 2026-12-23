@@ -399,6 +399,78 @@ fn topology_rejects_shell_with_broken_face_ownership_chain() {
     );
 }
 
+/// The offset of the one record of `tag` with identity `xmt`.
+fn record_at(stream: &[u8], tag: u8, xmt: u8) -> usize {
+    stream
+        .windows(4)
+        .position(|window| window == [0, tag, 0, xmt])
+        .expect("record")
+}
+
+#[test]
+fn a_shell_defines_a_body_shape_whatever_its_attribute_field_holds() {
+    for attributes in [1, 40] {
+        let mut stream = topology_partition_stream();
+        let shell = record_at(&stream, 13, 3);
+        put_ref(&mut stream, shell + 8, attributes);
+        let graph = Graph::parse(&stream, &FixtureLayout);
+        let shells = graph.body_shape_shells().collect::<Vec<_>>();
+        assert_eq!(shells.len(), 1, "attributes={attributes}");
+        assert_eq!(graph.shell_face_xmts(shells[0]), Some(vec![4]));
+        assert_eq!(graph.shell_owner_body(shells[0]), Some(2));
+        assert_eq!(graph.shell_refusal(), None);
+
+        // A null BODY reference leaves the BODY that the REGION names.
+        put_ref(&mut stream, shell + 10, 1);
+        let region = record_at(&stream, 19, 12);
+        put_ref(&mut stream, region + 10, 2);
+        let graph = Graph::parse(&stream, &FixtureLayout);
+        assert_eq!(graph.body_shape_shells().count(), 0);
+        let shells = graph.projected_shells();
+        assert_eq!(shells.len(), 1, "attributes={attributes}");
+        assert_eq!(graph.shell_owner_body(shells[0]), Some(2));
+    }
+}
+
+#[test]
+fn a_refused_shell_with_attributes_states_the_condition_it_breaks() {
+    for (offset, value, defect) in [
+        (10, 1, ShellDefect::Body),
+        (14, 99, ShellDefect::FaceChain),
+        (16, 8, ShellDefect::WireMembers),
+        (18, 10, ShellDefect::WireMembers),
+        (20, 1, ShellDefect::Region),
+    ] {
+        let mut stream = topology_partition_stream();
+        let shell = record_at(&stream, 13, 3);
+        put_ref(&mut stream, shell + 8, 40);
+        put_ref(&mut stream, shell + offset, value);
+        let graph = Graph::parse(&stream, &FixtureLayout);
+        assert_eq!(graph.projected_shells().len(), 0, "offset={offset}");
+        assert_eq!(
+            graph.shell_refusal(),
+            Some(ShellRefusal::Refused {
+                shell_xmt: 3,
+                defect,
+                others: 0,
+            }),
+            "offset={offset}"
+        );
+        assert_eq!(graph.stated_face_count(), 1);
+    }
+}
+
+#[test]
+fn a_stream_with_faces_and_no_shell_states_the_absent_shell() {
+    let mut stream = topology_partition_stream();
+    let shell = record_at(&stream, 13, 3);
+    stream.drain(shell..shell + 24);
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    assert_eq!(graph.kind_count(NodeKind::Shell), 0);
+    assert_eq!(graph.stated_face_count(), 1);
+    assert_eq!(graph.shell_refusal(), Some(ShellRefusal::Absent));
+}
+
 #[test]
 fn topology_accepts_high_node_identity_among_low_identity_neighbors() {
     let mut stream = topology_partition_stream();
