@@ -1111,7 +1111,11 @@ fn studio_in(
                                 | "ruledSurface"
                         )
                     ) {
-                        legacy = note.map(|note| design::Legacy { note, cause });
+                        legacy = note.map(|note| design::Legacy {
+                            note,
+                            reason,
+                            cause,
+                        });
                     }
                 }
             }

@@ -57,6 +57,7 @@ pub(super) enum Read {
 #[derive(Debug)]
 pub(super) struct Legacy {
     pub(super) note: LossNote,
+    pub(super) reason: String,
     pub(super) cause: Cause,
 }
 
@@ -699,7 +700,19 @@ pub(super) fn project<'a>(
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {
-            notes.push(legacy.note.clone());
+            if typed.is_err() || source.suppressed != Some(true) {
+                notes.push(legacy.note.clone());
+            } else if !matches!(&legacy.cause, Cause::Parameter(key) if source.usage.reports(key)) {
+                note(
+                    notes,
+                    OnshapeLossCode::DesignParameterUnprojected,
+                    name,
+                    &format!(
+                        "{}; the suppressed feature keeps its stored operation",
+                        legacy.reason
+                    ),
+                );
+            }
         }
         let projected = typed.is_ok();
         let operation = match typed {
