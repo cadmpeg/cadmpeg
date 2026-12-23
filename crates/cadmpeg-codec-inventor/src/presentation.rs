@@ -1145,6 +1145,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::num::NonZeroUsize;
 
+    use cadmpeg_test_support::bytes::push_lp_utf16;
+
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::appearance::AppearanceTarget;
@@ -1199,7 +1201,7 @@ mod tests {
     #[test]
     fn presentation_utf16_text_trims_trailing_nul_and_keeps_interior_nul() {
         let mut bytes = Vec::new();
-        utf16(&mut bytes, "ࠀ\0A\0\0");
+        push_lp_utf16(&mut bytes, "ࠀ\0A\0\0");
         crate::test_support::test_fixtures::parse(&bytes, |ctx, root| {
             assert_eq!(
                 Cursor::new(root)
@@ -1371,11 +1373,11 @@ mod tests {
         rendering.extend_from_slice(&0u16.to_le_bytes());
         rendering.push(0);
         rendering.extend_from_slice(&[0; 2 + 4 + 4 + 4 + 4]);
-        utf16(&mut rendering, "a");
-        utf16(&mut rendering, "b");
+        push_lp_utf16(&mut rendering, "a");
+        push_lp_utf16(&mut rendering, "b");
         rendering.extend_from_slice(&0u16.to_le_bytes());
         for _ in 0..4 {
-            utf16(&mut rendering, "");
+            push_lp_utf16(&mut rendering, "");
         }
         rendering.extend_from_slice(&[0; 4 + 16]);
         let mut collection = Vec::new();
@@ -2350,13 +2352,13 @@ mod tests {
         bytes.extend(1_u32.to_le_bytes());
         bytes.extend(0_u32.to_le_bytes());
         bytes.extend(0x8000_0016_u32.to_le_bytes());
-        utf16(&mut bytes, "Steel");
-        utf16(&mut bytes, "Generic material");
+        push_lp_utf16(&mut bytes, "Steel");
+        push_lp_utf16(&mut bytes, "Generic material");
         bytes.extend(0_u16.to_le_bytes());
-        utf16(&mut bytes, "1:Steel");
-        utf16(&mut bytes, asset_guid);
-        utf16(&mut bytes, "InvGen-066");
-        utf16(&mut bytes, "afefc330-5e61-4e24-814f-ae810148b79d");
+        push_lp_utf16(&mut bytes, "1:Steel");
+        push_lp_utf16(&mut bytes, asset_guid);
+        push_lp_utf16(&mut bytes, "InvGen-066");
+        push_lp_utf16(&mut bytes, "afefc330-5e61-4e24-814f-ae810148b79d");
         bytes.extend(0_u16.to_le_bytes());
         bytes.extend(2_u16.to_le_bytes());
         bytes.extend([
@@ -2398,14 +2400,6 @@ mod tests {
         bytes.extend(45_u16.to_le_bytes());
         bytes.push(46);
         bytes
-    }
-
-    fn utf16(bytes: &mut Vec<u8>, value: &str) {
-        let units = value.encode_utf16().collect::<Vec<_>>();
-        bytes.extend((u32::try_from(units.len()).expect("fixture value fits u32")).to_le_bytes());
-        for unit in units {
-            bytes.extend(unit.to_le_bytes());
-        }
     }
 
     #[test]

@@ -4,8 +4,8 @@
 use cadmpeg_ir::design::parameter::Tolerance as DimensionTolerance;
 
 use super::{
-    close, dimension_of, has_note, hole_fixture, losses, push_text, push_u16, push_u32, qref, run,
-    value_record, Fixture, InventorLossCode, HOLE_VALUE, NOMINAL_AT, OWNER_AT, PLAIN_FLAGS,
+    close, dimension_of, has_note, hole_fixture, losses, push_lp_utf16, push_u16, push_u32, qref,
+    run, value_record, Fixture, InventorLossCode, HOLE_VALUE, NOMINAL_AT, OWNER_AT, PLAIN_FLAGS,
     REFERENCE_AT, VALUE_AT,
 };
 
@@ -58,11 +58,11 @@ fn thread_value(note: &Thread<'_>) -> Vec<u8> {
         return bytes;
     }
     bytes.extend([1, 1, 0]);
-    push_text(&mut bytes, "10.25");
-    push_text(&mut bytes, "6H");
+    push_lp_utf16(&mut bytes, "10.25");
+    push_lp_utf16(&mut bytes, "6H");
     bytes.push(1);
     push_u32(&mut bytes, 0);
-    push_text(&mut bytes, note.text);
+    push_lp_utf16(&mut bytes, note.text);
     for word in [0, 0, 3, 0] {
         push_u32(&mut bytes, word);
     }

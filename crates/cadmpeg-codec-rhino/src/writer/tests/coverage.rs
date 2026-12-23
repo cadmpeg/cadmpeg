@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model arenas the 3DM write does not represent are reported, not dropped.
 
-use std::collections::BTreeMap;
+use cadmpeg_test_support::design::with_design_content;
 use std::io::Cursor;
 
-use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind,
@@ -138,35 +134,6 @@ fn product_structure_is_represented_without_arena_omission() {
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
     assert!(omitted.is_empty(), "{omitted:#?}");
-}
-
-/// Adds one parameter and one attribute on the first body: the design
-/// content a part from a history-based system holds beside its shape.
-fn with_design_content(ir: &mut CadIr) {
-    ir.design.parameters.push(DesignParameter {
-        id: ParameterId::mint("cadir:design:parameter#height").expect("identity"),
-        scope: ProductDefinitionId::mint("cadir:model:product#root").expect("identity"),
-        owner: None,
-        position: None,
-        name: None,
-        kind: None,
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
-    ir.model.attributes.push(SourceAttribute {
-        id: "cadir:model:attribute#finish".try_into().expect("identity"),
-        target: AttributeTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
-        name: "Finish".into(),
-        values: vec![Some(AttributeValue::String("anodized".into()))],
-    });
 }
 
 /// The archive and the messages of its `export` losses.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! a5/a6/a8-family synthetic stream and CATPart builders.
 
+use super::rename_main_data_stream;
 use crate::test_support::test_bytes::{compact_uint_bytes, le_f64};
 use crate::test_support::test_container::object_main_catpart;
 
@@ -618,11 +619,6 @@ pub(crate) fn a8_catpart() -> Vec<u8> {
 
 pub(crate) fn inner_no_directory_a8_catpart() -> Vec<u8> {
     let mut file = a8_catpart();
-    let name = b"M\x00a\x00i\x00n\x00D\x00a\x00t\x00a\x00S\x00t\x00r\x00e\x00a\x00m\x00";
-    let pos = file
-        .windows(name.len())
-        .position(|bytes| bytes == name)
-        .expect("main stream name");
-    file[pos] = b'X';
+    rename_main_data_stream(&mut file);
     file
 }

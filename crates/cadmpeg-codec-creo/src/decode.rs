@@ -48,11 +48,11 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) fn with_service_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[0], &arena, &policy).expect("test root is admitted");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[0],
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        run,
+    )
 }
 
 /// Decode a `.prt` stream into an IR document and decode body; the sealed

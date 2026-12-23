@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared helpers for design-owner unit tests.
 
+use crate::design::sketches::Sketch;
 use crate::test_support::{counted_reference_record, put_reference};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -12,6 +15,24 @@ pub(crate) fn with_test_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> 
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
     f(&ctx)
+}
+
+/// An empty sketch `id` on the XY plane at the origin.
+pub(crate) fn empty_sketch(id: SketchId) -> Sketch {
+    Sketch {
+        id,
+        name: None,
+        visible: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        origin: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    }
 }
 
 /// The frame of the plane z = 0 whose `u` axis is x.

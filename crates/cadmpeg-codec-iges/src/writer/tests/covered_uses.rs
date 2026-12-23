@@ -2,10 +2,10 @@
 //! Edge uses that cover part of their parameter curve, on a trimmed face and
 //! on a B-rep face: the writer writes the covered part of each curve.
 
+use super::written_and_read;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::unit_cube;
@@ -16,14 +16,10 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{PcurveId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::topology::{BodyKind, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
-
-use crate::test_support::decoded_with;
-use crate::{IgesCodec, IgesVersion};
 
 /// Bound on the distance between a read-back point and its expected place.
 const ON_EDGE: f64 = 1.0e-9;
@@ -267,22 +263,6 @@ fn first_face_sheet(mut ir: CadIr) -> CadIr {
     ir
 }
 
-/// `ir` written, with the losses of the write and the document that reads
-/// back with no loss.
-fn written(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
-    (losses, decoded_with(&bytes, &[]))
-}
-
 /// A parameter curve use of a coedge, lifted onto the support of its face
 /// and run in the direction of the coedge.
 struct Trace {
@@ -422,7 +402,7 @@ fn traces(geometry: &Topology) -> Vec<Trace> {
 /// its source with their weights, over a knot span of the length of the
 /// range.
 fn assert_covered_parts_written(ir: &CadIr) {
-    let (losses, read) = written(ir);
+    let (losses, read) = written_and_read(ir);
     for code in [
         "iges/writer.body-omitted",
         "iges/writer.face-omitted",
@@ -556,7 +536,7 @@ fn an_unbounded_parameter_curve_keeps_the_solid_and_its_other_faces() {
         .find(|p| p.id == pcurve_id)
         .expect("pcurve");
     pcurve.metadata = PcurveMetadata::general(None, None, None);
-    let (losses, read) = written(&ir);
+    let (losses, read) = written_and_read(&ir);
     assert_eq!(read.geometry.bodies.len(), 1);
     assert_eq!(read.geometry.faces.len(), 6);
     assert!(losses

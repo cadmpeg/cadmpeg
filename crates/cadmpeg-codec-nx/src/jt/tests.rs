@@ -5,7 +5,7 @@ use super::{decode_arithmetic, parse_probability_context, ArithmeticWorkBound};
 use cadmpeg_ir::scalar::FiniteBinary32;
 
 fn decode_int32_cdp2(bytes: &[u8]) -> Option<(Vec<i32>, usize)> {
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         bytes,
         |_| {},
         |ctx| {
@@ -28,7 +28,7 @@ fn jt_int32_cdp2_decodes_counted_vector() {
 fn jt_int32_cdp2_refuses_nesting_at_caller_limit() {
     let packet = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &packet,
         |policy| {
             policy.limits.max_recursion_depth = 0;
@@ -47,7 +47,7 @@ fn jt_int32_cdp2_refuses_nesting_at_caller_limit() {
 }
 
 fn frame_int32_cdp2(bytes: &[u8]) -> Option<(u32, u8, usize)> {
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         bytes,
         |_| {},
         |ctx| {
@@ -63,7 +63,7 @@ fn decode_vertex_coordinates(
     ranges: [super::QuantizedRange; 3],
     bits: [u8; 3],
 ) -> Option<(Vec<[FiniteBinary32; 3]>, u32, usize)> {
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         bytes,
         |_| {},
         |ctx| {
@@ -86,7 +86,7 @@ fn decode_vertex_texture_coordinates(
     count: usize,
     bits: u8,
 ) -> Option<(Vec<Vec<FiniteBinary32>>, u32, usize)> {
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         bytes,
         |_| {},
         |ctx| {
@@ -108,7 +108,7 @@ fn decode_vertex_colors(
     count: usize,
     bits: u8,
 ) -> Option<(Vec<[FiniteBinary32; 4]>, u32, usize)> {
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         bytes,
         |_| {},
         |ctx| {
@@ -120,7 +120,7 @@ fn decode_vertex_colors(
 }
 
 fn decode_vertex_flags(bytes: &[u8], count: usize) -> Option<(Vec<u32>, usize)> {
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         bytes,
         |_| {},
         |ctx| {
@@ -319,7 +319,7 @@ fn jt_int32_cdp2_reads_nested_packets_up_to_the_session_recursion_ceiling() {
     }
 
     let packet = wrap(4);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &packet,
         |policy| {
             policy.limits.max_recursion_depth = 4;
@@ -791,7 +791,7 @@ fn jt_arithmetic_local_work_limit_skips_the_lane() {
 #[test]
 fn jt_packet_above_the_arithmetic_work_bound_marks_the_bound() {
     let packet = crate::test_support::test_streams::jt_arithmetic_packet_above_the_work_bound();
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &packet,
         |_| {},
         |ctx| {

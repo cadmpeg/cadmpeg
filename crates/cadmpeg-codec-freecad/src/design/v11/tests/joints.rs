@@ -1,3 +1,4 @@
+use cadmpeg_test_support::decode::demanding;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
@@ -1044,15 +1045,7 @@ fn a_direct_joint_reference_picks_the_primary_occurrence_of_a_listed_link() {
 
 #[test]
 fn geometry_depth_charges_omitted_joints() {
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(ASSEMBLY)),
-            &DecodeOptions {
-                demand: DecodeDepth::Geometry.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let decoded = demanding(&FcstdCodec, &archive(ASSEMBLY), DecodeDepth::Geometry).unwrap();
     assert!(decoded.ir().design.features.is_empty());
     assert!(decoded
         .report()

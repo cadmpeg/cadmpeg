@@ -7,13 +7,7 @@ use cadmpeg_core::decode::{work_units, DecodeArena, DecodeContext, DecodePolicy,
 use std::collections::BTreeMap;
 
 fn record(slot: i64, name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index: usize::try_from(slot).unwrap(),
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
+    cadmpeg_asm::test_support::sab::record(usize::try_from(slot).unwrap(), name, tokens)
 }
 
 fn refs(slot: i64, name: &str, fields: &[(usize, i64)]) -> Record {

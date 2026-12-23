@@ -123,7 +123,7 @@ fn attribute_class_use_retained_limit_refuses_borrowed_serialization() {
     });
     let needed = json::to_string(&stored.arenas()["a"][0]).unwrap().len();
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
         |policy| {
             policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
@@ -193,7 +193,7 @@ fn topology_attribute_class_use_retained_limit_refuses_borrowed_serialization() 
     };
     let json = json::to_vec(&record).unwrap();
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
         |policy| {
             policy.limits.max_retained_bytes = u64::try_from(json.len()).unwrap() - 1;

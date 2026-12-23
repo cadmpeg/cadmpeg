@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decoded_with;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::card;
@@ -64,6 +66,27 @@ use crate::test_support::test_solids_and_structure::parametrically_bounded_plane
 use crate::test_support::test_surface_fixtures::trimmed_plane_file;
 use crate::writer::Entity;
 use crate::{IgesCodec, IgesVersion};
+
+/// `ir` written at `version`, with the losses of the write and the file.
+fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
+    let plan = IgesCodec
+        .plan(
+            EncodeInput::new(ir, None)
+                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
+        )
+        .expect("the document is written");
+    let losses = plan.report().losses.clone();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("the file is written");
+    (losses, bytes)
+}
+
+/// `ir` written, with the losses of the write and the document that reads
+/// back with no loss.
+fn written_and_read(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
+    let (losses, bytes) = written(ir, IgesVersion::V5_3);
+    (losses, decoded_with(&bytes, &[]))
+}
 
 mod body_placement;
 

@@ -3,6 +3,7 @@
 //! preservation, and the refusals.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::decode::demanding;
 use cadmpeg_test_support::wire;
 
 use crate::native::DocumentFacts;
@@ -800,15 +801,7 @@ fn an_untyped_retained_record_is_patched_and_reported() {
 }
 
 fn decode_at(depth: DecodeDepth) -> cadmpeg_ir::DecodeResult {
-    FcstdCodec
-        .decode(
-            &mut Cursor::new(CORE_DESIGN_PRODUCT),
-            &DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .expect("decode source")
+    demanding(&FcstdCodec, CORE_DESIGN_PRODUCT, depth).expect("decode source")
 }
 
 fn recorded_digest(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic layers and helpers for crate tests.
 
+use cadmpeg_test_support::decode::with_companions;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -64,21 +65,8 @@ pub(crate) fn decode_with(
     text: &str,
     files: &dyn cadmpeg_core::decode::Companions,
 ) -> DecodeResult {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(text.as_bytes(), &arena, &policy).expect("context");
-    let ctx = ctx.with_companions(files);
-    let result = UsdCodec
-        .decode_with_context(
-            &ctx,
-            root,
-            &cadmpeg_ir::report::strictness::Strictness::default(),
-            cadmpeg_ir::codec::ContentDigest::Record,
-        )
-        .unwrap_or_else(|failure| panic!("decode failed: {failure:?}\n{text}"));
-    ctx.finish_session().expect("session");
-    result
+    with_companions(&UsdCodec, text.as_bytes(), files)
+        .unwrap_or_else(|failure| panic!("decode failed: {failure:?}\n{text}"))
 }
 
 /// A written layer and its report.

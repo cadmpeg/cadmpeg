@@ -3,6 +3,8 @@
 //! the writer computes their parameter curves, closes each parameter loop at
 //! a pole or apex, and writes the support as the exact rational Type 128.
 
+use super::written;
+use cadmpeg_test_support::losses::charged;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -383,14 +385,6 @@ const MIRROR_STRETCH: Stretch = Stretch {
     shift: [1.0, -2.0, 0.5],
 };
 
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
-
 /// `ir` with its body under `stretch`, written and read back with every face
 /// and parameter curve and with no loss.
 fn read_back(ir: CadIr, stretch: Stretch) -> CadIr {
@@ -730,16 +724,7 @@ fn written_under(mut ir: CadIr, stretch: Stretch, expected: &[&str]) -> (Vec<Los
     for body in &mut ir.geometry.bodies {
         body.transform = stretch.transform();
     }
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
+    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
     (losses, decoded_with(&bytes, expected))
 }
 

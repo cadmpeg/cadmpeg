@@ -6,11 +6,11 @@ use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::math::Point2;
 
 fn with_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        b"",
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        run,
+    )
 }
 fn plane() -> (cadmpeg_ir::CadIr, SurfaceId) {
     let mut ir = cadmpeg_ir::CadIr::empty();

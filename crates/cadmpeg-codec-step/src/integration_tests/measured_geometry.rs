@@ -8,7 +8,7 @@ use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::report::MeasureReport;
-use cadmpeg_measure::test_support::round_trip::{measured, measures_agree};
+use cadmpeg_measure::test_support::round_trip::{measured, measured_selection, measures_agree};
 use cadmpeg_measure::value::Quantity;
 use cadmpeg_measure::MeasureOptions;
 
@@ -403,23 +403,11 @@ fn volume_by_face_sense(ir: &CadIr) -> (f64, f64) {
 
 /// The report of `ir` with a row for every face.
 fn measured_faces(ir: &CadIr) -> MeasureReport {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
-    let input = cadmpeg_measure::MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
     let selection = cadmpeg_measure::Selection {
         all_faces: true,
         ..cadmpeg_measure::Selection::default()
     };
-    let report = cadmpeg_measure::Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, &selection)
-        .expect("measure the faces");
-    ctx.finish_session().expect("session stays unrefused");
-    report
+    measured_selection("every face", ir, &selection).expect("measure the faces")
 }
 
 /// The integral of `rho` over the fillet profile by Pappus: two rectangles and

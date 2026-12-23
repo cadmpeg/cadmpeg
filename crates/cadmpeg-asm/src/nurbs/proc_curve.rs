@@ -4053,6 +4053,7 @@ mod cache_form_tests {
     use crate::kernel_header::RefWidth;
     use crate::nurbs::toks::Cur;
     use crate::sab::Token;
+    use crate::test_support::carrier::put_int;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::math::Point3;
 
@@ -4440,17 +4441,6 @@ mod cache_form_tests {
         assert_eq!(bytes, before);
     }
 
-    /// A tagged integer field.
-    fn push_int(bytes: &mut Vec<u8>, tag: u8, value: i64, int_width: RefWidth) {
-        bytes.push(tag);
-        match int_width {
-            RefWidth::Eight => bytes.extend_from_slice(&value.to_le_bytes()),
-            RefWidth::Four => bytes.extend_from_slice(
-                &(i32::try_from(value).expect("test integer fits")).to_le_bytes(),
-            ),
-        }
-    }
-
     /// A native identifier.
     fn push_ident(bytes: &mut Vec<u8>, value: &str) {
         bytes.push(0x0d);
@@ -4468,9 +4458,9 @@ mod cache_form_tests {
         push_ident(bytes, "nullbs");
         bytes.extend_from_slice(&[0x0b, 0x0b]);
         for _ in 0..3 {
-            push_int(bytes, 0x04, 0, int_width);
+            put_int(bytes, int_width, 0x04, 0);
         }
-        push_int(bytes, 0x04, 7, int_width);
+        put_int(bytes, int_width, 0x04, 7);
     }
 
     /// A degree-one solved curve whose parameter domain is `[0, 1]`.
@@ -4499,13 +4489,13 @@ mod cache_form_tests {
         .expect("test decode context");
         for int_width in [RefWidth::Four, RefWidth::Eight] {
             let mut bytes = Vec::new();
-            push_int(&mut bytes, 0x04, 23_100, int_width);
-            push_int(&mut bytes, 0x15, 2, int_width);
+            put_int(&mut bytes, int_width, 0x04, 23_100);
+            put_int(&mut bytes, int_width, 0x15, 2);
             bytes.push(0x0a);
             bytes.push(0x06);
             bytes.extend_from_slice(&0.125f64.to_le_bytes());
             bytes.push(0x0b);
-            push_int(&mut bytes, 0x15, 1, int_width);
+            put_int(&mut bytes, int_width, 0x15, 1);
             push_cache_first_remainder(&mut bytes, int_width);
 
             let solved = solved_curve();
@@ -4557,8 +4547,8 @@ mod cache_form_tests {
         .expect("test decode context");
         for int_width in [RefWidth::Four, RefWidth::Eight] {
             let mut bytes = Vec::new();
-            push_int(&mut bytes, 0x04, 23_100, int_width);
-            push_int(&mut bytes, 0x15, 1, int_width);
+            put_int(&mut bytes, int_width, 0x04, 23_100);
+            put_int(&mut bytes, int_width, 0x15, 1);
             push_cache_first_remainder(&mut bytes, int_width);
 
             let toks = crate::nurbs::toks::lex_test_span(&bytes, int_width)

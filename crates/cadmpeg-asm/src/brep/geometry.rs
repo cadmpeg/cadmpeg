@@ -1467,18 +1467,8 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
 #[cfg(test)]
 mod analytic_surface_tests {
     use super::{collect_carrier, decode_surface};
-    use crate::sab::{Record, Token};
-
-    fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
-        Record {
-            index: 1,
-            name: format!("{head}-surface"),
-
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
-    }
+    use crate::sab::Token;
+    use crate::test_support::sab::surface_record;
 
     #[test]
     fn finite_cone_intervals_do_not_shift_the_carrier_scalars() {

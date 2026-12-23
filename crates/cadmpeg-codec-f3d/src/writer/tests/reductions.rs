@@ -2,9 +2,9 @@
 //! Source-less generation writes what it can encode and charges a loss naming
 //! each item it drops or degrades.
 
+use crate::test_support::round_trip::{decode, write_reported};
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -36,14 +36,8 @@ fn source_less(smbh: &[u8]) -> CadIr {
 }
 
 fn write(ir: &CadIr) -> (ExportReport, CadIr) {
-    let mut bytes = Vec::new();
-    let report = F3dCodec
-        .plan(EncodeInput::new(ir, None))
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("the writer writes what it can encode");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let (report, bytes) = write_reported(ir, "the writer writes what it can encode");
+    let decoded = decode(bytes, "the written file decodes");
     crate::test_support::assert_decodes_back(&report, decoded.report());
     (report, decoded.into_parts().0)
 }

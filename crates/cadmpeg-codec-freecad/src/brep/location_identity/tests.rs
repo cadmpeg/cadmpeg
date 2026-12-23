@@ -1,17 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+use crate::test_support::with_default_context;
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
 use super::{identities, LocationIdentity, LocationIdentityError, MAX_LOCATION_WORK};
 use crate::brep::{LocationFactor, TextLocation};
-
-fn context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    f(&ctx)
-}
 
 fn location(factors: &[(usize, i64)]) -> TextLocation {
     TextLocation {
@@ -25,7 +19,7 @@ fn location(factors: &[(usize, i64)]) -> TextLocation {
 
 #[test]
 fn factor_order_and_cancellation_preserve_native_datum_identity() {
-    context(|ctx| {
+    with_default_context(|ctx| {
         let table = identities(
             ctx,
             &[
@@ -50,7 +44,7 @@ fn factor_order_and_cancellation_preserve_native_datum_identity() {
 
 #[test]
 fn nested_composition_is_associative_without_commuting_datums() {
-    context(|ctx| {
+    with_default_context(|ctx| {
         let a = LocationIdentity(vec![(1, 1), (2, 3)]);
         let b = LocationIdentity(vec![(2, -3), (1, -1)]);
         let c = LocationIdentity(vec![(3, 2)]);
@@ -65,7 +59,7 @@ fn nested_composition_is_associative_without_commuting_datums() {
 
 #[test]
 fn powers_handle_inverse_and_large_single_datum_without_expansion() {
-    context(|ctx| {
+    with_default_context(|ctx| {
         let work = WorkBudget::new(MAX_LOCATION_WORK);
         let word = LocationIdentity(vec![(1, 1), (2, 2)]);
         assert_eq!(
@@ -87,7 +81,7 @@ fn powers_handle_inverse_and_large_single_datum_without_expansion() {
 
 #[test]
 fn expansion_and_exponent_overflow_refuse_without_unbounded_work() {
-    context(|ctx| {
+    with_default_context(|ctx| {
         let work = WorkBudget::new(MAX_LOCATION_WORK);
         for power in [i64::MAX, i64::MIN] {
             assert!(matches!(
@@ -117,7 +111,7 @@ fn expansion_and_exponent_overflow_refuse_without_unbounded_work() {
 
 #[test]
 fn zero_and_forward_location_references_are_refused() {
-    context(|ctx| {
+    with_default_context(|ctx| {
         for reference in [0, 1, usize::MAX] {
             assert!(matches!(
                 identities(ctx, &[location(&[(reference, 1)])]),
@@ -129,7 +123,7 @@ fn zero_and_forward_location_references_are_refused() {
 
 #[test]
 fn local_work_exhaustion_keeps_the_decode_context_usable() {
-    context(|ctx| {
+    with_default_context(|ctx| {
         let datum = LocationIdentity(vec![(1, 1)]);
         assert!(matches!(
             datum.compose_bounded(ctx, &datum, &WorkBudget::new(1)),
@@ -145,7 +139,7 @@ fn local_work_exhaustion_keeps_the_decode_context_usable() {
 
 #[test]
 fn canonical_transform_preserves_order_and_exact_cancellation() {
-    context(|ctx| {
+    with_default_context(|ctx| {
         let mut translate = location(&[]);
         translate.transform = Transform::affine([
             [1.0, 0.0, 0.0, 3.0],

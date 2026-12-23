@@ -6,6 +6,7 @@ use crate::feature::tests::{test_feature, test_property};
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 use crate::test_support::reference_list::counted_list;
 use crate::test_support::selector::{DirectSelector, SELECTOR_KEY, SELECTOR_SOURCE};
+use cadmpeg_asm::test_support::sab::record;
 
 #[derive(Clone)]
 struct Feature {
@@ -246,16 +247,6 @@ fn face_selector_references_require_qualified_typed_targets() {
             change == 0,
             "change {change}"
         );
-    }
-}
-
-fn record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index,
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
     }
 }
 

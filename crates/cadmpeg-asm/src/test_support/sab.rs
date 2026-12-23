@@ -2,9 +2,25 @@
 //! Locate payload bytes when editing binary record fixtures.
 
 use crate::kernel_header::RefWidth;
-use crate::sab::{lex, Lexed, Record};
+use crate::sab::{lex, Lexed, Record, Token};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+/// A framed record that states no byte extent.
+pub fn record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
+    Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    }
+}
+
+/// The surface record at slot 1 whose head is `head`.
+pub fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
+    record(1, &format!("{head}-surface"), tokens)
+}
 
 /// Frame one fixture with the service decode policy.
 pub fn frame(

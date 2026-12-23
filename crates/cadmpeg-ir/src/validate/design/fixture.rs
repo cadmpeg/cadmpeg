@@ -2,6 +2,7 @@
 //! A design document that breaks no part 10 rule, and helpers that build
 //! and check variations of it.
 
+use crate::test_support::bare_feature;
 use cadmpeg_core::decode::{ContentScope, DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -13,7 +14,7 @@ use crate::design::container::{Container, OrderedKind, Rollback};
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::FeatureId;
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
 use crate::design::refs::{Evaluated, Member, Position};
@@ -43,22 +44,7 @@ pub(in crate::validate) fn after(key: &str) -> Position {
 }
 
 pub(crate) fn unresolved(key: &str, family: OperationFamily) -> Feature {
-    Feature {
-        unstated: None,
-        id: feature(key),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(family),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(feature(key), FeatureOperation::unresolved(family))
 }
 
 pub(in crate::validate) fn configuration(key: &str, parent: Option<&str>) -> DesignConfiguration {

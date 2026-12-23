@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg edit`: parameter and configuration edits, and the write gates.
 
+use cadmpeg_test_support::design::length_parameter;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -22,7 +23,6 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
@@ -58,24 +58,7 @@ fn parameter(
     definition: ParameterDefinition,
     value: f64,
 ) -> DesignParameter {
-    DesignParameter {
-        id,
-        scope: scope.clone(),
-        owner: None,
-        position: None,
-        name: NonBlankString::new(name.to_owned()),
-        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        unit: None,
-        definition,
-        value: Some(ParameterValue::Number(real(value))),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }
+    length_parameter(id, scope.clone(), name, definition, Some(value))
 }
 
 fn configuration(

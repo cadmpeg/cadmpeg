@@ -7,6 +7,7 @@ use super::{
 use crate::decode::tests::surface_row;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_test_support::losses::charged_kind;
 
 #[test]
 fn saved_spline_loss_joins_lane_records() {
@@ -825,11 +826,7 @@ fn charged_messages(
     losses: &[cadmpeg_ir::report::loss::LossNote],
     code: crate::loss::CreoLossCode,
 ) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    charged_kind(losses, &code.kind())
 }
 
 #[test]

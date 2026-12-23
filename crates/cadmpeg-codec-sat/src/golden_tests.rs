@@ -4,14 +4,7 @@
 //! Inputs come from [`crate::test_support`] builders. Shared harness:
 //! [`cadmpeg_test_support::golden`]. `UPDATE_GOLDEN=1` rewrites goldens only.
 
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_test_support::EditableDecodeResult;
-
-use std::io::Cursor;
-
-use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_test_support::golden::{snapshot_text, Branch, Harness};
+use cadmpeg_test_support::golden::{decode_snapshot, inspect_snapshot, Branch, Harness};
 
 use crate::test_support::test_streams::BinaryFixtureKind;
 use crate::SatCodec;
@@ -24,8 +17,8 @@ fn harness() -> Harness {
 
 fn branches() -> [Branch; 2] {
     [
-        Branch::named("inspect", inspect_snapshot),
-        Branch::named("decode", decode_snapshot),
+        Branch::named("inspect", |bytes| inspect_snapshot(&SatCodec, bytes)),
+        Branch::named("decode", |bytes| decode_snapshot(&SatCodec, bytes)),
     ]
 }
 
@@ -44,29 +37,6 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
             crate::test_support::test_streams::binary_sphere_stream(BinaryFixtureKind::Acis),
         ),
     ]
-}
-
-fn inspect_snapshot(bytes: &[u8]) -> String {
-    let value = match SatCodec.inspect(&mut Cursor::new(bytes), &InspectOptions::default()) {
-        Ok(summary) => json::to_value(summary).expect("serialize inspect summary"),
-        Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
-    };
-    snapshot_text(&value)
-}
-
-fn decode_snapshot(bytes: &[u8]) -> String {
-    let value = match SatCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()) {
-        Ok(result) => {
-            let result = EditableDecodeResult::from(result);
-            cadmpeg_core::json!({
-                "ir": result.ir(),
-                "report": result.report(),
-                "source_fidelity": cadmpeg_test_support::golden::fidelity_snapshot(result.ir(), result.source_fidelity()),
-            })
-        }
-        Err(error) => cadmpeg_core::json!({ "decode_error": error.to_string() }),
-    };
-    snapshot_text(&value)
 }
 
 #[test]

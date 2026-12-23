@@ -91,7 +91,7 @@ fn jt_node_path_refuses_nesting_without_erasing_resource_error() {
         materials: HashMap::new(),
     };
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
         |policy| {
             policy.limits.max_recursion_depth = 0;

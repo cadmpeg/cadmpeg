@@ -6,6 +6,7 @@ use super::{
     cluster_and_map, document, document_with_root, put_reals, put_words, type_table, Object,
     PatternSpec, FAMILY,
 };
+use cadmpeg_test_support::bytes::push_lp_utf16;
 
 /// The class names of an assembly document, by form.
 const ASSEMBLY_CLASSES: [&str; 17] = [
@@ -740,11 +741,8 @@ pub(crate) fn family_info(active: &str) -> Vec<u8> {
 }
 
 fn unit_string(name: &str) -> Vec<u8> {
-    let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    let mut bytes = u32::try_from(units.len()).unwrap().to_le_bytes().to_vec();
-    for unit in units {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut bytes = Vec::new();
+    push_lp_utf16(&mut bytes, &format!("{name}\0"));
     bytes
 }
 

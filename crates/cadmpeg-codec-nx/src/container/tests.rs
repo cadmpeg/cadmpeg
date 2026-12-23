@@ -62,7 +62,7 @@ fn container_parses_header_and_directory() {
 #[test]
 fn legacy_scan_admits_two_stream_directory() {
     let file = legacy_cfb_with_two_streams();
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &file,
         |_| {},
         |ctx| {

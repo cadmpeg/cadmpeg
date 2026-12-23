@@ -2,6 +2,7 @@
 //! The write-target request reaching this encoder's `plan`.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::roundtrip::synthesized_targets_re_decode;
 use cadmpeg_test_support::wire;
 
 use cadmpeg_ir::codec::write::{
@@ -226,8 +227,6 @@ fn inherit_writes_a_source_archive_version_outside_the_catalog_as_the_default() 
 /// in the file header, and writing a fixed word there makes this test fail.
 #[test]
 fn every_synthesized_target_re_decodes_as_the_dialect_the_report_named() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#honesty").expect("identity grammar"),
@@ -236,43 +235,15 @@ fn every_synthesized_target_re_decodes_as_the_dialect_the_report_named() {
         None,
     ));
 
-    for version in [
-        crate::RhinoArchiveVersion::V5,
-        crate::RhinoArchiveVersion::V6,
-        crate::RhinoArchiveVersion::V7,
-        crate::RhinoArchiveVersion::V8,
-    ] {
-        let plan = Encoder::plan(
-            &RhinoCodec,
-            EncodeInput::new(&ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .unwrap_or_else(|error| panic!("{version:?} is a catalog row, got {error}"));
-        let claimed = wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target",
-        )
-        .clone()
-        .expect("a Rhino write always names its archive version");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).expect("the plan writes");
-
-        let decoded = crate::RhinoCodec
-            .decode(
-                &mut std::io::Cursor::new(written),
-                &DecodeOptions::default(),
-            )
-            .unwrap_or_else(|error| panic!("{version:?} output must decode, got {error}"));
-        let classified = decoded
-            .report()
-            .dialects()
-            .unwrap_or_else(|| panic!("{version:?} output must classify a host dialect"))
-            .primary()
-            .dialect()
-            .clone();
-        assert_eq!(
-            classified, claimed,
-            "{version:?}: the report claims {claimed} but the bytes are {classified}"
-        );
-    }
+    synthesized_targets_re_decode(
+        &RhinoCodec,
+        &ir,
+        [
+            crate::RhinoArchiveVersion::V5,
+            crate::RhinoArchiveVersion::V6,
+            crate::RhinoArchiveVersion::V7,
+            crate::RhinoArchiveVersion::V8,
+        ]
+        .map(|version| (version, version.descriptor())),
+    );
 }

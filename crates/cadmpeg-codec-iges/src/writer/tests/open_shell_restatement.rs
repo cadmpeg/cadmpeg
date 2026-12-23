@@ -2,15 +2,15 @@
 //! An open shell written for an IGES version that defines none, and an
 //! analytic face written outside a B-rep.
 
+use super::written;
+use cadmpeg_test_support::losses::charged;
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::LoopId;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
@@ -19,28 +19,7 @@ use cadmpeg_test_support::solids::{CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
 use crate::test_support::decoded_with;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
-use crate::{IgesCodec, IgesVersion};
-
-fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
-    (losses, bytes)
-}
-
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
+use crate::IgesVersion;
 
 fn keyed(id: &str, key: &str) -> bool {
     id.ends_with(&format!("#{key}"))

@@ -2,6 +2,7 @@
 //! Tests of the design rules: a document that meets every rule, and one
 //! breach per rule, each reported with its check and severity.
 
+use crate::test_support::bare_feature;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -12,7 +13,7 @@ use serde_json::Value;
 
 use crate::design::container::Container;
 use crate::design::evaluation::{CurrentState, EvaluationStatus};
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::feature::{Feature, FeatureOperation};
 use crate::design::names::{
     GenerationRole, HoleFaceRole, InstanceIndex, NameEntry, NameKind, NameTable, TopoName,
 };
@@ -42,22 +43,7 @@ fn from<T: DeserializeOwned>(value: Value) -> T {
 }
 
 fn feature(name: &str, operation: Value) -> Feature {
-    Feature {
-        unstated: None,
-        id: id("feature", name),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: from(operation),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(id("feature", name), from(operation))
 }
 
 fn principal(entity: &str) -> Value {

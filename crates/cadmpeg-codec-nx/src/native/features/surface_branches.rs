@@ -255,7 +255,7 @@ mod tests {
             .iter()
             .any(|(_, block)| block.is_some())));
 
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| {
                 configure(policy);

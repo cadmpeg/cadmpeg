@@ -154,7 +154,7 @@ fn intersection_rejection_report_counts_kept_constructions_by_cause() {
         .unwrap();
     put_ref(&mut stream, construction + 19, 998);
     let bytes = crate::test_support::test_prt::prt_with_partition(&stream);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -191,7 +191,7 @@ fn intersection_records_that_share_an_identity_are_each_given_up() {
     stream.extend_from_slice(cadmpeg_parasolid::xt::layout_profile::TYPE_38_SCHEMA_HEADER);
     stream.extend_from_slice(&payload);
     let bytes = crate::test_support::test_prt::prt_with_partition(&stream);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -242,7 +242,7 @@ fn unselected_parameter_complement_does_not_change_primary_chart() {
         &ext11_charted_intersection_curve_stream(),
     );
     let file = crate::test_support::test_prt::prt_with_streams(&[&base, &delta]);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &file,
         |_| {},
         |ctx| {
@@ -330,7 +330,7 @@ fn an_intersection_record_that_names_no_surface_is_given_up() {
     assert_eq!(node.pos(), construction);
     let length = node.end() - node.pos();
     let bytes = crate::test_support::test_prt::prt_with_partition(&stream);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {

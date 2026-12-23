@@ -2,10 +2,10 @@
 //! The semantic writer declares a native record Regenerated exactly when its
 //! output states the record again (§3.4, Rule W3).
 
+use super::written;
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder, NativeDisposition, NativeDispositions};
+use cadmpeg_ir::codec::write::{NativeDisposition, NativeDispositions};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::CadIr;
 
@@ -61,21 +61,8 @@ fn dispositions(ir: &CadIr, version: IgesVersion) -> NativeDispositions {
 
 /// The bytes and the loss messages of a semantic write of `ir` at `version`.
 fn write(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<String>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .unwrap();
-    let messages = plan
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.message.clone())
-        .collect();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    (bytes, messages)
+    let (losses, bytes) = written(ir, version);
+    (bytes, losses.into_iter().map(|loss| loss.message).collect())
 }
 
 fn entity(ir: &CadIr, sequence: u32) -> String {

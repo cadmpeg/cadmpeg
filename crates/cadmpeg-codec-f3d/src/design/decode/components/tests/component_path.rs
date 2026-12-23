@@ -35,12 +35,7 @@ fn path_carrier_with_tail(
 }
 
 fn translation(x: f64) -> [[f64; 4]; 4] {
-    [
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ]
+    crate::test_support::translation(x, 0.0, 0.0)
 }
 
 #[test]

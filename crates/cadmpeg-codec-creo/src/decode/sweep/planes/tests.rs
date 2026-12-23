@@ -3,6 +3,7 @@
 use super::generated_cap_plane_extent;
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
 use crate::decode::operation::ExtrudeExtent;
+use crate::test_support::planar_surface;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -43,18 +44,12 @@ fn plane_row(id: u32) -> crate::surface::SurfaceRow {
 }
 
 fn plane_surface(id: u32, z: f64) -> Surface {
-    Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    }
+    planar_surface(
+        format!("creo:visibgeom:surface#{id}"),
+        Point3::new(0.0, 0.0, z),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
 }
 
 fn plane_outline(id: u32, z: f64) -> crate::surface::OutlinePlane {

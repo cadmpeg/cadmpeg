@@ -9,6 +9,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -47,12 +48,18 @@ pub(crate) fn into_source_less(decoded: impl Into<EditableDecodeResult>) -> CadI
 /// Write `ir` with no source document.
 #[track_caller]
 pub(crate) fn write(ir: &CadIr, context: &str) -> Vec<u8> {
+    write_reported(ir, context).1
+}
+
+/// [`write`], with the report of the write.
+#[track_caller]
+pub(crate) fn write_reported(ir: &CadIr, context: &str) -> (ExportReport, Vec<u8>) {
     let mut encoded = Vec::new();
-    F3dCodec
+    let report = F3dCodec
         .plan(EncodeInput::new(ir, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect(context);
-    encoded
+    (report, encoded)
 }
 
 /// Write `ir` with no source document and decode the written document.

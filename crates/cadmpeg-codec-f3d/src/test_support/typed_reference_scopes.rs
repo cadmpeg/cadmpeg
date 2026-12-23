@@ -1,15 +1,12 @@
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
 use crate::records::decal::DesignRecordHeader;
 use crate::test_support::lp_utf16;
+use crate::test_support::typed_local_reference;
 
 const TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
 pub(crate) fn typed_reference(out: &mut Vec<u8>, target: u32) {
-    out.push(1);
-    out.extend_from_slice(&u64::from(target).to_le_bytes());
-    out.extend_from_slice(&36u32.to_le_bytes());
-    out.extend_from_slice(TYPE.as_bytes());
-    out.extend_from_slice(&[0, 0]);
+    typed_local_reference(out, u64::from(target), TYPE);
 }
 
 pub(crate) fn typed_scope_frame(previous_history: u32, kind: &str) -> Vec<u8> {

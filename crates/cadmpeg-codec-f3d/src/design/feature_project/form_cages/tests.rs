@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::index_from_u32;
 
 use super::{
@@ -827,17 +828,6 @@ fn class_328_form_metadata_rejects_each_duplicate_member_without_heap_growth() {
     }
 }
 
-fn push_lp_utf16(out: &mut Vec<u8>, text: &str) {
-    out.extend_from_slice(
-        &u32::try_from(text.encode_utf16().count())
-            .unwrap()
-            .to_le_bytes(),
-    );
-    for unit in text.encode_utf16() {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
-}
-
 fn push_marked(out: &mut Vec<u8>, record_index: u32) {
     out.push(1);
     out.extend_from_slice(&u64::from(record_index).to_le_bytes());
@@ -857,10 +847,10 @@ fn expected_local_run(
 }
 
 fn push_material_envelope(out: &mut Vec<u8>, token: &str) {
-    push_lp_utf16(out, "00000000-0000-4000-8000-000000000001");
-    push_lp_utf16(out, "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C");
+    lp_utf16(out, "00000000-0000-4000-8000-000000000001");
+    lp_utf16(out, "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C");
     out.extend_from_slice(&0u32.to_le_bytes());
-    push_lp_utf16(out, token);
+    lp_utf16(out, token);
 }
 
 fn form_body_frame(
@@ -897,7 +887,7 @@ fn form_body_frame(
 
 fn form_serializer_frame(serializer: u32, surface: u32, uuid: &str) -> Vec<u8> {
     let mut frame = indexed_frame(b"377", serializer, 21);
-    push_lp_utf16(&mut frame, &format!("TSpline.{uuid}.tsm"));
+    lp_utf16(&mut frame, &format!("TSpline.{uuid}.tsm"));
     push_marked(&mut frame, surface);
     frame
 }
@@ -1470,10 +1460,10 @@ fn form_body_envelopes_accept_empty_library_labels_and_inline_typed_references()
         ),
     ] {
         let mut bytes = indexed_frame(b"274", 300, 11);
-        push_lp_utf16(&mut bytes, "00000000-0000-4000-8000-000000000001");
-        push_lp_utf16(&mut bytes, library);
-        push_lp_utf16(&mut bytes, label);
-        push_lp_utf16(&mut bytes, token);
+        lp_utf16(&mut bytes, "00000000-0000-4000-8000-000000000001");
+        lp_utf16(&mut bytes, library);
+        lp_utf16(&mut bytes, label);
+        lp_utf16(&mut bytes, token);
         for target in [201u64, 22, 296, 301] {
             bytes.push(1);
             bytes.extend_from_slice(&target.to_le_bytes());

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_asm::asm_header;
+use cadmpeg_test_support::polyhedron::cross;
 
 use crate::test_support::smbh_header_fixture::smbh_header_prefix;
 use crate::test_support::tokens_fixture::{
@@ -1262,14 +1263,6 @@ pub(crate) fn synthetic_mixed_smbh() -> Vec<u8> {
 
 fn difference(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn unit(v: [f64; 3]) -> [f64; 3] {

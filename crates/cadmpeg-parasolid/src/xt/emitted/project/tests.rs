@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of the generic projection helpers.
 
+use crate::test_support::with_decode_context;
+
 mod mint;
 
 mod emission;
@@ -82,15 +84,6 @@ fn numerical_followup_inverse_ambiguity_is_independent_of_parameter_units() {
     }
 }
 
-fn with_test_context<T>(f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("test context");
-    f(&ctx)
-}
-
 fn test_nurbs_curve(
     degree: u32,
     knots: Vec<f64>,
@@ -148,7 +141,7 @@ fn repeated_nurbs_endpoint_candidates_are_ambiguous() {
         None,
     );
     assert!(matches!(
-        with_test_context(|ctx| super::nurbs_parameter_at_point(
+        with_decode_context(|ctx| super::nurbs_parameter_at_point(
             ctx,
             &curve,
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
@@ -178,7 +171,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     use std::sync::Arc;
 
     // 1. Verify `ordered_derive` installs `Projections::current()` on workers.
-    with_test_context(|ctx| {
+    with_decode_context(|ctx| {
         let shared = Arc::new(Projections::default());
         let saw_scope = AtomicBool::new(true);
         let items: Vec<usize> = (0..16).collect();
@@ -471,7 +464,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         boundary: LoopBoundary::Ring(LoopRing::new(nurbs_coedges, Vec::new()).unwrap()),
     });
 
-    with_test_context(|ctx| {
+    with_decode_context(|ctx| {
         let shared = Arc::new(Projections::default());
         let lookup = super::BrepLookup::new(super::BrepArenas::of(&brep));
         let policy = DerivedPassPolicy;

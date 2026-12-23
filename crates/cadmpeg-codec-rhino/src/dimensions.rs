@@ -1516,11 +1516,11 @@ pub(crate) mod tests {
         data: &[u8],
         apply: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> R,
     ) -> R {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
-            .expect("dimension fixture fits root limit");
-        apply(&ctx)
+        cadmpeg_core::decode::test_support::with_decode_context(
+            data,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+            apply,
+        )
     }
 
     fn test_decode(

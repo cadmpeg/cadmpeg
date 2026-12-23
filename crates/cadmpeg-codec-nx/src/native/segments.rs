@@ -892,7 +892,7 @@ mod tests {
         let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_index_payload())]);
         let container = crate::container::scan_bytes(file).expect("valid segment-index container");
 
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| {
                 policy.limits.max_entities = 1;
@@ -955,7 +955,7 @@ mod tests {
             }
             payload.extend_from_slice(&member);
             let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-            crate::test_support::with_decode_context_over(
+            cadmpeg_core::decode::test_support::with_decode_context_over(
                 &file,
                 |_| {},
                 |ctx| {
@@ -978,7 +978,7 @@ mod tests {
     #[test]
     fn segment_stream_links_require_the_wrapper_member_extent() {
         let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_stream_payload())]);
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &file,
             |_| {},
             |ctx| {
@@ -1006,7 +1006,7 @@ mod tests {
 
         let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_stream_payload())]);
 
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &file,
             |_| {},
             |scan_ctx| {
@@ -1014,7 +1014,7 @@ mod tests {
 
                 let scan = crate::decode::scan(scan_ctx, root).expect("valid stream wrapper");
 
-                crate::test_support::with_decode_context_over(
+                cadmpeg_core::decode::test_support::with_decode_context_over(
                     &[],
                     |policy| {
                         policy.limits.max_entities = 0;
@@ -1069,7 +1069,7 @@ mod tests {
             segment_body_binding_payload("partition"),
         )]);
 
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &file,
             |_| {},
             |scan_ctx| {
@@ -1077,7 +1077,7 @@ mod tests {
 
                 let scan = crate::decode::scan(scan_ctx, root).expect("valid partition stream");
 
-                crate::test_support::with_decode_context_over(
+                cadmpeg_core::decode::test_support::with_decode_context_over(
                     &[],
                     |policy| {
                         policy.limits.max_entities = 0;

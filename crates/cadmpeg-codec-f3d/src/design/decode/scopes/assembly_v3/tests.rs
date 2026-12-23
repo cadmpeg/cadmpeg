@@ -4,6 +4,7 @@ use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::records::identity::ReferenceRun;
 use crate::records::parameters::DesignParameterOwnerWire;
 use crate::test_support::indexed_header;
+use crate::test_support::optional_reference;
 
 mod extended_tails;
 mod owner_runs;
@@ -13,17 +14,12 @@ const OTHER_GUID: &str = "11111111-1111-1111-1111-111111111111";
 const EPS_ALIGNMENT: f64 = 1e-12;
 
 fn reference(bytes: &mut Vec<u8>, index: u32, typed: bool) {
-    bytes.push(1);
-    bytes.extend(u64::from(index).to_le_bytes());
-    if typed {
-        bytes.extend(36_u32.to_le_bytes());
-        bytes.extend(if index == 29 {
-            "7F5A0426-1D2A-4DC4-9F06-58631F69D2F5".as_bytes()
-        } else {
-            OTHER_GUID.as_bytes()
-        });
-    }
-    bytes.extend([0; 2]);
+    let guid = if index == 29 {
+        "7F5A0426-1D2A-4DC4-9F06-58631F69D2F5"
+    } else {
+        OTHER_GUID
+    };
+    optional_reference(bytes, u64::from(index), typed.then_some(guid));
 }
 
 fn versioned_fixture(

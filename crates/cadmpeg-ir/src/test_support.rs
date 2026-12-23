@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared IR fixture builders for `#[cfg(test)]` suites.
 
+use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::ids::FeatureId;
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::UnknownId;
 
@@ -28,3 +30,35 @@ pub(crate) mod evaluation_cycles;
 pub(crate) mod evaluation_work;
 pub(crate) mod nurbs;
 pub(crate) mod wire;
+
+/// Run `run` in a decode session that admits `depth` levels of recursion.
+pub(crate) fn with_depth_limit<T>(
+    depth: u64,
+    run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
+) -> T {
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &[],
+        |policy| policy.limits.max_recursion_depth = depth,
+        run,
+    )
+}
+
+/// A feature of `operation` that states nothing beside its identity.
+pub(crate) fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Feature {
+    Feature {
+        unstated: None,
+        id,
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: None,
+    }
+}

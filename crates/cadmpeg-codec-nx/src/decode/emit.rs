@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn unknown_stream_copy_refuses_when_retained_budget_is_exhausted() {
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[0],
             |policy| {
                 policy.limits.max_retained_bytes = 2;

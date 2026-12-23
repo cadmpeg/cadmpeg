@@ -4,6 +4,8 @@
 //! Helpers hand-build `.prt` byte images and embedded-stream payloads.
 //! Native projection fixtures use checked source tokens.
 
+use cadmpeg_core::decode::test_support::with_decode_context_over;
+
 pub(crate) mod deltas_stream;
 pub(crate) mod final_member_registry;
 pub(crate) mod move_face;
@@ -21,20 +23,11 @@ pub(crate) mod test_wire;
 pub(crate) fn with_decode_context<T>(
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    with_decode_context_over(&[], |_| {}, f)
-}
-
-pub(crate) fn with_decode_context_over<T>(
-    root: &[u8],
-    adjust: impl FnOnce(&mut cadmpeg_core::decode::DecodePolicy),
-    f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
-) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    adjust(&mut policy);
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(root, &arena, &policy)
-        .expect("test root is admitted");
-    f(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[],
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        f,
+    )
 }
 
 pub(crate) fn extract_streams(bytes: &[u8]) -> Vec<crate::parasolid::Stream> {

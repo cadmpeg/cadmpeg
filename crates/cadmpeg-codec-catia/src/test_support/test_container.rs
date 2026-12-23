@@ -576,38 +576,5 @@ pub(crate) fn finjpl_stream() -> Vec<u8> {
 }
 
 pub(crate) fn object_main_catpart(main: &[u8]) -> Vec<u8> {
-    let surf = vec![0u8];
-    let main_off = 16u32;
-    let surf_off = main_off + u32::try_from(main.len()).expect("fixture value fits u32");
-    let dir_rel = surf_off + u32::try_from(surf.len()).expect("fixture value fits u32");
-    let mut dir = Vec::new();
-    dir.extend_from_slice(DIR_MAGIC);
-    dir.extend_from_slice(&descriptor(
-        "MainDataStream",
-        main_off,
-        u32::try_from(main.len()).expect("fixture value fits u32"),
-    ));
-    dir.extend_from_slice(&descriptor(
-        "SurfacicReps",
-        surf_off,
-        u32::try_from(surf.len()).expect("fixture value fits u32"),
-    ));
-    dir.extend_from_slice(b"CB__END");
-    let mut inner = Vec::new();
-    inner.extend_from_slice(OUTER_MAGIC);
-    inner.extend_from_slice(&be32(dir_rel));
-    inner.extend_from_slice(&be32(
-        u32::try_from(dir.len()).expect("fixture value fits u32"),
-    ));
-    inner.extend_from_slice(main);
-    inner.extend_from_slice(&surf);
-    inner.extend_from_slice(&dir);
-    let mut file = Vec::new();
-    file.extend_from_slice(OUTER_MAGIC);
-    file.extend_from_slice(&be32(
-        16 + u32::try_from(inner.len()).expect("fixture value fits u32"),
-    ));
-    file.extend_from_slice(&be32(0));
-    file.extend_from_slice(&inner);
-    file
+    standard_catpart_from_streams(main, &[0])
 }

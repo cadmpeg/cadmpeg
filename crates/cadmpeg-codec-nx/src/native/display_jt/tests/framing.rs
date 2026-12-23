@@ -18,7 +18,7 @@ fn display_jt_inflate_propagates_expansion_limit() {
     encoder.write_all(&expanded).unwrap();
     let compressed = encoder.finish().unwrap();
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &compressed,
         |_| {},
         |ctx| {
@@ -38,7 +38,7 @@ fn display_jt_inflate_propagates_expansion_limit() {
                 expanded
             );
 
-            crate::test_support::with_decode_context_over(
+            cadmpeg_core::decode::test_support::with_decode_context_over(
                 &compressed,
                 |policy| {
                     policy.limits.max_decompressed_bytes_per_expand =
@@ -128,7 +128,7 @@ fn jt_compressed_sequence_decodes_one_element_and_sequence() {
         indexed_section_layouts: std::sync::OnceLock::new(),
         om_section_cache: std::sync::OnceLock::new(),
     };
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &data,
         |_| {},
         |ctx| {

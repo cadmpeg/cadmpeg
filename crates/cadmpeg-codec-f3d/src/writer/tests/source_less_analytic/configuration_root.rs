@@ -2,6 +2,7 @@
 //! Source-less writes of the `DesignConfigurationRoot` record and of the
 //! configuration tables beside it.
 
+use crate::test_support::round_trip::{decode, write_reported};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -75,15 +76,8 @@ pub(super) fn write_and_decode(
     cadmpeg_ir::report::export::ExportReport,
     cadmpeg_ir::codec::DecodeResult,
 ) {
-    let mut bytes = Vec::new();
-    let report = F3dCodec
-        .plan(EncodeInput::new(ir, None))
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("source-less write");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("source-less round trip");
-    (report, decoded)
+    let (report, bytes) = write_reported(ir, "source-less write");
+    (report, decode(bytes, "source-less round trip"))
 }
 
 /// No `export:native.records-omitted` loss of `report` charges the

@@ -4,6 +4,7 @@ use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignPathFeatureConstruction;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
+use crate::test_support::optional_reference;
 use cadmpeg_core::decode::u64_from_index;
 
 mod stored_flags;
@@ -240,13 +241,11 @@ fn unrecognized_loft_has_no_construction() {
 }
 
 fn push_reference(bytes: &mut Vec<u8>, target: u64, typed: bool) {
-    bytes.push(1);
-    bytes.extend_from_slice(&target.to_le_bytes());
-    if typed {
-        bytes.extend_from_slice(&36u32.to_le_bytes());
-        bytes.extend_from_slice(b"2CA5A1CD-C99B-4C9B-91AF-57989148E841");
-    }
-    bytes.extend_from_slice(&[0, 0]);
+    optional_reference(
+        bytes,
+        target,
+        typed.then_some("2CA5A1CD-C99B-4C9B-91AF-57989148E841"),
+    );
 }
 
 fn push_loft_body(

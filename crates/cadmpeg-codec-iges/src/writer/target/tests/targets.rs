@@ -2,13 +2,14 @@
 //! Resolution of a write request against the source: the synthesis catalog and
 //! the preservation path.
 
+use cadmpeg_test_support::roundtrip::synthesized_targets_re_decode;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::plan_at;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::IgesCodec;
 use crate::IgesVersion;
-use cadmpeg_ir::codec::write::target::{target_loss_kind, TargetRequest, SOURCE_DIALECT_DISPLACED};
+use cadmpeg_ir::codec::write::target::{target_loss_kind, SOURCE_DIALECT_DISPLACED};
 use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::codec::write::{EncodeError, Encoder};
 use cadmpeg_ir::codec::DecodeOptions;
@@ -261,35 +262,11 @@ fn every_synthesized_target_re_decodes_as_the_dialect_the_report_named() {
         None,
     ));
 
-    for version in IgesVersion::ALL {
-        let plan = IgesCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .unwrap_or_else(|error| panic!("{version:?} is a catalog row, got {error}"));
-        let claimed = wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target",
-        )
-        .clone()
-        .expect("an IGES write always names its dialect");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).expect("synthesis writes");
-
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .unwrap_or_else(|error| panic!("{version:?} output must decode, got {error}"));
-        let classified = decoded
-            .report()
-            .dialects()
-            .unwrap_or_else(|| panic!("{version:?} output must classify a host dialect"))
-            .primary()
-            .dialect()
-            .clone();
-        assert_eq!(
-            classified, claimed,
-            "{version:?}: the report claims {claimed} but the bytes are {classified}"
-        );
-    }
+    synthesized_targets_re_decode(
+        &IgesCodec,
+        &ir,
+        IgesVersion::ALL
+            .into_iter()
+            .map(|version| (version, version.descriptor())),
+    );
 }

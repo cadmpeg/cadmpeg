@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::sketches::SketchGeometry;
 use crate::design::test_support::project_sketch_design;
+use crate::test_support::typed_local_reference;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
@@ -1178,11 +1179,7 @@ fn sketch_member_run_counts_base_point_and_stops_at_count() {
 }
 
 fn push_typed_member_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36u32.to_le_bytes());
-    bytes.extend_from_slice(guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
+    typed_local_reference(bytes, u64::from(target), guid);
 }
 
 /// A typed member-run record for sketch container 100 with `name`.
@@ -1341,11 +1338,11 @@ fn sketch_member_run_backfills_relation_free_owners() {
 }
 
 fn typed_sketch_reference(bytes: &mut Vec<u8>, target: u32) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36u32.to_le_bytes());
-    bytes.extend_from_slice(b"11111111-2222-3333-4444-555555555555");
-    bytes.extend_from_slice(&[0, 0]);
+    typed_local_reference(
+        bytes,
+        u64::from(target),
+        "11111111-2222-3333-4444-555555555555",
+    );
 }
 
 #[test]

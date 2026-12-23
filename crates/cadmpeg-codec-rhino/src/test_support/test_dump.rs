@@ -8,6 +8,7 @@ use crate::loss::Diagnostics;
 use crate::settings;
 use crate::wire::Uuid;
 use crate::MAGIC;
+use cadmpeg_test_support::bytes::push_lp_utf16;
 
 pub(crate) fn header(version: &str) -> Vec<u8> {
     let mut bytes = MAGIC.to_vec();
@@ -73,14 +74,8 @@ pub(crate) fn uuid_bytes() -> Vec<u8> {
 }
 
 pub(crate) fn utf16_bytes(value: &str) -> Vec<u8> {
-    let mut units: Vec<u16> = value.encode_utf16().collect();
-    units.push(0);
-    let mut bytes = (u32::try_from(units.len()).expect("fixture value fits u32"))
-        .to_le_bytes()
-        .to_vec();
-    for unit in units {
-        bytes.extend(unit.to_le_bytes());
-    }
+    let mut bytes = Vec::new();
+    push_lp_utf16(&mut bytes, &format!("{value}\0"));
     bytes
 }
 

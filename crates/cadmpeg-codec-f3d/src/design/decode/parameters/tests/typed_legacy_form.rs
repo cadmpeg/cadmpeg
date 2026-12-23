@@ -59,7 +59,7 @@ fn typed_frame(form: Form, fields: &Fields<'_>) -> Vec<u8> {
     out.extend_from_slice(&54739u32.to_le_bytes());
     out.resize(form.owner_at() - 4, 0);
     out.extend_from_slice(&fields.ordinal.to_le_bytes());
-    typed_reference(&mut out, fields.owner, fields.owner_type);
+    typed_local_reference(&mut out, fields.owner, fields.owner_type);
     lp_utf16(&mut out, fields.expression);
     out.extend_from_slice(&[0; 5]);
     lp_utf16(&mut out, fields.source_kind);
@@ -67,7 +67,7 @@ fn typed_frame(form: Form, fields: &Fields<'_>) -> Vec<u8> {
     lp_utf16(&mut out, fields.name);
     out.extend_from_slice(&fields.value.to_le_bytes());
     out.push(0);
-    typed_reference(&mut out, 18, TYPED_PARAMETER_TAIL_TYPE);
+    typed_local_reference(&mut out, 18, TYPED_PARAMETER_TAIL_TYPE);
     out
 }
 

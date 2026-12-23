@@ -3,6 +3,10 @@ use std::collections::HashMap;
 
 use cadmpeg_asm::history::walk_entity_versions;
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader, RefWidth};
+use cadmpeg_asm::test_support::carrier::{
+    push_bilinear_sum_spline, push_ref_spline, push_solid_on_surface, push_stub_spline, put_plain,
+    REF,
+};
 use cadmpeg_core::decode::{work_units, DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use std::rc::Rc;
@@ -13,8 +17,8 @@ use crate::feature::history_states::{
 };
 use crate::kernel::{parse_carrier, ActiveCarrier};
 use crate::test_support::history_carrier::{
-    carrier_bytes, carrier_bytes_with_name, framed_carrier, put_plain, put_sphere_solid,
-    CURRENT_BODY_KEY, REF, SPHERE_BODY_KEY,
+    carrier_bytes, carrier_bytes_with_name, framed_carrier, put_sphere_solid, CURRENT_BODY_KEY,
+    SPHERE_BODY_KEY,
 };
 
 /// Source index that a naming tag first lists in the older state of the
@@ -474,118 +478,4 @@ fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
             "{poles:?}"
         );
     }
-}
-
-fn ident(bytes: &mut Vec<u8>, name: &str) {
-    bytes.extend_from_slice(&[0x0d, u8::try_from(name.len()).unwrap()]);
-    bytes.extend_from_slice(name.as_bytes());
-}
-
-fn integer(bytes: &mut Vec<u8>, tag: u8, value: i64, width: RefWidth) {
-    bytes.push(tag);
-    match width {
-        RefWidth::Four => bytes.extend_from_slice(&i32::try_from(value).unwrap().to_le_bytes()),
-        RefWidth::Eight => bytes.extend_from_slice(&value.to_le_bytes()),
-    }
-}
-
-fn double(bytes: &mut Vec<u8>, value: f64) {
-    bytes.push(0x06);
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-fn triple(bytes: &mut Vec<u8>, tag: u8, values: [f64; 3]) {
-    bytes.push(tag);
-    for value in values {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn push_bilinear_sum_spline(bytes: &mut Vec<u8>, width: RefWidth, tolerance: f64) {
-    ident(bytes, "spline");
-    bytes.extend_from_slice(&[0x0b, 0x0f]);
-    ident(bytes, "sum_spl_sur");
-    integer(bytes, 0x04, 23_100, width);
-    for direction in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-        ident(bytes, "straight");
-        triple(bytes, 0x13, [0.0; 3]);
-        triple(bytes, 0x14, direction);
-        bytes.extend_from_slice(&[0x0b, 0x0b]);
-    }
-    triple(bytes, 0x13, [0.0; 3]);
-    integer(bytes, 0x15, 0, width);
-    ident(bytes, "nubs");
-    for _ in 0..2 {
-        integer(bytes, 0x04, 1, width);
-    }
-    for _ in 0..4 {
-        integer(bytes, 0x15, 0, width);
-    }
-    for _ in 0..2 {
-        integer(bytes, 0x04, 2, width);
-    }
-    for _ in 0..2 {
-        for knot in [0.0, 1.0] {
-            double(bytes, knot);
-            integer(bytes, 0x04, 1, width);
-        }
-    }
-    for pole in [
-        [0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [1.0, 1.0, 0.0],
-    ] {
-        for coordinate in pole {
-            double(bytes, coordinate);
-        }
-    }
-    double(bytes, tolerance);
-    for _ in 0..6 {
-        integer(bytes, 0x04, 0, width);
-    }
-    bytes.extend_from_slice(&[0x0b, 0x10, 0x0b, 0x0b, 0x0b, 0x0b, 0x11]);
-}
-
-fn push_stub_spline(bytes: &mut Vec<u8>) {
-    ident(bytes, "spline");
-    bytes.extend_from_slice(&[0x0b, 0x0f]);
-    ident(bytes, "stub");
-    bytes.extend_from_slice(&[0x10, 0x11]);
-}
-
-fn push_ref_spline(bytes: &mut Vec<u8>, width: RefWidth, index: i64) {
-    ident(bytes, "spline");
-    bytes.push(0x0b);
-    bytes.push(0x0f);
-    ident(bytes, "ref");
-    integer(bytes, 0x04, index, width);
-    bytes.extend_from_slice(&[0x10, 0x11]);
-}
-
-fn push_solid_on_surface(bytes: &mut Vec<u8>, width: RefWidth, surface: i64) {
-    let face = surface + 1;
-    let shell = surface + 2;
-    let lump = surface + 3;
-    let body = surface + 4;
-    ident(bytes, "face");
-    for reference in [-1, -1, -1, -1, -1, shell, -1, surface] {
-        integer(bytes, 0x0c, reference, width);
-    }
-    bytes.push(0x11);
-    ident(bytes, "shell");
-    for reference in [-1, -1, -1, -1, -1, face, -1, lump] {
-        integer(bytes, 0x0c, reference, width);
-    }
-    bytes.push(0x11);
-    ident(bytes, "lump");
-    for reference in [-1, -1, -1, -1, shell, body] {
-        integer(bytes, 0x0c, reference, width);
-    }
-    bytes.push(0x11);
-    ident(bytes, "body");
-    for reference in [-1, -1, -1, lump] {
-        integer(bytes, 0x0c, reference, width);
-    }
-    bytes.push(0x11);
 }

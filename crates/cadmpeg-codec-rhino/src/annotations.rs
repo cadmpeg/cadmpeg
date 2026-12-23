@@ -1062,11 +1062,11 @@ mod tests {
         data: &[u8],
         apply: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> R,
     ) -> R {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
-            .expect("annotation fixture fits the root limit");
-        apply(&ctx)
+        cadmpeg_core::decode::test_support::with_decode_context(
+            data,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+            apply,
+        )
     }
 
     fn anonymous(minor: i32, suffix: &[u8]) -> Vec<u8> {

@@ -1,35 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::planar_surface;
+use cadmpeg_core::decode::test_support::service_decode_context;
 
 fn overflowing_plane_surface(face_id: u32) -> Surface {
-    Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{face_id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(f64::MAX, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    }
+    planar_surface(
+        format!("creo:visibgeom:surface#{face_id}"),
+        Point3::new(f64::MAX, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
 }
 
 fn unit_plane_surface(face_id: u32) -> Surface {
-    Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{face_id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    }
+    planar_surface(
+        format!("creo:visibgeom:surface#{face_id}"),
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
 }
 
 #[test]
@@ -226,14 +216,7 @@ fn a_pcurve_path_with_an_overflowing_endpoint_withholds_the_curve_carrier() {
 
 #[test]
 fn a_native_pcurve_with_an_overflowing_endpoint_has_no_midpoint_and_no_orientation() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
+    let evaluation_ctx = service_decode_context();
 
     // The endpoint u = MAX reaches x = +inf on the plane through
     // (MAX, 0, 0). A point outside the finite range aligns with no edge
@@ -422,14 +405,7 @@ fn a_pcurve_path_with_an_overflowing_placed_endpoint_withholds_the_curve_carrier
 
 #[test]
 fn a_native_pcurve_with_an_overflowing_placed_endpoint_has_no_midpoint_and_no_orientation() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
+    let evaluation_ctx = service_decode_context();
 
     // The placed endpoint reaches x = +inf. A point outside the finite
     // range aligns with no edge point, so neither pairing aligns: no

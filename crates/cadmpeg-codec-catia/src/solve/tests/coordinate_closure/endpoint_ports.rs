@@ -7,6 +7,7 @@ use super::{
     unique_mesh_edge_port_candidate_pairs, unique_mesh_edge_port_candidate_pairs_with_deferred,
     visit_duplicate_face_assignments, DuplicateFaceAssignmentVisit, HashSet, MeshEdgeRun,
 };
+use cadmpeg_core::decode::test_support::service_decode_context;
 
 #[test]
 fn duplicate_face_assignment_visitor_reports_the_bound() {
@@ -333,13 +334,7 @@ fn native_edge_identities_do_not_charge_forced_chain_depth() {
 
 #[test]
 fn duplicate_coordinate_rows_have_one_geometric_bijection() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
+    let ctx = service_decode_context();
     let domains = [HashSet::from([0, 1]), HashSet::from([0, 1])];
     assert_eq!(
         unique_coordinate_bijection(&ctx, &domains, &[[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]])

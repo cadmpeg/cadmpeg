@@ -87,10 +87,7 @@ pub(crate) fn with_decode_policy<T>(
     policy: &cadmpeg_core::decode::DecodePolicy,
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, policy)
-        .expect("test decode context");
-    f(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(&[], policy, f)
 }
 
 /// Plans a write that names no target, which inherits the dialect of a
@@ -231,15 +228,7 @@ pub(crate) fn lp_ascii(out: &mut Vec<u8>, value: &str) {
 /// Write a length-prefixed UTF-16 string: a little-endian `u32` code-unit count
 /// then the little-endian units.
 pub(crate) fn lp_utf16(out: &mut Vec<u8>, value: &str) {
-    let units = value.encode_utf16().collect::<Vec<_>>();
-    out.extend_from_slice(
-        &u32::try_from(units.len())
-            .expect("test UTF-16 unit count")
-            .to_le_bytes(),
-    );
-    for unit in units {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
+    cadmpeg_test_support::bytes::push_lp_utf16(out, value);
 }
 
 /// Write a same-document reference to a `u64` target: the presence byte, the
@@ -410,6 +399,14 @@ pub(crate) fn typed_local_reference(bytes: &mut Vec<u8>, target: u64, type_guid:
     bytes.extend_from_slice(&[0, 0]);
 }
 
+/// Append a local reference, inline-typed with `type_guid` when given.
+pub(crate) fn optional_reference(bytes: &mut Vec<u8>, target: u64, type_guid: Option<&str>) {
+    match type_guid {
+        Some(type_guid) => typed_local_reference(bytes, target, type_guid),
+        None => push_reference_u64(bytes, target),
+    }
+}
+
 /// Append an indexed record header: the three-byte class tag behind its
 /// little-endian `u32` length, then the little-endian record index.
 pub(crate) fn indexed_header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
@@ -461,6 +458,16 @@ pub(crate) fn push_marked_reference(bytes: &mut Vec<u8>, record_index: u32) {
     bytes.push(1);
     bytes.extend_from_slice(&record_index.to_le_bytes());
     bytes.extend_from_slice(&[0; 6]);
+}
+
+/// The row-major rigid transform that translates by `(x, y, z)`.
+pub(crate) fn translation(x: f64, y: f64, z: f64) -> [[f64; 4]; 4] {
+    [
+        [1.0, 0.0, 0.0, x],
+        [0.0, 1.0, 0.0, y],
+        [0.0, 0.0, 1.0, z],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
 }
 
 pub(crate) mod tokens_fixture;
@@ -577,6 +584,7 @@ pub(crate) fn charged_part<'a>(
 
 /// Asserts that a pinned decode of `bytes` refuses through a
 /// `record.unreadable` loss whose message starts with `head`.
+#[track_caller]
 pub(crate) fn assert_pinned_refusal(bytes: Vec<u8>, head: &str) {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     let mut options = DecodeOptions::default();

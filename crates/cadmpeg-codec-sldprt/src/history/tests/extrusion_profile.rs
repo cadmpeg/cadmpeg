@@ -2,6 +2,7 @@
 //! Extrusion projection and adjacent-profile binding decode tests.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::design::resolved_length;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -69,37 +70,16 @@ fn assert_profile_feature(ir: &cadmpeg_ir::CadIr, consumer: &str, producer: &str
     }));
 }
 
+#[track_caller]
 fn end_depth(ir: &cadmpeg_ir::CadIr, name: &str) -> f64 {
-    use cadmpeg_ir::design::{
-        dimension::Dimension,
-        ops::shared::{Limit, Span},
-        parameter::ParameterValue,
-    };
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
     let Some(Span::Between { end, .. }) = &extrude(ir, name).span else {
         panic!("{name}: span")
     };
     let Limit::Amount(depth) = &**end else {
         panic!("{name}: depth")
     };
-    match depth {
-        Dimension::Literal(value) => value.get(),
-        Dimension::Parameter(id) | Dimension::Negated(id) => {
-            let parameter = ir
-                .design
-                .parameters
-                .iter()
-                .find(|parameter| &parameter.id == id)
-                .unwrap();
-            let Some(ParameterValue::Number(value)) = parameter.value else {
-                panic!("{name}: parameter value")
-            };
-            if matches!(depth, Dimension::Negated(_)) {
-                -value.get()
-            } else {
-                value.get()
-            }
-        }
-    }
+    resolved_length(ir, depth)
 }
 
 #[test]

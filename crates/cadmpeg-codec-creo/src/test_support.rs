@@ -8,6 +8,10 @@ pub(crate) mod general_tolerance;
 pub(crate) mod test_design;
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::Exactness;
 
 /// Assemble a minimal PSB file: the `#UGC:2` header, a TOC, then the given
@@ -449,4 +453,20 @@ pub(crate) fn build_asm_sections(sections: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut assembly = b"#UGC:2 ASSEMBLY 2562 2120".to_vec();
     assembly.extend_from_slice(&part[header_end..]);
     assembly
+}
+
+/// A planar `VisibGeom` surface.
+pub(crate) fn planar_surface(
+    id: impl Into<String>,
+    origin: Point3,
+    normal: Vector3,
+    u_axis: Vector3,
+) -> Surface {
+    Surface {
+        id: SurfaceId::mint(id.into()).expect("identity grammar"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(origin, normal, u_axis).expect("valid PlaneSurface fixture"),
+        )),
+        source_object: None,
+    }
 }

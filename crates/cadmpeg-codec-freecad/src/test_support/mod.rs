@@ -53,17 +53,14 @@ pub(crate) fn assert_retained_refusal_at<T>(
     operation: &str,
     decode: impl Fn(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
 ) {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+    use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
     cadmpeg_test_support::refusal::resource_limit_at(
         ResourceDimension::RetainedBytes,
         operation,
         |cap| {
-            let arena = DecodeArena::new();
             let mut policy = DecodePolicy::default();
             policy.limits.max_retained_bytes = cap;
-            let (ctx, _) = DecodeContext::from_root_bytes(input, &arena, &policy)
-                .expect("test input is within the root limit");
-            decode(&ctx)
+            cadmpeg_core::decode::test_support::with_decode_context(input, &policy, &decode)
         },
     );
 }
@@ -117,15 +114,26 @@ pub(crate) fn carrier_census(
     })
 }
 
+/// Run `run` in a decode session over an empty root under the default policy.
+pub(crate) fn with_default_context<T>(
+    run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
+) -> T {
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[],
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        run,
+    )
+}
+
 pub(crate) fn with_service_context<T>(
     input: &[u8],
     use_context: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, &policy)
-        .expect("test input is within service limits");
-    use_context(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        input,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        use_context,
+    )
 }
 
 /// Builds a checked entry with its content digest for synthetic fixtures.
@@ -349,4 +357,14 @@ fn pmi<'a>(ir: &'a cadmpeg_ir::CadIr, suffix: &str) -> &'a cadmpeg_ir::pmi::PmiA
         .iter()
         .find(|annotation| annotation.id.as_str().ends_with(suffix))
         .unwrap_or_else(|| panic!("{suffix}"))
+}
+
+/// Decodes `bytes` under the default options and checks the document.
+pub(crate) fn decode_valid(bytes: &[u8]) -> cadmpeg_ir::CadIr {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    let decoded = crate::FcstdCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    test_archive::assert_valid_document(decoded.ir());
+    decoded.ir().clone()
 }

@@ -14,7 +14,6 @@ use crate::nurbs::pcurve::tests::curve_block_with_endpoint;
 use crate::nurbs::pcurve::tests::pcurve_block;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
-use crate::nurbs::pcurve::tests::push_int;
 use crate::nurbs::pcurve::tests::push_string;
 use crate::nurbs::pcurve::tests::push_vector;
 use crate::nurbs::pcurve::tests::surface_block;
@@ -22,6 +21,7 @@ use crate::nurbs::pcurve::tests::surface_block_with_x_offset;
 use crate::nurbs::proc_curve::procedural_curve_resolving_refs;
 use crate::nurbs::toks::lex_test_span;
 use crate::nurbs::toks::test_table;
+use crate::test_support::carrier::put_int;
 
 #[test]
 fn curve_cache_decodes_in_both_integer_widths() {
@@ -117,9 +117,9 @@ fn wrapper_directrix_fields_reject_nested_curve_substitution() {
         push_f64(&mut offset, 2.0);
         push_vector(&mut offset, [1.0, 2.0, 3.0]);
         push_string(&mut offset, "first");
-        push_int(&mut offset, 0x04, 4, int_width);
+        put_int(&mut offset, int_width, 0x04, 4);
         push_string(&mut offset, "second");
-        push_int(&mut offset, 0x04, 5, int_width);
+        put_int(&mut offset, int_width, 0x04, 5);
         offset.extend_from_slice(&curve_block(int_width));
         push_f64(&mut offset, 0.001);
         offset.push(0x10);
@@ -529,11 +529,11 @@ fn an_unresolvable_subtype_reference_refuses_the_search_behind_it() {
 
         let mut references = vec![0x0f];
         push_ident(&mut references, "ref");
-        push_int(&mut references, 0x04, 99, int_width);
+        put_int(&mut references, int_width, 0x04, 99);
         references.push(0x10);
         references.push(0x0f);
         push_ident(&mut references, "ref");
-        push_int(&mut references, 0x04, 0, int_width);
+        put_int(&mut references, int_width, 0x04, 0);
         references.push(0x10);
 
         let definition_tokens =

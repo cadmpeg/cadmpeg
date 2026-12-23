@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::test_support::empty_sketch;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
@@ -31,20 +32,7 @@ const TOLERANCE: f64 = 1e-6;
 const CAP: i64 = 100;
 
 fn xy_sketch() -> Sketch {
-    Sketch {
-        id: SketchId::mint("synthetic:test:id#cap-sketch").unwrap(),
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: Vec::new(),
-        native_ref: None,
-    }
+    empty_sketch(SketchId::mint("synthetic:test:id#cap-sketch").unwrap())
 }
 
 fn xy_frame() -> PlaneFrame {
