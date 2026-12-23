@@ -673,6 +673,7 @@ pub(crate) fn historical_topology_with_tags(
                 selector: tag.selector,
                 token,
                 token_integer: tag.token_integer,
+                discriminator: tag.discriminator,
                 design_references,
                 ordinal: tag.ordinal,
             },

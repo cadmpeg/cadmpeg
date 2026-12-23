@@ -765,6 +765,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         selector_offset: 61,
         token: "3".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 62,
         design_reference: 303,
         design_reference_offset: 63,
