@@ -639,7 +639,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Question.** What do the mesh-GUID bytes at offsets 21 through 31, the mesh-body prefix words, and the remaining mesh-operation member fields store?
 
-**Known.** The mesh-GUID record carries eleven bytes. A mesh body carries one prefix word; a flagged mesh body carries two. The operation member references a mesh body. The operation scope frame can also store marked same-segment references to the mesh-GUID records of input meshes, at frame positions that vary. The decoder takes every reference in the scope frame that names a mesh-GUID record with a reciprocal entry name as an input. The decoder retains the words and the operation source records and reports `mesh.guid-bytes-uninterpreted`, `mesh.body-words-native`, and `mesh.operation-records-native`.
+**Known.** The mesh-GUID record carries eleven bytes. A mesh body carries one prefix word; a flagged mesh body carries two. The operation member references a mesh body. The operation scope frame can also store marked same-segment references to the mesh-GUID records of geometry states, the state that the operation makes before the states that it takes, at frame positions that vary. The decoder lists every reference in the scope frame that names a mesh-GUID record with a reciprocal entry name among the inputs of the operation. The decoder retains the words and the operation source records and reports `mesh.guid-bytes-uninterpreted`, `mesh.body-words-native`, and `mesh.operation-records-native`.
 
 **Need.** A design saved after individual body insert, move, and scale operations establishes the meanings of these fields. A controlled mesh operation establishes the remaining member fields.
 
@@ -3189,17 +3189,15 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** An import without a joined tessellation keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
-### DR-473. Geometry states of mesh operation scopes
+### DR-473. Copied mesh state under an older import
 
-**Question.** Which tessellation does each output-geometry and input-geometry reference of a mesh operation scope select?
+**Question.** Did the mesh operation change a mesh body that names the state that the operation makes, where the body is newer than the operation scope and its import scope is older?
 
-**Known.** Each reference names the Design GUID record of one mesh geometry state. The source group names the mesh bodies of the operation. The decoder retains neither GUID record nor a historical mesh source in a typed neutral operation; the feature stays native with `feature.native-value-omitted`.
+**Known.** `f3d.md` §3.1 "The current mesh body count is the sum of the body counts in the mesh collections" gives the body that an operation changes and the later copy, whose feature scope is newer too. In the remaining case, the import states the mesh and the decoder reports `feature.mesh-import-state-assumed`.
 
-**Need.** The join from the GUID record of a superseded geometry state to its `.paramesh` container, checked against a controlled operation whose input and output meshes are known.
+**Need.** A save in which a mesh body of an import is copied after a mesh operation changed the original.
 
 **Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-474. Zero byte of a mesh reduction
 
@@ -4334,7 +4332,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** The user-facing tolerance is described as a proportion of mesh extent; the native parameter is dimensioned as length.
 
-**Note.** The design states no operation for these scopes and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the mesh references, the settings and the UUID run.
+**Note.** The design states no operation for these scopes and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the mesh references, the settings and the UUID run. A mesh import states the current mesh of a body whose GUID record a face-group scope names, also where an operation made an earlier state of that mesh, and reports `feature.mesh-import-state-assumed`. Where a mesh operation scope of `f3d.md` §3.1 made the current state itself, the import leaves that mesh to the operation. A mesh operation scope of another type version has the effect of a face-group scope on the import.
 
 ### DR-493. Partial PathPattern seed and placement semantics
 
@@ -4882,15 +4880,13 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** When the distinct members of the one selection group of an Extrude match no Sketch point, Sketch curve, or history binding and outnumber the atomic regions of the line, arc, and circle curves of a Sketch with non-construction text, the decoder takes the excess members as glyph picks. When the member count equals the count of non-whitespace characters of the Sketch text, the profile names the text entities and the decoder reports `feature.profile-text-glyphs-assumed`. Otherwise a Sketch with one profile loop selects that loop, any other Sketch keeps the group as a native selection within the Sketch, and the decoder reports `feature.profile-text-glyphs-native`. A Sketch with text and exactly one profile loop resolves to that loop when the distinct members are at most its atomic regions.
 
-### DR-920. Scene slot of a tessellated mesh body
+### DR-920. Scene node of a tessellated mesh body
 
-**Question.** What does the Scene-node slot of a `MeshTessellate` produced body name, and which Scene node displays the body?
+**Question.** Which Scene node displays the mesh body that a `MeshTessellate` produces?
 
-**Known.** The slot names a record of type `4912A0EC-8A3D-4FE2-9F0F-A5C2CB493A07`, base-type GUID `804A1AC8-DCA8-4204-AED5-1E64BE8B7CAB`, type version `0`, and add-in name `Scene`. Each record is 95 bytes: its indexed header, 34 zero bytes, byte `01`, six f64 values, and byte `01`, the form of the Scene-state record. The six values are the maximum and minimum corners of the body in centimetres. The Scene nodes of type `702B9CD2-537C-429E-8CC4-22BEEEB98C37` are as many as the source bodies. Fusion 2706.1.17 saved the produced bodies in this form.
+**Known.** The Scene slot of the body names a Scene state of its own (`f3d.md` §3.1), and the body joins its mesh without a Scene node. A design with a `MeshTessellate` has as many Scene nodes of type `702B9CD2-537C-429E-8CC4-22BEEEB98C37` as source bodies.
 
-**Need.** A mesh import saved by Fusion 2706.1.17, and a `MeshTessellate` feature saved by an earlier Fusion version.
-
-**Note.** `f3d.md` §3.1 registers `4912A0EC-8A3D-4FE2-9F0F-A5C2CB493A07` and projects `MeshTessellate` itself as native (leaving source and produced bodies unbound with `feature.native-value-omitted`). The mesh graph requires a Scene node in that slot; `design/decode/mesh.rs` does not parse `4912A0EC`, and the decoder gives up the `.paramesh` entries of such a design with `decode/record.undecoded`.
+**Need.** A stored reference between a Scene node and a produced body, or a design in which one produced body is hidden and the others are shown.
 
 ### DR-1074. Visible bodies named by Remove Body scopes
 

@@ -32,6 +32,7 @@ pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
 pub(crate) mod flange_height_fixture;
 pub(crate) mod inline_mesh_fixture;
+pub(crate) mod mesh_design_fixture;
 pub(crate) mod mesh_feature;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
@@ -479,6 +480,7 @@ pub(crate) mod streams_fixture;
 
 pub(crate) mod through_all_fixture;
 pub(crate) mod timeline_fixture;
+
 pub(crate) mod zip_fixture;
 
 pub(crate) mod assembly_fixture;
