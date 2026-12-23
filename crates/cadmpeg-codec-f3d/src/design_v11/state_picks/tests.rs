@@ -24,7 +24,7 @@ use cadmpeg_ir::Exactness;
 
 use super::{entity_matches_slot, resolve, resolve_with_head_consumed, Inputs};
 use crate::design_v11::body::tests::{group, scope_at, SCOPE, STREAM};
-use crate::design_v11::exactness::Mark;
+use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::records::Records;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;

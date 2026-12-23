@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
+use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey, Annotations};
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -20,11 +20,20 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupSelection,
 };
 
-/// The exactness of one field of a feature.
+/// The record that holds a marked field.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MarkOwner {
+    /// The path of the field starts at the operation of the feature.
+    Feature(FeatureId),
+    /// The path of the field starts at the sketch entity with this key.
+    SketchEntity(AnnotationKey),
+}
+
+/// The exactness of one field.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Mark {
-    pub(crate) feature: FeatureId,
-    /// The path of the field in the operation of the feature.
+    pub(crate) owner: MarkOwner,
+    /// The path of the field from where `owner` starts it.
     pub(crate) field: String,
     pub(crate) exactness: Exactness,
 }
@@ -136,8 +145,15 @@ pub(crate) fn annotate(
         }
     }
     for mark in marks {
-        let field = format!("definition.operation.{}", mark.field);
-        builder.field_exactness(&mark.feature, field, mark.exactness)?;
+        match mark.owner {
+            MarkOwner::Feature(feature) => {
+                let field = format!("definition.operation.{}", mark.field);
+                builder.field_exactness(&feature, field, mark.exactness)?;
+            }
+            MarkOwner::SketchEntity(entity) => {
+                builder.field_exactness(entity, mark.field, mark.exactness)?;
+            }
+        }
     }
     *annotations = builder.build();
     Ok(())
