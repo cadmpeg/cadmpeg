@@ -741,106 +741,13 @@ mod solidcraft_export {
     }
 
     fn dependency_cut_ir() -> CadIr {
-        use cadmpeg_ir::design::evaluation::{
-            Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
-        };
-        use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
-        use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Position};
-        use cadmpeg_ir::design::selection::{
-            Anchor, Members, PickTarget, Picked, Picks, Selection,
-        };
-
-        let mut source = json!({
+        let source = json!({
             "format": "solidcraft/87",
             "name": "Block",
             "units": "mm",
-            "params": [{"name": "w", "expr": "20 mm", "unit": "mm", "model": false}],
-            "features": [{
-                "id": 1,
-                "name": "Box1",
-                "suppressed": false,
-                "type": "box",
-                "corner": [0.0, 0.0, 0.0],
-                "length": "w",
-                "width": "10 mm",
-                "height": "5 mm",
-                "operation": "new_body"
-            }],
             "appearances": {"bodies": {}}
         });
-        source["params"] = json!([{"name":"r","expr":"2 mm","unit":"mm","model":false}]);
-        source["features"] = json!([
-            {"id":1,"name":"Base","type":"box","corner":[0,0,0],"length":"20 mm","width":"10 mm","height":"5 mm","operation":"new_body"},
-            {"id":2,"name":"Sketch","type":"sketch","plane":{"type":"custom","plane":{"origin":[0,0,5],"x_dir":[1,0,0],"y_dir":[0,1,0]}},"sketch":{"points":[{"id":"origin","pos":[0,0],"fixed":true},{"id":"center","pos":[10,5],"fixed":true}],"curves":[{"id":"circle","type":"circle","c":1,"r":2.0}],"constraints":[{"id":"radius","type":"radius","c":0,"value":2.0,"param":"r"}]}},
-            {"id":3,"name":"Extrude","type":"extrude","sketch":2,"profiles":{"type":"all"},"extent":{"distance":"5 mm","direction":"negative"},"operation":"cut"}
-        ]);
-        let mut ir = decode(&source);
-        ir.source = None;
-        let corners = [
-            [0., 0., 0.],
-            [20., 0., 0.],
-            [20., 10., 0.],
-            [0., 10., 0.],
-            [0., 0., 5.],
-            [20., 0., 5.],
-            [20., 10., 5.],
-            [0., 10., 5.],
-        ];
-        let faces = cadmpeg_test_support::polyhedron::box_faces([0, 1, 2, 3, 4, 5, 6, 7]);
-        let refs: Vec<_> = faces.iter().map(<[usize; 4]>::as_slice).collect();
-        ir.geometry = cadmpeg_test_support::polyhedron::polyhedron(&corners, &refs)
-            .unwrap()
-            .geometry;
-        let body = ir.geometry.bodies[0].id.clone();
-        ir.model.product_definitions[0].bodies = vec![body.clone()];
-        ir.design.features[0].definition.operation = FeatureOperation::Native {
-            kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
-            marker: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        };
-        let FeatureOperation::Extrude(extrude) = &mut ir.design.features[2].definition.operation
-        else {
-            panic!("extrude");
-        };
-        extrude.output.boolean = Some(Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: Some(Targets::Selected(Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
-                    Members::new(vec![Picked {
-                        target: PickTarget::Native { within: None },
-                        context: None,
-                        native: None,
-                        domain: None,
-                        witness: None,
-                        resolved: Some(vec![EntityRef::Body(body)]),
-                        resolution: None,
-                    }])
-                    .unwrap(),
-                ),
-                native: None,
-            })),
-        });
-        ir.design.evaluations = vec![Evaluation {
-            id: "synthetic:test:evaluation#boundary".try_into().unwrap(),
-            scope: ir.design.scopes[0].definition.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::After(cadmpeg_ir::design::refs::Member::Feature(
-                ir.design.features[0].id.clone(),
-            ))),
-            status: EvaluationStatus::Current,
-            content: Some(StateContent {
-                base: StateBase::Empty,
-                delta: StateDelta {
-                    records: ir.geometry.clone(),
-                    ..Default::default()
-                },
-            }),
-            native_ref: None,
-        }];
-        ir.design.scopes[0].current.clear();
-        ir
+        cadmpeg_test_support::solidcraft::dependency_cut_ir(source, decode)
     }
 
     fn freeze_ir() -> CadIr {

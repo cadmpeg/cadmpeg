@@ -4834,6 +4834,15 @@ pub(crate) mod tests {
         FiniteReal::new(value).expect("finite test scalar")
     }
 
+    /// The projection of `inventory` under the service policy, with no placed
+    /// faces.
+    fn projection(inventory: &SketchInventory) -> super::SketchProjection {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        project(&ctx, inventory, &[]).expect("sketch projection")
+    }
+
     #[test]
     fn profile_builder_projects_a_circle() {
         let entity = circle_profile_entity();

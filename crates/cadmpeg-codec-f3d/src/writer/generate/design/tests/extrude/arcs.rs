@@ -3,6 +3,7 @@
 //! loops of lines and arcs (f3d.md §3.1, "Side-face walk", "Walk of a loop
 //! of lines" and the curve record of a side face).
 
+use cadmpeg_test_support::model::id;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -31,7 +32,7 @@ use super::super::super::sketch::{CurveGeometry, PlannedCurve, PlannedSketch};
 use super::super::roster::segment;
 use super::super::sketch::{feature_id, frame, picked, point2, principal, sketch_id, Source};
 use super::super::{loss, write, write_bytes};
-use super::holes::{depth, links, mint, named_faces, tracked_sides};
+use super::holes::{depth, links, named_faces, tracked_sides};
 use super::NESTED_MEET;
 use super::{
     blind, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of, u32_at, u64_at,
@@ -699,13 +700,13 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
             for (level, z) in [("b", bottom), ("t", top)] {
                 let key = name(&format!("c{i}{level}"));
                 ir.geometry.points.push(Point::new(
-                    mint(PointId::mint, "point", &key),
+                    id(PointId::mint, "point", &key),
                     FinitePoint3::new(at(*corner, z)).expect("a finite point"),
                     None,
                 ));
                 ir.geometry.vertices.push(Vertex {
-                    id: mint(VertexId::mint, "vertex", &key),
-                    point: mint(PointId::mint, "point", &key),
+                    id: id(VertexId::mint, "vertex", &key),
+                    point: id(PointId::mint, "point", &key),
                     tolerance: None,
                 });
             }
@@ -862,13 +863,13 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
             "top".to_owned(),
             (0..n).map(|i| name(&format!("ct{i}"))).collect(),
         ));
-        caps[0].push(mint(LoopId::mint, "loop", &name("cb")));
-        caps[1].push(mint(LoopId::mint, "loop", &name("ct")));
+        caps[0].push(id(LoopId::mint, "loop", &name("cb")));
+        caps[1].push(id(LoopId::mint, "loop", &name("ct")));
     }
     let geometry = &mut ir.geometry;
     for (key, solved) in surfaces {
         geometry.surfaces.push(Surface {
-            id: mint(SurfaceId::mint, "surface", &key),
+            id: id(SurfaceId::mint, "surface", &key),
             geometry: SurfaceGeometry::Solved(solved),
             source_object: None,
         });
@@ -876,27 +877,27 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
     for (key, curve, range, [start, end]) in edges {
         geometry.curves.push(Curve {
             parameter_range: None,
-            id: mint(CurveId::mint, "curve", &key),
+            id: id(CurveId::mint, "curve", &key),
             geometry: ModelCurve::Solved(curve),
             source_object: None,
         });
         geometry.edges.push(Edge {
-            id: mint(EdgeId::mint, "edge", &key),
-            carrier: EdgeCarrier::new(Some(mint(CurveId::mint, "curve", &key)), range)
+            id: id(EdgeId::mint, "edge", &key),
+            carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", &key)), range)
                 .expect("a carrier"),
             ends: Some(EdgeEnds::new(
-                mint(VertexId::mint, "vertex", &start),
-                mint(VertexId::mint, "vertex", &end),
+                id(VertexId::mint, "vertex", &start),
+                id(VertexId::mint, "vertex", &end),
             )),
             tolerance: None,
         });
     }
     for (coedge, owner, edge, sense, partner) in coedges {
         geometry.coedges.push(Coedge {
-            id: mint(CoedgeId::mint, "coedge", &coedge),
-            owner_loop: mint(LoopId::mint, "loop", &owner),
-            edge: mint(EdgeId::mint, "edge", &edge),
-            radial_next: mint(CoedgeId::mint, "coedge", &partner),
+            id: id(CoedgeId::mint, "coedge", &coedge),
+            owner_loop: id(LoopId::mint, "loop", &owner),
+            edge: id(EdgeId::mint, "edge", &edge),
+            radial_next: id(CoedgeId::mint, "coedge", &partner),
             sense,
             pcurves: Vec::new(),
             use_curve: None,
@@ -904,12 +905,12 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
     }
     for (owner, face, ring) in rings {
         geometry.loops.push(Loop {
-            id: mint(LoopId::mint, "loop", &owner),
-            face: mint(FaceId::mint, "face", &face),
+            id: id(LoopId::mint, "loop", &owner),
+            face: id(FaceId::mint, "face", &face),
             boundary: LoopBoundary::Ring(
                 LoopRing::new(
                     ring.iter()
-                        .map(|coedge| mint(CoedgeId::mint, "coedge", coedge))
+                        .map(|coedge| id(CoedgeId::mint, "coedge", coedge))
                         .collect(),
                     Vec::new(),
                 )
@@ -917,7 +918,7 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
             ),
         });
     }
-    let shell = mint(ShellId::mint, "shell", "prism");
+    let shell = id(ShellId::mint, "shell", "prism");
     let [bottom, top] = caps;
     let mut faces = sides
         .into_iter()
@@ -925,7 +926,7 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
             (
                 face.clone(),
                 sense,
-                FaceLoops::classified(mint(LoopId::mint, "loop", &face), Vec::new()),
+                FaceLoops::classified(id(LoopId::mint, "loop", &face), Vec::new()),
             )
         })
         .collect::<Vec<_>>();
@@ -938,9 +939,9 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
     }
     for (face, sense, loops) in faces {
         geometry.faces.push(Face {
-            id: mint(FaceId::mint, "face", &face),
+            id: id(FaceId::mint, "face", &face),
             shell: shell.clone(),
-            surface: mint(SurfaceId::mint, "surface", &face),
+            surface: id(SurfaceId::mint, "surface", &face),
             sense,
             loops,
             name: Some(face),
@@ -950,15 +951,15 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
     }
     geometry.shells.push(Shell::new(
         shell.clone(),
-        mint(RegionId::mint, "region", "prism"),
+        id(RegionId::mint, "region", "prism"),
     ));
     geometry.regions.push(Region::new(
-        mint(RegionId::mint, "region", "prism"),
-        mint(BodyId::mint, "body", "prism"),
+        id(RegionId::mint, "region", "prism"),
+        id(BodyId::mint, "body", "prism"),
         vec![shell],
     ));
     geometry.bodies.push(Body {
-        id: mint(BodyId::mint, "body", "prism"),
+        id: id(BodyId::mint, "body", "prism"),
         kind: BodyKind::Solid,
         transform: None,
         name: Some("prism".into()),

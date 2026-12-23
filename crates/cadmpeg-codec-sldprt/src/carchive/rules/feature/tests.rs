@@ -13,6 +13,7 @@ use super::{
 use crate::carchive::reader::{Reader, Stop, V};
 use crate::carchive::rules::endspec::fromendspec;
 use crate::carchive::rules::favhandle::favhandle;
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_whole;
 use crate::test_support::carchive::{
     chooser_with_unheld_reference, counted_profile_chains, flange_display, inline_declaration,
@@ -1416,14 +1417,6 @@ fn a_bend_block_with_a_wrong_head_or_flange_block_has_no_later_form() {
     }
     let (odd, _) = bend_block_and_flange_block(250, 0);
     assert_eq!(with_reader(&odd, |r| bend_displays_at(r, 0)), Ok(None));
-}
-
-/// A class declaration of `name`.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend(u16::try_from(name.len()).expect("length").to_le_bytes());
-    bytes.extend(name.as_bytes());
-    bytes
 }
 
 /// A name `CString` of `name`, the eight bytes after it and the object identifier `id`.

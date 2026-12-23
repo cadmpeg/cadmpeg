@@ -2,6 +2,7 @@
 //! Literal dimension caches and equation cache losses.
 
 use super::*;
+use crate::test_support::design;
 
 /// An angle dimension whose text is a literal in degrees and whose bound
 /// scalar stores the angle caches the stored value, which differs from the
@@ -32,7 +33,7 @@ fn a_literal_dimension_caches_the_value_its_bound_scalar_stores() {
         &[("scalar-angle", ArchiveParameterClass::Angle)],
         None,
     );
-    let owner = feature_named(&ir, "Chamfer").id.clone();
+    let owner = design::feature(&ir, "Chamfer").id.clone();
     let design = parameters
         .iter()
         .find(|parameter| {

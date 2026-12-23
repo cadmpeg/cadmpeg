@@ -127,9 +127,10 @@ mod tests {
     use std::rc::Rc;
 
     use cadmpeg_core::decode::View;
+    use cadmpeg_test_support::bytes::uleb;
 
     use super::{uleb128, StringPool};
-    use crate::test_support::pvs::{inline_atom, pool_atom, string_pool_payload, uleb};
+    use crate::test_support::pvs::{inline_atom, pool_atom, string_pool_payload};
 
     #[test]
     fn uleb128_reads_seven_bits_per_byte_low_group_first() {

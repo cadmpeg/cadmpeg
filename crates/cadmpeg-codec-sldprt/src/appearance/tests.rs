@@ -15,15 +15,15 @@ use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::cstring;
 use crate::test_support::parasolid::entity51;
-use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::record_face_color;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::test_support::tessellation::face_table;
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::parasolid::entity53_color;
+use cadmpeg_parasolid::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 
 /// The appearance definitions of a container whose one block, with no name, holds `payload`.
 fn definitions_of_block(payload: &[u8]) -> Vec<super::AppearanceDefinition> {

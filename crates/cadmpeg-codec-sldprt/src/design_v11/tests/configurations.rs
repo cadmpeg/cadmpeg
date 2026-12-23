@@ -6,6 +6,7 @@ use super::parameters::parameter_named;
 use super::*;
 use crate::design_read::parameters::ParameterValue as Stored;
 use crate::design_v11::configurations::definitions::Stated;
+use crate::test_support::design;
 use crate::test_support::history::with_history;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
@@ -577,7 +578,7 @@ fn end(definition: &FeatureDefinition) -> &Limit<Length> {
 fn an_extrude_ends_as_the_lane_of_each_configuration_states() {
     for (active, other) in [("Default", "Long"), ("Long", "Default")] {
         let (ir, losses) = with_configured_end(active, [0, 1]);
-        let boss = feature_named(&ir, "Boss");
+        let boss = design::feature(&ir, "Boss");
         let depth = ir
             .design
             .parameters
@@ -607,7 +608,7 @@ fn an_end_that_a_lane_holds_unread_is_named_and_not_stated() {
     assert!(long.overrides.features.is_empty());
     let unstated = SldprtLossCode::DesignConfigurationDefinitionUnstated;
     let note = noted(&losses, unstated).unwrap();
-    let boss = feature_named(&ir, "Boss").id.as_str();
+    let boss = design::feature(&ir, "Boss").id.as_str();
     assert!(
         note.message.ends_with(&format!("{boss} in {}", long.id)),
         "{note:#?}"
@@ -696,7 +697,7 @@ fn with_configured_form(
 #[test]
 fn the_active_lane_of_form_11_cuts_and_states_the_assumption() {
     let boolean = |ir: &CadIr| {
-        let FeatureOperation::Extrude(extrude) = &feature_named(ir, "Cut").definition.operation
+        let FeatureOperation::Extrude(extrude) = &design::feature(ir, "Cut").definition.operation
         else {
             panic!("an extrude");
         };
@@ -738,7 +739,7 @@ fn the_active_lane_of_form_11_cuts_and_states_the_assumption() {
 #[test]
 fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
     let (ir, _) = with_configured_end("Default", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     let edited = |edit: &dyn Fn(&mut Extrude)| {
         let mut feature = boss.clone();
         let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation else {
@@ -850,7 +851,7 @@ fn stated(ir: &CadIr, name: &str, feature: &Feature) -> Stated {
 #[test]
 fn an_end_of_a_lane_brings_its_options_and_needs_a_side_for_its_direction() {
     let (ir, _) = with_configured_end("Default", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     let offset = cadmpeg_ir::design::options::NativeOption::Length(Dimension::Literal(
         Length::new(3.0).unwrap(),
     ));
@@ -893,7 +894,7 @@ fn an_end_of_a_lane_brings_its_options_and_needs_a_side_for_its_direction() {
 #[test]
 fn a_partial_turn_the_other_way_is_named() {
     let (ir, _) = with_configured_end("Default", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
         panic!("an extrude: {boss:#?}");
     };
@@ -989,13 +990,13 @@ fn own_suppression(ir: &CadIr, name: &str, feature: &Feature) -> Option<bool> {
 #[test]
 fn a_lane_flag_suppresses_the_feature_in_its_configuration() {
     let (ir, _) = with_suppression("Default", "", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert_eq!(boss.suppressed, Some(Dimension::Literal(false)));
     assert_eq!(own_suppression(&ir, "Long", boss), Some(true));
     assert_eq!(own_suppression(&ir, "Default", boss), None);
 
     let (ir, _) = with_suppression("Long", "", [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert_eq!(boss.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(own_suppression(&ir, "Default", boss), Some(false));
     assert_eq!(own_suppression(&ir, "Long", boss), None);
@@ -1006,7 +1007,7 @@ fn a_lane_flag_suppresses_the_feature_in_its_configuration() {
 #[test]
 fn an_unread_flag_keeps_the_base_suppression_and_is_named() {
     let (ir, losses) = with_suppression("Default", "", [0, 2]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert_eq!(own_suppression(&ir, "Long", boss), None);
     let note = losses
         .iter()
@@ -1025,7 +1026,7 @@ fn an_unread_flag_keeps_the_base_suppression_and_is_named() {
 #[test]
 fn a_lane_that_builds_a_feature_the_tree_suppresses_is_named() {
     let (ir, losses) = with_suppression("Default", r#" Suppressed="1""#, [0, 1]);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert_eq!(boss.suppressed, Some(Dimension::Literal(true)));
     assert_eq!(own_suppression(&ir, "Long", boss), None);
     let note = losses
@@ -1049,7 +1050,7 @@ fn a_definition_that_a_lane_states_otherwise_is_named_and_not_stated() {
     use cadmpeg_ir::design::feature::FeatureDefinition;
 
     let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let base = feature_named(&ir, "Round1").clone();
+    let base = design::feature(&ir, "Round1").clone();
     let other = Feature {
         definition: FeatureDefinition {
             refine: Some(true),
@@ -1089,7 +1090,7 @@ fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
     use cadmpeg_ir::design::ids::FeatureId;
 
     let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
-    let round = feature_named(&ir, "Round1").clone();
+    let round = design::feature(&ir, "Round1").clone();
     let instance = Feature {
         id: FeatureId::mint("sldprt:model:feature#block-instance").unwrap(),
         ..round.clone()
@@ -1148,7 +1149,7 @@ fn definitions(
     };
     crate::design_v11::configurations::definitions::project(
         &mut configurations,
-        &mut [feature_named(ir, "Round1").clone()],
+        &mut [design::feature(ir, "Round1").clone()],
         stated,
         &[],
         &objects(&[], &[]),
@@ -1171,7 +1172,7 @@ fn a_sketch_that_a_configuration_binds_otherwise_is_named() {
         let id = format!("sldprt:model:spatial-sketch#{key}");
         Some(SpatialSketchId::mint(id).unwrap())
     };
-    let round = feature_named(&ir, "Round1").id.clone();
+    let round = design::feature(&ir, "Round1").id.clone();
     let node = |role: &Role| crate::design_read::nodes::Node {
         id: round.clone(),
         name: None,
@@ -1326,7 +1327,7 @@ fn a_nonactive_lane_can_differ_from_the_history_attribute_without_a_conflict() {
     }
     source.extend(active_configuration("Default"));
     let (ir, losses) = decoded(&source);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     assert!(matches!(end(&boss.definition), Limit::Amount(_)));
     let alternate = named(&ir, "Long");
     assert!(matches!(
@@ -1367,7 +1368,7 @@ fn matching_blind_end_conditions_do_not_conflict_with_the_active_two_direction_l
     ));
     source.extend(active_configuration("Default"));
     let (ir, losses) = decoded(&source);
-    let boss = feature_named(&ir, "Boss");
+    let boss = design::feature(&ir, "Boss");
     let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
         panic!("extrude")
     };

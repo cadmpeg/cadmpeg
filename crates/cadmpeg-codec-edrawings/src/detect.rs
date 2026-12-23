@@ -123,59 +123,62 @@ fn leading_member(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Leading, Cod
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::codec::{Codec, Confidence};
+    use cadmpeg_ir::codec::Confidence;
+    use cadmpeg_test_support::detection::confidence;
 
     use crate::test_support::{
         assembly_package, deflated_part_package, emodel, part_package, zip_of,
     };
     use crate::EdrawingsCodec;
 
-    fn detect(bytes: &[u8]) -> Confidence {
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
-        let confidence = EdrawingsCodec.detect(&ctx, root).unwrap();
-        ctx.finish_session().unwrap();
-        confidence
-    }
-
     #[test]
     fn a_leading_signed_model_member_is_high() {
-        assert_eq!(detect(&part_package(b"body")), Confidence::High);
-        assert_eq!(detect(&assembly_package(b"body")), Confidence::High);
-        assert_eq!(detect(&deflated_part_package(b"body")), Confidence::High);
+        assert_eq!(
+            confidence(&EdrawingsCodec, &part_package(b"body")),
+            Confidence::High
+        );
+        assert_eq!(
+            confidence(&EdrawingsCodec, &assembly_package(b"body")),
+            Confidence::High
+        );
+        assert_eq!(
+            confidence(&EdrawingsCodec, &deflated_part_package(b"body")),
+            Confidence::High
+        );
     }
 
     #[test]
     fn a_leading_model_member_without_the_comment_is_medium() {
         let bytes = zip_of(&[("eModel", b"not an HSF stream"), ("scene.xml", b"<a/>")]);
-        assert_eq!(detect(&bytes), Confidence::Medium);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::Medium);
     }
 
     #[test]
     fn a_model_member_after_the_first_member_is_medium() {
         let bytes = zip_of(&[("scene.xml", b"<a/>"), ("eModel", &emodel(b"body"))]);
-        assert_eq!(detect(&bytes), Confidence::Medium);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::Medium);
     }
 
     #[test]
     fn a_zip_without_a_model_member_is_no() {
         let bytes = zip_of(&[("model.ol", b"geometry"), ("readme.txt", b"text")]);
-        assert_eq!(detect(&bytes), Confidence::No);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::No);
     }
 
     #[test]
     fn bytes_that_are_not_a_zip_are_no() {
-        assert_eq!(detect(&emodel(b"body")), Confidence::No);
-        assert_eq!(detect(b""), Confidence::No);
-        assert_eq!(detect(b"PK\x03\x04"), Confidence::No);
+        assert_eq!(
+            confidence(&EdrawingsCodec, &emodel(b"body")),
+            Confidence::No
+        );
+        assert_eq!(confidence(&EdrawingsCodec, b""), Confidence::No);
+        assert_eq!(confidence(&EdrawingsCodec, b"PK\x03\x04"), Confidence::No);
     }
 
     #[test]
     fn a_truncated_package_is_still_decided_by_its_leading_member() {
         let bytes = part_package(b"body");
-        assert_eq!(detect(&bytes[..60]), Confidence::High);
-        assert_eq!(detect(&bytes[..20]), Confidence::No);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes[..60]), Confidence::High);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes[..20]), Confidence::No);
     }
 }

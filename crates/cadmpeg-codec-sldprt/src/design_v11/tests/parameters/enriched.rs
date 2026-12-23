@@ -3,6 +3,7 @@
 //! what a CADIR write of them keeps.
 
 use super::*;
+use crate::test_support::design;
 use crate::test_support::history::with_history;
 
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -52,7 +53,7 @@ fn a_dimension_only_a_pmi_record_states_is_a_parameter_of_its_feature() {
     assert_eq!(
         parameter.owner,
         Some(ParameterOwner::Feature(
-            feature_named(&ir, "Sketch1").id.clone()
+            design::feature(&ir, "Sketch1").id.clone()
         ))
     );
     assert_eq!(

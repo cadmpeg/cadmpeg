@@ -2347,11 +2347,13 @@ pub(super) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::solidcraft_cli;
     use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
     use cadmpeg_ir::design::ops::body::Combine;
     use cadmpeg_ir::design::ops::shared::ToolDisposition;
     use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions};
     use cadmpeg_ir::design::refs::{EntityRef, Evaluated, RecordRef};
+    use cadmpeg_test_support::solidcraft::feature;
     use std::collections::BTreeMap;
 
     use cadmpeg_ir::design::construction::{
@@ -3257,15 +3259,6 @@ mod tests {
         ir
     }
 
-    fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-        document["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|feature| feature["name"] == name)
-            .unwrap()
-    }
-
     #[test]
     fn split_face_names_the_selected_piece() {
         let ir = split_plate(
@@ -3543,23 +3536,8 @@ mod tests {
         assert!(features.iter().all(|feature| feature["type"] != "import"));
     }
 
-    fn solidcraft_cli_path() -> Option<std::path::PathBuf> {
-        if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
-            let path = std::path::PathBuf::from(explicit);
-            assert!(
-                path.is_file(),
-                "SOLIDCRAFT_CLI not found: {}",
-                path.display()
-            );
-            return Some(path);
-        }
-        std::env::var_os("HOME")
-            .map(|home| std::path::PathBuf::from(home).join(".local/bin/solidcraft-cli"))
-            .filter(|path| path.is_file())
-    }
-
     fn eval_cli(name: &str, document: &Value) -> Option<Value> {
-        let cli = solidcraft_cli_path()?;
+        let cli = solidcraft_cli()?;
         let path =
             std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
         let report =

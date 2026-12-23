@@ -2,15 +2,14 @@
 //! Decode-owner unit tests.
 
 use crate::test_support::test_streams::{
-    prt_with_ext11_intersection,
-    two_support_charted_intersection_curve_stream_with_second_plane_axis,
-    two_support_ext11_charted_intersection_curve_stream,
+    prt_with_ext11_intersection, two_support_ext11_charted_intersection_curve_stream,
 };
 use crate::NxCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_parasolid::xt::carrier::support_uv::{
     invalidate_inconsistent_support_uv, SerializedSupportUv,

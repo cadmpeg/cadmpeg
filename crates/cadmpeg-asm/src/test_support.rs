@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixture helpers for ASM and its codec consumers.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+pub mod history_records;
 pub mod sab;
 
 #[cfg(test)]

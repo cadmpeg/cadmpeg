@@ -2,27 +2,16 @@
 //! A FACE keeps the loops before a LOOP that is missing, that names no FACE, or
 //! that another FACE owns.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use super::vertex_loop::decode_file;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Face, Sense};
 use cadmpeg_ir::CadIr;
 
+use super::vertex_loop::{two_loop_face_nodes, Node};
 use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, outer_header, sldprt_with_body};
-use crate::test_support::parasolid::sequence::{sequence_of, F};
 use crate::test_support::parasolid::{triangle_sheet, Triangle};
-use crate::SldprtCodec;
-
-use super::vertex_loop::{two_loop_face_nodes, Node};
-
-fn decode_file(file: Vec<u8>) -> (CadIr, Vec<LossNote>) {
-    let result = SldprtCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
-    (result.ir().clone(), result.report().losses.clone())
-}
+use cadmpeg_parasolid::test_support::sequence::{sequence_of, F};
 
 fn decode_nodes(nodes: &[Node]) -> (CadIr, Vec<LossNote>) {
     let (payload, _) = sequence_of(nodes);

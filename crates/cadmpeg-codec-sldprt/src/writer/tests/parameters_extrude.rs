@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use crate::test_support::design::owned_parameter;
+use crate::test_support::design::{feature, parameter};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -13,34 +15,6 @@ use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
 use crate::SldprtCodec;
-
-fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-}
-
-fn owned_parameter<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    owner: &str,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    use cadmpeg_ir::design::parameter::ParameterOwner;
-    let id = &feature(ir, owner).id;
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter.owner.as_ref() == Some(&ParameterOwner::Feature(id.clone()))
-                && parameter
-                    .name
-                    .as_ref()
-                    .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap()
-}
 
 fn assert_native(
     ir: &cadmpeg_ir::CadIr,
@@ -68,22 +42,6 @@ fn assert_native(
     for &(key, value) in dimensions {
         assert_eq!(record.parameters.get(key).map(String::as_str), Some(value));
     }
-}
-
-fn parameter<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap()
 }
 
 fn source_references(

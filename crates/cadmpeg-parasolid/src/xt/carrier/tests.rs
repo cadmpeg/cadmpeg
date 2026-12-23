@@ -2,6 +2,8 @@
 #![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
+use crate::test_support::encoded_xmt;
+use crate::test_support::fixed_streams::{put_f64, put_ref, put_vec3, record};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
 use crate::xt::layout::{ChartLayout, NurbsLayout};
@@ -70,39 +72,6 @@ fn analytic_surfaces(stream: &[u8]) -> Vec<SurfaceGeometry> {
 
 fn analytic_curves(stream: &[u8]) -> Vec<cadmpeg_ir::geometry::CurveGeometry> {
     super::curves(&FixtureLayout, stream)
-}
-
-fn be_f64(v: f64) -> [u8; 8] {
-    v.to_be_bytes()
-}
-
-fn put_vec3(rec: &mut [u8], at: usize, xyz: [f64; 3]) {
-    for (i, v) in xyz.iter().enumerate() {
-        rec[at + 8 * i..at + 8 * i + 8].copy_from_slice(&be_f64(*v));
-    }
-}
-
-fn put_f64(rec: &mut [u8], at: usize, v: f64) {
-    rec[at..at + 8].copy_from_slice(&be_f64(v));
-}
-
-fn put_ref(rec: &mut [u8], at: usize, value: u16) {
-    rec[at..at + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-fn encoded_xmt(value: u32) -> Vec<u8> {
-    let mut out = Vec::new();
-    crate::pointer::write(&mut out, value).expect("fixture pointer is in range");
-    out
-}
-
-/// One fixed-length analytic record: a `00 <tag>` header then zeroed payload the
-/// caller fills at the documented offsets.
-fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut r = [0u8].repeat(len);
-    r[0] = 0x00;
-    r[1] = tag;
-    r
 }
 
 #[test]

@@ -5,8 +5,9 @@
 //! tool. A hole is drilled again on the model from before the pattern. A
 //! stated method that is not that replay is refused.
 
+use crate::test_support::solidcraft_cli;
+use cadmpeg_test_support::solidcraft::feature;
 use std::io::Cursor;
-use std::path::PathBuf;
 use std::process::Command;
 
 use cadmpeg_core::json;
@@ -49,15 +50,6 @@ fn write_back(ir: &CadIr) -> Result<Value, String> {
     cadmpeg_core::serde_erase::json::from_slice(&bytes).map_err(|error| error.to_string())
 }
 
-fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-    document["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|feature| feature["name"] == name)
-        .unwrap_or_else(|| panic!("missing {name}"))
-}
-
 fn saved(ir: &CadIr, name: &str) -> Value {
     let feature = ir
         .design
@@ -97,21 +89,6 @@ fn set_method(ir: &mut CadIr, method: Option<PatternMethod>) {
         panic!("pattern seeds are not features");
     };
     *slot = method;
-}
-
-fn solidcraft_cli() -> Option<PathBuf> {
-    if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
-        let path = PathBuf::from(explicit);
-        assert!(
-            path.is_file(),
-            "SOLIDCRAFT_CLI not found: {}",
-            path.display()
-        );
-        return Some(path);
-    }
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".local/bin/solidcraft-cli"))
-        .filter(|path| path.is_file())
 }
 
 fn evaluate(cli: &std::path::Path, name: &str, document: &Value) -> Value {

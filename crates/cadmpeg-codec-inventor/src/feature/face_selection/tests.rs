@@ -4,6 +4,8 @@ use crate::feature::node::{Node, Nodes};
 use crate::feature::operation::{operands::FaceRead, Operation};
 use crate::feature::tests::{test_feature, test_property};
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
+use crate::test_support::context;
+use crate::test_support::records::entity_head;
 use crate::test_support::reference_list::counted_list;
 use crate::test_support::selector::{DirectSelector, SELECTOR_KEY, SELECTOR_SOURCE};
 
@@ -119,15 +121,6 @@ impl Fields {
         bytes.extend_from_slice(&0x8000_0008_u32.to_le_bytes());
         bytes
     }
-}
-
-fn context() -> DecodeContext<'static> {
-    // The arena outlives every test context.
-    let arena: &'static cadmpeg_core::decode::DecodeArena =
-        Box::leak(Box::new(cadmpeg_core::decode::DecodeArena::new()));
-    DecodeContext::from_root_bytes(&[], arena, &cadmpeg_core::decode::DecodePolicy::service())
-        .expect("context")
-        .0
 }
 
 fn parse_bytes(bytes: &[u8], version: u8) -> Result<Option<FaceSelector>, CodecError> {
@@ -259,16 +252,6 @@ fn record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
     }
 }
 
-fn common(owner: i64) -> Vec<Token> {
-    vec![
-        Token::Ref(-1),
-        Token::Long(-1),
-        Token::Ref(-1),
-        Token::Ref(-1),
-        Token::Ref(owner),
-    ]
-}
-
 /// The naming attribute record of `owner` with the values `values`. Schema 44
 /// states the class `tag` in a generic record; earlier schemas name the record
 /// `class`.
@@ -280,7 +263,7 @@ fn naming_record(
     class: &str,
     values: &[i64],
 ) -> Record {
-    let mut tokens = common(owner);
+    let mut tokens = entity_head(owner);
     let name = if schema == 44 {
         tokens.extend([Token::Str(tag.into()), Token::Long(1), Token::Long(44)]);
         "ATTRIB_CUSTOM-attrib"
@@ -1445,7 +1428,7 @@ fn feature_tag(
     family: &str,
     pairs: &[(i64, i64)],
 ) -> Record {
-    let mut tokens = common(owner);
+    let mut tokens = entity_head(owner);
     tokens.push(Token::Long(i64::from(schema)));
     tokens.push(Token::Long(i64::try_from(pairs.len()).expect("small")));
     for (source, name) in pairs {

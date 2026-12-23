@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::name;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::scene_units;
-use crate::placement::NAME_MARKER;
-
-fn name(text: &str) -> Vec<u8> {
-    let mut out = NAME_MARKER.to_vec();
-    out.push(u8::try_from(text.encode_utf16().count()).unwrap());
-    out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-    out
-}
-
 /// One unit entry: two separator bytes, the f64, and three adjacent strings.
 fn entry(scale: f64, unit: &str, abbreviation: &str) -> Vec<u8> {
     [

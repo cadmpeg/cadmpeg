@@ -7,28 +7,28 @@ use cadmpeg_parasolid::xt::carrier::intersection::SupportUvLane;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::test_support::test_bytes::record_offset;
-use crate::test_support::test_bytes::{put_f64, put_ref, put_vec3, record};
-use crate::test_support::test_deltas::bspline_partition_stream;
 use crate::test_support::test_deltas::fully_extend_common_header;
 use crate::test_support::test_deltas::offset_surface_with_fully_extended_common_header;
-use crate::test_support::test_deltas::trimmed_topology_partition_stream;
 use crate::test_support::test_prt::prt_with_partition;
-use crate::test_support::test_streams::blend_surface_topology_partition_stream;
 use crate::test_support::test_streams::blend_surface_with_extended_support_reference;
 use crate::test_support::test_streams::blend_surface_with_forward_blend_support;
 use crate::test_support::test_streams::blend_surface_with_intersection_spine;
 use crate::test_support::test_streams::charted_intersection_with_approximated_term_stream;
 use crate::test_support::test_streams::charted_intersection_without_uv_stream;
 use crate::test_support::test_streams::intersection_curve_topology_partition_stream;
-use crate::test_support::test_streams::offset_surface_topology_partition_stream;
 use crate::test_support::test_streams::partial_ext11_charted_intersection_curve_stream;
 use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::prt_with_ext11_intersection;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
-use crate::test_support::test_streams::two_support_charted_intersection_curve_stream;
-use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::trimmed_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
+use cadmpeg_parasolid::test_support::fixed_streams::{put_f64, put_ref, put_vec3, record};
 use cadmpeg_parasolid::xt::carrier::blend::blend_surface_point;
 use cadmpeg_parasolid::xt::carrier::offset::test_support::{
     offset_surface_parameters, offset_surface_parameters_with_tolerance,
@@ -970,7 +970,8 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
         let source_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:test"));
         let raw = if present_fin {
-            let mut primary = crate::test_support::test_streams::topology_partition_stream();
+            let mut primary =
+                cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream();
             let at = primary
                 .windows(4)
                 .position(|bytes| bytes == [0, 17, 0, 7])

@@ -2,6 +2,7 @@
 //! Convert: destination rules, format selection, and write-back fidelity.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::solids::source_less_cube;
 #[cfg(any(
     feature = "creo",
     feature = "fcstd",
@@ -26,8 +27,6 @@ use crate::support::fixture;
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
 #[cfg(feature = "sldprt")]
-use crate::support::sldprt_cube;
-
 #[cfg(feature = "usd")]
 #[test]
 fn usd_joint_conversion_matches_through_cadir_json() {
@@ -687,7 +686,7 @@ fn step_artifact_starts_with_step_header() {
 #[test]
 fn source_less_sldprt_writes_a_synthesized_native_envelope() {
     let dir = tempdir().unwrap();
-    let input = fixture(dir.path(), "cube.cadir.json", &sldprt_cube());
+    let input = fixture(dir.path(), "cube.cadir.json", &source_less_cube());
     let output = dir.path().join("cube.sldprt");
     Command::cargo_bin("cadmpeg")
         .unwrap()

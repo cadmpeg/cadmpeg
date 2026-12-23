@@ -145,3 +145,32 @@ pub(crate) fn cached_design_editing(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
         ("cache/model.json", &manifest),
     ])
 }
+
+/// `document` with the parameter `name` stating `expr`.
+pub(crate) fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
+    let mut document = document.clone();
+    let parameter = document["params"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|parameter| parameter["name"] == name)
+        .unwrap();
+    parameter["expr"] = json!(expr);
+    document
+}
+
+/// The `SolidCraft` command line at `SOLIDCRAFT_CLI` or in `~/.local/bin`.
+pub(crate) fn solidcraft_cli() -> Option<std::path::PathBuf> {
+    if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
+        let path = std::path::PathBuf::from(explicit);
+        assert!(
+            path.is_file(),
+            "SOLIDCRAFT_CLI not found: {}",
+            path.display()
+        );
+        return Some(path);
+    }
+    std::env::var_os("HOME")
+        .map(|home| std::path::PathBuf::from(home).join(".local/bin/solidcraft-cli"))
+        .filter(|path| path.is_file())
+}

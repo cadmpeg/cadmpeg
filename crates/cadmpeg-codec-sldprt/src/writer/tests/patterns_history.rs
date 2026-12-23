@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use crate::test_support::design::{feature, parameter};
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
@@ -20,30 +21,6 @@ use crate::test_support::pmi::pmi_semantic_payload_record;
 use crate::SldprtCodec;
 
 const EPS_VALUE: f64 = 1.0e-12;
-
-fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-}
-
-fn parameter<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stored| stored.as_str() == name)
-        })
-        .unwrap()
-}
 
 fn assert_native(
     ir: &cadmpeg_ir::CadIr,

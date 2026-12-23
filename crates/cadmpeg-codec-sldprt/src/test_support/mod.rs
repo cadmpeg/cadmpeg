@@ -268,19 +268,7 @@ pub(crate) fn is_edit_dropped(kind: &cadmpeg_ir::report::loss::LossKind) -> bool
 /// Sets the parameter `name` of `ir` to `value` in `unit` through the design
 /// editor.
 pub(crate) fn set_dimension(ir: &mut CadIr, name: &str, value: f64, unit: UnitSymbol) {
-    let parameter = ir
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .is_some_and(|stated| stated.as_str() == name)
-        })
-        .expect("a parameter of the name")
-        .id
-        .clone();
+    let parameter = design::parameter(ir, name).id.clone();
     ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
         .unwrap()
         .set_dimension(
@@ -424,6 +412,7 @@ pub(crate) mod cadir;
 pub(crate) mod carchive;
 pub(crate) mod container;
 pub(crate) mod datums;
+pub(crate) mod design;
 pub(crate) mod history;
 pub(crate) mod hops;
 pub(crate) mod ir;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{to_neutral, LEAD};
 use crate::records::PrimaryRecords;
+use crate::test_support::transmit::transmit_header_of;
 
 const DESCRIPTION: &[u8] = b": TRANSMIT FILE created by modeller version 3401176";
 
@@ -18,16 +19,7 @@ fn native_header(schema: &str, maximum: Option<u16>) -> Vec<u8> {
 }
 
 fn neutral_header(schema: &str, maximum: Option<u16>) -> Vec<u8> {
-    let mut out = b"PS".to_vec();
-    out.extend_from_slice(&u32::try_from(DESCRIPTION.len()).unwrap().to_be_bytes());
-    out.extend_from_slice(DESCRIPTION);
-    out.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    out.extend_from_slice(schema.as_bytes());
-    if let Some(maximum) = maximum {
-        out.extend_from_slice(&maximum.to_be_bytes());
-    }
-    out.extend_from_slice(&0_u32.to_be_bytes());
-    out
+    transmit_header_of(DESCRIPTION, schema.as_bytes(), maximum)
 }
 
 /// A POINT node (type 29) with node id 7, null pointers, and `pvec`.

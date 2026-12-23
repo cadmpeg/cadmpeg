@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::records::entity_head;
+use cadmpeg_asm::test_support::history_records::put_name;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::feature::node::{Node, NodeKind, Nodes};
@@ -26,19 +28,8 @@ fn record(name: &str, tokens: Vec<Token>) -> Record {
     }
 }
 
-/// The five common attribute fields.
-fn common() -> Vec<Token> {
-    vec![
-        Token::Ref(-1),
-        Token::Long(-1),
-        Token::Ref(-1),
-        Token::Ref(-1),
-        Token::Ref(1),
-    ]
-}
-
 fn tagged(name: &str, rest: &[Token]) -> Record {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.extend_from_slice(rest);
     record(name, tokens)
 }
@@ -81,11 +72,11 @@ fn naming_tag_refuses_forms_outside_the_pair_layout() {
     assert_eq!(naming_sources(&short), None);
     let negative_source = tagged(FAMILY_TAG, &longs(&[38, 1, -2, -1]));
     assert_eq!(naming_sources(&negative_source), None);
-    let mut reference_name = common();
+    let mut reference_name = entity_head(1);
     reference_name.extend(longs(&[38, 1, 24]));
     reference_name.push(Token::Ref(3));
     assert_eq!(naming_sources(&record(FAMILY_TAG, reference_name)), None);
-    let mut no_schema = common();
+    let mut no_schema = entity_head(1);
     no_schema.push(Token::Ref(3));
     assert_eq!(naming_sources(&record(FAMILY_TAG, no_schema)), None);
 }
@@ -150,7 +141,7 @@ fn schema_44_tag_refuses_other_families_and_forms() {
         naming_sources(&custom("INV_NMX_GEN_TAG", &[1, 44, 1, 60])),
         None
     );
-    let mut numeric_family = common();
+    let mut numeric_family = entity_head(1);
     numeric_family.extend(longs(&[7, 1, 44, 1, 60, -1]));
     assert_eq!(
         naming_sources(&record("ATTRIB_CUSTOM-attrib", numeric_family)),
@@ -211,15 +202,6 @@ fn header(width: RefWidth) -> Vec<u8> {
     bytes
 }
 
-fn put_name(out: &mut Vec<u8>, name: &str) {
-    let parts: Vec<&str> = name.split('-').collect();
-    for (index, part) in parts.iter().enumerate() {
-        out.push(if index + 1 == parts.len() { 0x0d } else { 0x0e });
-        out.push(u8::try_from(part.len()).expect("fixture name fits a byte"));
-        out.extend_from_slice(part.as_bytes());
-    }
-}
-
 fn put_record(out: &mut Vec<u8>, width: RefWidth, name: &str, tokens: &[Token]) {
     put_name(out, name);
     for token in tokens {
@@ -269,13 +251,13 @@ fn put_state(
 }
 
 fn tag_5_tokens() -> Vec<Token> {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.extend(longs(&[38, 1, 5, -1, 0]));
     tokens
 }
 
 fn tag_6_tokens() -> Vec<Token> {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.push(Token::Str("INV_NMX_GEN_TAG".to_owned()));
     tokens.extend(longs(&[1, 44, 1, 6, -1, 2]));
     tokens

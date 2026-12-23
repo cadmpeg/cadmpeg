@@ -1,23 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Emitted entity record tests.
 
-use super::{attribute_slot_count, refs, scan_entities};
-
-fn pointer(out: &mut Vec<u8>, value: u16) {
-    crate::pointer::write(out, u32::from(value)).unwrap();
-}
-
-fn bare_entity_slots(attr: u16, seq: u32, disc: u16, flo: u8, refs: &[u16]) -> Vec<u8> {
-    let mut bytes = vec![0, 0x51];
-    bytes.extend_from_slice(&u32::from(flo).to_be_bytes());
-    pointer(&mut bytes, attr);
-    bytes.extend_from_slice(&seq.to_be_bytes());
-    pointer(&mut bytes, disc);
-    for reference in refs {
-        pointer(&mut bytes, *reference);
-    }
-    bytes
-}
+use super::refs;
+use crate::test_support::emitted_records::assert_bare_attribute_slot_counts_use_flo_only;
 
 #[test]
 fn prefixed_entity_refs_end_at_the_zero_terminator() {
@@ -42,33 +27,7 @@ fn parasolid_entity_references_decode_bare_slots() {
 
 #[test]
 fn bare_attribute_slot_counts_use_flo_only() {
-    let seven = bare_entity_slots(700, 1, 0x9999, 2, &[2, 3, 4, 5, 6, 7, 8]);
-    let nine = bare_entity_slots(701, 2, 0x1a, 4, &[9, 10, 11, 12, 13, 14, 15, 16, 17]);
-    let terminal = bare_entity_slots(702, 3, 0x06, 2, &[18, 19, 1, 1, 1, 1, 1]);
-    let ten = bare_entity_slots(703, 4, 0x1c, 5, &[20, 21, 22, 1, 1, 23, 1, 1, 1, 1]);
-    let mut bytes = seven.clone();
-    bytes.extend_from_slice(&nine);
-    bytes.extend_from_slice(&terminal);
-    bytes.extend_from_slice(&ten);
-    bytes.extend([0; 16]);
-
-    let records = scan_entities(&bytes, false);
-    assert_eq!(records.len(), 4);
-    assert_eq!(records[0].refs.len(), 7);
-    assert_eq!(records[0].end, seven.len());
-    assert_eq!(records[1].refs.len(), 9);
-    assert_eq!(records[1].end, seven.len() + nine.len());
-    assert_eq!(records[2].refs, [18, 19, 1, 1, 1, 1, 1]);
-    assert_eq!(records[2].end, seven.len() + nine.len() + terminal.len());
-    assert_eq!(records[3].refs, [20, 21, 22, 1, 1, 23, 1, 1, 1, 1]);
-    assert_eq!(
-        records[3].end,
-        seven.len() + nine.len() + terminal.len() + ten.len()
-    );
-    assert_eq!(attribute_slot_count(1), Some(6));
-    assert_eq!(attribute_slot_count(3), Some(8));
-    assert_eq!(attribute_slot_count(5), Some(10));
-    assert_eq!(attribute_slot_count(0), None);
+    assert_bare_attribute_slot_counts_use_flo_only();
 }
 
 #[test]

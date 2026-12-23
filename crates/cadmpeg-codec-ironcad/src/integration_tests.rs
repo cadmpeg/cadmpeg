@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
@@ -25,15 +26,6 @@ const EPS_POINT_MM: f64 = 1.0e-9;
 const EPS_ROTATION: f64 = 1.0e-12;
 /// Agreement of a converted density with the stored steel density.
 const EPS_DENSITY_KG_PER_MM3: f64 = 1.0e-15;
-
-fn detect(bytes: &[u8]) -> Confidence {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
-    let confidence = IronCadCodec.detect(&ctx, root).unwrap();
-    ctx.finish_session().unwrap();
-    confidence
-}
 
 fn decode(name: &str) -> DecodeResult {
     IronCadCodec
@@ -73,14 +65,18 @@ fn layer_formats(result: &DecodeResult) -> Vec<String> {
 #[test]
 fn scenes_are_detected() {
     for name in [BOX, CYLINDER, SCENE] {
-        assert_eq!(detect(&corpus(name)), Confidence::High, "{name}");
+        assert_eq!(
+            confidence(&IronCadCodec, &corpus(name)),
+            Confidence::High,
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn compound_file_without_scene_identity_is_refused() {
     let bytes = cadmpeg_test_support::compound::compound_fixture();
-    assert_eq!(detect(&bytes), Confidence::No);
+    assert_eq!(confidence(&IronCadCodec, &bytes), Confidence::No);
     assert!(IronCadCodec
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
         .is_err());

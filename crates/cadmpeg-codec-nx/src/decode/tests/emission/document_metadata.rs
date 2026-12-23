@@ -5,13 +5,13 @@ use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_streams::partition_stream;
-use crate::test_support::test_streams::topology_partition_stream;
 use crate::NxCodec;
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::report::loss::LossTaxonomy;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 use std::io::Cursor;
 
 #[test]

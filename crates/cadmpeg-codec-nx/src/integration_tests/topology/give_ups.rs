@@ -11,13 +11,14 @@ use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::unknown::part::record_undecoded_kind;
 
 use super::{Graph, Node, NodeKind};
-use crate::test_support::test_bytes::{put_f64, put_ref, record};
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_streams::{
     primary_stopped_topology_stream, primary_terminated_topology_stream,
-    shared_region_shells_partition_stream, topology_partition_stream,
+    shared_region_shells_partition_stream,
 };
 use crate::NxCodec;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::{put_f64, put_ref, record};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 
 /// `stream` with its prologue's schema token blanked, so a pinned decode

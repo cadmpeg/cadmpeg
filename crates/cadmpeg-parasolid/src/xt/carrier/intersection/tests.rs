@@ -10,14 +10,15 @@ use crate::test_support::with_decode_context;
 use crate::xt::record::RecordStarts;
 use crate::xt::XtKind;
 
-use cadmpeg_ir::math::Point3;
-use fixtures::{
+use crate::test_support::fixed_streams::{
     blend_bound_charted_intersection_curve_stream,
     charted_intersection_curve_topology_partition_stream,
     charted_intersection_with_edge_endpoint_witnesses_stream,
     ext11_charted_intersection_curve_stream, put_f64, put_ref, put_vec3, record,
-    two_support_charted_intersection_curve_stream, FixtureLayout,
+    two_support_charted_intersection_curve_stream,
 };
+use cadmpeg_ir::math::Point3;
+use fixtures::FixtureLayout;
 use std::collections::BTreeMap;
 
 #[test]
@@ -1271,7 +1272,7 @@ fn declared_intersection_requires_its_own_complete_schema() {
     }
     assert!(with_decode_context(|_ctx| {
         crate::xt::topology::declared_composite_curves(
-            &fixtures::deltas_intersection_curve_stream(),
+            &crate::test_support::fixed_streams::deltas_intersection_curve_stream(),
             &crate::xt::layout_profile::ParasolidFixedLayout,
             XtKind::Deltas,
         )

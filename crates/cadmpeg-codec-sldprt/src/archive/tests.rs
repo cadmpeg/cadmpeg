@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::declaration;
 use crate::test_support::container::{make_block, outer_header, scan};
 
 use super::*;
-
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
-}
 
 fn tag(index: u16) -> [u8; 2] {
     (0x8000 | index).to_le_bytes()

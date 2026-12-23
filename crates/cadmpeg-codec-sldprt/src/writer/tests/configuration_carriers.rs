@@ -518,7 +518,7 @@ fn semantic_writer_preserves_sheet_body_classification() {
 
 #[test]
 fn semantic_writer_omits_a_body_whose_face_names_a_missing_surface() {
-    let mut ir = crate::test_support::ir::source_less_cube();
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
     ir.geometry.faces[0].surface =
         cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#missing").expect("identity grammar");
     let report = SldprtCodec
@@ -565,7 +565,7 @@ pub(crate) fn semantic_writer_omits_subds_and_names_them() {
 
 #[test]
 fn semantic_writer_omits_bodies_on_cones_compact_records_cannot_hold() {
-    let cube = crate::test_support::ir::source_less_cube();
+    let cube = cadmpeg_test_support::solids::source_less_cube();
     let origin = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
     let axis = cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0);
     let reference = cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0);

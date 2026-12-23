@@ -303,9 +303,10 @@ fn validate_entry_name(name: &str) -> Result<(), CodecError> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::test_fixtures::{paged_instance, push_lp};
+    use crate::test_support::test_fixtures::paged_instance;
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    use cadmpeg_test_support::bytes::push_lp;
     use cadmpeg_test_support::zip_fixture;
 
     use super::{
@@ -401,7 +402,7 @@ mod tests {
         for value in ["SimpleSchema", "asset-guid", "Simple", ""] {
             push_lp(&mut record, value);
         }
-        push_lp(&mut record, &"x".repeat(160));
+        push_lp(&mut record, "x".repeat(160));
         paged_instance(&record)
     }
 

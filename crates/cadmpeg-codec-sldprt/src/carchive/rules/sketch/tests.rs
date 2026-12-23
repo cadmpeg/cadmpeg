@@ -7,11 +7,11 @@ use super::{
 };
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::M12345;
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{inline_declaration, put_f64s, put_u32};
 use crate::test_support::cstring;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -51,14 +51,6 @@ fn empty_fourteen_byte_entries_precede_an_offset_chain() {
 /// Runs `check` on a reader over `bytes`.
 fn with_reader(bytes: &[u8], check: impl FnOnce(&mut Reader<'_>)) {
     read_with(bytes, None, check);
-}
-
-/// An inline class declaration of schema 1.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 1, 0];
-    bytes.extend_from_slice(&u16::try_from(name.len()).expect("short name").to_le_bytes());
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
 }
 
 /// The bytes of a plane record up to its name, with `mark` before the name.

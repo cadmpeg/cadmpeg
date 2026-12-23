@@ -4,6 +4,7 @@
 use super::super::reader::{Reader, Stop};
 use super::super::Status;
 use super::{known, stream, walk_with, walk_with_known};
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{
@@ -998,14 +999,6 @@ fn an_unresolved_class_tag_is_named_by_its_raw_word() {
     );
 }
 
-/// A class declaration: `ff ff`, a schema u16, the name length and the name.
-fn declaration_bytes(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
-}
-
 /// The map index of the class the jump tests tag, and the counter they start at.
 const TAGGED_INDEX: u16 = 9;
 
@@ -1064,7 +1057,7 @@ fn tagged_word() -> [u8; 2] {
 #[test]
 fn a_jump_gives_declarations_and_tagged_objects_in_the_skipped_bytes_their_indices() {
     let mut bytes = vec![0x11; 3];
-    bytes.extend(declaration_bytes("mxSkipped_c"));
+    bytes.extend(declaration("mxSkipped_c"));
     bytes.extend_from_slice(&tagged_word());
     bytes.extend_from_slice(&[0x02, 0x00]);
     bytes.extend_from_slice(&tagged_word());
@@ -1118,7 +1111,7 @@ fn a_jump_does_not_count_a_tag_that_data_follows_or_a_tag_of_an_unknown_class() 
 
 #[test]
 fn a_jump_does_not_count_a_declaration_that_the_span_cuts_or_whose_name_is_not_an_identifier() {
-    let mut cut = declaration_bytes("mxCut_c");
+    let mut cut = declaration("mxCut_c");
     cut.extend_from_slice(&[0, 0]);
     let mut odd = vec![0xff, 0xff, 0x01, 0x00, 0x03, 0x00];
     odd.extend_from_slice(b"a-c");
@@ -1138,7 +1131,7 @@ fn a_jump_does_not_count_a_declaration_that_the_span_cuts_or_whose_name_is_not_a
 /// A speculative read that a rule undoes leaves no record that the walk passed over bytes.
 #[test]
 fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
-    let mut bytes = declaration_bytes("mxAhead_c");
+    let mut bytes = declaration("mxAhead_c");
     bytes.extend_from_slice(&tagged_word());
     let arena = DecodeArena::new();
     let (ctx, _root) =
@@ -1153,7 +1146,7 @@ fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
 
 #[test]
 fn a_jump_that_passes_over_bytes_records_that_the_walk_passed_them_over() {
-    let mut bytes = declaration_bytes("mxAhead_c");
+    let mut bytes = declaration("mxAhead_c");
     bytes.extend_from_slice(&tagged_word());
     let arena = DecodeArena::new();
     let (ctx, _root) =
@@ -1174,7 +1167,7 @@ fn a_jump_that_passes_over_bytes_records_that_the_walk_passed_them_over() {
 
 #[test]
 fn a_jump_to_or_before_the_read_position_counts_nothing() {
-    let mut bytes = declaration_bytes("mxBack_c");
+    let mut bytes = declaration("mxBack_c");
     bytes.extend_from_slice(&tagged_word());
     bytes.extend_from_slice(&[0x01, 0x00]);
     let arena = DecodeArena::new();
@@ -1190,7 +1183,7 @@ fn a_jump_to_or_before_the_read_position_counts_nothing() {
 
 #[test]
 fn a_declared_class_of_a_skipped_span_names_the_tags_that_follow_the_jump() {
-    let mut bytes = declaration_bytes("mxDeclared_c");
+    let mut bytes = declaration("mxDeclared_c");
     let after = bytes.len();
     // The declaration took indices START_COUNTER and START_COUNTER + 1; a later tag of the class is
     // a pointer to an object of the declared class.
@@ -1232,7 +1225,7 @@ fn a_jump_counts_a_tag_that_a_string_or_a_declaration_follows() {
     );
     // The declaration takes two indices and the tag one.
     let mut declared = tagged_word().to_vec();
-    declared.extend(declaration_bytes("mxNested_c"));
+    declared.extend(declaration("mxNested_c"));
     declared.extend_from_slice(&[0x11; 4]);
     assert_eq!(
         counter_after_jump(&declared, START_COUNTER),
@@ -1566,7 +1559,7 @@ const DECLARED_INDEX: u16 = 40;
 /// A stream that declares one `moNodeName_c` object and then tags an object of
 /// it `deficit` indices above the index its declaration took.
 fn name_declared_below_its_tag(deficit: u16) -> Vec<u8> {
-    let mut rest = declaration_bytes(NODE_NAME);
+    let mut rest = declaration(NODE_NAME);
     rest.extend(cstring("A"));
     rest.extend_from_slice(&(0x8000 | (DECLARED_INDEX + deficit)).to_le_bytes());
     rest.extend(cstring("A"));
@@ -1610,9 +1603,9 @@ fn a_class_tag_more_than_four_indices_above_its_declaration_stops() {
 
 #[test]
 fn a_class_tag_that_two_declared_classes_state_the_body_opening_of_stops() {
-    let mut rest = declaration_bytes(NODE_NAME);
+    let mut rest = declaration(NODE_NAME);
     rest.extend(cstring("A"));
-    rest.extend(declaration_bytes(NODE_NAME));
+    rest.extend(declaration(NODE_NAME));
     rest.extend(cstring("A"));
     rest.extend_from_slice(&(0x8000 | (DECLARED_INDEX + 3)).to_le_bytes());
     rest.extend(cstring("A"));
@@ -1630,7 +1623,7 @@ fn a_class_tag_that_two_declared_classes_state_the_body_opening_of_stops() {
 #[test]
 fn a_walk_that_tests_a_candidate_opening_count_reads_no_such_class() {
     let mut bytes = vec![0_u8; crate::archive::COMPOUND_OPENING_LEN];
-    bytes.extend(declaration_bytes(NODE_NAME));
+    bytes.extend(declaration(NODE_NAME));
     bytes.extend(cstring("A"));
     bytes.extend_from_slice(&(0x8000 | (DECLARED_INDEX + 1)).to_le_bytes());
     bytes.extend(cstring("A"));

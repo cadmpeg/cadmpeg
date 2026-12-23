@@ -4,10 +4,6 @@
 //! Helpers hand-build `.prt` byte images and embedded-stream payloads. They
 //! construct raw bytes only; no native record type crosses in here.
 
-use super::test_bytes::put_f64;
-use super::test_bytes::put_ref;
-use super::test_bytes::put_vec3;
-use super::test_bytes::record;
 use super::test_bytes::zlib_compress;
 use super::test_bytes::MAGIC;
 use super::test_om::composed_feature_history_inputs;
@@ -15,7 +11,11 @@ use super::test_om::composed_feature_history_payload;
 use super::test_om::indexed_om_section;
 use super::test_om::size_framed_om_section;
 use super::test_streams::partition_stream;
-use super::test_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::put_f64;
+use cadmpeg_parasolid::test_support::fixed_streams::put_ref;
+use cadmpeg_parasolid::test_support::fixed_streams::put_vec3;
+use cadmpeg_parasolid::test_support::fixed_streams::record;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
 /// A `.prt` image whose single feature-history section and companion offset
 /// store drive the feature-history arena families that no other golden reaches:
@@ -218,7 +218,7 @@ pub(crate) fn prt_with_size_framed_om_section() -> Vec<u8> {
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)])
 }
 
-/// `stream`, a [`super::test_streams::topology_partition_stream`], with every
+/// `stream`, a [`cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream`], with every
 /// record identity and every reference to a record moved past 32767 into the
 /// four-byte pointer cell.
 pub(crate) fn large_xmt_headers(stream: &[u8]) -> Vec<u8> {

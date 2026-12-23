@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::records::entity_head;
 use std::collections::HashSet;
 
 use cadmpeg_asm::history::EntityChange;
@@ -16,19 +17,8 @@ fn record(name: &str, tokens: Vec<Token>) -> Record {
     }
 }
 
-/// The five common attribute fields of an attribute record.
-fn common() -> Vec<Token> {
-    vec![
-        Token::Ref(-1),
-        Token::Long(-1),
-        Token::Ref(-1),
-        Token::Ref(-1),
-        Token::Ref(1),
-    ]
-}
-
 fn attrib(name: &str) -> Record {
-    let mut tokens = common();
+    let mut tokens = entity_head(1);
     tokens.push(Token::Long(38));
     record(name, tokens)
 }

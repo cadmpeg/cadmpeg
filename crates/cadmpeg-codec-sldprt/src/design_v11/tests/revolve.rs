@@ -2,6 +2,7 @@
 //! Revolves: the profile sketch, the axis picked as a line of that sketch, the
 //! angle, and the boolean.
 
+use crate::test_support::design;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::{AxisValue, InputReference, InputRole, Relation, Subject};
@@ -21,7 +22,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use super::{
-    assert_no_design_findings, feature_named, noted, objects, part_with_history, timeline_feature,
+    assert_no_design_findings, noted, objects, part_with_history, timeline_feature,
     typed_timeline_with_read,
 };
 use crate::design_v11::parameters::Entries;
@@ -357,7 +358,7 @@ impl Part {
     }
 
     fn feature(&self, name: &str) -> &str {
-        feature_named(&self.ir, name).id.as_str()
+        design::feature(&self.ir, name).id.as_str()
     }
 }
 

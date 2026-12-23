@@ -10,13 +10,13 @@ use cadmpeg_parasolid::xt::topology::{FaceLoopFailure, Graph, Node};
 use std::io::Cursor;
 
 use crate::loss::NxLossCode;
-use crate::test_support::test_bytes::{put_f64, put_ref, record};
 use crate::test_support::test_deltas::partnered_trimmed_topology_partition_stream;
 use crate::test_support::test_prt::prt_with_partition;
-use crate::test_support::test_streams::charted_intersection_with_edge_endpoint_witnesses_stream;
-use crate::test_support::test_streams::offset_surface_topology_partition_stream;
-use crate::test_support::test_streams::topology_partition_stream;
 use crate::NxCodec;
+use cadmpeg_parasolid::test_support::fixed_streams::charted_intersection_with_edge_endpoint_witnesses_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::{put_f64, put_ref, record};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 
 mod give_ups;
@@ -379,7 +379,7 @@ fn body_node_ids_omit_the_vertex_loop_vertex_that_emission_omits() {
     assert!(expected.remove(&vertex_id));
 
     let mut unresolved = resolved;
-    crate::test_support::test_bytes::put_ref(&mut unresolved, apex + 16, 99);
+    cadmpeg_parasolid::test_support::fixed_streams::put_ref(&mut unresolved, apex + 16, 99);
     let graph = Graph::parse(&unresolved, &ParasolidFixedLayout);
     assert!(graph.get(NodeKind::Vertex, 40).is_some());
     let unresolved_ids = stream_body_node_ids(&graph).expect("body node ids");

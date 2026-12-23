@@ -2,6 +2,7 @@
 //! Assembly visibility, marker omissions, and component-scoped STEP imports.
 
 use super::*;
+use crate::test_support::solidcraft_cli;
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
@@ -255,7 +256,7 @@ fn check_live_instances(name: &str, report: &Value) {
 }
 
 fn eval_saved_json(name: &str, document: &Value) -> Option<Value> {
-    let cli = solidcraft_cli_path()?;
+    let cli = solidcraft_cli()?;
     let pid = std::process::id();
     let source = std::env::temp_dir().join(format!("solidcraft-{name}-{pid}.json"));
     let saved = std::env::temp_dir().join(format!("solidcraft-{name}-saved-{pid}.json"));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use crate::test_support::design::operation;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -53,19 +54,6 @@ fn assert_native_dimensions(ir: &cadmpeg_ir::CadIr, name: &str, expected: &[(&st
     for &(key, value) in expected {
         assert_eq!(record.parameters.get(key).map(String::as_str), Some(value));
     }
-}
-
-fn operation<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::feature::FeatureOperation {
-    &ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-        .definition
-        .operation
 }
 
 fn assert_parameter(

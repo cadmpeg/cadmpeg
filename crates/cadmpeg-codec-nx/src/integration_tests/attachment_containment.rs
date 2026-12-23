@@ -17,8 +17,8 @@ use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_prt::{
     composed_feature_history_prt, prt_with_arrangements, prt_with_named_payloads,
 };
-use crate::test_support::test_streams::topology_partition_stream;
 use crate::NxCodec;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
 const INJECTED_MESSAGE: &str = "injected attachment failure";
 

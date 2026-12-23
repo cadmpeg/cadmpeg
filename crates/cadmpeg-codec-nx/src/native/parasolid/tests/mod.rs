@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_bytes::put_ref;
 use crate::test_support::test_prt::prt_with_partition;
-use crate::test_support::test_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::put_ref;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
 use std::io::Cursor;
 

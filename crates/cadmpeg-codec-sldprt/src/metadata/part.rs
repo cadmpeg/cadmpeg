@@ -65,25 +65,19 @@ pub(crate) fn parse(bytes: &[u8]) -> Root {
 #[cfg(test)]
 mod tests {
     use super::{parse, Root};
-
-    fn declaration(name: &[u8]) -> Vec<u8> {
-        let mut bytes = vec![255, 255, 1, 0];
-        bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
-        bytes.extend(name);
-        bytes
-    }
+    use crate::test_support::carchive::declaration;
 
     #[test]
     fn root_forms_require_their_complete_scalar_prefix_and_successor_declaration() {
         for words in [vec![0u32], vec![15], vec![0, 0, 0], vec![29, 0, 37]] {
-            let mut bytes = declaration(b"moPart_c");
+            let mut bytes = declaration("moPart_c");
             for word in &words {
                 bytes.extend(word.to_le_bytes());
             }
             bytes.extend(declaration(if words.len() == 1 {
-                b"moHeader_c"
+                "moHeader_c"
             } else {
-                b"moNodeName_c"
+                "moNodeName_c"
             }));
             let Root::Supported(prefix) = parse(&bytes) else {
                 panic!("complete root")
@@ -93,7 +87,7 @@ mod tests {
             for end in 0..bytes.len() {
                 assert!(!matches!(parse(&bytes[..end]), Root::Supported(_)), "{end}");
             }
-            let mut embedded = declaration(b"AuthoredOpaque_c");
+            let mut embedded = declaration("AuthoredOpaque_c");
             embedded.extend(&bytes);
             assert_eq!(parse(&embedded), Root::Absent);
             let mut unsupported = bytes.clone();

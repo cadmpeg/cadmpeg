@@ -10,6 +10,7 @@ mod edges;
 mod body_targets;
 mod family_assemblies;
 
+use cadmpeg_test_support::detection::confidence;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
@@ -29,19 +30,10 @@ const MODELLER_ANGULAR_RADIANS: f64 = 1.0e-11;
 /// The null real of the kernel's binary encoding.
 const NULL_REAL: f64 = -3.14158e13;
 
-fn detect(bytes: &[u8]) -> Confidence {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
-    let confidence = SolidEdgeCodec.detect(&ctx, root).unwrap();
-    ctx.finish_session().unwrap();
-    confidence
-}
-
 #[test]
 fn family_directory_signature_detects_solid_edge() {
     let bytes = test_support::compound_with("FamilyInfo", "FOAPublishData", test_support::FAMILY);
-    assert_eq!(detect(&bytes), Confidence::High);
+    assert_eq!(confidence(&SolidEdgeCodec, &bytes), Confidence::High);
 }
 
 #[test]
@@ -52,7 +44,11 @@ fn every_document_class_with_its_entries_is_detected() {
         test_support::ASSEMBLY,
     ] {
         let bytes = test_support::compound_with("PSMroots", "JSitesList", class);
-        assert_eq!(detect(&bytes), Confidence::High, "{class:?}");
+        assert_eq!(
+            confidence(&SolidEdgeCodec, &bytes),
+            Confidence::High,
+            "{class:?}"
+        );
     }
 }
 
@@ -60,7 +56,11 @@ fn every_document_class_with_its_entries_is_detected() {
 fn unlisted_root_class_is_rejected_with_solid_edge_entries() {
     for (first, second) in [("PSMroots", "JSitesList"), ("FamilyInfo", "FOAPublishData")] {
         let bytes = test_support::compound_with(first, second, test_support::OTHER);
-        assert_eq!(detect(&bytes), Confidence::No, "{first}");
+        assert_eq!(
+            confidence(&SolidEdgeCodec, &bytes),
+            Confidence::No,
+            "{first}"
+        );
         assert!(SolidEdgeCodec
             .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
             .is_err());
@@ -74,14 +74,14 @@ fn unlisted_root_class_is_rejected_with_solid_edge_entries() {
 fn root_class_of_the_other_form_is_rejected() {
     let document = test_support::compound_with("PSMroots", "JSitesList", test_support::FAMILY);
     let family = test_support::compound_with("FamilyInfo", "FOAPublishData", test_support::PART);
-    assert_eq!(detect(&document), Confidence::No);
-    assert_eq!(detect(&family), Confidence::No);
+    assert_eq!(confidence(&SolidEdgeCodec, &document), Confidence::No);
+    assert_eq!(confidence(&SolidEdgeCodec, &family), Confidence::No);
 }
 
 #[test]
 fn entry_names_compare_without_regard_to_case_through_decode_and_inspect() {
     let bytes = test_support::compound_with("psmROOTS", "jsitesLIST", test_support::ASSEMBLY);
-    assert_eq!(detect(&bytes), Confidence::High);
+    assert_eq!(confidence(&SolidEdgeCodec, &bytes), Confidence::High);
     let summary = SolidEdgeCodec
         .inspect(&mut Cursor::new(bytes.clone()), &InspectOptions::default())
         .unwrap();
@@ -113,7 +113,11 @@ fn incomplete_directory_signatures_are_rejected() {
         ("PSMroots", "FamilyInfo"),
     ] {
         let bytes = test_support::compound_with(pair.0, pair.1, test_support::PART);
-        assert_eq!(detect(&bytes), Confidence::No, "{pair:?}");
+        assert_eq!(
+            confidence(&SolidEdgeCodec, &bytes),
+            Confidence::No,
+            "{pair:?}"
+        );
     }
 }
 

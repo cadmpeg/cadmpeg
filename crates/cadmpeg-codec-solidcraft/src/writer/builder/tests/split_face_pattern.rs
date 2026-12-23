@@ -2,6 +2,7 @@
 //! Regressions for nested split-face names, emitted plane frames, and body lineage.
 
 use super::*;
+use crate::test_support::solidcraft_cli;
 
 fn yz_origin() -> PickTarget {
     PickTarget::Principal {
@@ -134,7 +135,7 @@ fn attach_sketch(ir: &mut CadIr, name: &str, face: TopoName, at: [f64; 3]) {
 }
 
 fn model_face_names(label: &str, document: &Value) -> Option<Vec<(String, [f64; 3])>> {
-    let cli = solidcraft_cli_path()?;
+    let cli = solidcraft_cli()?;
     let path = std::env::temp_dir().join(format!("solidcraft-{label}-{}.sc", std::process::id()));
     let script = std::env::temp_dir().join(format!(
         "solidcraft-{label}-script-{}.json",

@@ -2,6 +2,7 @@
 //! Faces whose loops the writer moves by whole turns of a periodic parameter
 //! into one window of a turn.
 
+use cadmpeg_test_support::model::{push_edge, push_vertex};
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -58,7 +59,7 @@ fn rectangle_loop(
     let corner = |u: usize, v: usize| format!("{key}-{u}{v}");
     for (i, u) in us.into_iter().enumerate() {
         for (j, v) in vs.into_iter().enumerate() {
-            sheet.vertex(&corner(i, j), (chart.point)(u, v));
+            push_vertex(&mut sheet.ir, &corner(i, j), (chart.point)(u, v));
         }
     }
     let sides = [
@@ -74,7 +75,13 @@ fn rectangle_loop(
             ((chart.along_v)(from[0]), vs)
         };
         let ends = ends.map(|(u, v)| corner(u, v));
-        sheet.edge(&format!("{key}-{side}"), curve, range, [&ends[0], &ends[1]]);
+        push_edge(
+            &mut sheet.ir,
+            &format!("{key}-{side}"),
+            curve,
+            range,
+            [&ends[0], &ends[1]],
+        );
     }
     let ring = if hole {
         [
@@ -192,8 +199,14 @@ const BAND_HOLES: [(&str, [[f64; 2]; 2]); 2] = [
 fn cylinder_band_with_holes(keys: [&str; 4]) -> CadIr {
     let mut sheet = cylinder_sheet();
     for (key, height) in [("lower", 0.0), ("upper", BAND_HEIGHT)] {
-        sheet.vertex(key, (CYLINDER.point)(0.0, height));
-        sheet.edge(key, (CYLINDER.along_u)(height), [0.0, TAU], [key, key]);
+        push_vertex(&mut sheet.ir, key, (CYLINDER.point)(0.0, height));
+        push_edge(
+            &mut sheet.ir,
+            key,
+            (CYLINDER.along_u)(height),
+            [0.0, TAU],
+            [key, key],
+        );
     }
     let lower = parameter_line(&mut sheet.ir, "lower", [0.0, 0.0], [1.0, 0.0], TAU);
     let upper = parameter_line(&mut sheet.ir, "upper", [TAU, BAND_HEIGHT], [-1.0, 0.0], TAU);
@@ -355,8 +368,14 @@ fn torus_parallel_band(
 ) -> CadIr {
     let mut sheet = torus_sheet();
     for (key, v) in [("lower", low), ("upper", high)] {
-        sheet.vertex(key, (TORUS.point)(0.0, v));
-        sheet.edge(key, (TORUS.along_u)(v), [0.0, TAU], [key, key]);
+        push_vertex(&mut sheet.ir, key, (TORUS.point)(0.0, v));
+        push_edge(
+            &mut sheet.ir,
+            key,
+            (TORUS.along_u)(v),
+            [0.0, TAU],
+            [key, key],
+        );
     }
     let lower = parameter_line(&mut sheet.ir, "lower", [0.0, low], [1.0, 0.0], TAU);
     let upper = parameter_line(&mut sheet.ir, "upper", [TAU, high], [-1.0, 0.0], TAU);
@@ -382,8 +401,14 @@ fn torus_parallel_band(
 fn torus_meridian_band([low, high]: [f64; 2], hole: [[f64; 2]; 2], classified: bool) -> CadIr {
     let mut sheet = torus_sheet();
     for (key, u) in [("lower", low), ("upper", high)] {
-        sheet.vertex(key, (TORUS.point)(u, 0.0));
-        sheet.edge(key, (TORUS.along_v)(u), [0.0, TAU], [key, key]);
+        push_vertex(&mut sheet.ir, key, (TORUS.point)(u, 0.0));
+        push_edge(
+            &mut sheet.ir,
+            key,
+            (TORUS.along_v)(u),
+            [0.0, TAU],
+            [key, key],
+        );
     }
     let lower = parameter_line(&mut sheet.ir, "lower", [low, TAU], [0.0, -1.0], TAU);
     let upper = parameter_line(&mut sheet.ir, "upper", [high, 0.0], [0.0, 1.0], TAU);
@@ -642,8 +667,9 @@ fn cylinder_band(
         .into_iter()
         .zip(starts)
     {
-        sheet.vertex(key, (CYLINDER.point)(start, height));
-        sheet.edge(
+        push_vertex(&mut sheet.ir, key, (CYLINDER.point)(start, height));
+        push_edge(
+            &mut sheet.ir,
             key,
             (CYLINDER.along_u)(height),
             [start, start + TAU],
@@ -1219,7 +1245,11 @@ fn a_band_whose_b_spline_comes_back_near_the_seam_cut_cuts_the_circle_there() {
 /// loop.
 fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
     for (position, [u, v]) in points.iter().enumerate() {
-        sheet.vertex(&format!("{key}-{position}"), (CYLINDER.point)(*u, *v));
+        push_vertex(
+            &mut sheet.ir,
+            &format!("{key}-{position}"),
+            (CYLINDER.point)(*u, *v),
+        );
     }
     let mut coedges = Vec::new();
     for position in 0..points.len() {
@@ -1242,7 +1272,7 @@ fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
         } else {
             ([to_t, from_t], [&ends[1], &ends[0]], Sense::Reversed)
         };
-        sheet.edge(&name, curve, range, ends.map(String::as_str));
+        push_edge(&mut sheet.ir, &name, curve, range, ends.map(String::as_str));
         let length = (to[0] - from[0]).hypot(to[1] - from[1]);
         let pcurve = parameter_line(
             &mut sheet.ir,
@@ -1276,8 +1306,9 @@ fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
 fn ring_band(lower: &[[f64; 2]], hole: Option<[[f64; 2]; 2]>, classified: bool) -> CadIr {
     let mut sheet = cylinder_sheet();
     let lower = ring_through(&mut sheet, "ring", lower);
-    sheet.vertex("upper", (CYLINDER.point)(0.0, BAND_HEIGHT));
-    sheet.edge(
+    push_vertex(&mut sheet.ir, "upper", (CYLINDER.point)(0.0, BAND_HEIGHT));
+    push_edge(
+        &mut sheet.ir,
         "upper",
         (CYLINDER.along_u)(BAND_HEIGHT),
         [0.0, TAU],

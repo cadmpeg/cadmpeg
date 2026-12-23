@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::design::feature;
+use crate::test_support::design::owned_parameter;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
@@ -12,7 +14,7 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
@@ -188,29 +190,6 @@ fn set(ir: &mut CadIr, parameter: &ParameterId, value: f64, symbol: UnitSymbol) 
             },
         )
         .unwrap();
-}
-
-fn feature<'a>(ir: &'a CadIr, name: &str) -> &'a Feature {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-}
-
-fn parameter<'a>(ir: &'a CadIr, owner: &str, name: &str) -> &'a DesignParameter {
-    let owner = ParameterOwner::Feature(feature(ir, owner).id.clone());
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter.owner.as_ref() == Some(&owner)
-                && parameter
-                    .name
-                    .as_ref()
-                    .is_some_and(|stated| *stated == name)
-        })
-        .unwrap()
 }
 
 fn number(parameter: &DesignParameter) -> f64 {
@@ -465,7 +444,7 @@ fn a_rename_of_a_sketch_feature_is_written() {
 fn an_edit_of_a_parameter_without_a_bound_scalar_is_written() {
     let source = specimen("corpus/sldprt/Pair2/extrude_start_offset_flip.SLDPRT");
     let mut ir = source.ir().clone();
-    let offset = parameter(&ir, "Boss-Extrude1", "D19").clone();
+    let offset = owned_parameter(&ir, "Boss-Extrude1", "D19").clone();
     assert_eq!(offset.native_ref, None);
     set(&mut ir, &offset.id, number(&offset) + 1.0, UnitSymbol::Mm);
     carried(&ir, &source);
@@ -530,7 +509,7 @@ fn an_unread_expression_is_not_written() {
     let source = part(
         r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
     );
-    let depth = parameter(source.ir(), "Boss", "Depth").id.clone();
+    let depth = owned_parameter(source.ir(), "Boss", "Depth").id.clone();
     for (tokens, unplaced) in [
         (Vec::new(), Vec::new()),
         (
@@ -571,7 +550,7 @@ fn an_unread_expression_is_not_written() {
 fn a_configuration_rename_beside_a_manifest_is_named() {
     let source = specimen("corpus/sldprt/Pair1/plane_front_blind.SLDPRT");
     let mut ir = source.ir().clone();
-    let depth = parameter(&ir, "Boss-Extrude1", "D1").id.clone();
+    let depth = owned_parameter(&ir, "Boss-Extrude1", "D1").id.clone();
     set(&mut ir, &depth, 12.0, UnitSymbol::Mm);
     let edited = ir.clone();
     ir.design.configurations[0].name = Some(nonblank_literal!("Renamed"));
@@ -649,7 +628,7 @@ fn edits_its_driver(source: &DecodeResult) {
     let (report, bytes) = write(&ir, source.source_fidelity());
     assert_eq!(dropped(&report), Vec::<&str>::new());
     let written = decode(bytes);
-    let depth = parameter(written.ir(), "Boss", "Depth");
+    let depth = owned_parameter(written.ir(), "Boss", "Depth");
     assert!((number(depth) - 12.0).abs() < EPS_VALUE, "{depth:?}");
     let native = crate::test_support::native::sldprt_native(written.ir());
     let record = &native.feature_histories[0].features[1];
@@ -664,8 +643,8 @@ fn a_size_edited_to_an_expression_stays_the_operand_of_its_feature() {
         r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7" EndCondition="Blind"><Dimension Name="Depth">8mm</Dimension></Extrusion><Fillet Name="Round" Type="Fillet" id="8"><Dimension Name="D1">2mm</Dimension></Fillet></Keywords>"#,
     );
     let mut ir = source.ir().clone();
-    let depth = parameter(&ir, "Boss", "Depth").id.clone();
-    let radius = parameter(&ir, "Round", "D1").id.clone();
+    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
+    let radius = owned_parameter(&ir, "Round", "D1").id.clone();
     let edited = ir.design.parameters.iter_mut();
     let edited = edited
         .filter(|parameter| parameter.id == radius)
@@ -686,7 +665,7 @@ fn a_size_edited_to_an_expression_stays_the_operand_of_its_feature() {
     let (report, bytes) = write(&ir, source.source_fidelity());
     assert_eq!(dropped(&report), Vec::<&str>::new());
     let written = decode(bytes);
-    let radius = &parameter(written.ir(), "Round", "D1").id;
+    let radius = &owned_parameter(written.ir(), "Round", "D1").id;
     let FeatureOperation::Fillet(fillet) = &feature(written.ir(), "Round").definition.operation
     else {
         panic!("the feature stays a fillet");
@@ -704,12 +683,12 @@ fn a_full_revolve_made_partial_is_written() {
         r#"<Keywords><Revolve Name="Turn" Type="Revolve" id="7"><Dimension Name="D1">360°</Dimension></Revolve></Keywords>"#,
     );
     let mut ir = source.ir().clone();
-    let angle = parameter(&ir, "Turn", "D1").id.clone();
+    let angle = owned_parameter(&ir, "Turn", "D1").id.clone();
     set(&mut ir, &angle, 172.0, UnitSymbol::Deg);
     let (report, bytes) = write(&ir, source.source_fidelity());
     assert_eq!(dropped(&report), Vec::<&str>::new());
     let written = decode(bytes);
-    let read = number(parameter(written.ir(), "Turn", "D1"));
+    let read = number(owned_parameter(written.ir(), "Turn", "D1"));
     assert!((read - 172f64.to_radians()).abs() < EPS_ANGLE, "{read}");
     let turn = feature(written.ir(), "Turn");
     let FeatureOperation::Revolve(revolve) = &turn.definition.operation else {
@@ -726,10 +705,10 @@ fn an_edited_value_is_stated_in_the_unit_of_the_edit() {
         r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">1.5in</Dimension></Extrusion></Keywords>"#,
     );
     let mut ir = source.ir().clone();
-    let depth = parameter(&ir, "Boss", "Depth").id.clone();
+    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
     set(&mut ir, &depth, 2.0, UnitSymbol::In);
     let (_, written) = carried(&ir, &source);
-    assert!((number(parameter(written.ir(), "Boss", "Depth")) - 50.8).abs() < EPS_VALUE);
+    assert!((number(owned_parameter(written.ir(), "Boss", "Depth")) - 50.8).abs() < EPS_VALUE);
     let native = crate::test_support::native::sldprt_native(written.ir());
     assert_eq!(
         native.feature_histories[0].features[0].parameters["Depth"],
@@ -745,7 +724,7 @@ fn an_edited_value_keeps_the_display_sign_of_its_record() {
     );
     let mut ir = source.ir().clone();
     for (name, value) in [("Radius", 2.0), ("Diameter", 4.0)] {
-        let id = parameter(&ir, "Sketch1", name).id.clone();
+        let id = owned_parameter(&ir, "Sketch1", name).id.clone();
         set(&mut ir, &id, value, UnitSymbol::Mm);
     }
     let (_, written) = carried(&ir, &source);
@@ -763,7 +742,7 @@ fn an_edit_without_a_stored_record_is_named_beside_a_written_one() {
         r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
     );
     let mut ir = source.ir().clone();
-    let depth = parameter(&ir, "Boss", "Depth").id.clone();
+    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
     set(&mut ir, &depth, 20.0, UnitSymbol::Mm);
     ir.design
         .parameters
@@ -779,7 +758,7 @@ fn an_edit_without_a_stored_record_is_named_beside_a_written_one() {
         "{messages:?}"
     );
     let written = decode(bytes);
-    assert!((number(parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < EPS_VALUE);
+    assert!((number(owned_parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < EPS_VALUE);
 }
 
 /// A native edit is written where no design edit writes the same field, and
@@ -797,7 +776,7 @@ fn a_design_edit_precedes_a_native_edit_of_the_same_field() {
                 .insert(cadmpeg_core::nonblank_literal!("Depth"), "7mm".into());
         }
     });
-    let depth = parameter(&ir, "Boss", "Depth").id.clone();
+    let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
     set(&mut ir, &depth, 20.0, UnitSymbol::Mm);
     let (report, bytes) = write(&ir, source.source_fidelity());
     assert!(
@@ -806,8 +785,8 @@ fn a_design_edit_precedes_a_native_edit_of_the_same_field() {
         report.losses
     );
     let written = decode(bytes);
-    assert!((number(parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < EPS_VALUE);
-    assert!((number(parameter(written.ir(), "Tab", "Depth")) - 7.0).abs() < EPS_VALUE);
+    assert!((number(owned_parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < EPS_VALUE);
+    assert!((number(owned_parameter(written.ir(), "Tab", "Depth")) - 7.0).abs() < EPS_VALUE);
 }
 
 /// A configuration rename reaches the record of the configuration, and the

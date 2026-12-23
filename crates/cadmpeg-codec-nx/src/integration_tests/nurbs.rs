@@ -5,8 +5,8 @@
 
 use cadmpeg_parasolid::xt::topology::Graph;
 
-use crate::test_support::test_bytes::{put_f64, put_ref, record};
-use crate::test_support::test_deltas::bspline_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::{put_f64, put_ref, record};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 
 fn dimension_four_rational_curve_stream(weights: [f64; 2]) -> Vec<u8> {

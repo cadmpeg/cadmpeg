@@ -256,3 +256,11 @@ pub(crate) fn parasolid_record(description: &str, user_fields: u32) -> Vec<u8> {
     bytes.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
     bytes
 }
+
+/// A counted UTF-16 name behind the name marker.
+pub(crate) fn name(text: &str) -> Vec<u8> {
+    let mut out = crate::placement::NAME_MARKER.to_vec();
+    out.push(u8::try_from(text.encode_utf16().count()).unwrap());
+    out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    out
+}

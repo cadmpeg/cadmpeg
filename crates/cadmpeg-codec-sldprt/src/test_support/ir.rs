@@ -266,20 +266,6 @@ pub(crate) fn translate_model(ir: &mut cadmpeg_ir::CadIr, t: [f64; 3]) {
     }
 }
 
-pub(crate) fn source_less_cube() -> cadmpeg_ir::CadIr {
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.bodies[0].name = None;
-    ir.geometry
-        .faces
-        .iter_mut()
-        .for_each(|face| face.name = None);
-    ir.geometry
-        .edges
-        .iter_mut()
-        .for_each(|edge| edge.set_param_range(None));
-    ir
-}
-
 pub(crate) fn encode_decode_result(ir: &cadmpeg_ir::CadIr) -> cadmpeg_ir::codec::DecodeResult {
     let mut encoded = Vec::new();
     crate::test_support::plan_fixture_with_native_envelope(

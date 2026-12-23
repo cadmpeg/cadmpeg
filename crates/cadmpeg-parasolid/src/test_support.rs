@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hand-built Parasolid transmit-stream fixtures for unit and host-codec tests.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[cfg(test)]
 pub mod carrier;
+pub mod emitted_records;
+pub mod fixed_streams;
 pub mod intersection;
 pub mod mesh;
 pub mod owned_deltas;
-#[cfg(test)]
 pub mod parasolid;
 pub mod pcurve;
 pub mod polyline;
@@ -59,8 +62,8 @@ impl<T, E: fmt::Debug> Stated<T> for Result<T, E> {
 }
 
 /// Encode one stream-local identity in its variable-width wire form.
-#[cfg(test)]
-pub(crate) fn encoded_xmt(value: u32) -> Vec<u8> {
+#[must_use]
+pub fn encoded_xmt(value: u32) -> Vec<u8> {
     let mut out = Vec::new();
     crate::pointer::write(&mut out, value).expect("fixture pointer is in range");
     out

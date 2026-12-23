@@ -1,18 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::parasolid::ParasolidOffsetSurfaceRecord;
-use crate::test_support::test_bytes::put_ref;
-use crate::test_support::test_deltas::trimmed_topology_partition_stream;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_prt::prt_with_streams;
-use crate::test_support::test_streams::blend_bound_charted_intersection_curve_stream;
-use crate::test_support::test_streams::blend_surface_topology_partition_stream;
-use crate::test_support::test_streams::charted_intersection_curve_topology_partition_stream;
-use crate::test_support::test_streams::deltas_intersection_curve_stream;
 use crate::test_support::test_streams::intersection_curve_topology_partition_stream;
-use crate::test_support::test_streams::offset_surface_topology_partition_stream;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
-use crate::test_support::test_streams::topology_partition_stream;
 use crate::NxCodec;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::Codec;
@@ -23,6 +15,14 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::report::loss::LossCategory;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_bound_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::charted_intersection_curve_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::deltas_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::put_ref;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::trimmed_topology_partition_stream;
 use cadmpeg_parasolid::xmt::XmtTarget;
 use cadmpeg_parasolid::xt::carrier::intersection::{
     BlendBoundFraming, ChartPointLayout, SupportUvFraming, TermUseFraming,

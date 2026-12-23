@@ -2,19 +2,8 @@ use super::handle_prefix;
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::dimension::refdimhandle;
 use crate::carchive::rules::rule;
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_object;
-
-/// A new-class declaration of `name`, whose object follows.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 1, 0];
-    bytes.extend_from_slice(
-        &u16::try_from(name.len())
-            .expect("name fits u16")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
-}
 
 /// The body of a `moRefDim2E_c` object with `zeros` zero bytes before its first f64 `1`.
 fn dimension_body(first: u32, second: u32, zeros: usize) -> Vec<u8> {

@@ -6,8 +6,8 @@ use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::test_support::test_streams::prt_with_ext11_intersection;
-use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use cadmpeg_parasolid::xt::carrier::support_uv::SerializedSupportUv;
 
 use std::collections::BTreeSet;

@@ -356,7 +356,7 @@ fn boundary_edges_have_a_named_shell_loss() {
 
 #[test]
 fn planar_projection_measures_normal_distance() {
-    let ir = crate::test_support::ir::source_less_cube();
+    let ir = cadmpeg_test_support::solids::source_less_cube();
     let index = ModelIndex::build(&ir);
     let face = ir.geometry.faces.first().expect("cube face");
     let jet = eval::model_surface_partials_by_id(
@@ -379,7 +379,7 @@ fn periodic_edge_range_crosses_the_parameter_seam() {
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::Vector3;
-    let mut ir = crate::test_support::ir::source_less_cube();
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
     let edge = ir.geometry.edges[0].clone();
     let curve = ir
         .geometry

@@ -2,9 +2,7 @@
 //! Support-UV completion is a function of each lane's own inputs.
 
 use crate::test_support::test_streams::{
-    prt_with_ext11_intersection,
-    two_support_charted_intersection_curve_stream_with_second_plane_axis,
-    two_support_ext11_charted_intersection_curve_stream,
+    prt_with_ext11_intersection, two_support_ext11_charted_intersection_curve_stream,
 };
 use crate::NxCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -14,6 +12,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_parasolid::xt::carrier::support_uv::{complete_support_uv, SerializedSupportUv};
 use cadmpeg_test_support::{edit, EditableDecodeResult};

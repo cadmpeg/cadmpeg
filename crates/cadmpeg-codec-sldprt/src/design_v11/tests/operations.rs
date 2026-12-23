@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::design;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::{component_face, record_id};
 use cadmpeg_ir::design::construction::InputReference;
@@ -1192,7 +1193,7 @@ fn the_line_that_the_axis_reference_names_is_read() {
     let part = crate::test_support::nist::ftc_06();
     let exactness = part.source_fidelity().annotations.exactness();
     for name in ["Revolve1", "Revolve2"] {
-        let feature = super::feature_named(part.ir(), name);
+        let feature = design::feature(part.ir(), name);
         let Operation::Revolve(revolve) = &feature.definition.operation else {
             panic!("{name} is no revolve");
         };

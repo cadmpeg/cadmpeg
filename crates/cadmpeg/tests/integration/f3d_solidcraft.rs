@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #[cfg(feature = "step")]
+use cadmpeg_test_support::solidcraft;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::io::{Cursor, Read, Write};
@@ -1176,24 +1177,6 @@ fn json_design(path: &Path) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 
-fn design_feature<'a>(design: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
-    design["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|feature| feature["name"] == name)
-        .unwrap_or_else(|| panic!("feature {name} in {design}"))
-}
-
-fn design_parameter<'a>(design: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
-    design["params"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap_or_else(|| panic!("parameter {name} in {design}"))
-}
-
 /// Converts `source` in `dir` to `solidcraft:json-v87` as `plain.sc`, and
 /// edits it with `set` to the same target as `edited.sc`.
 fn convert_and_edit(dir: &Path, source: &str, set: &str) {
@@ -1235,13 +1218,13 @@ fn edit_of_a_join_distance_keeps_both_target_bodies() {
     let plain = json_design(&dir.path().join("plain.sc"));
     let edited = json_design(&dir.path().join("edited.sc"));
     for design in [&plain, &edited] {
-        let extrude = design_feature(design, "Extrude3");
+        let extrude = solidcraft::feature(design, "Extrude3");
         assert_eq!(extrude["operation"], "join");
         assert_eq!(extrude["targets"], json!(["Body2", "Body1"]));
         assert_eq!(extrude["extent"]["distance"], "d9");
     }
-    assert_eq!(design_parameter(&plain, "d9")["expr"], "3 mm");
-    assert_eq!(design_parameter(&edited, "d9")["expr"], "4 mm");
+    assert_eq!(solidcraft::parameter(&plain, "d9")["expr"], "3 mm");
+    assert_eq!(solidcraft::parameter(&edited, "d9")["expr"], "4 mm");
 }
 
 /// The rebuilt edit output has the volume of the plain conversion rebuilt
@@ -1294,8 +1277,16 @@ fn edit_of_a_bound_box_length_writes_the_expression() {
     convert_and_edit(dir.path(), "block.sc", "w=30mm");
     for (file, expression) in [("plain.sc", "20 mm"), ("edited.sc", "30 mm")] {
         let design = json_design(&dir.path().join(file));
-        assert_eq!(design_feature(&design, "Box1")["length"], "w", "{file}");
-        assert_eq!(design_parameter(&design, "w")["expr"], expression, "{file}");
+        assert_eq!(
+            solidcraft::feature(&design, "Box1")["length"],
+            "w",
+            "{file}"
+        );
+        assert_eq!(
+            solidcraft::parameter(&design, "w")["expr"],
+            expression,
+            "{file}"
+        );
     }
 }
 

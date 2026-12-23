@@ -2,13 +2,11 @@
 //! Planar curve members of a sketch.
 
 use super::closed_square_inventory;
+use super::projection;
 use super::text_member::list_member;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::member_curve::tests::{curve_fixture, record, reference_fixture, Auxiliary};
-use crate::sketch::{project, SketchProjection as Projected};
 use crate::sketch::{PmDcSketchEntity, SketchInventory};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
 fn member_entity(ordinal: u32, bytes: &[u8]) -> PmDcSketchEntity {
     Located::new(
         record(bytes).expect("synthetic member curve"),
@@ -29,13 +27,6 @@ fn square_with_member(member: Option<Vec<u8>>) -> SketchInventory {
     inventory
 }
 
-fn projected(inventory: &SketchInventory) -> Projected {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    project(&ctx, inventory, &[]).expect("sketch projection")
-}
-
 fn members() -> Vec<Vec<u8>> {
     vec![
         reference_fixture(4, 5, Auxiliary::List),
@@ -49,7 +40,7 @@ fn members() -> Vec<Vec<u8>> {
 fn a_parsed_member_stays_native_and_the_sketch_closes() {
     for bytes in members() {
         let inventory = square_with_member(Some(bytes));
-        let projection = projected(&inventory);
+        let projection = projection(&inventory);
         assert_eq!(projection.reads.sketches.len(), 1);
         // The square profile is unaffected; the member adds no neutral geometry.
         assert_eq!(projection.reads.sketches[0].profiles.len(), 1);
@@ -66,7 +57,7 @@ fn a_parsed_member_stays_native_and_the_sketch_closes() {
 
 #[test]
 fn an_unparsed_member_keeps_the_sketch_open() {
-    let projection = projected(&square_with_member(None));
+    let projection = projection(&square_with_member(None));
     assert!(projection.reads.sketches.is_empty());
 }
 
@@ -98,7 +89,7 @@ fn unequal_weight_counts_keep_the_member_and_report_the_association_gap() {
         losses[0].code.local_code(),
         "sketch.member-curve-weights-native"
     );
-    let projection = projected(&inventory);
+    let projection = projection(&inventory);
     assert_eq!(projection.reads.sketches.len(), 1);
     assert_eq!(projection.reads.sketches[0].profiles.len(), 1);
     assert_eq!(projection.reads.entities.len(), 9);

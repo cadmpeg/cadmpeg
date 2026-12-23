@@ -2,7 +2,7 @@
 //! Base-schema node sequences whose node indices start past the small-index
 //! range.
 
-use super::sequence::{wide_sequence_of, F, NULL_REAL};
+use cadmpeg_parasolid::test_support::sequence::{wide_sequence_of, F, NULL_REAL};
 
 /// A triangular planar sheet whose every node index is `base` plus its
 /// offset: PLANE 100, FACE 10, LOOP 20, FINs 30–32, EDGEs 40–42 on LINEs

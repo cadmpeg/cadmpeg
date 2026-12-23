@@ -2482,6 +2482,7 @@ fn registry_texture_ids(attributes: &[MeshAttribute]) -> Result<Option<Vec<u32>>
 mod tests {
     use cadmpeg_core::convert::f32_from_f64;
     use cadmpeg_core::decode::u64_from_index;
+    use cadmpeg_test_support::bytes::uleb;
 
     use super::{
         decode_index_positions, decode_packed_direction, decode_triangles, protobuf_fields,
@@ -2647,29 +2648,16 @@ mod tests {
     const GUID: &str = "8a52d9b8-99b1-4a19-8409-c7c734298305";
     const MESH_GUID: &str = "f14c5fd0-4831-41dc-802d-145a4a5fb6bd";
 
-    fn varint(mut value: u64) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        loop {
-            let byte = u8::try_from(value & 0x7f).expect("seven bits");
-            value >>= 7;
-            if value == 0 {
-                bytes.push(byte);
-                return bytes;
-            }
-            bytes.push(byte | 0x80);
-        }
-    }
-
     fn bytes_field(field: u64, payload: &[u8]) -> Vec<u8> {
-        let mut bytes = varint(field << 3 | 2);
-        bytes.extend(varint(u64_from_index(payload.len())));
+        let mut bytes = uleb(field << 3 | 2);
+        bytes.extend(uleb(u64_from_index(payload.len())));
         bytes.extend_from_slice(payload);
         bytes
     }
 
     fn varint_field(field: u64, value: u64) -> Vec<u8> {
-        let mut bytes = varint(field << 3);
-        bytes.extend(varint(value));
+        let mut bytes = uleb(field << 3);
+        bytes.extend(uleb(value));
         bytes
     }
 

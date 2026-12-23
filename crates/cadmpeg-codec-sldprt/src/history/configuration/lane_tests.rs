@@ -113,8 +113,8 @@ fn configuration_lane_loss_uses_stored_ids_not_partition_indices() {
     );
 }
 
-#[test]
-fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
+/// A model that holds one plane surface and no body.
+fn model_with_one_surface() -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
         id: cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#model-surface")
@@ -129,6 +129,12 @@ fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
         )),
         source_object: None,
     });
+    ir
+}
+
+#[test]
+fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
+    let ir = model_with_one_surface();
 
     assert_eq!(
         configuration_surface_carriers(&ir, None),
@@ -138,20 +144,7 @@ fn unresolved_configuration_body_membership_reuses_model_surface_carriers() {
 
 #[test]
 fn resolved_empty_configuration_body_membership_has_no_surface_carriers() {
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#model-surface")
-            .expect("identity grammar"),
-        geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
+    let ir = model_with_one_surface();
 
     assert!(configuration_surface_carriers(&ir, Some(&[])).is_empty());
 }

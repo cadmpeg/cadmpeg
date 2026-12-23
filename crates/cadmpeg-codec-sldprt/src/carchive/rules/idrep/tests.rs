@@ -1,25 +1,14 @@
+use crate::test_support::carchive::inline_declaration;
 use crate::test_support::carchive::read_with;
 use crate::test_support::cstring;
 
 use crate::carchive::reader::{Ptr, Stop, V};
 
-/// A new-class declaration of `name` whose object follows.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0, 0];
-    bytes.extend_from_slice(
-        &u16::try_from(name.len())
-            .expect("name fits u16")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
-}
-
 /// A declared side-face identity and its declared `moFR_c` frame, up to the own bytes.
 fn side_face_identity_head() -> Vec<u8> {
-    let mut bytes = declaration("moSideFace3IntSurfIdRep_c");
+    let mut bytes = inline_declaration("moSideFace3IntSurfIdRep_c");
     bytes.extend_from_slice(&[0, 0]);
-    bytes.extend(declaration("moFR_c"));
+    bytes.extend(inline_declaration("moFR_c"));
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&7_u32.to_le_bytes());
     bytes.extend_from_slice(&11_u32.to_le_bytes());
@@ -173,9 +162,9 @@ fn an_ext_object_from_17000_ends_sixteen_bytes_after_its_configuration_name() {
 #[test]
 fn a_radiate_identity_holds_two_u32_after_its_frame() {
     for (kind, flag) in [(2_u32, 1_u32), (3, 0), (4, 0)] {
-        let mut bytes = declaration("moRadiateSurfIdRep_c");
+        let mut bytes = inline_declaration("moRadiateSurfIdRep_c");
         bytes.extend_from_slice(&[0, 0]);
-        bytes.extend(declaration("moFR_c"));
+        bytes.extend(inline_declaration("moFR_c"));
         bytes.extend_from_slice(&[0, 0]);
         bytes.extend_from_slice(&108_u32.to_le_bytes());
         bytes.extend_from_slice(&0x6b09_3ec4_u32.to_le_bytes());
@@ -191,9 +180,9 @@ fn a_radiate_identity_holds_two_u32_after_its_frame() {
 
 #[test]
 fn a_radiate_identity_cut_short_at_the_stream_end_stops_the_walk() {
-    let mut bytes = declaration("moRadiateSurfIdRep_c");
+    let mut bytes = inline_declaration("moRadiateSurfIdRep_c");
     bytes.extend_from_slice(&[0, 0]);
-    bytes.extend(declaration("moFR_c"));
+    bytes.extend(inline_declaration("moFR_c"));
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&[0; 8]);
     bytes.extend_from_slice(&[3, 0, 0, 0]);
@@ -205,9 +194,9 @@ fn a_radiate_identity_cut_short_at_the_stream_end_stops_the_walk() {
 #[test]
 fn a_corner_relief_identity_holds_three_u32_after_its_frame() {
     for own_words in [[0_u32, 0x41, 7], [0, 0x84, 6], [0, 3, 19]] {
-        let mut bytes = declaration("moCornerRelief3IntSurfIdRep_c");
+        let mut bytes = inline_declaration("moCornerRelief3IntSurfIdRep_c");
         bytes.extend_from_slice(&[0, 0]);
-        bytes.extend(declaration("moFR_c"));
+        bytes.extend(inline_declaration("moFR_c"));
         bytes.extend_from_slice(&[0, 0]);
         bytes.extend_from_slice(&5_u32.to_le_bytes());
         bytes.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
@@ -223,9 +212,9 @@ fn a_corner_relief_identity_holds_three_u32_after_its_frame() {
 
 #[test]
 fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
-    let mut bytes = declaration("moCornerRelief3IntSurfIdRep_c");
+    let mut bytes = inline_declaration("moCornerRelief3IntSurfIdRep_c");
     bytes.extend_from_slice(&[0, 0]);
-    bytes.extend(declaration("moFR_c"));
+    bytes.extend(inline_declaration("moFR_c"));
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&[0; 8]);
     bytes.extend_from_slice(&[0; 8]);
@@ -236,15 +225,15 @@ fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
 
 #[test]
 fn a_shell_identity_wraps_the_hop_of_the_face_it_offsets() {
-    let mut bytes = declaration("moShellSurfIdRep_c");
+    let mut bytes = inline_declaration("moShellSurfIdRep_c");
     bytes.extend_from_slice(&[0, 0]);
-    bytes.extend(declaration("moFR_c"));
+    bytes.extend(inline_declaration("moFR_c"));
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&7_u32.to_le_bytes());
     bytes.extend_from_slice(&11_u32.to_le_bytes());
-    bytes.extend(declaration("moSimpleSurfIdRep_c"));
+    bytes.extend(inline_declaration("moSimpleSurfIdRep_c"));
     bytes.extend_from_slice(&[0, 0]);
-    bytes.extend(declaration("moFR_c"));
+    bytes.extend(inline_declaration("moFR_c"));
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&8_u32.to_le_bytes());
     bytes.extend_from_slice(&12_u32.to_le_bytes());
@@ -257,15 +246,15 @@ fn a_shell_identity_wraps_the_hop_of_the_face_it_offsets() {
 fn a_circular_identity_can_end_with_a_short_zero_before_the_next_hop() {
     for class in ["moCirPatternSurfIdRep_c", "moCirPatternSurfIdRep2_c"] {
         for short in [false, true] {
-            let mut bytes = declaration(class);
+            let mut bytes = inline_declaration(class);
             bytes.extend([0; 2]);
-            bytes.extend(declaration("moFR_c"));
+            bytes.extend(inline_declaration("moFR_c"));
             bytes.extend([0; 10]);
             bytes.extend([0; 2]);
             bytes.extend(5_u32.to_le_bytes());
             bytes.extend(vec![0; if short { 2 } else { 4 }]);
             let end = bytes.len();
-            let mut next = declaration("moFromSktEntSurfIdRep_c");
+            let mut next = inline_declaration("moFromSktEntSurfIdRep_c");
             next[2] = 1;
             bytes.extend(next);
             read_with(&bytes, None, |reader| {
@@ -282,13 +271,13 @@ fn a_circular_identity_can_end_with_a_short_zero_before_the_next_hop() {
 /// A declared identity `class` with its declared `moFR_c` frame, then a
 /// declared side-face identity it wraps, then the wrapper's `tail` words.
 fn wrapping_identity(class: &str, tail: &[u32]) -> Vec<u8> {
-    let mut bytes = declaration(class);
+    let mut bytes = inline_declaration(class);
     bytes.extend_from_slice(&[0, 0]);
-    bytes.extend(declaration("moFR_c"));
+    bytes.extend(inline_declaration("moFR_c"));
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&7_u32.to_le_bytes());
     bytes.extend_from_slice(&11_u32.to_le_bytes());
-    bytes.extend(declaration("moFromSktEntSurfIdRep_c"));
+    bytes.extend(inline_declaration("moFromSktEntSurfIdRep_c"));
     bytes.extend_from_slice(&[0, 0]);
     // The second `moFR_c` is a tag of the `moFR_c` class, map index 2.
     bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
@@ -322,9 +311,9 @@ fn punch_and_sculpt_edge_identities_wrap_a_hop_and_end_with_their_tail_words() {
 
 #[test]
 fn a_circular_identity_ends_its_tail_before_eight_zero_bytes_and_a_handle_block_version() {
-    let mut bytes = declaration("moCirPatternSurfIdRep_c");
+    let mut bytes = inline_declaration("moCirPatternSurfIdRep_c");
     bytes.extend([0; 2]);
-    bytes.extend(declaration("moFR_c"));
+    bytes.extend(inline_declaration("moFR_c"));
     bytes.extend([0; 10]);
     bytes.extend([0; 2]);
     bytes.extend(3_u32.to_le_bytes());
@@ -367,9 +356,9 @@ fn a_copy_identity_writes_one_word_whatever_follows_it() {
 
 #[test]
 fn a_draft_identity_writes_one_word() {
-    let mut bytes = declaration("moDraftSurfIdRep_c");
+    let mut bytes = inline_declaration("moDraftSurfIdRep_c");
     bytes.extend([0; 2]);
-    bytes.extend(declaration("moFR_c"));
+    bytes.extend(inline_declaration("moFR_c"));
     bytes.extend([0; 2 + 8]);
     bytes.extend(3_u32.to_le_bytes());
     let end = bytes.len();
@@ -381,9 +370,9 @@ fn a_draft_identity_writes_one_word() {
 fn a_macro_identity_word_does_not_count_the_words_before_a_hop() {
     // The word 11 stands before two words and a hop; eleven words on, another hop stands.
     let hop = {
-        let mut bytes = declaration("moMacroFeatSurfIdRep_c");
+        let mut bytes = inline_declaration("moMacroFeatSurfIdRep_c");
         bytes.extend([0; 2]);
-        bytes.extend(declaration("moFR_c"));
+        bytes.extend(inline_declaration("moFR_c"));
         bytes.extend([0; 2 + 8]);
         bytes
     };

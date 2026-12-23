@@ -1,14 +1,7 @@
 use super::super::M12345;
 use crate::carchive::reader::Stop;
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
-
-/// A class declaration of `name`.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend(u16::try_from(name.len()).expect("length").to_le_bytes());
-    bytes.extend(name.as_bytes());
-    bytes
-}
 
 /// The handle block of three i32 `-12345`, u32 `0`, `version`, 12 zero bytes and i32 `-1`.
 fn long_block(version: u32) -> Vec<u8> {

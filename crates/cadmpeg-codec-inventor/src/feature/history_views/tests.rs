@@ -13,9 +13,9 @@ use crate::feature::history_states::{
 };
 use crate::kernel::{parse_carrier, ActiveCarrier};
 use crate::test_support::history_carrier::{
-    carrier_bytes, carrier_bytes_with_name, framed_carrier, put_plain, put_sphere_solid,
-    CURRENT_BODY_KEY, REF, SPHERE_BODY_KEY,
+    carrier_bytes, carrier_bytes_with_name, framed_carrier, CURRENT_BODY_KEY, SPHERE_BODY_KEY,
 };
+use cadmpeg_asm::test_support::history_records::{put_plain, put_sphere_solid, REF};
 
 /// Source index that a naming tag first lists in the older state of the
 /// carrier, and in its head state.
@@ -178,7 +178,13 @@ fn a_passthrough_record_over_the_scratch_limit_leaves_room_for_the_document() {
         let header = carrier.header.as_ref().expect("carrier header");
         let mut bytes = Vec::new();
         put_plain(&mut bytes, header.width, "asmheader", &[]);
-        put_sphere_solid(&mut bytes, header.width, 1, CURRENT_BODY_KEY, -1);
+        put_sphere_solid(
+            &mut bytes,
+            header.width,
+            1,
+            [-1, CURRENT_BODY_KEY, -1],
+            [0.0; 3],
+        );
         put_plain(&mut bytes, header.width, "face", &[(REF, -1); 1024]);
         let limit = 8192;
         let policy = DecodePolicy {

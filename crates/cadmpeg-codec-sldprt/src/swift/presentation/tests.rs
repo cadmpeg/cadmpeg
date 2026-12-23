@@ -5,6 +5,7 @@ use super::{annotations, parse, Archive, FeaturePath};
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::swift::{project, Entity, Reference, ROOT_CLASS};
+use crate::test_support::carchive::declaration;
 use crate::test_support::cstring;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::ids::{FaceId, PmiId};
@@ -18,17 +19,6 @@ const OTHER_FEATURE_REFERENCE_TAG: u16 = 0x8041;
 const MIRROR_TAG: u16 = 0x8050;
 const SCHEMA_VERSION: u32 = 11000;
 const NO_ID: u32 = u32::MAX;
-
-fn declaration(class: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend_from_slice(
-        &u16::try_from(class.len())
-            .expect("class length")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(class.as_bytes());
-    bytes
-}
 
 /// A name object (`moNodeName_c` tag and string) followed by the named-object
 /// header with its object ID at +8.

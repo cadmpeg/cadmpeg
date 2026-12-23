@@ -1,5 +1,6 @@
 use super::{identity_references, DocumentLayout, FaceIdentity, IdentityReference};
 use crate::layout::identity_reference_header as header;
+use crate::test_support::carchive::declaration;
 use crate::test_support::cstring;
 
 const FACE_REFERENCE_TAG: u16 = 0x8040;
@@ -9,17 +10,6 @@ const STRING_HANDLE_TAG: u16 = 0x8046;
 const DOCUMENT_INDEX: u16 = 0x001e;
 const UNRELATED_TAG: u16 = 0x8099;
 const STAMP: u32 = 0x5486_f06c;
-
-fn declaration(class: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend_from_slice(
-        &u16::try_from(class.len())
-            .expect("class length")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(class.as_bytes());
-    bytes
-}
 
 fn header(hops: u32) -> Vec<u8> {
     let mut bytes = Vec::new();

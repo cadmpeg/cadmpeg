@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_test_support::bytes::uleb;
 
 use super::{
     declared, read, ChildOccurrence, Declared, DefinitionRole, Form, Generation, Placement,
@@ -12,7 +13,7 @@ use super::{
 use crate::loss::PvzLossCode;
 use crate::test_support::pvs::{
     definition, geometry, inline_atom, member, occurrence, pool_atom, property_set,
-    string_pool_payload, uleb, Node, Place,
+    string_pool_payload, Node, Place,
 };
 use crate::test_support::{assembly_structure, SCALED_TURN};
 

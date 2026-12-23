@@ -5,10 +5,13 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
+use crate::test_support::solidcraft_cli;
+use crate::test_support::with_expr;
 use cadmpeg_ir::codec::write::{Consumption, EncodeInput};
 use cadmpeg_ir::design::feature::StoredOrigin;
 use cadmpeg_ir::design::options::{NativeOption, Targets};
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_test_support::solidcraft::feature;
 use std::io::{Cursor, Read};
 
 fn exporter() -> crate::StepExporter {
@@ -130,27 +133,6 @@ fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
     }
 }
 
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
-}
-
-fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-    document["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|feature| feature["name"] == name)
-        .unwrap()
-}
-
 fn extents(report: &Value) -> [f64; 3] {
     let body = &report["bodies"][0];
     let min = &body["bbox"]["min"];
@@ -170,7 +152,7 @@ fn volumes(report: &Value) -> Vec<f64> {
 }
 
 fn eval_bytes(name: &str, bytes: &[u8]) -> Option<Value> {
-    let cli = solidcraft_cli_path()?;
+    let cli = solidcraft_cli()?;
     let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
     let report =
         std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
@@ -234,7 +216,7 @@ fn cache_names(bytes: &[u8]) -> Vec<String> {
 }
 
 fn reopen_without_cache(name: &str, bytes: &[u8]) -> Option<Value> {
-    let cli = solidcraft_cli_path()?;
+    let cli = solidcraft_cli()?;
     let pid = std::process::id();
     let input = std::env::temp_dir().join(format!("solidcraft-{name}-in-{pid}.sc"));
     let saved = std::env::temp_dir().join(format!("solidcraft-{name}-saved-{pid}.sc"));

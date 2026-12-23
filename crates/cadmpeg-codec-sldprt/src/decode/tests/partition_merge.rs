@@ -11,20 +11,20 @@ use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::container::sldprt_with_partition_and_deltas;
-use crate::test_support::parasolid::bridge;
 use crate::test_support::parasolid::face_color_definition;
-use crate::test_support::parasolid::framed_topology_fin;
-use crate::test_support::parasolid::framed_topology_loop;
-use crate::test_support::parasolid::framed_topology_vertex;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::record_face_color;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::test_support::parasolid::tripled_coedge;
-use crate::test_support::parasolid::tripled_world_point;
 use crate::test_support::parasolid::untyped_triangle;
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::parasolid::bridge;
+use cadmpeg_parasolid::test_support::parasolid::framed_topology_fin;
+use cadmpeg_parasolid::test_support::parasolid::framed_topology_loop;
+use cadmpeg_parasolid::test_support::parasolid::framed_topology_vertex;
+use cadmpeg_parasolid::test_support::parasolid::tripled_coedge;
+use cadmpeg_parasolid::test_support::parasolid::tripled_world_point;
 
 /// Decodes the triangle partition with `deltas` as its history.
 fn decode_history(deltas: &[u8]) -> DecodeResult {

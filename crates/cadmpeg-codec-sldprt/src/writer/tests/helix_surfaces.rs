@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use crate::test_support::design::operation;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::container::make_block;
@@ -15,19 +16,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use crate::SldprtCodec;
 
 const EPS_ANGLE: f64 = 1.0e-12;
-
-fn operation<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::feature::FeatureOperation {
-    &ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-        .definition
-        .operation
-}
 
 fn curve<'a>(
     ir: &'a cadmpeg_ir::CadIr,

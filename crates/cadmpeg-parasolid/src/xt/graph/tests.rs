@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Per-stream parse cache tests.
 
+use crate::test_support::transmit::transmit_header_of;
 use std::collections::BTreeSet;
 
 use crate::test_support::sequence::F;
@@ -132,17 +133,11 @@ fn unchanged_stream_views_borrow_the_inflated_bytes() {
 
 /// One complete transmit header naming `schema` with no body.
 fn header_with_base(schema: &str, embedded: bool) -> Vec<u8> {
-    let description = b": TRANSMIT FILE (partition) created by test";
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description);
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema.as_bytes());
-    if embedded {
-        bytes.extend_from_slice(&250u16.to_be_bytes());
-    }
-    bytes.extend_from_slice(&0u32.to_be_bytes());
-    bytes
+    transmit_header_of(
+        b": TRANSMIT FILE (partition) created by test",
+        schema.as_bytes(),
+        embedded.then_some(250),
+    )
 }
 
 fn stream_with<'a>(kind: XtKind, bytes: &'a [u8], schema: &'a OwnedSchemaToken) -> XtStream<'a> {

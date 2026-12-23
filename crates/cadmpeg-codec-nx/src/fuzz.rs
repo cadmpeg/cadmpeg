@@ -121,7 +121,7 @@ mod tests {
     fn intersection_wrapper_accepts_fixture() {
         use cadmpeg_parasolid::xt::carrier::intersection::{curves, ChartPointLayout};
         let stream =
-            crate::test_support::test_streams::charted_intersection_curve_topology_partition_stream(
+            cadmpeg_parasolid::test_support::fixed_streams::charted_intersection_curve_topology_partition_stream(
             );
         if let Ok(curves) = curves(
             super::xt_layout(),
@@ -140,7 +140,7 @@ mod tests {
     fn nurbs_wrappers_accept_fixture() {
         use cadmpeg_parasolid::xt::carrier::nurbs;
         use cadmpeg_parasolid::xt::topology::Graph;
-        let stream = crate::test_support::test_deltas::bspline_partition_stream();
+        let stream = cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream();
         let layout = super::xt_layout();
         let graph = Graph::parse(&stream, layout);
         let parsed = nurbs::parse_with_graph(layout, &stream, &graph);
@@ -152,7 +152,7 @@ mod tests {
     fn topology_wrapper_accepts_fixture() {
         use cadmpeg_parasolid::xt::node_kind::NodeKind;
         use cadmpeg_parasolid::xt::topology::{self, Graph};
-        let stream = crate::test_support::test_streams::topology_partition_stream();
+        let stream = cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream();
         let layout = super::xt_layout();
         let graph = Graph::parse(&stream, layout);
         for node in graph.of_kind(NodeKind::Body) {

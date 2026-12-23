@@ -1,5 +1,6 @@
 //! Byte-level tests of the context rules.
 
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_with;
 use crate::test_support::{cstring, put_cstring};
 
@@ -36,18 +37,6 @@ fn a_nested_external_feature_ends_with_its_minus_one() {
         assert_eq!(reader.p, end);
     });
 }
-/// An inline class declaration: the new-class tag, the schema word and the
-/// framed class name.
-fn declare(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 1, 0];
-    bytes.extend_from_slice(
-        &u16::try_from(name.len())
-            .expect("name fits u16")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
-}
 
 /// The empty Unicode `CString`.
 const EMPTY_STRING: [u8; 4] = [0xff, 0xfe, 0xff, 0];
@@ -56,17 +45,17 @@ const EMPTY_STRING: [u8; 4] = [0xff, 0xfe, 0xff, 0];
 /// names a `moReferenceChain_c` holding an empty `moExtFeatureList_c`,
 /// followed by `number`.
 fn chain_item(class: &str, number: u32) -> Vec<u8> {
-    let mut bytes = declare(class);
+    let mut bytes = declaration(class);
     bytes.extend_from_slice(&[0, 0]);
     for value in [1_u32, 0x4000_0000, 0xffff_ffff, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&EMPTY_STRING);
-    bytes.extend(declare("moChainComponent_c"));
+    bytes.extend(declaration("moChainComponent_c"));
     bytes.extend_from_slice(&[2, 0]);
-    bytes.extend(declare("moReferenceChain_c"));
+    bytes.extend(declaration("moReferenceChain_c"));
     bytes.extend_from_slice(&[0, 0]);
-    bytes.extend(declare("moExtFeatureList_c"));
+    bytes.extend(declaration("moExtFeatureList_c"));
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend_from_slice(&7_u32.to_le_bytes());
     bytes.extend_from_slice(&EMPTY_STRING);
@@ -106,11 +95,11 @@ fn a_history_component_item_followed_by_another_object_stops_at_its_end() {
 #[test]
 fn a_chain_component_that_does_not_open_with_u16_two_is_refused() {
     let mut bytes = chain_item("moHistoryCompItemData_c", 203);
-    let at = declare("moHistoryCompItemData_c").len()
+    let at = declaration("moHistoryCompItemData_c").len()
         + 2
         + 16
         + EMPTY_STRING.len()
-        + declare("moChainComponent_c").len();
+        + declaration("moChainComponent_c").len();
     bytes[at] = 3;
     assert!(read_object(&bytes, "moHistoryCompItemData_c").is_err());
 }
@@ -368,8 +357,8 @@ fn four_string_ext_feature(extra: bool) -> Vec<u8> {
 /// A component of `class` whose context component (class tag `0x8002` once declared) holds
 /// `entity` in place, then `after`; and where the context component ends.
 fn component_with_entity_in_place(class: &str, entity: &[u8], after: &[u8]) -> (Vec<u8>, usize) {
-    let mut bytes = declare(class);
-    bytes.extend(declare("moContextChainComponent_c"));
+    let mut bytes = declaration(class);
+    bytes.extend(declaration("moContextChainComponent_c"));
     bytes.extend(old_context_component(4, 0, entity));
     let end = bytes.len();
     bytes.extend_from_slice(after);
@@ -385,14 +374,14 @@ fn next_context(lead: &[u8]) -> Vec<u8> {
 
 /// A declared `moCStringHandle_c`.
 fn string_handle() -> Vec<u8> {
-    let mut bytes = declare("moCStringHandle_c");
+    let mut bytes = declaration("moCStringHandle_c");
     put_cstring(&mut bytes, "e");
     bytes
 }
 
 /// A declared `moEdgeRef_c` with no hops and its eight-byte trailer.
 fn edge_reference() -> Vec<u8> {
-    let mut bytes = declare("moEdgeRef_c");
+    let mut bytes = declaration("moEdgeRef_c");
     for value in [1, 0, 0, 0x200, 7] {
         put_u32(&mut bytes, value);
     }
@@ -468,11 +457,11 @@ fn a_loop_whose_context_component_holds_its_entity_keeps_its_byte_and_null_point
 /// A `moReferenceChain_c` object of one level: the document pointer `document`, the instance name
 /// `instance` and the configuration name `configuration`.
 fn reference_chain(document: &[u8], instance: &str, configuration: &str) -> Vec<u8> {
-    let mut bytes = declare("moReferenceChain_c");
+    let mut bytes = declaration("moReferenceChain_c");
     bytes.extend([0, 0]);
-    bytes.extend(declare("moExtFeatureList_c"));
+    bytes.extend(declaration("moExtFeatureList_c"));
     put_u32(&mut bytes, 1);
-    bytes.extend(declare("moExtFeature_c"));
+    bytes.extend(declaration("moExtFeature_c"));
     bytes.extend(document);
     bytes.extend([0, 0, 3, 0, 0, 1, 2, 3, 4]);
     for _ in 0..3 {
@@ -483,7 +472,7 @@ fn reference_chain(document: &[u8], instance: &str, configuration: &str) -> Vec<
     put_u32(&mut bytes, u32::MAX);
     bytes.push(0);
     put_u32(&mut bytes, 24);
-    bytes.extend(declare("moCStringHandle_c"));
+    bytes.extend(declaration("moCStringHandle_c"));
     put_cstring(&mut bytes, instance);
     bytes.extend([0, 0]);
     put_u32(&mut bytes, u32::MAX);
@@ -495,7 +484,7 @@ fn reference_chain(document: &[u8], instance: &str, configuration: &str) -> Vec<
 
 /// A `moContextChainComponent_c` object with `chain`: of form A, or of form B where `own`.
 fn context_component(chain: &[u8], own: bool) -> Vec<u8> {
-    let mut bytes = declare("moContextChainComponent_c");
+    let mut bytes = declaration("moContextChainComponent_c");
     bytes.extend([2, 0]);
     bytes.extend(chain);
     // The component is a back-reference; u16 0 and the kind 4 follow it.
@@ -522,7 +511,7 @@ fn context_component(chain: &[u8], own: bool) -> Vec<u8> {
 
 #[test]
 fn a_context_component_gives_the_place_of_its_entity_or_of_the_part() {
-    let mut document = declare("moCStringHandle_c");
+    let mut document = declaration("moCStringHandle_c");
     put_cstring(&mut document, "C:\\work\\Rig.SLDASM");
     let mut bytes = context_component(&reference_chain(&document, "Plate-2", "Default"), false);
     // The five declarations before the document's object take two indices each.

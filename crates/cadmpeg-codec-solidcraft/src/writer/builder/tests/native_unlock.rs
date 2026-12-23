@@ -5,6 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
+use crate::test_support::solidcraft_cli;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityRole, Operand, PlanarCurve, SketchRelation,
 };
@@ -455,7 +456,7 @@ fn rollback_marker_excludes_omitted_canvas() {
     assert_eq!(output["features"].as_array().unwrap().len(), 4);
     assert_eq!(output["marker"], json!(2));
 
-    if let Some(cli) = solidcraft_cli_path() {
+    if let Some(cli) = solidcraft_cli() {
         let path = std::env::temp_dir().join(format!(
             "solidcraft-canvas-marker-{}.sc",
             std::process::id()

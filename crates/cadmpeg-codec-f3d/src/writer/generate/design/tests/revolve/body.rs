@@ -9,21 +9,15 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityError, LoopId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, Point, Region, Sense, Shell, Vertex,
+    LoopRing, Region, Sense, Shell,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_test_support::model::{id, push_vertex};
 use cadmpeg_test_support::solids::closed_edge;
-
-/// The identity `closed_edge` mints for `key`.
-fn id<T>(mint: fn(String) -> Result<T, IdentityError>, kind: &str, key: &str) -> T {
-    mint(format!("test:model:{kind}#{key}")).expect("identity grammar")
-}
 
 /// A coedge of a face's loop: its key, its edge and its sense.
 type Use = (String, String, Sense);
@@ -60,15 +54,7 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
             continue;
         }
         let key = circle(at);
-        let position = FinitePoint3::new(place(r, z)).expect("finite position");
-        ir.geometry
-            .points
-            .push(Point::new(id(PointId::mint, "point", &key), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, "vertex", &key),
-            point: id(PointId::mint, "point", &key),
-            tolerance: None,
-        });
+        push_vertex(&mut ir, &key, place(r, z));
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: id(CurveId::mint, "curve", &key),

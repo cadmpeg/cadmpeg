@@ -2,6 +2,7 @@
 //! Parameter decode tests of the v11 design of a part.
 
 use super::*;
+use crate::test_support::design;
 
 const EPS_VALUE: f64 = 1.0e-9;
 const EPS_ANGLE: f64 = 1.0e-12;
@@ -68,7 +69,7 @@ fn native_operation_keeps_properties_and_binds_dimensions() {
         &[],
     );
     let ir = result.ir();
-    let feature = feature_named(ir, "Odd");
+    let feature = design::feature(ir, "Odd");
     let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
         panic!("native operation")
     };
@@ -115,7 +116,7 @@ fn dimensions_and_global_variables_are_parameters_of_the_scope() {
     let [scope] = ir.design.scopes.as_slice() else {
         panic!("one scope");
     };
-    let boss = feature_named(&ir, "Boss").id.clone();
+    let boss = design::feature(&ir, "Boss").id.clone();
     assert!(ir
         .design
         .features
@@ -454,7 +455,7 @@ fn a_dimension_caches_the_stored_value_not_its_display() {
     );
     let named = |feature: &str, name: &str| {
         let owner = cadmpeg_ir::design::parameter::ParameterOwner::Feature(
-            feature_named(&ir, feature).id.clone(),
+            design::feature(&ir, feature).id.clone(),
         );
         parameters
             .iter()
@@ -620,7 +621,7 @@ fn a_length_display_is_a_literal_in_the_part_length_unit() {
     );
     let named = |feature: &str| {
         let owner = cadmpeg_ir::design::parameter::ParameterOwner::Feature(
-            feature_named(&ir, feature).id.clone(),
+            design::feature(&ir, feature).id.clone(),
         );
         parameters
             .iter()

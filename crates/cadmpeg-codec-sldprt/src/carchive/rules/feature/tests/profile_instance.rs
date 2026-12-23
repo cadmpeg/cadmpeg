@@ -1,6 +1,7 @@
 use super::{with_reader, zero_run_then_fixed_bytes_and_tail};
 use crate::carchive::reader::{Ptr, V};
 use crate::carchive::rules::feature::profile_instance_head_zeros;
+use crate::test_support::carchive::declaration;
 use std::sync::Arc;
 
 fn instance() -> Ptr {
@@ -102,29 +103,19 @@ fn disagreeing_short_and_long_prefixes_stop() {
     assert!(matches!(result, Err(crate::carchive::reader::Stop::Bad(_))));
 }
 
-fn declaration(bytes: &mut Vec<u8>, class: &str) {
-    bytes.extend([0xff, 0xff, 1, 0]);
-    bytes.extend(
-        u16::try_from(class.len())
-            .expect("class length")
-            .to_le_bytes(),
-    );
-    bytes.extend(class.as_bytes());
-}
-
 #[test]
 fn the_profile_block_keeps_its_child_and_ends_before_the_following_object() {
     for version in [9000, 11000] {
         let mut bytes = vec![0; 6];
         bytes.extend(1_u16.to_le_bytes());
-        declaration(&mut bytes, "moSketchBlockInst_c");
+        bytes.extend(declaration("moSketchBlockInst_c"));
         bytes.extend(super::feature_bytes(version));
         if version >= 11000 {
             bytes.extend([0; 4]);
         }
         bytes.extend([0; 18]);
         bytes.extend([0, 0, 1, 0]);
-        declaration(&mut bytes, "moAbsolutePoint_c");
+        bytes.extend(declaration("moAbsolutePoint_c"));
         for coordinate in [0.013_f64, 0.021, 0.034] {
             bytes.extend(coordinate.to_le_bytes());
         }

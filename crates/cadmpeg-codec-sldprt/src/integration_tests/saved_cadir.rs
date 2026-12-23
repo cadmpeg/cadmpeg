@@ -176,7 +176,9 @@ fn the_native_patch_and_history_comparison_share_the_partition() {
     use cadmpeg_ir::units::FinitePoint3;
 
     let mut body = triangle_body();
-    body.extend(crate::test_support::parasolid::edge_use(40, 999));
+    body.extend(cadmpeg_parasolid::test_support::parasolid::edge_use(
+        40, 999,
+    ));
     let source = part_with_history(&body);
     let decoded = decode(source.clone());
     let mut ir = decoded.ir().clone();

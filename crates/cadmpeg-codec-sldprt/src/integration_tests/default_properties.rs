@@ -240,7 +240,7 @@ fn inherited_writer_keeps_the_saved_carrier_and_names_a_changed_unit_mirror() {
 /// part is written without them, and the loss names each.
 #[test]
 fn source_less_writer_writes_the_part_and_names_its_saved_properties() {
-    let mut ir = crate::test_support::ir::source_less_cube();
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
     let id = "sldprt:metadata:default_property#8:2:Saved";
     ir.model.attributes.push(SourceAttribute {
         id: AttributeId::mint(id).unwrap(),

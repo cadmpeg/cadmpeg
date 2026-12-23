@@ -4,6 +4,8 @@
 //! Helpers hand-build `.prt` byte images and embedded-stream payloads. They
 //! construct raw bytes only; no native record type crosses in here.
 
+use cadmpeg_parasolid::test_support::encoded_xmt;
+use cadmpeg_parasolid::test_support::transmit::transmit_prefix;
 use std::io::Write;
 
 use flate2::write::ZlibEncoder;
@@ -13,15 +15,7 @@ pub(crate) const MAGIC: &[u8; 8] = b"SPLMSSTR";
 
 /// Build the counted description and schema fields of a transmit header.
 pub(crate) fn transmit_preamble(description: &str, schema: &str) -> Vec<u8> {
-    let mut bytes = b"PS".to_vec();
-    for field in [description, schema] {
-        bytes.extend_from_slice(
-            &u32::try_from(field.len())
-                .expect("fixture field fits u32")
-                .to_be_bytes(),
-        );
-        bytes.extend_from_slice(field.as_bytes());
-    }
+    let mut bytes = transmit_prefix(description.as_bytes(), schema.as_bytes());
     bytes.push(0);
     bytes
 }
@@ -77,31 +71,6 @@ pub(crate) fn attach_test_body_surface(
     });
 }
 
-fn be_f64(v: f64) -> [u8; 8] {
-    v.to_be_bytes()
-}
-
-/// Write three big-endian doubles into `rec` starting at `at`.
-pub(crate) fn put_vec3(rec: &mut [u8], at: usize, xyz: [f64; 3]) {
-    for (i, v) in xyz.iter().enumerate() {
-        rec[at + 8 * i..at + 8 * i + 8].copy_from_slice(&be_f64(*v));
-    }
-}
-
-pub(crate) fn put_f64(rec: &mut [u8], at: usize, v: f64) {
-    rec[at..at + 8].copy_from_slice(&be_f64(v));
-}
-
-pub(crate) fn put_ref(rec: &mut [u8], at: usize, value: u16) {
-    rec[at..at + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-pub(crate) fn encoded_xmt(value: u32) -> Vec<u8> {
-    let mut out = Vec::new();
-    cadmpeg_parasolid::pointer::write(&mut out, value).expect("fixture pointer is in range");
-    out
-}
-
 /// Rewrite the two-byte pointer cell at each site offset to the cell of its
 /// value. Offsets index `stream` before the rewrite.
 pub(crate) fn rewrite_cells(stream: &mut Vec<u8>, sites: &[(usize, u32)]) {
@@ -118,15 +87,6 @@ pub(crate) fn record_offset(stream: &[u8], tag: u8, xmt: u8) -> usize {
         .windows(4)
         .position(|window| window == [0, tag, 0, xmt])
         .expect("fixed record")
-}
-
-/// One fixed-length analytic record: a `00 <tag>` header then zeroed payload the
-/// caller fills at the documented offsets.
-pub(crate) fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut r = vec![0u8; len];
-    r[0] = 0x00;
-    r[1] = tag;
-    r
 }
 
 pub(crate) fn zlib_compress(raw: &[u8]) -> Vec<u8> {

@@ -3,8 +3,8 @@
 
 #![allow(clippy::unwrap_used)]
 
-use crate::test_support::test_bytes::put_ref;
-use crate::test_support::test_streams::{
+use cadmpeg_parasolid::test_support::fixed_streams::put_ref;
+use cadmpeg_parasolid::test_support::fixed_streams::{
     charted_intersection_curve_topology_partition_stream, ext11_charted_intersection_curve_stream,
     two_support_charted_intersection_curve_stream,
 };
