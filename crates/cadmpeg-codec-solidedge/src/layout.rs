@@ -678,6 +678,24 @@ pub(crate) mod parts_lite_body_entry {
     pub(crate) const NAME_COUNT: usize = 28;
 }
 
+/// Byte offsets for the `parts_lite_older_body_entry` record.
+///
+/// Spec §12.2. Record length 24 B.
+pub(crate) mod parts_lite_older_body_entry {
+    /// Record length in bytes. Spec §12.2.
+    pub(crate) const LEN: usize = 24;
+    /// Stated value of `marker_word` (`u32`). Spec §12.2.
+    pub(crate) const MARKER_WORD_VALUE: u32 = 0x0000_0004;
+    /// Offset of `flags` (`u32`, little-endian). Spec §12.2.
+    pub(crate) const FLAGS: usize = 8;
+    /// Offset of `kind` (`u32`, little-endian). Spec §12.2.
+    pub(crate) const KIND: usize = 12;
+    /// Offset of `body_id` (`u32`, little-endian). Spec §12.2.
+    pub(crate) const BODY_ID: usize = 16;
+    /// Offset of `name_count` (`u32`, little-endian). Spec §12.2.
+    pub(crate) const NAME_COUNT: usize = 20;
+}
+
 /// Byte offsets for the `parts_lite_body_name` record.
 ///
 /// Spec §12.2. Record length 80 B.

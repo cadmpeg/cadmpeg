@@ -909,7 +909,7 @@ Let `p` be the offset after the counted function name, including its zero byte (
 | 264 | `ReferencePlaneObject` | Plane |
 | 516 | `CLSID_JMPartReference` | Second source reference |
 
-A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 28. The site's `JSite<N>/\x01Ole` stream uses the document-link reader of §9.3. A readable document path states an external product definition, and `Link.document` names that definition. Do not print this path in diagnostics.
+A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 28. An older document declares these classes as `JMPartReference Object` (§4.2) and `JSite` (§9.2), with the same layout. The site's `JSite<N>/\x01Ole` stream uses the document-link reader of §9.3. A readable document path states an external product definition, and `Link.document` names that definition. Do not print this path in diagnostics.
 
 Read the double objects as in §6.1. Read the first three as x, y and z scale factors under `feature.part-copy-assumed`. Keep each readable factor as a native option. Equal positive factors also state `Link.scale`; unequal factors have no uniform scale. Keep the fourth double as `copy_double_4`, with no semantic assumption.
 
@@ -2024,8 +2024,8 @@ and output closure remain unresolved.
 ### 12.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
-bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
-are little-endian.
+bytes `QQQQ` and a `u32` value. All integers are little-endian. A body entry
+with the value 8 has this layout.
 
 | Offset | Field |
 | ---: | --- |
@@ -2062,6 +2062,30 @@ while it is hidden. Bit `0x00100000` is clear in the entry of a body whose
 features are all suppressed; that entry has no ordinal field, its name count
 is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
+
+A body entry with the value 4 is an older body entry:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | ASCII `QQQQ`, older entry |
+| 4 | `u32` `4` |
+| 8 | `u32` flag word of the older entry |
+| 12 | `u32` older entry kind: `1` design body, `2` construction body |
+| 16 | `u32` body identifier of the older entry |
+| 20 | `u32` older feature name count `n` |
+| 24 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
+
+The body identifier equals the first value of the REAL_VALUES node of the
+body's role attribute. A role string without the `Type` suffix states no role
+number (§12.1). The role of such a body is the kind of its older entry; this
+reading charges `body.role-assumed`, and a construction body also charges
+`body.construction`. The decoder reads bit `0x0800` of the older flag word as
+the display state, by analogy with the current entry, and charges
+`body.display-assumed`. Bit `0x00100000` is not a condition for an older
+entry. No body name is read from an older entry. An older entry whose kind is
+neither `1` nor `2`, or whose feature name does not fit in the stream or does
+not end with NUL, is not a body entry. The target rules below apply to older
+entries in the same way as to current entries.
 
 A Boolean feature and a hole store no target body that the decoder reads. The
 target is all bodies in the input state when that state has one design body.
