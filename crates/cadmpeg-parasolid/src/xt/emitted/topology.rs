@@ -219,15 +219,6 @@ pub(crate) fn record_starts(bytes: &[u8], offset: usize, tag: u8) -> impl Iterat
     [prefixed, at].into_iter().flatten()
 }
 
-/// Read one native pointer cell at `at`, advancing past it.
-pub(crate) fn native_refs<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u32; N]> {
-    let mut refs = [0; N];
-    for reference in &mut refs {
-        *reference = crate::pointer::read_at(bytes, at)?;
-    }
-    Some(refs)
-}
-
 /// Read one big-endian u16 as a native word.
 pub(crate) fn word_at(bytes: &[u8], at: usize) -> Option<u32> {
     View::u16_be_at(bytes, at).map(u32::from)
