@@ -12,6 +12,28 @@ use crate::test_support::smbh_header_fixture::synthetic_smbh;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::{manifest_archive, root_manifest_archive};
 
+/// The redirection stream of `root.f3d` with the reference rows `rows`.
+pub(crate) fn redirection_table(rows: &[serde_json::Value]) -> Vec<u8> {
+    cadmpeg_core::serde_erase::json::to_vec(&cadmpeg_core::json!({
+        "name": "RedirectionsStream", "schema-version": 0,
+        "designs": [{"file-version": 1, "targetFileName": "root.f3d",
+                     "displayName": "root", "lineageUrn": "urn:l", "versionUrn": "urn:v"}],
+        "references": rows
+    }))
+    .unwrap()
+}
+
+/// A redirection-stream reference row from `root.f3d` to `target`.
+pub(crate) fn redirection_row(kind: &str, target: &str) -> serde_json::Value {
+    cadmpeg_core::json!({
+        "from": "root.f3d", "relativePath": target, "type": kind,
+        "properties": [
+            {"neutronRole": {"value": "role", "dataType": "STRING"}},
+            {"neutronData": {"value": "data", "dataType": "STRING"}}
+        ]
+    })
+}
+
 /// A `RedirectionsStream.dat` body with one self design entry plus one design
 /// and one XREF reference per `(relative_path, role)` pair.
 pub(crate) fn redirections_json(own_name: &str, targets: &[(&str, &str)]) -> String {

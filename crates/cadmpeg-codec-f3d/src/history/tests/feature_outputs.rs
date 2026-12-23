@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::bodies_topology;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::BodyId;
 
@@ -64,21 +65,6 @@ pub(super) fn scope_between(
         })
         .unwrap();
     scope
-}
-
-fn bodies_topology(bodies: &[i64]) -> crate::history_records::AsmHistoricalTopology {
-    use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    AsmHistoricalTopology {
-        bodies: bodies.to_vec(),
-        body_regions: bodies
-            .iter()
-            .map(|&owner_ref| AsmHistoricalRelation {
-                owner_ref,
-                member_refs: Vec::new(),
-            })
-            .collect(),
-        ..AsmHistoricalTopology::default()
-    }
 }
 
 fn output_binding_inputs() -> (

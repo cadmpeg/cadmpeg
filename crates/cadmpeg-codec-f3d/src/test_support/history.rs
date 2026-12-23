@@ -639,3 +639,18 @@ pub(crate) fn two_scope_timeline(
     )
     .unwrap()
 }
+
+/// A topology that holds `bodies`, each with no region.
+pub(crate) fn bodies_topology(bodies: &[i64]) -> AsmHistoricalTopology {
+    AsmHistoricalTopology {
+        bodies: bodies.to_vec(),
+        body_regions: bodies
+            .iter()
+            .map(|&owner_ref| AsmHistoricalRelation {
+                owner_ref,
+                member_refs: Vec::new(),
+            })
+            .collect(),
+        ..AsmHistoricalTopology::default()
+    }
+}

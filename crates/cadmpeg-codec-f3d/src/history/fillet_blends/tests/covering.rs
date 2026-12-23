@@ -3,7 +3,7 @@
 
 use super::{
     bind_unbound, blend_cylinder, blends, faces, history_between, input, line, native, output,
-    proven, slots, transition, x, y, z, SCOPE_ID,
+    proven, transition, x, y, z, SCOPE_ID,
 };
 use crate::history::fillet_blends::{
     consumption_conflicts, transition_blends, Blend, Found, SharedEdge,
@@ -14,6 +14,7 @@ use crate::history_records::{
     AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
 use crate::loss::F3dLossCode;
+use crate::test_support::treatments::historical_slots;
 use cadmpeg_ir::math::Point3;
 use std::collections::HashSet;
 
@@ -452,7 +453,7 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
     // One history binds by a shared edge and the other through the covering
     // reading: the shared-edge history ranks first and binds.
     let (edges, bindings) = bind_unbound(&mut [proven(), covering("f3d:covering")]);
-    assert_eq!(slots(&edges), ["17"]);
+    assert_eq!(historical_slots(&edges), ["17"]);
     assert_eq!(
         bindings.inferred_scope_histories,
         [(SCOPE_ID.to_owned(), "f3d:proven".to_owned())]
@@ -467,7 +468,7 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
         .all(|note| note.code != F3dLossCode::HistoricalFilletEdgeCovering.kind()));
 
     let (edges, bindings) = bind_unbound(&mut [unresolved(), covering("f3d:covering")]);
-    assert_eq!(slots(&edges), ["17"]);
+    assert_eq!(historical_slots(&edges), ["17"]);
     assert_eq!(
         bindings.inferred_scope_histories,
         [(SCOPE_ID.to_owned(), "f3d:covering".to_owned())]

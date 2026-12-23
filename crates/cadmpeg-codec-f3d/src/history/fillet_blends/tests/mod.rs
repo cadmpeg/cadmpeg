@@ -12,6 +12,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::test_support::history::{edge_sample, operand_group_wire};
+use crate::test_support::treatments::historical_slots;
 use crate::test_support::treatments::{self, Definition, EdgeSelection, FilletGroup, RadiusSpec};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -572,7 +573,7 @@ fn rib_bound_from(
     let Definition::Fillet { groups } = definition else {
         panic!("expected a fillet");
     };
-    (slots(&groups[0].edges), notes)
+    (historical_slots(&groups[0].edges), notes)
 }
 
 #[test]
@@ -1488,16 +1489,6 @@ fn bound(
     groups.into_iter().next().unwrap().edges
 }
 
-fn slots(selection: &EdgeSelection) -> Vec<String> {
-    let EdgeSelection::Historical { edges, .. } = selection else {
-        panic!("expected a historical selection, got {selection:?}");
-    };
-    edges
-        .iter()
-        .map(|edge| edge.as_str().rsplit(':').next().unwrap().to_owned())
-        .collect()
-}
-
 fn native() -> EdgeSelection {
     EdgeSelection::Native(GROUP_ID.into())
 }
@@ -1505,11 +1496,11 @@ fn native() -> EdgeSelection {
 #[test]
 fn a_group_binds_to_the_edge_its_blend_replaces() {
     assert_eq!(
-        slots(&bound(native(), three_mm(), &[group(42, &[7])])),
+        historical_slots(&bound(native(), three_mm(), &[group(42, &[7])])),
         ["17"]
     );
     assert_eq!(
-        slots(&bound(native(), three_mm(), &[group(42, &[7, 7])])),
+        historical_slots(&bound(native(), three_mm(), &[group(42, &[7, 7])])),
         ["17"],
         "a repeated member counts once"
     );
@@ -1662,7 +1653,7 @@ fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
         named_history("f3d:history", output()),
         named_history("f3d:other-history", input(z())),
     ]);
-    assert_eq!(slots(&edges), ["17"]);
+    assert_eq!(historical_slots(&edges), ["17"]);
     assert_eq!(
         bindings.inferred_scope_histories,
         [(SCOPE_ID.to_owned(), "f3d:history".to_owned())]
@@ -1682,7 +1673,7 @@ fn an_unbound_fillet_takes_the_one_history_in_which_its_edges_resolve() {
 #[test]
 fn a_fillet_binds_from_the_transition_of_its_scope() {
     let (edges, bindings) = bind_unbound(&mut [history()]);
-    assert_eq!(slots(&edges), ["17"]);
+    assert_eq!(historical_slots(&edges), ["17"]);
     assert!(bindings.inferred_scope_histories.is_empty());
 }
 mod covering;
