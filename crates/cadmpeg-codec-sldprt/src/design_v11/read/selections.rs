@@ -189,6 +189,36 @@ impl Read<'_> {
             .or_else(|| self.lanes.iter().find(|lane| stored(lane)))
     }
 
+    /// The mode that the lanes store for the body deletion `record`: the one on
+    /// which they agree, else that of the active lane. `Unresolved` where they
+    /// differ and no lane is active, and none where no lane states a mode.
+    pub(in crate::design_v11) fn body_retention(
+        &self,
+        record: &records::Feature,
+    ) -> Option<records::BodyRetention> {
+        let modes = |lane: &FeatureInputLane| {
+            let selections = lane.body_selections.iter();
+            let own = selections.filter(|selection| selection.feature_ref == record.id);
+            let modes = own.filter_map(|selection| selection.mode);
+            let stated = modes.filter(|mode| *mode != records::BodyRetention::Unresolved);
+            stated.collect::<Vec<_>>()
+        };
+        let all: Vec<_> = self.lanes.iter().flat_map(modes).collect();
+        let first = *all.first()?;
+        let agreed = |modes: &[records::BodyRetention]| {
+            let first = *modes.first()?;
+            modes.iter().all(|mode| *mode == first).then_some(first)
+        };
+        if all.iter().all(|mode| *mode == first) {
+            return Some(first);
+        }
+        let mut lanes = self.lanes.iter();
+        let active =
+            lanes.find(|lane| self.hops.active.is_some() && slot(lane) == self.hops.active);
+        let active = active.and_then(|lane| agreed(&modes(lane)));
+        Some(active.unwrap_or(records::BodyRetention::Unresolved))
+    }
+
     /// The seed list of the pattern `record` and its lane, which holds one of
     /// that name.
     pub(in crate::design_v11) fn seeds(
