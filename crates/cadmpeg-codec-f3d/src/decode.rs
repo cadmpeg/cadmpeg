@@ -4291,8 +4291,13 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
         .filter_map(|reference| reference.placement_source.as_ref())
     {
         for code in crate::xref::legacy_placement_path_assumptions(&source.frame_bytes) {
+            let reading = if code == F3dLossCode::XrefPlacementOrdinalPrefixOneAssumed {
+                "is read like one with the ordinal prefix 0 although it stores the prefix 1"
+            } else {
+                "uses the last path element's placement despite a leading null discriminator or target that differs"
+            };
             report.losses.push(code.note(format!(
-                "legacy placement carrier {} uses the last path element's placement despite a leading null discriminator or target that differs",
+                "legacy placement carrier {} {reading}",
                 source.carrier_record_index
             )));
         }
@@ -4308,7 +4313,7 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             &mut report.losses,
             F3dLossCode::XrefPlacementMetadataNative,
             format_args!(
-                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements and ordinal in native source frames"
+                "{native_metadata} legacy external placement frame(s) retain their source occurrence identity, auxiliary metadata UUID, path discriminator, leading path elements, object prelude and ordinal in native source frames"
             ),
         );
     }

@@ -1908,6 +1908,7 @@ mod compact_generation;
 mod compact_legacy_placement;
 mod local_path_closure;
 mod partial_tables;
+mod prefixed_generation;
 
 mod component_insert_selection;
 mod legacy_moved_carrier;
