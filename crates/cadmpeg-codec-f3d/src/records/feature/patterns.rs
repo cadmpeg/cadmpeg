@@ -1652,7 +1652,16 @@ pub(crate) struct DesignPathPatternSettings {
         deserialize_with = "deserialize_path_pattern_compute_option"
     )]
     pub(crate) compute_option: Option<Located<u32>>,
-    /// Position of the pattern start point as a fraction of the path length.
+    /// Signed distance from the seed to the first instance in the run
+    /// direction, in centimetres.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_first_distance"
+    )]
+    pub(crate) first_distance: Option<Located<FiniteReal>>,
+    /// Part of the path length behind the pattern start point in the run
+    /// direction.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1717,6 +1726,12 @@ cadmpeg_core::named_optional_field!(
     deserialize_path_pattern_compute_option,
     Located<u32>,
     "compute_option"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_first_distance,
+    Located<FiniteReal>,
+    "first_distance"
 );
 
 cadmpeg_core::named_optional_field!(

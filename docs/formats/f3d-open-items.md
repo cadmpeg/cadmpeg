@@ -3692,11 +3692,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-290. Instance placement of a path pattern with a start point
 
-**Question.** Where does a path pattern whose start fraction is not zero put its second and later instances on each side of the seed, and its first instance on a curved path? What does the f64 at offset 94 of a path-pattern settings record encode when the flip flag is `1`?
+**Question.** Is the first placement distance the step between all instances of a path pattern whose start fraction is not zero when the pattern is flipped or symmetric, has distance type `1`, or has a path that is not one straight line? Does a curved path continue along its tangent after its end as it does before its start?
 
-**Known.** `f3d.md` §3.1 "The path-pattern scope prefix names its settings record" gives the record. It states the value for flip flag `0`: the adjacent spacing minus the path length from the path start to the pattern start point. It also gives the place of the first instance of each side on a straight path. For a start fraction other than zero the decoder keeps the count, the distance, the distance type, the flip flag, and the start fraction as `f3d:path_*` native options, states no pitch, and reports `feature.design-operand-omitted`. The decoder does not read the value at offset 94.
+**Known.** `f3d.md` §3.1 "The path-pattern scope prefix names its settings record" gives the record and the reading. For a pattern of one side in the path direction with distance type `0` along one line, the first placement distance is the step between all instances. The decoder states its magnitude as the pitch and its sign as the side of the seed. It applies the same reading to the other forms and reports `feature.path-pattern-start-placement-assumed`. For a path that is not one line of a planar sketch it also reports `feature.design-operand-omitted`, because a path layout does not hold the start point that turns the displacement of the instances.
 
-**Need.** A path pattern of four instances with start fraction 0.25 along a line, the same pattern along an arc, and the first one with the flip flag set, each with its instance positions.
+**Need.** Path patterns of four or more instances with a start fraction other than zero that are entered in the pattern dialog: one flipped, one symmetric, one along an arc, one along a chain of curves, and one with distance type `1`, each with its instance positions.
 
 **Conflict.** None.
 

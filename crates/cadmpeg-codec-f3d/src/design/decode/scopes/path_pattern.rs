@@ -185,12 +185,14 @@ pub(super) fn exact_path_pattern_settings(
                             offset: u64_from_index(compute_at),
                         });
                 }
-                let fraction_at = settings_at + settings_layout::START_FRACTION;
-                result.start_fraction =
-                    finite_reals_at::<1>(bytes, fraction_at).map(|[value]| Located {
+                let real = |at: usize| {
+                    finite_reals_at::<1>(bytes, at).map(|[value]| Located {
                         value,
-                        offset: u64_from_index(fraction_at),
-                    });
+                        offset: u64_from_index(at),
+                    })
+                };
+                result.first_distance = real(settings_at + settings_layout::FIRST_DISTANCE);
+                result.start_fraction = real(settings_at + settings_layout::START_FRACTION);
                 result.flipped = flag(settings_at + settings_layout::FLIPPED);
                 result.path_oriented = flag(settings_at + settings_layout::PATH_ORIENTED);
                 result.symmetric = flag(settings_at + settings_layout::SYMMETRIC);

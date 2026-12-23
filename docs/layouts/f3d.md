@@ -13130,7 +13130,7 @@ Parsed by:
 | 81 | 1 | `path_oriented` | `u8` | little | spec | the orientation flag at offset 81 |
 | 82 | 1 | `symmetric` | `u8` | little | spec | the symmetric flag at offset 82 |
 | 83 | 11 | `path_group_reference` | `bytes[11]` | little | spec | a marked reference to the path group at offset 83 |
-| 94 | 8 | `scalar_94` | `f64` | little | spec | an f64 at offset 94 |
+| 94 | 8 | `first_distance` | `f64` | little | spec | the first placement distance as an f64 at offset 94 |
 | 124 | 8 | `start_fraction` | `f64` | little | spec | the start fraction as an f64 at offset 124 |
 | 132 | 4 | `reference_count` | `u32` | little | spec | a u32 reference count at offset 132 |
 
@@ -13175,16 +13175,14 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 25 | 8 | `start_parameter` | `f64` | little | spec | the path parameter of the pattern start point as an f64 at offset 25 |
-| 42 | 8 | `start_point_x` | `f64` | little | spec | the start point's first two model coordinates in centimetres at offsets 42 and 50 |
-| 50 | 8 | `start_point_y` | `f64` | little | spec | the start point's first two model coordinates in centimetres at offsets 42 and 50 |
-| 66 | 4 | `path_curve_kind` | `u32` | little | spec | a u32 path-curve kind at offset 66 |
+| 42 | 24 | `start_point` | `f64[3]` | little | spec | the start point as three f64 model coordinates in centimetres at offset 42 |
+| 66 | 4 | `scalar_66` | `u32` | little | spec | a u32 at offset 66 |
 
 Unstated regions:
 
 - `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
 - `11..25` (14 B): The specification states no field in this range.
 - `33..42` (9 B): The specification states no field in this range.
-- `58..66` (8 B): The specification states no field in this range.
 - `70..197` (127 B): The specification states no field in this range.
 
 ## `surface_trim_cell_table_prefix`

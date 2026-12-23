@@ -1,60 +1,255 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The start point, the Compute option and the assumed frame of path patterns.
 
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::body::{PatternMethod, PatternSeeds};
-use cadmpeg_ir::design::ops::shared::{InstanceOrientation, PatternLayout, RunSides, Spacing};
-use cadmpeg_ir::design::options::SymmetricMeasure;
+use cadmpeg_ir::design::ops::shared::{PatternLayout, RunSides, Spacing};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::FinitePoint2;
 
-use super::{entity, group, path_document, path_pattern, path_settings};
+use super::{entity, group, path_document, path_pattern, path_settings, Document, STREAM};
 use crate::loss::F3dLossCode;
 use crate::records::identity::Located;
+use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// A start point that is not the start of the path displaces the instances, so
-/// no pitch and no side of the seed is stated.
-#[test]
-fn a_path_pattern_with_a_start_point_keeps_its_spacing_native() {
-    for (fraction, symmetric, total) in [
-        (Some(0.5), false, Some(false)),
-        (Some(0.5), false, None),
-        (Some(0.5), true, Some(false)),
-        (Some(1.0), false, Some(true)),
-        (None, false, Some(false)),
-    ] {
-        let mut document = path_document(false);
-        let settings = path_settings(&mut document);
-        settings.start_fraction = fraction.map(|value| Located {
+/// Make the path member of `document` the line of a planar Sketch.
+fn follow_a_line(document: &mut Document) {
+    let native_id = format!("{STREAM}:sketch-curve#334");
+    let mut wire = json::to_value(entity(334, 600, None)).unwrap();
+    wire["primary_identity_offset"] = 29.into();
+    wire["secondary_identity"] = 800.into();
+    wire["secondary_identity_offset"] = 37.into();
+    wire["next_byte_offset"] = 45.into();
+    document
+        .records
+        .design_entity_selection_operands
+        .push(json::from_value(wire).unwrap());
+    document
+        .records
+        .sketch_curve_identities
+        .push(SketchCurveIdentity {
+            id: native_id.clone(),
+            record_index: 334,
+            owner_reference: Some(600),
+            geometry_group: None,
+            class_tag: "372".to_owned().try_into().unwrap(),
+            byte_offset: 0,
+            geometry_offset: 0,
+            entity_genesis: None,
+            primary_id: 800_u64.try_into().unwrap(),
+            secondary_id: 0,
+            geometry: None,
+            planar_z_noise: None,
+            tail_marker: None,
+            construction: None,
+            fixed: None,
+        });
+    document.sketches.entities.push(SketchEntity {
+        id: SketchEntityId::mint("synthetic:test:sketch-entity#334").unwrap(),
+        sketch: SketchId::mint("synthetic:test:sketch#path").unwrap(),
+        definition: EntityDefinition::Free(PlanarCurve::Line {
+            start: FinitePoint2::new(Point2::new(10.0, 10.0)).unwrap(),
+            end: FinitePoint2::new(Point2::new(40.0, 10.0)).unwrap(),
+        }),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: cadmpeg_ir::native::native_record_id(&native_id),
+    });
+}
+
+/// The settings of a path pattern with a start point.
+#[derive(Clone, Copy)]
+struct Start {
+    /// The stored distance to the first instance, in centimetres.
+    first: Option<f64>,
+    fraction: Option<f64>,
+    flipped: bool,
+    symmetric: bool,
+    total: Option<bool>,
+    line: bool,
+}
+
+const ONE_SIDED: Start = Start {
+    first: Some(0.45),
+    fraction: Some(0.25),
+    flipped: false,
+    symmetric: false,
+    total: Some(false),
+    line: true,
+};
+
+/// A path pattern of five instances with the settings `start`.
+fn start_document(start: Start) -> Document {
+    let mut document = path_document(false);
+    if start.line {
+        follow_a_line(&mut document);
+    }
+    let real = |value: Option<f64>| {
+        value.map(|value| Located {
             value: crate::test_support::real(value),
             offset: 0,
-        });
-        settings.symmetric.as_mut().unwrap().value = symmetric;
-        settings.total_extent = total.map(|value| Located { value, offset: 0 });
-        document.parameters[0].value = Some(ParameterValue::Integer(3));
-        let stated = document.stated();
-        assert!(stated.lost("a start point that is not the start of the path"));
+        })
+    };
+    let settings = path_settings(&mut document);
+    settings.first_distance = real(start.first);
+    settings.start_fraction = real(start.fraction);
+    settings.flipped.as_mut().unwrap().value = start.flipped;
+    settings.symmetric.as_mut().unwrap().value = start.symmetric;
+    settings.total_extent = start.total.map(|value| Located { value, offset: 0 });
+    document.parameters[0].value = Some(ParameterValue::Integer(5));
+    document
+}
+
+fn both_sides() -> RunSides<Length> {
+    RunSides::Symmetric {
+        count: Some(SymmetricMeasure::Total),
+        extent: None,
+    }
+}
+
+const START_POINT: &str = "a start point that is not the start of the path";
+
+/// Instance `k` lies at `k` times the stored first distance in the run
+/// direction, and a negative distance turns the run around.
+#[test]
+fn a_path_pattern_with_a_start_point_steps_by_its_first_distance() {
+    let assumed = [
+        (
+            Start {
+                first: Some(-1.75),
+                fraction: Some(0.75),
+                flipped: true,
+                ..ONE_SIDED
+            },
+            17.5,
+            RunSides::One,
+        ),
+        (
+            Start {
+                first: Some(-0.25),
+                symmetric: true,
+                ..ONE_SIDED
+            },
+            2.5,
+            both_sides(),
+        ),
+        (
+            Start {
+                first: Some(0.25),
+                total: Some(true),
+                ..ONE_SIDED
+            },
+            2.5,
+            RunSides::One,
+        ),
+        (
+            Start {
+                first: Some(0.25),
+                total: None,
+                ..ONE_SIDED
+            },
+            2.5,
+            RunSides::One,
+        ),
+        (
+            Start {
+                first: Some(-0.285),
+                line: false,
+                ..ONE_SIDED
+            },
+            2.85,
+            RunSides::Against,
+        ),
+    ];
+    let settled = [
+        (ONE_SIDED, 4.5, RunSides::One),
+        (
+            Start {
+                first: Some(-0.25),
+                ..ONE_SIDED
+            },
+            2.5,
+            RunSides::Against,
+        ),
+    ];
+    let cases = settled
+        .into_iter()
+        .map(|case| (case, false))
+        .chain(assumed.into_iter().map(|case| (case, true)));
+    for ((start, step, sides), assumption) in cases {
+        let stated = start_document(start).stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeaturePathPatternStartPlacementAssumed),
+            assumption
+        );
+        assert_eq!(stated.lost(START_POINT), !start.line);
         let FeatureOperation::Pattern(pattern) = &stated.operation else {
             panic!("expected a pattern")
         };
-        let PatternLayout::Path {
-            run, orientation, ..
-        } = &pattern.layout
+        let PatternLayout::Path { run, .. } = &pattern.layout else {
+            panic!("expected a path layout")
+        };
+        let Spacing::Pitch {
+            count: Some(Dimension::Parameter(_)),
+            pitch: Some(Dimension::Literal(pitch)),
+        } = &run.spacing
         else {
+            panic!("expected a pitch: {:?}", run.spacing)
+        };
+        assert!((pitch.get() - step).abs() < 1e-12, "{pitch:?}");
+        assert_eq!(run.sides, Some(sides));
+        let mut options = vec![
+            "f3d:path_distance",
+            "f3d:path_flipped",
+            "f3d:path_start",
+            "f3d:path_start_fraction",
+        ];
+        options.extend(start.total.map(|_| "f3d:path_total_extent"));
+        assert_eq!(option_names(&pattern.native_options), options);
+    }
+}
+
+/// Without a stored first distance or a start fraction no pitch is stated.
+#[test]
+fn a_path_pattern_without_its_first_distance_keeps_its_spacing_native() {
+    for (first, fraction, symmetric) in [
+        (None, Some(0.25), false),
+        (Some(0.0), Some(0.25), false),
+        (Some(0.45), None, false),
+        (None, Some(0.25), true),
+    ] {
+        let start = Start {
+            first,
+            fraction,
+            symmetric,
+            ..ONE_SIDED
+        };
+        let stated = start_document(start).stated();
+        assert!(stated.lost(START_POINT));
+        assert!(!stated.noted(F3dLossCode::FeaturePathPatternStartPlacementAssumed));
+        let FeatureOperation::Pattern(pattern) = &stated.operation else {
+            panic!("expected a pattern")
+        };
+        let PatternLayout::Path { run, .. } = &pattern.layout else {
             panic!("expected a path layout")
         };
         assert_eq!(
             run.spacing,
             Spacing::Native(cadmpeg_core::nonblank_literal!("f3d:path_spacing"))
         );
-        assert_eq!(
-            run.sides,
-            symmetric.then_some(RunSides::Symmetric {
-                count: Some(SymmetricMeasure::Total),
-                extent: None,
-            })
-        );
-        assert_eq!(*orientation, Some(InstanceOrientation::Fixed));
+        assert_eq!(run.sides, symmetric.then(both_sides));
         let mut options = vec![
             "f3d:path_count",
             "f3d:path_distance",
@@ -62,16 +257,13 @@ fn a_path_pattern_with_a_start_point_keeps_its_spacing_native() {
             "f3d:path_start",
         ];
         options.extend(fraction.map(|_| "f3d:path_start_fraction"));
-        options.extend(total.map(|_| "f3d:path_total_extent"));
-        assert_eq!(
-            pattern
-                .native_options
-                .keys()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>(),
-            options
-        );
+        options.push("f3d:path_total_extent");
+        assert_eq!(option_names(&pattern.native_options), options);
     }
+}
+
+fn option_names(options: &NativeOptions) -> Vec<String> {
+    options.keys().map(ToString::to_string).collect()
 }
 
 /// The Compute option is the method of feature seeds, and a setting of other

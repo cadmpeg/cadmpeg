@@ -80,6 +80,8 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                             Some(value.offset) == at(base, settings_layout::PATH_ORIENTED)
                         }) && settings.symmetric.as_ref().is_none_or(|value| {
                             Some(value.offset) == at(base, settings_layout::SYMMETRIC)
+                        }) && settings.first_distance.as_ref().is_none_or(|value| {
+                            Some(value.offset) == at(base, settings_layout::FIRST_DISTANCE)
                         }) && settings.start_fraction.as_ref().is_none_or(|value| {
                             Some(value.offset) == at(base, settings_layout::START_FRACTION)
                         }) && settings.total_extent.as_ref().is_none_or(|value| {
@@ -95,6 +97,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                         && settings.total_extent.is_none()
                         && settings.path_group_record_index.is_none()
                         && settings.compute_option.is_none()
+                        && settings.first_distance.is_none()
                         && settings.start_fraction.is_none()
                         && !settings.reordered_owners
                         && !settings.assumed_frame

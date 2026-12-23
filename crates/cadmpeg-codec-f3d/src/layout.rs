@@ -11853,6 +11853,8 @@ pub(crate) mod path_pattern_settings {
     pub(crate) const SYMMETRIC: usize = 82;
     /// Offset of `path_group_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const PATH_GROUP_REFERENCE: usize = 83;
+    /// Offset of `first_distance` (`f64`, little-endian). Spec §Assembly operands.
+    pub(crate) const FIRST_DISTANCE: usize = 94;
     /// Offset of `start_fraction` (`f64`, little-endian). Spec §Assembly operands.
     pub(crate) const START_FRACTION: usize = 124;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.

@@ -70,6 +70,7 @@ fn path_pattern_frame(frame: PathPatternFrame) -> Vec<u8> {
     bytes.resize(settings_at + 79, 0);
     bytes.extend([frame.marker, frame.flip, 0, frame.symmetric]);
     push_marked_reference(&mut bytes, 333);
+    bytes.extend((-0.25f64).to_le_bytes());
     bytes.resize(settings_at + 124, 0);
     bytes.extend(frame.start_fraction.to_le_bytes());
     let references = |bytes: &mut Vec<u8>, count: u32| {
@@ -188,6 +189,7 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
         assert!(!settings_read.symmetric.unwrap().value);
         assert!(!settings_read.reordered_owners && !settings_read.assumed_frame);
         assert_eq!(settings_read.compute_option.unwrap().value, 2);
+        assert_eq!(settings_read.first_distance.unwrap().value.get(), -0.25);
         assert_eq!(settings_read.start_fraction.unwrap().value.get(), 0.5);
         assert_eq!(settings_read.path_group_record_index, Some(333));
         assert_eq!(settings_read.start_record_index, Some(319));

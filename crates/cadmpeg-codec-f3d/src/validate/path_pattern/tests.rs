@@ -32,6 +32,10 @@ fn settings() -> DesignPathPatternSettings {
             value: 2,
             offset: 1_144,
         }),
+        first_distance: Some(Located {
+            value: cadmpeg_ir::scalar::FiniteReal::ZERO,
+            offset: 1_094,
+        }),
         start_fraction: Some(Located {
             value: cadmpeg_ir::scalar::FiniteReal::ZERO,
             offset: 1_124,
@@ -162,6 +166,9 @@ fn path_pattern_settings_link_their_typed_records_and_offsets() {
     let mut moved_fraction = settings();
     moved_fraction.start_fraction.as_mut().unwrap().offset = 1_125;
     assert_eq!(finding_count(&native(moved_fraction, vec![319, 333], 3)), 1);
+    let mut moved_distance = settings();
+    moved_distance.first_distance.as_mut().unwrap().offset = 1_095;
+    assert_eq!(finding_count(&native(moved_distance, vec![319, 333], 3)), 1);
     let mut moved_side = settings();
     moved_side.symmetric.as_mut().unwrap().offset = 1_083;
     assert_eq!(finding_count(&native(moved_side, vec![319, 333], 3)), 1);

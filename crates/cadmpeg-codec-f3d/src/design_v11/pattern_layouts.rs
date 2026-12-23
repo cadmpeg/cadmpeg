@@ -12,9 +12,10 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, InstanceOrientation, MirrorLayout, PatternLayout, PatternRun, RunSides, Spacing,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, PathRef, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
@@ -488,6 +489,21 @@ fn seed_feature(identity: i64, source: &Source<'_>) -> Option<Picked> {
     .then(|| source.read.feature(seed))?
 }
 
+/// Whether `path` is one line of a planar sketch.
+fn is_straight(path: &PathRef, read: &read::Read<'_>) -> bool {
+    let Picks::Named(picks) = &path.picks else {
+        return false;
+    };
+    let [pick] = picks.as_slice() else {
+        return false;
+    };
+    let PickTarget::SketchEntity(id) = &pick.target else {
+        return false;
+    };
+    read.planar_curves(&[id])
+        .is_some_and(|curves| matches!(curves.as_slice(), [PlanarCurve::Line { .. }]))
+}
+
 /// A path pattern stores its path in its group of role 0x5 and its seeds in
 /// its other group. Its count and its distance are the parameters of roles
 /// `countU` and `PathPatternDelta`.
@@ -525,9 +541,14 @@ pub(super) fn path(
     let start_fraction = stored
         .and_then(|stored| stored.start_fraction.as_ref())
         .map(|fraction| fraction.value);
-    // Instances are placed from the start point, and a `Path` run starts at the
-    // seed. The two agree where the start point is the start of the path.
     let displaced = start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
+    // The signed distance from each instance to the next in the run direction.
+    let step = stored
+        .filter(|_| start_fraction.is_some() && displaced)
+        .and_then(|stored| stored.first_distance.as_ref())
+        .and_then(|distance| Length::new(distance.value.get() * MM_PER_CM))
+        .filter(|step| *step != Length::ZERO);
+    let path = source.members(Some(path), "the path");
     if stored.is_some_and(|stored| stored.reordered_owners) {
         source.assume(
             F3dLossCode::FeaturePathPatternReorderedSettingsAssumed,
@@ -541,9 +562,20 @@ pub(super) fn path(
         );
     }
     if displaced {
-        source.unstated(
-            "the placement of the instances from a start point that is not the start of the path",
-        );
+        let straight = is_straight(&path, source.read);
+        if step.is_none() || !straight {
+            source.unstated(
+                "the placement of the instances from a start point that is not the start of the path",
+            );
+        }
+        let settled =
+            straight && symmetric == Some(false) && flipped == Some(false) && total == Some(false);
+        if step.is_some() && !settled {
+            source.assume(
+                F3dLossCode::FeaturePathPatternStartPlacementAssumed,
+                "the stored distance to the first instance is read as the step between all instances from the start point",
+            );
+        }
     }
     for (held, operand) in [
         (count.is_some(), "the count"),
@@ -578,8 +610,12 @@ pub(super) fn path(
             extent: None,
         })
     } else {
-        flipped.filter(|_| !displaced).map(|flipped| {
-            if flipped {
+        let against = match step {
+            Some(step) => flipped.map(|flipped| flipped != (step.get() < 0.0)),
+            None => flipped.filter(|_| !displaced),
+        };
+        against.map(|against| {
+            if against {
                 RunSides::Against
             } else {
                 RunSides::One
@@ -622,19 +658,26 @@ pub(super) fn path(
                     NativeOption::Real(Dimension::Literal(fraction)),
                 )
             }));
-            native_options.extend(count.map(|count| {
-                (
-                    cadmpeg_ir::codec_name!("f3d:path_count"),
-                    NativeOption::Integer(Dimension::Parameter(count)),
-                )
-            }));
             native_options.extend(distance.map(|distance| {
                 (
                     cadmpeg_ir::codec_name!("f3d:path_distance"),
                     NativeOption::Length(Dimension::Parameter(distance)),
                 )
             }));
-            Spacing::Native(cadmpeg_core::nonblank_literal!("f3d:path_spacing"))
+            if let Some(step) = step {
+                Spacing::Pitch {
+                    count: count.map(Dimension::Parameter),
+                    pitch: Some(Dimension::Literal(step.abs())),
+                }
+            } else {
+                native_options.extend(count.map(|count| {
+                    (
+                        cadmpeg_ir::codec_name!("f3d:path_count"),
+                        NativeOption::Integer(Dimension::Parameter(count)),
+                    )
+                }));
+                Spacing::Native(cadmpeg_core::nonblank_literal!("f3d:path_spacing"))
+            }
         }
     };
     if let Some(start) = stored.and_then(|stored| stored.start_parameter.as_ref()) {
@@ -646,7 +689,7 @@ pub(super) fn path(
         source.unstated("the start of the path");
     }
     let layout = PatternLayout::Path {
-        path: source.members(Some(path), "the path"),
+        path,
         run: PatternRun {
             spacing,
             sides,
