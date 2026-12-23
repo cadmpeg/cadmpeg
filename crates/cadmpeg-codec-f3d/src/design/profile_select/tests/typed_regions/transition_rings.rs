@@ -530,7 +530,7 @@ fn a_ring_that_contradicts_the_transition_takes_no_cap() {
     let lost = 301;
     let mut members = LEFT_PART.to_vec();
     members.push((lost, [1, 1]));
-    for (picks, by_cap) in [(None, true), (Some(&[] as &[u64]), false)] {
+    for (picks, by_cap) in [(None::<&[u64]>, true), (Some(&[][..]), false)] {
         let work = ProfileGeometryWork::new();
         let bound = bind_with_work(
             &work,
