@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
+use cadmpeg_asm::test_support::carrier::{put_int, put_name};
+use cadmpeg_asm::test_support::sab::record;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::*;
@@ -15,16 +17,6 @@ use crate::record_identity::{Located, RecordTypeId};
 
 const FAMILY_TAG: &str =
     "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib";
-
-fn record(name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index: 0,
-        name: name.to_owned(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
 
 /// The five common attribute fields.
 fn common() -> Vec<Token> {
@@ -40,7 +32,7 @@ fn common() -> Vec<Token> {
 fn tagged(name: &str, rest: &[Token]) -> Record {
     let mut tokens = common();
     tokens.extend_from_slice(rest);
-    record(name, tokens)
+    record(0, name, tokens)
 }
 
 fn longs(values: &[i64]) -> Vec<Token> {
@@ -84,10 +76,10 @@ fn naming_tag_refuses_forms_outside_the_pair_layout() {
     let mut reference_name = common();
     reference_name.extend(longs(&[38, 1, 24]));
     reference_name.push(Token::Ref(3));
-    assert_eq!(naming_sources(&record(FAMILY_TAG, reference_name)), None);
+    assert_eq!(naming_sources(&record(0, FAMILY_TAG, reference_name)), None);
     let mut no_schema = common();
     no_schema.push(Token::Ref(3));
-    assert_eq!(naming_sources(&record(FAMILY_TAG, no_schema)), None);
+    assert_eq!(naming_sources(&record(0, FAMILY_TAG, no_schema)), None);
 }
 
 #[test]
@@ -153,19 +145,19 @@ fn schema_44_tag_refuses_other_families_and_forms() {
     let mut numeric_family = common();
     numeric_family.extend(longs(&[7, 1, 44, 1, 60, -1]));
     assert_eq!(
-        naming_sources(&record("ATTRIB_CUSTOM-attrib", numeric_family)),
+        naming_sources(&record(0, "ATTRIB_CUSTOM-attrib", numeric_family)),
         None
     );
 }
 
 #[test]
 fn body_records_classify_by_key() {
-    let body = |key| record("body", vec![Token::Ref(-1), Token::Long(key)]);
+    let body = |key| record(0, "body", vec![Token::Ref(-1), Token::Long(key)]);
     assert_eq!(classify(&body(7)), Some(Class::Body(7)));
     assert_eq!(classify(&body(-1)), None);
-    assert_eq!(classify(&record("body", vec![Token::Ref(-1)])), None);
+    assert_eq!(classify(&record(0, "body", vec![Token::Ref(-1)])), None);
     assert_eq!(
-        classify(&record("face", vec![Token::Ref(-1), Token::Long(7)])),
+        classify(&record(0, "face", vec![Token::Ref(-1), Token::Long(7)])),
         None
     );
 }
@@ -182,18 +174,6 @@ fn body_records_classify_by_key() {
 const BINARY_FILE_8_LEN: usize = 47;
 const BINARY_FILE_4_LEN: usize = 31;
 
-fn put_int(out: &mut Vec<u8>, width: RefWidth, tag: u8, value: i64) {
-    out.push(tag);
-    match width {
-        RefWidth::Four => out.extend_from_slice(
-            &i32::try_from(value)
-                .expect("fixture value fits i32")
-                .to_le_bytes(),
-        ),
-        RefWidth::Eight => out.extend_from_slice(&value.to_le_bytes()),
-    }
-}
-
 fn header(width: RefWidth) -> Vec<u8> {
     let (magic, len): (&[u8], usize) = match width {
         RefWidth::Four => (b"ASM BinaryFile4", BINARY_FILE_4_LEN),
@@ -209,15 +189,6 @@ fn header(width: RefWidth) -> Vec<u8> {
         bytes.extend_from_slice(&1.0f64.to_le_bytes());
     }
     bytes
-}
-
-fn put_name(out: &mut Vec<u8>, name: &str) {
-    let parts: Vec<&str> = name.split('-').collect();
-    for (index, part) in parts.iter().enumerate() {
-        out.push(if index + 1 == parts.len() { 0x0d } else { 0x0e });
-        out.push(u8::try_from(part.len()).expect("fixture name fits a byte"));
-        out.extend_from_slice(part.as_bytes());
-    }
 }
 
 fn put_record(out: &mut Vec<u8>, width: RefWidth, name: &str, tokens: &[Token]) {

@@ -17,7 +17,7 @@ fn frame(attributes: &[(&str, &str, &str)], separator: bool) -> Vec<u8> {
         } else if *kind == "IntrinsicMetaTypeHString" {
             push_ascii(&mut bytes, value);
         } else {
-            push_utf16(&mut bytes, value);
+            lp_utf16(&mut bytes, value);
         }
     }
     bytes.extend_from_slice(&[0; 2]);
@@ -275,7 +275,7 @@ fn prelude_frame(map: Option<u64>) -> (Vec<u8>, usize) {
         prelude.extend_from_slice(&u64::to_le_bytes(target));
         prelude.extend_from_slice(&[0; 2]);
     }
-    push_utf16(&mut prelude, "1_20");
+    lp_utf16(&mut prelude, "1_20");
     let ordinal_prefix_at = 44 + prelude.len();
     bytes.splice(44..44, prelude);
     (bytes, ordinal_prefix_at)
@@ -383,7 +383,7 @@ fn object_prelude_frame() -> (Vec<u8>, usize) {
     prelude.push(1);
     prelude.extend_from_slice(&187_u64.to_le_bytes());
     prelude.extend_from_slice(&[0; 2]);
-    push_utf16(&mut prelude, "1_20");
+    lp_utf16(&mut prelude, "1_20");
     let prefix_at = 44 + prelude.len();
     bytes.splice(44..44, prelude);
     (bytes, prefix_at)
@@ -450,9 +450,9 @@ fn the_record_admits_a_one_byte_prefix_only_as_the_decoder_reads_it() {
 /// `frame` with the occurrence key `key` in place of the GUID key.
 fn keyed_frame(attributes: &[(&str, &str, &str)], key: &str) -> Vec<u8> {
     let mut stored = Vec::new();
-    push_utf16(&mut stored, OCCURRENCE);
+    lp_utf16(&mut stored, OCCURRENCE);
     let mut replacement = Vec::new();
-    push_utf16(&mut replacement, key);
+    lp_utf16(&mut replacement, key);
     let mut bytes = frame(attributes, false);
     let at = bytes
         .windows(stored.len())

@@ -36,12 +36,12 @@
 //! entries of the full document that a codec's geometry decode is allowed to
 //! leave out. The documents must agree on everything else.
 
+use crate::decode::demanding;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::{Codec, DecodeResult};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::{ArenaName, CadIr};
@@ -102,8 +102,8 @@ pub fn assert_geometry_agrees_with_full_omitting<N: AsRef<str>>(
         let name = name.as_ref();
         summary.inputs += 1;
         match (
-            decode(codec, bytes, DecodeDepth::Design),
-            decode(codec, bytes, DecodeDepth::Geometry),
+            demanding(codec, bytes, DecodeDepth::Design),
+            demanding(codec, bytes, DecodeDepth::Geometry),
         ) {
             (Ok(full), Ok(geometry)) => {
                 if geometry.report().depth() == DecodeDepth::Geometry {
@@ -151,7 +151,7 @@ pub fn assert_geometry_agrees_with_decoded(
     bytes: &[u8],
     full: &DecodeResult,
 ) -> DecodeResult {
-    let geometry = decode(codec, bytes, DecodeDepth::Geometry)
+    let geometry = demanding(codec, bytes, DecodeDepth::Geometry)
         .unwrap_or_else(|error| panic!("only the geometry decode refused: {error}"));
     let failures = compare(codec, bytes, full, &geometry, |_, _, _| {});
     assert!(
@@ -176,7 +176,7 @@ pub fn assert_each_depth_records_its_scope(codec: &dyn Codec, bytes: &[u8]) {
         DecodeDepth::Design,
         DecodeDepth::Design,
     ] {
-        match decode(codec, bytes, depth) {
+        match demanding(codec, bytes, depth) {
             Ok(result) => {
                 if result.ir().scope() != depth.scope() {
                     failures.push(format!(
@@ -189,20 +189,6 @@ pub fn assert_each_depth_records_its_scope(codec: &dyn Codec, bytes: &[u8]) {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-fn decode(
-    codec: &dyn Codec,
-    bytes: &[u8],
-    depth: DecodeDepth,
-) -> Result<DecodeResult, DecodeFailure> {
-    codec.decode(
-        &mut Cursor::new(bytes),
-        &DecodeOptions {
-            demand: depth.into(),
-            ..DecodeOptions::default()
-        },
-    )
 }
 
 fn compare(

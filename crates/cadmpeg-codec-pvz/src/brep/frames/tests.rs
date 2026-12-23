@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::f64::consts::{PI, TAU};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::geometry::{CurveGeometry as IrCurve, SurfaceGeometry as IrSurface};
 
 use super::{
@@ -20,10 +20,11 @@ const SAMPLES: [[f64; 2]; 4] = [[0.0, 0.0], [0.3, 0.7], [2.0, -0.4], [-1.1, 1.3]
 const SPLINE_SAMPLES: [[f64; 2]; 3] = [[0.3, 0.7], [2.25, 0.5], [-0.75, 0.2]];
 
 fn with_context(check: impl FnOnce(&DecodeContext<'_>)) {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    check(&ctx);
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[],
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        check,
+    );
 }
 
 /// The neutral chart of `native` evaluates at `M·(u, v)` to the native

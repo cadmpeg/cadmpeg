@@ -853,6 +853,7 @@ mod tests {
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, Length};
     use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_test_support::design::bare_feature;
     use std::collections::{BTreeSet, HashMap, HashSet};
 
     fn sketch() -> SketchId {
@@ -1396,22 +1397,10 @@ mod tests {
 
     /// A feature whose operation is [`whole_sketch_hole`].
     fn hole_on(sketch: SketchId) -> Feature {
-        Feature {
-            unstated: None,
-            id: FeatureId::mint("synthetic:test:feature#hole").unwrap(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: whole_sketch_hole(sketch),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            native_ref: None,
-        }
+        bare_feature(
+            FeatureId::mint("synthetic:test:feature#hole").unwrap(),
+            whole_sketch_hole(sketch),
+        )
     }
 
     /// The picks and the center sources of the positions of `operation`.

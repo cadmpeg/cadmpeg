@@ -1361,6 +1361,7 @@ mod extrude_extents {
     use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
     use cadmpeg_ir::design::selection::Picked;
     use cadmpeg_ir::report::loss::LossNote;
+    use cadmpeg_test_support::losses::charged_kind;
 
     fn faces(records: &[u32]) -> serde_json::Value {
         let picks: Vec<_> = records.iter().map(|&record| native(record)).collect();
@@ -1474,11 +1475,10 @@ mod extrude_extents {
     }
 
     fn unresolved(losses: &[LossNote]) -> Vec<&str> {
-        losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::FeatureExtrudeLimitFaceUnresolved.kind())
-            .map(|loss| loss.message.as_str())
-            .collect()
+        charged_kind(
+            losses,
+            &F3dLossCode::FeatureExtrudeLimitFaceUnresolved.kind(),
+        )
     }
 
     #[test]

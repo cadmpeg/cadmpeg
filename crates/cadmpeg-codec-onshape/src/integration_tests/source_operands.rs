@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
+use cadmpeg_test_support::decode::demanding;
 use serde_json::Value;
 
 use crate::reader::id;
@@ -868,16 +869,12 @@ fn active_direction_and_next_offset_are_not_stated_as_default_values() {
 #[test]
 fn shallow_part_studio_reports_omitted_design() {
     use cadmpeg_core::decode::DecodeDepth;
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    let result = crate::test_support::codec()
-        .decode(
-            &mut std::io::Cursor::new(fixture("plate-fillet")),
-            &DecodeOptions {
-                demand: DecodeDepth::Geometry.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let result = demanding(
+        &crate::test_support::codec(),
+        &fixture("plate-fillet"),
+        DecodeDepth::Geometry,
+    )
+    .unwrap();
     assert!(result.ir().design.features.is_empty());
     assert!(result
         .report()

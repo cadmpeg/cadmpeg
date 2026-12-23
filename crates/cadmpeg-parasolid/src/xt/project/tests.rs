@@ -7,20 +7,11 @@ use super::{
     polyline_vertex_range, prune_unreferenced_carriers, retain_live_annotations, CurvePointCache,
     EdgeGeometryRange, EdgeRangeReading,
 };
+use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
-
-/// A service-policy decode context for bounded geometry evaluation.
-fn with_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty test input fits the service policy");
-    f(&ctx)
-}
 
 #[test]
 fn a_pcurve_use_range_snaps_to_the_knot_domain() {

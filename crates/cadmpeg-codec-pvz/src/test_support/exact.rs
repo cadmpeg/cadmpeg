@@ -2,6 +2,7 @@
 //! Code-built exact-geometry stream payloads (specification §8).
 
 use crate::layout::token;
+use cadmpeg_test_support::polyhedron::cross;
 
 /// Index value that names no record.
 pub(crate) const NONE: u32 = u32::MAX;
@@ -552,12 +553,4 @@ pub(crate) fn split_shared_edges(
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }

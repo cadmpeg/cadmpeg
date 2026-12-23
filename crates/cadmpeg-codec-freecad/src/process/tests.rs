@@ -3,12 +3,12 @@
 //! sets and the documents it saves store.
 
 use crate::test_support::link_list_property;
-use std::io::Cursor;
+use cadmpeg_test_support::decode::demanding;
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::DecodeResult;
 use serde_json::Value;
 
 use crate::loss::FreecadLossCode;
@@ -69,15 +69,7 @@ const LOOSE: [(&str, &[u8]); 2] = [
 ];
 
 fn decode(bytes: &[u8], depth: DecodeDepth) -> DecodeResult {
-    FcstdCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .expect("decode")
+    demanding(&FcstdCodec, bytes, depth).expect("decode")
 }
 
 /// A decoded document, its process records as JSON, and its losses.

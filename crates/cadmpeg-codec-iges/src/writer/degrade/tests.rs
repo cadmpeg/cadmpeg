@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::losses::charged;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -24,14 +25,6 @@ fn cube() -> CadIr {
     let mut ir = unit_cube().expect("the example cube builds");
     add_document_root(&mut ir);
     ir
-}
-
-fn charged<'a>(losses: &'a [cadmpeg_ir::report::loss::LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
 }
 
 #[test]

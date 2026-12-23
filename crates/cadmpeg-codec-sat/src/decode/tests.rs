@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode and transfer tests for text and binary ASM streams.
 
+use cadmpeg_test_support::intersection::unbound_support;
 use cadmpeg_test_support::wire;
 
 use cadmpeg_asm::dialect::DECLARED_SAVE_FORMAT_MAJOR;
@@ -1238,51 +1239,9 @@ fn invalid_edge_tolerance_has_a_loss_and_retains_its_source_record() {
 
 #[test]
 fn conic_extrusion_unbound_support_has_one_loss_per_native_pcurve() {
-    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
-    use cadmpeg_ir::geometry::ProceduralCurve;
-    use cadmpeg_ir::ids::{ProceduralCurveId, SurfaceId};
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::CadIr;
-
-    let pcurve = SupportPcurve::from(PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
-            None,
-            false,
-        )
-        .unwrap(),
-    });
     for surface_present in [false, true] {
         for pcurve_present in [false, true] {
-            let context = IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: surface_present
-                            .then(|| SurfaceId::mint("test:model:surface#0").unwrap()),
-                        pcurve: pcurve_present.then(|| pcurve.clone()),
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
-                [0.0, 1.0],
-                std::array::from_fn(|_| Vec::new()),
-            )
-            .unwrap();
-            let mut ir = CadIr::empty();
-            ir.geometry.procedural_curves.push(ProceduralCurve::new(
-                ProceduralCurveId::mint("test:model:construction#0").unwrap(),
-                ProceduralCurveDefinition::Intersection {
-                    context,
-                    asm: None,
-                    cache: None,
-                },
-            ));
+            let ir = unbound_support(surface_present, pcurve_present);
             let losses = super::unmapped_support_chart_losses(&ir);
             assert_eq!(
                 losses.len(),

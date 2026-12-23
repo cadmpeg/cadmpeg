@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::compact_identity;
 use crate::design::decode::operands::entity_selections::parse_work_point_sketch_point_frame;
 use crate::design::test_support::selection_envelope_head;
 use crate::test_support::indexed_header;
@@ -63,13 +64,6 @@ fn sketch_point_selection(identity: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(identity);
     indexed_header(&mut bytes, *b"348", record_index + 4);
     bytes
-}
-
-fn compact_identity(sketch: u64, point: u64) -> Vec<u8> {
-    let mut identity = vec![0; 10];
-    identity.extend_from_slice(&sketch.to_le_bytes());
-    identity.extend_from_slice(&point.to_le_bytes());
-    identity
 }
 
 #[test]

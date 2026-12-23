@@ -3035,17 +3035,6 @@ mod tests {
         super::parse(&ctx, bytes, range, archive, writer_version, userdata)
     }
 
-    fn with_test_context<R>(
-        bytes: &[u8],
-        f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> R,
-    ) -> R {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(bytes, &arena, &policy)
-            .expect("build the decode context");
-        f(&ctx)
-    }
-
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::curves::GeometryError;
     use crate::loss::Diagnostics;
@@ -3892,9 +3881,11 @@ mod tests {
         reader: &mut BoundedReader<'_>,
         warnings: &mut Diagnostics,
     ) -> MeshSides {
-        with_test_context(bytes, |ctx| {
-            read(ctx, bytes, reader, ArchiveVersion::V5, 1, warnings)
-        })
+        cadmpeg_core::decode::test_support::with_decode_context(
+            bytes,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+            |ctx| read(ctx, bytes, reader, ArchiveVersion::V5, 1, warnings),
+        )
     }
 
     #[test]

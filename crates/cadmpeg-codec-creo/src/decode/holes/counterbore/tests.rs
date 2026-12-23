@@ -2,6 +2,7 @@
 
 use crate::test_support::curve_topology_row;
 use crate::test_support::dimension_table;
+use crate::test_support::planar_surface;
 use crate::test_support::surface_row;
 use crate::test_support::table_entry;
 use crate::test_support::z_outline_plane;
@@ -72,18 +73,12 @@ fn boundary_circle() -> cadmpeg_ir::geometry::Curve {
 }
 
 fn model_plane(origin: [f64; 3]) -> cadmpeg_ir::geometry::Surface {
-    cadmpeg_ir::geometry::Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#1".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                origin.into(),
-                [0.0, 0.0, 1.0].into(),
-                [1.0, 0.0, 0.0].into(),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    }
+    planar_surface(
+        "creo:visibgeom:surface#1",
+        origin.into(),
+        [0.0, 0.0, 1.0].into(),
+        [1.0, 0.0, 0.0].into(),
+    )
 }
 
 #[test]

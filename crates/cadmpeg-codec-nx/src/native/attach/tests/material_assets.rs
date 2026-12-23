@@ -52,7 +52,7 @@ fn material_asset_attachment_retains_the_tiff_copy() {
     };
     let copy = cadmpeg_core::decode::u64_from_index(texture.len());
     for (limit, admitted) in [(copy, true), (copy - 1, false)] {
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| policy.limits.max_retained_bytes = limit,
             |ctx| {

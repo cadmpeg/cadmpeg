@@ -9,22 +9,13 @@ use crate::brep::geometry::decode_surface;
 use crate::nurbs::proc_curve::embedded_support;
 use crate::nurbs::toks::Cur;
 use crate::sab::{Record, Token};
+use crate::test_support::sab::surface_record;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 /// Millimetre distance within which a converted endpoint reaches its vertex.
 const EPS_VERTEX_MM: f64 = 1.0e-9;
 const CM_TO_MM: f64 = 10.0;
-
-fn record(head: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index: 1,
-        name: format!("{head}-surface"),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
 
 fn sense(reversed: bool) -> Token {
     if reversed {
@@ -77,7 +68,7 @@ fn plane_case(reverse_v: bool, scale: f64) {
     let origin = [1.0, -2.0, 0.5];
     let normal = [0.0, 0.0, 1.0];
     let u_vec = [0.6 * scale, 0.8 * scale, 0.0];
-    let surface = record(
+    let surface = surface_record(
         "plane",
         vec![
             Token::Position(origin),
@@ -121,7 +112,7 @@ fn cone_case(sine: f64, cosine: f64, ratio: f64, reverse_u: bool) {
     let axis = [0.0, 0.6, 0.8];
     let major = [2.0, 0.0, 0.0];
     let u_scale = 1.75;
-    let surface = record(
+    let surface = surface_record(
         "cone",
         vec![
             Token::Position(origin),
@@ -193,7 +184,7 @@ fn sphere_case(radius: f64, reverse_v: bool) {
     let center = [1.0, 2.0, 3.0];
     let reference = [0.0, 1.0, 0.0];
     let pole = [0.0, 0.0, 1.0];
-    let surface = record(
+    let surface = surface_record(
         "sphere",
         vec![
             Token::Position(center),
@@ -240,7 +231,7 @@ fn torus_case(major: f64, minor: f64, reverse_v: bool) {
     let center = [-1.0, 0.5, 2.0];
     let axis = [0.0, 1.0, 0.0];
     let reference = [1.0, 0.0, 0.0];
-    let surface = record(
+    let surface = surface_record(
         "torus",
         vec![
             Token::Position(center),

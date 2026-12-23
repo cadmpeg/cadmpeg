@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::sab::{Record, Token};
+use crate::test_support::carrier::put_int;
 
 fn tagged(out: &mut Vec<u8>, tag: u8, value: i64) {
     out.push(tag);
@@ -713,32 +714,24 @@ fn archive_refuses_a_repeated_revision_id() {
     assert!(archive(&states, &bytes).unwrap().is_none());
 }
 
-fn put(out: &mut Vec<u8>, width: RefWidth, tag: u8, value: i64) {
-    out.push(tag);
-    match width {
-        RefWidth::Four => out.extend_from_slice(&i32::try_from(value).unwrap().to_le_bytes()),
-        RefWidth::Eight => out.extend_from_slice(&value.to_le_bytes()),
-    }
-}
-
 /// A `delta_state` record with the given header integers and one board.
 fn delta_state(width: RefWidth, header: [i64; 8], changes: &[(i64, i64)]) -> Vec<u8> {
     let mut out = vec![0x0d, 0x0b];
     out.extend_from_slice(b"delta_state");
     for (index, value) in header.into_iter().enumerate() {
-        put(&mut out, width, if index < 3 { 0x04 } else { 0x0c }, value);
+        put_int(&mut out, width, if index < 3 { 0x04 } else { 0x0c }, value);
     }
     out.push(0x0b);
-    put(&mut out, width, 0x04, 1);
-    put(&mut out, width, 0x0c, header[5]);
-    put(&mut out, width, 0x04, 1);
+    put_int(&mut out, width, 0x04, 1);
+    put_int(&mut out, width, 0x0c, header[5]);
+    put_int(&mut out, width, 0x04, 1);
     for &(old, new) in changes {
-        put(&mut out, width, 0x04, 1);
-        put(&mut out, width, 0x0c, old);
-        put(&mut out, width, 0x0c, new);
+        put_int(&mut out, width, 0x04, 1);
+        put_int(&mut out, width, 0x0c, old);
+        put_int(&mut out, width, 0x0c, new);
     }
-    put(&mut out, width, 0x04, 0);
-    put(&mut out, width, 0x04, 0);
+    put_int(&mut out, width, 0x04, 0);
+    put_int(&mut out, width, 0x04, 0);
     out.push(0x11);
     out
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode_valid;
 use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_2;
 use std::fmt::Write as _;
@@ -27,7 +28,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use super::{offset_steps, OffsetBindings};
-use crate::test_support::test_archive::{archive, assert_valid_document};
+use crate::test_support::test_archive::archive;
 use crate::FcstdCodec;
 
 const EPS_ANGLE: f64 = 1.0e-12;
@@ -79,14 +80,7 @@ const BODY_SKETCH: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 </ObjectData></Document>"#;
 
 fn decode(document: &str) -> CadIr {
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert_valid_document(decoded.ir());
-    decoded.ir().clone()
+    decode_valid(&archive(document))
 }
 
 fn entity_id(suffix: &str) -> SketchEntityId {

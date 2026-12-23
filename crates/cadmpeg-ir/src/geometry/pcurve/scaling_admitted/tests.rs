@@ -1,21 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    CodecError, DecodeContext, HarmonicPcurve, HyperbolicPcurve, LinePcurve, PcurveGeometry,
-    Point2, Transform2,
+    CodecError, HarmonicPcurve, HyperbolicPcurve, LinePcurve, PcurveGeometry, Point2, Transform2,
 };
 use crate::geometry::pcurve::{
     CirclePcurve, EllipsePcurve, HyperbolaPcurve, OffsetPcurve, ParabolaPcurve, PcurveNurbs,
     PlacedPcurve, TrimmedPcurve,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-
-fn with_depth<T>(depth: u64, run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth;
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("root");
-    run(&ctx)
-}
+use crate::test_support::with_depth_limit;
 
 fn nurbs(x: f64, rational: bool) -> PcurveGeometry {
     PcurveGeometry::Nurbs {
@@ -38,13 +29,13 @@ fn owned_pcurve_scaling_scales_both_pole_forms() {
             .try_scale_coordinates([2.0, 3.0])
             .expect("reference");
         assert_eq!(
-            with_depth(0, |ctx| nurbs(1.0, rational)
+            with_depth_limit(0, |ctx| nurbs(1.0, rational)
                 .scaled_coordinates_owned(ctx, [2.0, 3.0]))
             .expect("no copies"),
             Ok(expected)
         );
         assert_eq!(
-            with_depth(0, |ctx| nurbs(f64::MAX, rational)
+            with_depth_limit(0, |ctx| nurbs(f64::MAX, rational)
                 .scaled_coordinates_owned(ctx, [2.0, 3.0]))
             .expect("borrowed refusal"),
             Err("control_points contains a non-finite point")
@@ -68,7 +59,7 @@ fn owned_pcurve_scaling_refuses_each_wrapper_depth_and_keeps_service_geometry() 
     ];
     for geometry in wrapped {
         assert!(
-            matches!(with_depth(0, |ctx| geometry.clone().scaled_coordinates_owned(ctx, [2.0, 2.0])),
+            matches!(with_depth_limit(0, |ctx| geometry.clone().scaled_coordinates_owned(ctx, [2.0, 2.0])),
             Err(CodecError::ResourceLimit(resource)) if resource.operation == "IR pcurve coordinate scaling nesting")
         );
         let mut expected = geometry.clone();
@@ -76,7 +67,7 @@ fn owned_pcurve_scaling_refuses_each_wrapper_depth_and_keeps_service_geometry() 
             .try_scale_coordinates([2.0, 2.0])
             .expect("reference");
         assert_eq!(
-            with_depth(1, |ctx| geometry.scaled_coordinates_owned(ctx, [2.0, 2.0]))
+            with_depth_limit(1, |ctx| geometry.scaled_coordinates_owned(ctx, [2.0, 2.0]))
                 .expect("no copies"),
             Ok(expected)
         );
@@ -116,7 +107,7 @@ fn owned_pcurve_scaling_preserves_analytic_conversion_and_refusal_order() {
                 .try_scale_coordinates(scales)
                 .map(|()| expected)
                 .map_err(|error| error.to_string());
-            let actual = with_depth(u64::MAX, |ctx| {
+            let actual = with_depth_limit(u64::MAX, |ctx| {
                 geometry.clone().scaled_coordinates_owned(ctx, scales)
             })
             .expect("admitted");
@@ -142,7 +133,7 @@ fn owned_pcurve_scaling_preserves_analytic_conversion_and_refusal_order() {
                 .try_scale_coordinates(scales)
                 .map(|()| expected)
                 .map_err(|error| error.to_string());
-            let actual = with_depth(u64::MAX, |ctx| {
+            let actual = with_depth_limit(u64::MAX, |ctx| {
                 geometry.clone().scaled_coordinates_owned(ctx, scales)
             })
             .expect("admitted");

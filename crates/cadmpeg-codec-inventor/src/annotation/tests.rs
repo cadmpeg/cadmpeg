@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_lp_utf16;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
@@ -80,14 +81,6 @@ fn push_i32(bytes: &mut Vec<u8>, value: i32) {
     bytes.extend(value.to_le_bytes());
 }
 
-fn push_text(bytes: &mut Vec<u8>, text: &str) {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    push_u32(bytes, u32::try_from(units.len()).expect("text length"));
-    for unit in units {
-        push_u16(bytes, unit);
-    }
-}
-
 /// A state content header of segment major version 25.
 fn state_header(source: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -150,8 +143,8 @@ fn value_record(measure: u32, tolerance: u32, display: u32, upper: f64, lower: f
     bytes.extend(lower.to_le_bytes());
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, 0);
-    push_text(&mut bytes, "");
-    push_text(&mut bytes, "");
+    push_lp_utf16(&mut bytes, "");
+    push_lp_utf16(&mut bytes, "");
     bytes.extend([0; 76]);
     push_u32(&mut bytes, qref(NOMINAL_AT));
     push_u32(&mut bytes, qref(REFERENCE_AT));
@@ -873,7 +866,7 @@ fn datum_feature_record(owner: u32, label: &str) -> Vec<u8> {
     push_reference_list(&mut bytes, &[]);
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, 0);
-    push_text(&mut bytes, label);
+    push_lp_utf16(&mut bytes, label);
     bytes
 }
 
@@ -1184,7 +1177,7 @@ fn hole_value_after(between: &[u8], flags: [u32; 4], text: &str) -> Vec<u8> {
     for flag in flags {
         push_u32(&mut bytes, flag);
     }
-    push_text(&mut bytes, text);
+    push_lp_utf16(&mut bytes, text);
     push_u32(&mut bytes, 4);
     bytes.extend([0; 12]);
     bytes.extend(0.0_f64.to_le_bytes());
@@ -1476,7 +1469,7 @@ impl FeatureRecord {
         push_reference_list(&mut bytes, &self.members);
         push_u32(&mut bytes, 0);
         push_u32(&mut bytes, 0);
-        push_text(&mut bytes, "Feature");
+        push_lp_utf16(&mut bytes, "Feature");
         push_u32(&mut bytes, self.collection);
         push_u32(&mut bytes, self.definition);
         push_u32(&mut bytes, 0);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{Storage, TerminalAtom};
-use crate::test_support::{rmfastload::payload, with_decode_context_over};
+use crate::test_support::rmfastload::payload;
+use cadmpeg_core::decode::test_support::with_decode_context_over;
 use cadmpeg_core::serde_erase::json;
 
 #[test]

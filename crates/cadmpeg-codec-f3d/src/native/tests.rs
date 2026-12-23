@@ -1453,25 +1453,12 @@ fn malformed_paramesh_reports_its_entry_and_parser_failure() {
 
 #[test]
 fn strict_decode_refuses_a_malformed_paramesh_through_record_unreadable() {
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let failure = F3dCodec
-        .decode(&mut Cursor::new(malformed_paramesh_archive()), &options)
-        .expect_err("a pinned decode refuses the given-up mesh container");
-    let cadmpeg_ir::DecodeFailure::StrictRejected { rejection } = &failure else {
-        panic!("expected a strict rejection, got {failure:?}");
-    };
-    assert_eq!(
-        rejection.loss().code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
-    );
-    assert!(
-        rejection.loss().message.starts_with(&format!(
+    crate::test_support::assert_pinned_refusal(
+        malformed_paramesh_archive(),
+        &format!(
             "part {} {MALFORMED_PARAMESH:?} ",
             crate::container::ENTRY_PART
-        )),
-        "{}",
-        rejection.loss().message
+        ),
     );
 }
 

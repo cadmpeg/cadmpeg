@@ -54,7 +54,7 @@ fn refused_at(
     crate::test_support::with_decode_context(|index_ctx| {
         let indices = super::display_jt_indices(index_ctx, &container).unwrap();
 
-        crate::test_support::with_decode_context_over(&[], adjust, |ctx| {
+        cadmpeg_core::decode::test_support::with_decode_context_over(&[], adjust, |ctx| {
             let error = super::display_jt_documents(ctx, &container, &indices).unwrap_err();
             let CodecError::ResourceLimit(limit) = error else {
                 panic!("expected resource refusal");

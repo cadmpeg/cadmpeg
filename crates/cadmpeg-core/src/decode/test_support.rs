@@ -24,6 +24,34 @@ pub fn desktop_decode_context() -> DecodeContext<'static> {
     DecodeContext::new(arena, &DecodePolicy::desktop(), DecodeDepth::Design)
 }
 
+/// Run `run` in a decode session over `root` under `policy`.
+///
+/// # Panics
+///
+/// Panics when `policy` refuses `root`.
+#[allow(clippy::expect_used)]
+pub fn with_decode_context<T>(
+    root: &[u8],
+    policy: &DecodePolicy,
+    run: impl FnOnce(&DecodeContext<'_>) -> T,
+) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(root, &arena, policy).expect("test root is admitted");
+    run(&ctx)
+}
+
+/// [`with_decode_context`] under the service policy after `adjust` edits it.
+pub fn with_decode_context_over<T>(
+    root: &[u8],
+    adjust: impl FnOnce(&mut DecodePolicy),
+    run: impl FnOnce(&DecodeContext<'_>) -> T,
+) -> T {
+    let mut policy = DecodePolicy::service();
+    adjust(&mut policy);
+    with_decode_context(root, &policy, run)
+}
+
 #[derive(Debug)]
 struct Target {
     dimension: ResourceDimension,

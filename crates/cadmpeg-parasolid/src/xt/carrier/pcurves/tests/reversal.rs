@@ -27,7 +27,7 @@ fn reversal_limit_error(
         .expect("test pcurve"),
     };
 
-    crate::test_support::with_decode_context_over(&[], adjust, |ctx| {
+    cadmpeg_core::decode::test_support::with_decode_context_over(&[], adjust, |ctx| {
         reverse_pcurve_over_range(ctx, &pcurve, [0.0, 1.0])
             .expect_err("pcurve reversal limit refusal")
     })

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The resolvers and edit helpers on small documents.
 
+use crate::test_support::bare_feature;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -115,22 +116,7 @@ fn number(text: &str) -> (f64, Quantity) {
 }
 
 fn operation(key: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: feature(key),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(feature(key), operation)
 }
 
 fn unresolved(key: u32) -> Feature {

@@ -10,7 +10,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -28,6 +28,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_test_support::design::bare_feature;
 
 use super::roster::segment;
 use super::{loss, scoped_cube, write, write_bytes, EXTRUDE};
@@ -53,22 +54,7 @@ pub(super) fn constraint_id(sketch: &str, name: &str) -> SketchConstraintId {
 }
 
 pub(super) fn feature(name: &str, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: feature_id(name),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(feature_id(name), operation)
 }
 
 fn unit(x: f64, y: f64, z: f64) -> UnitVector3 {

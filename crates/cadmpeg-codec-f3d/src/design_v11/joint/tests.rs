@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::products::{ExternalDocument, Storage};
+use cadmpeg_test_support::design::bare_feature;
 
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointRest};
@@ -118,22 +118,10 @@ fn joint(name: &str, ordinal: u32, form: JointForm, connectors: [Connector; 2]) 
 }
 
 fn design(key: &str, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(
+        FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap(),
+        operation,
+    )
 }
 
 /// The feature `key` of the scope of `joint`.

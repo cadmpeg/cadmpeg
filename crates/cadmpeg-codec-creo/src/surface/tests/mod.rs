@@ -16,11 +16,12 @@ fn with_decode_ctx<T>(
     bytes: &[u8],
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::desktop();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(bytes, &arena, &policy)
-        .expect("surface fixture is admitted");
-    run(&ctx).expect("run the surface fixture")
+    cadmpeg_core::decode::test_support::with_decode_context(
+        bytes,
+        &cadmpeg_core::decode::DecodePolicy::desktop(),
+        run,
+    )
+    .expect("run the surface fixture")
 }
 
 fn named_prototype_records(

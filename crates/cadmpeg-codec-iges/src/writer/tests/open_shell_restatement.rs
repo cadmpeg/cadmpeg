@@ -2,10 +2,9 @@
 //! An open shell written for an IGES version that defines none, and an
 //! analytic face written outside a B-rep.
 
+use super::face_coedges;
+use super::pcurve_samples;
 use super::written;
-use super::{face_coedges, pcurve_samples};
-use std::f64::consts::{FRAC_1_SQRT_2, TAU};
-
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::LoopId;
@@ -15,19 +14,14 @@ use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, Pc
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::losses::charged;
 use cadmpeg_test_support::solids::{CYLINDER_HEIGHT, CYLINDER_RADIUS};
+use std::f64::consts::FRAC_1_SQRT_2;
+use std::f64::consts::TAU;
 
 use crate::test_support::decoded_with;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
 use crate::IgesVersion;
-
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
 
 /// The losses and bytes of the write of `ir` at `version` with its body
 /// stretched by two along x.

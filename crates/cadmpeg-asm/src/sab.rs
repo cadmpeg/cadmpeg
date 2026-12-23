@@ -1729,6 +1729,7 @@ mod tests {
     };
     use crate::kernel_header::RefWidth;
     use crate::stream_error::{StreamError, StreamFailure};
+    use crate::test_support::sab::record;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 
     #[test]
@@ -3155,16 +3156,6 @@ mod tests {
         assert!(format!("{error:?}").contains("not valid UTF-8"));
     }
 
-    fn base_record(name: &str, tokens: Vec<Token>) -> Record {
-        Record {
-            index: 0,
-            name: name.to_owned(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
-    }
-
     #[test]
     fn extended_base_normalization_reports_what_it_removes() {
         let reference = |at| Token::Ref(at);
@@ -3176,9 +3167,10 @@ mod tests {
                 reference(-1),
             ];
             tokens.extend(extra);
-            base_record(name, tokens)
+            record(0, name, tokens)
         };
-        let attribute = base_record(
+        let attribute = record(
+            0,
             "name_attrib-gen-attrib",
             vec![
                 reference(-1),
@@ -3192,7 +3184,11 @@ mod tests {
             extended("face", vec![reference(3)]),
             attribute.clone(),
             // The third value is a reference: the record has no extended base.
-            base_record("point", vec![reference(-1), Token::Long(7), reference(-1)]),
+            record(
+                0,
+                "point",
+                vec![reference(-1), Token::Long(7), reference(-1)],
+            ),
         ];
         let removed = super::normalize_extended_base(&mut records, Some(3300));
         assert_eq!(
@@ -3224,7 +3220,8 @@ mod tests {
     #[test]
     fn extended_base_constants_are_removed_without_a_deviation() {
         let mut records = vec![
-            base_record(
+            record(
+                0,
                 "body",
                 vec![
                     Token::Ref(-1),
@@ -3235,7 +3232,8 @@ mod tests {
                     Token::Ref(2),
                 ],
             ),
-            base_record(
+            record(
+                0,
                 "face",
                 vec![
                     Token::Ref(-1),
@@ -3256,7 +3254,8 @@ mod tests {
 
     #[test]
     fn extended_base_normalization_leaves_other_save_formats_alone() {
-        let record = base_record(
+        let record = record(
+            0,
             "body",
             vec![
                 Token::Ref(-1),

@@ -5,6 +5,7 @@ use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignDerivedInstanceConstruction, DesignDerivedInstancePlacement,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::test_support::optional_reference;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -311,14 +312,14 @@ fn flagged_fixture(
     } else {
         bytes.extend_from_slice(&[0; 10]);
     }
-    reference(
+    optional_reference(
         &mut bytes,
         305,
         typed.then_some("71BBEDD5-81F8-4585-816B-05908C207204"),
     );
     bytes.extend_from_slice(&u32::try_from(placements.len()).unwrap().to_le_bytes());
     for (relation, matrix) in placements {
-        reference(&mut bytes, u64::from(*relation), relation_type);
+        optional_reference(&mut bytes, u64::from(*relation), relation_type);
         placement(&mut bytes, *matrix);
     }
     let relations = if placements.len() == 2 {
@@ -333,19 +334,19 @@ fn flagged_fixture(
     };
     bytes.extend_from_slice(&u32::try_from(pairs.len()).unwrap().to_le_bytes());
     for relation in pairs {
-        reference(
+        optional_reference(
             &mut bytes,
             4_294_967_301,
             typed.then_some("2E3AC990-483D-4A55-8662-C064B976A957"),
         );
-        reference(&mut bytes, u64::from(*relation), relation_type);
+        optional_reference(&mut bytes, u64::from(*relation), relation_type);
     }
     bytes.extend_from_slice(&u32::try_from(pairs.len()).unwrap().to_le_bytes());
     for relation in pairs {
-        reference(&mut bytes, u64::from(*relation), relation_type);
+        optional_reference(&mut bytes, u64::from(*relation), relation_type);
     }
     bytes.extend_from_slice(&[0; 4]);
-    reference(&mut bytes, 700, relation_type);
+    optional_reference(&mut bytes, 700, relation_type);
     bytes.push(1);
     placement(&mut bytes, context);
     crate::test_support::lp_utf16(&mut bytes, TRAILER);
@@ -353,7 +354,7 @@ fn flagged_fixture(
     let prefix_len = u64::try_from(bytes.len()).unwrap();
     bytes.extend_from_slice(&u32::try_from(relations.len()).unwrap().to_le_bytes());
     for relation in &relations {
-        reference(&mut bytes, u64::from(*relation), relation_type);
+        optional_reference(&mut bytes, u64::from(*relation), relation_type);
     }
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
     crate::test_support::lp_utf16(&mut bytes, "DerivedInstance");
@@ -396,7 +397,7 @@ fn flagged_fixture(
         let at = bytes.len();
         header(&mut bytes, b"733", relation);
         bytes.extend_from_slice(&[0; 10]);
-        reference(
+        optional_reference(
             &mut bytes,
             800 + u64::try_from(ordinal).unwrap(),
             typed.then_some("CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
@@ -406,13 +407,13 @@ fn flagged_fixture(
         } else {
             &[0, 0][..]
         });
-        reference(
+        optional_reference(
             &mut bytes,
             1000 + u64::try_from(ordinal).unwrap(),
             typed.then_some("6CCF41D5-40BE-48ED-A834-18F3EAED6C57"),
         );
         bytes.push(0);
-        reference(
+        optional_reference(
             &mut bytes,
             900,
             typed.then_some("66E375EA-40F1-4115-8D83-0F23DD30593E"),
@@ -444,16 +445,6 @@ fn flagged_fixture(
     }
     header(&mut bytes, b"735", 1002);
     (bytes, scope, occurrences)
-}
-
-fn reference(bytes: &mut Vec<u8>, target: u64, type_guid: Option<&str>) {
-    bytes.push(1);
-    bytes.extend_from_slice(&target.to_le_bytes());
-    if let Some(guid) = type_guid {
-        bytes.extend_from_slice(&36u32.to_le_bytes());
-        bytes.extend_from_slice(guid.as_bytes());
-    }
-    bytes.extend_from_slice(&[0, 0]);
 }
 
 fn header(bytes: &mut Vec<u8>, tag: &[u8; 3], record: u32) {

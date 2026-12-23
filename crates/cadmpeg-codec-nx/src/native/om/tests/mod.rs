@@ -272,7 +272,7 @@ fn native_catalog_separates_offset_only_blocks_from_object_records() {
     assert_eq!(control_values[0].ordinal, 0);
     assert_eq!(control_values[0].value.value(), 0);
     assert_eq!(control_values[1].value.value(), 1);
-    let classes = crate::test_support::with_decode_context_over(
+    let classes = cadmpeg_core::decode::test_support::with_decode_context_over(
         &[0],
         |_| {},
         |ctx| super::data_block_control_class_references(ctx, &container),
@@ -448,7 +448,7 @@ fn offset_store_class_identities_span_ordered_registries() {
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", store)]);
     let container = container::scan_bytes(file).expect("required invariant");
 
-    let classes = crate::test_support::with_decode_context_over(
+    let classes = cadmpeg_core::decode::test_support::with_decode_context_over(
         &[0],
         |_| {},
         |ctx| super::data_block_control_class_references(ctx, &container),

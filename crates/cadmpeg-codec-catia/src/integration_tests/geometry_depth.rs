@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The native records that a geometry-depth decode stores.
 
+use cadmpeg_test_support::decode::demanding;
 use std::collections::BTreeSet;
-use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodeDepth;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::test_object_graph::{
@@ -25,15 +24,7 @@ fn colored_part() -> Vec<u8> {
 
 fn decode(depth: DecodeDepth) -> EditableDecodeResult {
     EditableDecodeResult::from(
-        CatiaCodec
-            .decode(
-                &mut Cursor::new(colored_part()),
-                &DecodeOptions {
-                    demand: depth.into(),
-                    ..DecodeOptions::default()
-                },
-            )
-            .expect("decode the colored part"),
+        demanding(&CatiaCodec, &colored_part(), depth).expect("decode the colored part"),
     )
 }
 

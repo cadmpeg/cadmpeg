@@ -81,24 +81,9 @@ pub(crate) fn encoded_xmt(value: u32) -> Vec<u8> {
 pub(crate) fn with_decode_context<T>(
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("test root is admitted");
-    f(&ctx)
-}
-
-/// Run `f` with a decode context over `root`, after `adjust` edits the policy.
-#[cfg(test)]
-pub(crate) fn with_decode_context_over<T>(
-    root: &[u8],
-    adjust: impl FnOnce(&mut cadmpeg_core::decode::DecodePolicy),
-    f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
-) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    adjust(&mut policy);
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(root, &arena, &policy)
-        .expect("test root is admitted");
-    f(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[],
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        f,
+    )
 }

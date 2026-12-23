@@ -1824,6 +1824,7 @@ mod tests {
     use crate::records::dimensions::DesignRecipeReference;
     use crate::records::feature::work_geometry::DesignVertexRecipeDraft;
     use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+    use crate::test_support::lp_utf16;
     use cadmpeg_ir::math::Point3;
 
     fn tag(
@@ -2369,14 +2370,6 @@ mod tests {
         buf.extend_from_slice(&[0; 2]);
     }
 
-    fn write_lp_utf16(buf: &mut Vec<u8>, text: &str) {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        buf.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
-        for unit in units {
-            buf.extend_from_slice(&unit.to_le_bytes());
-        }
-    }
-
     fn synth_meta_types() -> Vec<(String, u32)> {
         vec![
             (DIRECT_SELECTION_GUID.to_owned(), 1), // tag 256
@@ -2399,8 +2392,8 @@ mod tests {
         buf.extend_from_slice(&[0; 10]);
         write_local_ref(buf, member_index + 3);
         buf.extend_from_slice(&1u32.to_le_bytes());
-        write_lp_utf16(buf, "ee605e77-8109-4b60-ac2b-672ffcc0142f");
-        write_lp_utf16(buf, "32071897-cdc4-440f-844d-c9b333d271d2");
+        lp_utf16(buf, "ee605e77-8109-4b60-ac2b-672ffcc0142f");
+        lp_utf16(buf, "32071897-cdc4-440f-844d-c9b333d271d2");
         buf.extend_from_slice(&2u32.to_le_bytes());
         buf.extend_from_slice(&0u32.to_le_bytes());
         buf.extend_from_slice(&1u32.to_le_bytes());

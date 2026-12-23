@@ -3,7 +3,9 @@
 //! output states the record again (§3.4, Rule W3).
 
 use super::positions;
-use cadmpeg_ir::codec::write::{NativeDisposition, NativeDispositions};
+use super::written;
+use cadmpeg_ir::codec::write::NativeDisposition;
+use cadmpeg_ir::codec::write::NativeDispositions;
 use cadmpeg_ir::CadIr;
 
 use crate::global::SourceField;
@@ -48,7 +50,7 @@ fn dispositions(ir: &CadIr, version: IgesVersion) -> NativeDispositions {
 
 /// The bytes and the loss messages of a semantic write of `ir` at `version`.
 fn write(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<String>) {
-    let (losses, bytes) = super::written(ir, version);
+    let (losses, bytes) = written(ir, version);
     (bytes, losses.into_iter().map(|loss| loss.message).collect())
 }
 

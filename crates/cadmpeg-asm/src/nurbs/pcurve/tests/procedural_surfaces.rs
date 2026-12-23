@@ -6,7 +6,6 @@ use crate::nurbs::pcurve::tests::curve_block_with_endpoint;
 use crate::nurbs::pcurve::tests::pcurve_block;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
-use crate::nurbs::pcurve::tests::push_int;
 use crate::nurbs::pcurve::tests::push_position;
 use crate::nurbs::pcurve::tests::push_string;
 use crate::nurbs::pcurve::tests::push_vector;
@@ -24,6 +23,7 @@ use crate::nurbs::proc_curve::ProjectionTailPatchLayout;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::nurbs::toks::lex_test_span;
 use crate::nurbs::toks::test_table;
+use crate::test_support::carrier::put_int;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -50,8 +50,8 @@ fn offset_surface_uses_direct_support_fields_then_cache() {
             push_vector(&mut bytes, [1.0, 0.0, 0.0]);
             bytes.push(0x0b);
             push_f64(&mut bytes, -0.25);
-            push_int(&mut bytes, 0x15, 2, int_width);
-            push_int(&mut bytes, 0x15, 3, int_width);
+            put_int(&mut bytes, int_width, 0x15, 2);
+            put_int(&mut bytes, int_width, 0x15, 3);
             if name == "off_spl_sur" {
                 bytes.push(0x0b);
             }
@@ -128,8 +128,8 @@ fn offset_surface_rejects_nested_cache_substitution() {
         push_vector(&mut bytes, [1.0, 0.0, 0.0]);
         bytes.push(0x0b);
         push_f64(&mut bytes, 0.25);
-        push_int(&mut bytes, 0x15, 0, int_width);
-        push_int(&mut bytes, 0x15, 0, int_width);
+        put_int(&mut bytes, int_width, 0x15, 0);
+        put_int(&mut bytes, int_width, 0x15, 0);
         bytes.push(0x0f);
         push_ident(&mut bytes, "support");
         bytes.extend_from_slice(&surface_block(int_width));
@@ -165,7 +165,7 @@ fn revision_deformable_surface_mode3_preserves_its_distinct_frame() {
         for int_width in [RefWidth::Four, RefWidth::Eight] {
             let mut bytes = vec![0x0f];
             push_ident(&mut bytes, "defm_spl_sur");
-            push_int(&mut bytes, 0x04, revision, int_width);
+            put_int(&mut bytes, int_width, 0x04, revision);
             push_ident(&mut bytes, "cone");
             push_position(&mut bytes, [0.0, 0.0, 0.0]);
             push_vector(&mut bytes, [0.0, 0.0, 1.0]);
@@ -181,7 +181,7 @@ fn revision_deformable_surface_mode3_preserves_its_distinct_frame() {
                 bytes.push(0x0a);
                 push_f64(&mut bytes, bound);
             }
-            push_int(&mut bytes, 0x04, 3, int_width);
+            put_int(&mut bytes, int_width, 0x04, 3);
             for vector in [
                 [1.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0],
@@ -202,12 +202,12 @@ fn revision_deformable_surface_mode3_preserves_its_distinct_frame() {
             }
             bytes.extend_from_slice(&[0x0a, 0x0b, 0x0a, 0x0b, 0x0a]);
             push_f64(&mut bytes, 7.5);
-            push_int(&mut bytes, 0x04, 19, int_width);
-            push_int(&mut bytes, 0x15, 0, int_width);
+            put_int(&mut bytes, int_width, 0x04, 19);
+            put_int(&mut bytes, int_width, 0x15, 0);
             bytes.extend_from_slice(&surface_block(int_width));
             push_f64(&mut bytes, 0.001);
             for _ in 0..6 {
-                push_int(&mut bytes, 0x04, 0, int_width);
+                put_int(&mut bytes, int_width, 0x04, 0);
             }
             bytes.push(0x0b);
             bytes.push(0x10);
@@ -437,7 +437,7 @@ fn compound_surface_uses_leading_cache_then_parameterized_components() {
         push_ident(&mut bytes, "comp_spl_sur");
         bytes.extend_from_slice(&surface_block_with_x_offset(int_width, 5.0));
         push_f64(&mut bytes, 0.001);
-        push_int(&mut bytes, 0x04, 2, int_width);
+        put_int(&mut bytes, int_width, 0x04, 2);
         push_f64(&mut bytes, 0.25);
         push_f64(&mut bytes, 0.75);
         for origin in [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] {
@@ -511,7 +511,7 @@ fn compound_surface_rejects_nonleading_cache_and_trailing_fields() {
                 bytes.push(0x10);
             }
             push_f64(&mut bytes, 0.001);
-            push_int(&mut bytes, 0x04, 0, int_width);
+            put_int(&mut bytes, int_width, 0x04, 0);
             if malformed == 1 {
                 bytes.push(0x0b);
             }
@@ -547,19 +547,19 @@ fn loft_surface_walks_bridge_to_direct_cache() {
         for name in ["loft_spl_sur", "loftsur"] {
             let mut bytes = vec![0x0f];
             push_ident(&mut bytes, name);
-            push_int(&mut bytes, 0x04, 0, int_width);
-            push_int(&mut bytes, 0x04, 0, int_width);
+            put_int(&mut bytes, int_width, 0x04, 0);
+            put_int(&mut bytes, int_width, 0x04, 0);
             for value in [-1.0, 2.0, -3.0, 4.0] {
                 push_f64(&mut bytes, value);
             }
             for value in [1, 2, 3, 4] {
-                push_int(&mut bytes, 0x15, value, int_width);
+                put_int(&mut bytes, int_width, 0x15, value);
             }
-            push_int(&mut bytes, 0x04, 7, int_width);
+            put_int(&mut bytes, int_width, 0x04, 7);
             bytes.push(0x0a);
-            push_int(&mut bytes, 0x04, 11, int_width);
+            put_int(&mut bytes, int_width, 0x04, 11);
             push_f64(&mut bytes, 0.25);
-            push_int(&mut bytes, 0x15, 12, int_width);
+            put_int(&mut bytes, int_width, 0x15, 12);
             push_string(&mut bytes, "bridge");
             bytes.extend_from_slice(&surface_block(int_width));
             push_f64(&mut bytes, 0.001);
@@ -629,15 +629,15 @@ fn loft_surface_rejects_nested_cache_substitution() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "loftsur");
-        push_int(&mut bytes, 0x04, 0, int_width);
-        push_int(&mut bytes, 0x04, 0, int_width);
+        put_int(&mut bytes, int_width, 0x04, 0);
+        put_int(&mut bytes, int_width, 0x04, 0);
         for value in [-1.0, 2.0, -3.0, 4.0] {
             push_f64(&mut bytes, value);
         }
         for value in [0, 0, 0, 0] {
-            push_int(&mut bytes, 0x15, value, int_width);
+            put_int(&mut bytes, int_width, 0x15, value);
         }
-        push_int(&mut bytes, 0x04, 0, int_width);
+        put_int(&mut bytes, int_width, 0x04, 0);
         bytes.push(0x0f);
         push_ident(&mut bytes, "support");
         bytes.extend_from_slice(&surface_block(int_width));
@@ -678,7 +678,7 @@ fn exact_surface_uses_leading_cache_ranges_then_extension() {
             for value in [-1.0, 2.0, -3.0, 4.0] {
                 push_f64(&mut bytes, value);
             }
-            push_int(&mut bytes, 0x04, 9, int_width);
+            put_int(&mut bytes, int_width, 0x04, 9);
             bytes.push(0x10);
 
             let tokens =
@@ -737,7 +737,7 @@ fn exact_surface_rejects_nonleading_cache_and_trailing_fields() {
             for value in [-1.0, 2.0, -3.0, 4.0] {
                 push_f64(&mut bytes, value);
             }
-            push_int(&mut bytes, 0x04, 9, int_width);
+            put_int(&mut bytes, int_width, 0x04, 9);
             if malformed == 1 {
                 bytes.push(0x0b);
             }
@@ -1039,16 +1039,16 @@ fn revision_revolution_uses_the_shared_tails_solved_cache_domain() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "rot_spl_sur");
-        push_int(&mut bytes, 0x04, 23_100, int_width);
+        put_int(&mut bytes, int_width, 0x04, 23_100);
         bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [4.0, 0.0, 0.0]));
         bytes.extend_from_slice(&[0x0b, 0x0b]);
         push_position(&mut bytes, [0.5, 1.0, 1.5]);
         push_vector(&mut bytes, [0.0, 0.0, 2.0]);
-        push_int(&mut bytes, 0x15, 0, int_width);
+        put_int(&mut bytes, int_width, 0x15, 0);
         bytes.extend_from_slice(&surface_block(int_width));
         push_f64(&mut bytes, 0.001);
         for _ in 0..6 {
-            push_int(&mut bytes, 0x04, 0, int_width);
+            put_int(&mut bytes, int_width, 0x04, 0);
         }
         bytes.push(0x0b);
         bytes.push(0x10);
@@ -1097,7 +1097,7 @@ fn surface_cache_resolves_width4_subtype_ref() {
     // Record: `ref 0` into the subtype table, 4-byte index payload.
     let mut record = vec![0x0f, 0x0d, 0x03];
     record.extend_from_slice(b"ref");
-    push_int(&mut record, 0x04, 0, RefWidth::Four);
+    put_int(&mut record, RefWidth::Four, 0x04, 0);
     record.push(0x10);
     let surface = crate::nurbs::core::surface_cache_resolving_refs(
         &resource_ctx,
@@ -1127,7 +1127,7 @@ fn surface_cache_resolves_compact_subtype_refs_at_both_widths() {
         active.extend_from_slice(&surface_block(int_width));
         active.push(0x10);
         let mut record = vec![0x0f];
-        push_int(&mut record, 0x04, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 0);
         record.push(0x10);
         let surface = crate::nurbs::core::surface_cache_resolving_refs(
             &resource_ctx,
@@ -1164,11 +1164,11 @@ fn spring_layout_walks_both_integer_widths() {
         push_f64(&mut bytes, -2.0);
         push_f64(&mut bytes, 2.0);
         for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-            push_int(
+            put_int(
                 &mut bytes,
+                int_width,
                 0x04,
                 i64::try_from(values.len()).expect("test value fits"),
-                int_width,
             );
             for value in values {
                 push_f64(&mut bytes, *value);
@@ -1176,7 +1176,7 @@ fn spring_layout_walks_both_integer_widths() {
         }
         bytes.push(0x0a);
         let direction = bytes.len();
-        push_int(&mut bytes, 0x15, -3, int_width);
+        put_int(&mut bytes, int_width, 0x15, -3);
 
         let layout = spring_patch_layout(&bytes, int_width)
             .unwrap_or_else(|| panic!("spring layout at width {int_width}"));
@@ -1204,18 +1204,18 @@ fn three_surface_layout_walks_both_integer_widths() {
         push_f64(&mut bytes, -2.0);
         push_f64(&mut bytes, 3.0);
         for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-            push_int(
+            put_int(
                 &mut bytes,
+                int_width,
                 0x04,
                 i64::try_from(values.len()).expect("test value fits"),
-                int_width,
             );
             for value in values {
                 push_f64(&mut bytes, *value);
             }
         }
         let selector = bytes.len();
-        push_int(&mut bytes, 0x04, 7, int_width);
+        put_int(&mut bytes, int_width, 0x04, 7);
         bytes.extend_from_slice(&[0x0d, 0x06]);
         bytes.extend_from_slice(b"spline");
         bytes.extend_from_slice(&surface_block(int_width));
@@ -1257,11 +1257,11 @@ fn surface_curve_layout_walks_each_family_at_both_widths() {
             push_f64(&mut bytes, -2.0);
             push_f64(&mut bytes, 3.0);
             for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-                push_int(
+                put_int(
                     &mut bytes,
+                    int_width,
                     0x04,
                     i64::try_from(values.len()).expect("test value fits"),
-                    int_width,
                 );
                 for value in values {
                     push_f64(&mut bytes, *value);
@@ -1298,11 +1298,11 @@ fn intersection_layout_walks_modern_and_legacy_names_at_both_widths() {
             push_f64(&mut bytes, -2.0);
             push_f64(&mut bytes, 3.0);
             for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-                push_int(
+                put_int(
                     &mut bytes,
+                    int_width,
                     0x04,
                     i64::try_from(values.len()).expect("test value fits"),
-                    int_width,
                 );
                 for value in values {
                     push_f64(&mut bytes, *value);
@@ -1339,8 +1339,8 @@ fn cache_first_intersection_resolves_support_ref_and_nullable_pcurve() {
 
         let mut record = vec![0x0f];
         push_ident(&mut record, "int_int_cur");
-        push_int(&mut record, 0x04, 22_507, int_width);
-        push_int(&mut record, 0x15, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 22_507);
+        put_int(&mut record, int_width, 0x15, 0);
         record.extend_from_slice(&curve_block(int_width));
         push_f64(&mut record, 1.0e-6);
         push_ident(&mut record, "plane");
@@ -1353,7 +1353,7 @@ fn cache_first_intersection_resolves_support_ref_and_nullable_pcurve() {
         record.push(0x0b);
         record.push(0x0f);
         push_ident(&mut record, "ref");
-        push_int(&mut record, 0x04, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 0);
         record.push(0x10);
         for value in [-2.0, 2.0, -3.0, 3.0] {
             record.push(0x0a);
@@ -1363,7 +1363,7 @@ fn cache_first_intersection_resolves_support_ref_and_nullable_pcurve() {
         record.extend_from_slice(&pcurve_block(int_width));
         record.extend_from_slice(&[0x0b, 0x0b]);
         for _ in 0..4 {
-            push_int(&mut record, 0x04, 0, int_width);
+            put_int(&mut record, int_width, 0x04, 0);
         }
         record.push(0x10);
 
@@ -1414,7 +1414,7 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut support = vec![0x0f];
         push_ident(&mut support, "helix_spl_line");
-        push_int(&mut support, 0x04, 23_100, int_width);
+        put_int(&mut support, int_width, 0x04, 23_100);
         for value in [-0.5, 0.5, -2.0, 3.0, 0.0, std::f64::consts::TAU] {
             push_f64(&mut support, value);
         }
@@ -1434,8 +1434,8 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
             let form = if inline { "inline" } else { "reference" };
             let mut record = vec![0x0f];
             push_ident(&mut record, "int_int_cur");
-            push_int(&mut record, 0x04, 22_507, int_width);
-            push_int(&mut record, 0x15, 0, int_width);
+            put_int(&mut record, int_width, 0x04, 22_507);
+            put_int(&mut record, int_width, 0x15, 0);
             record.extend_from_slice(&curve_block(int_width));
             push_f64(&mut record, 1.0e-6);
             push_ident(&mut record, "spline");
@@ -1445,7 +1445,7 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
             } else {
                 record.extend_from_slice(&[0x0f]);
                 push_ident(&mut record, "ref");
-                push_int(&mut record, 0x04, 0, int_width);
+                put_int(&mut record, int_width, 0x04, 0);
                 record.push(0x10);
             }
             record.extend_from_slice(&[0x0b; 4]);
@@ -1454,7 +1454,7 @@ fn intersection_selector_keeps_pcurve_for_cacheless_surface_support_in_both_form
             push_ident(&mut record, "nullbs");
             record.extend_from_slice(&[0x0b, 0x0b]);
             for _ in 0..4 {
-                push_int(&mut record, 0x04, 0, int_width);
+                put_int(&mut record, int_width, 0x04, 0);
             }
             record.push(0x10);
 
@@ -1522,15 +1522,15 @@ fn cache_first_blend_curve_retains_nullable_supports_and_tail() {
 
         let mut record = vec![0x0f];
         push_ident(&mut record, "blend_int_cur");
-        push_int(&mut record, 0x04, 22_507, int_width);
-        push_int(&mut record, 0x15, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 22_507);
+        put_int(&mut record, int_width, 0x15, 0);
         record.extend_from_slice(&curve_block(int_width));
         push_f64(&mut record, 1.0e-6);
         push_ident(&mut record, "spline");
         record.push(0x0b);
         record.push(0x0f);
         push_ident(&mut record, "ref");
-        push_int(&mut record, 0x04, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 0);
         record.push(0x10);
         record.extend_from_slice(&[0x0b; 4]);
         push_ident(&mut record, "null_surface");
@@ -1538,9 +1538,9 @@ fn cache_first_blend_curve_retains_nullable_supports_and_tail() {
         push_ident(&mut record, "nullbs");
         record.extend_from_slice(&[0x0b, 0x0b]);
         for _ in 0..3 {
-            push_int(&mut record, 0x04, 0, int_width);
+            put_int(&mut record, int_width, 0x04, 0);
         }
-        push_int(&mut record, 0x04, 7, int_width);
+        put_int(&mut record, int_width, 0x04, 7);
         record.push(0x0a);
         record.push(0x10);
 
@@ -1605,8 +1605,8 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
 
         let mut record = vec![0x0f];
         push_ident(&mut record, "par_int_cur");
-        push_int(&mut record, 0x04, 22_507, int_width);
-        push_int(&mut record, 0x15, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 22_507);
+        put_int(&mut record, int_width, 0x15, 0);
         record.extend_from_slice(&curve_block(int_width));
         push_f64(&mut record, 1.0e-6);
         // Surface slot 1: null; slot 2: reference into the support table.
@@ -1615,7 +1615,7 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
         record.push(0x0b);
         record.push(0x0f);
         push_ident(&mut record, "ref");
-        push_int(&mut record, 0x04, 0, int_width);
+        put_int(&mut record, int_width, 0x04, 0);
         record.push(0x10);
         record.extend_from_slice(&[0x0b; 4]);
         // Pcurve slot 1: null; slot 2: populated bs2 pcurve.
@@ -1623,9 +1623,9 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
         record.extend_from_slice(&pcurve_block(int_width));
         record.extend_from_slice(&[0x0b, 0x0b]);
         for _ in 0..3 {
-            push_int(&mut record, 0x04, 0, int_width);
+            put_int(&mut record, int_width, 0x04, 0);
         }
-        push_int(&mut record, 0x04, 7, int_width);
+        put_int(&mut record, int_width, 0x04, 7);
         record.push(0x0b);
         record.push(0x0b);
         record.push(0x10);
@@ -1683,11 +1683,11 @@ fn projection_layout_walks_both_tail_forms_at_both_widths() {
             push_f64(&mut bytes, -2.0);
             push_f64(&mut bytes, 3.0);
             for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-                push_int(
+                put_int(
                     &mut bytes,
+                    int_width,
                     0x04,
                     i64::try_from(values.len()).expect("test value fits"),
-                    int_width,
                 );
                 for value in values {
                     push_f64(&mut bytes, *value);
@@ -1798,11 +1798,11 @@ fn silhouette_layout_walks_each_family_at_both_widths() {
             push_f64(&mut bytes, -2.0);
             push_f64(&mut bytes, 3.0);
             for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-                push_int(
+                put_int(
                     &mut bytes,
+                    int_width,
                     0x04,
                     i64::try_from(values.len()).expect("test value fits"),
-                    int_width,
                 );
                 for value in values {
                     push_f64(&mut bytes, *value);
@@ -1848,11 +1848,11 @@ fn surface_offset_layout_walks_both_integer_widths() {
         push_f64(&mut bytes, -2.0);
         push_f64(&mut bytes, 3.0);
         for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-            push_int(
+            put_int(
                 &mut bytes,
+                int_width,
                 0x04,
                 i64::try_from(values.len()).expect("test value fits"),
-                int_width,
             );
             for value in values {
                 push_f64(&mut bytes, *value);
@@ -1903,11 +1903,11 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
         push_f64(&mut bytes, -2.0);
         push_f64(&mut bytes, 3.0);
         for values in [&[0.25][..], &[][..], &[0.5, 0.75][..]] {
-            push_int(
+            put_int(
                 &mut bytes,
+                int_width,
                 0x04,
                 i64::try_from(values.len()).expect("test value fits"),
-                int_width,
             );
             for value in values {
                 push_f64(&mut bytes, *value);

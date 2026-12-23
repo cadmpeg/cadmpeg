@@ -3,6 +3,7 @@
 //! and topology that bodies under different transforms share, and a copied
 //! record that has no placed image.
 
+use super::written_and_read;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::document::Topology;
@@ -11,19 +12,17 @@ use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, SurfaceId};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Coedge, Face};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::losses::charged;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::covered_uses::cube_with_pcurves;
-use crate::test_support::decoded_with;
 use crate::writer::placement::separated_bodies;
-use crate::IgesVersion;
 
 /// The kinds of record that a second body on shared geometry renames.
 const TOPOLOGY_KINDS: [&str; 8] = [
@@ -36,21 +35,6 @@ const FACE_KINDS: [&str; 6] = ["body", "region", "shell", "face", "loop", "coedg
 
 /// Bound on the distance between a read-back point and its expected place.
 const PLACED: f64 = 1.0e-9;
-
-/// `ir` written, with the losses of the write and the document that reads
-/// back with no loss.
-fn written(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
-    let (losses, bytes) = super::written(ir, IgesVersion::V5_3);
-    (losses, decoded_with(&bytes, &[]))
-}
-
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
 
 /// Appends `suffix` to the key of each identity of a kind in `kinds` in
 /// `value`.
@@ -268,7 +252,7 @@ fn stretched_copies(cube: CadIr, kinds: &[&str]) -> CadIr {
 /// second stretched, and reads back each body at its own corners.
 fn placed_once_for_each_body(kinds: &[&str]) {
     let ir = stretched_copies(unit_cube().expect("the example cube builds"), kinds);
-    let (losses, read) = written(&ir);
+    let (losses, read) = written_and_read(&ir);
     for code in ["iges/writer.body-omitted", "iges/writer.face-omitted"] {
         assert!(charged(&losses, code).is_empty(), "{losses:#?}");
     }
@@ -303,7 +287,7 @@ fn drops_only_instance_faces(kinds: &[&str]) {
         ]),
         kinds,
     );
-    let (losses, read) = written(&ir);
+    let (losses, read) = written_and_read(&ir);
     let omitted = charged(&losses, "iges/writer.face-omitted");
     assert!(!omitted.is_empty(), "{losses:#?}");
     for message in &omitted {
@@ -417,7 +401,7 @@ fn body_pcurve_ends(read: &CadIr) -> Vec<Vec<[f64; 3]>> {
 #[test]
 fn a_parameter_curve_that_bodies_under_different_transforms_share_is_placed_once_for_each_body() {
     let ir = stretched_copies(cube_with_pcurves(false), &TOPOLOGY_KINDS);
-    let (losses, read) = written(&ir);
+    let (losses, read) = written_and_read(&ir);
     for code in [
         "iges/writer.body-omitted",
         "iges/writer.face-omitted",
@@ -556,7 +540,7 @@ fn a_copied_parameter_curve_names_the_copy_of_its_support() {
     }
     assert_eq!(bodies[0].len(), 6);
     assert!(bodies[0].is_disjoint(&bodies[1]), "{bodies:#?}");
-    let (losses, _) = written(&ir);
+    let (losses, _) = written_and_read(&ir);
     for code in [
         "iges/writer.body-omitted",
         "iges/writer.face-omitted",
@@ -636,7 +620,7 @@ fn a_parameter_curve_on_a_support_that_a_body_under_another_transform_owns_first
     let copies = used("-placed");
     assert_eq!(copies.len(), sources.len());
     assert!(copies.is_disjoint(&sources), "{copies:#?}");
-    let (losses, read) = written(&ir);
+    let (losses, read) = written_and_read(&ir);
     for code in [
         "iges/writer.body-omitted",
         "iges/writer.face-omitted",
@@ -766,7 +750,7 @@ fn pcurve_wrapper_metadata_keeps_faces_and_bodies() {
         ]),
         &TOPOLOGY_KINDS,
     );
-    let (losses, output) = written(&ir);
+    let (losses, output) = written_and_read(&ir);
     assert_eq!(output.geometry.bodies.len(), 2);
     assert_eq!(output.geometry.faces.len(), 12);
     assert!(
@@ -784,7 +768,7 @@ fn unowned_coedge_does_not_drop_a_solid() {
     let mut orphan = ir.geometry.coedges[0].clone();
     orphan.id = CoedgeId::mint("test:model:coedge#orphan").expect("identity");
     ir.geometry.coedges.push(orphan);
-    let (losses, output) = written(&ir);
+    let (losses, output) = written_and_read(&ir);
     assert_eq!(output.geometry.bodies.len(), 1);
     assert_eq!(output.geometry.faces.len(), 6);
     assert!(charged(&losses, "iges/writer.unowned-topology-omitted")
@@ -806,7 +790,7 @@ fn source_pcurve_offset_and_fit_tolerance_are_reported() {
         panic!("expected general metadata");
     };
     form.uv_offset = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]);
-    let (losses, output) = written(&ir);
+    let (losses, output) = written_and_read(&ir);
     assert_eq!(output.geometry.faces.len(), 6);
     assert!(
         charged(&losses, "iges/writer.pcurve-metadata-not-represented")

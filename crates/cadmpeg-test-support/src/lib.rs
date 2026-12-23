@@ -24,6 +24,8 @@ pub mod design;
 pub mod detection;
 pub mod edit;
 pub mod golden;
+pub mod intersection;
+pub mod losses;
 pub mod native_serialization;
 pub mod polyhedron;
 pub mod refusal;

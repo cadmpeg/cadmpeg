@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::compact_identity;
 use crate::design::test_support::selection_envelope_head;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
@@ -1186,13 +1187,6 @@ fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
     bytes
 }
 
-fn compact_sketch_point_identity(sketch: u64, point: u64) -> Vec<u8> {
-    let mut identity = vec![0; 10];
-    identity.extend_from_slice(&sketch.to_le_bytes());
-    identity.extend_from_slice(&point.to_le_bytes());
-    identity
-}
-
 #[test]
 fn a_braced_context_uuid_reads_as_its_unbraced_uuid() {
     let mut compact = vec![0; 10];
@@ -1236,7 +1230,7 @@ fn a_braced_context_uuid_reads_as_its_unbraced_uuid() {
 #[test]
 fn a_nested_selection_reads_the_compact_sketch_point_identity() {
     let frame = super::super::entity_selections::parse_entity_selection_frame_with(
-        &nested_selection_with_identity(&compact_sketch_point_identity(265, 110)),
+        &nested_selection_with_identity(&compact_identity(265, 110)),
         100,
         0,
         "369",
@@ -1253,9 +1247,9 @@ fn a_nested_selection_reads_the_compact_sketch_point_identity() {
     assert_eq!(frame.next_record_index, 104);
     assert_eq!(frame.next_byte_offset, 266);
 
-    let mut nonzero_prefix = compact_sketch_point_identity(265, 110);
+    let mut nonzero_prefix = compact_identity(265, 110);
     nonzero_prefix[9] = 1;
-    let mut short = compact_sketch_point_identity(265, 110);
+    let mut short = compact_identity(265, 110);
     short.truncate(22);
     for identity in [nonzero_prefix, short] {
         assert!(
@@ -1340,7 +1334,7 @@ fn a_compact_sketch_point_identity_round_trips_through_the_operand_record() {
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
     };
     let frame = super::super::entity_selections::parse_entity_selection_frame_with(
-        &nested_selection_with_identity(&compact_sketch_point_identity(265, 110)),
+        &nested_selection_with_identity(&compact_identity(265, 110)),
         100,
         0,
         "369",
@@ -1385,7 +1379,7 @@ fn a_compact_sketch_point_identity_round_trips_through_the_operand_record() {
 fn only_a_loft_point_member_admits_the_compact_sketch_point_identity() {
     assert!(
         super::super::entity_selections::parse_entity_selection_frame(
-            &nested_selection_with_identity(&compact_sketch_point_identity(265, 110)),
+            &nested_selection_with_identity(&compact_identity(265, 110)),
             100,
             0,
             "369",

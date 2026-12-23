@@ -5,13 +5,12 @@
 use std::f64::consts::PI;
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::report::MeasureReport;
-use cadmpeg_measure::test_support::round_trip::{measured, measures_agree};
+use cadmpeg_measure::test_support::round_trip::{measured, measured_selection, measures_agree};
 use cadmpeg_measure::value::Quantity;
-use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
+use cadmpeg_measure::Selection;
 
 use cadmpeg_test_support::solids::{CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
@@ -34,19 +33,7 @@ const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
 /// The rows of `ir` that `selection` names, measured in model space.
 fn measured_rows(ir: &CadIr, selection: &Selection) -> MeasureReport {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
-    let input = MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
-    let report = Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, selection)
-        .expect("measured");
-    ctx.finish_session().expect("session stays unrefused");
-    report
+    measured_selection("selected rows", ir, selection).expect("measured")
 }
 
 fn assert_close(computed: f64, expected: f64, numeric: f64) {

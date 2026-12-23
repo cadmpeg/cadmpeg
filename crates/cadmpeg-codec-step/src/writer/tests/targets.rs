@@ -3,15 +3,13 @@
 //! the rows a source outside it is written as.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::roundtrip::synthesized_targets_re_decode;
 use cadmpeg_test_support::wire;
-
-use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{
     target::{target_loss_kind, TargetRequest, SOURCE_DIALECT_DISPLACED},
     EncodeError, EncodeInput, Encoder, ExportPlan,
 };
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::examples::unit_cube;
 
@@ -485,35 +483,11 @@ fn the_catalog_is_the_schemas_the_writer_emits() {
 #[test]
 fn every_synthesized_target_re_decodes_as_the_dialect_the_report_named() {
     let cube = unit_cube().expect("unit cube fixture is admitted");
-    for schema in StepSchema::ALL {
-        let plan = StepCodec::default()
-            .plan(
-                EncodeInput::new(&cube, None)
-                    .with_target(TargetRequest::Explicit(schema.descriptor().id.as_str())),
-            )
-            .unwrap_or_else(|error| panic!("{schema:?} is a catalog row, got {error}"));
-        let claimed = wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
-            plan.report(),
-            "identity/target",
-        )
-        .clone()
-        .expect("a STEP write always names its schema");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).expect("the plan writes");
-
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .unwrap_or_else(|error| panic!("{schema:?} output must decode, got {error}"));
-        let classified = decoded
-            .report()
-            .dialects()
-            .unwrap_or_else(|| panic!("{schema:?} output must classify a host dialect"))
-            .primary()
-            .dialect()
-            .clone();
-        assert_eq!(
-            classified, claimed,
-            "{schema:?}: the report claims {claimed} but the bytes are {classified}"
-        );
-    }
+    synthesized_targets_re_decode(
+        &StepCodec::default(),
+        &cube,
+        StepSchema::ALL
+            .into_iter()
+            .map(|schema| (schema, schema.descriptor())),
+    );
 }

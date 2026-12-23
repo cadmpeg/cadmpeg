@@ -110,6 +110,19 @@ impl std::error::Error for RoundTripError {}
 /// Returns [`RoundTripError`] when the measurement pass fails or its
 /// session is refused.
 pub fn measured(label: &str, ir: &CadIr) -> Result<MeasureReport, RoundTripError> {
+    measured_selection(label, ir, &Selection::default())
+}
+
+/// [`measured`], with a row for each entity that `selection` names.
+///
+/// # Errors
+///
+/// Returns [`RoundTripError`] as [`measured`] does.
+pub fn measured_selection(
+    label: &str,
+    ir: &CadIr,
+    selection: &Selection,
+) -> Result<MeasureReport, RoundTripError> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0)
@@ -120,7 +133,7 @@ pub fn measured(label: &str, ir: &CadIr) -> Result<MeasureReport, RoundTripError
         geometry_transferred: true,
     };
     let report = Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, &Selection::default())
+        .measure(&ctx, selection)
         .map_err(|_| RoundTripError::new(label, RoundTripFailure::MeasurementFailed))?;
     ctx.finish_session()
         .map_err(|_| RoundTripError::new(label, RoundTripFailure::SessionRefused))?;

@@ -3785,7 +3785,7 @@ mod tests {
             &crate::test_support::test_streams::parasolid_entity_records_stream(),
         );
 
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &bytes,
             |_| {},
             |ctx| {

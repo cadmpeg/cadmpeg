@@ -6,6 +6,7 @@ use super::{
 };
 use crate::decode::operation::{Operand, Operation, PlaneFrame, Thicken};
 use crate::feature::schema::SchemaClass;
+use crate::test_support::planar_surface;
 use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -221,18 +222,12 @@ fn unbounded_plane_scan() -> crate::container::ContainerScan<'static> {
 }
 
 fn plane_surface(origin_y: f64) -> Surface {
-    Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#6".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, origin_y, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    }
+    planar_surface(
+        "creo:visibgeom:surface#6",
+        Point3::new(0.0, origin_y, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    )
 }
 
 fn placed_plane() -> crate::surface::OutlinePlane {

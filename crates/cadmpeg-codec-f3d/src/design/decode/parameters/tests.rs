@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+use crate::test_support::typed_local_reference;
 use crate::test_support::zip_fixture::manifest_archive;
 use crate::test_support::{counted_reference_record, put_reference};
 use cadmpeg_core::serde_erase::json;
@@ -1535,14 +1536,6 @@ const TYPED_PARAMETER_TAIL_TYPE: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";
 const TYPED_OWNER_TYPE: &str = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0";
 const TYPED_SCOPE_TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
-fn typed_reference(out: &mut Vec<u8>, target: u64, guid: &str) {
-    out.push(1);
-    out.extend_from_slice(&target.to_le_bytes());
-    out.extend_from_slice(&36u32.to_le_bytes());
-    out.extend_from_slice(guid.as_bytes());
-    out.extend_from_slice(&[0, 0]);
-}
-
 /// A typed compact parameter: owned through a typed owner reference, or a
 /// document parameter with the null owner reference.
 fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &str) -> Vec<u8> {
@@ -1554,7 +1547,7 @@ fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &s
     out.extend_from_slice(&8u32.to_le_bytes());
     let trailer: [u8; 5] = match owner {
         Some(owner) => {
-            typed_reference(&mut out, u64::from(owner), TYPED_OWNER_TYPE);
+            typed_local_reference(&mut out, u64::from(owner), TYPED_OWNER_TYPE);
             [0; 5]
         }
         None => {
@@ -1569,7 +1562,7 @@ fn typed_parameter_record(record_index: u32, owner: Option<u32>, source_kind: &s
     lp_utf16(&mut out, "d1");
     out.extend_from_slice(&0.3f64.to_le_bytes());
     out.push(0);
-    typed_reference(&mut out, 167, TYPED_PARAMETER_TAIL_TYPE);
+    typed_local_reference(&mut out, 167, TYPED_PARAMETER_TAIL_TYPE);
     out
 }
 
@@ -1639,18 +1632,18 @@ fn typed_owner_frame(repeated_scope_tail: &[u8]) -> Vec<u8> {
     frame.extend_from_slice(&536u32.to_le_bytes());
     frame.extend_from_slice(&[0; 8]);
     frame.extend_from_slice(&[1, 1, 0, 0, 0]);
-    typed_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
+    typed_local_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
     frame.extend_from_slice(&2u32.to_le_bytes());
     frame.push(0);
     frame.extend_from_slice(&0.3f64.to_le_bytes());
-    typed_reference(&mut frame, 537, TYPED_OWNER_TYPE);
+    typed_local_reference(&mut frame, 537, TYPED_OWNER_TYPE);
     frame.extend_from_slice(&1u32.to_le_bytes());
     frame.extend_from_slice(&[0; 4]);
-    typed_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
+    typed_local_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
     frame.extend_from_slice(repeated_scope_tail);
-    typed_reference(&mut frame, 538, TYPED_OWNER_TYPE);
+    typed_local_reference(&mut frame, 538, TYPED_OWNER_TYPE);
     frame.push(0);
-    typed_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
+    typed_local_reference(&mut frame, 226, TYPED_SCOPE_TYPE);
     frame
 }
 
@@ -1719,7 +1712,7 @@ fn typed_companion_prefix_moves_the_timestamp_after_the_wide_owner_reference() {
     frame.extend_from_slice(b"408");
     frame.extend_from_slice(&538u32.to_le_bytes());
     frame.extend_from_slice(&[0; 20]);
-    typed_reference(&mut frame, 536, TYPED_OWNER_TYPE);
+    typed_local_reference(&mut frame, 536, TYPED_OWNER_TYPE);
     frame.extend_from_slice(&1_500_000_000_000_000u64.to_le_bytes());
     frame.extend_from_slice(&[0; 8]);
     assert_eq!(frame.len(), 98);

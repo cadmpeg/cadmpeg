@@ -4,6 +4,7 @@ use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
 use crate::test_support::sphere_geometry;
 use crate::test_support::torus_geometry;
+use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_test_support::edit;
 
 use super::{solve_pcurve_vertex_domains, solve_pcurve_vertex_domains_with_authoritative_points};
@@ -572,14 +573,7 @@ fn assert_pcurve_matches_curve(
 
 #[test]
 fn orients_uv_endpoints_by_the_coedge_traversal() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
+    let evaluation_ctx = service_decode_context();
 
     let endpoints = [[2.0, 4.0], [5.0, 7.0]];
     assert_eq!(
@@ -596,14 +590,7 @@ fn orients_uv_endpoints_by_the_coedge_traversal() {
 
 #[test]
 fn withholds_uv_endpoints_that_do_not_map_to_the_edge() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
+    let evaluation_ctx = service_decode_context();
 
     assert_eq!(
         oriented_native_pcurve_endpoints(

@@ -33,11 +33,17 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
-};
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::analytic::CylinderSurface;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::analytic::SphereSurface;
+use cadmpeg_ir::geometry::analytic::TorusSurface;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::geometry::Surface;
+use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
@@ -1114,4 +1120,20 @@ pub(crate) fn build_asm_sections(sections: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut assembly = b"#UGC:2 ASSEMBLY 2562 2120".to_vec();
     assembly.extend_from_slice(&part[header_end..]);
     assembly
+}
+
+/// A planar `VisibGeom` surface.
+pub(crate) fn planar_surface(
+    id: impl Into<String>,
+    origin: Point3,
+    normal: Vector3,
+    u_axis: Vector3,
+) -> Surface {
+    Surface {
+        id: SurfaceId::mint(id.into()).expect("identity grammar"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(origin, normal, u_axis).expect("valid PlaneSurface fixture"),
+        )),
+        source_object: None,
+    }
 }

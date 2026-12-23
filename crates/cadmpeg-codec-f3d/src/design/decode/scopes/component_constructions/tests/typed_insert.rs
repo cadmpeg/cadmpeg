@@ -2,6 +2,7 @@
 use crate::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
+use crate::test_support::typed_local_reference;
 
 const COMPONENT_INSERT_TYPE_GUID: &str = "428B5C6E-8F2C-42D7-83B7-2C09BD91F83E";
 const COMPANION_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
@@ -14,11 +15,7 @@ fn header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
 }
 
 fn typed_reference(bytes: &mut Vec<u8>, target: u32, type_guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(type_guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
+    typed_local_reference(bytes, u64::from(target), type_guid);
 }
 
 /// The 290-byte typed scope prefix through its null GUID.

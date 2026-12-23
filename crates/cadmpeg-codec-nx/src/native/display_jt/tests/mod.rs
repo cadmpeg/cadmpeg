@@ -6,7 +6,11 @@ fn with_jt_context<T>(
     container: &crate::container::Container,
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    crate::test_support::with_decode_context_over(container.data.as_ref(), |_| {}, run)
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        container.data.as_ref(),
+        |_| {},
+        run,
+    )
 }
 
 fn high_degree_lane_count(representation: &[u8], bindings: u64) -> Option<usize> {
@@ -1309,7 +1313,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
             .sum::<usize>();
     let both_copies = cadmpeg_core::decode::u64_from_index(2 * copy);
     for (limit, admitted) in [(both_copies, true), (both_copies - 1, false)] {
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| policy.limits.max_retained_bytes = limit,
             |ctx| match super::display_jt_tessellations(ctx, &inputs, &mut Vec::new()) {
@@ -1357,7 +1361,7 @@ fn jt9_topology_bounds_variable_high_degree_lane_count() {
 fn jt9_topology_lookahead_returns_packet_nesting_refusal() {
     let representation = vec![0; 21 * 4];
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &representation,
         |policy| {
             policy.limits.max_recursion_depth = 0;

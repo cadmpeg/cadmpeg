@@ -17,12 +17,11 @@ fn with_limits<T>(
     max_retained: u64,
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_retained_bytes = max_retained;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("test decode context");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &[],
+        |policy| policy.limits.max_retained_bytes = max_retained,
+        run,
+    )
 }
 
 fn with_context<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {

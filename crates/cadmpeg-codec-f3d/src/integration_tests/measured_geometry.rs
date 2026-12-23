@@ -2,25 +2,14 @@
 //! Measured body geometry across a source-less F3D write round trip,
 //! compared without entity identities.
 
-use std::io::Cursor;
+use crate::test_support::round_trip::write_and_decode;
 
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
 
-use crate::F3dCodec;
-
 /// `ir` written as a source-less F3D archive and decoded again.
 fn round_tripped(ir: &CadIr) -> CadIr {
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(ir, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less encode");
-    F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("decode the written archive")
+    write_and_decode(ir, "source-less encode", "decode the written archive")
         .ir()
         .clone()
 }

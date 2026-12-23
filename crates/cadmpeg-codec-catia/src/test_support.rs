@@ -185,14 +185,11 @@ pub(crate) fn scan_service<'a>(
 pub(crate) fn with_service_context<T>(
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+    cadmpeg_core::decode::test_support::with_decode_context(
         &[],
-        &arena,
         &cadmpeg_core::decode::DecodePolicy::service(),
+        run,
     )
-    .expect("build the decode context");
-    run(&ctx)
 }
 
 /// Three filler bytes, then two copies of `frame` that each have their own
@@ -248,34 +245,42 @@ pub(crate) fn with_entity_limit<T>(
     max_entities: u64,
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_entities = max_entities;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("build the decode context");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &[],
+        |policy| policy.limits.max_entities = max_entities,
+        run,
+    )
 }
 
 pub(crate) fn with_retained_limit<T>(
     max_retained_bytes: u64,
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_retained_bytes = max_retained_bytes;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty test root fits the retained limit");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &[],
+        |policy| policy.limits.max_retained_bytes = max_retained_bytes,
+        run,
+    )
 }
 
 pub(crate) fn with_depth_limit<T>(
     max_recursion_depth: u64,
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_recursion_depth = max_recursion_depth;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty root fits the depth limit");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &[],
+        |policy| policy.limits.max_recursion_depth = max_recursion_depth,
+        run,
+    )
+}
+
+/// Rename the first `MainDataStream` entry so the file holds no stream of that
+/// name.
+pub(crate) fn rename_main_data_stream(file: &mut [u8]) {
+    let name = b"M\x00a\x00i\x00n\x00D\x00a\x00t\x00a\x00S\x00t\x00r\x00e\x00a\x00m\x00";
+    let pos = file
+        .windows(name.len())
+        .position(|bytes| bytes == name)
+        .expect("main stream name");
+    file[pos] = b'X';
 }

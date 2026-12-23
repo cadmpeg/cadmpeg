@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Codec-wide inspect and decode contracts over synthetic packages.
 
+use cadmpeg_test_support::decode::primary_dialect;
+use cadmpeg_test_support::losses::loss_kinds;
 use std::io::Cursor;
 
 use cadmpeg_core::container::ContainerRole;
@@ -41,25 +43,6 @@ fn decode_at(bytes: &[u8], depth: DecodeDepth) -> Result<DecodeResult, CodecErro
 
 fn decode(bytes: &[u8]) -> DecodeResult {
     decode_at(bytes, DecodeDepth::default()).unwrap()
-}
-
-fn primary_dialect(result: &DecodeResult) -> &str {
-    result
-        .ir()
-        .source
-        .as_ref()
-        .and_then(|source| source.dialect())
-        .map(|matched| matched.dialect().as_str())
-        .unwrap()
-}
-
-fn loss_codes(result: &DecodeResult) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    result
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.code.clone())
-        .collect()
 }
 
 #[test]
@@ -122,7 +105,7 @@ fn decode_classifies_the_package_and_reports_an_undecodable_structure() {
     );
 
     assert!(!result.report().geometry_transferred());
-    assert_eq!(loss_codes(&result), [record_unreadable_kind()]);
+    assert_eq!(loss_kinds(&result), [record_unreadable_kind()]);
     let message = &result.report().losses[0].message;
     assert!(
         message.starts_with("part archive-entry \"model.pvs\" stream=\"\" offset=")
@@ -252,7 +235,7 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
     assert_eq!(model.appearance_bindings[0].appearance, appearance.id);
 
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [
             PvzLossCode::StructureBoundsNotTransferred.kind(),
             PvzLossCode::AttributeRecordsUndecoded.kind(),
@@ -418,7 +401,7 @@ fn missing_and_unreferenced_members_are_reported() {
         ("spare.ol", &plate_member()),
     ]);
     let result = decode(&bytes);
-    let codes = loss_codes(&result);
+    let codes = loss_kinds(&result);
     assert!(codes.contains(&PvzLossCode::GeometryMemberMissing.kind()));
     assert!(codes.contains(&PvzLossCode::GeometryMemberUnreferenced.kind()));
     assert_eq!(result.ir().model.tessellations.len(), 1);
@@ -433,7 +416,7 @@ fn a_malformed_geometry_member_is_reported_and_the_rest_decodes() {
         ("plate.ol", &plate_member()),
     ]);
     let result = decode(&bytes);
-    assert!(loss_codes(&result).contains(&record_unreadable_kind()));
+    assert!(loss_kinds(&result).contains(&record_unreadable_kind()));
     assert_eq!(result.ir().model.tessellations.len(), 1);
     // §8.1: the root definition owns the three placements.
     assert_eq!(result.ir().model.occurrences.len(), 3);
@@ -507,7 +490,7 @@ fn a_container_decode_reports_no_content_loss() {
     let result = decode_at(&assembly("PV-PVS0304"), DecodeDepth::Container).unwrap();
 
     assert!(result.report().container_only());
-    assert!(loss_codes(&result).is_empty());
+    assert!(loss_kinds(&result).is_empty());
 }
 
 #[test]
@@ -526,7 +509,7 @@ fn an_unknown_structure_signature_is_residual_and_charged() {
     let result = decode(&bytes);
     assert_eq!(primary_dialect(&result), "pvz:unknown");
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [
             PvzLossCode::SourceDialectUnverified.kind(),
             record_unreadable_kind(),
@@ -546,7 +529,7 @@ fn an_unreadable_central_directory_is_recovered_and_charged() {
     let result = decode(local_only);
     assert_eq!(primary_dialect(&result), "pvz:pvs-0304");
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [
             PvzLossCode::ContainerDirectoryRecovered.kind(),
             record_unreadable_kind(),

@@ -3,8 +3,11 @@
 //! the writer computes their parameter curves, closes each parameter loop at
 //! a pole or apex, and writes the support as the exact rational Type 128.
 
-use super::{face_coedges, pcurve_samples};
+use super::face_coedges;
+use super::pcurve_samples;
+use super::written;
 use crate::test_support::plan_at;
+use cadmpeg_test_support::losses::charged;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -384,14 +387,6 @@ const MIRROR_STRETCH: Stretch = Stretch {
     shift: [1.0, -2.0, 0.5],
 };
 
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
-}
-
 /// `ir` with its body under `stretch`, written and read back with every face
 /// and parameter curve and with no loss.
 fn read_back(ir: CadIr, stretch: Stretch) -> CadIr {
@@ -666,7 +661,7 @@ fn written_under(mut ir: CadIr, stretch: Stretch, expected: &[&str]) -> (Vec<Los
     for body in &mut ir.geometry.bodies {
         body.transform = stretch.transform();
     }
-    let (losses, bytes) = super::written(&ir, IgesVersion::V5_3);
+    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
     (losses, decoded_with(&bytes, expected))
 }
 

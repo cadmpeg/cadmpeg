@@ -5,6 +5,7 @@
 
 use crate::test_support::sketch_records::coded_point_record;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::losses::charged_kind;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
@@ -505,11 +506,7 @@ fn a_record_read_curve_takes_construction_from_its_selector_alone() {
 
 /// The losses of `losses` with code `sketch.curve-record-unread`.
 fn unread_record_notes(losses: &[LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::SketchCurveRecordUnread.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    charged_kind(losses, &SldprtLossCode::SketchCurveRecordUnread.kind())
 }
 
 /// `docs/formats/sldprt.md` §2: a curve record with selector bit 0 set that

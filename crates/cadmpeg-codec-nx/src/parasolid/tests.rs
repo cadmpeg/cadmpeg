@@ -79,7 +79,7 @@ fn unresolved_chart_descriptions_preserve_bytes_without_admitting_hvecs() {
         stream.extend_from_slice(description.as_bytes());
         stream.extend_from_slice(&original[description_end..]);
         let bytes = prt_with_partition(&stream);
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &bytes,
             |_| {},
             |ctx| {
@@ -164,7 +164,7 @@ fn legacy_short_sections_are_bounded_by_complete_transmit_headers() {
     bytes.extend_from_slice(second_description);
     bytes.extend_from_slice(&[0; 64]);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -185,7 +185,7 @@ fn legacy_part_with_compressed_sections_yields_its_parasolid_streams() {
     let member = bytes.len();
     bytes.extend_from_slice(&zlib_compress(&partition_stream()));
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -208,7 +208,7 @@ fn legacy_part_view_inside_a_larger_file_scans_its_members_without_failing() {
     let member = bytes.len();
     bytes.extend_from_slice(&zlib_compress(&partition_stream()));
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -557,7 +557,7 @@ fn extraction_rejects_zlib_members_with_invalid_integrity_trailers() {
     *indexed.last_mut().expect("indexed zlib integrity trailer") ^= 0x01;
     let indexed = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", indexed)]);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &indexed,
         |_| {},
         |ctx| {
@@ -742,7 +742,7 @@ fn duplicate_indexed_starts_require_one_compressed_extent_in_either_order() {
             }
             payload.push(0);
             let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-            crate::test_support::with_decode_context_over(
+            cadmpeg_core::decode::test_support::with_decode_context_over(
                 &file,
                 |_| {},
                 |ctx| {
@@ -800,7 +800,7 @@ fn overlapping_indexed_members_are_rejected_in_either_order() {
             payload[word * 4..word * 4 + 4].copy_from_slice(&offset.to_le_bytes());
         }
         let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &file,
             |_| {},
             |ctx| {
@@ -911,7 +911,7 @@ fn indexed_member_length_must_equal_the_checksum_validated_extent() {
             let mut payload = indexed_member_payload(&header, &member);
             payload.push(0);
             let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
-            crate::test_support::with_decode_context_over(
+            cadmpeg_core::decode::test_support::with_decode_context_over(
                 &file,
                 |_| {},
                 |ctx| {
@@ -1221,7 +1221,7 @@ fn legacy_text_wrapped_sections_inflate_their_zlib_members() {
     bytes.extend(text_header(b" not a terminator line\n"));
     bytes.extend_from_slice(&member);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -1245,7 +1245,7 @@ fn legacy_text_wrapped_sections_inflate_their_zlib_members() {
 }
 
 fn extract_legacy(bytes: &[u8]) -> Vec<super::Stream> {
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         bytes,
         |_| {},
         |ctx| {

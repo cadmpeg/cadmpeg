@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::optional_reference;
 use crate::test_support::{indexed_header, lp_utf16};
 use cadmpeg_core::serde_erase::json;
 
@@ -12,13 +13,7 @@ fn material_scalar(
 }
 
 fn reference(out: &mut Vec<u8>, index: u32, guid: Option<&str>) {
-    out.push(1);
-    out.extend(u64::from(index).to_le_bytes());
-    if let Some(guid) = guid {
-        out.extend(36_u32.to_le_bytes());
-        out.extend(guid.as_bytes());
-    }
-    out.extend([0, 0]);
+    optional_reference(out, u64::from(index), guid);
 }
 
 const SELECTION_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";

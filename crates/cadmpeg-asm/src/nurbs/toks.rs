@@ -1132,13 +1132,7 @@ mod tests {
     }
 
     fn reference_record(index: usize, tokens: Vec<Token>) -> crate::sab::Record {
-        crate::sab::Record {
-            index,
-            name: "node".into(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
+        crate::test_support::sab::record(index, "node", tokens)
     }
 
     fn reference(index: i64) -> [Token; 4] {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed-reference profile selections that list Sketch curve loops.
 
+use crate::test_support::typed_local_reference;
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::records::decal::DesignRecordHeader;
@@ -17,11 +18,7 @@ use crate::test_support::lp_utf16;
 const TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
 fn typed_reference(out: &mut Vec<u8>, target: u32) {
-    out.push(1);
-    out.extend_from_slice(&u64::from(target).to_le_bytes());
-    out.extend_from_slice(&36u32.to_le_bytes());
-    out.extend_from_slice(TYPE.as_bytes());
-    out.extend_from_slice(&[0, 0]);
+    typed_local_reference(out, u64::from(target), TYPE);
 }
 
 fn header(out: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32) {
@@ -279,11 +276,7 @@ fn typed_profile_selection_rejects_a_chain_without_the_scope_record_or_exact_end
 }
 
 fn typed_reference_of(out: &mut Vec<u8>, target: u32, guid: &str) {
-    out.push(1);
-    out.extend_from_slice(&u64::from(target).to_le_bytes());
-    out.extend_from_slice(&36u32.to_le_bytes());
-    out.extend_from_slice(guid.as_bytes());
-    out.extend_from_slice(&[0, 0]);
+    typed_local_reference(out, u64::from(target), guid);
 }
 
 #[test]

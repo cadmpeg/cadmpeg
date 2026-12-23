@@ -2,6 +2,7 @@
 //! External occurrences placed by their contained occurrences' component paths.
 
 use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
+use crate::test_support::translation;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
@@ -16,15 +17,6 @@ use crate::test_support::{local_reference, typed_cross_document_reference};
 const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
-
-fn translation(x: f64, y: f64, z: f64) -> [[f64; 4]; 4] {
-    [
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, y],
-        [0.0, 0.0, 1.0, z],
-        [0.0, 0.0, 0.0, 1.0],
-    ]
-}
 
 /// The path elements that name record 8506 and then each of `owners`, numbered
 /// from zero.

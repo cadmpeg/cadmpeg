@@ -677,7 +677,7 @@ mod tests {
             });
             assert!(result.unwrap().is_some());
         });
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
             |policy| {
                 policy.limits.max_recursion_depth = 0;

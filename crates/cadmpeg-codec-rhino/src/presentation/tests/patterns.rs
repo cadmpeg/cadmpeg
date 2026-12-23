@@ -28,11 +28,11 @@ fn with_test_context<R>(
     bytes: &[u8],
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> R,
 ) -> R {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(bytes, &arena, &policy)
-        .expect("root bytes admitted");
-    f(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        bytes,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        f,
+    )
 }
 
 fn modern_linetype_record(archive: ArchiveVersion, always_model_distance: bool) -> Vec<u8> {

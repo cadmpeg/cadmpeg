@@ -5,9 +5,9 @@ mod allocation_tests;
 mod declared_counts;
 mod nesting;
 
+use crate::test_support::with_default_context;
 use cadmpeg_core::serde_erase::json;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
@@ -30,14 +30,6 @@ use std::io::Cursor;
 
 const EPS_SAME_POINT: f64 = 1.0e-12;
 
-fn in_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty root is within the input limit");
-    f(&ctx)
-}
-
 fn test_parse_text(
     bytes: &[u8],
 ) -> Result<(super::ShapeSet, super::TextTopologyVersion), CodecError> {
@@ -54,7 +46,7 @@ fn test_parse_payloads(
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
 ) -> Result<Vec<ShapePayloadRecord>, CodecError> {
-    in_decode_context(|ctx| parse_payloads(ctx, properties, entries))
+    with_default_context(|ctx| parse_payloads(ctx, properties, entries))
 }
 
 #[test]
@@ -1228,7 +1220,7 @@ fn transfers_zero_radius_brep_circles_as_degenerate_curves() {
     };
     let mut transfer = crate::brep::CurveTransfer::default();
 
-    let index = in_decode_context(|ctx| {
+    let index = with_default_context(|ctx| {
         crate::brep::append_text_curve(
             ctx,
             &curve,
@@ -1347,7 +1339,7 @@ fn transfers_occt_revolution_surface_parameter_order() {
     };
     let mut curves = crate::brep::CurveTransfer::default();
     let mut surfaces = crate::brep::SurfaceTransfer::default();
-    in_decode_context(|ctx| {
+    with_default_context(|ctx| {
         crate::brep::append_text_surface(
             ctx,
             &surface,
@@ -1386,7 +1378,7 @@ fn transfers_a_signed_cone_half_angle_without_moving_the_frame() {
     };
     let mut curves = crate::brep::CurveTransfer::default();
     let mut surfaces = crate::brep::SurfaceTransfer::default();
-    let index = in_decode_context(|ctx| {
+    let index = with_default_context(|ctx| {
         crate::brep::append_text_surface(
             ctx,
             &surface,

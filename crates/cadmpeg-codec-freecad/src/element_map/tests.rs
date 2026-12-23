@@ -9,19 +9,12 @@ use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::{
     archive_entries, assert_valid_document, decode_document, GEOMETRY,
 };
+use crate::test_support::with_default_context;
 use crate::FcstdCodec;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::{Cursor, Read};
-
-fn in_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty root is within the input limit");
-    f(&ctx)
-}
 
 fn test_parse(
     document: &[u8],
@@ -35,7 +28,7 @@ fn test_parse(
     ),
     CodecError,
 > {
-    in_decode_context(|ctx| {
+    with_default_context(|ctx| {
         parse(
             ctx,
             document,
@@ -268,7 +261,7 @@ fn unverified_file_version_withholds_only_nonempty_inline_legacy_maps() {
         ),
         (empty, Vec::new(), 0, 0),
     ] {
-        in_decode_context(|ctx| {
+        with_default_context(|ctx| {
             let mut losses = Vec::new();
             let (_, maps) = parse(
                 ctx,
@@ -387,7 +380,7 @@ Face ChildCount 0 NameCount 2
 EndMap
 </ElementMap2></Property>"#,
     );
-    let (maps, losses) = in_decode_context(|ctx| {
+    let (maps, losses) = with_default_context(|ctx| {
         let mut losses = Vec::new();
         let (_, maps) = parse(
             ctx,
@@ -855,7 +848,14 @@ fn rejects_ambiguous_string_table_property_ownership() {
     second.xml = crate::native::RetainedXml::from_text(" ".repeat(1000), 0).unwrap();
 
     assert!(matches!(
-        in_decode_context(|ctx| parse(ctx, xml, Some(0), &[first, second], &[], &mut Vec::new())),
+        with_default_context(|ctx| parse(
+            ctx,
+            xml,
+            Some(0),
+            &[first, second],
+            &[],
+            &mut Vec::new()
+        )),
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
 }

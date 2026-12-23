@@ -2,6 +2,7 @@
 
 use crate::test_support::coedges_of;
 use crate::test_support::decode;
+use crate::test_support::decoded_with;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::card;
@@ -68,6 +69,13 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Coedge, Face};
+
+/// `ir` written, with the losses of the write and the document that reads
+/// back with no loss.
+fn written_and_read(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
+    let (losses, bytes) = written(ir, IgesVersion::V5_3);
+    (losses, decoded_with(&bytes, &[]))
+}
 
 mod body_placement;
 

@@ -18,7 +18,7 @@ use cadmpeg_measure::report::BodyMeasures;
 use cadmpeg_measure::value::Quantity;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection, SurfaceKind};
 
-use super::{decode, loss_codes};
+use super::decode;
 use crate::loss::PvzLossCode;
 use crate::test_support::exact::CUBE_SIZE;
 use crate::test_support::solids::{
@@ -26,6 +26,7 @@ use crate::test_support::solids::{
     BLOCK_THICKNESS, HEIGHT, HOLE_SIDE, RADIUS,
 };
 use crate::test_support::{cube_package, solid_package};
+use cadmpeg_test_support::losses::loss_kinds;
 
 /// Neutral millimetres per stream metre (§8.21).
 const MM: f64 = 1000.0;
@@ -44,7 +45,7 @@ fn decode_clean(bytes: &[u8], exact: &[PvzLossCode]) -> CadIr {
         PvzLossCode::AttributeAppearanceTail.kind(),
     ];
     expected.extend(exact.iter().map(|code| code.kind()));
-    let codes = loss_codes(&result);
+    let codes = loss_kinds(&result);
     assert_eq!(codes.len(), expected.len(), "{codes:?}");
     assert!(
         expected.iter().all(|code| codes.contains(code)),

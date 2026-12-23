@@ -7,13 +7,11 @@ fn with_surface_ctx<T>(
     input: &[u8],
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
 ) -> Result<T, cadmpeg_core::CodecError> {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(input, &arena, &policy).expect("input fits root byte limit");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        input,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        run,
+    )
 }
 
 #[test]

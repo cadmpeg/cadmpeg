@@ -27,11 +27,11 @@ use crate::records::feature::scope::DesignParameterScope;
 const TRANSFERRED_DESIGN: DecodeTransfer = DecodeTransfer::at(DecodeDepth::Design, true);
 
 fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("test decode context");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[0],
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        run,
+    )
 }
 
 fn report_gaps(report: &mut cadmpeg_ir::codec::DecodeBody, native: &F3dNative) {

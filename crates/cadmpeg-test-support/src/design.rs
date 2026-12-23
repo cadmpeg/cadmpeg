@@ -2,6 +2,9 @@
 //! Parts stated by their neutral design alone: the unit cube with sketches and
 //! extrusions of one timeline.
 
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -140,6 +143,26 @@ pub fn members(ir: &mut CadIr) -> &mut Vec<Member> {
     }
 }
 
+/// A feature of `operation` that states nothing beside its identity.
+pub fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Feature {
+    Feature {
+        unstated: None,
+        id,
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: None,
+    }
+}
+
 /// Append a feature to the timeline, with the cube as the state after it.
 pub fn push_feature(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
     let id = feature_id(key);
@@ -157,20 +180,8 @@ pub fn push_feature(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
         native_ref: None,
     }];
     ir.design.features.push(Feature {
-        id,
         name: Some(key.into()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..bare_feature(id, operation)
     });
 }
 
@@ -269,6 +280,91 @@ pub fn push_length<T>(ir: &mut CadIr, owner: &str, key: &str, millimetres: f64) 
         native_ref: None,
     });
     Dimension::Parameter(id)
+}
+
+/// Adds one parameter and one attribute on the first body: the design
+/// content a part from a history-based system holds beside its shape.
+pub fn with_design_content(ir: &mut CadIr) {
+    ir.design.parameters.push(DesignParameter {
+        id: ParameterId::mint("cadir:design:parameter#height").expect("identity"),
+        scope: ProductDefinitionId::mint("cadir:model:product#root").expect("identity"),
+        owner: None,
+        position: None,
+        name: None,
+        kind: None,
+        unit: None,
+        definition: ParameterDefinition::Driven,
+        value: None,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    });
+    ir.model.attributes.push(SourceAttribute {
+        id: "cadir:model:attribute#finish".try_into().expect("identity"),
+        target: AttributeTarget::Body(ir.geometry.bodies[0].id.clone()).into(),
+        name: "Finish".into(),
+        values: vec![Some(AttributeValue::String("anodized".into()))],
+    });
+}
+
+/// A length parameter of `scope` with `definition`, evaluated to `value`.
+pub fn length_parameter(
+    id: ParameterId,
+    scope: ProductDefinitionId,
+    name: &str,
+    definition: ParameterDefinition,
+    value: Option<f64>,
+) -> DesignParameter {
+    DesignParameter {
+        id,
+        scope,
+        owner: None,
+        position: None,
+        name: NonBlankString::new(name.to_owned()),
+        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
+        unit: None,
+        definition,
+        value: value.map(|value| {
+            ParameterValue::Number(
+                FiniteReal::new(value).unwrap_or_else(|| panic!("{value} is not finite")),
+            )
+        }),
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    }
+}
+
+/// The value of a length span end, read through the parameter that binds it.
+#[track_caller]
+pub fn resolved_length(ir: &CadIr, amount: &Dimension<Length>) -> f64 {
+    match amount {
+        Dimension::Literal(value) => value.get(),
+        Dimension::Parameter(id) | Dimension::Negated(id) => {
+            let parameter = ir
+                .design
+                .parameters
+                .iter()
+                .find(|parameter| &parameter.id == id)
+                .expect("span parameter");
+            let Some(ParameterValue::Number(value)) = &parameter.value else {
+                panic!("numeric span parameter: {parameter:?}")
+            };
+            if matches!(amount, Dimension::Negated(_)) {
+                -value.get()
+            } else {
+                value.get()
+            }
+        }
+    }
 }
 
 /// The selection of `target` alone.

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Law-slot grammar at the source-less writer boundary.
 
+use crate::test_support::round_trip::write_and_decode;
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::laws::{LawExpression, LawFormula};
 use cadmpeg_ir::geometry::lofts::LoftPathCurve;
@@ -84,14 +84,11 @@ fn text(value: &str) -> LawExpression {
 }
 
 fn assert_round_trip(ir: &CadIr) {
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(ir, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("representable law construction writes");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("generated law construction decodes");
+    let decoded = write_and_decode(
+        ir,
+        "representable law construction writes",
+        "generated law construction decodes",
+    );
     assert_eq!(layout(decoded.ir()), layout(ir));
 }
 

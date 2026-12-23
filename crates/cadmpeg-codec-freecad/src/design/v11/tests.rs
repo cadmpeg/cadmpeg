@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_test_support::decode::demanding;
 use std::io::Cursor;
 
 use std::collections::BTreeSet;
@@ -45,15 +46,7 @@ const BINARY_EXACT_SHAPE: &[u8] = include_bytes!(concat!(
 ));
 
 fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let decoded = demanding(&FcstdCodec, bytes, depth).unwrap();
     assert_valid_document(decoded.ir());
     decoded.ir().clone()
 }

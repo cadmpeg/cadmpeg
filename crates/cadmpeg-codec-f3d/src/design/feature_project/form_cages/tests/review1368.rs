@@ -235,12 +235,12 @@ fn review1368_qualified_and_conflicting_foreign_references_keep_siblings() {
         }
         body.push(1);
         body.extend_from_slice(&7u32.to_le_bytes());
-        push_lp_utf16(&mut body, FIRST);
+        lp_utf16(&mut body, FIRST);
         body.push(u8::from(qualified));
         if !qualified {
             body.extend_from_slice(&36u32.to_le_bytes());
             body.extend_from_slice(SECOND.as_bytes());
-            push_lp_utf16(&mut body, "literal link");
+            lp_utf16(&mut body, "literal link");
             body.push(0);
         }
         push_marked(&mut body, 296);

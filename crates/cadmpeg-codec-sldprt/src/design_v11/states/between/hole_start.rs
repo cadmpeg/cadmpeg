@@ -408,11 +408,12 @@ fn set_resolved<O: MemberOrder>(selection: &mut Selection<O>, face: &FaceId) -> 
 }
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::design::bare_feature;
     use std::collections::HashMap;
 
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -569,22 +570,10 @@ mod tests {
     }
 
     fn feature(name: &str, operation: FeatureOperation) -> Feature {
-        Feature {
-            id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        }
+        bare_feature(
+            FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
+            operation,
+        )
     }
 
     fn sketch_positions() -> serde_json::Value {

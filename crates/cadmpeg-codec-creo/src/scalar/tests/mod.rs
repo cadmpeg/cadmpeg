@@ -32,13 +32,11 @@ fn with_depth_limit<T>(
     depth: u64,
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
 ) -> Result<T, cadmpeg_core::CodecError> {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth;
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy)
-        .expect("recursive fixture fits the input limit");
-    f(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        bytes,
+        |policy| policy.limits.max_recursion_depth = depth,
+        f,
+    )
 }
 
 #[test]

@@ -1543,7 +1543,7 @@ fn om_offset_store_control_class_lane_is_a_distinct_in_range_prefix() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[0],
             |_| {},
             |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 0, 4, 8, 3]))
@@ -1551,22 +1551,26 @@ fn om_offset_store_control_class_lane_is_a_distinct_in_range_prefix() {
         .expect("test OM class ordinals"),
         Some(vec![2, 0])
     );
-    assert!(crate::test_support::with_decode_context_over(
-        &[0],
-        |_| {},
-        |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 2, 4]))
-    )
-    .expect("test OM class ordinals")
-    .is_none());
-    assert!(crate::test_support::with_decode_context_over(
-        &[0],
-        |_| {},
-        |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 4, 1]))
-    )
-    .expect("test OM class ordinals")
-    .is_none());
+    assert!(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
+            &[0],
+            |_| {},
+            |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 2, 4]))
+        )
+        .expect("test OM class ordinals")
+        .is_none()
+    );
+    assert!(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
+            &[0],
+            |_| {},
+            |ctx| offset_store_control_class_ordinals(ctx, &encode(&[2, 4, 1]))
+        )
+        .expect("test OM class ordinals")
+        .is_none()
+    );
     assert_eq!(
-        crate::test_support::with_decode_context_over(
+        cadmpeg_core::decode::test_support::with_decode_context_over(
             &[0],
             |_| {},
             |ctx| offset_store_control_class_ordinals(ctx, &encode(&[4, 8]))

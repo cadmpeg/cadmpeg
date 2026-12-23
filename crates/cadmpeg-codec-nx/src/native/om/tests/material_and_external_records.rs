@@ -27,7 +27,7 @@ fn native_fastload_result(
 > {
     let file = rmfastload_prt();
 
-    crate::test_support::with_decode_context_over(&file, adjust, |ctx| {
+    cadmpeg_core::decode::test_support::with_decode_context_over(&file, adjust, |ctx| {
         let container = container::scan_bytes(file.as_slice())?;
         super::super::rmfastload_object_id_table(ctx, &container)
     })

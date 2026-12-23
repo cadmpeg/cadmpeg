@@ -4,6 +4,7 @@
 //! "Side-face walk"), decoded back and read from the archive's Design
 //! segment.
 
+use cadmpeg_test_support::design::resolved_length;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::construction::Construction;
@@ -240,6 +241,7 @@ fn decoded_extrude(decoded: &CadIr) -> &cadmpeg_ir::design::feature::Feature {
 }
 
 /// Resolve the end of the decoded one-sided span through its design parameter.
+#[track_caller]
 fn decoded_depth(decoded: &CadIr) -> f64 {
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
         panic!("unexpected branch")
@@ -251,25 +253,7 @@ fn decoded_depth(decoded: &CadIr) -> f64 {
     let Limit::Amount(amount) = &**end else {
         panic!("blind end: {end:?}")
     };
-    match amount {
-        Dimension::Literal(value) => value.get(),
-        Dimension::Parameter(id) | Dimension::Negated(id) => {
-            let parameter = decoded
-                .design
-                .parameters
-                .iter()
-                .find(|p| &p.id == id)
-                .expect("span parameter");
-            let Some(ParameterValue::Number(value)) = &parameter.value else {
-                panic!("numeric span parameter: {parameter:?}")
-            };
-            if matches!(amount, Dimension::Negated(_)) {
-                -value.get()
-            } else {
-                value.get()
-            }
-        }
-    }
+    resolved_length(decoded, amount)
 }
 
 #[test]

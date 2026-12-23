@@ -1350,6 +1350,8 @@ mod tests {
 
     use std::io::Write as _;
 
+    use cadmpeg_test_support::bytes::push_lp_utf16;
+
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use flate2::write::ZlibEncoder;
@@ -1538,7 +1540,7 @@ mod tests {
     #[test]
     fn metadata_utf16_field_decodes() {
         let mut bytes = Vec::new();
-        push_utf16(&mut bytes, "€");
+        push_lp_utf16(&mut bytes, "€");
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("metadata field fits service policy");
@@ -1738,7 +1740,7 @@ mod tests {
         for value in 1_u32..=4 {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        push_utf16(&mut bytes, "PmBRepSegment");
+        push_lp_utf16(&mut bytes, "PmBRepSegment");
         bytes.extend_from_slice(&[0x5a; 16]);
         for value in 5_u32..=7 {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -1767,7 +1769,7 @@ mod tests {
         for value in 1_u32..=4 {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        push_utf16(&mut bytes, "PmBRepSegment");
+        push_lp_utf16(&mut bytes, "PmBRepSegment");
         bytes.extend_from_slice(&[0x5a; 16]);
         for value in 5_u32..=7 {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -1803,15 +1805,5 @@ mod tests {
             &(u32::try_from(value.len()).expect("fixture value fits u32")).to_le_bytes(),
         );
         output.extend_from_slice(value);
-    }
-
-    fn push_utf16(output: &mut Vec<u8>, value: &str) {
-        let units = value.encode_utf16().collect::<Vec<_>>();
-        output.extend_from_slice(
-            &(u32::try_from(units.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        for unit in units {
-            output.extend_from_slice(&unit.to_le_bytes());
-        }
     }
 }

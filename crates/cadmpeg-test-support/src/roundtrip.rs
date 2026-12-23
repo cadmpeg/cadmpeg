@@ -41,7 +41,9 @@
 
 use cadmpeg_ir::codec::write::EncodeError;
 
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_core::dialect::DialectId;
+use cadmpeg_core::target::TargetDescriptor;
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
@@ -321,6 +323,48 @@ where
     };
     check(&outcome);
     true
+}
+
+/// Assert the synthesis invariant of a writer: for each of `targets`, the
+/// primary dialect that a decode of the written bytes classifies is the one the
+/// export report names as its target. The bytes are read back through the
+/// classifier the codec uses on any other input.
+#[track_caller]
+pub fn synthesized_targets_re_decode<T: std::fmt::Debug>(
+    codec: &(impl Codec + Encoder),
+    ir: &CadIr,
+    targets: impl IntoIterator<Item = (T, TargetDescriptor)>,
+) {
+    for (target, descriptor) in targets {
+        let plan = Encoder::plan(
+            codec,
+            EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(descriptor.id.as_str())),
+        )
+        .unwrap_or_else(|error| panic!("{target:?} is a catalog row, got {error}"));
+        let claimed =
+            crate::wire::field_or_default::<Option<DialectId>>(plan.report(), "identity/target")
+                .expect("a synthesis write always names its target");
+        let mut written = Vec::new();
+        plan.write_to(&mut written).expect("the plan writes");
+
+        let decoded = codec
+            .decode(
+                &mut std::io::Cursor::new(written),
+                &DecodeOptions::default(),
+            )
+            .unwrap_or_else(|error| panic!("{target:?} output must decode, got {error}"));
+        let classified = decoded
+            .report()
+            .dialects()
+            .unwrap_or_else(|| panic!("{target:?} output must classify a host dialect"))
+            .primary()
+            .dialect()
+            .clone();
+        assert_eq!(
+            classified, claimed,
+            "{target:?}: the report claims {claimed} but the bytes are {classified}"
+        );
+    }
 }
 
 /// Locates the first differing byte, or the length disagreement when one side is

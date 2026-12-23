@@ -2,11 +2,13 @@
 //! The geometry-true form of a design scope: what a written file decodes
 //! back to, and the losses the writer charges.
 
+use cadmpeg_test_support::design::bare_feature;
+use cadmpeg_test_support::design::length_parameter;
+use cadmpeg_test_support::losses::charged;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::num::NonZeroI8;
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder, MissingStateForm};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
@@ -17,7 +19,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node,
 };
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ArrangementId, ContainerId, EvaluationId};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
@@ -80,24 +82,7 @@ fn parameter(
     definition: ParameterDefinition,
     value: Option<f64>,
 ) -> DesignParameter {
-    DesignParameter {
-        id: parameter_id(key),
-        scope: root(),
-        owner: None,
-        position: None,
-        name: NonBlankString::new(name.to_owned()),
-        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        unit: None,
-        definition,
-        value: value.map(|value| ParameterValue::Number(crate::test_support::real(value))),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }
+    length_parameter(parameter_id(key), root(), name, definition, value)
 }
 
 fn root() -> ProductDefinitionId {
@@ -105,22 +90,10 @@ fn root() -> ProductDefinitionId {
 }
 
 fn feature(id: &str, family: OperationFamily) -> Feature {
-    Feature {
-        unstated: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(family),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(
+        FeatureId::mint(id).expect("identity grammar"),
+        FeatureOperation::unresolved(family),
+    )
 }
 
 /// The unit cube with a timeline of an unresolved sketch and extrude, and
@@ -264,12 +237,7 @@ impl Drop for FailingRecords {
 }
 
 fn loss<'a>(report: &'a ExportReport, code: &str) -> Vec<&'a str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    charged(&report.losses, code)
 }
 
 /// The decoded parameter named `name`: its expression and its length in
