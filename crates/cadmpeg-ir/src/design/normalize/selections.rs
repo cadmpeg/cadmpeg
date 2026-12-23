@@ -8,6 +8,7 @@
 use crate::design::selection::{
     Keyed, MemberOrder, Members, Picked, Picks, RuleTerm, SelectionRule,
 };
+use std::collections::BTreeMap;
 
 /// Puts a selection's picks into their one spelling.
 pub(super) fn normalize<O: MemberOrder>(picks: &mut Picks<O>) {
@@ -81,46 +82,59 @@ fn differ<T: PartialEq>(seed: Option<&T>, cached: Option<&T>) -> bool {
 /// lists each term's result in turn, only neighbours, and only where their
 /// seeds share no pick, so its result keeps its order.
 fn merge_explicit_terms<O: MemberOrder>(terms: &mut Vec<RuleTerm<O>>) {
-    let mut at = 0;
-    while at < terms.len() {
-        let mut next = at + 1;
-        while next < terms.len() {
-            if O::SORTED || next == at + 1 {
-                if let Some(merged) = merged_seeds(&terms[at], &terms[next]) {
-                    terms[at].seeds = merged;
-                    terms.remove(next);
-                    continue;
+    if terms.len() < 2 {
+        return;
+    }
+    let mut removed = vec![false; terms.len()];
+    for at in 0..terms.len() {
+        if removed[at] || !matches!(terms[at].rule, SelectionRule::Explicit) {
+            continue;
+        }
+        let first = &terms[at];
+        let mut seen: BTreeMap<_, _> = first
+            .seeds
+            .as_slice()
+            .iter()
+            .map(|pick| (pick.key(), pick))
+            .collect();
+        let mut added = Vec::new();
+        let mut taken = Vec::new();
+        for next in at + 1..terms.len() {
+            if removed[next] {
+                continue;
+            }
+            let term = &terms[next];
+            if !matches!(term.rule, SelectionRule::Explicit)
+                || first.propagation != term.propagation
+                || term.seeds.as_slice().iter().any(|pick| {
+                    seen.get(&pick.key())
+                        .is_some_and(|prior| !O::SORTED || *prior != pick)
+                })
+            {
+                if !O::SORTED {
+                    break;
+                }
+                continue;
+            }
+            for pick in term.seeds.as_slice() {
+                if seen.insert(pick.key(), pick).is_none() {
+                    added.push(pick.clone());
                 }
             }
-            if !O::SORTED {
-                break;
-            }
-            next += 1;
+            taken.push(next);
         }
-        at += 1;
-    }
-}
-
-/// The seeds of two `Explicit` terms of equal propagation as one list, or
-/// `None` where they are not such terms, where an ordered list would state a
-/// pick twice, or where the two state one pick differently.
-fn merged_seeds<O: MemberOrder>(
-    first: &RuleTerm<O>,
-    second: &RuleTerm<O>,
-) -> Option<Members<Picked, O>> {
-    if !matches!(first.rule, SelectionRule::Explicit)
-        || !matches!(second.rule, SelectionRule::Explicit)
-        || first.propagation != second.propagation
-    {
-        return None;
-    }
-    let mut seeds = first.seeds.as_slice().to_vec();
-    for pick in second.seeds.as_slice() {
-        match seeds.iter().find(|seed| seed.key() == pick.key()) {
-            None => seeds.push(pick.clone()),
-            Some(seed) if O::SORTED && seed == pick => {}
-            Some(_) => return None,
+        if !added.is_empty() {
+            let mut seeds = first.seeds.as_slice().to_vec();
+            seeds.extend(added);
+            let Ok(merged) = Members::new(seeds) else {
+                continue;
+            };
+            terms[at].seeds = merged;
+        }
+        for next in taken {
+            removed[next] = true;
         }
     }
-    Members::new(seeds).ok()
+    let mut flags = removed.into_iter();
+    terms.retain(|_| !flags.next().unwrap_or(false));
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Patterns, template instances, and body operations (§6.5).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -92,6 +93,9 @@ fn literal_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
     }
 }
 
+/// Whether a dimension of a seed feature's definition binds a parameter.
+type Binds<'a> = &'a dyn Fn(&str) -> bool;
+
 /// The parameters a seed feature's definition binds by a dimension: the ids
 /// its definition holds, and the ids the records of the sketches it owns or
 /// names hold.
@@ -182,15 +186,15 @@ pub(super) fn check_pattern(
         }
     }
     let seeds = seed_features(index, &pattern.seeds);
-    let bound = seeds.as_ref().map(|seeds| seed_bindings(index, seeds));
-    check_layout(
-        index,
-        site,
-        &pattern.layout,
-        false,
-        bound.as_ref(),
-        findings,
-    );
+    let seeds = seeds.as_deref();
+    let bindings = OnceCell::new();
+    let binds = |parameter: &str| {
+        bindings
+            .get_or_init(|| seed_bindings(index, seeds.unwrap_or_default()))
+            .contains(parameter)
+    };
+    let bound: Option<Binds<'_>> = seeds.is_some().then_some(&binds);
+    check_layout(index, site, &pattern.layout, false, bound, findings);
     match &pattern.instances {
         PatternInstances::Implicit(overrides) => {
             if matches!(pattern.layout, PatternLayout::Mirror(_)) && !overrides.is_empty() {
@@ -218,10 +222,7 @@ pub(super) fn check_pattern(
                         );
                     }
                     for parameter in parameters.keys() {
-                        if bound
-                            .as_ref()
-                            .is_some_and(|bound| !bound.contains(parameter.as_str()))
-                        {
+                        if bound.is_some_and(|bound| !bound(parameter.as_str())) {
                             error(
                                 findings,
                                 site.entity,
@@ -549,7 +550,7 @@ pub(super) fn check_layout(
     site: Site<'_, '_>,
     layout: &PatternLayout,
     component: bool,
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     match layout {
@@ -723,7 +724,7 @@ const RADIAL_RUN: RunKind = RunKind {
 fn check_linear(
     site: Site<'_, '_>,
     layout: &LinearLayout,
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     if layout.seed_only.is_some() && layout.second.is_none() {
@@ -752,7 +753,7 @@ fn check_linear(
 fn check_circular(
     site: Site<'_, '_>,
     layout: &CircularLayout,
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     check_run(
@@ -819,7 +820,7 @@ fn check_run<Q>(
     run: &PatternRun<Q>,
     kind: RunKind,
     path: bool,
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     check_spacing(site, field, &run.spacing, kind, findings);
@@ -848,7 +849,7 @@ fn check_run<Q>(
 fn check_increments(
     site: Site<'_, '_>,
     increments: &[crate::design::ops::shared::Increment],
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     let mut seen = BTreeSet::new();
@@ -864,7 +865,7 @@ fn check_increments(
                 ),
             );
         }
-        if bound.is_some_and(|bound| !bound.contains(parameter)) {
+        if bound.is_some_and(|bound| !bound(parameter)) {
             error(
                 findings,
                 site.entity,

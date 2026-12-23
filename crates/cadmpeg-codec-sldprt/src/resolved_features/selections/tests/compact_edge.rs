@@ -1510,10 +1510,9 @@ fn variable_fillet_control_names_require_canonical_unsigned_indices() {
 
 #[test]
 fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
-    use crate::resolved_features::feature_sources::FeatureSources;
-    use crate::resolved_features::selections::compact_edge_owner_feature_at;
+    use crate::resolved_features::feature_sources::FeatureIndex;
     use crate::resolved_features::selections::edge_owners::{
-        OwnerFeatures, OwnerRefusal, OwnerResolution,
+        resolve, OwnerRefusal, OwnerResolution,
     };
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -1573,15 +1572,16 @@ fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
             .unwrap()
             .unwrap();
         assert_eq!(
-            compact_edge_owner_feature_at(
+            resolve(
                 &ctx,
                 &payload,
                 12,
                 &components,
-                &OwnerFeatures::new(&FeatureSources::new(&history)),
+                &FeatureIndex::new(&history),
                 "consumer"
             )
             .unwrap()
+            .into_feature()
             .as_deref(),
             expected
         );
@@ -1612,15 +1612,16 @@ fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
     for (terminal, expected) in [(75u32, Some("old")), (92, None), (114, None), (999, None)] {
         explicit[cursor + 16..cursor + 20].copy_from_slice(&terminal.to_le_bytes());
         assert_eq!(
-            compact_edge_owner_feature_at(
+            resolve(
                 &ctx,
                 &explicit,
                 12,
                 &components,
-                &OwnerFeatures::new(&FeatureSources::new(&history)),
+                &FeatureIndex::new(&history),
                 "consumer"
             )
             .unwrap()
+            .into_feature()
             .as_deref(),
             expected
         );
@@ -1632,12 +1633,12 @@ fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
     ] {
         explicit[cursor + 16..cursor + 20].copy_from_slice(&terminal.to_le_bytes());
         assert_eq!(
-            crate::resolved_features::selections::edge_owners::resolve(
+            resolve(
                 &ctx,
                 &explicit,
                 12,
                 &components,
-                &OwnerFeatures::new(&FeatureSources::new(&history)),
+                &FeatureIndex::new(&history),
                 "consumer"
             )
             .unwrap(),
@@ -1648,30 +1649,30 @@ fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
     duplicate.push(native("ambiguous-old", 75, "history"));
     explicit[cursor + 16..cursor + 20].copy_from_slice(&75u32.to_le_bytes());
     assert_eq!(
-        compact_edge_owner_feature_at(
+        resolve(
             &ctx,
             &explicit,
             12,
             &components,
-            &OwnerFeatures::new(&FeatureSources::new(&duplicate)),
+            &FeatureIndex::new(&duplicate),
             "consumer"
         )
         .unwrap(),
-        None
+        OwnerResolution::Refused(OwnerRefusal::OwnerAmbiguous)
     );
     let mut other_scope = history.clone();
     other_scope[0].parent = "other-history".into();
     assert_eq!(
-        compact_edge_owner_feature_at(
+        resolve(
             &ctx,
             &explicit,
             12,
             &components,
-            &OwnerFeatures::new(&FeatureSources::new(&other_scope)),
+            &FeatureIndex::new(&other_scope),
             "consumer"
         )
         .unwrap(),
-        None
+        OwnerResolution::Refused(OwnerRefusal::DifferentHistory)
     );
 }
 
