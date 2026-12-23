@@ -5336,10 +5336,56 @@ fn planar_curve_tail_for_payload(
     if references == 2 || (pad.first, pad.last) == (0, 0) {
         return Some(read);
     }
-    (!line && pad.last == 1 && read.construction == Some(false)).then_some(PlanarCurveTail {
+    let fields = payload.get(start.checked_add(pad.fields)?..)?;
+    (!line
+        && pad.last == 1
+        && read.construction == Some(false)
+        && complete_unprojected_tail(fields, read.short))
+    .then_some(PlanarCurveTail {
         fixed_circular: true,
         ..read
     })
+}
+
+/// Whether `fields`, the bytes after the pad of a planar tail, are the whole
+/// tail of a curve that is not projected geometry: the curve flag, which is
+/// `1` in a `short` tail and `0` or `1` otherwise, the reference flag `0`,
+/// one zero byte unless `short`, a marker of `0` or `1`, the u32 lane, byte
+/// `1`, a u32 count and that many marked references, a byte of `0` or `1`,
+/// twelve bytes, f32 `1.0` twice, and five zero bytes.
+fn complete_unprojected_tail(fields: &[u8], short: bool) -> bool {
+    const LANE_LEN: usize = 4;
+    const REFERENCE_LEN: usize = 11;
+    /// The byte before the closing run, and its twelve bytes that vary.
+    const VARYING_LEN: usize = 13;
+    const CLOSING: [u8; 13] = [0, 0, 0x80, 0x3F, 0, 0, 0x80, 0x3F, 0, 0, 0, 0, 0];
+
+    let mut cursor = match (short, fields) {
+        (true, [1, 0, 0 | 1, ..]) => 3,
+        (false, [0 | 1, 0, 0, 0 | 1, ..]) => 4,
+        _ => return false,
+    };
+    cursor += LANE_LEN;
+    let Some(count) = View::u32_le_at(fields, cursor + 1) else {
+        return false;
+    };
+    if fields[cursor] != 1 {
+        return false;
+    }
+    cursor += 5;
+    for _ in 0..count {
+        let Some(&[1, _, _, _, _, 0, 0, 0, 0, 0, 0]) = fields
+            .get(cursor..)
+            .and_then(<[u8]>::first_chunk::<REFERENCE_LEN>)
+        else {
+            return false;
+        };
+        cursor += REFERENCE_LEN;
+    }
+    matches!(fields.get(cursor), Some(0 | 1))
+        && fields
+            .get(cursor + VARYING_LEN..)
+            .is_some_and(|closing| closing.starts_with(&CLOSING))
 }
 
 /// Read the opaque bytes, marker, u32 lane, and construction flag of a tail
