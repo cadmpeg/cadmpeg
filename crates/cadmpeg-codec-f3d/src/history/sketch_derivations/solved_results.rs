@@ -842,6 +842,11 @@ mod tests {
         assert_eq!(edge(&shifted(5.0e-4), &named), One(100));
         assert_eq!(edge(&shifted(-5.0e-4), &named), One(100));
         assert_eq!(edge(&shifted(2.0e-3), &named), NoMatch);
+
+        let along = |offset: f64| [line([offset, 0.0], [10.0 + offset, 0.0])];
+        assert_eq!(edge(&along(5.0e-4), &named), One(100));
+        assert_eq!(edge(&along(-5.0e-4), &named), One(100));
+        assert_eq!(edge(&along(2.0e-3), &named), NoMatch);
     }
 
     #[test]
