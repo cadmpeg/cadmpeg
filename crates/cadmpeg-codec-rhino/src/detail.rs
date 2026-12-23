@@ -6,12 +6,11 @@ use std::ops::Range;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader};
+use crate::chunks::{ArchiveVersion, BoundedReader};
 use crate::curves::GeometryError;
 use crate::settings::MillimeterScale;
-use crate::wire::Uuid;
+use crate::wire::{anonymous_record, Uuid};
 
-const ANONYMOUS: u32 = 0x4000_8000;
 pub(crate) const CLASS: Uuid = Uuid::from_canonical([
     0xc8, 0xc6, 0x6e, 0xfa, 0xb3, 0xcb, 0x4e, 0x00, 0x94, 0x40, 0x2a, 0xd6, 0x62, 0x03, 0x37, 0x9e,
 ]);
@@ -33,23 +32,15 @@ fn anonymous<'a>(
     archive: ArchiveVersion,
     family: &str,
 ) -> Result<(BoundedReader<'a>, usize, i32), GeometryError> {
-    let chunk = chunk_at(data, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(GeometryError::malformed(
-            offset,
-            format!("{family} is not anonymous"),
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let (reader, next, major, minor) = anonymous_record(data, offset, end, archive, family)?;
     if major != 1 {
         return Err(GeometryError::UnsupportedVersion {
-            offset: chunk.body().start,
+            // The version words open the chunk body.
+            offset: reader.position() - 8,
             message: format!("unsupported {family} version {major}.{minor}"),
         });
     }
-    Ok((reader, chunk.next_offset(), minor))
+    Ok((reader, next, minor))
 }
 
 pub(crate) fn decode(
@@ -102,7 +93,9 @@ pub(crate) fn decode(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, ANONYMOUS};
+    use super::decode;
+
+    const ANONYMOUS: u32 = 0x4000_8000;
     use crate::chunks::ArchiveVersion;
     use crate::settings::MillimeterScale;
     use crate::test_support::test_dump::crc_chunk;
@@ -155,12 +148,12 @@ mod tests {
         anonymous(4, &content)
     }
 
-    #[test]
-    fn negative_detail_ratio_is_refused_at_its_source_offset() {
-        let bytes = detail_with_ratio(-0.5);
+    #[track_caller]
+    fn assert_ratio_refused(ratio: f64, expectation: &str) {
+        let bytes = detail_with_ratio(ratio);
         let offset = bytes
             .windows(8)
-            .position(|window| window == (-0.5_f64).to_le_bytes())
+            .position(|window| window == ratio.to_le_bytes())
             .expect("ratio in fixture");
         let error = decode(
             &bytes,
@@ -168,29 +161,20 @@ mod tests {
             ArchiveVersion::V8,
             MillimeterScale::IDENTITY,
         )
-        .expect_err("negative ratio");
+        .expect_err(expectation);
         assert!(
             matches!(error, crate::curves::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
         );
     }
 
     #[test]
+    fn negative_detail_ratio_is_refused_at_its_source_offset() {
+        assert_ratio_refused(-0.5, "negative ratio");
+    }
+
+    #[test]
     fn nonfinite_detail_ratio_is_refused_at_its_source_offset() {
-        let bytes = detail_with_ratio(f64::NAN);
-        let offset = bytes
-            .windows(8)
-            .position(|window| window == f64::NAN.to_le_bytes())
-            .expect("ratio in fixture");
-        let error = decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            MillimeterScale::IDENTITY,
-        )
-        .expect_err("nonfinite ratio");
-        assert!(
-            matches!(error, crate::curves::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
-        );
+        assert_ratio_refused(f64::NAN, "nonfinite ratio");
     }
 
     #[test]

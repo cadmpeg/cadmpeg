@@ -78,38 +78,19 @@ fn a_line_edge_off_its_vertices_is_ranged_between_their_feet() {
     assert!(has_vertex_range(&decoded), "{:?}", decoded.geometry.edges);
 }
 
-#[test]
-fn a_vertex_within_the_edge_allowance_has_its_tolerance_raised() {
-    let (_, mut ir) = unranged_first_edge(Point3::new(-3.0, 0.05, 0.0));
-    ir.geometry.vertices[1].tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.1);
-    let (decoded, losses) = written(&ir);
-    let vertex = ir.geometry.vertices[0].id.as_str();
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("geometry.vertex-tolerance-widened")
-                && loss.contains(vertex)
-                && loss.contains("0.050000")),
-        "{losses:?}"
-    );
-    assert!(
-        losses.iter().all(|loss| !loss.contains("record.invalid")),
-        "{losses:?}"
-    );
-    assert!(has_vertex_range(&decoded), "{:?}", decoded.geometry.edges);
-}
-
-#[test]
-fn a_vertex_off_the_edge_end_within_the_coincidence_tolerance_has_its_tolerance_raised() {
-    let (_, ir) = unranged_first_edge(Point3::new(-3.0, 0.005, 0.0));
-    let (decoded, losses) = written(&ir);
-    for vertex in [&ir.geometry.vertices[0].id, &ir.geometry.vertices[1].id] {
+/// The write raises the tolerance of each of the `vertices` by `distance`,
+/// reports no invalid record, and ranges the edge at its vertices.
+#[track_caller]
+fn assert_vertices_widened(ir: &CadIr, vertices: &[usize], distance: &str) {
+    let (decoded, losses) = written(ir);
+    for &index in vertices {
+        let vertex = ir.geometry.vertices[index].id.as_str();
         assert!(
             losses
                 .iter()
                 .any(|loss| loss.contains("geometry.vertex-tolerance-widened")
-                    && loss.contains(vertex.as_str())
-                    && loss.contains("0.005000")),
+                    && loss.contains(vertex)
+                    && loss.contains(distance)),
             "{losses:?}"
         );
     }
@@ -118,6 +99,19 @@ fn a_vertex_off_the_edge_end_within_the_coincidence_tolerance_has_its_tolerance_
         "{losses:?}"
     );
     assert!(has_vertex_range(&decoded), "{:?}", decoded.geometry.edges);
+}
+
+#[test]
+fn a_vertex_within_the_edge_allowance_has_its_tolerance_raised() {
+    let (_, mut ir) = unranged_first_edge(Point3::new(-3.0, 0.05, 0.0));
+    ir.geometry.vertices[1].tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.1);
+    assert_vertices_widened(&ir, &[0], "0.050000");
+}
+
+#[test]
+fn a_vertex_off_the_edge_end_within_the_coincidence_tolerance_has_its_tolerance_raised() {
+    let (_, ir) = unranged_first_edge(Point3::new(-3.0, 0.005, 0.0));
+    assert_vertices_widened(&ir, &[0, 1], "0.005000");
 }
 
 #[test]

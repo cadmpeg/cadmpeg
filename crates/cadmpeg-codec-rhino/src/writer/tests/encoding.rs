@@ -5,19 +5,8 @@ use crate::writer::{
     archive_body_len, archive_final_size, brep_loop_type, brep_trim_type, native_i32_count,
     object_attributes_payload_styled, utf16, wire_index,
 };
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::EncodeInput;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::Encoder;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Color, Point};
-
-use crate::{RhinoArchiveVersion, RhinoCodec};
+use cadmpeg_ir::topology::Color;
 
 #[test]
 fn admitted_native_counts_outside_i32_lanes_are_writer_limits() {
@@ -132,171 +121,75 @@ fn object_attribute_items_are_written_in_ascending_order() {
     );
 }
 
+/// Sets `field` on the first record of the decoded `rhino` arena `arena` and
+/// returns the identity of that record.
+fn set_first_record_field(
+    decoded: &mut cadmpeg_test_support::EditableDecodeResult,
+    arena: &str,
+    what: &str,
+    field: &str,
+    value: serde_json::Value,
+) -> String {
+    let mut ir = decoded.ir_mut();
+    let records = ir
+        .native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
+        .arenas_mut()
+        .get_mut(arena)
+        .unwrap_or_else(|| panic!("decoded {what}"));
+    let original = records
+        .first()
+        .unwrap_or_else(|| panic!("decoded {what} record"));
+    let id = original.id().to_string();
+    let mut fields = original.fields().unwrap().clone();
+    fields.insert(field.into(), value);
+    records[0] = cadmpeg_ir::NativeRecord::new(
+        cadmpeg_ir::ids::Identity::new(id.clone()).expect("valid identity"),
+        fields,
+    )
+    .expect("valid native identity");
+    id
+}
+
 #[test]
 fn nonempty_user_string_presentation_is_omitted_and_named() {
-    let mut source = CadIr::empty();
-    source.geometry.points.push(Point::new(
-        PointId::mint("cadir:model:point#user-strings").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-            .expect("a finite position is a point"),
-        None,
-    ));
-    let mut bytes = Vec::new();
-    RhinoCodec
-        .plan(
-            EncodeInput::new(&source, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("required invariant");
-    let decoded = RhinoCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("required invariant");
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let omitted = {
-        let mut ir = decoded.ir_mut();
-        let records = ir
-            .native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
-            .arenas_mut()
-            .get_mut("object_presentation")
-            .expect("decoded object presentation");
-        let original = records.first().expect("decoded object presentation record");
-        let id = original.id().to_string();
-        let mut fields = original.fields().unwrap().clone();
-        fields.insert(
-            "user_strings".into(),
-            cadmpeg_core::json!([{ "key": "name", "value": "value" }]),
-        );
-        records[0] = cadmpeg_ir::NativeRecord::new(
-            cadmpeg_ir::ids::Identity::new(id.clone()).expect("valid identity"),
-            fields,
-        )
-        .expect("valid native identity");
-        id
-    };
-
-    let (written, losses) = super::written(decoded.ir());
-    assert_eq!(written.geometry.points.len(), 1);
-    assert!(
-        losses.iter().any(
-            |loss| loss.starts_with("export/native.records-omitted") && loss.contains(&omitted)
-        ),
-        "{losses:?}"
+    let mut decoded = super::decoded_point("cadir:model:point#user-strings");
+    let omitted = set_first_record_field(
+        &mut decoded,
+        "object_presentation",
+        "object presentation",
+        "user_strings",
+        cadmpeg_core::json!([{ "key": "name", "value": "value" }]),
     );
+    super::assert_record_omitted(&decoded, &omitted);
 }
 
 #[test]
 fn nonempty_mesh_modifier_presentation_is_omitted_and_named() {
-    let mut source = CadIr::empty();
-    source.geometry.points.push(Point::new(
-        PointId::mint("cadir:model:point#mesh-modifiers").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-            .expect("a finite position is a point"),
-        None,
-    ));
-    let mut bytes = Vec::new();
-    RhinoCodec
-        .plan(
-            EncodeInput::new(&source, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("required invariant");
-    let decoded = RhinoCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("required invariant");
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let omitted = {
-        let mut ir = decoded.ir_mut();
-        let records = ir
-            .native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
-            .arenas_mut()
-            .get_mut("object_presentation")
-            .expect("decoded object presentation");
-        let original = records.first().expect("decoded object presentation record");
-        let id = original.id().to_string();
-        let mut fields = original.fields().unwrap().clone();
-        fields.insert(
-            "mesh_modifiers".into(),
-            cadmpeg_core::json!({ "displacement": { "on": true } }),
-        );
-        records[0] = cadmpeg_ir::NativeRecord::new(
-            cadmpeg_ir::ids::Identity::new(id.clone()).expect("valid identity"),
-            fields,
-        )
-        .expect("valid native identity");
-        id
-    };
-
-    let (written, losses) = super::written(decoded.ir());
-    assert_eq!(written.geometry.points.len(), 1);
-    assert!(
-        losses.iter().any(
-            |loss| loss.starts_with("export/native.records-omitted") && loss.contains(&omitted)
-        ),
-        "{losses:?}"
+    let mut decoded = super::decoded_point("cadir:model:point#mesh-modifiers");
+    let omitted = set_first_record_field(
+        &mut decoded,
+        "object_presentation",
+        "object presentation",
+        "mesh_modifiers",
+        cadmpeg_core::json!({ "displacement": { "on": true } }),
     );
+    super::assert_record_omitted(&decoded, &omitted);
 }
 
 #[test]
 fn nonempty_layer_per_viewport_settings_are_omitted_and_named() {
-    let mut source = CadIr::empty();
-    source.geometry.points.push(Point::new(
-        PointId::mint("cadir:model:point#layer-settings").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-            .expect("a finite position is a point"),
-        None,
-    ));
-    let mut bytes = Vec::new();
-    RhinoCodec
-        .plan(
-            EncodeInput::new(&source, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("required invariant");
-    let decoded = RhinoCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("required invariant");
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    let omitted = {
-        let mut ir = decoded.ir_mut();
-        let records = ir
-            .native
-            .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
-            .arenas_mut()
-            .get_mut("layers")
-            .expect("decoded layer presentation");
-        let original = records.first().expect("decoded layer presentation record");
-        let id = original.id().to_string();
-        let mut fields = original.fields().unwrap().clone();
-        fields.insert(
-            "per_viewport_settings".into(),
-            cadmpeg_core::json!([{
-                "viewport_uuid": "01020304-0506-0708-090a-0b0c0d0e0f10",
-                "settings_mask": 3,
-                "color": "0a141e28"
-            }]),
-        );
-        records[0] = cadmpeg_ir::NativeRecord::new(
-            cadmpeg_ir::ids::Identity::new(id.clone()).expect("valid identity"),
-            fields,
-        )
-        .expect("valid native identity");
-        id
-    };
-
-    let (written, losses) = super::written(decoded.ir());
-    assert_eq!(written.geometry.points.len(), 1);
-    assert!(
-        losses.iter().any(
-            |loss| loss.starts_with("export/native.records-omitted") && loss.contains(&omitted)
-        ),
-        "{losses:?}"
+    let mut decoded = super::decoded_point("cadir:model:point#layer-settings");
+    let omitted = set_first_record_field(
+        &mut decoded,
+        "layers",
+        "layer presentation",
+        "per_viewport_settings",
+        cadmpeg_core::json!([{
+            "viewport_uuid": "01020304-0506-0708-090a-0b0c0d0e0f10",
+            "settings_mask": 3,
+            "color": "0a141e28"
+        }]),
     );
+    super::assert_record_omitted(&decoded, &omitted);
 }

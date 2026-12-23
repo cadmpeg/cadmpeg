@@ -220,9 +220,9 @@ fn definition_diagnostics_keep_codes_locations_and_prior_failures_in_both_decode
     }
 }
 
-#[test]
-fn each_failed_definition_keeps_its_own_diagnostic_location() {
-    let record = definition_record(true, true, 0.001);
+/// A version 80 document that holds `record` twice, with the offset of each
+/// copy in the instance definition table.
+fn two_definitions(record: Vec<u8>) -> (Vec<u8>, Vec<u64>) {
     let document =
         bytes::document_with_definitions("80", ArchiveVersion::V8, &[record.clone(), record], &[]);
     let scan = crate::container::scan_owned(document.clone()).expect("two bounded definitions");
@@ -236,21 +236,40 @@ fn each_failed_definition_keeps_its_own_diagnostic_location() {
         .map(|record| cadmpeg_core::decode::u64_from_index(record.range.start))
         .collect::<Vec<_>>();
     assert_eq!(offsets.len(), 2);
+    (document, offsets)
+}
+
+#[track_caller]
+fn decode_at_depth(
+    document: &[u8],
+    depth: cadmpeg_core::decode::DecodeDepth,
+    expectation: &str,
+) -> EditableDecodeResult {
+    EditableDecodeResult::from(
+        RhinoCodec
+            .decode(
+                &mut Cursor::new(document),
+                &DecodeOptions {
+                    demand: depth.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .expect(expectation),
+    )
+}
+
+#[test]
+fn each_failed_definition_keeps_its_own_diagnostic_location() {
+    let (document, offsets) = two_definitions(definition_record(true, true, 0.001));
     for depth in [
         cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
-        let result = EditableDecodeResult::from(
-            RhinoCodec
-                .decode(
-                    &mut Cursor::new(&document),
-                    &DecodeOptions {
-                        demand: depth.into(),
-                        ..DecodeOptions::default()
-                    },
-                )
-                .expect("both failed definitions remain recoverable"),
+        let result = decode_at_depth(
+            &document,
+            depth,
+            "both failed definitions remain recoverable",
         );
         for code in [
             Some(crate::loss::RhinoLossCode::IntegrityFailure),
@@ -312,39 +331,16 @@ fn container_only_keeps_recorded_definition_field_losses() {
 #[test]
 fn definition_field_losses_keep_each_record_location_before_later_failure() {
     for malformed_tail in [false, true] {
-        let record = definition_record(false, malformed_tail, 0.002);
-        let document = bytes::document_with_definitions(
-            "80",
-            ArchiveVersion::V8,
-            &[record.clone(), record],
-            &[],
-        );
-        let scan = crate::container::scan_owned(document.clone()).expect("bounded definitions");
-        let offsets = scan
-            .tables
-            .iter()
-            .find(|table| table.typecode == 0x1000_0021)
-            .unwrap()
-            .records
-            .iter()
-            .map(|record| cadmpeg_core::decode::u64_from_index(record.range.start))
-            .collect::<Vec<_>>();
-        assert_eq!(offsets.len(), 2);
+        let (document, offsets) = two_definitions(definition_record(false, malformed_tail, 0.002));
         for depth in [
             cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
-            let result = EditableDecodeResult::from(
-                RhinoCodec
-                    .decode(
-                        &mut Cursor::new(&document),
-                        &DecodeOptions {
-                            demand: depth.into(),
-                            ..DecodeOptions::default()
-                        },
-                    )
-                    .expect("field losses survive a later parse failure or duplicate definition"),
+            let result = decode_at_depth(
+                &document,
+                depth,
+                "field losses survive a later parse failure or duplicate definition",
             );
             let actual = result
                 .report()
