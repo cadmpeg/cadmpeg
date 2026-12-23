@@ -1004,15 +1004,17 @@ anchor = "Ten zero bytes occupy placement offsets 11 through 20"
 name = "leading_reference"
 offset = 21
 type = "bytes[51]"
-source = "spec"
-anchor = "a 51-byte typed local reference occurs at offset 21 and the vertex count at offset 72"
+source = "derived"
+anchor = "a marked record reference occurs at offset 21"
+note = "A typed local reference has 51 bytes in place of eleven (DR-484)."
 
 [[record.field]]
 name = "vertex_count"
 offset = 72
 type = "u32"
-source = "spec"
-anchor = "a 51-byte typed local reference occurs at offset 21 and the vertex count at offset 72"
+source = "derived"
+anchor = "A u32 vertex count at offset 32"
+note = "The count follows the 51-byte leading reference at offset 21 (DR-484)."
 
 
 [[record]]

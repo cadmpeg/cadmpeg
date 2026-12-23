@@ -411,13 +411,7 @@ fn parse_decal_placement_record(
             .filter(|(placement, _)| placement.admit(u64::MAX).is_ok())
         },
     );
-    let (first, end) = frames.next()?;
-    let same_frame = |(other, other_end): (DesignDecalPlacement, usize)| {
-        other_end == end
-            && (other.normal, other.origin, &other.image_name)
-                == (first.normal, first.origin, &first.image_name)
-    };
-    frames.all(same_frame).then_some((first, end))
+    frames.next()
 }
 
 fn parse_decal_asset_record(
@@ -690,8 +684,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// With the scope index 257, the f32 value `1.0` and the two low bytes of the
-    /// index also read as a zero byte, a f32 value, and a reference to record 1.
+    /// With the scope index 257, the bytes from the f32 value `1.0` also read as a
+    /// zero byte, an f32 value that ends with the marker of the reference, and a
+    /// reference to record 1.
     #[test]
     fn a_placement_record_that_two_layouts_close_keeps_its_one_frame() {
         let mut placement = placement_record(false, 0, [0, 1, 4]);
