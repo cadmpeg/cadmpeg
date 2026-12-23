@@ -285,3 +285,64 @@ fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
         assert_eq!(notes.count(), 1);
     }
 }
+
+/// A combine whose object names its target only leaves its tools unread, and
+/// takes the stored path of its tools where the record has one.
+#[test]
+fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
+    use crate::carchive::reader::WalkedEntity;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use crate::resolved_features::terminations::CombineSelection;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Target" id="42"/><Feature Name="Combine1" id="44"/></Keywords>"#,
+        &[
+            ("moICE_c", "Target", 42),
+            ("moCombineBodies_c", "Combine1", 44),
+        ],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Combine1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    let mut exact = ExactProfiles::default();
+    let target = WalkedEntity::Body(Some(vec![74, 42, 7, 0, 1]));
+    exact.insert_entities(&lane.id, vec![(at, Some(target))]);
+    let records = &native.feature_histories[0].features;
+    let record = records.iter().find(|record| record.name == "Combine1");
+    let record = &record.unwrap().id;
+    for stored in [true, false] {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        if stored {
+            let selection = CombineSelection {
+                target: "body:1".into(),
+                tools: "body:2".into(),
+            };
+            objects.combines.insert(record.clone(), selection);
+        }
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Combine1");
+        let Operation::Combine(combine) = &feature.definition.operation else {
+            panic!("expected combine")
+        };
+        let target = combine.target.as_ref().unwrap();
+        assert!(matches!(&target.picks, Picks::Named(picks) if matches!(
+            &picks.as_slice()[0].target,
+            cadmpeg_ir::design::selection::PickTarget::Entity(_)
+        )));
+        if stored {
+            assert!(
+                matches!(&combine.tools.picks, Picks::Named(picks) if picks.as_slice().len() == 1)
+            );
+        } else {
+            assert!(matches!(&combine.tools.picks, Picks::Unread));
+            assert!(unread(feature, &typed).contains("the tool bodies of a combine"));
+        }
+    }
+}

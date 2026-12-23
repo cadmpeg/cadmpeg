@@ -130,13 +130,19 @@ impl<'a> Reader<'a> {
     }
 
     /// The target and the tools of a combine: its object names the target
-    /// first, then each tool.
+    /// first, then each tool. No tools where it names none.
     pub(super) fn walked_combine<A: MemberOrder, B: MemberOrder>(
         &mut self,
-    ) -> Option<(Selection<A>, Selection<B>)> {
+    ) -> Option<(Selection<A>, Option<Selection<B>>)> {
         let bodies = self.context.read.walked_bodies(self.record)?;
         let (target, tools) = bodies.split_at_checked(1)?;
-        Some((self.body_picks(target)?, self.body_picks(tools)?))
+        let target = self.body_picks(target)?;
+        let tools = if tools.is_empty() {
+            None
+        } else {
+            self.body_picks(tools)
+        };
+        Some((target, tools))
     }
 
     fn body_picks<O: MemberOrder>(&mut self, bodies: &[&Vec<u32>]) -> Option<Selection<O>> {

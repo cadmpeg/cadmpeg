@@ -140,7 +140,7 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
             let (first, others) = paths.unzip();
             (
                 Some(reader.beside(target, first)),
-                Some(reader.beside(tools, others)),
+                tools.map(|tools| reader.beside(tools, others)),
             )
         });
     let target = Some(
