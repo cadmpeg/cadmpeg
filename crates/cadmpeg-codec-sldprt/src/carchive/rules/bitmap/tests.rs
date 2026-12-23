@@ -1,16 +1,13 @@
 use super::{gif_image_end, tail_word_at};
 use crate::carchive::reader::Reader;
 use crate::test_support::carchive::declaration;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
 
 fn with_reader<T>(bytes: &[u8], at: usize, read: impl FnOnce(&Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    reader.p = at;
-    read(&reader)
+    read_with(bytes, None, |reader| {
+        reader.p = at;
+        read(reader)
+    })
 }
 
 #[test]

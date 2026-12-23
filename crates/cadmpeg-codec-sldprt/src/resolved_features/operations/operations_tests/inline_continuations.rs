@@ -1,6 +1,7 @@
 //! Inline extrusion continuation framing.
 
 use super::{feature_inline_operation, feature_inline_operation_fields, trailer_lane};
+use crate::test_support::history::bare_feature;
 use cadmpeg_ir::design::options::BooleanOp as Stated;
 
 fn continuation(family: u16, operation: u8) -> Vec<u8> {
@@ -77,24 +78,13 @@ fn compact_continuation_requires_a_short_non_null_reference() {
 
 fn native_feature(class: Option<&str>) -> crate::records::Feature {
     use crate::records::{Feature, FeatureSource};
-    use std::collections::BTreeMap;
 
     Feature {
-        id: "native".into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(7),
-        ordinal: 0,
         name: "F".into(),
         kind: "Extrude".into(),
         input_class: class.map(str::to_owned),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature("native")
     }
 }
 

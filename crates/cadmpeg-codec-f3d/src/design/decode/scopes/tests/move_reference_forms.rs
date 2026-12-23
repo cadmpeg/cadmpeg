@@ -2,10 +2,12 @@ use crate::design::decode::scopes::direct_face::{
     exact_move_operation, move_operation_links_hold, move_transform_prefix_losses,
     move_transform_references_loss,
 };
+use crate::design::test_support::fusion_segment_type;
 use crate::records::feature::direct_face::DesignMoveReference;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
+use crate::test_support::optional_reference;
 
 const TYPE: &str = "84E6245F-1CDC-4FB8-8048-163A85FAD3F0";
 const MATRIX: [[f64; 4]; 4] = [
@@ -16,13 +18,7 @@ const MATRIX: [[f64; 4]; 4] = [
 ];
 
 fn reference(bytes: &mut Vec<u8>, target: u32, typed: bool) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    if typed {
-        bytes.extend_from_slice(&36u32.to_le_bytes());
-        bytes.extend_from_slice(TYPE.as_bytes());
-    }
-    bytes.extend_from_slice(&[0, 0]);
+    optional_reference(bytes, u64::from(target), typed.then_some(TYPE));
 }
 
 fn header(bytes: &mut Vec<u8>, class: &[u8; 3], index: u32) {
@@ -97,7 +93,7 @@ fn fixture(
 
 #[test]
 fn nullable_transform_slots_preserve_references_codes_matrix_and_source_links() {
-    let row = super::move_transform_type(TYPE, 2);
+    let row = fusion_segment_type(TYPE, 2);
     let types = super::move_transform_types(&row, &[500]);
     for (typed, references, codes, form, marker) in [
         (true, [false; 4], [0, 0], 5, false),

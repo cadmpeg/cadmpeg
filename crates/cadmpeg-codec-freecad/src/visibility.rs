@@ -36,7 +36,12 @@ pub(crate) fn project(ir: &mut CadIr, gui: &Graph, parents: &HashMap<OccurrenceI
         })
         .collect::<HashMap<_, _>>();
 
-    for occurrence in &mut ir.model.occurrences {
+    for occurrence in ir
+        .model
+        .occurrences
+        .iter_mut()
+        .filter(|occurrence| !crate::product::is_array_copy(occurrence, parents))
+    {
         if occurrence
             .native_ref
             .as_ref()

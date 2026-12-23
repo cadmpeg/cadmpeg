@@ -294,14 +294,7 @@ fn decode_does_not_promote_field_class_names_to_features() {
             .expect("decode field-class vocabulary");
 
         assert!(decoded.ir().design.features.is_empty());
-        let native = crate::native::CatiaNative::load(
-            decoded
-                .ir()
-                .native
-                .namespace_any("catia")
-                .expect("CATIA native namespace"),
-        )
-        .expect("load retained field-class vocabulary");
+        let native = crate::test_support::load_native(&decoded);
         assert_eq!(
             native.design_objects[0]
                 .field_classes

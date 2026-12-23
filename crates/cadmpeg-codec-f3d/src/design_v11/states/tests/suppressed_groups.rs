@@ -30,6 +30,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
             previous: None,
             flags: None,
             history: None,
+            linked: &[],
         },
     );
     let fidelity = no_fidelity();

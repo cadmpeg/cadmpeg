@@ -5,8 +5,9 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::records::feature::scope::DesignParameterScope;
+use crate::test_support::component_insert_frames::exact;
 
-use super::{compact_carrier, header, NULL_GUID, ROLE, TRANSFORM};
+use super::{compact_carrier, indexed_header, NULL_GUID, ROLE, TRANSFORM};
 
 /// The carrier, its 57-byte relation, and one scope frame of `frame_length`
 /// bytes with the 404-byte (393) or 400-byte (399) prefix.
@@ -17,7 +18,7 @@ fn fixture(
 ) -> (Vec<u8>, DesignParameterScope, usize) {
     let mut bytes = carrier.to_vec();
     let relation_at = bytes.len();
-    header(&mut bytes, *b"304", 20);
+    indexed_header(&mut bytes, *b"304", 20);
     bytes.extend_from_slice(&[0; 10]);
     for (ordinal, reference) in [10_u32, 11, 30].into_iter().enumerate() {
         bytes.push(1);
@@ -25,12 +26,12 @@ fn fixture(
         bytes.extend(std::iter::repeat_n(0, [8, 7, 6][ordinal]));
     }
     assert_eq!(bytes.len(), relation_at + 57);
-    header(&mut bytes, *b"260", 20);
+    indexed_header(&mut bytes, *b"260", 20);
     let scope_at = bytes.len();
     let shift = if frame_length == 393 { 4 } else { 0 };
     bytes.resize(scope_at + frame_length, 0);
     let mut prefix = Vec::new();
-    header(&mut prefix, *b"388", 30);
+    indexed_header(&mut prefix, *b"388", 30);
     if shift != 0 {
         prefix.extend_from_slice(&[0; 9]);
         prefix.extend_from_slice(&[1, 0, 0, 0, 0]);
@@ -50,7 +51,7 @@ fn fixture(
     prefix.extend(crate::bytes::lp_utf16_bytes(NULL_GUID).unwrap());
     assert_eq!(prefix.len(), 254 + shift);
     bytes[scope_at..scope_at + prefix.len()].copy_from_slice(&prefix);
-    header(&mut bytes, *b"260", 30);
+    indexed_header(&mut bytes, *b"260", 30);
     let reference_at = scope_at + 38 + shift;
     let scope = DesignParameterScope::try_new(
         crate::records::feature::scope::DesignParameterScopeDraft {
@@ -91,25 +92,13 @@ fn fixture(
     (bytes, scope, scope_at)
 }
 
-fn construction(
-    bytes: &[u8],
-    scope: &DesignParameterScope,
-) -> Option<crate::records::feature::assembly_features::DesignComponentInsertConstruction> {
-    super::super::exact_component_insert_construction(
-        bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-        scope,
-    )
-    .unwrap()
-}
-
 #[test]
 fn compact_legacy_insert_frames_join_their_carrier_role_and_transform() {
     let carrier = compact_carrier(2, TRANSFORM);
     assert_eq!(carrier.len(), 527);
     for (frame_length, transform_delta) in [(393, 54), (399, 50)] {
         let (bytes, scope, scope_at) = fixture(frame_length, &carrier, TRANSFORM);
-        let construction = construction(&bytes, &scope).expect("compact legacy insert");
+        let construction = exact(&bytes, &scope).expect("compact legacy insert");
         assert_eq!(construction.relation_record_index, 20);
         assert_eq!(construction.carrier_record_index, 10);
         assert_eq!(
@@ -138,23 +127,23 @@ fn compact_legacy_insert_frames_refuse_other_carriers_and_prefixes() {
     for frame_length in [393, 399] {
         // The carrier matrix is not the scope transform.
         let (bytes, scope, _) = fixture(frame_length, &compact_carrier(1, moved), TRANSFORM);
-        assert!(construction(&bytes, &scope).is_none());
+        assert!(exact(&bytes, &scope).is_none());
         // A zero ordinal does not close the compact envelope.
         let (bytes, scope, _) = fixture(frame_length, &compact_carrier(0, TRANSFORM), TRANSFORM);
-        assert!(construction(&bytes, &scope).is_none());
+        assert!(exact(&bytes, &scope).is_none());
         // The relation names another scope.
         let (mut bytes, scope, _) =
             fixture(frame_length, &compact_carrier(1, TRANSFORM), TRANSFORM);
         bytes[527 + 47] = 31;
-        assert!(construction(&bytes, &scope).is_none());
+        assert!(exact(&bytes, &scope).is_none());
     }
     // The 393-byte frame has the shifted prefix and the 399-byte frame the
     // fourteen-zero prefix; the other prefix does not close either frame.
     let carrier = compact_carrier(1, TRANSFORM);
     let (mut bytes, scope, scope_at) = fixture(393, &carrier, TRANSFORM);
     bytes[scope_at + 20] = 0;
-    assert!(construction(&bytes, &scope).is_none());
+    assert!(exact(&bytes, &scope).is_none());
     let (mut bytes, scope, scope_at) = fixture(399, &carrier, TRANSFORM);
     bytes[scope_at + 11] = 1;
-    assert!(construction(&bytes, &scope).is_none());
+    assert!(exact(&bytes, &scope).is_none());
 }

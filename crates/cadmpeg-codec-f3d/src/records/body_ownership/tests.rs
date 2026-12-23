@@ -2,21 +2,14 @@
 
 use super::{membership, terminal_membership, COMPONENT_GUID};
 use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
-
-fn reference(bytes: &mut Vec<u8>, target: u64, guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&target.to_le_bytes());
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-}
+use crate::test_support::typed_local_reference;
 
 fn tail(bodies: &[u64], owner: u64) -> Vec<u8> {
     let mut bytes = u32::try_from(bodies.len()).unwrap().to_le_bytes().to_vec();
     for body in bodies {
-        reference(&mut bytes, *body, BODY_PRESENTATION_TYPE_GUID);
+        typed_local_reference(&mut bytes, *body, BODY_PRESENTATION_TYPE_GUID);
     }
-    reference(&mut bytes, owner, COMPONENT_GUID);
+    typed_local_reference(&mut bytes, owner, COMPONENT_GUID);
     bytes
 }
 
@@ -267,9 +260,9 @@ fn back_reference_proof_accepts_matching_local_and_typed_forms_and_rejects_inval
     assert_eq!(bad_ordinal.component_for(900), None);
 
     let mut typed_body = [0xcc; 20].to_vec();
-    reference(&mut typed_body, 7, CONTAINER_GUID);
+    typed_local_reference(&mut typed_body, 7, CONTAINER_GUID);
     let mut typed_container = [0xdd; 12].to_vec();
-    reference(&mut typed_container, 3, COMPONENT_GUID);
+    typed_local_reference(&mut typed_container, 3, COMPONENT_GUID);
     let typed = back_reference_proof(&typed_body, 50, |id| {
         (id == 7).then_some(typed_container.as_slice())
     })
@@ -300,7 +293,7 @@ fn back_reference_proof_accepts_matching_local_and_typed_forms_and_rejects_inval
     .is_none());
     // Wrong typed GUID on body ref is rejected.
     let mut wrong_guid = [0xcc; 8].to_vec();
-    reference(&mut wrong_guid, 7, COMPONENT_GUID);
+    typed_local_reference(&mut wrong_guid, 7, COMPONENT_GUID);
     assert!(back_reference_proof(&wrong_guid, 0, |id| {
         (id == 7).then_some(typed_container.as_slice())
     })

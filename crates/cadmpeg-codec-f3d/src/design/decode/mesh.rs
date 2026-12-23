@@ -169,11 +169,7 @@ pub(crate) struct MeshBody {
 
 impl MeshAffineTransform {
     fn parse(bytes: &[u8], at: usize) -> Option<Self> {
-        let mut cells = [0.0; 16];
-        for (index, cell) in cells.iter_mut().enumerate() {
-            *cell = View::f64_le_at(bytes, at.checked_add(index.checked_mul(8)?)?)?;
-        }
-        Self::new(cells).ok()
+        Self::new(View::f64s_le_at(bytes, at)?).ok()
     }
 
     fn transform_point(self, point: FinitePoint3) -> Result<FinitePoint3, CodecError> {
@@ -662,7 +658,7 @@ fn parse_mesh_guid_record(
         let opaque_run = (opaque_run != [0; 11]).then_some(opaque_run);
         let (fusion_uuid, end) = lp_ascii_strict(record, guid_join::FUSION_UUID, 36..=36)?;
         (end == guid_join::ENTRY_NAME_BACKLINK).then_some(())?;
-        crate::bytes::is_guid_hyphenated(fusion_uuid).then_some(())?;
+        cadmpeg_core::text::is_guid_hyphenated(fusion_uuid).then_some(())?;
         let entry_name_record_index =
             exact_local_record_index(record, guid_join::ENTRY_NAME_BACKLINK)?;
         Some((fusion_uuid, opaque_run, entry_name_record_index))
@@ -857,7 +853,7 @@ fn parse_variable_mesh_body_at(
         (transforms[1]? == transform).then_some(())?;
         let guid_at = at.checked_add(MESH_BODY_PRESENTATION_PREFIX_BYTES)?;
         let (first_guid, after_first) = lp_utf16_bounded(record, guid_at, 36..=36)?;
-        crate::bytes::is_guid_hyphenated(&first_guid).then_some(())?;
+        cadmpeg_core::text::is_guid_hyphenated(&first_guid).then_some(())?;
         let (library, after_library) = lp_utf16_bounded(record, after_first, 36..=36)?;
         (library.eq_ignore_ascii_case(crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)
             && View::u32_le_at(record, after_library) == Some(0))
@@ -1102,7 +1098,7 @@ fn parse_mesh_texture_table_record(
             let Some((resource_guid, end)) = lp_ascii_strict(record, at, 36..=36) else {
                 return Ok(None);
             };
-            if !crate::bytes::is_guid_hyphenated(resource_guid) {
+            if !cadmpeg_core::text::is_guid_hyphenated(resource_guid) {
                 return Ok(None);
             }
             let key: [u8; 36] = resource_guid
@@ -1154,7 +1150,7 @@ fn parse_mesh_texture_table_record(
             let Some((resource_guid, end)) = lp_ascii_strict(record, at, 36..=36) else {
                 return Ok(None);
             };
-            if !crate::bytes::is_guid_hyphenated(resource_guid) {
+            if !cadmpeg_core::text::is_guid_hyphenated(resource_guid) {
                 return Ok(None);
             }
             let key: [u8; 36] = resource_guid
@@ -3155,6 +3151,7 @@ pub(crate) fn decode_mesh_bodies(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::zip_fixture::manifest_archive;
     use cadmpeg_core::decode::u64_from_index;
     use cadmpeg_core::serde_erase::json;
 
@@ -3199,11 +3196,33 @@ mod tests {
         paramesh_scene_node_placed as placed_scene_node,
         paramesh_texture_table_prefix as texture_table,
     };
+    use crate::metastream::MetaStream;
     use crate::paramesh::MeshContainer;
+    use crate::records::entity_header::SegmentTypeData;
     use crate::test_support::{lp_ascii, lp_utf16};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::UnitVector3;
+
+    /// The first segment type that `meta` registers under `type_guid`.
+    #[track_caller]
+    fn registered_type<'a>(meta: &'a MetaStream, type_guid: &str) -> &'a SegmentTypeData {
+        meta.types
+            .iter()
+            .find(|ty| ty.type_guid.as_str().eq_ignore_ascii_case(type_guid))
+            .expect(type_guid)
+    }
+
+    #[track_caller]
+    fn registered_type_mut<'a>(
+        meta: &'a mut MetaStream,
+        type_guid: &str,
+    ) -> &'a mut SegmentTypeData {
+        meta.types
+            .iter_mut()
+            .find(|ty| ty.type_guid.as_str().eq_ignore_ascii_case(type_guid))
+            .expect(type_guid)
+    }
 
     fn parse_mesh_design_records<F>(
         bytes: &[u8],
@@ -3482,7 +3501,8 @@ mod tests {
         bytes
     }
 
-    fn mesh_scene_node_record(
+    /// A scene-node record up to the end of its auxiliary reference.
+    fn mesh_scene_node_head(
         class_tag: u32,
         record_index: u32,
         state_record_index: u32,
@@ -3496,6 +3516,21 @@ mod tests {
         push_reference(&mut bytes, state_record_index);
         bytes.extend_from_slice(&3u32.to_le_bytes());
         push_reference(&mut bytes, auxiliary_record_index);
+        bytes
+    }
+
+    fn mesh_scene_node_record(
+        class_tag: u32,
+        record_index: u32,
+        state_record_index: u32,
+        auxiliary_record_index: u32,
+    ) -> Vec<u8> {
+        let mut bytes = mesh_scene_node_head(
+            class_tag,
+            record_index,
+            state_record_index,
+            auxiliary_record_index,
+        );
         bytes.extend_from_slice(&[0; 24]);
         push_scene_footer(&mut bytes);
         bytes
@@ -3509,14 +3544,12 @@ mod tests {
         transform: [f64; 16],
         bounds: [f64; 6],
     ) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_indexed_header(&mut bytes, class_tag, record_index);
-        bytes.extend_from_slice(&[0; 14]);
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        push_reference(&mut bytes, state_record_index);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        push_reference(&mut bytes, auxiliary_record_index);
+        let mut bytes = mesh_scene_node_head(
+            class_tag,
+            record_index,
+            state_record_index,
+            auxiliary_record_index,
+        );
         bytes.extend_from_slice(&[0; 25]);
         for value in transform {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -3599,6 +3632,26 @@ mod tests {
     struct SyntheticMeshGraph {
         bytes: Vec<u8>,
         meta: crate::metastream::MetaStream,
+    }
+
+    impl SyntheticMeshGraph {
+        /// Replace `range` with a `replacement` that is not shorter, and move
+        /// the records that start at or after the end of `range`.
+        fn splice(
+            &mut self,
+            range: std::ops::Range<usize>,
+            replacement: impl IntoIterator<Item = u8>,
+        ) {
+            let end = u64_from_index(range.end);
+            let before = self.bytes.len();
+            self.bytes.splice(range, replacement);
+            let added = u64_from_index(self.bytes.len() - before);
+            for record in &mut self.meta.records {
+                if record.bulk_offset >= end {
+                    record.bulk_offset += added;
+                }
+            }
+        }
     }
 
     fn no_texture_asset(
@@ -4211,14 +4264,9 @@ mod tests {
         }
         let start = sole_typed_frame(&graph, MESH_BODY_TYPE_GUID).start;
         graph.bytes[start + 20] = 1;
-        graph.bytes.splice(start + 21..start + 21, [0; 4]);
+        graph.splice(start + 21..start + 21, [0; 4]);
         graph.bytes[start + 21..start + 25].copy_from_slice(&0x1122_3344_u32.to_le_bytes());
         graph.bytes[start + 25..start + 29].copy_from_slice(&0x5566_7788_u32.to_le_bytes());
-        for record in &mut graph.meta.records {
-            if record.bulk_offset > u64::try_from(start).unwrap() {
-                record.bulk_offset += 4;
-            }
-        }
         let guid_start = sole_typed_frame(&graph, MESH_GUID_TYPE_GUID).start;
         graph.bytes[guid_start + 21..guid_start + 32].copy_from_slice(&MESH_GUID_BYTES_21_TO_31);
         (graph, start)
@@ -4227,17 +4275,7 @@ mod tests {
     #[test]
     fn version_six_mesh_body_keeps_name_and_frame() {
         let mut graph = synthetic_mesh_graph(false);
-        graph
-            .meta
-            .types
-            .iter_mut()
-            .find(|ty| {
-                ty.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(MESH_BODY_TYPE_GUID)
-            })
-            .unwrap()
-            .version = 6;
+        registered_type_mut(&mut graph.meta, MESH_BODY_TYPE_GUID).version = 6;
         let frame = sole_typed_frame(&graph, MESH_BODY_TYPE_GUID);
         let start = frame.start;
         let old_end = frame.end;
@@ -4264,13 +4302,7 @@ mod tests {
         lp_utf16(&mut body, "PrismMaterial-018_physmat_aspects:Prism-256");
         body.extend_from_slice(&old[old.len() - SAME_SEGMENT_REFERENCE_BYTES..]);
         let end = start + body.len();
-        let extra = u64_from_index(body.len() - (old_end - start));
-        graph.bytes.splice(start..old_end, body);
-        for record in &mut graph.meta.records {
-            if record.bulk_offset > u64_from_index(start) {
-                record.bulk_offset += extra;
-            }
-        }
+        graph.splice(start..old_end, body);
         let features = parse_mesh_design_records(
             &graph.bytes,
             &graph.meta,
@@ -4303,14 +4335,7 @@ mod tests {
         let mut graph = synthetic_mesh_graph(false);
         let start = sole_typed_frame(&graph, MESH_FEATURE_SCOPE_TYPE_GUID).start;
         graph.bytes[start + 20] = 1;
-        graph
-            .bytes
-            .splice(start + 21..start + 21, 37_u32.to_le_bytes());
-        for record in &mut graph.meta.records {
-            if record.bulk_offset > u64_from_index(start) {
-                record.bulk_offset += 4;
-            }
-        }
+        graph.splice(start + 21..start + 21, 37_u32.to_le_bytes());
         let features = parse_mesh_design_records(
             &graph.bytes,
             &graph.meta,
@@ -4533,17 +4558,7 @@ mod tests {
     #[test]
     fn mesh_registrations_without_a_collection_do_not_form_a_graph() {
         let mut graph = synthetic_mesh_graph(false);
-        let collection_type = graph
-            .meta
-            .types
-            .iter_mut()
-            .find(|design_type| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(MESH_COLLECTION_TYPE_GUID)
-            })
-            .expect("mesh-collection type");
+        let collection_type = registered_type_mut(&mut graph.meta, MESH_COLLECTION_TYPE_GUID);
         let entities = collection_type
             .entities
             .values()
@@ -4626,16 +4641,8 @@ mod tests {
 
     #[test]
     fn mesh_image_asset_resolves_entry_and_identifier() {
-        use std::io::{Cursor, Write};
-        use zip::CompressionMethod;
-
         const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/mark.png";
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(ENTRY, stored).unwrap();
-        zip.write_all(b"PNG").unwrap();
-        let archive = zip.finish().unwrap().into_inner();
+        let archive = manifest_archive(&[(ENTRY, b"PNG")]);
         crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             let expected = crate::ids::neutral_asset_id(ENTRY);
             let admitted = super::mesh_image_asset(scan, "mark.png").unwrap();
@@ -4769,12 +4776,7 @@ mod tests {
         let mut graph = synthetic_mesh_graph(false);
         let frame = sole_typed_frame(&graph, MESH_WRAPPER_TYPE_GUID);
         let end = frame.end;
-        graph.bytes.splice(end..end, [9, 8, 7]);
-        for record in &mut graph.meta.records {
-            if record.bulk_offset >= u64_from_index(end) {
-                record.bulk_offset += 3;
-            }
-        }
+        graph.splice(end..end, [9, 8, 7]);
         let features = parse_mesh_design_records(
             &graph.bytes,
             &graph.meta,
@@ -4883,17 +4885,7 @@ mod tests {
             entity_id: 107,
             start: 0,
             end: bytes.len(),
-            design_type: graph
-                .meta
-                .types
-                .iter()
-                .find(|design_type| {
-                    design_type
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(SCENE_NODE_TYPE_GUID)
-                })
-                .expect("Scene-node type"),
+            design_type: registered_type(&graph.meta, SCENE_NODE_TYPE_GUID),
         };
 
         let parsed = parse_scene_node_record(&bytes, frame).expect("placed Scene node");
@@ -4945,18 +4937,8 @@ mod tests {
             (PARAMESH_MODULE, false),
         ] {
             let mut graph = synthetic_mesh_graph(false);
-            graph
-                .meta
-                .types
-                .iter_mut()
-                .find(|design_type| {
-                    design_type
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(MESH_SCOPE_BASE_RECORD_TYPE_GUID)
-                })
-                .expect("scope-base type")
-                .module = module.to_owned();
+            registered_type_mut(&mut graph.meta, MESH_SCOPE_BASE_RECORD_TYPE_GUID).module =
+                module.to_owned();
             let result = parse_mesh_design_records(
                 &graph.bytes,
                 &graph.meta,
@@ -4973,17 +4955,7 @@ mod tests {
     #[test]
     fn mesh_collection_owner_ignores_non_owner_class_members() {
         let mut graph = synthetic_mesh_graph(false);
-        let design_type = graph
-            .meta
-            .types
-            .iter_mut()
-            .find(|design_type| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(MESH_COLLECTION_OWNER_TYPE_GUID)
-            })
-            .expect("collection-owner type");
+        let design_type = registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID);
         design_type.version = MESH_COLLECTION_OWNER_TYPE_VERSIONS[1];
         let mut bytes = Vec::new();
         push_indexed_header(&mut bytes, 270, 110);
@@ -5003,17 +4975,7 @@ mod tests {
     #[test]
     fn mesh_collection_owner_of_type_version_sixteen_stores_the_named_entry() {
         let mut graph = synthetic_mesh_graph(false);
-        let design_type = graph
-            .meta
-            .types
-            .iter_mut()
-            .find(|design_type| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(MESH_COLLECTION_OWNER_TYPE_GUID)
-            })
-            .expect("collection-owner type");
+        let design_type = registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID);
         let mut named = Vec::new();
         push_indexed_header(&mut named, 270, 110);
         named.extend_from_slice(&[0; 40]);

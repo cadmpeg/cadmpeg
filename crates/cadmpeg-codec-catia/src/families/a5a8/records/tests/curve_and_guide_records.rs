@@ -3,13 +3,11 @@
 
 #![allow(clippy::doc_markdown)]
 
-use cadmpeg_ir::codec::Codec;
-
 use super::{
     a5_freeform_curve_stream, a5_guide_curve_stream, a5_guide_curve_stream_with_count,
     a6_freeform_curve_stream, a8_catpart, a8_freeform_curve_stream,
-    a8_freeform_curve_stream_with_count, inner_no_directory_a8_catpart, le_f64, CatiaCodec, Cursor,
-    DecodeOptions, SolvedSurfaceGeometry, SurfaceGeometry, Variant,
+    a8_freeform_curve_stream_with_count, inner_no_directory_a8_catpart, le_f64,
+    SolvedSurfaceGeometry, SurfaceGeometry, Variant,
 };
 
 #[test]
@@ -327,27 +325,15 @@ fn a5_nurbs_curve_parser_rejects_broken_frame_invariants() {
     }
 }
 
-#[test]
-fn decode_float_packed_stream_transfers_a8_nurbs() {
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(
-            ctx,
-            a8_catpart()
-        ))
-        .expect("scan the container")
-        .variant,
-        Variant::FloatPackedInnerNoFbb
-    );
-    let mut cur = Cursor::new(a8_catpart());
-    let result = CatiaCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
+#[track_caller]
+fn assert_a8_nurbs_surface(result: &cadmpeg_ir::codec::DecodeResult) {
+    let surface = &result.ir().geometry.surfaces[0];
     assert!(matches!(
-        result.ir().geometry.surfaces[0].geometry,
+        surface.geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
     ));
     assert_eq!(
-        result.ir().geometry.surfaces[0]
+        surface
             .source_object
             .as_ref()
             .map(|source| (source.format.as_str(), source.object_id.as_str())),
@@ -356,29 +342,17 @@ fn decode_float_packed_stream_transfers_a8_nurbs() {
 }
 
 #[test]
+fn decode_float_packed_stream_transfers_a8_nurbs() {
+    let result =
+        crate::test_support::decode_catpart_as(a8_catpart(), Variant::FloatPackedInnerNoFbb);
+    assert_a8_nurbs_surface(&result);
+}
+
+#[test]
 fn decode_inner_no_directory_transfers_a8_nurbs() {
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(
-            ctx,
-            inner_no_directory_a8_catpart()
-        ))
-        .expect("scan the container")
-        .variant,
-        Variant::InnerNoDirectory
+    let result = crate::test_support::decode_catpart_as(
+        inner_no_directory_a8_catpart(),
+        Variant::InnerNoDirectory,
     );
-    let mut cur = Cursor::new(inner_no_directory_a8_catpart());
-    let result = CatiaCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
-    assert!(matches!(
-        result.ir().geometry.surfaces[0].geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
-    ));
-    assert_eq!(
-        result.ir().geometry.surfaces[0]
-            .source_object
-            .as_ref()
-            .map(|source| (source.format.as_str(), source.object_id.as_str())),
-        Some(("catia", "cgm-surface:decafbad"))
-    );
+    assert_a8_nurbs_surface(&result);
 }

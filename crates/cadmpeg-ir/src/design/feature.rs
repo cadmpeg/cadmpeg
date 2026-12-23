@@ -381,6 +381,18 @@ pub enum TimelineMarker {
 }
 
 impl FeatureOperation {
+    /// An operation kept as its source names it, with no marker and no
+    /// retained option or setting.
+    #[must_use]
+    pub const fn native(kind: CodecName) -> Self {
+        Self::Native {
+            kind,
+            marker: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }
+    }
+
     /// An operation of which only the family is known.
     #[must_use]
     pub const fn unresolved(family: OperationFamily) -> Self {

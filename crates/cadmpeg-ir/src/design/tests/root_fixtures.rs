@@ -758,10 +758,8 @@ pub(super) fn limit_sides() -> Vec<LimitSide> {
 
 fn fit(zone: FitZone) -> LimitsAndFits {
     LimitsAndFits {
-        form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
-        zone,
-        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
         source: Some(FitStandard::Iso286),
+        ..crate::test_support::designation("H", zone)
     }
 }
 

@@ -8,9 +8,9 @@
 //! eDrawings package, so the codec stays out of the tie among generic ZIPs.
 //! The file extension never takes part.
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, LeadingMember};
 use cadmpeg_core::bytes::contains;
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
@@ -19,16 +19,6 @@ use crate::stream::COMMENT_PREFIX;
 
 /// ZIP local file header signature.
 const LOCAL_HEADER_MAGIC: &[u8; 4] = b"PK\x03\x04";
-/// Length of the fixed part of a ZIP local file header.
-const LOCAL_HEADER_LEN: usize = 30;
-/// Local-header offset of the compression method.
-const LOCAL_METHOD: usize = 8;
-/// Local-header offset of the compressed size.
-const LOCAL_COMPRESSED_SIZE: usize = 18;
-/// Local-header offset of the name length.
-const LOCAL_NAME_LEN: usize = 26;
-/// Local-header offset of the extra-field length.
-const LOCAL_EXTRA_LEN: usize = 28;
 /// ZIP compression method of a stored member.
 const METHOD_STORED: u16 = 0;
 /// ZIP compression method of a raw-DEFLATE member.
@@ -42,16 +32,8 @@ const DETECTION_EXPANDED_BYTES: usize = 64 * 1024;
 /// How strongly a byte prefix names an eDrawings package.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
     if !prefix.starts_with(LOCAL_HEADER_MAGIC) {
-        if ArchiveSnapshot::has_footer(prefix) {
-            match ArchiveSnapshot::contains_matching_name(
-                ctx,
-                View::over_retained(prefix),
-                is_model_name,
-            ) {
-                Ok(true) => return Ok(Confidence::Medium),
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Ok(false) | Err(_) => {}
-            }
+        if ArchiveSnapshot::footer_lists(ctx, prefix, is_model_name)? {
+            return Ok(Confidence::Medium);
         }
         return Ok(Confidence::No);
     }
@@ -74,38 +56,16 @@ enum Leading {
 }
 
 fn leading_member(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Leading, CodecError> {
-    let (Some(method), Some(compressed), Some(name_len), Some(extra_len)) = (
-        View::u16_le_at(prefix, LOCAL_METHOD),
-        View::u32_le_at(prefix, LOCAL_COMPRESSED_SIZE),
-        View::u16_le_at(prefix, LOCAL_NAME_LEN),
-        View::u16_le_at(prefix, LOCAL_EXTRA_LEN),
-    ) else {
+    let Some(member) = LeadingMember::read(prefix) else {
         return Ok(Leading::Other);
     };
-    let Some(name_end) = LOCAL_HEADER_LEN.checked_add(usize::from(name_len)) else {
-        return Ok(Leading::Other);
-    };
-    let Some(data_start) = name_end.checked_add(usize::from(extra_len)) else {
-        return Ok(Leading::Other);
-    };
-    let Some(name) = prefix
-        .get(LOCAL_HEADER_LEN..name_end)
-        .and_then(|name| std::str::from_utf8(name).ok())
-    else {
-        return Ok(Leading::Other);
-    };
-    if !is_model_name(name) {
+    if !is_model_name(member.name) {
         return Ok(Leading::Other);
     }
-    let Some(rest) = prefix.get(data_start..) else {
+    let Some(payload) = member.payload else {
         return Ok(Leading::Model);
     };
-    let declared = index_from_u32(compressed);
-    let payload = match declared {
-        0 => rest,
-        _ => rest.get(..declared).unwrap_or(rest),
-    };
-    let signed = match method {
+    let signed = match member.method {
         METHOD_STORED => payload.starts_with(COMMENT_PREFIX),
         METHOD_DEFLATE => {
             let head = payload.get(..DETECTION_COMPRESSED_BYTES).unwrap_or(payload);
@@ -123,59 +83,61 @@ fn leading_member(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Leading, Cod
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::codec::{Codec, Confidence};
+    use cadmpeg_ir::codec::Confidence;
+    use cadmpeg_test_support::detection::confidence;
+    use cadmpeg_test_support::zip_fixture::stored_archive;
 
-    use crate::test_support::{
-        assembly_package, deflated_part_package, emodel, part_package, zip_of,
-    };
+    use crate::test_support::{assembly_package, deflated_part_package, emodel, part_package};
     use crate::EdrawingsCodec;
-
-    fn detect(bytes: &[u8]) -> Confidence {
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
-        let confidence = EdrawingsCodec.detect(&ctx, root).unwrap();
-        ctx.finish_session().unwrap();
-        confidence
-    }
 
     #[test]
     fn a_leading_signed_model_member_is_high() {
-        assert_eq!(detect(&part_package(b"body")), Confidence::High);
-        assert_eq!(detect(&assembly_package(b"body")), Confidence::High);
-        assert_eq!(detect(&deflated_part_package(b"body")), Confidence::High);
+        assert_eq!(
+            confidence(&EdrawingsCodec, &part_package(b"body")),
+            Confidence::High
+        );
+        assert_eq!(
+            confidence(&EdrawingsCodec, &assembly_package(b"body")),
+            Confidence::High
+        );
+        assert_eq!(
+            confidence(&EdrawingsCodec, &deflated_part_package(b"body")),
+            Confidence::High
+        );
     }
 
     #[test]
     fn a_leading_model_member_without_the_comment_is_medium() {
-        let bytes = zip_of(&[("eModel", b"not an HSF stream"), ("scene.xml", b"<a/>")]);
-        assert_eq!(detect(&bytes), Confidence::Medium);
+        let bytes = stored_archive(&[("eModel", b"not an HSF stream"), ("scene.xml", b"<a/>")]);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::Medium);
     }
 
     #[test]
     fn a_model_member_after_the_first_member_is_medium() {
-        let bytes = zip_of(&[("scene.xml", b"<a/>"), ("eModel", &emodel(b"body"))]);
-        assert_eq!(detect(&bytes), Confidence::Medium);
+        let bytes = stored_archive(&[("scene.xml", b"<a/>"), ("eModel", &emodel(b"body"))]);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::Medium);
     }
 
     #[test]
     fn a_zip_without_a_model_member_is_no() {
-        let bytes = zip_of(&[("model.ol", b"geometry"), ("readme.txt", b"text")]);
-        assert_eq!(detect(&bytes), Confidence::No);
+        let bytes = stored_archive(&[("model.ol", b"geometry"), ("readme.txt", b"text")]);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::No);
     }
 
     #[test]
     fn bytes_that_are_not_a_zip_are_no() {
-        assert_eq!(detect(&emodel(b"body")), Confidence::No);
-        assert_eq!(detect(b""), Confidence::No);
-        assert_eq!(detect(b"PK\x03\x04"), Confidence::No);
+        assert_eq!(
+            confidence(&EdrawingsCodec, &emodel(b"body")),
+            Confidence::No
+        );
+        assert_eq!(confidence(&EdrawingsCodec, b""), Confidence::No);
+        assert_eq!(confidence(&EdrawingsCodec, b"PK\x03\x04"), Confidence::No);
     }
 
     #[test]
     fn a_truncated_package_is_still_decided_by_its_leading_member() {
         let bytes = part_package(b"body");
-        assert_eq!(detect(&bytes[..60]), Confidence::High);
-        assert_eq!(detect(&bytes[..20]), Confidence::No);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes[..60]), Confidence::High);
+        assert_eq!(confidence(&EdrawingsCodec, &bytes[..20]), Confidence::No);
     }
 }

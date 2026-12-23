@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{AssumedFieldLists, BaseVersion, BorrowedField, DataType};
+use super::{AssumedFieldLists, BaseVersion, BorrowedField, DataType, SchemaPlan};
 
 mod v16100;
 mod v26105;
@@ -44,6 +44,21 @@ pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
         AssumedFieldLists::V30000 => v30000::MAXIMUM,
         AssumedFieldLists::V30100 => v30100::MAXIMUM,
     }
+}
+
+/// Whether the effective field list of `plan` is the `version` base field list
+/// of its node type.
+pub(super) fn matches_base(version: BaseVersion, plan: &SchemaPlan) -> bool {
+    fields(version, plan.kind).is_some_and(|expected| {
+        plan.fields.len() == expected.len()
+            && plan.fields.iter().zip(expected).all(|(actual, base)| {
+                actual.name.as_str() == base.name
+                    && actual.data_type == base.data_type
+                    && actual.pointer_class == base.pointer_class
+                    && actual.n_elements == base.n_elements
+                    && actual.transmit == base.transmit
+            })
+    })
 }
 
 pub(super) fn fields(version: BaseVersion, kind: u16) -> Option<&'static [BorrowedField<'static>]> {

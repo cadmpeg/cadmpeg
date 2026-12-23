@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    entity, face_operand, group, names, picks, reference, referring, scope, work_plane, Document,
-    Stated, SCOPE, STREAM,
+    assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, picks, reference,
+    referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -756,37 +756,13 @@ fn trimmed(table: Option<DesignSurfaceTrimOperation>) -> Stated {
 #[test]
 fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
     use crate::design_v11::body::tests::entity;
-    use crate::test_support::origin_types::{component_row, origin_design_types};
-    use cadmpeg_ir::design::selection::PrincipalEntity;
-    let mut document = Document::new([scope(DesignFeatureKind::SurfaceTrim)])
+    let document = Document::new([scope(DesignFeatureKind::SurfaceTrim)])
         .groups([
             group(0, 100, &[101], BODIES),
             group(2, 110, &[111], DesignOperandRole::ROLE_0X21),
         ])
         .entities([entity(111, 44, None)]);
-    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
-    document
-        .records
-        .design_types
-        .push(component_row("f3d:Design/MetaStream.dat", [1]));
-    let stated = document.stated();
-    let FeatureOperation::Split(split) = &stated.operation else {
-        panic!("expected a split")
-    };
-    let SplitMode::ByTools {
-        tools: SplitTool::Plane(tool),
-        ..
-    } = &split.mode
-    else {
-        panic!("expected a split by a plane")
-    };
-    assert_eq!(
-        picks(reference(&tool.inputs[0]))[0].target,
-        PickTarget::Principal {
-            entity: PrincipalEntity::XzPlane,
-            container: None,
-        }
-    );
+    assert_splits_by_the_origin_xz_plane(document);
 }
 
 #[test]

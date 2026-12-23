@@ -25,7 +25,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Parame
 use cadmpeg_ir::design::refs::{ConfigurationRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::NestedOverride;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -37,6 +37,8 @@ use serde_json::Value;
 
 use crate::binary_support::cadmpeg;
 use crate::query_support::write;
+use crate::support::bare_feature;
+use cadmpeg_test_support::design;
 
 fn id<T>(kind: &str, key: &str) -> T
 where
@@ -138,41 +140,21 @@ fn length_parameter(
     value: f64,
 ) -> DesignParameter {
     DesignParameter {
-        id: id("parameter", key),
-        scope,
-        owner: None,
-        position: None,
-        name: Some(NonBlankString::new(name).unwrap()),
-        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: Some(millimeters()),
-        definition: ParameterDefinition::Expression(expression),
-        value: Some(ParameterValue::Number(real(value))),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..design::length_parameter(
+            id("parameter", key),
+            scope,
+            name,
+            ParameterDefinition::Expression(expression),
+            Some(value),
+        )
     }
 }
 
 fn feature(key: &str, name: &str, operation: FeatureOperation) -> Feature {
     Feature {
-        unstated: None,
-        id: id("feature", key),
-        name: Some(name.to_owned()),
         suppressed: Some(Dimension::Literal(false)),
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+        ..bare_feature(id("feature", key), name, operation)
     }
 }
 
@@ -186,22 +168,13 @@ fn extrude(key: &str, name: &str) -> Feature {
 
 fn configuration(
     key: &str,
-    scope: ProductDefinitionId,
+    scope: &ProductDefinitionId,
     name: &str,
     overrides: Overrides,
 ) -> DesignConfiguration {
     DesignConfiguration {
-        id: id("configuration", key),
-        scope,
-        name: Some(NonBlankString::new(name).unwrap()),
-        position: None,
-        parent: None,
-        comment: None,
         overrides,
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
+        ..crate::support::configuration(id("configuration", key), scope, name)
     }
 }
 
@@ -860,8 +833,8 @@ fn params_document() -> CadIr {
         length_parameter("w", bracket.clone(), "w", neutral("10[mm]", &[], &[]), 10.0),
     ];
     document.design.configurations = vec![
-        configuration("base", bracket.clone(), "Base", Overrides::default()),
-        configuration("wide", bracket.clone(), "Wide", wide),
+        configuration("base", &bracket, "Base", Overrides::default()),
+        configuration("wide", &bracket, "Wide", wide),
     ];
     document.design.scopes = vec![
         scope_of(
@@ -880,8 +853,8 @@ fn ambiguous_configs() -> CadIr {
     let mut document = CadIr::empty();
     document.model.product_definitions = vec![root_part("bracket", "Bracket")];
     document.design.configurations = vec![
-        configuration("wide", scope.clone(), "Wide", Overrides::default()),
-        configuration("wider", scope.clone(), "Wide", Overrides::default()),
+        configuration("wide", &scope, "Wide", Overrides::default()),
+        configuration("wider", &scope, "Wide", Overrides::default()),
     ];
     document.design.scopes = vec![scope_of(
         scope,
@@ -936,8 +909,8 @@ fn features_document() -> CadIr {
     )
     .unwrap()];
     document.design.configurations = vec![
-        configuration("base", scope.clone(), "Base", Overrides::default()),
-        configuration("off", scope.clone(), "Off", off),
+        configuration("base", &scope, "Base", Overrides::default()),
+        configuration("off", &scope, "Off", off),
     ];
     document.design.evaluations = vec![Evaluation {
         id: id("evaluation", "pad"),
@@ -992,8 +965,8 @@ fn history_document() -> CadIr {
     document.design.containers = vec![container];
     document.design.features = vec![extrude("f1", "First"), extrude("f2", "Second")];
     document.design.configurations = vec![
-        configuration("alt", scope.clone(), "Alt", Overrides::default()),
-        configuration("base", scope.clone(), "Base", Overrides::default()),
+        configuration("alt", &scope, "Alt", Overrides::default()),
+        configuration("base", &scope, "Base", Overrides::default()),
     ];
     let e1: EvaluationId = id("evaluation", "e1");
     document.design.evaluations = vec![
@@ -1044,7 +1017,6 @@ fn history_document() -> CadIr {
 }
 
 fn assembly_document() -> CadIr {
-    let machine: ProductDefinitionId = id("product-definition", "machine");
     let arm_id: ProductDefinitionId = id("product-definition", "arm");
     let bolt_id: ProductDefinitionId = id("product-definition", "bolt");
     let cover_id: ProductDefinitionId = id("product-definition", "cover");
@@ -1056,41 +1028,28 @@ fn assembly_document() -> CadIr {
     machine_definition.occurrences = vec![arm.id.clone(), cover.id.clone()];
     let mut arm_definition = embedded("arm", "Arm");
     arm_definition.occurrences = vec![bolt.id.clone()];
-    let mut compact = Overrides::default();
-    compact.occurrences.insert(
+    compact_assembly(
+        vec![
+            arm_definition,
+            part(
+                "bolt",
+                "Bolt",
+                Storage::External(ExternalDocument::path("bolt.par")),
+            ),
+            part(
+                "cover",
+                "Cover",
+                Storage::External(ExternalDocument::path("cover.par")),
+            ),
+            machine_definition,
+        ],
         cover.id.clone(),
         OccurrenceOverride {
             suppressed: Some(true),
             ..OccurrenceOverride::default()
         },
-    );
-    let mut document = CadIr::empty();
-    document.model.product_definitions = vec![
-        arm_definition,
-        part(
-            "bolt",
-            "Bolt",
-            Storage::External(ExternalDocument::path("bolt.par")),
-        ),
-        part(
-            "cover",
-            "Cover",
-            Storage::External(ExternalDocument::path("cover.par")),
-        ),
-        machine_definition,
-    ];
-    document.model.occurrences = vec![arm, bolt, cover];
-    document.design.configurations = vec![
-        configuration("compact", machine.clone(), "Compact", compact),
-        configuration("default", machine.clone(), "Default", Overrides::default()),
-    ];
-    document.design.scopes = vec![scope_of(
-        machine,
-        Vec::new(),
-        Some(id("configuration", "default")),
-        Vec::new(),
-    )];
-    document
+        vec![arm, bolt, cover],
+    )
 }
 
 fn occurrence(key: &str, prototype: ProductDefinitionId, transform: Transform) -> Occurrence {
@@ -1164,8 +1123,8 @@ fn dependents_document() -> CadIr {
         length_parameter("w", scope.clone(), "w", neutral("10[mm]", &[], &[]), 10.0),
     ];
     document.design.configurations = vec![
-        configuration("alt", scope.clone(), "Alt", Overrides::default()),
-        configuration("base", scope.clone(), "Base", Overrides::default()),
+        configuration("alt", &scope, "Alt", Overrides::default()),
+        configuration("base", &scope, "Base", Overrides::default()),
     ];
     document.design.evaluations = vec![
         Evaluation {
@@ -1214,28 +1173,27 @@ fn length_measure(at: Position) -> Measure {
     }
 }
 
-fn ambiguous_widths() -> CadIr {
+/// A part with one literal length parameter for each `(key, name, text,
+/// value)`.
+fn part_lengths(rows: [(&str, &str, &str, f64); 2]) -> CadIr {
     let scope: ProductDefinitionId = id("product-definition", "part");
     let mut document = CadIr::empty();
     document.model.product_definitions = vec![root_part("part", "Part")];
-    document.design.parameters = vec![
-        length_parameter(
-            "box-width",
-            scope.clone(),
-            "width",
-            neutral("2[mm]", &[], &[]),
-            2.0,
-        ),
-        length_parameter(
-            "width",
-            scope.clone(),
-            "width",
-            neutral("1[mm]", &[], &[]),
-            1.0,
-        ),
-    ];
+    document.design.parameters = rows
+        .into_iter()
+        .map(|(key, name, text, value)| {
+            length_parameter(key, scope.clone(), name, neutral(text, &[], &[]), value)
+        })
+        .collect();
     document.design.scopes = vec![scope_of(scope, Vec::new(), None, Vec::new())];
     document
+}
+
+fn ambiguous_widths() -> CadIr {
+    part_lengths([
+        ("box-width", "width", "2[mm]", 2.0),
+        ("width", "width", "1[mm]", 1.0),
+    ])
 }
 
 #[test]
@@ -1348,13 +1306,13 @@ fn assembly_config_overrides_a_parent_selected_subassembly_configuration() {
     );
     document.design.configurations.push(configuration(
         "arm-default",
-        arm_scope.clone(),
+        &arm_scope,
         "ArmDefault",
         Overrides::default(),
     ));
     document.design.configurations.push(configuration(
         "arm-compact",
-        arm_scope.clone(),
+        &arm_scope,
         "ArmCompact",
         arm_compact_overrides,
     ));
@@ -1521,8 +1479,34 @@ fn a_semantic_view_refuses_an_unsupported_step_dialect() {
     }
 }
 
-fn scoped_compact_assembly() -> CadIr {
+/// A machine assembly whose `compact` configuration overrides the `target`
+/// occurrence with `change`. Its `default` configuration is active.
+fn compact_assembly(
+    definitions: Vec<ProductDefinition>,
+    target: OccurrenceId,
+    change: OccurrenceOverride,
+    occurrences: Vec<Occurrence>,
+) -> CadIr {
     let machine: ProductDefinitionId = id("product-definition", "machine");
+    let mut compact = Overrides::default();
+    compact.occurrences.insert(target, change);
+    let mut document = CadIr::empty();
+    document.model.product_definitions = definitions;
+    document.model.occurrences = occurrences;
+    document.design.configurations = vec![
+        configuration("compact", &machine, "Compact", compact),
+        configuration("default", &machine, "Default", Overrides::default()),
+    ];
+    document.design.scopes = vec![scope_of(
+        machine,
+        Vec::new(),
+        Some(id("configuration", "default")),
+        Vec::new(),
+    )];
+    document
+}
+
+fn scoped_compact_assembly() -> CadIr {
     let arm_id: ProductDefinitionId = id("product-definition", "arm");
     let arm = occurrence("arm", arm_id.clone(), Transform::identity());
     let bolt = occurrence(
@@ -1534,36 +1518,23 @@ fn scoped_compact_assembly() -> CadIr {
     machine_definition.occurrences = vec![arm.id.clone()];
     let mut arm_definition = embedded("arm", "Arm");
     arm_definition.occurrences = vec![bolt.id.clone()];
-    let mut compact = Overrides::default();
-    compact.occurrences.insert(
+    let mut document = compact_assembly(
+        vec![arm_definition, embedded("bolt", "Bolt"), machine_definition],
         arm.id.clone(),
         OccurrenceOverride {
             suppressed: Some(true),
             ..OccurrenceOverride::default()
         },
+        vec![arm, bolt],
     );
-    let mut document = CadIr::empty();
-    document.model.product_definitions =
-        vec![arm_definition, embedded("bolt", "Bolt"), machine_definition];
-    document.model.occurrences = vec![arm, bolt];
-    document.design.configurations = vec![
-        configuration("compact", machine.clone(), "Compact", compact),
-        configuration("default", machine.clone(), "Default", Overrides::default()),
-    ];
-    document.design.scopes = vec![
-        scope_of(
-            machine,
-            Vec::new(),
-            Some(id("configuration", "default")),
-            Vec::new(),
-        ),
-        scope_of(arm_id, Vec::new(), None, Vec::new()),
-    ];
+    document
+        .design
+        .scopes
+        .push(scope_of(arm_id, Vec::new(), None, Vec::new()));
     document
 }
 
 fn nested_compact_assembly() -> CadIr {
-    let machine: ProductDefinitionId = id("product-definition", "machine");
     let arm = occurrence(
         "arm",
         id("product-definition", "arm"),
@@ -1578,8 +1549,8 @@ fn nested_compact_assembly() -> CadIr {
     machine_definition.occurrences = vec![arm.id.clone()];
     let mut arm_definition = embedded("arm", "Arm");
     arm_definition.occurrences = vec![bolt.id.clone()];
-    let mut compact = Overrides::default();
-    compact.occurrences.insert(
+    compact_assembly(
+        vec![arm_definition, embedded("bolt", "Bolt"), machine_definition],
         arm.id.clone(),
         OccurrenceOverride {
             nested: vec![NestedOverride {
@@ -1594,26 +1565,11 @@ fn nested_compact_assembly() -> CadIr {
             }],
             ..OccurrenceOverride::default()
         },
-    );
-    let mut document = CadIr::empty();
-    document.model.product_definitions =
-        vec![arm_definition, embedded("bolt", "Bolt"), machine_definition];
-    document.model.occurrences = vec![arm, bolt];
-    document.design.configurations = vec![
-        configuration("compact", machine.clone(), "Compact", compact),
-        configuration("default", machine.clone(), "Default", Overrides::default()),
-    ];
-    document.design.scopes = vec![scope_of(
-        machine,
-        Vec::new(),
-        Some(id("configuration", "default")),
-        Vec::new(),
-    )];
-    document
+        vec![arm, bolt],
+    )
 }
 
 fn prototype_override_assembly() -> CadIr {
-    let machine: ProductDefinitionId = id("product-definition", "machine");
     let sub_b: ProductDefinitionId = id("product-definition", "sub-b");
     let piece = occurrence(
         "piece",
@@ -1629,33 +1585,20 @@ fn prototype_override_assembly() -> CadIr {
     machine_definition.occurrences = vec![slot.id.clone()];
     let mut sub_b_definition = embedded("sub-b", "SubB");
     sub_b_definition.occurrences = vec![piece.id.clone()];
-    let mut compact = Overrides::default();
-    compact.occurrences.insert(
+    compact_assembly(
+        vec![
+            embedded("sub-a", "SubA"),
+            sub_b_definition,
+            embedded("piece", "Piece"),
+            machine_definition,
+        ],
         slot.id.clone(),
         OccurrenceOverride {
             prototype: Some(sub_b),
             ..OccurrenceOverride::default()
         },
-    );
-    let mut document = CadIr::empty();
-    document.model.product_definitions = vec![
-        embedded("sub-a", "SubA"),
-        sub_b_definition,
-        embedded("piece", "Piece"),
-        machine_definition,
-    ];
-    document.model.occurrences = vec![slot, piece];
-    document.design.configurations = vec![
-        configuration("compact", machine.clone(), "Compact", compact),
-        configuration("default", machine.clone(), "Default", Overrides::default()),
-    ];
-    document.design.scopes = vec![scope_of(
-        machine,
-        Vec::new(),
-        Some(id("configuration", "default")),
-        Vec::new(),
-    )];
-    document
+        vec![slot, piece],
+    )
 }
 
 fn nested_history() -> CadIr {
@@ -1720,7 +1663,7 @@ fn arrangement_suppressed_pad() -> CadIr {
     let scope: ProductDefinitionId = id("product-definition", "part");
     let pad: FeatureId = id("feature", "pad");
     let container_id: ContainerId = id("container", "timeline");
-    let mut base = configuration("base", scope.clone(), "Base", Overrides::default());
+    let mut base = configuration("base", &scope, "Base", Overrides::default());
     base.active_arrangements = BTreeSet::from([id::<ArrangementId>("arrangement", "posed")]);
     let mut overrides = Overrides::default();
     overrides.features.insert(
@@ -1843,19 +1786,5 @@ fn arrangement(scope: ProductDefinitionId, overrides: Overrides) -> Arrangement 
 }
 
 fn named_width() -> CadIr {
-    let scope: ProductDefinitionId = id("product-definition", "part");
-    let mut document = CadIr::empty();
-    document.model.product_definitions = vec![root_part("part", "Part")];
-    document.design.parameters = vec![
-        length_parameter("raw", scope.clone(), "raw", neutral("1[mm]", &[], &[]), 1.0),
-        length_parameter(
-            "length",
-            scope.clone(),
-            "w",
-            neutral("2[mm]", &[], &[]),
-            2.0,
-        ),
-    ];
-    document.design.scopes = vec![scope_of(scope, Vec::new(), None, Vec::new())];
-    document
+    part_lengths([("raw", "raw", "1[mm]", 1.0), ("length", "w", "2[mm]", 2.0)])
 }

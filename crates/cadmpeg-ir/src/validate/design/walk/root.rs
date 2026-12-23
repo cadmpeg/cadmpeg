@@ -25,73 +25,35 @@ use crate::design::selection::DefinitionRef;
 
 use super::{Collect, Walk};
 
-impl Walk for Arrangement {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            scope,
-            name: _,
-            kind: _,
-            configuration,
-            overrides,
-            appearances,
-            moves,
-            nested,
-            native_ref: _,
-            unstated: _,
-        } = self;
-        into.scope(scope);
-        configuration.walk(into)?;
-        appearances.walk(into)?;
-        nested.walk(into)?;
-        overrides.walk(into)?;
-        moves.walk(into)?;
-        Ok(())
+collect_fields! {
+    struct Arrangement, scoped {
+        configuration,
+        appearances,
+        nested,
+        overrides,
+        moves,
+        id: _,
+        scope: _,
+        name: _,
+        kind: _,
+        native_ref: _,
+        unstated: _,
     }
-}
-
-impl Walk for ArrangementMove {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            occurrences: _,
-            step,
-        } = self;
-        step.walk(into)?;
-        Ok(())
+    struct ArrangementMove { occurrences: _, step }
+    struct DesignConfiguration, scoped {
+        parent,
+        active_arrangements,
+        overrides,
+        materials,
+        id: _,
+        scope: _,
+        name: _,
+        position: _,
+        comment: _,
+        native_ref: _,
+        unstated: _,
     }
-}
-
-impl Walk for DesignConfiguration {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            scope,
-            name: _,
-            position: _,
-            parent,
-            comment: _,
-            overrides,
-            active_arrangements,
-            materials,
-            native_ref: _,
-            unstated: _,
-        } = self;
-        into.scope(scope);
-        parent.walk(into)?;
-        active_arrangements.walk(into)?;
-        overrides.walk(into)?;
-        materials.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for MaterialOverride {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { target, material } = self;
-        material.walk(into)?;
-        target.walk(into)?;
-        Ok(())
-    }
+    struct MaterialOverride { material, target }
 }
 
 impl Walk for Overrides {
@@ -112,106 +74,27 @@ impl Walk for Overrides {
     }
 }
 
-impl Walk for ParameterOverride {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            expression,
-            value: _,
-        } = self;
-        expression.walk(into)?;
-        Ok(())
+collect_fields! {
+    struct ParameterOverride { expression, value: _ }
+    struct Publication, scoped { id: _, scope: _, name: _, target }
+    struct SourceMode { codec: _, method: _, native_options, source_settings }
+    enum Container {
+        Ordered { name: _, id: _, kind: _, members, folders: _, rollback: _, placement },
+        Unordered { name: _, id: _, kind: _, members },
+        Unstated { id: _, members },
     }
-}
-
-impl Walk for Publication {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            scope,
-            name: _,
-            target,
-        } = self;
-        into.scope(scope);
-        target.walk(into)?;
-        Ok(())
+    struct Feature {
+        component,
+        driven_by,
+        suppressed,
+        definition,
+        placement,
+        id: _,
+        name: _,
+        unstated: _,
+        native_ref: _,
     }
-}
-
-impl Walk for SourceMode {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            codec: _,
-            method: _,
-            native_options,
-            source_settings,
-        } = self;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Container {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Ordered {
-                name: _,
-                id: _,
-                kind: _,
-                members,
-                folders: _,
-                rollback: _,
-                placement,
-            } => {
-                members.walk(into)?;
-                placement.walk(into)
-            }
-            Self::Unordered {
-                name: _,
-                id: _,
-                kind: _,
-                members,
-            }
-            | Self::Unstated { id: _, members } => members.walk(into),
-        }
-    }
-}
-
-impl Walk for Feature {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            name: _,
-            suppressed,
-            definition,
-            placement,
-            component,
-            driven_by,
-            unstated: _,
-            native_ref: _,
-        } = self;
-        component.walk(into)?;
-        driven_by.walk(into)?;
-        suppressed.walk(into)?;
-        definition.walk(into)?;
-        placement.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for FeatureDefinition {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            operation,
-            assembly,
-            refine: _,
-            fuzzy_tolerance,
-        } = self;
-        fuzzy_tolerance.walk(into)?;
-        operation.walk(into)?;
-        assembly.walk(into)?;
-        Ok(())
-    }
+    struct FeatureDefinition { fuzzy_tolerance, operation, assembly, refine: _ }
 }
 
 impl Walk for FeatureOperation {
@@ -303,39 +186,18 @@ impl Walk for FeatureOperation {
     }
 }
 
-impl Walk for Link {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            source,
-            document,
-            transform: _,
-            scale: _,
-            associative: _,
-            state: _,
-            native_ref: _,
-        } = self;
-        document.walk(into)?;
-        source.walk(into)?;
-        Ok(())
+collect_fields! {
+    struct Link {
+        document,
+        source,
+        transform: _,
+        scale: _,
+        associative: _,
+        state: _,
+        native_ref: _,
     }
-}
-
-impl Walk for StoredOrigin {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Linked(f0) => f0.walk(into),
-            Self::Base {} | Self::Imported {} | Self::Snapshot {} => Ok(()),
-        }
-    }
-}
-
-impl Walk for Boolean {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Apply { op: _, targets } => targets.walk(into),
-            Self::NewBody => Ok(()),
-        }
-    }
+    enum StoredOrigin { Linked(f0), Base {}, Imported {}, Snapshot {} }
+    enum Boolean { Apply { op: _, targets }, NewBody }
 }
 
 impl Walk for NativeOption {
@@ -360,156 +222,44 @@ impl Walk for NativeOption {
     }
 }
 
-impl Walk for ProjectionDirection {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Along(f0) => f0.walk(into),
-            Self::SurfaceNormal | Self::SketchNormal | Self::Native(_) => Ok(()),
-        }
+collect_fields! {
+    enum ProjectionDirection { Along(f0), SurfaceNormal, SketchNormal, Native(_) }
+    enum SectionCondition {
+        Free { support },
+        Direction { angle, weight, direction },
+        Tangent { weight, flip, support },
+        Curvature { weight, flip, support },
+        NormalToProfile { angle, weight },
+        Default,
+        Native(_),
     }
-}
-
-impl Walk for SectionCondition {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Free { support } => support.walk(into),
-            Self::Direction {
-                direction,
-                angle,
-                weight,
-            } => {
-                angle.walk(into)?;
-                weight.walk(into)?;
-                direction.walk(into)
-            }
-            Self::Tangent {
-                support,
-                weight,
-                flip,
-            } => {
-                weight.walk(into)?;
-                flip.walk(into)?;
-                support.walk(into)
-            }
-            Self::Curvature {
-                support,
-                weight,
-                flip,
-            } => {
-                weight.walk(into)?;
-                flip.walk(into)?;
-                support.walk(into)
-            }
-            Self::NormalToProfile { angle, weight } => {
-                angle.walk(into)?;
-                weight.walk(into)?;
-                Ok(())
-            }
-            Self::Default | Self::Native(_) => Ok(()),
-        }
+    struct SheetOutput { solid: _, boolean }
+    struct SolidOutput { body, boolean }
+    enum Support { Faces(f0), Computed }
+    enum Targets { Selected(f0), All }
+    struct DesignParameter, scoped {
+        id: _,
+        scope: _,
+        owner,
+        position: _,
+        name: _,
+        kind: _,
+        unit: _,
+        definition,
+        value: _,
+        display: _,
+        tolerance: _,
+        decimals: _,
+        comment: _,
+        native_options,
+        source_settings,
+        native_ref: _,
     }
-}
-
-impl Walk for SheetOutput {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { solid: _, boolean } = self;
-        boolean.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for SolidOutput {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { body, boolean } = self;
-        body.walk(into)?;
-        boolean.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Support {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Faces(f0) => f0.walk(into),
-            Self::Computed => Ok(()),
-        }
-    }
-}
-
-impl Walk for Targets {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selected(f0) => f0.walk(into),
-            Self::All => Ok(()),
-        }
-    }
-}
-
-impl Walk for DesignParameter {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            scope,
-            owner,
-            position: _,
-            name: _,
-            kind: _,
-            unit: _,
-            definition,
-            value: _,
-            display: _,
-            tolerance: _,
-            decimals: _,
-            comment: _,
-            native_options,
-            source_settings,
-            native_ref: _,
-        } = self;
-        into.scope(scope);
-        owner.walk(into)?;
-        definition.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ParameterDefinition {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Expression(f0) => f0.walk(into),
-            Self::Assigned(program) => program.walk(into),
-            Self::Driven | Self::Unset => Ok(()),
-        }
-    }
-}
-
-impl Walk for ParameterProgram {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            scope,
-            owner,
-            stage: _,
-            name: _,
-            body,
-        } = self;
-        into.scope(scope);
-        owner.walk(into)?;
-        body.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ProgramBody {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Neutral(f0) => f0.walk(into),
-            Self::Source {
-                dialect: _,
-                tokens: _,
-            } => Ok(()),
-        }
+    enum ParameterDefinition { Expression(f0), Assigned(program), Driven, Unset }
+    struct ParameterProgram, scoped { id: _, scope: _, owner, stage: _, name: _, body }
+    enum ProgramBody {
+        Neutral(f0),
+        Source { dialect: _, tokens: _ },
     }
 }
 
@@ -571,196 +321,42 @@ impl Walk for OccurrenceDesign {
     }
 }
 
-impl Walk for BodyForm {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Thin(f0) => f0.walk(into),
-            Self::Solid | Self::Sheet => Ok(()),
-        }
+collect_fields! {
+    enum BodyForm { Thin(f0), Solid, Sheet }
+    enum CornerRound { Round(f0), Sharp }
+    enum FuzzyTolerance { Explicit(f0), KernelDefault, Automatic }
+    enum LimitOffset {
+        Distance(f0),
+        Translated(f0),
+        Angle(f0),
     }
-}
-
-impl Walk for CornerRound {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Round(f0) => f0.walk(into),
-            Self::Sharp => Ok(()),
-        }
+    enum Thickness {
+        OneSide { value => "Thickness::OneSide.value", side: _ },
+        Symmetric(f0),
+        Offsets { outside => "Thickness::Offsets.outside", inside => "Thickness::Offsets.inside" },
+        Native(_),
     }
-}
-
-impl Walk for FuzzyTolerance {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Explicit(f0) => f0.walk(into),
-            Self::KernelDefault | Self::Automatic => Ok(()),
-        }
+    enum ThinEnds { Capped(f0), Merged }
+    struct ThinWall { thickness, start, ends, corner_round }
+    struct ArrangementAppearance { path: _, appearance, transparency: _ }
+    struct InstanceAppearance { appearance, precedence: _ }
+    struct NestedArrangement { path: _, arrangement }
+    enum ArrangementRef { Local(arrangement), Named(_) }
+    enum ConfigurationRef { Local(configuration), Named(_) }
+    enum MaterialRef { Material(material), Named(_) }
+    struct OccurrenceOverride {
+        suppressed: _,
+        visible: _,
+        representation: _,
+        transform: _,
+        configuration,
+        prototype,
+        grounded: _,
+        flexible: _,
+        nested: _,
     }
-}
-
-impl Walk for LimitOffset {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Distance(f0) => f0.walk(into),
-            Self::Translated(f0) => f0.walk(into),
-            Self::Angle(f0) => f0.walk(into),
-        }
-    }
-}
-
-impl Walk for Thickness {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::OneSide { value, side: _ } => {
-                into.operand(value.as_ref(), "Thickness::OneSide.value")
-            }
-            Self::Symmetric(f0) => f0.walk(into),
-            Self::Offsets { outside, inside } => {
-                into.operand(outside.as_ref(), "Thickness::Offsets.outside")?;
-                into.operand(inside.as_ref(), "Thickness::Offsets.inside")?;
-                Ok(())
-            }
-            Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for ThinEnds {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Capped(f0) => f0.walk(into),
-            Self::Merged => Ok(()),
-        }
-    }
-}
-
-impl Walk for ThinWall {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            thickness,
-            start,
-            ends,
-            corner_round,
-        } = self;
-        thickness.walk(into)?;
-        start.walk(into)?;
-        ends.walk(into)?;
-        corner_round.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ArrangementAppearance {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            path: _,
-            appearance,
-            transparency: _,
-        } = self;
-        appearance.walk(into)
-    }
-}
-
-impl Walk for InstanceAppearance {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            appearance,
-            precedence: _,
-        } = self;
-        appearance.walk(into)
-    }
-}
-
-impl Walk for NestedArrangement {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            path: _,
-            arrangement,
-        } = self;
-        arrangement.walk(into)
-    }
-}
-
-impl Walk for ArrangementRef {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Local(arrangement) => arrangement.walk(into),
-            Self::Named(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for ConfigurationRef {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Local(configuration) => configuration.walk(into),
-            Self::Named(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for MaterialRef {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Material(material) => material.walk(into),
-            Self::Named(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for OccurrenceOverride {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            suppressed: _,
-            visible: _,
-            representation: _,
-            transform: _,
-            configuration,
-            prototype,
-            grounded: _,
-            flexible: _,
-            nested: _,
-        } = self;
-        configuration.walk(into)?;
-        prototype.walk(into)
-    }
-}
-
-impl Walk for DefinitionRef {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            definition,
-            configuration,
-        } = self;
-        definition.walk(into)?;
-        configuration.walk(into)
-    }
-}
-
-impl Walk for Member {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Feature(feature) => feature.walk(into),
-            Self::Container(container) => container.walk(into),
-        }
-    }
-}
-
-impl Walk for Driver {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Feature(feature) => feature.walk(into),
-            Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for ParameterOwner {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Feature(feature) => feature.walk(into),
-            Self::Container(container) => container.walk(into),
-            Self::Attribute(_) => Ok(()),
-        }
-    }
+    struct DefinitionRef { definition, configuration }
+    enum Member { Feature(feature), Container(container) }
+    enum Driver { Feature(feature), Native(_) }
+    enum ParameterOwner { Feature(feature), Container(container), Attribute(_) }
 }

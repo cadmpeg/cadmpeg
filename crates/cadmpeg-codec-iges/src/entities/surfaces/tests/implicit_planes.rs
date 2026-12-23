@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::test_surface_fixtures::plane_file;
-use crate::IgesCodec;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::test_support::{assert_lossless, assert_valid_model, decode};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use std::io::Cursor;
 
 #[test]
 fn decode_projects_an_unbounded_plane_from_implicit_coefficients() {
-    let result = IgesCodec
-        .decode(&mut Cursor::new(plane_file()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(plane_file());
 
     let Some(SolvedSurfaceGeometry::Plane(plane_surface)) =
         result.ir().geometry.surfaces[0].geometry.solved()
@@ -33,7 +29,6 @@ fn decode_projects_an_unbounded_plane_from_implicit_coefficients() {
         .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(cadmpeg_ir::math::Point3::new(1.0, 3.0, 2.0))
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }

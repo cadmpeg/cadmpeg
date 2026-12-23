@@ -2,6 +2,7 @@
 //! Compact parameter frames with the null owner.
 
 use super::super::parse_design_parameter_record;
+use super::parameter_type_metadata;
 use crate::test_support::lp_utf16;
 
 /// A compact null-owner parameter frame with class tag `372`, record index
@@ -199,28 +200,10 @@ fn compact_null_owner_feature_trailer_reads_a_document_source_kind() {
 
 #[test]
 fn decode_reads_a_compact_document_parameter_as_a_bound_parameter() {
-    use std::io::Write;
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let bulk = compact_document_parameter_record(b"280", "User Parameter");
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
-        &[(
-            "B0556F58-EE09-46A7-B18F-E296F48E5B13",
-            "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
-            3,
-            "CommonData",
-            &[19],
-        )],
-        &[],
-    );
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&metadata).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let metadata = parameter_type_metadata();
+    let archive = crate::test_support::zip_fixture::design_stream_archive(stream, &bulk, &metadata);
     let decoded =
         crate::test_support::zip_fixture::with_scan(&archive, super::super::decode_parameters)
             .unwrap();

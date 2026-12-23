@@ -110,20 +110,12 @@ pub(super) fn radius_native(valid: bool) -> crate::native::F3dNative {
 
 #[test]
 fn lowercase_fillet_radius_valid_assignment_has_no_finding() {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let mut native = radius_native(false);
-        add_radius_parameter(&mut native, 201, "radius", 2.0, Some("mm"));
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::fillets::validate_fillet_radius_groups(&ctx, &mut findings);
-        assert!(findings.is_empty());
-    })
+    let mut native = radius_native(false);
+    add_radius_parameter(&mut native, 201, "radius", 2.0, Some("mm"));
+    let findings = super::findings_of(&native, |ctx, findings| {
+        super::super::fillets::validate_fillet_radius_groups(ctx, findings);
+    });
+    assert!(findings.is_empty());
 }
 
 fn variable_radius_native(increasing: bool) -> crate::native::F3dNative {
@@ -161,23 +153,13 @@ fn fillet_variable_radius_midpoints_keep_order_validation() {
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let valid_native = variable_radius_native(true);
-        let valid_ctx = super::super::Ctx::new(
-            &ir,
-            &valid_native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let valid_ctx = super::validation_ctx(&ir, &valid_native, service_ctx);
         let mut valid_findings = Vec::new();
         super::super::fillets::validate_fillet_radius_groups(&valid_ctx, &mut valid_findings);
         assert!(valid_findings.is_empty());
 
         let invalid_native = variable_radius_native(false);
-        let invalid_ctx = super::super::Ctx::new(
-            &ir,
-            &invalid_native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let invalid_ctx = super::validation_ctx(&ir, &invalid_native, service_ctx);
         let mut invalid_findings = Vec::new();
         super::super::fillets::validate_fillet_radius_groups(&invalid_ctx, &mut invalid_findings);
         assert!(invalid_findings.iter().any(|finding| finding.message
@@ -241,12 +223,7 @@ fn fillet_multiple_variable_runs_assign_and_validate_each_group() {
     }
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, decode);
         let mut findings = Vec::new();
         let assignments = super::super::fillets::validate_fillet_radius_groups(&ctx, &mut findings);
         super::super::fillets::validate_fillet_operand_groups(&ctx, &mut findings, &assignments);
@@ -287,22 +264,10 @@ fn fixed_fillet_unassigned_group_laws_retain_native_validation() {
             &native.design_construction_operand_groups,
         )
     );
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::fillets::validate_fillet_operand_groups(
-            &ctx,
-            &mut findings,
-            &Default::default(),
-        );
-        assert!(findings.is_empty());
+    let findings = super::findings_of(&native, |ctx, findings| {
+        super::super::fillets::validate_fillet_operand_groups(ctx, findings, &Default::default());
     });
+    assert!(findings.is_empty());
 }
 
 /// DR-321: a sole face-role group with no owner and no fixed lane.
@@ -319,12 +284,7 @@ fn a_sole_face_group_without_a_stored_radius_has_no_finding() {
             DesignConstructionOperandRole::Other(role);
         crate::test_support::with_decode_context(|decode| {
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
+            let ctx = super::validation_ctx(&ir, &native, decode);
             let mut findings = Vec::new();
             super::super::fillets::validate_fillet_operand_groups(
                 &ctx,
@@ -377,18 +337,10 @@ fn fillet_set_native_with(
 }
 
 fn fillet_radius_findings(native: &crate::native::F3dNative) -> usize {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::fillets::validate_fillet_radius_groups(&ctx, &mut findings);
-        findings.len()
+    super::findings_of(native, |ctx, findings| {
+        super::super::fillets::validate_fillet_radius_groups(ctx, findings);
     })
+    .len()
 }
 
 #[test]
@@ -407,18 +359,10 @@ fn fillet_set_tangency_owner_of_another_parameter_is_a_finding() {
 }
 
 fn fillet_set_findings(native: &crate::native::F3dNative) -> usize {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::fillets::validate_fillet_sets(&ctx, &mut findings);
-        findings.len()
+    super::findings_of(native, |ctx, findings| {
+        super::super::fillets::validate_fillet_sets(ctx, findings);
     })
+    .len()
 }
 
 #[test]
@@ -479,6 +423,61 @@ fn fillet_set_flags_belong_to_their_forms() {
 }
 
 #[test]
+fn a_fillet_set_has_the_frame_length_of_its_form_and_law() {
+    use crate::records::feature::fillet_set::{
+        DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw,
+    };
+    let constant = DesignFilletSetLaw::Constant {
+        radius_owner_record_index: 1,
+    };
+    let chordal = DesignFilletSetLaw::Chordal {
+        chord_length_owner_record_index: 1,
+    };
+    let offsets = DesignFilletSetLaw::Asymmetric {
+        offset_one_owner_record_index: 1,
+        offset_two_owner_record_index: 2,
+        reversed: false,
+    };
+    let variable = |midpoints: u32| DesignFilletSetLaw::Variable {
+        start_radius_owner_record_index: 1,
+        end_radius_owner_record_index: 2,
+        middle: (0..midpoints)
+            .map(|ordinal| DesignFilletMidpointOwners {
+                radius_owner_record_index: 10 + ordinal,
+                position_owner_record_index: 20 + ordinal,
+            })
+            .collect(),
+    };
+    // The law, whether the set stores a weight, a tangent-chain flag and a
+    // curvature-continuity flag, and its frame length.
+    for (law, [weight, chain, curvature], length) in [
+        (constant.clone(), [true, true, true], 97),
+        (constant.clone(), [true, true, false], 93),
+        (constant, [false, false, false], 80),
+        (chordal, [true, true, true], 97),
+        (offsets.clone(), [true, true, true], 107),
+        (offsets, [false, false, false], 97),
+        (variable(0), [true, true, true], 109),
+        (variable(1), [true, true, true], 131),
+        (variable(2), [true, true, true], 153),
+    ] {
+        let mut set = DesignFilletSet {
+            record_index: 11,
+            byte_offset: 500,
+            frame_length: length,
+            group_record_index: 100,
+            law,
+            tangency_weight_owner_record_index: weight.then_some(30),
+            tangent_chain: chain.then_some(true),
+            curvature_continuity: curvature.then_some(false),
+        };
+        assert!(set.frame_length_matches_law(), "{set:?}");
+        set.frame_length += 1;
+        assert!(!set.frame_length_matches_law(), "{set:?}");
+    }
+}
+
+#[test]
 fn validated_explicit_chordal_sets_cover_their_operand_groups() {
     use crate::records::feature::fillet_set::{
         DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList, DesignFilletSetListForm,
@@ -509,7 +508,7 @@ fn validated_explicit_chordal_sets_cover_their_operand_groups() {
             },
             tangency_weight_owner_record_index: Some(weight_owner),
             tangent_chain: Some(true),
-            curvature_continuity: None,
+            curvature_continuity: Some(false),
         }
     };
     slot.sets = Some(DesignFilletSetList {
@@ -519,12 +518,7 @@ fn validated_explicit_chordal_sets_cover_their_operand_groups() {
     });
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, service_ctx);
         let mut findings = Vec::new();
         let groups = super::super::fillets::validate_fillet_sets(&ctx, &mut findings);
         assert!(findings.is_empty());

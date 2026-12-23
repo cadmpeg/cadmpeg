@@ -416,7 +416,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#168",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#135"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "other",
@@ -443,7 +446,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#168",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#136"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "other",
@@ -470,7 +476,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#168",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#134"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "other",
@@ -2561,7 +2570,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "ceca9902d42fc634be7a1827d5e8d1d643033b4179d1b365b23ca83563344ee2",
+    "content_digest": "a9370888db838aa94dbc8e36efdf2f71ebc89e49454b9b0e68423dfbfc299d5f",
     "decode_digest": "280a3641d93431b621ae25c16ef4e3354dcdcc805991e68874cd75f46497eadd",
     "file_digests": {},
     "retained_records": {},

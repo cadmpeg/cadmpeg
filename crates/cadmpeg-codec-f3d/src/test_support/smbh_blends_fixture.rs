@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_asm::asm_header;
-
 use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_rational_surface_block,
     generated_surface_block,
 };
-use crate::test_support::smbh_geometry_fixture::synthetic_mixed_smbh;
+use crate::test_support::smbh_geometry_fixture::mixed_smbh_with_spline_surface;
+use crate::test_support::smbh_records::solved_records;
 use crate::test_support::smbh_surfaces_fixture::{
-    append_revision_surface_tail_discontinuities, append_revision_surface_tail_head,
-    synthetic_cyl_spl_sur_smbh, synthetic_versioned_cyl_spl_sur_smbh,
+    append_generated_float_arrays, append_revision_surface_tail_discontinuities,
+    append_revision_surface_tail_head, synthetic_cyl_spl_sur_smbh,
+    synthetic_versioned_cyl_spl_sur_smbh,
 };
 use crate::test_support::tokens_fixture::{
-    push_tagged_i64, push_u8_string, t_dbl, t_end, t_ident, t_long, t_pos, t_ref, t_subident, t_vec,
+    push_tagged_i64, push_u8_string, t_dbl, t_ident, t_long, t_pos, t_subident, t_vec,
 };
 
 fn append_generated_g2_side(bytes: &mut Vec<u8>, label: &str) {
@@ -29,60 +29,39 @@ fn append_generated_g2_side(bytes: &mut Vec<u8>, label: &str) {
 }
 
 pub(crate) fn synthetic_g2_blend_spl_sur_smbh(name: &str, full: bool) -> Vec<u8> {
-    let mut bytes = synthetic_mixed_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let old = &records[9];
-    let mut surface = Vec::new();
-    t_subident(&mut surface, "spline");
-    t_ident(&mut surface, "surface");
-    t_ref(&mut surface, -1);
-    t_long(&mut surface, -1);
-    t_ref(&mut surface, -1);
-    surface.push(0x0f);
-    t_ident(&mut surface, name);
-    append_generated_g2_side(&mut surface, "first");
-    surface.push(0x15);
-    surface.extend_from_slice(&(if full { 11i64 } else { 12i64 }).to_le_bytes());
-    if full {
-        surface.extend_from_slice(&generated_surface_block());
-        t_dbl(&mut surface, 0.002);
-    } else {
-        for value in 1..=9 {
-            t_dbl(&mut surface, f64::from(value));
+    mixed_smbh_with_spline_surface(name, |surface| {
+        append_generated_g2_side(surface, "first");
+        surface.push(0x15);
+        surface.extend_from_slice(&(if full { 11i64 } else { 12i64 }).to_le_bytes());
+        if full {
+            surface.extend_from_slice(&generated_surface_block());
+            t_dbl(surface, 0.002);
+        } else {
+            for value in 1..=9 {
+                t_dbl(surface, f64::from(value));
+            }
+            t_dbl(surface, 0.003);
+            t_long(surface, 44);
+            surface.extend_from_slice(&generated_pcurve_block());
         }
-        t_dbl(&mut surface, 0.003);
-        t_long(&mut surface, 44);
-        surface.extend_from_slice(&generated_pcurve_block());
-    }
-    append_generated_g2_side(&mut surface, "second");
-    surface.extend_from_slice(&generated_surface_block());
-    surface.extend_from_slice(&generated_curve_block());
-    t_dbl(&mut surface, -0.5);
-    t_dbl(&mut surface, 1.5);
-    t_long(&mut surface, 8);
-    for value in [-1.0, 2.0, -3.0, 4.0, 0.1, 0.2, 0.3, 0.4] {
-        t_dbl(&mut surface, value);
-    }
-    surface.extend_from_slice(&generated_surface_block());
-    t_dbl(&mut surface, 0.0095);
-    t_long(&mut surface, 1);
-    t_dbl(&mut surface, 0.25);
-    t_long(&mut surface, 0);
-    t_long(&mut surface, 2);
-    t_dbl(&mut surface, 0.5);
-    t_dbl(&mut surface, 0.75);
-    surface.push(0x10);
-    t_end(&mut surface);
-    bytes.splice(old.offset..old.offset + old.len, surface);
-    bytes
+        append_generated_g2_side(surface, "second");
+        surface.extend_from_slice(&generated_surface_block());
+        surface.extend_from_slice(&generated_curve_block());
+        t_dbl(surface, -0.5);
+        t_dbl(surface, 1.5);
+        t_long(surface, 8);
+        for value in [-1.0, 2.0, -3.0, 4.0, 0.1, 0.2, 0.3, 0.4] {
+            t_dbl(surface, value);
+        }
+        surface.extend_from_slice(&generated_surface_block());
+        t_dbl(surface, 0.0095);
+        t_long(surface, 1);
+        t_dbl(surface, 0.25);
+        t_long(surface, 0);
+        t_long(surface, 2);
+        t_dbl(surface, 0.5);
+        t_dbl(surface, 0.75);
+    })
 }
 
 pub(crate) fn synthetic_rational_cyl_spl_sur_smbh() -> Vec<u8> {
@@ -98,15 +77,7 @@ pub(crate) fn synthetic_rational_cyl_spl_sur_smbh() -> Vec<u8> {
 
 pub(crate) fn synthetic_ref_cyl_spl_sur_smbh() -> Vec<u8> {
     let mut bytes = synthetic_cyl_spl_sur_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let asmheader = &records[0];
     let surface = &records[9];
     let marker = b"\x0f\x0d\x0bcyl_spl_sur";
@@ -130,15 +101,7 @@ pub(crate) fn synthetic_ref_cyl_spl_sur_smbh() -> Vec<u8> {
 
 pub(crate) fn synthetic_revision_ref_directrix_cyl_spl_sur_smbh() -> Vec<u8> {
     let mut bytes = synthetic_versioned_cyl_spl_sur_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let asmheader = &records[0];
 
     let mut target = Vec::new();
@@ -163,66 +126,20 @@ pub(crate) fn synthetic_revision_ref_directrix_cyl_spl_sur_smbh() -> Vec<u8> {
 }
 
 pub(crate) fn synthetic_rb_blend_spl_sur_smbh() -> Vec<u8> {
-    let mut bytes = synthetic_mixed_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let old = &records[9];
-
-    let mut surface = Vec::new();
-    t_subident(&mut surface, "spline");
-    t_ident(&mut surface, "surface");
-    t_ref(&mut surface, -1);
-    t_long(&mut surface, -1);
-    t_ref(&mut surface, -1);
-    surface.push(0x0f);
-    t_ident(&mut surface, "rb_blend_spl_sur");
-    push_u8_string(&mut surface, "blend_support_surface");
-    t_subident(&mut surface, "plane");
-    surface.extend_from_slice(&generated_surface_block());
-    push_u8_string(&mut surface, "blend_support_surface");
-    t_subident(&mut surface, "sphere");
-    surface.extend_from_slice(&generated_surface_block());
-    surface.extend_from_slice(&generated_curve_block());
-    t_dbl(&mut surface, -0.3);
-    t_dbl(&mut surface, -0.3);
-    push_tagged_i64(&mut surface, 0x15, -1);
-    surface.extend_from_slice(&generated_surface_block());
-    t_dbl(&mut surface, 0.001);
-    surface.push(0x10);
-    t_end(&mut surface);
-    bytes.splice(old.offset..old.offset + old.len, surface);
-    bytes
-}
-
-fn append_generated_rolling_ball_side(bytes: &mut Vec<u8>, label: &str, x: f64) {
-    push_u8_string(
-        bytes,
-        if label == "left" {
-            "blend_support_surface"
-        } else {
-            "blend_support_curve"
-        },
-    );
-    t_ident(bytes, "plane");
-    t_pos(bytes, [x, 0.0, 0.0]);
-    t_vec(bytes, [0.0, 0.0, 1.0]);
-    t_vec(bytes, [1.0, 0.0, 0.0]);
-    bytes.push(0x0b);
-    bytes.extend_from_slice(&[0x0b; 4]);
-    bytes.extend_from_slice(&generated_curve_block());
-    bytes.extend_from_slice(&[0x0b, 0x0b]);
-    bytes.extend_from_slice(&generated_pcurve_block());
-    t_pos(bytes, [x, 2.0, 3.0]);
-    t_ident(bytes, "nullbs");
-    t_long(bytes, if label == "left" { 3 } else { 4 });
-    t_ident(bytes, "nullbs");
+    mixed_smbh_with_spline_surface("rb_blend_spl_sur", |surface| {
+        push_u8_string(surface, "blend_support_surface");
+        t_subident(surface, "plane");
+        surface.extend_from_slice(&generated_surface_block());
+        push_u8_string(surface, "blend_support_surface");
+        t_subident(surface, "sphere");
+        surface.extend_from_slice(&generated_surface_block());
+        surface.extend_from_slice(&generated_curve_block());
+        t_dbl(surface, -0.3);
+        t_dbl(surface, -0.3);
+        push_tagged_i64(surface, 0x15, -1);
+        surface.extend_from_slice(&generated_surface_block());
+        t_dbl(surface, 0.001);
+    })
 }
 
 pub(crate) fn synthetic_full_rolling_ball_smbh(name: &str) -> Vec<u8> {
@@ -230,81 +147,58 @@ pub(crate) fn synthetic_full_rolling_ball_smbh(name: &str) -> Vec<u8> {
 }
 
 pub(crate) fn synthetic_full_rolling_ball_with_tail_smbh(name: &str, tail_form: i64) -> Vec<u8> {
-    let mut bytes = synthetic_mixed_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let old = &records[9];
-    let mut surface = Vec::new();
-    t_subident(&mut surface, "spline");
-    t_ident(&mut surface, "surface");
-    t_ref(&mut surface, -1);
-    t_long(&mut surface, -1);
-    t_ref(&mut surface, -1);
-    surface.push(0x0f);
-    t_ident(&mut surface, name);
-    t_long(&mut surface, 22507);
-    append_generated_rolling_ball_side(&mut surface, "left", 1.0);
-    append_generated_rolling_ball_side(&mut surface, "right", 4.0);
-    surface.extend_from_slice(&generated_curve_block());
-    surface.extend_from_slice(&[0x0b, 0x0b]);
-    for value in [-0.3, -0.6] {
-        t_dbl(&mut surface, value);
-    }
-    surface.push(0x15);
-    surface.extend_from_slice(&(-1i64).to_le_bytes());
-    for value in [-1.0, 2.0] {
-        surface.push(0x0a);
-        t_dbl(&mut surface, value);
-    }
-    surface.push(0x0b);
-    surface.push(0x0b);
-    t_long(&mut surface, 1);
-    for value in [0.1, 0.2] {
-        t_dbl(&mut surface, value);
-    }
-    t_long(&mut surface, 17);
-    append_revision_surface_tail_head(&mut surface, tail_form, 0.004);
-    append_revision_surface_tail_discontinuities(&mut surface);
-    if matches!(name, "sss_blend_spl_sur" | "sssblndsur") {
-        push_u8_string(&mut surface, "third");
-        t_ident(&mut surface, "plane");
-        t_pos(&mut surface, [0.0, 0.0, 1.0]);
-        t_vec(&mut surface, [0.0, 1.0, 0.0]);
-        t_vec(&mut surface, [1.0, 0.0, 0.0]);
-        surface.push(0x0b);
+    mixed_smbh_with_spline_surface(name, |surface| {
+        t_long(surface, 22507);
+        append_generated_blend_side(surface, "blend_support_surface", 1.0, 3);
+        append_generated_blend_side(surface, "blend_support_curve", 4.0, 4);
         surface.extend_from_slice(&generated_curve_block());
-        t_ident(&mut surface, "nullbs");
-        t_vec(&mut surface, [0.0, 1.0, 0.0]);
-        surface.extend_from_slice(&generated_pcurve_block());
-        t_long(&mut surface, 23);
-        t_ident(&mut surface, "nullbs");
+        surface.extend_from_slice(&[0x0b, 0x0b]);
+        for value in [-0.3, -0.6] {
+            t_dbl(surface, value);
+        }
+        surface.push(0x15);
+        surface.extend_from_slice(&(-1i64).to_le_bytes());
+        for value in [-1.0, 2.0] {
+            surface.push(0x0a);
+            t_dbl(surface, value);
+        }
         surface.push(0x0b);
-    }
-    for value in [11, 12, 13] {
-        t_long(&mut surface, value);
-    }
-    surface.push(0x10);
-    t_end(&mut surface);
-    bytes.splice(old.offset..old.offset + old.len, surface);
-    bytes
+        surface.push(0x0b);
+        t_long(surface, 1);
+        for value in [0.1, 0.2] {
+            t_dbl(surface, value);
+        }
+        t_long(surface, 17);
+        append_revision_surface_tail_head(surface, tail_form, 0.004);
+        append_revision_surface_tail_discontinuities(surface);
+        if matches!(name, "sss_blend_spl_sur" | "sssblndsur") {
+            push_u8_string(surface, "third");
+            t_ident(surface, "plane");
+            t_pos(surface, [0.0, 0.0, 1.0]);
+            t_vec(surface, [0.0, 1.0, 0.0]);
+            t_vec(surface, [1.0, 0.0, 0.0]);
+            surface.push(0x0b);
+            surface.extend_from_slice(&generated_curve_block());
+            t_ident(surface, "nullbs");
+            t_vec(surface, [0.0, 1.0, 0.0]);
+            surface.extend_from_slice(&generated_pcurve_block());
+            t_long(surface, 23);
+            t_ident(surface, "nullbs");
+            surface.push(0x0b);
+        }
+        for value in [11, 12, 13] {
+            t_long(surface, value);
+        }
+    })
 }
 
-pub(crate) fn append_generated_variable_blend_side(bytes: &mut Vec<u8>, label: &str, x: f64) {
-    push_u8_string(
-        bytes,
-        if label == "left" {
-            "blend_support_surface"
-        } else {
-            "blendsupcur"
-        },
-    );
+pub(crate) fn append_generated_blend_side(
+    bytes: &mut Vec<u8>,
+    support: &str,
+    x: f64,
+    side_form: i64,
+) {
+    push_u8_string(bytes, support);
     t_ident(bytes, "plane");
     t_pos(bytes, [x, 0.0, 0.0]);
     t_vec(bytes, [0.0, 0.0, 1.0]);
@@ -316,7 +210,7 @@ pub(crate) fn append_generated_variable_blend_side(bytes: &mut Vec<u8>, label: &
     bytes.extend_from_slice(&generated_pcurve_block());
     t_pos(bytes, [x, 2.0, 3.0]);
     t_ident(bytes, "nullbs");
-    t_long(bytes, if label == "left" { 0 } else { 5 });
+    t_long(bytes, side_form);
     t_ident(bytes, "nullbs");
 }
 
@@ -488,115 +382,82 @@ fn synthetic_variable_blend_smbh_inner(
     tail_form: i64,
     shape_prefix: i64,
 ) -> Vec<u8> {
-    let mut bytes = synthetic_mixed_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let old = &records[9];
-    let mut surface = Vec::new();
-    t_subident(&mut surface, "spline");
-    t_ident(&mut surface, "surface");
-    t_ref(&mut surface, -1);
-    t_long(&mut surface, -1);
-    t_ref(&mut surface, -1);
-    surface.push(0x0f);
-    t_ident(&mut surface, name);
-    t_long(&mut surface, 23100);
-    append_generated_variable_blend_side(&mut surface, "left", 1.0);
-    append_generated_variable_blend_side(&mut surface, "right", 4.0);
-    surface.extend_from_slice(&generated_curve_block());
-    surface.extend_from_slice(&[0x0b, 0x0b]);
-    t_dbl(&mut surface, -0.2);
-    t_dbl(&mut surface, 0.4);
-    surface.push(0x15);
-    surface.extend_from_slice(&i64::from(two_radii).to_le_bytes());
-    match first_value {
-        FirstRadiusLaw::Interp => append_generated_variable_blend_interp_value(&mut surface),
-        FirstRadiusLaw::EdgeOffset => {
-            append_generated_variable_blend_edge_offset_value(&mut surface, [0.25, 0.75], 1.5);
-        }
-        FirstRadiusLaw::TwoEnds => {
-            append_generated_variable_blend_value(&mut surface, [0.25, 0.75], [1.5, 2.5]);
-        }
-    }
-    if !two_radii {
-        if let Some(selector) = cross_section_selector {
-            surface.push(0x15);
-            surface.extend_from_slice(&selector.to_le_bytes());
-            if matches!(selector, 1 | 7) {
-                t_dbl(&mut surface, 2.0);
-                t_dbl(&mut surface, 2.0);
+    mixed_smbh_with_spline_surface(name, |surface| {
+        t_long(surface, 23100);
+        append_generated_blend_side(surface, "blend_support_surface", 1.0, 0);
+        append_generated_blend_side(surface, "blendsupcur", 4.0, 5);
+        surface.extend_from_slice(&generated_curve_block());
+        surface.extend_from_slice(&[0x0b, 0x0b]);
+        t_dbl(surface, -0.2);
+        t_dbl(surface, 0.4);
+        surface.push(0x15);
+        surface.extend_from_slice(&i64::from(two_radii).to_le_bytes());
+        match first_value {
+            FirstRadiusLaw::Interp => append_generated_variable_blend_interp_value(surface),
+            FirstRadiusLaw::EdgeOffset => {
+                append_generated_variable_blend_edge_offset_value(surface, [0.25, 0.75], 1.5);
+            }
+            FirstRadiusLaw::TwoEnds => {
+                append_generated_variable_blend_value(surface, [0.25, 0.75], [1.5, 2.5]);
             }
         }
-    }
-    if two_radii {
-        append_generated_variable_blend_value(&mut surface, [0.1, 0.9], [3.5, 4.5]);
-        if let Some(selector) = cross_section_selector {
-            surface.push(0x15);
-            surface.extend_from_slice(&selector.to_le_bytes());
-            if selector == 3 {
-                surface.push(0x0a);
-                append_generated_variable_blend_value(&mut surface, [0.0, 1.0], [5.5, 6.5]);
+        if !two_radii {
+            if let Some(selector) = cross_section_selector {
+                surface.push(0x15);
+                surface.extend_from_slice(&selector.to_le_bytes());
+                if matches!(selector, 1 | 7) {
+                    t_dbl(surface, 2.0);
+                    t_dbl(surface, 2.0);
+                }
             }
         }
-    }
-    for value in [-1.0, 2.0] {
+        if two_radii {
+            append_generated_variable_blend_value(surface, [0.1, 0.9], [3.5, 4.5]);
+            if let Some(selector) = cross_section_selector {
+                surface.push(0x15);
+                surface.extend_from_slice(&selector.to_le_bytes());
+                if selector == 3 {
+                    surface.push(0x0a);
+                    append_generated_variable_blend_value(surface, [0.0, 1.0], [5.5, 6.5]);
+                }
+            }
+        }
+        for value in [-1.0, 2.0] {
+            surface.push(0x0a);
+            t_dbl(surface, value);
+        }
+        // Second interval `(T lo, F)`: a lower bound with an unbounded-above
+        // marker, or both bounds absent when `v_range` is `[None, None]`.
+        for bound in v_range {
+            match bound {
+                Some(value) => {
+                    surface.push(0x0a);
+                    t_dbl(surface, value);
+                }
+                None => surface.push(0x0b),
+            }
+        }
+        t_long(surface, shape_prefix);
+        t_dbl(surface, 0.125);
+        t_dbl(surface, 0.6);
+        t_long(surface, 12);
+        append_revision_surface_tail_head(surface, tail_form, 0.004);
+        append_generated_float_arrays(surface, [&[0.125], &[], &[0.25, 0.375], &[], &[0.5], &[]]);
         surface.push(0x0a);
-        t_dbl(&mut surface, value);
-    }
-    // Second interval `(T lo, F)`: a lower bound with an unbounded-above
-    // marker, or both bounds absent when `v_range` is `[None, None]`.
-    for bound in v_range {
-        match bound {
-            Some(value) => {
-                surface.push(0x0a);
-                t_dbl(&mut surface, value);
-            }
-            None => surface.push(0x0b),
+        for value in [31, 32, 33] {
+            t_long(surface, value);
         }
-    }
-    t_long(&mut surface, shape_prefix);
-    t_dbl(&mut surface, 0.125);
-    t_dbl(&mut surface, 0.6);
-    t_long(&mut surface, 12);
-    append_revision_surface_tail_head(&mut surface, tail_form, 0.004);
-    for values in [
-        &[0.125][..],
-        &[][..],
-        &[0.25, 0.375][..],
-        &[][..],
-        &[0.5][..],
-        &[][..],
-    ] {
-        t_long(&mut surface, i64::try_from(values.len()).unwrap());
-        for value in values {
-            t_dbl(&mut surface, *value);
-        }
-    }
-    surface.push(0x0a);
-    for value in [31, 32, 33] {
-        t_long(&mut surface, value);
-    }
-    surface.extend_from_slice(&generated_curve_block());
-    surface.extend_from_slice(&[0x0b, 0x0b]);
-    surface.push(0x0a);
-    surface.push(0x0b);
-    surface.push(0x0a);
-    t_dbl(&mut surface, 0.0);
-    surface.push(0x0a);
-    t_dbl(&mut surface, 1.0);
-    t_ident(&mut surface, "nullbs");
-    surface.extend_from_slice(&generated_curve_block());
-    surface.push(0x10);
-    t_end(&mut surface);
-    bytes.splice(old.offset..old.offset + old.len, surface);
-    bytes
+        surface.extend_from_slice(&generated_curve_block());
+        surface.extend_from_slice(&[0x0b, 0x0b]);
+        surface.push(0x0a);
+        surface.push(0x0b);
+        surface.push(0x0a);
+        t_dbl(surface, 0.0);
+        surface.push(0x0a);
+        t_dbl(surface, 1.0);
+        t_ident(surface, "nullbs");
+        surface.extend_from_slice(&generated_curve_block());
+    })
 }
 
 fn append_vertex_boundary_common(bytes: &mut Vec<u8>, kind: &str, x: f64) {
@@ -609,65 +470,44 @@ fn append_vertex_boundary_common(bytes: &mut Vec<u8>, kind: &str, x: f64) {
 }
 
 pub(crate) fn synthetic_vertex_blend_smbh(name: &str) -> Vec<u8> {
-    let mut bytes = synthetic_mixed_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let old = &records[9];
-    let mut surface = Vec::new();
-    t_subident(&mut surface, "spline");
-    t_ident(&mut surface, "surface");
-    t_ref(&mut surface, -1);
-    t_long(&mut surface, -1);
-    t_ref(&mut surface, -1);
-    surface.push(0x0f);
-    t_ident(&mut surface, name);
-    t_long(&mut surface, 4);
+    mixed_smbh_with_spline_surface(name, |surface| {
+        t_long(surface, 4);
 
-    append_vertex_boundary_common(&mut surface, "circle", 1.0);
-    surface.extend_from_slice(&generated_curve_block());
-    surface.push(0x15);
-    surface.extend_from_slice(&1i64.to_le_bytes());
-    t_pos(&mut surface, [2.0, 3.0, 4.0]);
-    t_dbl(&mut surface, 0.1);
-    t_dbl(&mut surface, 0.9);
-    surface.push(0x0b);
+        append_vertex_boundary_common(surface, "circle", 1.0);
+        surface.extend_from_slice(&generated_curve_block());
+        surface.push(0x15);
+        surface.extend_from_slice(&1i64.to_le_bytes());
+        t_pos(surface, [2.0, 3.0, 4.0]);
+        t_dbl(surface, 0.1);
+        t_dbl(surface, 0.9);
+        surface.push(0x0b);
 
-    append_vertex_boundary_common(&mut surface, "deg", 2.0);
-    t_pos(&mut surface, [5.0, 6.0, 7.0]);
-    t_vec(&mut surface, [1.0, 0.0, 0.0]);
-    t_vec(&mut surface, [0.0, 1.0, 0.0]);
+        append_vertex_boundary_common(surface, "deg", 2.0);
+        t_pos(surface, [5.0, 6.0, 7.0]);
+        t_vec(surface, [1.0, 0.0, 0.0]);
+        t_vec(surface, [0.0, 1.0, 0.0]);
 
-    append_vertex_boundary_common(&mut surface, "pcurve", 3.0);
-    t_ident(&mut surface, "plane");
-    t_pos(&mut surface, [0.0, 0.0, 0.0]);
-    t_vec(&mut surface, [0.0, 0.0, 1.0]);
-    t_vec(&mut surface, [1.0, 0.0, 0.0]);
-    surface.push(0x0b);
-    surface.extend_from_slice(&generated_pcurve_block());
-    surface.push(0x0a);
-    t_dbl(&mut surface, 0.002);
+        append_vertex_boundary_common(surface, "pcurve", 3.0);
+        t_ident(surface, "plane");
+        t_pos(surface, [0.0, 0.0, 0.0]);
+        t_vec(surface, [0.0, 0.0, 1.0]);
+        t_vec(surface, [1.0, 0.0, 0.0]);
+        surface.push(0x0b);
+        surface.extend_from_slice(&generated_pcurve_block());
+        surface.push(0x0a);
+        t_dbl(surface, 0.002);
 
-    append_vertex_boundary_common(&mut surface, "plane", 4.0);
-    t_vec(&mut surface, [0.0, 0.0, 1.0]);
-    t_dbl(&mut surface, -0.5);
-    t_dbl(&mut surface, 1.5);
-    surface.extend_from_slice(&generated_curve_block());
+        append_vertex_boundary_common(surface, "plane", 4.0);
+        t_vec(surface, [0.0, 0.0, 1.0]);
+        t_dbl(surface, -0.5);
+        t_dbl(surface, 1.5);
+        surface.extend_from_slice(&generated_curve_block());
 
-    t_long(&mut surface, 17);
-    t_dbl(&mut surface, 0.003);
-    surface.extend_from_slice(&generated_surface_block());
-    t_dbl(&mut surface, 0.004);
-    surface.push(0x10);
-    t_end(&mut surface);
-    bytes.splice(old.offset..old.offset + old.len, surface);
-    bytes
+        t_long(surface, 17);
+        t_dbl(surface, 0.003);
+        surface.extend_from_slice(&generated_surface_block());
+        t_dbl(surface, 0.004);
+    })
 }
 
 pub(crate) fn synthetic_partial_rb_blend_spl_sur_smbh() -> Vec<u8> {

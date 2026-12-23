@@ -18,6 +18,13 @@ pub(super) struct DocumentHistories<'a> {
 }
 
 impl<'a> DocumentHistories<'a> {
+    pub(super) fn empty() -> Self {
+        Self {
+            runs: BTreeMap::new(),
+            finalized: BTreeSet::new(),
+        }
+    }
+
     pub(super) fn new(histories: &'a [AsmHistory]) -> Self {
         let mut runs = BTreeMap::<_, Vec<_>>::new();
         for run in histories

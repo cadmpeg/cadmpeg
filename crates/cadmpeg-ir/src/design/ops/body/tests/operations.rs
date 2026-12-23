@@ -7,12 +7,9 @@ use std::collections::BTreeMap;
 use cadmpeg_core::json;
 
 use super::joints::connectors;
-use super::{
-    angle, axis_construction, direction_construction, faces, frame_construction, id, length,
-    literal, options, ordered, parameter, plane_construction, point_construction, refuses,
-    settings, text, to_value, unread, Report,
-};
+use super::{faces, options, ordered, settings};
 use crate::design::dimension::Dimension;
+use crate::design::names::NameKind;
 use crate::design::ops::body::{
     BodyMate, Combine, DeleteBodies, DeleteFaces, ExternalDocument, Extract, Flex, FlexKind, Graft,
     Heal, Kept, MoveFaces, NewComponent, PieceForm, ReplaceFaces, Retention, ReverseBodies,
@@ -20,11 +17,19 @@ use crate::design::ops::body::{
     TemplateInstance, TemplateParameter, ToolExtension, TransformBodies, TransformMode,
     TransformStep, Transformation,
 };
+use crate::design::ops::shared::tests::fixtures::{
+    angle, bound as parameter, id, length, lit as literal, text, unread,
+};
+use crate::design::ops::shared::tests::generated::{
+    axis_construction, direction_construction, frame_construction, plane_construction,
+    point_construction,
+};
 use crate::design::ops::shared::{Alignment, JointKind, Locus, ToolDisposition};
 use crate::design::ops::surface::ExtendMethod;
 use crate::design::options::{BooleanOp, ProjectionDirection};
 use crate::design::tests::arm_failures;
 use crate::scalar::{FiniteReal, NonNegativeLength, NonZeroReal, PositiveLength};
+use crate::test_support::round_trip::{refuses, to_value, Report};
 use crate::transform::Transform;
 
 fn non_zero(value: f64) -> NonZeroReal {
@@ -188,7 +193,7 @@ fn list_kept() -> Vec<Kept<Vec<Option<Dimension<bool>>>>> {
 
 fn split_tools() -> Vec<SplitTool> {
     vec![
-        SplitTool::Plane(Box::new(plane_construction())),
+        SplitTool::Plane(Box::new(plane_construction(NameKind::Face))),
         SplitTool::Geometry {
             tools: faces(41),
             extend: None,
@@ -197,7 +202,7 @@ fn split_tools() -> Vec<SplitTool> {
             tools: faces(41),
             extend: tool_extensions().pop(),
         },
-        SplitTool::Silhouette(Box::new(direction_construction())),
+        SplitTool::Silhouette(Box::new(direction_construction(NameKind::Face))),
     ]
 }
 
@@ -216,7 +221,7 @@ fn split_methods() -> Vec<SplitMethod> {
         SplitMethod::Intersect,
         SplitMethod::Project(Box::new(ProjectionDirection::SurfaceNormal)),
         SplitMethod::Project(Box::new(ProjectionDirection::Along(
-            direction_construction(),
+            direction_construction(NameKind::Face),
         ))),
     ]
 }
@@ -327,7 +332,7 @@ fn scale_factors() -> Vec<ScaleFactors> {
                 Some(parameter(46)),
                 Some(literal(non_zero(-0.5))),
             ],
-            frame: Some(Box::new(frame_construction())),
+            frame: Some(Box::new(frame_construction(NameKind::Face))),
         },
         ScaleFactors::PerAxis {
             factors: [
@@ -361,11 +366,11 @@ pub(super) fn body_mates() -> Vec<BodyMate> {
 fn steps() -> Vec<TransformStep> {
     vec![
         TransformStep::Translate {
-            direction: direction_construction(),
+            direction: direction_construction(NameKind::Face),
             distance: Some(literal(length(5.0))),
         },
         TransformStep::Components {
-            frame: Some(frame_construction()),
+            frame: Some(frame_construction(NameKind::Face)),
             delta: [
                 Some(literal(length(1.0))),
                 Some(parameter(47)),
@@ -381,16 +386,16 @@ fn steps() -> Vec<TransformStep> {
             ],
         },
         TransformStep::PointToPoint {
-            from: point_construction(),
-            to: point_construction(),
+            from: point_construction(NameKind::Face),
+            to: point_construction(NameKind::Face),
         },
         TransformStep::Rotate {
-            axis: axis_construction(),
+            axis: axis_construction(NameKind::Face),
             angle: Some(literal(angle(0.25))),
         },
         TransformStep::FrameToFrame {
-            from: frame_construction(),
-            to: frame_construction(),
+            from: frame_construction(NameKind::Face),
+            to: frame_construction(NameKind::Face),
         },
         TransformStep::Scale {
             center: Some(Locus::Centroid),
@@ -565,7 +570,7 @@ fn flexes() -> Vec<Flex> {
     vec![
         Flex {
             bodies: faces(58),
-            frame: frame_construction(),
+            frame: frame_construction(NameKind::Face),
             trims: [
                 Some(literal(NonNegativeLength::new(0.0).unwrap())),
                 Some(parameter(59)),
@@ -576,7 +581,7 @@ fn flexes() -> Vec<Flex> {
         },
         Flex {
             bodies: faces(58),
-            frame: frame_construction(),
+            frame: frame_construction(NameKind::Face),
             trims: [None, None],
             kind: flex_kinds().remove(2),
             native_options: BTreeMap::new(),
@@ -727,7 +732,7 @@ fn a_split_tool_states_its_extension_and_its_silhouette() {
     old.insert("kind".to_owned(), json!("geometry"));
     refuses::<SplitTool>(&serde_json::Value::Object(old).to_string());
     let silhouette = to_value(&split_tools().remove(3));
-    let mut direction = to_value(&direction_construction());
+    let mut direction = to_value(&direction_construction(NameKind::Face));
     direction
         .as_object_mut()
         .unwrap()

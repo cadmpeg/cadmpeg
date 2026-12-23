@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product records the decoder states as far as it reads them (§3.3).
 
-use super::{decode_document, gives_up, occurrence, owned_suffixes, product_node};
+use super::{decode_product, gives_up, occurrence, owned_suffixes, product_node};
 use crate::test_support::test_archive::assert_valid_document;
 use cadmpeg_test_support::assembly;
 
@@ -14,7 +14,7 @@ fn a_link_group_shows_an_object_a_part_holds_again_at_its_own_placement() {
  <Object name="Folder"><Properties Count="2"><Property name="ElementList" type="App::PropertyLinkList"><LinkList count="1"><Link value="Member"/></LinkList></Property><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="7" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
  <Object name="Member"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="1" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let result = decode_document(document);
+    let result = decode_product(document);
     assert!(!result
         .report()
         .losses
@@ -54,7 +54,7 @@ fn a_part_with_an_unreadable_member_list_keeps_its_placement_and_occurrence() {
  <Object name="Member"><Properties Count="0"/></Object>
 </ObjectData></Document>"#
         );
-        let result = decode_document(&document);
+        let result = decode_product(&document);
         assert!(gives_up(&result, "Holder", "Group"), "{group}");
         assert!(
             result.report().losses.iter().any(|loss| loss
@@ -82,7 +82,7 @@ fn a_placement_give_up_names_the_occurrences_left_with_no_transform() {
  <Object name="Prototype"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="NaN"/></Property></Properties></Object>
  <Object name="Follower"><Properties Count="3"><Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Prototype"/></Property><Property name="LinkTransform" type="App::PropertyBool"><Bool value="true"/></Property><Property name="LinkPlacement" type="App::PropertyPlacement"><PropertyPlacement Px="2" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let result = decode_document(document);
+    let result = decode_product(document);
     for (object, occurrences) in [
         (
             "Holder",
@@ -134,7 +134,7 @@ fn a_nested_link_cycle_gives_up_only_the_links_in_it() {
         link("First", "Second"),
         link("Second", "First"),
     );
-    let result = decode_document(&document);
+    let result = decode_product(&document);
     let given_up = |name: &str| {
         result
             .report()
@@ -183,7 +183,7 @@ fn a_link_cycle_is_given_up_whatever_the_placements_on_it_hold() {
         link("First", "Second", "1"),
         link("Second", "First", "NaN"),
     );
-    let result = decode_document(&document);
+    let result = decode_product(&document);
     let given_up = |name: &str| {
         result
             .report()
@@ -214,7 +214,7 @@ fn native_validation_keeps_membership_cycles_when_it_omits_followed_edges() {
         link("First", "Second"),
         link("Second", "First"),
     );
-    let result = decode_document(&document);
+    let result = decode_product(&document);
     assert_eq!(
         crate::test_support::validate_native(result.ir())
             .iter()
@@ -255,7 +255,7 @@ fn an_object_a_body_holds_has_no_occurrence_of_a_part_that_lists_it_later() {
  <Object name="Holder"><Properties Count="2"><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Member"/></LinkList></Property><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="9" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
  <Object name="Member"><Properties Count="1"><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="3" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let result = decode_document(document);
+    let result = decode_product(document);
     assert!(!result
         .ir()
         .model
@@ -303,7 +303,7 @@ fn a_body_held_link_does_not_take_an_ordinal_from_the_part_that_lists_it() {
  <Object name="Held"><Properties Count="0"/></Object>
  <Object name="Member"><Properties Count="0"/></Object>
 </ObjectData></Document>"#;
-    let result = decode_document(document);
+    let result = decode_product(document);
     assert_eq!(
         owned_suffixes(result.ir(), "#Part:definition"),
         ["#Member:container"]
@@ -350,7 +350,7 @@ fn a_link_with_an_unreadable_prototype_keeps_its_elements_under_it() {
         element("First", 1),
         element("Second", 2),
     );
-    let result = decode_document(&document);
+    let result = decode_product(&document);
     let messages = result
         .report()
         .losses
@@ -429,7 +429,7 @@ fn a_link_with_an_unreadable_element_list_is_given_up_with_its_elements() {
  <Object name="Owned"><Properties Count="1"><Property name="_LinkOwner" type="App::PropertyInteger"><Integer value="2"/></Property></Properties></Object>
  <Object name="Holder"><Properties Count="1"><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Array"/></LinkList></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let result = decode_document(document);
+    let result = decode_product(document);
     for name in ["Array", "Listed", "Owned"] {
         assert!(product_node(&result, name).is_none(), "{name}");
     }
@@ -502,7 +502,7 @@ fn a_miscounted_array_list_gives_up_its_elements_and_keeps_a_dependent_link() {
   <Property name="LinkTransform" type="App::PropertyBool"><Bool value="true"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = decode_document(document);
+    let result = decode_product(document);
     let occurrence = occurrence(&result, "#Dependent:instance");
     assert_eq!(occurrence.transform, None);
     assert_eq!(
@@ -561,7 +561,7 @@ fn a_link_with_an_unreadable_copy_on_change_source_keeps_its_occurrence() {
   <Property name="LinkCopyOnChangeSource" type="App::PropertyLink"><Link value="Prototype"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = decode_document(document);
+    let result = decode_product(document);
     let messages = result
         .report()
         .losses
@@ -621,7 +621,7 @@ fn a_member_list_give_up_names_eight_objects_and_counts_the_rest() {
  {data}
 </ObjectData></Document>"#
     );
-    let result = decode_document(&document);
+    let result = decode_product(&document);
     let named = names[..8]
         .iter()
         .map(|name| format!("fcstd:native:object#{name}"))
