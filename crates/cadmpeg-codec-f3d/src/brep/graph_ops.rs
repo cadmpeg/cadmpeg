@@ -360,7 +360,7 @@ impl Brep {
         namespace: &str,
     ) -> Result<(), CodecError> {
         let qualifier = Qualifier::new(format, namespace);
-        let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
+        let mut map = qualifier.identity_map(namespace);
         let source = std::mem::take(self);
         let rewritten = source.rewrite_identities(ctx, &mut map);
         map.finish()?;
@@ -400,7 +400,7 @@ impl Brep {
         }
         if let Some(namespace) = namespace {
             let qualifier = Qualifier::new(ID_FORMAT, namespace);
-            let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
+            let mut map = qualifier.identity_map(namespace);
             let rewritten = withheld.rewrite_identities(ctx, &mut map);
             map.finish()?;
             withheld = rewritten?;
@@ -440,6 +440,14 @@ impl Qualifier {
         id.push_str(&self.qualified);
         id.push_str(suffix);
         id
+    }
+
+    pub(crate) fn identity_map<'a>(&'a self, namespace: &str) -> IdentityMap<'a> {
+        let inserted = format!("brep/{namespace}/");
+        IdentityMap::bijective_prefix(&self.format, &inserted, move |source: &str| {
+            Ok(self.id(source))
+        })
+        .unwrap_or_else(|| IdentityMap::new(move |source: &str| Ok(self.id(source))))
     }
 }
 

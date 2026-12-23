@@ -104,6 +104,14 @@ impl BijectivePrefix {
         out.push_str(suffix);
         Some(out)
     }
+
+    fn apply_identity(&self, source: &crate::ids::Identity) -> Option<crate::ids::Identity> {
+        let suffix = source.as_str().strip_prefix(&self.format_prefix)?;
+        Some(crate::ids::Identity::join_admitted(
+            &self.target_prefix,
+            suffix,
+        ))
+    }
 }
 
 /// One injective identity mapping and its cache.
@@ -257,6 +265,21 @@ impl<'ctx> IdentityMap<'ctx> {
         true
     }
 
+    fn rewrite_known_identity(
+        &mut self,
+        source: &crate::ids::Identity,
+    ) -> Result<crate::ids::Identity, CodecError> {
+        if let Some(limit) = self.resource_refusal {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        if let Some(bijective) = &self.bijective {
+            if let Some(target) = bijective.apply_identity(source) {
+                return Ok(target);
+            }
+        }
+        self.identity_value(source.as_str())
+    }
+
     fn replace_identity(&mut self, source: &str) -> Result<crate::ids::Identity, CodecError> {
         if let Some(limit) = self.resource_refusal {
             return Err(CodecError::ResourceLimit(limit));
@@ -320,7 +343,7 @@ impl RewriteIdentities for crate::ids::Identity {
         _ctx: &DecodeContext<'_>,
         map: &mut IdentityMap<'_>,
     ) -> Result<Self, CodecError> {
-        map.identity_value(self.as_str())
+        map.rewrite_known_identity(&self)
     }
 }
 
