@@ -7,6 +7,7 @@ use crate::resolved_features::endpoints::extended_selector44_indexed_line;
 use crate::resolved_features::endpoints::extended_terminal_profile_line;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::SKETCH_MARKER;
+use crate::test_support::sketch_records::{lane_marker, marker_payload};
 
 #[test]
 fn current_referenced_compact_line_uses_complete_one_based_marker_roster() {
@@ -36,16 +37,7 @@ fn current_referenced_compact_line_uses_complete_one_based_marker_roster() {
     payload[curve_offset + 104..].copy_from_slice(SKETCH_MARKER);
 
     let marker = |id: &str, offset, kind, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            crate::records::SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("sketch".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "sketch", 0, offset, kind, coordinates_m)
     };
     let entities = [
         marker("first", 0, SketchInputKind::Point, Some([1.0, 2.0])),
@@ -157,10 +149,7 @@ fn current_referenced_compact_line_uses_complete_one_based_marker_roster() {
 
 #[test]
 fn extended_terminal_profile_record_is_a_line() {
-    let mut payload = vec![0; 170];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 170);
     payload[23..31].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
     payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());

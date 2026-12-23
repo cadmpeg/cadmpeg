@@ -592,8 +592,21 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn multiple_exteriors_remain_unclassified() -> Result<(), CodecError> {
+    /// The classification of one region of the two shells 3 and 4, which the
+    /// evidence gives `roles`: the classified region, what stays unresolved,
+    /// and the region and shell identities.
+    #[allow(clippy::type_complexity)]
+    fn classify_two_shells(
+        roles: [Option<ShellRole>; 2],
+    ) -> Result<
+        (
+            Region,
+            Vec<(RegionId, Vec<(ShellId, ShellRole)>)>,
+            RegionId,
+            Vec<ShellId>,
+        ),
+        CodecError,
+    > {
         let scope = XtIdScope::new("sldprt", "s0")?;
         let region = scope.id_from_display_kind::<RegionId>("region", 1)?;
         let body = scope.id_from_display_kind("body", 2)?;
@@ -605,15 +618,19 @@ mod tests {
         let evidence = HashMap::from([(
             1,
             ShellEvidence {
-                shells: vec![
-                    (3, Some(ShellRole::Exterior)),
-                    (4, Some(ShellRole::Exterior)),
-                ],
+                shells: vec![(3, roles[0]), (4, roles[1])],
                 complete: true,
             },
         )]);
         let unresolved =
             classify_native_shells(&mut regions, &evidence, &scope, "region", "shell")?;
+        Ok((regions.remove(0), unresolved, region, shells))
+    }
+
+    #[test]
+    fn multiple_exteriors_remain_unclassified() -> Result<(), CodecError> {
+        let (classified, unresolved, region, shells) =
+            classify_two_shells([Some(ShellRole::Exterior), Some(ShellRole::Exterior)])?;
         assert_eq!(
             unresolved,
             vec![(
@@ -625,7 +642,7 @@ mod tests {
             )]
         );
         assert_eq!(
-            regions[0].unstated,
+            classified.unstated,
             Some(RegionUnstated::Unclassified { shells })
         );
         Ok(())
@@ -633,26 +650,10 @@ mod tests {
 
     #[test]
     fn unknown_roles_are_reported() -> Result<(), CodecError> {
-        let scope = XtIdScope::new("sldprt", "s0")?;
-        let region = scope.id_from_display_kind::<RegionId>("region", 1)?;
-        let body = scope.id_from_display_kind("body", 2)?;
-        let shells = [3, 4]
-            .map(|key| scope.id_from_display_kind::<ShellId>("shell", key))
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut regions = vec![Region::new(region.clone(), body, shells.clone())];
-        let evidence = HashMap::from([(
-            1,
-            ShellEvidence {
-                shells: vec![(3, None), (4, None)],
-                complete: true,
-            },
-        )]);
-        let unresolved =
-            classify_native_shells(&mut regions, &evidence, &scope, "region", "shell")?;
+        let (classified, unresolved, region, shells) = classify_two_shells([None, None])?;
         assert_eq!(unresolved, vec![(region, Vec::new())]);
         assert_eq!(
-            regions[0].unstated,
+            classified.unstated,
             Some(RegionUnstated::Unclassified { shells })
         );
         Ok(())

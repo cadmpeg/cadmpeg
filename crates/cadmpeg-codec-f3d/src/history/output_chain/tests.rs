@@ -2,6 +2,7 @@
 
 use super::OutputChain;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::test_support::history::delta_state;
 use std::collections::HashMap;
 
 /// A chain whose states hold the given body slots, newest first.
@@ -12,20 +13,13 @@ fn history_with_bodies(bodies: [&[i64]; 3]) -> AsmHistory {
         .map(|((state_id, node_index, next_ref), bodies)| {
             (
                 AsmDeltaState {
-                    id: format!("f3d:asm-delta-state#{state_id}"),
-                    parent: "f3d:asm-history#1".into(),
-                    byte_offset: 0,
-                    state_id,
-                    node_index,
                     next_ref,
-                    version_flag: 1,
-                    state_flag: 0,
-                    previous_ref: None,
-                    partner_ref: None,
-                    owner_ref: 0,
-                    bulletin_boards: Vec::new(),
-                    records: Vec::new(),
-                    transition: None,
+                    node_index,
+                    ..delta_state(
+                        format!("f3d:asm-delta-state#{state_id}"),
+                        "f3d:asm-history#1",
+                        state_id,
+                    )
                 },
                 Some(AsmHistoricalTopology {
                     bodies: bodies.to_vec(),

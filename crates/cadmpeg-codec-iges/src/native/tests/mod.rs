@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{code_count, decode, strict_rejection};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -9,7 +10,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::decode::DecodeReport;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::code_count;
 use crate::test_support::test_curves_and_surfaces::point_file;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::IgesCodec;
@@ -232,24 +232,17 @@ fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
 
     let mut strict = DecodeOptions::default();
     strict.strictness.pinned = true;
-    match IgesCodec
-        .decode(&mut Cursor::new(bytes.to_vec()), &strict)
-        .unwrap_err()
-    {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => {
-            assert!(
-                rejection.loss().code == overdeclared
-                    || rejection.loss().code == cadmpeg_ir::unknown::part::record_unreadable_kind(),
-                "{:#?}",
-                rejection.loss()
-            );
-            assert_eq!(
-                code_count(rejection.report(), IgesLossCode::ParameterCountOverdeclared),
-                1
-            );
-        }
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes.to_vec(), &strict);
+    assert!(
+        rejection.loss().code == overdeclared
+            || rejection.loss().code == cadmpeg_ir::unknown::part::record_unreadable_kind(),
+        "{:#?}",
+        rejection.loss()
+    );
+    assert_eq!(
+        code_count(rejection.report(), IgesLossCode::ParameterCountOverdeclared),
+        1
+    );
 }
 
 #[test]
@@ -280,23 +273,20 @@ fn every_admitted_entity_form_routes_to_a_typed_decoder_or_native_retention_loss
             {
                 forms.extend([5001, 9999]);
             }
-            forms.into_iter().map(move |form| OwnedTestEntity {
-                entity_type,
-                form,
-                label: format!("E{entity_type}"),
-                status: "00000000",
-                parameters: format!("{entity_type};"),
+            forms.into_iter().map(move |form| {
+                OwnedTestEntity::new(
+                    entity_type,
+                    form,
+                    format!("E{entity_type}"),
+                    "00000000",
+                    format!("{entity_type};"),
+                )
             })
         })
         .collect::<Vec<_>>();
     let bytes = owned_test_file(&entities);
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(bytes);
 
     let generic_fallthroughs = result
         .report()
@@ -340,14 +330,7 @@ fn every_admitted_entity_form_routes_to_a_typed_decoder_or_native_retention_loss
 fn decode_preserves_native_entities_and_graph() {
     let bytes = point_file();
 
-    let result = EditableDecodeResult::from(
-        IgesCodec
-            .decode(
-                &mut Cursor::new(bytes.as_slice()),
-                &DecodeOptions::default(),
-            )
-            .unwrap(),
-    );
+    let result = EditableDecodeResult::from(decode(bytes.clone()));
 
     assert_eq!(result.ir().source.as_ref().unwrap().format(), "iges");
     assert!(!crate::test_support::with_service_context(&[], |ctx| {
@@ -504,28 +487,23 @@ fn directory_id_serializes_identically_to_string_uri() {
 
     // Also exercise parallel NativeEntity + NativeDisplayAttributes (>= 512 entries).
     let mut entities = Vec::with_capacity(600);
-    entities.push(OwnedTestEntity {
-        entity_type: 406,
-        form: 15,
-        label: "NAME".into(),
-        status: "00010000",
-        parameters: "406,1,4HTEST;".into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        406,
+        15,
+        "NAME",
+        "00010000",
+        "406,1,4HTEST;",
+    ));
     for i in 1..600 {
-        entities.push(OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: format!("P{i}"),
-            status: "00000000",
-            parameters: "116,1,2,3,0,0,1,1;".into(),
-        });
+        entities.push(OwnedTestEntity::new(
+            116,
+            0,
+            format!("P{i}"),
+            "00000000",
+            "116,1,2,3,0,0,1,1;",
+        ));
     }
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(owned_test_file(&entities));
     let ns = decoded.ir().native.namespace_any("iges").unwrap();
     assert_eq!(ns.arenas()["entities"].len(), 600);
     assert_eq!(ns.arenas()["display_attributes"].len(), 600);

@@ -547,7 +547,7 @@ impl<'a, 'c> BodyStates<'a, 'c> {
             let content = self.ir.design.evaluations[eval_idx].content.as_ref()?;
             if !bodies.is_empty() {
                 for removed in &content.delta.removed {
-                    bodies.remove(record_ref_id(removed));
+                    bodies.remove(removed.id());
                 }
             }
             for body in &content.delta.records.bodies {
@@ -562,27 +562,6 @@ impl<'a, 'c> BodyStates<'a, 'c> {
         }
         self.cache_order.push_back(target_idx);
         Some(self.cached.entry(target_idx).or_insert(bodies))
-    }
-}
-
-fn record_ref_id(reference: &cadmpeg_ir::design::refs::RecordRef) -> &str {
-    use cadmpeg_ir::design::refs::RecordRef;
-    match reference {
-        RecordRef::Body(id) => id.as_str(),
-        RecordRef::Region(id) => id.as_str(),
-        RecordRef::Shell(id) => id.as_str(),
-        RecordRef::Face(id) => id.as_str(),
-        RecordRef::Loop(id) => id.as_str(),
-        RecordRef::Coedge(id) => id.as_str(),
-        RecordRef::Edge(id) => id.as_str(),
-        RecordRef::Vertex(id) => id.as_str(),
-        RecordRef::Point(id) => id.as_str(),
-        RecordRef::Surface(id) => id.as_str(),
-        RecordRef::Curve(id) => id.as_str(),
-        RecordRef::Subd(id) => id.as_str(),
-        RecordRef::Pcurve(id) => id.as_str(),
-        RecordRef::ProceduralSurface(id) => id.as_str(),
-        RecordRef::ProceduralCurve(id) => id.as_str(),
     }
 }
 

@@ -9,6 +9,7 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::dimension_frames::{
     contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
 };
+use crate::design::decode::sampled_fingerprint;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::history_records::fast_map::FastMap;
@@ -37,30 +38,17 @@ std::thread_local! {
 }
 
 fn recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
-    let mut hash = cadmpeg_core::decode::u64_from_index(recipes.len());
-    let last = recipes.len().checked_sub(1);
-    for idx in [
-        Some(0),
-        Some(recipes.len() / 4),
-        Some(recipes.len() / 2),
-        Some(recipes.len() * 3 / 4),
-        last,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if let Some(recipe) = recipes.get(idx) {
-            hash = hash.rotate_left(13) ^ recipe.byte_offset;
-            hash = hash.rotate_left(7) ^ cadmpeg_core::decode::u64_from_index(recipe.id.len());
-            if let Some(&first) = recipe.id.as_bytes().first() {
-                hash ^= u64::from(first);
-            }
-            if let Some(&last) = recipe.id.as_bytes().last() {
-                hash ^= u64::from(last) << 8;
-            }
+    sampled_fingerprint(recipes, |mut hash, recipe| {
+        hash = hash.rotate_left(13) ^ recipe.byte_offset;
+        hash = hash.rotate_left(7) ^ cadmpeg_core::decode::u64_from_index(recipe.id.len());
+        if let Some(&first) = recipe.id.as_bytes().first() {
+            hash ^= u64::from(first);
         }
-    }
-    hash
+        if let Some(&last) = recipe.id.as_bytes().last() {
+            hash ^= u64::from(last) << 8;
+        }
+        hash
+    })
 }
 
 fn with_recipe_index_cache<R>(

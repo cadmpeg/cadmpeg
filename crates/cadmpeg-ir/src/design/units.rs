@@ -270,6 +270,19 @@ impl Quantity {
         }
     }
 
+    /// The exponents of `self` plus `sign` times those of `other`; `None`
+    /// when an exponent overflows.
+    #[must_use]
+    pub fn combined(self, other: Self, sign: i8) -> Option<Self> {
+        let term = |a: i8, b: i8| a.checked_add(b.checked_mul(sign)?);
+        Some(Self::of(
+            term(self.length, other.length)?,
+            term(self.mass, other.mass)?,
+            term(self.angle, other.angle)?,
+            term(self.time, other.time)?,
+        ))
+    }
+
     /// The factor that converts a value of this quantity from a unit system
     /// of `millimetres`, `kilograms`, `radians`, and `seconds` per unit to
     /// the canonical units.

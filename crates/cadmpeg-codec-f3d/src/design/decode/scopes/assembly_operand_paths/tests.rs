@@ -50,6 +50,21 @@ fn write_reference(bytes: &mut [u8], at: usize, index: u32) {
     bytes[at + 1..at + 5].copy_from_slice(&index.to_le_bytes());
 }
 
+/// The wrapper (record 66) of the path record 65, then the next header.
+fn push_wrapper_and_next_header(bytes: &mut Vec<u8>, wrapper_class: [u8; 3]) {
+    let mut wrapper = vec![0; 37];
+    wrapper[0..4].copy_from_slice(&3_u32.to_le_bytes());
+    wrapper[4..7].copy_from_slice(&wrapper_class);
+    wrapper[7..11].copy_from_slice(&66_u32.to_le_bytes());
+    wrapper[21] = 1;
+    wrapper[22..26].copy_from_slice(&1_u32.to_le_bytes());
+    write_reference(&mut wrapper, 26, 65);
+    bytes.extend_from_slice(&wrapper);
+    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    bytes.extend_from_slice(b"396");
+    bytes.extend_from_slice(&67_u32.to_le_bytes());
+}
+
 fn envelope_bytes(scope_record_index: u32) -> Vec<u8> {
     let mut locator = vec![0; 190];
     locator[0..4].copy_from_slice(&3_u32.to_le_bytes());
@@ -65,17 +80,7 @@ fn envelope_bytes(scope_record_index: u32) -> Vec<u8> {
     locator[184..188].copy_from_slice(&2_u32.to_le_bytes());
     locator.extend_from_slice(&path_bytes());
 
-    let mut wrapper = vec![0; 37];
-    wrapper[0..4].copy_from_slice(&3_u32.to_le_bytes());
-    wrapper[4..7].copy_from_slice(b"382");
-    wrapper[7..11].copy_from_slice(&66_u32.to_le_bytes());
-    wrapper[21] = 1;
-    wrapper[22..26].copy_from_slice(&1_u32.to_le_bytes());
-    write_reference(&mut wrapper, 26, 65);
-    locator.extend_from_slice(&wrapper);
-    locator.extend_from_slice(&3_u32.to_le_bytes());
-    locator.extend_from_slice(b"396");
-    locator.extend_from_slice(&67_u32.to_le_bytes());
+    push_wrapper_and_next_header(&mut locator, *b"382");
     locator
 }
 
@@ -186,17 +191,7 @@ fn wide_envelope_bytes(scope_record_index: u32, transform: bool) -> Vec<u8> {
     locator[backlink + 22..backlink + 26].copy_from_slice(&2_u32.to_le_bytes());
     locator.extend_from_slice(&path_bytes());
 
-    let mut wrapper = vec![0; 37];
-    wrapper[0..4].copy_from_slice(&3_u32.to_le_bytes());
-    wrapper[4..7].copy_from_slice(b"341");
-    wrapper[7..11].copy_from_slice(&66_u32.to_le_bytes());
-    wrapper[21] = 1;
-    wrapper[22..26].copy_from_slice(&1_u32.to_le_bytes());
-    write_reference(&mut wrapper, 26, 65);
-    locator.extend_from_slice(&wrapper);
-    locator.extend_from_slice(&3_u32.to_le_bytes());
-    locator.extend_from_slice(b"396");
-    locator.extend_from_slice(&67_u32.to_le_bytes());
+    push_wrapper_and_next_header(&mut locator, *b"341");
     locator
 }
 
@@ -210,9 +205,7 @@ fn wide_scope_locator_is_admitted_by_its_record_type() {
     scope
         .try_edit(|draft| {
             draft.frame_length = 945;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let typed = std::collections::HashMap::from([(64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, 5))]);
@@ -422,9 +415,7 @@ fn wide_locator_path_continues_over_typed_records() {
     scope
         .try_edit(|draft| {
             draft.frame_length = 945;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let envelope = |continued: bool| {

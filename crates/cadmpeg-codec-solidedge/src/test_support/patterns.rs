@@ -67,6 +67,17 @@ pub(crate) struct PatternSpec<'a> {
     pub(crate) guid: bool,
 }
 
+/// Appends the 50-byte record that states the kind, counts and steps.
+pub(super) fn push_pattern_layout(object: &mut Vec<u8>, spec: &PatternSpec<'_>) {
+    let base = object.len();
+    object.resize(base + 50, 0);
+    object[base + 14..base + 18].copy_from_slice(&spec.kind.to_le_bytes());
+    object[base + 26..base + 30].copy_from_slice(&spec.counts[0].to_le_bytes());
+    object[base + 30..base + 34].copy_from_slice(&spec.counts[1].to_le_bytes());
+    object[base + 34..base + 42].copy_from_slice(&spec.steps[0].to_le_bytes());
+    object[base + 42..base + 50].copy_from_slice(&spec.steps[1].to_le_bytes());
+}
+
 /// The bytes after the frame of a `CLSID_JPattern2d` object that references
 /// `references` objects by triples.
 fn pattern_2d_body(spec: &PatternSpec<'_>) -> Vec<u8> {
@@ -80,13 +91,7 @@ fn pattern_2d_body(spec: &PatternSpec<'_>) -> Vec<u8> {
     if spec.guid {
         object.extend_from_slice(&PATTERN_GUID);
     }
-    let after = object.len();
-    object.resize(after + 50, 0);
-    object[after + 14..after + 18].copy_from_slice(&spec.kind.to_le_bytes());
-    object[after + 26..after + 30].copy_from_slice(&spec.counts[0].to_le_bytes());
-    object[after + 30..after + 34].copy_from_slice(&spec.counts[1].to_le_bytes());
-    object[after + 34..after + 42].copy_from_slice(&spec.steps[0].to_le_bytes());
-    object[after + 42..after + 50].copy_from_slice(&spec.steps[1].to_le_bytes());
+    push_pattern_layout(&mut object, spec);
     object.split_off(8)
 }
 

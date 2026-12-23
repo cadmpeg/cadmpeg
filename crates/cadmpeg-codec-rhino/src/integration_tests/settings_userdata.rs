@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Render-settings class-userdata retention contracts.
 
-use super::{assert_valid, decode};
+use super::{
+    assert_retained_table_record, assert_retained_without_unit_binding, assert_valid, decode,
+};
 use crate::chunks::ArchiveVersion;
 
 fn render_settings_record(archive: ArchiveVersion) -> Vec<u8> {
@@ -93,64 +95,25 @@ fn render_settings_userdata_future_payload_retains_complete_record() {
     let render_settings =
         &result.ir().native.namespace_any("rhino").unwrap().arenas()["render_settings"];
     assert_eq!(render_settings.len(), 1);
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000015-20008136-")
-        })
-        .map(|(_, record)| record)
-        .expect("render-settings userdata record is retained");
-    assert_eq!(retained.data(), Some(userdata.as_slice()));
+    assert_retained_table_record(
+        &result,
+        "rhino:opaque:record#10000015-20008136-",
+        &userdata,
+        "render-settings userdata record is retained",
+    );
     assert_valid(&result);
 }
 
 #[test]
 fn document_length_render_settings_are_retained_without_a_physical_binding() {
-    let archive = ArchiveVersion::V8;
     for unit in [Some(0), Some(255), None] {
-        let render = render_settings_record(archive);
-        let settings = unit
-            .map(|value| vec![crate::test_support::test_dump::units_record(archive, value)])
-            .unwrap_or_default();
-        let records = [settings, vec![render.clone()]].concat();
-        let bytes = crate::test_support::test_dump::minimal_document(
-            "80",
-            &[
-                crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
-                crate::test_support::test_dump::table(archive, 0x1000_0015, &records),
-                crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
-            ],
+        let result = assert_retained_without_unit_binding(
+            unit,
+            &render_settings_record(ArchiveVersion::V8),
+            "rhino:opaque:record#10000015-2000803d-",
+            &crate::loss::RhinoLossCode::PresentationRecordDropped.kind(),
         );
-        let result = decode(bytes);
         let namespace = result.ir().native.namespace_any("rhino").unwrap();
         assert!(namespace.arenas()["render_settings"].is_empty());
-        let retained = result
-            .source_fidelity()
-            .retained_records()
-            .iter()
-            .find(|(id, record)| {
-                id.as_str()
-                    .starts_with("rhino:opaque:record#10000015-2000803d-")
-                    && record.data() == Some(render.as_slice())
-            });
-        assert!(
-            retained.is_some(),
-            "unit {unit:?} render source was not retained"
-        );
-        let label = if unit == Some(0) {
-            "native"
-        } else {
-            "unavailable"
-        };
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == crate::loss::RhinoLossCode::PresentationRecordDropped.kind()
-                && loss
-                    .message
-                    .contains(&format!("no physical millimetre binding ({label})"))
-        }));
-        assert_valid(&result);
     }
 }

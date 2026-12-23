@@ -24,7 +24,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::body::{construction, input, Source, MM_PER_CM};
+use super::body::{input, Source, MM_PER_CM};
 use super::pattern::has_role;
 use super::{extrude, read, selections};
 use crate::design::feature_project::hole::{
@@ -115,7 +115,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     let mut hole = Hole {
         positions: positions(stored.point.as_ref(), source),
         start: start(stored.point.as_ref(), source),
-        direction: direction.map(|direction| construction(Vec::new(), Some(direction))),
+        direction: direction.map(|direction| Construction::new(Vec::new(), Some(direction))),
         shape,
         extent,
         standard,
@@ -246,7 +246,7 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
                 .into_iter()
                 .map(|point| {
                     let [x, y, z] = point.map(|value| value.get() * MM_PER_CM);
-                    Some(construction(
+                    Some(Construction::new(
                         Vec::new(),
                         Some(FinitePoint3::new(Point3::new(x, y, z))?),
                     ))

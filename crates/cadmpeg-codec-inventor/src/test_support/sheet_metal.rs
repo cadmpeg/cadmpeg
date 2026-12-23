@@ -6,8 +6,9 @@ use crate::feature::{
     PmDcFeaturePropertyKind as Kind, PmDcFeaturePropertyPayload,
     PmDcFeatureReferenceFamily as RefFamily,
 };
-use crate::pmdc::{PmDcListMetadata, PmDcReference as Reference, PmDcReferenceList};
+use crate::pmdc::{PmDcReference as Reference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
+use crate::test_support::reference_list::typed_list;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::{ids::IdentityKey, scalar::Length};
 
@@ -15,12 +16,7 @@ pub(crate) fn reference(index: u32) -> Reference {
     Reference::new(index, false).expect("reference")
 }
 pub(crate) fn list(indices: &[u32]) -> PmDcReferenceList {
-    PmDcReferenceList::new(
-        2,
-        (!indices.is_empty()).then_some(PmDcListMetadata::U32([1, 0])),
-        indices.iter().copied().map(reference).collect(),
-    )
-    .expect("list")
+    typed_list(2, 1, indices.iter().copied().map(reference).collect())
 }
 pub(crate) fn feature(ordinal: u32, slots: &[u32]) -> PmDcFeature {
     feature_in_version(ordinal, slots, 29)
@@ -284,14 +280,7 @@ impl Fixture {
             .iter_mut()
             .find(|p| p.identity.record_ordinal + 1 == index)
             .expect("property");
-        let mut payload = (**p).clone();
-        edit(&mut payload.kind);
-        *p = Located::new(
-            payload,
-            p.identity.type_id.clone(),
-            p.identity.segment_token.clone(),
-            p.identity.record_ordinal,
-        );
+        p.edit(|payload| edit(&mut payload.kind));
     }
 }
 
@@ -435,13 +424,6 @@ impl ContourFixture {
             .iter_mut()
             .find(|p| p.identity.record_ordinal + 1 == index)
             .expect("property");
-        let mut payload = (**p).clone();
-        edit(&mut payload.kind);
-        *p = Located::new(
-            payload,
-            p.identity.type_id.clone(),
-            p.identity.segment_token.clone(),
-            p.identity.record_ordinal,
-        );
+        p.edit(|payload| edit(&mut payload.kind));
     }
 }

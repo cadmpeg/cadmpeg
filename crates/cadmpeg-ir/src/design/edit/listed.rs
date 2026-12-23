@@ -4,10 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::states::record_ref_id;
 use crate::design::evaluation::{StateBase, StateContent};
 use crate::design::ids::EvaluationId;
-use crate::design::refs::Position;
+use crate::design::refs::{Position, RecordRef};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::products::{ListedContent, ProductDefinition, RepresentationContent};
 use crate::CadIr;
@@ -192,7 +191,7 @@ impl CadIr {
                             .filter(|body| bodies.contains(body))
                             .collect(),
                         removed: removed
-                            .map(record_ref_id)
+                            .map(RecordRef::id)
                             .filter(|body| bodies.contains(body))
                             .collect(),
                     })

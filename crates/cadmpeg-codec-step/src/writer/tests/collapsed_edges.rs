@@ -6,8 +6,8 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
-use crate::{StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_step;
+use crate::StepSchema;
 
 /// How the collapsed edge sits in the loop of [`cube_with_a_collapsed_edge`].
 #[derive(Clone, Copy, PartialEq)]
@@ -290,15 +290,7 @@ struct Written {
 }
 
 fn written(source: &CadIr) -> Written {
-    let mut bytes = Vec::new();
-    let report = write_step(
-        source,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("the cube writes");
-    let text = String::from_utf8(bytes).expect("STEP is UTF-8");
+    let (text, report) = written_step(source, StepSchema::Ap214);
     Written {
         oriented_edges: text.matches("ORIENTED_EDGE(").count(),
         faces: text.matches("ADVANCED_FACE(").count(),

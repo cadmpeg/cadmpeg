@@ -44,6 +44,7 @@ mod emboss;
 pub(crate) mod exactness;
 mod extrude;
 mod gaps;
+mod grounded;
 mod hole;
 mod image;
 mod input_faces;
@@ -91,6 +92,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::selection::UnresolvedPickReason;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
@@ -105,6 +107,22 @@ use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
+use crate::records::topology::construction::DesignUnresolvedMemberReason;
+
+fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
+    match reason {
+        DesignUnresolvedMemberReason::NotFound => UnresolvedPickReason::NotFound,
+        DesignUnresolvedMemberReason::ConflictingIdentities => {
+            UnresolvedPickReason::ConflictingIdentities
+        }
+        DesignUnresolvedMemberReason::MultipleCandidates => {
+            UnresolvedPickReason::MultipleCandidates
+        }
+        DesignUnresolvedMemberReason::DifferentEvaluation => {
+            UnresolvedPickReason::DifferentEvaluation
+        }
+    }
+}
 
 /// What the decode of a single Fusion document keeps for its design.
 pub(crate) struct Sources<'a> {
@@ -569,6 +587,12 @@ pub(crate) fn project_with_states(
             ir.design.containers.extend(projected.containers);
             ir.design.features.extend(projected.features);
         }
+        grounded::state(
+            ir,
+            &records.design_component_occurrences,
+            &records.design_types,
+            losses,
+        );
         let active = scoped_configurations
             .records
             .into_iter()
@@ -815,6 +839,12 @@ pub(crate) fn project_with_states(
     }
     ir.design.features.extend(projected_features);
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
+    grounded::state(
+        ir,
+        &records.design_component_occurrences,
+        &records.design_types,
+        losses,
+    );
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())
             .map_err(|_| CodecError::malformed("F3D v11 design record count exceeds u64"))?,

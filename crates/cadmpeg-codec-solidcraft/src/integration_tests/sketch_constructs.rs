@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Live sketch offsets, patterns and annotation losses.
 
+use crate::test_support::solidcraft_cli;
 use std::f64::consts::PI;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use cadmpeg_core::json;
@@ -70,19 +71,8 @@ fn write(ir: &CadIr) -> Result<(Value, Vec<LossNote>), EncodeError> {
     Ok((document, losses))
 }
 
-fn solidcraft_cli_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("SOLIDCRAFT_CLI") {
-        let path = PathBuf::from(path);
-        assert!(path.is_file(), "Missing CLI at {}", path.display());
-        return Some(path);
-    }
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".local/bin/solidcraft-cli"))
-        .filter(|path| path.is_file())
-}
-
 fn eval_cli(name: &str, doc: &Value, edits: &[&str], check: impl Fn(&Value)) {
-    let Some(cli) = solidcraft_cli_path() else {
+    let Some(cli) = solidcraft_cli() else {
         return;
     };
     let path = std::env::temp_dir().join(format!("sketch-{name}-{}.sc", std::process::id()));

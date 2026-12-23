@@ -15,7 +15,8 @@ use crate::history_records::{
     states::{
         effective_scope_previous_history_state_id, history_state_reaches, unique_history_state_pair,
     },
-    AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory, AsmTopologyScope, FamilySlots,
+    AsmHistoricalCoedge, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, AsmTopologyScope,
+    FamilySlots,
 };
 use crate::records::{
     bodies::DesignBodyBinding,
@@ -1886,10 +1887,11 @@ fn historical_mirror_plane_for_face_slot(
     historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
 }
 
-fn historical_mirror_plane_for_face_slot_in_topology(
-    face_slot: i64,
+/// The plane of the one surface that the face at `face_slot` is bound to.
+pub(super) fn unique_face_plane(
     topology: &AsmHistoricalTopology,
-) -> Option<HistoricalMirrorPlane> {
+    face_slot: i64,
+) -> Option<&AsmHistoricalPlane> {
     let mut bindings = topology
         .face_surfaces
         .iter()
@@ -1903,7 +1905,15 @@ fn historical_mirror_plane_for_face_slot_in_topology(
         .iter()
         .filter(|plane| plane.surface == binding.carrier);
     let plane = planes.next()?;
-    planes.next().is_none().then_some(HistoricalMirrorPlane {
+    planes.next().is_none().then_some(plane)
+}
+
+fn historical_mirror_plane_for_face_slot_in_topology(
+    face_slot: i64,
+    topology: &AsmHistoricalTopology,
+) -> Option<HistoricalMirrorPlane> {
+    let plane = unique_face_plane(topology, face_slot)?;
+    Some(HistoricalMirrorPlane {
         origin: plane.origin,
         normal: plane.normal,
     })

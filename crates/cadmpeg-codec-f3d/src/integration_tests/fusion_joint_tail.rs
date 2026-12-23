@@ -2,6 +2,7 @@
 //! CC0 Fusion saves whose `Assemble` scopes store associated tail references
 //! with a closing self-reference, and the state of a suppressed joint.
 
+use cadmpeg_test_support::decode::demanding;
 use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -91,15 +92,12 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
 #[test]
 fn geometry_depth_charges_omitted_joints() {
     let bytes = include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d");
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(&bytes[..]),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let result = demanding(
+        &F3dCodec,
+        &bytes[..],
+        cadmpeg_core::decode::DecodeDepth::Geometry,
+    )
+    .unwrap();
     assert!(result.ir().design.features.is_empty());
     assert!(result
         .report()

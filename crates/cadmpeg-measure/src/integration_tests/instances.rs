@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Measuring every placed instance of an assembly's bodies (`--instances`).
 
+use super::occurrences::place;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
@@ -10,12 +11,10 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::reason::{Category, UnavailableReason};
-use crate::report::{MeasureReport, RowPlacement};
+use crate::report::RowPlacement;
 use crate::select::Selection;
-use crate::session::{MeasureError, MeasureInput, MeasureOptions, Measurer};
-use crate::test_support::builders::{
-    assert_measured, cuboid, service_context, TEST_ABSOLUTE_FLOOR,
-};
+use crate::session::MeasureError;
+use crate::test_support::builders::{assert_measured, cuboid, try_measure, TEST_ABSOLUTE_FLOOR};
 use crate::value::Quantity;
 
 fn occ_id(key: &str) -> OccurrenceId {
@@ -31,27 +30,6 @@ fn definition(id: ProductDefinitionId, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> 
     def.kind = Some(ProductDefinitionKind::Part);
     def.bodies = bodies;
     def
-}
-
-fn place(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occurrence) {
-    ir.model
-        .product_definitions
-        .iter_mut()
-        .find(|def| &def.id == owner)
-        .unwrap()
-        .occurrences
-        .push(occurrence.id.clone());
-    ir.model.occurrences.push(occurrence);
-}
-
-fn measure_with(ir: &CadIr, selection: &Selection) -> Result<MeasureReport, MeasureError> {
-    let ctx = service_context();
-    let input = MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
-    Measurer::new(input, MeasureOptions::default()).measure(&ctx, selection)
 }
 
 fn assert_point(quantity: &Quantity<crate::value::Point>, expected: [f64; 3], scale: f64) {
@@ -174,7 +152,7 @@ fn two_owner_assembly() -> CadIr {
 #[test]
 fn reports_every_placed_instance_with_chain_and_totals() {
     let ir = two_owner_assembly();
-    let report = measure_with(
+    let report = try_measure(
         &ir,
         &Selection {
             instances: true,
@@ -241,8 +219,8 @@ fn reports_every_placed_instance_with_chain_and_totals() {
 #[test]
 fn single_part_without_occurrences_matches_model_space() {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let model = measure_with(&ir, &Selection::default()).unwrap();
-    let instances = measure_with(
+    let model = try_measure(&ir, &Selection::default()).unwrap();
+    let instances = try_measure(
         &ir,
         &Selection {
             instances: true,
@@ -284,7 +262,7 @@ fn instance_visibility_tracks_each_path_while_hidden_bodies_keep_totals() {
         .find(|entry| entry.id == occ_id("owner_b"))
         .unwrap()
         .visible = Some(false);
-    let report = measure_with(
+    let report = try_measure(
         &ir,
         &Selection {
             instances: true,
@@ -319,7 +297,7 @@ fn instance_visibility_tracks_each_path_while_hidden_bodies_keep_totals() {
         visible: Some(false),
         representation: None,
     });
-    let report = measure_with(
+    let report = try_measure(
         &ir,
         &Selection {
             instances: true,
@@ -343,7 +321,7 @@ fn failed_enumeration_emits_no_rows_and_records_reason() {
         .occurrences
         .push(occ_id("owner_a"));
 
-    let report = measure_with(
+    let report = try_measure(
         &ir,
         &Selection {
             instances: true,
@@ -378,7 +356,7 @@ fn failed_enumeration_emits_no_rows_and_records_reason() {
 #[test]
 fn conflicting_instances_and_occurrence_is_rejected() {
     let ir = two_owner_assembly();
-    let err = measure_with(
+    let err = try_measure(
         &ir,
         &Selection {
             instances: true,
@@ -392,7 +370,7 @@ fn conflicting_instances_and_occurrence_is_rejected() {
 #[test]
 fn instances_support_face_level_and_body_filter() {
     let ir = two_owner_assembly();
-    let faces = measure_with(
+    let faces = try_measure(
         &ir,
         &Selection {
             instances: true,
@@ -424,7 +402,7 @@ fn instances_support_face_level_and_body_filter() {
     );
 
     let body_id = ir.geometry.bodies[0].id.clone();
-    let filtered = measure_with(
+    let filtered = try_measure(
         &ir,
         &Selection {
             instances: true,

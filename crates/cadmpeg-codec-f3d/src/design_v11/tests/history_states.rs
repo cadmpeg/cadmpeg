@@ -467,10 +467,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                     draft.previous_history_state_id = prev;
                     draft.history_state_id = Some(curr);
                     draft.reference_members = ReferenceRun::unlocated(refs.to_vec());
-                    draft.layout_fixture_references();
-                    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                    draft.layout_fixture_tail();
+                    draft.layout_fixture_frame();
                 })
                 .unwrap();
                 s

@@ -2,11 +2,14 @@
 
 use super::super::*;
 use crate::pmdc::{PmDcListMetadata, PmDcReference};
-use crate::test_support::sketch_curves::{edit_entity, open_cubic_bytes, open_cubic_entities};
+use crate::test_support::sketch_curves::{open_cubic_bytes, open_cubic_entities};
+use crate::test_support::truncation::assert_exact_frame;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::{Operand, PlanarCurve, SketchRelation};
 
-fn index(entities: &[PmDcSketchEntity]) -> HashMap<(&str, u32), Option<&PmDcSketchEntity>> {
+pub(super) fn index(
+    entities: &[PmDcSketchEntity],
+) -> HashMap<(&str, u32), Option<&PmDcSketchEntity>> {
     cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
         (
             (
@@ -18,8 +21,11 @@ fn index(entities: &[PmDcSketchEntity]) -> HashMap<(&str, u32), Option<&PmDcSket
     }))
 }
 
-fn mutate_spline(entities: &mut [PmDcSketchEntity], change: impl FnOnce(&mut SplineRecord)) {
-    edit_entity(&mut entities[2], |payload| {
+pub(super) fn mutate_spline(
+    entities: &mut [PmDcSketchEntity],
+    change: impl FnOnce(&mut SplineRecord),
+) {
+    entities[2].edit(|payload| {
         let PmDcSketchEntityKind::Spline { data } = &mut payload.kind else {
             panic!("synthetic spline");
         };
@@ -27,11 +33,12 @@ fn mutate_spline(entities: &mut [PmDcSketchEntity], change: impl FnOnce(&mut Spl
     });
 }
 
-#[test]
-fn endpoint_bound_open_cubic_projects_its_exact_arrays_and_units() {
-    let entities = open_cubic_entities();
-    let sources = index(&entities);
-    let curve = resolved_curve(&entities[2], &sources).expect("open cubic");
+/// Asserts the projection of the cubic that the third of `entities` holds,
+/// bound to the points at ordinals 3 and 4.
+#[track_caller]
+pub(super) fn assert_cubic_projects(entities: &[PmDcSketchEntity], case: &str) {
+    let sources = index(entities);
+    let curve = resolved_curve(&entities[2], &sources).expect(case);
     assert_eq!(curve.degree(), 3);
     assert!(!curve.periodic());
     assert!(curve.weights().is_none());
@@ -49,12 +56,17 @@ fn endpoint_bound_open_cubic_projects_its_exact_arrays_and_units() {
             "inventor:pmdc:sketch-entity#generated-4".to_owned(),
         ]
     );
-    assert!(crate::sketch::curve::native_losses(&entities).is_empty());
+    assert!(crate::sketch::curve::native_losses(entities).is_empty());
     let wire = json::to_value(&entities[2]).expect("spline wire");
     assert_eq!(
         json::from_value::<PmDcSketchEntity>(wire).expect("restored spline"),
         entities[2]
     );
+}
+
+#[test]
+fn endpoint_bound_open_cubic_projects_its_exact_arrays_and_units() {
+    assert_cubic_projects(&open_cubic_entities(), "open cubic");
 }
 
 #[test]
@@ -157,7 +169,7 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
     for mode in [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12] {
         let mut entities = open_cubic_entities();
         match mode {
-            0 => edit_entity(&mut entities[0], |payload| {
+            0 => entities[0].edit(|payload| {
                 payload.sketch = PmDcReference::from_packed(9);
             }),
             1 => entities[0].identity.segment_token = cadmpeg_ir::identity_key!("other"),
@@ -169,11 +181,11 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
                 entities.remove(0);
             }
             4 => entities.swap(0, 1),
-            6 => edit_entity(&mut entities[2], |payload| payload.save_version_major = 25),
-            7 => edit_entity(&mut entities[2], |payload| {
+            6 => entities[2].edit(|payload| payload.save_version_major = 25),
+            7 => entities[2].edit(|payload| {
                 payload.sketch = PmDcReference::from_packed(0);
             }),
-            8 => edit_entity(&mut entities[0], |payload| payload.save_version_major = 25),
+            8 => entities[0].edit(|payload| payload.save_version_major = 25),
             9 => entities.push(entities[0].clone()),
             10 => mutate_spline(&mut entities, |data| {
                 data.points = PmDcReferenceList::new(
@@ -197,7 +209,7 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
             }),
         }
         if mode == 4 {
-            edit_entity(&mut entities[0], |payload| {
+            entities[0].edit(|payload| {
                 let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
                     panic!("point");
                 };
@@ -222,15 +234,10 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
 
 #[test]
 fn open_cubic_payload_refuses_every_truncation_and_suffix() {
-    let mut bytes = open_cubic_bytes();
-    for end in 0..bytes.len() {
-        crate::test_support::test_fixtures::parse(&bytes[..end], |ctx, source| {
-            assert!(parse(ctx, source, 23).is_err());
-        });
-    }
-    bytes.push(0);
-    crate::test_support::test_fixtures::parse(&bytes, |ctx, source| {
-        assert!(parse(ctx, source, 23).is_err());
+    assert_exact_frame(&open_cubic_bytes(), |bytes| {
+        crate::test_support::test_fixtures::parse(bytes, |ctx, source| {
+            parse(ctx, source, 23).is_err()
+        })
     });
 }
 

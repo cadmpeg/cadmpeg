@@ -3,6 +3,7 @@
 use super::*;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchFrame, SketchGeometry};
+use crate::test_support::stream_sketch_curve;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -51,23 +52,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         native_ref: None,
     };
     let curves = (1u32..=5)
-        .map(|primary| SketchCurveIdentity {
-            id: format!("stream:curve-{primary}"),
-            record_index: primary,
-            owner_reference: Some(42),
-            geometry_group: None,
-            class_tag: "450".to_owned().try_into().unwrap(),
-            byte_offset: 0,
-            geometry_offset: 0,
-            entity_genesis: None,
-            primary_id: u64::from(primary).try_into().unwrap(),
-            secondary_id: 0,
-            geometry: None,
-            planar_z_noise: None,
-            tail_marker: None,
-            construction: None,
-            fixed: None,
-        })
+        .map(|primary| stream_sketch_curve(primary, u64::from(primary), 0))
         .collect::<Vec<_>>();
     let members = (1..=4).map(|primary| cadmpeg_core::json!({"kind_offset":0,"curve_primary_id":primary,"curve_primary_id_offset":0,"incidence_words_offset":0,"incidence_words":[0,0,0,0,1,1,0,0],"kind":3})).collect::<Vec<_>>();
     let profile: DesignSketchProfileOperand = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
@@ -184,21 +169,8 @@ fn sketch_of(id: SketchId) -> Sketch {
 
 fn curve_identity(primary: u32, tail_marker: Option<u8>) -> SketchCurveIdentity {
     SketchCurveIdentity {
-        id: format!("stream:curve-{primary}"),
-        record_index: primary,
-        owner_reference: Some(42),
-        geometry_group: None,
-        class_tag: "450".to_owned().try_into().unwrap(),
-        byte_offset: 0,
-        geometry_offset: 0,
-        entity_genesis: None,
-        primary_id: u64::from(primary).try_into().unwrap(),
-        secondary_id: 0,
-        geometry: None,
-        planar_z_noise: None,
         tail_marker,
-        construction: None,
-        fixed: None,
+        ..stream_sketch_curve(primary, u64::from(primary), 0)
     }
 }
 
@@ -248,16 +220,21 @@ fn outcomes(
     .unwrap()
 }
 
+/// The straight sides of a rectangle with one rounded corner, without the arc.
+fn rounded_sides(id: &SketchId) -> Vec<SketchEntity> {
+    vec![
+        line(id, 1, (0., 0.), (2., 0.)),
+        line(id, 2, (2., 0.), (2., 1.)),
+        line(id, 3, (1., 2.), (0., 2.)),
+        line(id, 4, (0., 2.), (0., 0.)),
+    ]
+}
+
 /// Three lines of a rounded rectangle; curve 4 is the unlisted corner arc and
 /// `extra` entities follow it.
 fn rounded_with(extra: Vec<SketchEntity>, marker: Option<u8>) -> [bool; 3] {
-    let id = SketchId::mint("synthetic:test:sketch#rounded").unwrap();
-    let mut entities = vec![
-        line(&id, 1, (0., 0.), (2., 0.)),
-        line(&id, 2, (2., 0.), (2., 1.)),
-        line(&id, 3, (1., 2.), (0., 2.)),
-        line(&id, 4, (0., 2.), (0., 0.)),
-    ];
+    let id = rounded_id();
+    let mut entities = rounded_sides(&id);
     entities.push(arc(&id, 5, (1., 1.), 1., (0., std::f64::consts::FRAC_PI_2)));
     entities.extend(extra);
     if marker.is_some() {
@@ -286,12 +263,7 @@ fn a_construction_arc_or_a_full_circle_is_not_a_bridge() {
     construction.construction = true;
     let circle = arc(&id, 5, (1., 1.), 1., (0., std::f64::consts::TAU));
     for replacement in [construction, circle] {
-        let mut entities = vec![
-            line(&id, 1, (0., 0.), (2., 0.)),
-            line(&id, 2, (2., 0.), (2., 1.)),
-            line(&id, 3, (1., 2.), (0., 2.)),
-            line(&id, 4, (0., 2.), (0., 0.)),
-        ];
+        let mut entities = rounded_sides(&id);
         entities.push(replacement);
         let curves = (1u32..=5)
             .map(|primary| curve_identity(primary, None))
@@ -313,12 +285,7 @@ fn an_arc_and_a_line_that_both_fit_give_no_bridge() {
 #[test]
 fn a_unique_joining_line_is_not_a_bridge() {
     let id = rounded_id();
-    let mut entities = vec![
-        line(&id, 1, (0., 0.), (2., 0.)),
-        line(&id, 2, (2., 0.), (2., 1.)),
-        line(&id, 3, (1., 2.), (0., 2.)),
-        line(&id, 4, (0., 2.), (0., 0.)),
-    ];
+    let mut entities = rounded_sides(&id);
     entities.push(line(&id, 5, (2., 1.), (1., 2.)));
     let curves = (1u32..=5)
         .map(|primary| curve_identity(primary, None))
@@ -403,13 +370,8 @@ fn later_loss_charged(work: &crate::design::geometry::ProfileGeometryWork) -> bo
 #[test]
 fn an_arc_bridge_precedes_the_later_curve_reading() {
     let id = rounded_id();
-    let mut entities = vec![
-        line(&id, 1, (0., 0.), (2., 0.)),
-        line(&id, 2, (2., 0.), (2., 1.)),
-        line(&id, 3, (1., 2.), (0., 2.)),
-        line(&id, 4, (0., 2.), (0., 0.)),
-        arc(&id, 5, (1., 1.), 1., (0., std::f64::consts::FRAC_PI_2)),
-    ];
+    let mut entities = rounded_sides(&id);
+    entities.push(arc(&id, 5, (1., 1.), 1., (0., std::f64::consts::FRAC_PI_2)));
     entities[4].native_ref = Some("stream:curve-5".to_owned());
     let curves = (1u32..=5)
         .map(|primary| curve_identity(primary, None))

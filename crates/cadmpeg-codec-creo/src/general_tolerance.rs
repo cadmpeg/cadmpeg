@@ -9,9 +9,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::decode::pmi::attributes::{self, expect, framing, Value};
+use crate::decode::pmi::attributes::{self, expect, Value};
 use crate::legacy::{NumericPayload, ObjectPayload, ObjectRecord, Persistence, RealRecord};
 use crate::loss::CreoLossCode;
+use crate::psb::framing;
 
 const RECORD: &str = "tol_default_ptr";
 /// The objects that own the record: the model object of an older text file,

@@ -23,6 +23,8 @@ mod line;
 mod stored;
 mod translate;
 
+use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
@@ -131,7 +133,7 @@ pub(crate) fn managers(scan: &ContainerScan) -> Managers {
 /// The relation list of the manager in `payload`, `None` where it holds
 /// none.
 fn walk(payload: &[u8]) -> Option<Walk> {
-    let at = find(payload, MANAGER, 0)?;
+    let at = find_from(payload, MANAGER, 0)?;
     let count_at = at + MANAGER.len();
     let Some(count) = View::u16_le_at(payload, count_at) else {
         return Some(Walk::Stopped);
@@ -184,7 +186,7 @@ struct Found {
 /// The first relation after `from`: its class declaration, its text, the six
 /// bytes after it, and the declaration of its first side.
 fn first_relation(payload: &[u8], from: usize) -> Option<Found> {
-    let at = find(payload, RELATION, from)?;
+    let at = find_from(payload, RELATION, from)?;
     let (text, end) = counted(payload, at + RELATION.len())?;
     let (side, form) = after_text(payload, end)?;
     (payload.get(side..side.checked_add(SIDE.len())?) == Some(SIDE)).then(|| Found {
@@ -199,7 +201,7 @@ fn first_relation(payload: &[u8], from: usize) -> Option<Found> {
 /// `t` (the same token for every later relation), the six bytes after it,
 /// and the side token `t + 2`.
 fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Option<Found> {
-    let mut at = find(payload, STRING, from)?;
+    let mut at = find_from(payload, STRING, from)?;
     loop {
         let candidate = at
             .checked_sub(2)
@@ -220,7 +222,7 @@ fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Optio
                 }
             }
         }
-        at = find(payload, STRING, at + 1)?;
+        at = find_from(payload, STRING, at + 1)?;
     }
 }
 
@@ -251,14 +253,6 @@ fn counted(payload: &[u8], at: usize) -> Option<(String, usize)> {
         .collect::<Result<String, _>>()
         .ok()?;
     Some((text, end))
-}
-
-fn find(payload: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    payload
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|position| from + position)
 }
 
 /// The slot of the active configuration's stream: its `SourceIndex`.
@@ -1218,8 +1212,8 @@ impl Names {
                 }
                 Some(ParameterOwner::Container(_) | ParameterOwner::Attribute(_)) => continue,
             };
-            insert(&mut names.folded, key.to_lowercase(), position);
-            insert(&mut names.exact, key, position);
+            insert_consistent(&mut names.folded, key.to_lowercase(), position);
+            insert_consistent(&mut names.exact, key, position);
         }
         names
     }
@@ -1235,16 +1229,6 @@ impl Names {
             None => self.folded.get(&name.to_lowercase()).copied().flatten(),
         }
     }
-}
-
-fn insert(map: &mut HashMap<String, Option<usize>>, key: String, position: usize) {
-    map.entry(key)
-        .and_modify(|found| {
-            if *found != Some(position) {
-                *found = None;
-            }
-        })
-        .or_insert(Some(position));
 }
 
 /// The lines not read, or stated as `Source`, by reason.

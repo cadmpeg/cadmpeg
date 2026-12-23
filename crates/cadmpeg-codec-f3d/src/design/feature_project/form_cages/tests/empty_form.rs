@@ -126,7 +126,7 @@ fn tracking_frame_of_length(group: u32, owner: u32, length: usize) -> Vec<u8> {
 /// record 598.
 fn null_surface_serializer_frame(serializer: u32, uuid: &str) -> Vec<u8> {
     let mut frame = indexed_frame(b"377", serializer, 21);
-    push_lp_utf16(&mut frame, &format!("TSpline.{uuid}.tsm"));
+    lp_utf16(&mut frame, &format!("TSpline.{uuid}.tsm"));
     frame.push(0);
     frame.extend_from_slice(&indexed_frame(b"258", 598, 15));
     frame

@@ -7,26 +7,12 @@ use cadmpeg_ir::products::ExternalDocument;
 
 use crate::loss::F3dLossCode;
 use crate::records::xref::XrefReference;
+use crate::test_support::unplaced_xref_reference;
 use crate::xref::lineage::LineageMembers;
 use crate::xref::{message_name, XrefTable};
 
 fn reference(ordinal: u32, path: &str) -> XrefReference {
-    XrefReference {
-        current_pose: None,
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
-        id: format!("f3d:xref:reference#{ordinal}"),
-        ordinal,
-        occurrence_ordinal: 0,
-        placement_source: None,
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: path.to_owned().try_into().unwrap(),
-        neutron_role: "role-guid".to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
-        transform: None,
-    }
+    unplaced_xref_reference(ordinal, path, "role-guid")
 }
 
 fn assert_tagged(name: &str, file_name: &str) {

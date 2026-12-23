@@ -15,6 +15,7 @@ use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
 };
+use crate::test_support::history::history_scope;
 use crate::test_support::history::State;
 use cadmpeg_ir::ids::FaceId;
 
@@ -23,20 +24,12 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 fn state(history: &str, state_id: i64, previous_state_id: Option<i64>) -> State {
     (
         AsmDeltaState {
-            id: format!("{history}:asm-delta-state#{state_id}"),
-            parent: history.into(),
-            byte_offset: 0,
-            state_id,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
             next_ref: previous_state_id,
-            node_index: state_id,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: None,
+            ..crate::test_support::history::delta_state(
+                format!("{history}:asm-delta-state#{state_id}"),
+                history,
+                state_id,
+            )
         },
         Some(AsmHistoricalTopology::default()),
         Vec::new(),
@@ -116,6 +109,17 @@ fn operand(faces: &[&str]) -> DesignBodyRecipeOperand {
     .unwrap()
 }
 
+/// The scope that owns the state pair `2 -> 9`.
+fn scope() -> DesignParameterScope {
+    history_scope(
+        &format!("{STREAM}:design-parameter-scope#100"),
+        DesignFeatureKind::ReverseNormal,
+        100,
+        Some(9),
+        Some(2),
+    )
+}
+
 #[test]
 fn a_shared_state_pair_binds_to_the_history_whose_brep_holds_the_operand_faces() {
     let histories = [history("first"), history("second")];
@@ -140,22 +144,6 @@ fn a_shared_state_pair_binds_to_the_history_whose_brep_holds_the_operand_faces()
     );
     assert_eq!(select(&["f3d:brep:entity#1"]), None);
     assert_eq!(select(&[]), None);
-}
-
-fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#100"),
-        DesignFeatureKind::ReverseNormal,
-        100,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(9);
-            draft.previous_history_state_id = Some(2);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
 }
 
 #[test]

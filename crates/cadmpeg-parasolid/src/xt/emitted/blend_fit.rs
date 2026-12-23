@@ -2645,6 +2645,24 @@ mod tests {
         ))
     }
 
+    /// The plane z = 0.
+    fn floor_plane() -> SurfaceGeometry {
+        plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+    }
+
+    /// The plane x = 0.
+    fn wall_plane() -> SurfaceGeometry {
+        plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+    }
+
     /// The spine parameter nearest (2, 0, 0) from a seed just below the end of
     /// a square path whose last pole is `last`.
     fn parameter_past_the_seam(last: Point3) -> f64 {
@@ -2683,11 +2701,7 @@ mod tests {
 
     #[test]
     fn nearest_on_a_translated_circle_allows_difference_rounding() {
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let spine = polyline(
             &[0.0, 2.0],
             &[Point3::new(70.0, 50.0, 0.0), Point3::new(30.0, 70.0, 0.0)],
@@ -2724,11 +2738,7 @@ mod tests {
         // The curve steps along itself by less than the cached spine's
         // departure at the nearest parameter, so no parameter reaches the
         // convergence tolerance.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let spine = line(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -2782,11 +2792,7 @@ mod tests {
         // x = 1, z = 1. The pair's other member, the wall x = 1.05, passes
         // through the ball: a ball solved against both members would touch
         // each at the radius, so only the stored spine tells them apart.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let wall = plane(
             Point3::new(1.05, 0.0, 0.0),
             Vector3::new(-1.0, 0.0, 0.0),
@@ -2821,11 +2827,7 @@ mod tests {
             )
             .unwrap(),
         ));
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let wall = wall_plane();
         let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
         let vertices = [
             Point3::new(1.0, 0.0, 0.0),
@@ -2914,11 +2916,7 @@ mod tests {
             )
             .unwrap(),
         ));
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let wall = wall_plane();
         let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
         let vertices = [
             Point3::new(1.0, 0.0, 0.0),
@@ -2969,16 +2967,8 @@ mod tests {
         // A unit ball between the floor z = 0 and the wall x = 0 has its
         // center on x = 1, z = 1. Neither the spine's direction nor the
         // order of the supports changes the blend's normal.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let vertices = [
             Point3::new(1.0, 0.0, 0.0),
             Point3::new(0.0, 0.0, 1.0),
@@ -3030,16 +3020,8 @@ mod tests {
         // ball above the floor and over the material touches the floor, one
         // beside the wall touches the wall, and one beyond both touches the
         // edge.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -3124,11 +3106,7 @@ mod tests {
         // everywhere: a unit ball on both has its center on z = 1, where the
         // stored spine puts it along the floor. Two parallel planes apart
         // hold no ball of the radius.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let under = plane(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
@@ -3178,16 +3156,8 @@ mod tests {
         // A unit ball between the floor z = 0 and the wall x = 0 rolls along
         // y from 0 to 2. The pipe point nearest a point past y = 2 lies on
         // the end section's sphere.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 2.0],
             &[Point3::new(1.0, 0.0, 1.0), Point3::new(1.0, 2.0, 1.0)],
@@ -3224,16 +3194,8 @@ mod tests {
         // 0.0015, and its surface a twentieth more on each side. At spine
         // parameter t the rail v = 0 is the contact (1, y, 0) on the floor
         // and the rail v = 1 the contact (0, y, 1) on the wall.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 0.002],
             &[Point3::new(1.0, -1.0, 1.0), Point3::new(1.0, 3.0, 1.0)],
@@ -3291,16 +3253,8 @@ mod tests {
         // after it, so the sections are linear in the parameter on each side
         // of the knot and a cubic piece through either side is exact. With a
         // node at the knot the fit keeps its seed spans: two on each side.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 0.001, 0.003],
             &[
@@ -3341,16 +3295,8 @@ mod tests {
         // from y = 0 to 2, the stored spine runs at x = 0.3, z = 0.95, outside
         // both. Its chart runs on 60 mm beyond the face to x = -1.15, behind
         // the wall, farther from it than anywhere over the face.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 0.06, 0.063],
             &[
@@ -3376,11 +3322,7 @@ mod tests {
         // radius 6 at z = 1. From a point 5 inside that circle, which curves
         // toward the point, the pipe's nearest point lies at radius 5 on the
         // point's own bearing.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
@@ -3433,11 +3375,7 @@ mod tests {
         // A unit ball rolls on the floor around the cylinder of radius 5; a
         // ball of radius 0.5 rolls on the floor around that ball's pipe, so
         // its center runs at radius 6 + √2 at z = 0.5.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
@@ -3535,16 +3473,8 @@ mod tests {
         // centers on x = 1, z = 1. The chart runs along that line at speed
         // 1 up to its knot at 1 and at speed 2 beyond it, so the centers
         // turn in speed there.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 1.0, 2.0],
             &[
@@ -3579,11 +3509,7 @@ mod tests {
     #[test]
     fn a_ball_between_parallel_supports_names_the_centre_it_cannot_solve() {
         // A unit ball rolling along y cannot touch both z = 0 and z = 5.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let ceiling = plane(
             Point3::new(0.0, 0.0, 5.0),
             Vector3::new(0.0, 0.0, -1.0),
@@ -3616,11 +3542,7 @@ mod tests {
     /// `x = 0`: its centres lie on the line `x = z = 2`, which the stored
     /// spine charts 0.01 above.
     fn corner_feet(point: Point3, side: Option<usize>) -> (Point3, Vector3) {
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let wall = plane(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(1.0, 0.0, 0.0),
