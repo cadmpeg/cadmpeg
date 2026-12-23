@@ -8,6 +8,7 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 
 use super::decode;
 use crate::loss::F3dLossCode;
+use crate::test_support::design_facts::{operation, rows, wire};
 use crate::test_support::placement_frame_fixture::{f3d_with_placement, Owner, Placement};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -214,5 +215,33 @@ fn a_joint_origin_carrier_with_the_identity_marker_states_the_identity_frame() {
             [1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0],
         );
+        // The offsets and the angle stay parameters of the feature.
+        let ir = wire(result.ir());
+        let origin = rows(&ir["design"]["features"])
+            .iter()
+            .find(|feature| {
+                feature["definition"]["operation"]["value"]["element"]["kind"] == "frame"
+            })
+            .expect("the origin");
+        let owned = rows(&ir["design"]["parameters"])
+            .iter()
+            .filter(|parameter| parameter["owner"]["value"] == origin["id"])
+            .map(|parameter| {
+                (
+                    parameter["name"].as_str(),
+                    parameter["value"]["value"].as_f64(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            owned,
+            ["d87", "d88", "d89", "d90"].map(|name| (Some(name), Some(0.0)))
+        );
+        let options = operation(origin, "datum")["native_options"]
+            .as_object()
+            .expect("the options");
+        assert!(options
+            .values()
+            .all(|option| option["value"]["kind"] != "parameter"));
     }
 }
