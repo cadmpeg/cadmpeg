@@ -419,9 +419,9 @@ pub(crate) enum SldprtLossCode {
     FeatureLoftSectionOrderAssumed,
     /// A sweep or loft names a sketch through a component source record at
     /// child prefix +41, a loft reads a section tail or a guide tail of eight
-    /// zero bytes or the component-reference tail, or a loft reads a section or
-    /// a guide through the header-word source placement at prefix +85. No
-    /// stored surface confirms these forms.
+    /// zero bytes or the component-reference tail, or a sweep reads its section,
+    /// or a loft a section or a guide, through the header-word source placement
+    /// at prefix +85. No stored surface confirms these forms.
     FeatureComponentSourceFormAssumed,
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
@@ -947,6 +947,14 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
+    /// Operands of another document of the assembly, whose geometry the part backs up with the
+    /// reference.
+    DesignInContextCopyUnread,
+    /// Dimensions of a `Config-N` stream whose sketch follows from the order of the object numbers.
+    DesignParameterOwnerAssumed,
+    /// References to another document that read the configuration name of their chain as the
+    /// configuration of the assembly.
+    DesignInContextConfigurationAssumed,
     /// A fillet that names no `D1` among its dimensions states its radius in
     /// its one dimension that is not the conic ratio.
     DesignFilletRadiusFromRemaining,
@@ -1515,6 +1523,9 @@ impl SldprtLossCode {
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
+            Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
+            Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
+            Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1876,6 +1887,9 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignInContextCopyUnread
+            | Self::DesignParameterOwnerAssumed
+            | Self::DesignInContextConfigurationAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2092,6 +2106,9 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignInContextCopyUnread
+            | Self::DesignParameterOwnerAssumed
+            | Self::DesignInContextConfigurationAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2828,6 +2845,9 @@ mod tests {
                 "design.pattern-spacing-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
+                "design.in-context-copy-unread",
+                "design.parameter-owner-assumed",
+                "design.in-context-configuration-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",

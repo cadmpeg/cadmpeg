@@ -424,6 +424,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
                 entity_suffix: 42,
                 browser_node_entity: 43,
                 visible: false,
+                display: None,
             },
         )
         .unwrap()];

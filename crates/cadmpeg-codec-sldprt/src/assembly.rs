@@ -48,7 +48,7 @@ use self::solved::{Arrangement, DisplayPlacements};
 mod joints;
 mod mates;
 mod mirror;
-mod native;
+pub(crate) mod native;
 mod solved;
 
 /// Section that holds the component instance tree.
@@ -385,10 +385,14 @@ fn listed_mirrors(
 type NamedPayloads<'a> = BTreeMap<String, Option<&'a [u8]>>;
 
 fn keep_payload<'a>(payloads: &mut NamedPayloads<'a>, name: &str, payload: &'a [u8]) {
-    let kept = payloads.entry(name.to_string()).or_insert(Some(payload));
-    if *kept != Some(payload) {
-        *kept = None;
-    }
+    payloads
+        .entry(name.to_string())
+        .and_modify(|kept| {
+            if *kept != Some(payload) {
+                *kept = None;
+            }
+        })
+        .or_insert(Some(payload));
 }
 
 /// The mirror streams of configuration `index`, or of the only configuration
@@ -815,9 +819,11 @@ fn walk_mate_list(
     else {
         return Ok(None);
     };
-    let Some(version) =
-        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config)
-    else {
+    let Some(version) = crate::carchive::walk_version(
+        crate::container::declared_sw_version(scan),
+        config,
+        crate::container::storage_sw_version(scan),
+    ) else {
         return Ok(None);
     };
     let Some(Ok((map, _))) =

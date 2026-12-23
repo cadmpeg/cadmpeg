@@ -209,21 +209,32 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
     starts
 }
 
-/// The class tags that the walk of each lane gives the start class, by lane
-/// id. The walk numbers the classes of the lane exactly up to where it stops,
+/// The class tags that the walk of each lane gives the start class, and the end specs that it
+/// read, by lane id. The walk numbers the classes of the lane exactly up to where it stops,
 /// so a lane whose walk stops before it declares the start class has none.
-#[derive(Debug, Default)]
-pub(crate) struct WalkedStartTags(std::collections::HashMap<String, Vec<u16>>);
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct WalkedStartTags {
+    tags: std::collections::HashMap<String, Vec<u16>>,
+    ends: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+}
 
 impl WalkedStartTags {
     /// The tags that the lane walks of `exact` give the start class.
     pub(crate) fn of(exact: &super::profiles::ExactProfiles) -> Self {
-        Self(exact.class_tags(CLASS))
+        Self {
+            tags: exact.class_tags(CLASS),
+            ends: exact.end_specs().clone(),
+        }
     }
 
     /// The tags that the walk of the lane `lane` gives the start class.
     pub(crate) fn lane(&self, lane: &str) -> &[u16] {
-        self.0.get(lane).map_or(&[], Vec::as_slice)
+        self.tags.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    /// The end specs that the walk of the lane `lane` read, in stream order.
+    pub(crate) fn ends(&self, lane: &str) -> &[crate::carchive::reader::WalkedEndSpec] {
+        self.ends.get(lane).map_or(&[], Vec::as_slice)
     }
 }
 

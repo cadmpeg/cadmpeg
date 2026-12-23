@@ -304,7 +304,7 @@ pub(super) fn put_ref(record: &mut [u8], at: usize, reference: u16) {
 /// One fixed-length record: a `00 <tag>` header then zeroed payload the caller
 /// fills at the documented offsets.
 pub(super) fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut record = vec![u8::default(); len];
+    let mut record = [u8::default()].repeat(len);
     record[0] = 0x00;
     record[1] = tag;
     record
@@ -430,7 +430,7 @@ pub(super) fn extended_bspline_surface_stream() -> Vec<u8> {
     let xmt = encoded_xmt(descriptor_ref);
     let shift = xmt.len() - 2;
     let encoded_payload_ref = encoded_xmt(payload_ref);
-    let mut descriptor = vec![0u8; 56 + shift + encoded_payload_ref.len()];
+    let mut descriptor = [0u8].repeat(56 + shift + encoded_payload_ref.len());
     descriptor[..2].copy_from_slice(&126u16.to_be_bytes());
     descriptor[2..2 + xmt.len()].copy_from_slice(&xmt);
     put_ref(&mut descriptor, 6 + shift, 1);
@@ -462,7 +462,7 @@ pub(super) fn extended_bspline_surface_stream() -> Vec<u8> {
     let shift = xmt.len() - 2;
     let first = encoded_xmt(40_009);
     let data_at = 95 + shift + first.len();
-    let mut payload = vec![0u8; data_at + 12 * 8];
+    let mut payload = [0u8].repeat(data_at + 12 * 8);
     payload[..2].copy_from_slice(&125u16.to_be_bytes());
     payload[2..2 + xmt.len()].copy_from_slice(&xmt);
     payload[90 + shift] = b'+';
