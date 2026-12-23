@@ -1768,7 +1768,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Conflict.** None.
 
-**Note.** The decoder reads an unregistered source of an attributed frame or a fixed untyped frame as a component occurrence and reports `assembly.local-occurrence-source-unregistered`. A fixed untyped frame with a source reference yields to a frame of another form that states the same occurrence key. Where it is one of several candidates for the source of a `CopyPaste`, the seed of a component `R-Pattern` or the carrier that places the owner of an external reference, the decoder takes the one candidate of another form. In a cycle of the component owner graph, the decoder cuts the links of these frames; it cuts a cycle that has no such link as if these frames were absent.
+**Note.** The decoder reads an unregistered source of an attributed frame or a fixed untyped frame as a component occurrence and reports `assembly.local-occurrence-source-unregistered`. A fixed untyped frame with a source reference yields to a frame of another form that states the same occurrence key. Where it is one of several candidates for the source of a `CopyPaste`, the seed of a component `R-Pattern` or the carrier that places the owner of an external reference, the decoder takes the one candidate of another form. The decoder cuts the cycles that the other frames form in the component owner graph as if these frames were absent, and then the link of each of these frames that still lies in a cycle.
 
 ### DR-84. Occurrence identity lists of a typed path
 

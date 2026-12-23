@@ -2641,7 +2641,7 @@ mod tests {
             admitted
                 .occurrences
                 .iter()
-                .map(DesignComponentOccurrence::byte_offset)
+                .map(crate::records::feature::assembly_features::DesignComponentOccurrence::byte_offset)
                 .collect(),
             admitted
                 .given_up

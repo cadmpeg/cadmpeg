@@ -519,9 +519,9 @@ fn a_cycle_cuts_the_link_of_a_sourced_frame_before_any_other_link() {
         placed(&[bracket.clone(), back, outside]),
         (BTreeSet::from([400, 402]), true)
     );
-    // A longer cycle, with the sourced link between two plain links.
+    // A cycle of three links.
     let nested = link(403, EMPTY.0, COMPONENT_ROOT, true);
-    let closing = link(404, 159, EMPTY.1, false);
+    let closing = link(404, 276, EMPTY.1, false);
     assert_eq!(
         placed(&[bracket.clone(), nested, closing]),
         (BTreeSet::from([400]), true)
@@ -533,6 +533,20 @@ fn a_cycle_cuts_the_link_of_a_sourced_frame_before_any_other_link() {
     let alone = placed(&[bracket.clone(), closing.clone()]);
     assert_eq!(alone, (BTreeSet::new(), true));
     assert_eq!(placed(&[bracket.clone(), closing, beside]), alone);
+    // The cut of a plain cycle also opens the cycle of a sourced link beside it.
+    let closing = link(405, 276, COMPONENT_ROOT, false);
+    let beside = link(401, 276, COMPONENT_ROOT, true);
+    let project = |carriers: &[_]| {
+        let cycle = crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.kind();
+        super::project_carriers(carriers, &components, &[super::COMPONENT_BODY])
+            .losses
+            .into_iter()
+            .filter(|loss| loss.code == cycle)
+            .map(|loss| loss.message)
+            .collect::<Vec<_>>()
+    };
+    let alone = project(&[bracket.clone(), closing.clone()]);
+    assert_eq!(project(&[bracket.clone(), closing, beside]), alone);
     // Links without a cycle stay.
     let nested = link(403, EMPTY.0, COMPONENT_ROOT, true);
     assert_eq!(
