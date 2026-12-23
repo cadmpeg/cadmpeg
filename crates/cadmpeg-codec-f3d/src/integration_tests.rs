@@ -73,6 +73,7 @@ mod measured_geometry;
 mod mesh_current_bodies;
 mod modeling_history_slice;
 mod module_layering;
+mod occurrence_appearances;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;
