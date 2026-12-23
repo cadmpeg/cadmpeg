@@ -18,6 +18,8 @@ const SECOND_OWNER: u32 = 53;
 const CONTEXT: u32 = 54;
 const COMPANION: u32 = 55;
 const SKETCH: u32 = 56;
+const SECOND_IDENTITIES: u32 = 57;
+const SECOND_LINKED: u32 = 58;
 
 fn count(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
@@ -63,6 +65,13 @@ fn linked(named: &str) -> Vec<u8> {
     out
 }
 
+/// A table of either type without entries, whose `counts` runs are empty.
+fn empty(counts: usize) -> Vec<u8> {
+    let mut out = vec![0; ZERO_RUN + 4 * counts];
+    push_marked_reference(&mut out, CONTEXT);
+    out
+}
+
 /// A version 2 result owner of `scope` that lists the sketch, with the byte
 /// of the scope-member type when `member_byte`.
 fn result_owner(scope: u32, member_byte: bool) -> Vec<u8> {
@@ -87,7 +96,9 @@ fn result_owner(scope: u32, member_byte: bool) -> Vec<u8> {
 
 struct Tables {
     identities: Vec<u8>,
+    second_identities: Vec<u8>,
     linked: Vec<u8>,
+    second_linked: Vec<u8>,
     owners: [Vec<u8>; 2],
     member_version: u32,
 }
@@ -96,7 +107,9 @@ impl Default for Tables {
     fn default() -> Self {
         Self {
             identities: identities(&[(102, 11)]),
+            second_identities: empty(3),
             linked: linked(LINK),
+            second_linked: empty(2),
             owners: [result_owner(12, true), vec![0; 4]],
             member_version: 2,
         }
@@ -109,8 +122,8 @@ type Attached = (PersistentIdentities, Vec<Vec<u32>>, Vec<Vec<u32>>);
 
 fn attached(tables: Tables) -> Attached {
     let types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
-        (PERSISTENT_ID_TABLE_TYPE, "", 1, "Fusion", &[50]),
-        (LINKED_SCOPE_TABLE_TYPE, "", 0, "Fusion", &[51]),
+        (PERSISTENT_ID_TABLE_TYPE, "", 1, "Fusion", &[50, 57]),
+        (LINKED_SCOPE_TABLE_TYPE, "", 0, "Fusion", &[51, 58]),
         (RESULT_OWNER_TYPE, SCOPE_MEMBER_TYPE, 2, "Fusion", &[52, 53]),
         (TIMELINE_CONTEXT_TYPE, "", 1, "Fusion", &[54]),
         (RESULT_COMPANION_TYPE, "", 1, "Fusion", &[55]),
@@ -128,6 +141,8 @@ fn attached(tables: Tables) -> Attached {
         (b"259", CONTEXT, Vec::new()),
         (b"260", COMPANION, Vec::new()),
         (b"261", SKETCH, Vec::new()),
+        (b"256", SECOND_IDENTITIES, tables.second_identities),
+        (b"257", SECOND_LINKED, tables.second_linked),
     ] {
         records.push((u64::from(entity), u64::try_from(bulk.len()).unwrap()));
         indexed_header(&mut bulk, *tag, entity);
@@ -202,6 +217,37 @@ fn a_table_that_does_not_have_its_grammar_states_nothing() {
         ..Tables::default()
     };
     assert!(attached(unnamed).1.iter().all(Vec::is_empty));
+}
+
+#[test]
+fn the_tables_of_several_timeline_contexts_state_their_entries_together() {
+    let mut more = vec![0; ZERO_RUN];
+    count(&mut more, 0);
+    count(&mut more, 1);
+    id(&mut more, 200);
+    id(&mut more, 12);
+    count(&mut more, 0);
+    push_marked_reference(&mut more, CONTEXT);
+    let (identities_of, ..) = attached(Tables {
+        second_identities: more,
+        ..Tables::default()
+    });
+    assert_eq!(
+        identities_of,
+        BTreeMap::from([(100, 10), (101, 10), (102, 11), (200, 12)])
+    );
+    // The two tables give the identity 102 to different scopes.
+    let (contradicted, ..) = attached(Tables {
+        identities: identities(&[(102, 11)]),
+        second_identities: identities(&[(102, 12)]),
+        ..Tables::default()
+    });
+    assert!(contradicted.is_empty());
+    let (_, unread, _) = attached(Tables {
+        second_linked: vec![0; 4],
+        ..Tables::default()
+    });
+    assert!(unread.iter().all(Vec::is_empty));
 }
 
 #[test]

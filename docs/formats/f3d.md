@@ -3768,7 +3768,7 @@ The paired header, eight zero bytes, and a reference to the component aggregate 
 | — | `N` entries | LP-UTF16 link GUID, u32 scope count `k`, `k` scope references |
 | — | reference | the timeline context |
 
-Each link GUID occurs once in each of the two runs. The scopes of a link include the scope that the timeline names. A feature whose selection lies in several components has one scope for each component. Each of these scopes can store its own history states, also in different histories, and only the named scope is an item of the timeline. With `N = 0` the record is 40 bytes long.
+A segment stores one such table for each timeline context, and a scope or a link GUID occurs in one of them only. Each link GUID occurs once in each of the two runs. The scopes of a link include the scope that the timeline names. A feature whose selection lies in several components has one scope for each component. Each of these scopes can store its own history states, also in different histories, and only the named scope is an item of the timeline. With `N = 0` the record is 40 bytes long.
 
 **Persistent-id table.** The record of type `5D89B935-3F04-4CAB-81F5-E7B309E7E13F` maps the persistent feature identities that face names reference to their scope records. Type version `1` stores the forward form:
 
@@ -3797,6 +3797,8 @@ Type version `0` stores the reverse form:
 | — | reference | the timeline context |
 
 The pairs of the forward form list every identity of the forward run, with the same scope. They can also list identities whose scopes have no forward entry; each of these identities is greater than every identity of the forward run. The pairs resolve an identity to its scope. A retired identity is in no pair and is less than the greatest listed identity. Identities come from a counter that starts at `300`. A `Sketch` scope owns one identity and an `Extrude` scope owns two. A design with one `Sketch` and one `Extrude` stores `Sketch → 300` and `Extrude → 301, 302`.
+
+A segment stores one persistent-id table for each timeline context, and an identity occurs in one of them only.
 
 The absolute value of a Design reference of a face or edge tag ("After the `generic_tag_attrib_def` family name") is a persistent identity of this table. A feature writes the tags of the faces and edges that it makes in the state that it commits. Thus the first state of a history whose tags store an identity of a scope is above the preceding identity of that scope and not above its current identity, where the scope commits its state to that history. Where several histories store the current identity of a scope, this rule selects its history. A later feature can copy a body with its tags into another history, so the rule can select more than one. A history that the rule selects alone for another scope with the same current identity is then not the history of this scope. Where more than one history or none remains, the rule selects none.
 

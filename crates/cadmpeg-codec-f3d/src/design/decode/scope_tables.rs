@@ -259,9 +259,27 @@ struct SegmentTables {
     sketches: BTreeMap<u32, Vec<u32>>,
 }
 
+/// The entries of `tables`, the tables of one type that a segment stores, one
+/// for each timeline context. Empty where one of them does not have its
+/// grammar, or where two of them state different values of one key.
+fn union<K: Ord, V: PartialEq>(tables: Vec<Option<BTreeMap<K, V>>>) -> BTreeMap<K, V> {
+    let mut out = BTreeMap::new();
+    for table in tables {
+        let Some(table) = table else {
+            return BTreeMap::new();
+        };
+        for (key, value) in table {
+            if out.get(&key).is_some_and(|held| *held != value) {
+                return BTreeMap::new();
+            }
+            out.insert(key, value);
+        }
+    }
+    out
+}
+
 /// Read the tables of the segment `meta` whose bulk stream is `bytes`. A
-/// table that does not have its grammar states nothing, nor do two tables of
-/// one type. Neither does a sketch that two result owners list.
+/// sketch that two result owners list is a result of neither.
 fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, CodecError> {
     let mut out = SegmentTables::default();
     let rows = meta
@@ -329,12 +347,8 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
             }
         }
     }
-    if let [Some(_)] = identities.as_slice() {
-        out.identities = identities.pop().flatten().unwrap_or_default();
-    }
-    if let [Some(_)] = linked.as_slice() {
-        out.linked = linked.pop().flatten().unwrap_or_default();
-    }
+    out.identities = union(identities);
+    out.linked = union(linked);
     for (sketch, scopes) in listed {
         if let [scope] = scopes.as_slice() {
             out.sketches.entry(*scope).or_default().push(sketch);
