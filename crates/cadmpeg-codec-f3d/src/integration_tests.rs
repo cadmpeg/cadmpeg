@@ -62,6 +62,7 @@ mod history_scale;
 mod inconsistent_records;
 mod inline_mesh;
 mod measured_geometry;
+mod merged_history_rows;
 mod modeling_history_slice;
 mod module_layering;
 mod optional_payloads;
