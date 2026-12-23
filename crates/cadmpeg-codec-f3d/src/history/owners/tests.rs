@@ -396,6 +396,7 @@ fn visibility(
         entity_suffix: 275,
         browser_node_entity: node,
         visible,
+        display: None,
     })
     .unwrap()
 }

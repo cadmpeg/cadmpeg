@@ -13,12 +13,18 @@ use crate::AlibreCodec;
 
 /// Calls `check` with the parameter stream of each part under `corpus/alibre`
 /// and the parameters its decode states.
-fn each_part(mut check: impl FnMut(&str, &[u8], &[DesignParameter], bool)) -> usize {
+fn each_part(
+    only: Option<&str>,
+    mut check: impl FnMut(&str, &[u8], &[DesignParameter], bool),
+) -> usize {
     let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/alibre");
     let mut parts = 0;
     for entry in std::fs::read_dir(corpus).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if only.is_some_and(|wanted| wanted != name) {
+            continue;
+        }
         if !name.ends_with(".AD_PRT") && !name.ends_with(".AD_SMP") {
             continue;
         }
@@ -50,7 +56,7 @@ fn each_part(mut check: impl FnMut(&str, &[u8], &[DesignParameter], bool)) -> us
 #[test]
 fn each_entry_of_each_corpus_part_is_a_decoded_parameter() {
     let mut entries = 0;
-    let parts = each_part(|name, stream, parameters, listed| {
+    let parts = each_part(None, |name, stream, parameters, listed| {
         let parsed = parse(View::over_retained(stream)).expect(name);
         assert_eq!(parsed.len(), parameters.len(), "{name}");
         assert!(
@@ -67,10 +73,7 @@ fn each_entry_of_each_corpus_part_is_a_decoded_parameter() {
 /// value, unit, name, or layout is not carried.
 #[test]
 fn a_stream_that_differs_from_the_model_is_not_carried() {
-    each_part(|name, stream, parameters, _| {
-        if name != "box.AD_PRT" {
-            return;
-        }
+    let parts = each_part(Some("box.AD_PRT"), |_, stream, parameters, _| {
         let parsed = parse(View::over_retained(stream)).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].name, "D1");
@@ -105,4 +108,5 @@ fn a_stream_that_differs_from_the_model_is_not_carried() {
             );
         }
     });
+    assert_eq!(parts, 1);
 }

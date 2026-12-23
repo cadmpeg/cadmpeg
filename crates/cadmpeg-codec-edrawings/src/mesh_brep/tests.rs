@@ -1094,3 +1094,32 @@ fn open_part_larger_than_a_sliver_is_kept() {
     assert!(nesting.components.iter().all(|c| !c.sliver()));
     assert!(nesting.rewrite(&mesh).unwrap().is_none());
 }
+
+#[test]
+fn nested_shells_in_a_row_take_the_innermost_shell_around_them() {
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    // Each group holds three shells about one centre, the innermost first.
+    let sizes = [1.0, 2.0, 4.0];
+    for group in 0..12_u32 {
+        for size in sizes {
+            let origin = [
+                20.0 * f64::from(group) - size / 2.0,
+                -size / 2.0,
+                -size / 2.0,
+            ];
+            add_cube(&mut positions, &mut triangles, origin, size, false);
+        }
+    }
+    let (mesh, mut nesting) = nesting_of(&positions, &triangles);
+    nesting.nest(&mesh).unwrap();
+    assert_eq!(nesting.components.len(), 36);
+    for (position, component) in nesting.components.iter().enumerate() {
+        let level = position % sizes.len();
+        assert_eq!(component.depth, sizes.len() - 1 - level);
+        assert_eq!(
+            component.parent,
+            (level + 1 < sizes.len()).then_some(position + 1)
+        );
+    }
+}
