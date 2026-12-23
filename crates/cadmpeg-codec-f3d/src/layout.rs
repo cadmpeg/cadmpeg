@@ -10193,6 +10193,36 @@ pub(crate) mod edge_flange_corner_operation {
     pub(crate) const EDGE_GROUP_TWO_REFERENCE: usize = 288;
 }
 
+/// Byte offsets for the `body_container_owner` record.
+///
+/// Spec §3.1. Record length 126 B.
+///
+/// ```text
+/// A Body-container owner record that a Body container names.
+/// ```
+pub(crate) mod body_container_owner {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 126;
+    /// Offset of `body_container` (`bytes[11]`). Spec §3.1.
+    pub(crate) const BODY_CONTAINER: usize = 47;
+    /// Offset of `roster` (`bytes[11]`). Spec §3.1.
+    pub(crate) const ROSTER: usize = 115;
+}
+
+/// Byte offsets for the `body_container_owner_roster_head` record.
+///
+/// Spec §3.1. Record length 50 B.
+///
+/// ```text
+/// The owner references and the component-definition reference follow.
+/// ```
+pub(crate) mod body_container_owner_roster_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 50;
+    /// Offset of `owner_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OWNER_COUNT: usize = 46;
+}
+
 /// Byte offsets for the `operation_table_header` record.
 ///
 /// Spec §1.4. Record length 15 B.
@@ -15242,6 +15272,20 @@ pub(crate) mod joint_origin_direct_carrier_v16 {
     pub(crate) const INPUT_COUNT: usize = 285;
     /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
     pub(crate) const SCOPE_BACKLINK: usize = 377;
+}
+
+/// Byte offsets for the `joint_origin_identity_carrier_v16` record.
+///
+/// Spec §3.1. Record length 260 B.
+///
+/// ```text
+/// The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+/// ```
+pub(crate) mod joint_origin_identity_carrier_v16 {
+    /// Offset of `identity_marker` (`u8`). Spec §3.1.
+    pub(crate) const IDENTITY_MARKER: usize = 68;
+    /// Offset of `input_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const INPUT_COUNT: usize = 157;
 }
 
 /// Byte offsets for the `coordinate_system_direct_carrier_v16` record.

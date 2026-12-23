@@ -519,6 +519,7 @@ pub(crate) mod work_plane;
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;
 pub(crate) mod remove_instance;
+pub(crate) mod roster_design;
 
 pub(crate) mod scan_counts;
 
