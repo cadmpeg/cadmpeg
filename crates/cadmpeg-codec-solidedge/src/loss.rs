@@ -184,6 +184,7 @@ pub(crate) enum SolidEdgeLossCode {
     BodyRoleAssumed,
     BodyDisplayUnread,
     BodyNameAssumed,
+    BodyDisplayAssumed,
 }
 }
 
@@ -749,6 +750,9 @@ impl SolidEdgeLossCode {
                 ("body.display-unread", LossTaxonomy::MetadataNotTransferred)
             }
             Self::BodyNameAssumed => ("body.name-assumed", LossTaxonomy::MetadataNotTransferred),
+            Self::BodyDisplayAssumed => {
+                ("body.display-assumed", LossTaxonomy::MetadataNotTransferred)
+            }
             Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
             Self::ScaleBodyUnread => ("feature.scale-body-unread", LossTaxonomy::RecordNotTyped),
             Self::ScaleOriginUnread => {

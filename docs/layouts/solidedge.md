@@ -873,6 +873,22 @@ Parsed by:
 | 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
 | 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` feature name count `n` \| |
 
+## `parts_lite_older_body_entry`
+
+Spec §12.2 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `magic` | `bytes[4]` | little | spec | \| 0 \| ASCII `QQQQ`, older entry \| · value `"QQQQ"` |
+| 4 | 4 | `marker_word` | `u32` | little | spec | \| 4 \| `u32` `4` \| · value `4` |
+| 8 | 4 | `flags` | `u32` | little | spec | \| 8 \| `u32` flag word of the older entry \| |
+| 12 | 4 | `kind` | `u32` | little | spec | \| 12 \| `u32` older entry kind: `1` design body, `2` construction body \| |
+| 16 | 4 | `body_id` | `u32` | little | spec | \| 16 \| `u32` body identifier of the older entry \| |
+| 20 | 4 | `name_count` | `u32` | little | spec | \| 20 \| `u32` older feature name count `n` \| |
+
 ## `parts_lite_body_name`
 
 Spec §12.2 · layout: byte offsets · size: 80 B

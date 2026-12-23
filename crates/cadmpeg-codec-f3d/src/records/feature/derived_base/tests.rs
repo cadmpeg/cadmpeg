@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{derived_base_groups, derived_base_result_scopes, DesignDerivedBaseOwner};
+use super::{
+    derived_base_groups, derived_base_owner, derived_base_result_scopes, partly_captured_owners,
+    take_owner_positions, DesignDerivedBaseOwner, DesignDerivedBaseSnapshot,
+    DesignDerivedBaseSource,
+};
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
@@ -159,6 +163,127 @@ fn a_derived_base_group_beside_an_unreadable_sibling_does_not_hold() {
         grouped(&other_kind).is_empty(),
         "only derived base scopes group"
     );
+}
+
+/// A source-pair scope at `record_index` that names `owner` once, with or
+/// without a result body captured from its history.
+fn source_pair(
+    record_index: u32,
+    (previous, state): (i64, i64),
+    owner: u64,
+    captured: bool,
+) -> DesignParameterScope {
+    let located = |value| Located { value, offset: 0 };
+    let mut scope = derived(record_index, previous, state, None);
+    scope.derived_base_source = Some(DesignDerivedBaseSource {
+        parameter_body: located(1),
+        result_body: located(7),
+        owner_record: located(owner),
+        source_body: located(2),
+        result_repeat_offset: 0,
+        snapshot: captured.then_some(DesignDerivedBaseSnapshot { body_slot: 1 }),
+    });
+    scope
+}
+
+/// The positions that `scopes` take from the owners at `items`.
+fn positions(scopes: &[DesignParameterScope], items: &[(u64, u64)]) -> Vec<(u32, u64)> {
+    let mut ordinals = std::collections::HashMap::new();
+    take_owner_positions(
+        STREAM,
+        &scopes.iter().collect::<Vec<_>>(),
+        &items.iter().copied().collect(),
+        &mut ordinals,
+    );
+    let mut taken = ordinals
+        .into_iter()
+        .map(|((_, record), ordinal)| (record, ordinal))
+        .collect::<Vec<_>>();
+    taken.sort_unstable();
+    taken
+}
+
+#[test]
+fn a_source_pair_scope_takes_its_owner_position_with_a_current_or_a_captured_body() {
+    for captured in [false, true] {
+        let scope = source_pair(72, (2, 8), 50, captured);
+        assert_eq!(derived_base_owner(&scope), Some(50), "captured {captured}");
+        assert_eq!(
+            positions(std::slice::from_ref(&scope), &[(5, 0), (50, 1)]),
+            [(72, 1)],
+            "captured {captured}"
+        );
+        assert!(
+            positions(&[scope], &[(5, 0)]).is_empty(),
+            "the owner is no timeline item"
+        );
+    }
+}
+
+#[test]
+fn current_source_pair_scopes_of_one_owner_take_no_position() {
+    for states in [[(2, 155), (2, 60)], [(2, 2), (2, 60)], [(2, 8), (8, 9)]] {
+        let scopes = [
+            source_pair(72, states[0], 50, false),
+            source_pair(73, states[1], 50, false),
+        ];
+        assert!(positions(&scopes, &[(50, 0)]).is_empty(), "{states:?}");
+        assert!(partly_captured_owners(&scopes).is_empty(), "{states:?}");
+    }
+}
+
+#[test]
+fn the_one_captured_source_pair_scope_takes_the_position_of_an_owner_of_several() {
+    for captured in [72, 73] {
+        let mut scopes = [
+            source_pair(72, (2, 60), 50, captured == 72),
+            source_pair(73, (2, 155), 50, captured == 73),
+        ];
+        assert_eq!(positions(&scopes, &[(50, 0)]), [(captured, 0)]);
+        assert_eq!(
+            partly_captured_owners(&scopes),
+            [(STREAM, 50)].into_iter().collect()
+        );
+        for scope in &mut scopes {
+            scope.derived_base_source.as_mut().unwrap().snapshot =
+                Some(DesignDerivedBaseSnapshot { body_slot: 1 });
+        }
+        assert!(positions(&scopes, &[(50, 0)]).is_empty());
+        assert!(partly_captured_owners(&scopes).is_empty());
+    }
+}
+
+#[test]
+fn a_source_pair_scope_of_another_owner_does_not_adjoin_a_group() {
+    let scopes = [
+        source_pair(72, (2, 2), 50, false),
+        source_pair(73, (2, 60), 50, false),
+        source_pair(80, (2, 8), 51, false),
+    ];
+    assert_eq!(positions(&scopes, &[(50, 0), (51, 1)]), [(80, 1)]);
+}
+
+#[test]
+fn a_current_source_pair_scope_without_both_states_names_no_owner() {
+    for states in [(None, None), (None, Some(2))] {
+        for captured in [false, true] {
+            let mut scope = source_pair(72, (2, 8), 50, captured);
+            let source = scope.derived_base_source.take();
+            scope
+                .try_edit(|draft| {
+                    (draft.history_state_id, draft.previous_history_state_id) = states;
+                })
+                .unwrap();
+            scope.derived_base_source = source;
+            let owner = captured.then_some(50);
+            assert_eq!(derived_base_owner(&scope), owner, "{states:?}");
+            assert_eq!(
+                positions(&[scope], &[(50, 1)]).len(),
+                usize::from(captured),
+                "{states:?}"
+            );
+        }
+    }
 }
 
 #[test]

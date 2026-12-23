@@ -401,3 +401,38 @@ fn a_derived_base_snapshot_still_reports_the_omitted_source() {
     assert!(stated.lost("the source of the derived bodies"));
     assert!(!stated.lost("the frame"));
 }
+
+#[test]
+fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
+    use crate::records::feature::derived_base::{
+        DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
+    };
+    let located = |value| Located { value, offset: 0 };
+    let pair = |record, body, captured: bool| {
+        let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), record);
+        scope.derived_base_source = Some(DesignDerivedBaseSource {
+            parameter_body: located(1),
+            result_body: located(body),
+            owner_record: located(u64::from(OWNER)),
+            source_body: located(2),
+            result_repeat_offset: 0,
+            snapshot: captured.then_some(DesignDerivedBaseSnapshot { body_slot: 1 }),
+        });
+        scope
+    };
+    let stated = |scopes: &[(u32, u64, bool)]| {
+        let mut scopes = scopes
+            .iter()
+            .map(|&(record, body, captured)| pair(record, body, captured))
+            .collect::<Vec<_>>();
+        scopes[0].output_bodies = vec![body("a")];
+        bound(Document::new(scopes), &["a"], &[(7, "a")]).stated()
+    };
+    let alone = stated(&[(SCOPE, 7, true)]);
+    assert_eq!(contributed(&alone), Some(&[body("a")][..]));
+    assert!(!alone.lost("the bodies of the other components"));
+    let beside = stated(&[(SCOPE, 7, true), (SCOPE + 1, 8, false)]);
+    assert_eq!(contributed(&beside), Some(&[body("a")][..]));
+    assert!(beside.lost("the source of the derived bodies"));
+    assert!(beside.lost("the bodies of the other components"));
+}
