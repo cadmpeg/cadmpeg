@@ -652,6 +652,10 @@ axis towards the local y axis. The byte at offset 34 is the direction in
 which the arc runs from the start angle to the end angle: `1` from the local
 x axis towards the local y axis, `0` in the opposite sense. Any other value is
 read as `1` with `sketch.arc-direction-assumed`.
+The design arc runs counterclockwise. An arc with direction `0` states the
+stored end angle as its start angle and the stored start angle as its end
+angle. When the end angle is then below the start angle, the start angle is
+less by whole turns, so that it is below the end angle.
 
 A member of class `Elliptical Arc Object` is an arc of an ellipse, in an
 object of 71 bytes. Lengths are in the profile frame:
@@ -671,7 +675,8 @@ and `b` is `a` turned by 90 degrees from the local x axis towards the local y
 axis. The end angle agrees with this rule. The decoder reads the start angle
 with the same rule and charges `sketch.elliptical-arc-assumed` (DR-3807). When
 the ratio is more than `1`, the sketch states the other radius as the major
-one and turns both angles by 90 degrees. A zero axis vector or a ratio that is
+one and turns both angles by 90 degrees. The two angles are in the order that
+an arc states them. A zero axis vector or a ratio that is
 not positive makes the member unread with `sketch.unread`.
 
 A member of class `CLSID_JBspCurve2d` is a spline curve.
