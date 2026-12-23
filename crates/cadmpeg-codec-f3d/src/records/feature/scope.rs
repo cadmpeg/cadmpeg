@@ -4508,6 +4508,16 @@ impl DesignParameterScope {
         }
     }
 
+    /// Mutable operation of a `SurfaceRuled` scope.
+    pub(crate) fn ruled_surface_operation_mut(
+        &mut self,
+    ) -> Option<&mut DesignRuledSurfaceOperation> {
+        match &mut self.payload {
+            DesignScopePayload::SurfaceRuled(value) => Some(value),
+            _ => None,
+        }
+    }
+
     pub(crate) fn edge_flange_operation(&self) -> Option<&DesignEdgeFlangeOperation> {
         match &self.payload {
             DesignScopePayload::EdgeFlange(DesignEdgeFlangeScope::Legacy(value)) => Some(value),

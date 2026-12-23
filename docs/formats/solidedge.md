@@ -296,9 +296,10 @@ Older type declarations use `PartObject`, `GrouFeatureObject`,
 `JMPartOwner` and `JMPartReference Object` for `CLSID_JMPart`,
 `CLSID_JMGroup`, `CLSID_JMPartOwner` and `CLSID_JMPartReference`.
 `ReferencePlaneObject` keeps its name.
-`Pattern Profile Object`, `JDim Object`, `Hole Data Holder` and
-`TopologyProxyObject` use `CLSID_JPatternProfile`, `CLSID_JDim`,
-`CLSID_JMHolePropData` and `CLSID_JMTopologyProxy` layouts under
+`Pattern Profile Object`, `JDim Object`, `Hole Data Holder`,
+`TopologyProxyObject` and `Construction object` use `CLSID_JPatternProfile`,
+`CLSID_JDim`, `CLSID_JMHolePropData`, `CLSID_JMTopologyProxy` and
+`CLSID_JMConstruction` layouts under
 `feature.legacy-operands-assumed`.
 `Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
 `Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
@@ -328,6 +329,19 @@ from the `CLSID_JMPartOwner` object (§4.3). When that object does not state it,
 the decoder charges `feature.rollback-unread`. The decoder reads the
 suppressed state of an older object at the offsets of §4.3 under
 `feature.legacy-operands-assumed`.
+
+A predecessor can be a construction object (§12.1). The object stores a
+`u32` byte count, then an ASCII function name that starts with `JM` and ends
+with one zero byte. Its predecessor identifier is at the same offset,
+function-name end + 40. The object is a member of the chain and has its own
+place in the feature order. The decoder adds each construction object that a
+predecessor link reaches, and applies the chain rules to parts and
+construction objects together. A construction object that does not have
+exactly one such name, or that ends before the slot, starts the chain. The
+decoder names these assumptions in the text of `feature.chain-assumed`. Two
+features with one construction object as predecessor are a branch.
+Groups and construction objects that have no place in the chain are not
+stated; the loss text gives their number.
 
 A group replaces its carrier part in the chain. In the navigator form,
 the carrier identifier is at group offset 106 (§8.1). Older group forms
@@ -507,10 +521,10 @@ profile. At most one feature names a profile.
 A protrusion or cutout stores a run of profile identifiers. The first is
 72 bytes after the end of its function name; each later identifier is 20
 bytes after the preceding identifier. The run ends at the first entry that
-does not name a `CLSID_JProfile` object. Each profile has its own frame and
-member list (§5.1). A repeated profile identifier is invalid. The decoder
-leaves out a profile that does not read and keeps the others with the extent
-offsets of the full run (§6). It marks the feature members unstated and charges
+does not name a `CLSID_JProfile` object or a pattern profile with inline
+members (§5.4). Each profile has its own frame and member list (§5.1). A
+repeated profile identifier is invalid. The decoder leaves out a profile that
+does not read and keeps the others with the extent offsets of the full run (§6). It marks the feature members unstated and charges
 `feature.extent-unread`. A run without a profile that reads leaves the feature
 unresolved.
 
@@ -519,8 +533,9 @@ of its section profiles in loft order. The first is the `u32` 72 bytes after
 the end of its function name. Each later one is 20 bytes after the one
 before it, and each entry is a `u32` identifier followed by 16 bytes. The
 list ends at the first entry whose identifier does not name a
-`CLSID_JProfile` object. Each section lies on the frame of its profile
-(§5.1), and its curves are in that frame (§5.2).
+`CLSID_JProfile` object or a pattern profile with inline members (§5.4). Each
+section lies on the frame of its profile (§5.1), and its curves are in that
+frame (§5.2).
 
 The section count `n` is the `u32` 64 bytes after the end of the function
 name. The `u32` `0x80000010` is 60 bytes after that end, and the `u32`
@@ -533,7 +548,8 @@ function name. The `u32` `0x80000010` is 4 bytes before it and the `u32`
 `0x80000000` is 4 bytes after it. The identifiers of the guide curves follow
 in the same entry form as the sections: the first is 8 bytes after the count,
 and each later one is 20 bytes after the one before it. Each names a
-`CLSID_JProfile` object. A loft with no guide curve stores `0`. A guide
+`CLSID_JProfile` object or a pattern profile with inline members (§5.4). A loft
+with no guide curve stores `0`. A guide
 profile lies on its own frame (§5.1), and its curves are in that frame
 (§5.2).
 
@@ -549,7 +565,8 @@ section profiles. A list starts with a 12-byte header: the `u32` `0x80000010`,
 the `u32` entry count `n`, and the `u32` `0x80000000`. The header of the
 first list starts 60 bytes after the end of the function name. `n` entries
 follow the header. An entry has 20 bytes: the `u32` identifier of a
-`CLSID_JProfile` object and the 16-byte class identifier of that object. The
+`CLSID_JProfile` object or of a pattern profile with inline members (§5.4), and
+the 16-byte class identifier of that object. The
 header of the second list follows the last entry of the first list.
 
 The first trace curve is the sweep path. Each further trace curve is a guide
@@ -569,6 +586,46 @@ The decoder states a linear scale law from the path start to the path end.
 A pair of 1.0 states no scaling. An unread or non-finite pair adds
 `feature.sweep-scale-unread` and marks the feature as incomplete; the sweep
 retains its profiles and guides.
+
+### 5.4 Pattern profile
+
+A `CLSID_JPatternProfile` object places curves of other profiles on a frame
+of its own. A pattern profile with inline members starts with these fields:
+
+| Offset | Field |
+| ---: | --- |
+| 12 | `u32` member count `n` |
+| 16 | `n` `u32` member identifiers |
+| 16 + 4·`n` | `u32` member count `n`, repeated |
+| 20 + 4·`n` | two bytes |
+
+The members are curve and hole-position objects (§5.2, §7.2). A
+`CLSID_JProfile` object lists the same objects, and more than one pattern
+profile can list them. `n` curve entries follow the two bytes, one for each
+member in member order. The first byte of an entry is its tag, and the tag
+gives the entry size:
+
+| Tag | Member | Entry bytes, tag included |
+| --- | --- | ---: |
+| `0x67` | line | 49 |
+| `0x74` | arc | 58 |
+| `0x73` | hole position | 42 |
+
+The frame follows the last entry: three `f64` origin, three `f64` plane
+normal and three `f64` local x axis, with the meaning of §5.1. This frame can
+differ from the frame of the profile that lists the same curves. The member
+coordinates are read in the frame of the pattern profile.
+
+The decoder states a pattern profile as a sketch of the feature that names it
+and charges `sketch.pattern-profile-assumed`. The sketch holds a copy of each
+curve. An edit of the listing profile does not change the copy, so the
+decoder names each listing profile with
+`sketch.pattern-link-not-transferred`. When only one profile lists members of
+the pattern profile, its identifier is the integer native option
+`solidedge:pattern-source-profile-object`. An entry with another tag, or a
+frame that does not read, adds `sketch.unread`. The two bytes before the
+entries, the values in the entries and the fields after the frame are not
+read.
 
 ## 6. Feature extents
 
@@ -874,9 +931,11 @@ The 325-byte dimension form stores marker `1` at offset 92, target `T`
 at 96, repeated target `T` at 138, and the `f64` value at 142.
 The 289-byte form stores marker `1` at 88, target `T` at 92, repeated
 target `T` at 126, and the `f64` value at 130. The target must be nonzero.
-These forms require the stated object length. Their values supply round
-radii in metres. The older operand class mapping reports
-`feature.legacy-operands-assumed`.
+The decoder reads a 332-byte object with the offsets of the 325-byte form,
+and a 296-byte object with the offsets of the 289-byte form. These forms
+require one of the stated object lengths. Their values supply round radii
+and finite extrusion depths in metres. The older operand class mapping
+reports `feature.legacy-operands-assumed`.
 
 ### 7.2 Holes
 

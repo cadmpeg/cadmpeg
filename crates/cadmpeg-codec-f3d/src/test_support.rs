@@ -40,6 +40,8 @@ pub(crate) mod procedural_support;
 pub(crate) mod producers;
 pub(crate) mod record_archive;
 pub(crate) mod reverse_normal;
+pub(crate) mod sheet_metal_fixture;
+pub(crate) mod sheet_metal_rule;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
@@ -472,6 +474,7 @@ pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;
 pub(crate) mod fillet_set_fixture;
+pub(crate) mod ruled_surface_fixture;
 pub(crate) mod scope_stream;
 pub(crate) mod streams_fixture;
 

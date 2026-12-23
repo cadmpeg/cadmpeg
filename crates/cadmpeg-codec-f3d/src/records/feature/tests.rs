@@ -799,8 +799,8 @@ fn edge_flange_rows_preserve_wire_and_reject_parallel_mismatch() {
             width_parameter_source:
                 crate::records::feature::sheet_metal::DesignEdgeFlangeWidthParameterSource::EdgeWidth,
             settings_record_index: 402,
-            bend_radius: 0.25,
-            bend_radius_offset: 500,
+            thickness_copy: 0.25,
+            thickness_copy_offset: 500,
             resolved_bend_radius: None,
             reference_side_code: 4,
             height_datum: crate::records::feature::sheet_metal::DesignSheetMetalHeightDatum::InnerFaces,
@@ -816,11 +816,11 @@ fn edge_flange_rows_preserve_wire_and_reject_parallel_mismatch() {
         assert_eq!(json_wire::to_string(&native).unwrap(), expected);
         for radius in [0.0, -1.0, f64::INFINITY, f64::NAN] {
             let mut invalid = wire.clone();
-            invalid.bend_radius = radius;
+            invalid.thickness_copy = radius;
             let error =
                 crate::records::feature::sheet_metal::DesignEdgeFlangeOperation::try_from(invalid)
                     .expect_err("invalid bend radius");
-            assert!(error.contains("bend_radius"));
+            assert!(error.contains("thickness_copy"));
         }
         for mode in [
             crate::records::feature::sheet_metal::DesignEdgeWidthMode::Symmetric,
@@ -1710,21 +1710,21 @@ fn bend_radius_requires_a_positive_finite_value() {
             "edge_operand_record_index": 5, "aggregate_group_record_index": 6,
             "aggregate_operand_record_index": 9,
             "parameter_owners": {"kind": "gap_length", "gap_owner_record_index": 10, "length_owner_record_index": 11},
-            "settings_record_index": 12, "bend_radius": radius, "bend_radius_offset": 100,
+            "settings_record_index": 12, "thickness_copy": radius, "thickness_copy_offset": 100,
             "bend_position": "adjacent", "flipped": false
         });
         let operation: crate::records::feature::sheet_metal::DesignHemOperation =
             json_wire::from_value(wire.clone()).expect("valid radius");
-        assert_eq!(operation.bend_radius.get(), radius);
+        assert_eq!(operation.thickness_copy.get(), radius);
         assert_eq!(json_wire::to_value(operation).expect("serialize hem"), wire);
         for invalid in [0.0, -1.0] {
             let mut bad = wire.clone();
-            bad["bend_radius"] = invalid.into();
+            bad["thickness_copy"] = invalid.into();
             let error = json_wire::from_value::<
                 crate::records::feature::sheet_metal::DesignHemOperation,
             >(bad)
             .expect_err("invalid bend radius");
-            assert!(error.to_string().contains("bend_radius"));
+            assert!(error.to_string().contains("thickness_copy"));
         }
     }
 }

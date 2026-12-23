@@ -286,6 +286,7 @@ fn older_feature_classes_use_canonical_names() {
         "JDim Object",
         "Hole Data Holder",
         "TopologyProxyObject",
+        "Construction object",
     ];
     let expected = [
         "CLSID_JMPart",
@@ -305,6 +306,7 @@ fn older_feature_classes_use_canonical_names() {
         "CLSID_JDim",
         "CLSID_JMHolePropData",
         "CLSID_JMTopologyProxy",
+        "CLSID_JMConstruction",
     ];
     let table = TypeTable::parse(&type_table(&names, &[])).unwrap();
     for (index, name) in expected.iter().enumerate() {

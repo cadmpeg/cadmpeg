@@ -257,13 +257,29 @@ mod merge {
     use std::collections::{BTreeMap, HashSet};
 
     use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::scalar::Length;
 
-    use crate::design::dimensions::merge_typed_frame_constraints;
-    use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition};
+    use crate::design::dimensions::{
+        merge_typed_frame_constraints, MeasuredMembers, RepeatedMeasure, ReplacedMeasures,
+        TypedFrameConflicts, TypedFrames,
+    };
+    use crate::design::sketches::{
+        OffsetParameter, SketchConstraint, SketchConstraintDefinition, SketchDistanceMeasurement,
+        SketchLocus, SketchOffsetPair,
+    };
 
     const TYPED: &str = "f3d:A:design-dimension-annotation-frame#100";
     const OTHER_TYPED: &str = "f3d:A:design-dimension-annotation-frame#200";
     const COMPANION: &str = "f3d:A:design-parameter-companion#22";
+
+    /// The frames `TYPED` and `OTHER_TYPED`, of which `searched` name one member.
+    fn frames<'a>(searched: &[&'a str]) -> TypedFrames<'a> {
+        TypedFrames {
+            ids: HashSet::from([TYPED, OTHER_TYPED]),
+            searched: searched.iter().copied().collect(),
+            ..TypedFrames::default()
+        }
+    }
 
     fn entity(name: &str) -> SketchEntityId {
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap()
@@ -309,79 +325,136 @@ mod merge {
         }
     }
 
+    fn kept(frames: &[&str]) -> TypedFrameConflicts {
+        TypedFrameConflicts {
+            kept: frames.iter().map(ToString::to_string).collect(),
+            replaced: Vec::new(),
+        }
+    }
+
+    /// The repeated measure `companion` with `members`, which each of `frames`
+    /// replaces.
+    fn replaced(frames: &[&str], members: MeasuredMembers) -> TypedFrameConflicts {
+        replaced_each(frames, &[("companion", members)])
+    }
+
+    /// The repeated measures `measures`, which each of `frames` replaces.
+    fn replaced_each(frames: &[&str], measures: &[(&str, MeasuredMembers)]) -> TypedFrameConflicts {
+        TypedFrameConflicts {
+            kept: Vec::new(),
+            replaced: frames
+                .iter()
+                .map(|frame| ReplacedMeasures {
+                    frame: (*frame).to_owned(),
+                    measures: measures
+                        .iter()
+                        .map(|(id, members)| RepeatedMeasure {
+                            constraint: format!("synthetic:test:constraint#{id}"),
+                            members: *members,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The offset of `result` from `first` by the parameter `d2`.
+    fn offset(result: &str) -> SketchConstraintDefinition {
+        SketchConstraintDefinition::Offset {
+            pairs: vec![SketchOffsetPair {
+                source: entity("first"),
+                result: entity(result),
+                source_reversed: false,
+            }],
+            distance: Length::new(10.0).unwrap(),
+            parameter: Some(OffsetParameter {
+                id: parameter("d2"),
+                negated: false,
+            }),
+        }
+    }
+
+    /// The two measures of `d2` that equal its value.
+    fn repeated_length() -> SketchConstraintDefinition {
+        SketchConstraintDefinition::RepeatedLength {
+            entities: vec![entity("first"), entity("second")],
+            parameter: parameter("d2"),
+        }
+    }
+
     fn merge(
         kept: Vec<SketchConstraint>,
         read: Vec<SketchConstraint>,
-    ) -> (Vec<SketchConstraint>, Vec<String>) {
-        merge_typed_frame_constraints(kept, read, &HashSet::from([TYPED, OTHER_TYPED]))
+    ) -> (Vec<SketchConstraint>, TypedFrameConflicts) {
+        merge_typed_frame_constraints(kept, read, &frames(&[]), &HashSet::new())
     }
 
     #[test]
     fn a_typed_frame_that_names_another_member_keeps_the_relation_and_is_reported() {
         let companion = constraint("companion", COMPANION, diameter("first", "d2"));
-        let (constraints, kept) = merge(
+        let (constraints, conflicts) = merge(
             vec![companion.clone()],
             vec![constraint("typed", TYPED, diameter("second", "d2"))],
         );
         assert_eq!(constraints, [companion]);
-        assert_eq!(kept, [TYPED]);
+        assert_eq!(conflicts, kept(&[TYPED]));
     }
 
     #[test]
     fn a_typed_frame_that_states_the_kept_relation_is_not_reported() {
         let companion = constraint("companion", COMPANION, diameter("first", "d2"));
-        let (constraints, kept) = merge(
+        let (constraints, conflicts) = merge(
             vec![companion.clone()],
             vec![constraint("typed", TYPED, diameter("first", "d2"))],
         );
         assert_eq!(constraints, [companion]);
-        assert!(kept.is_empty());
+        assert_eq!(conflicts, TypedFrameConflicts::default());
     }
 
     #[test]
     fn a_typed_frame_replaces_the_native_constraints_of_its_parameter() {
         let typed = constraint("typed", TYPED, diameter("second", "d2"));
         let other = constraint("other", COMPANION, native("d3"));
-        let (constraints, kept) = merge(
+        let (constraints, conflicts) = merge(
             vec![constraint("native", COMPANION, native("d2")), other.clone()],
             vec![typed.clone()],
         );
         assert_eq!(constraints, [other, typed]);
-        assert!(kept.is_empty());
+        assert_eq!(conflicts, TypedFrameConflicts::default());
     }
 
     #[test]
     fn a_typed_frame_adds_the_relation_of_a_parameter_with_none() {
         let typed = constraint("typed", TYPED, diameter("second", "d2"));
-        let (constraints, kept) = merge(Vec::new(), vec![typed.clone()]);
+        let (constraints, conflicts) = merge(Vec::new(), vec![typed.clone()]);
         assert_eq!(constraints, [typed]);
-        assert!(kept.is_empty());
+        assert_eq!(conflicts, TypedFrameConflicts::default());
     }
 
     #[test]
     fn a_constraint_of_another_source_in_the_read_projection_is_not_added() {
-        let (constraints, kept) = merge(
+        let (constraints, conflicts) = merge(
             Vec::new(),
             vec![constraint("companion", COMPANION, diameter("first", "d2"))],
         );
         assert!(constraints.is_empty());
-        assert!(kept.is_empty());
+        assert_eq!(conflicts, TypedFrameConflicts::default());
     }
 
     #[test]
     fn a_typed_constraint_without_a_parameter_is_not_added() {
-        let (constraints, kept) = merge(
+        let (constraints, conflicts) = merge(
             Vec::new(),
             vec![constraint("typed", TYPED, native_of(None))],
         );
         assert!(constraints.is_empty());
-        assert!(kept.is_empty());
+        assert_eq!(conflicts, TypedFrameConflicts::default());
     }
 
     #[test]
     fn typed_constraints_that_share_an_identity_and_differ_are_not_added() {
         let native = constraint("native", COMPANION, native("d2"));
-        let (constraints, kept) = merge(
+        let (constraints, conflicts) = merge(
             vec![native.clone()],
             vec![
                 constraint("typed", TYPED, diameter("first", "d2")),
@@ -389,7 +462,7 @@ mod merge {
             ],
         );
         assert_eq!(constraints, [native]);
-        assert!(kept.is_empty());
+        assert_eq!(conflicts, TypedFrameConflicts::default());
     }
 
     #[test]
@@ -403,6 +476,281 @@ mod merge {
             ],
         );
         assert_eq!(constraints, [typed]);
+    }
+
+    #[test]
+    fn a_typed_frame_replaces_each_repeated_measure_of_a_companion() {
+        let typed = constraint("typed", TYPED, diameter("second", "d2"));
+        let locus = |name: &str| SketchLocus::Entity(entity(name));
+        let measurement = |first: &str, second: &str| SketchDistanceMeasurement::Distance {
+            first: locus(first),
+            second: locus(second),
+        };
+        for (repeated, members) in [
+            (repeated_length(), MeasuredMembers::Lines(2)),
+            (
+                SketchConstraintDefinition::RepeatedDistance {
+                    measurements: vec![
+                        measurement("first", "second"),
+                        measurement("third", "fourth"),
+                    ],
+                    parameter: parameter("d2"),
+                },
+                MeasuredMembers::Pairs(2),
+            ),
+            (
+                SketchConstraintDefinition::ParallelLineSetDistance {
+                    first: vec![entity("first")],
+                    second: vec![entity("second"), entity("third")],
+                    parameter: parameter("d2"),
+                },
+                MeasuredMembers::CarrierLines(3),
+            ),
+        ] {
+            let (constraints, conflicts) = merge(
+                vec![constraint("companion", COMPANION, repeated)],
+                vec![typed.clone()],
+            );
+            assert_eq!(constraints, std::slice::from_ref(&typed));
+            assert_eq!(conflicts, replaced(&[TYPED], members));
+        }
+    }
+
+    #[test]
+    fn a_repeated_radius_or_diameter_of_a_companion_is_kept() {
+        let entities = vec![entity("first"), entity("second")];
+        for repeated in [
+            SketchConstraintDefinition::RepeatedRadius {
+                entities: entities.clone(),
+                parameter: parameter("d2"),
+            },
+            SketchConstraintDefinition::RepeatedDiameter {
+                entities,
+                parameter: parameter("d2"),
+            },
+        ] {
+            let companion = constraint("companion", COMPANION, repeated);
+            let (constraints, conflicts) = merge(
+                vec![companion.clone()],
+                vec![constraint("typed", TYPED, diameter("second", "d2"))],
+            );
+            assert_eq!(constraints, [companion]);
+            assert_eq!(conflicts, kept(&[TYPED]));
+        }
+    }
+
+    #[test]
+    fn a_typed_constraint_of_another_sketch_replaces_no_repeated_measure() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let typed = SketchConstraint {
+            sketch: SketchId::mint("synthetic:test:sketch#2").unwrap(),
+            ..constraint("typed", TYPED, diameter("second", "d2"))
+        };
+        let (constraints, conflicts) = merge(vec![companion.clone()], vec![typed]);
+        assert_eq!(constraints, [companion]);
+        assert_eq!(conflicts, kept(&[TYPED]));
+    }
+
+    #[test]
+    fn a_typed_constraint_of_one_of_two_sketches_replaces_no_repeated_measure() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let other = SketchConstraint {
+            sketch: SketchId::mint("synthetic:test:sketch#2").unwrap(),
+            ..constraint("other", COMPANION, repeated_length())
+        };
+        for repeated in [
+            [companion.clone(), other.clone()],
+            [other.clone(), companion.clone()],
+        ] {
+            let (constraints, conflicts) = merge(
+                repeated.to_vec(),
+                vec![constraint("typed", TYPED, diameter("second", "d2"))],
+            );
+            assert_eq!(constraints, repeated);
+            assert_eq!(conflicts, kept(&[TYPED]));
+        }
+    }
+
+    /// No search gives the diameter of the one member that the frame names.
+    #[test]
+    fn a_frame_of_one_member_that_gives_no_offset_replaces_the_repeated_measure() {
+        let typed = constraint("typed", TYPED, diameter("second", "d2"));
+        assert_eq!(
+            merge_typed_frame_constraints(
+                vec![constraint("companion", COMPANION, repeated_length())],
+                vec![typed.clone()],
+                &frames(&[TYPED]),
+                &HashSet::new(),
+            ),
+            (vec![typed], replaced(&[TYPED], MeasuredMembers::Lines(2)))
+        );
+    }
+
+    #[test]
+    fn an_offset_of_a_frame_that_names_one_curve_replaces_no_repeated_measure() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let native = constraint("native", COMPANION, native("d2"));
+        let typed = constraint("typed", TYPED, offset("third"));
+        let merge = |stated: &SketchConstraint, searched: &[&str]| {
+            merge_typed_frame_constraints(
+                vec![stated.clone()],
+                vec![typed.clone()],
+                &frames(searched),
+                &HashSet::new(),
+            )
+        };
+        assert_eq!(
+            merge(&companion, &[TYPED]),
+            (vec![companion.clone()], kept(&[TYPED]))
+        );
+        assert_eq!(
+            merge(&companion, &[]),
+            (
+                vec![typed.clone()],
+                replaced(&[TYPED], MeasuredMembers::Lines(2))
+            )
+        );
+        assert_eq!(
+            merge(&native, &[TYPED]),
+            (vec![typed.clone()], TypedFrameConflicts::default())
+        );
+    }
+
+    /// The other frame names one curve, and its offset comes from a search.
+    #[test]
+    fn a_searched_offset_that_differs_from_a_typed_constraint_keeps_the_repeated_measure() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let named = constraint("typed", TYPED, diameter("second", "d2"));
+        let searched = constraint("typed", OTHER_TYPED, offset("third"));
+        for read in [vec![named.clone(), searched.clone()], vec![searched, named]] {
+            assert_eq!(
+                merge_typed_frame_constraints(
+                    vec![companion.clone()],
+                    read,
+                    &frames(&[OTHER_TYPED]),
+                    &HashSet::new(),
+                ),
+                (vec![companion.clone()], kept(&[TYPED, OTHER_TYPED]))
+            );
+        }
+    }
+
+    #[test]
+    fn a_searched_offset_that_agrees_with_a_typed_constraint_replaces_the_repeated_measure() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let named = constraint("typed", TYPED, offset("third"));
+        let searched = constraint("typed", OTHER_TYPED, offset("third"));
+        for read in [
+            vec![named.clone(), searched.clone()],
+            vec![searched, named.clone()],
+        ] {
+            assert_eq!(
+                merge_typed_frame_constraints(
+                    vec![companion.clone()],
+                    read,
+                    &frames(&[OTHER_TYPED]),
+                    &HashSet::new(),
+                ),
+                (
+                    vec![named.clone()],
+                    replaced(&[TYPED, OTHER_TYPED], MeasuredMembers::Lines(2))
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_searched_offset_that_states_a_kept_relation_is_not_reported() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let other = constraint("other", COMPANION, offset("third"));
+        let (constraints, conflicts) = merge_typed_frame_constraints(
+            vec![companion.clone(), other.clone()],
+            vec![constraint("typed", TYPED, offset("third"))],
+            &frames(&[TYPED]),
+            &HashSet::new(),
+        );
+        assert_eq!(constraints, [companion, other]);
+        assert_eq!(conflicts, TypedFrameConflicts::default());
+    }
+
+    #[test]
+    fn a_typed_frame_names_each_repeated_measure_that_it_replaces() {
+        let typed = constraint("typed", TYPED, diameter("second", "d2"));
+        let lines = SketchConstraintDefinition::ParallelLineSetDistance {
+            first: vec![entity("first")],
+            second: vec![entity("second"), entity("third")],
+            parameter: parameter("d2"),
+        };
+        let (constraints, conflicts) = merge(
+            vec![
+                constraint("lengths", COMPANION, repeated_length()),
+                constraint("lines", COMPANION, lines),
+            ],
+            vec![typed.clone()],
+        );
+        assert_eq!(constraints, [typed]);
+        assert_eq!(
+            conflicts,
+            replaced_each(
+                &[TYPED],
+                &[
+                    ("lengths", MeasuredMembers::Lines(2)),
+                    ("lines", MeasuredMembers::CarrierLines(3)),
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn a_repeated_measure_beside_another_relation_of_its_parameter_is_kept() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let other = constraint("other", COMPANION, diameter("third", "d2"));
+        let (constraints, conflicts) = merge(
+            vec![companion.clone(), other.clone()],
+            vec![constraint("typed", TYPED, diameter("second", "d2"))],
+        );
+        assert_eq!(constraints, [companion, other]);
+        assert_eq!(conflicts, kept(&[TYPED]));
+    }
+
+    #[test]
+    fn a_repeated_measure_of_another_parameter_is_kept() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let typed = constraint("typed", TYPED, diameter("second", "d3"));
+        let (constraints, conflicts) = merge(vec![companion.clone()], vec![typed.clone()]);
+        assert_eq!(constraints, [companion, typed]);
+        assert_eq!(conflicts, TypedFrameConflicts::default());
+    }
+
+    #[test]
+    fn differing_typed_constraints_keep_the_repeated_measure_and_are_reported() {
+        let companion = constraint("companion", COMPANION, repeated_length());
+        let (constraints, conflicts) = merge(
+            vec![companion.clone()],
+            vec![
+                constraint("typed", TYPED, diameter("first", "d2")),
+                constraint("typed", OTHER_TYPED, diameter("second", "d2")),
+            ],
+        );
+        assert_eq!(constraints, [companion]);
+        assert_eq!(conflicts, kept(&[TYPED, OTHER_TYPED]));
+    }
+
+    #[test]
+    fn agreeing_typed_constraints_replace_the_repeated_measure_and_are_reported() {
+        let typed = constraint("typed", TYPED, diameter("first", "d2"));
+        let (constraints, conflicts) = merge(
+            vec![constraint("companion", COMPANION, repeated_length())],
+            vec![
+                typed.clone(),
+                constraint("typed", OTHER_TYPED, diameter("first", "d2")),
+            ],
+        );
+        assert_eq!(constraints, [typed]);
+        assert_eq!(
+            conflicts,
+            replaced(&[TYPED, OTHER_TYPED], MeasuredMembers::Lines(2))
+        );
     }
 
     #[test]

@@ -10602,11 +10602,18 @@ source = "spec"
 anchor = "has ten zero bytes after its indexed header"
 
 [[record.field]]
-name = "one_run_4"
+name = "flags"
 offset = 21
-type = "bytes[4]"
+type = "bytes[3]"
 source = "spec"
 anchor = "four flag bytes of value `0` or `1`"
+
+[[record.field]]
+name = "merge_tangent_edges"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "The flag byte immediately before the result operation is the tangent-edge merge flag"
 
 [[record.field]]
 name = "operation"
@@ -10713,9 +10720,16 @@ anchor = "four zero bytes at offsets 21 through 24"
 [[record.field]]
 name = "flags"
 offset = 25
-type = "bytes[4]"
+type = "bytes[3]"
 source = "spec"
 anchor = "four flag bytes at offsets 25 through 28"
+
+[[record.field]]
+name = "merge_tangent_edges"
+offset = 28
+type = "u8"
+source = "spec"
+anchor = "The flag byte immediately before the result operation is the tangent-edge merge flag"
 
 [[record.field]]
 name = "operation"
@@ -10764,28 +10778,28 @@ kind = "byte"
 section = "3.1"
 anchor = "The `Loft` scope body starts after the result-operation u32"
 size = 12
-note = "Offsets are relative to the first byte of the Loft scope body. A reference follows the head at offset 12."
+note = "Offsets are relative to the first byte of an end condition of the Loft scope body. A reference follows the head at offset 12."
 
 [[record.field]]
 name = "first_word"
 offset = 0
 type = "i32"
 source = "spec"
-anchor = "an i32 at body offset 0"
+anchor = "an i32 at head offset 0"
 
 [[record.field]]
 name = "second_word"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "u32 values at body offsets 4 and 8"
+anchor = "u32 values at head offsets 4 and 8"
 
 [[record.field]]
 name = "third_word"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "u32 values at body offsets 4 and 8"
+anchor = "u32 values at head offsets 4 and 8"
 
 [[record]]
 name = "three_flag_standard_loft_operation_prefix"
@@ -23338,7 +23352,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The `EdgeFlange` fixed operation section starts at offset"
 size = 79
-note = "Offsets are relative to the section base `85 + S`, where `S` is the header shift. The section runs from the bend-position discriminator through the inside bend radius; the result-record run and the two closing group references follow it at variable offsets."
+note = "Offsets are relative to the section base `85 + S`, where `S` is the header shift. The section runs from the bend-position discriminator through the sheet-thickness copy; the result-record run and the two closing group references follow it at variable offsets."
 
 [[record.field]]
 name = "bend_position"
@@ -23402,11 +23416,11 @@ size = 11
 note = "The spec places the radius 15 bytes after the unsettled u32, so eleven bytes between them are unaccounted for."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 71
 type = "f64"
 source = "spec"
-anchor = "the positive f64 inside bend radius in centimetres starts 15 bytes after that u32"
+anchor = "the positive f64 of DR-161 starts 15 bytes after that u32"
 
 [[record]]
 name = "edge_flange_legacy_single_edge_fixed_operation"
@@ -23483,11 +23497,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 138
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 inside bend radius in centimetres at"
+anchor = "the positive finite f64 of DR-161 at"
 
 [[record.field]]
 name = "result_count"
@@ -23632,11 +23646,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 165
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 inside bend radius in centimetres at"
+anchor = "the positive finite f64 of DR-161 at"
 
 [[record.field]]
 name = "result_count"
@@ -23802,11 +23816,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 169
 type = "f64"
 source = "spec"
-anchor = "inside bend radius in centimetres at `169`"
+anchor = "f64 of DR-161 at `169`"
 
 [[record.field]]
 name = "result_count"
@@ -24000,11 +24014,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 169
 type = "f64"
 source = "spec"
-anchor = "positive finite f64 inside bend radius in centimetres at `169`"
+anchor = "positive finite f64 of DR-161 at `169`"
 
 [[record.field]]
 name = "result_count"
@@ -24198,11 +24212,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 165
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 inside bend radius in centimetres at `165`"
+anchor = "the positive finite f64 of DR-161 at `165`"
 
 [[record.field]]
 name = "result_count"
@@ -24389,11 +24403,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 142
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 inside bend radius in centimetres at `142`"
+anchor = "the positive finite f64 of DR-161 at `142`"
 
 [[record.field]]
 name = "result_count"
@@ -24539,7 +24553,7 @@ note = "Offsets are relative to the section base `85 + S`, where `S` is the head
 [[record.gap]]
 offset = 0
 size = 4
-note = "The fixed section begins with a retained u32 outside the typed owner and radius fields."
+note = "The fixed section begins with a retained u32 outside the typed owner and thickness fields."
 
 [[record.field]]
 name = "edge_count"
@@ -24584,14 +24598,14 @@ anchor = "length-owner references at"
 [[record.gap]]
 offset = 64
 size = 7
-note = "The fixed section has seven bytes between the length-owner reference and the rule-derived radius."
+note = "The fixed section has seven bytes between the length-owner reference and the thickness copy."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 71
 type = "f64"
 source = "spec"
-anchor = "a positive f64 rule-derived inside bend radius in centimetres at"
+anchor = "the positive f64 of DR-161 at"
 
 [[record]]
 name = "hem_rolled_fixed_operation_section"
@@ -24628,14 +24642,14 @@ anchor = "the second is the radius input"
 [[record.gap]]
 offset = 65
 size = 6
-note = "The fixed section has six bytes between the radius-owner reference and the rule-derived radius."
+note = "The fixed section has six bytes between the radius-owner reference and the thickness copy."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 71
 type = "f64"
 source = "spec"
-anchor = "its rule-derived inside bend radius remains at"
+anchor = "its f64 of DR-161 remains at"
 
 [[record]]
 name = "hem_teardrop_fixed_operation_section"
@@ -24674,14 +24688,14 @@ anchor = "radius-owner references"
 [[record.gap]]
 offset = 75
 size = 6
-note = "The fixed section has six bytes between the radius-owner reference and the rule-derived radius."
+note = "The fixed section has six bytes between the radius-owner reference and the thickness copy."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 81
 type = "f64"
 source = "spec"
-anchor = "its rule-derived inside bend radius starts"
+anchor = "its f64 of DR-161 starts"
 
 [[record]]
 name = "move_face_marker_zero_prologue"
@@ -27471,6 +27485,88 @@ offset = 11
 type = "bytes[10]"
 source = "spec"
 anchor = "The bytes from indexed-header offset 11 through 20 are zero"
+
+[[record]]
+name = "surface_ruled_scope_header"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A `SurfaceRuled` scope starts with the [SurfaceRuled scope header]"
+size = 21
+note = "Offsets are relative to the primary indexed header."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19 after its indexed header"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19 after its indexed header"
+
+[[record.field]]
+name = "property_flag"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "a property-block presence byte at offset 20"
+
+[[record]]
+name = "surface_ruled_controls"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The [SurfaceRuled controls](../layouts/f3d.md#surface_ruled_controls) follow the header"
+size = 29
+note = "Offsets are relative to the end of the SurfaceRuled scope header."
+
+[[record.field]]
+name = "alternate_face"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "The alternate-face byte at control offset 0"
+
+[[record.field]]
+name = "mitered_corner"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "The mitered-corner byte at control offset 1"
+
+[[record.field]]
+name = "zero_byte"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "Control offset 2 stores a zero byte"
+
+[[record.field]]
+name = "angle_owner_reference"
+offset = 3
+type = "bytes[11]"
+source = "spec"
+anchor = "Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners"
+
+[[record.field]]
+name = "distance_owner_reference"
+offset = 14
+type = "bytes[11]"
+source = "spec"
+anchor = "Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners"
+
+[[record.field]]
+name = "ruled_type"
+offset = 25
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "The ruled-type u32 at control offset 25"
 
 [[record]]
 name = "surface_extend_scope_prologue"
@@ -32388,6 +32484,35 @@ offset = 47
 type = "f64"
 source = "spec"
 anchor = "its value at offset 47"
+
+[[record]]
+name = "sheet_metal_bend_allowance"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sheet_metal_rule_record.rs"
+kind = "byte"
+section = "3.1"
+anchor = "names the bend-allowance record of type"
+note = "This size-less byte record describes the head of the bend-allowance record of a version-1 sheet-metal rule. Offsets are relative to the primary indexed header."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header"
+
+[[record.field]]
+name = "k_factor"
+offset = 21
+type = "f64"
+source = "spec"
+anchor = "its f64 K factor"
 
 [[record]]
 name = "assembly_compact_wide_limit_owner_run"
@@ -38056,7 +38181,7 @@ anchor = "The side padding, radius padding, and group padding are zero bytes"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 183
 type = "f64"
 source = "spec"
@@ -44217,26 +44342,26 @@ source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
 
 [[record.field]]
-name = "first_boolean"
+name = "tail_marker"
 offset = 929
 type = "u8"
 source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
+value = 1
 
 [[record.field]]
-name = "second_boolean"
+name = "no_result"
 offset = 930
 type = "u8"
 source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
 
 [[record.field]]
-name = "tail_separator"
+name = "second_flag"
 offset = 931
-type = "bytes[1]"
+type = "u8"
 source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
-value = [0]
 
 [[record.field]]
 name = "last_tail_reference"
@@ -48388,14 +48513,14 @@ source = "spec"
 anchor = "The extended version-three tail adds a nonnull reference"
 
 [[record.field]]
-name = "first_boolean"
+name = "no_result"
 offset = 72
 type = "u8"
 source = "spec"
 anchor = "The extended version-three tail adds a nonnull reference"
 
 [[record.field]]
-name = "second_boolean"
+name = "rolled_back"
 offset = 73
 type = "u8"
 source = "spec"
@@ -48490,14 +48615,14 @@ source = "spec"
 anchor = "The typed-reference extended tail has four 51-byte references"
 
 [[record.field]]
-name = "first_boolean"
+name = "no_result"
 offset = 192
 type = "u8"
 source = "spec"
 anchor = "The typed-reference extended tail has four 51-byte references"
 
 [[record.field]]
-name = "second_boolean"
+name = "rolled_back"
 offset = 193
 type = "u8"
 source = "spec"
