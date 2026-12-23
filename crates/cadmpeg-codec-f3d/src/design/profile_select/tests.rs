@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::operand_group_frame;
+use crate::test_support::stream_sketch_curve;
 use cadmpeg_core::decode::u64_from_index;
 
 use super::{
@@ -47,11 +49,14 @@ mod loft_sketch_profile_binding;
 mod native_profile_picks;
 mod resolution_rules;
 mod revolve_axis;
+mod selection_fixtures;
 mod spatial_transition;
 mod sweep_paths;
 mod typed_regions;
 mod unprofiled_curves;
 mod whole_sketch;
+
+use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
@@ -74,24 +79,8 @@ fn group() -> DesignConstructionOperandGroup {
                 },
             ],
             lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 0,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 18,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 22,
-                    variant: false,
-                    closing_flag: false,
-                },
-            )
-            .unwrap(),
+            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18))
+                .unwrap(),
             operand_role:
                 crate::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::ROLE_0X5,
@@ -155,7 +144,7 @@ fn operand(
     .unwrap()
 }
 
-fn placement() -> DesignSketchPlacement {
+pub(super) fn placement() -> DesignSketchPlacement {
     DesignSketchPlacement {
         frame: crate::records::sketch_placement::DesignSketchFrame::new(
             0,
@@ -175,26 +164,6 @@ fn placement() -> DesignSketchPlacement {
 
         paired_class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
             .unwrap(),
-    }
-}
-
-fn curve(record_index: u32, primary_id: u64, secondary_id: u64) -> SketchCurveIdentity {
-    SketchCurveIdentity {
-        id: format!("stream:curve-{record_index}"),
-        record_index,
-        owner_reference: Some(42),
-        geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("450".to_owned()).unwrap(),
-        byte_offset: 0,
-        geometry_offset: 0,
-        entity_genesis: None,
-        primary_id: std::num::NonZeroU64::new(primary_id).unwrap(),
-        secondary_id,
-        geometry: None,
-        planar_z_noise: None,
-        tail_marker: None,
-        construction: None,
-        fixed: None,
     }
 }
 
@@ -441,7 +410,11 @@ fn spatial_extrude_profile_uses_persistent_curve_member_without_history() {
 fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let placement = placement();
     let sketch_id = neutral_spatial_sketch_id(&placement);
-    let curves = [curve(30, 100, 0), curve(31, 200, 0), curve(32, 201, 0)];
+    let curves = [
+        stream_sketch_curve(30, 100, 0),
+        stream_sketch_curve(31, 200, 0),
+        stream_sketch_curve(32, 201, 0),
+    ];
     let entity_id = |primary| neutral_spatial_sketch_curve_id(&sketch_id, primary, 0);
     let circle = |primary, radius, normal| {
         SpatialSketchEntity::new(
@@ -646,7 +619,10 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
 fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_proof() {
     let placement = placement();
     let sketch = neutral_sketch_id(&placement);
-    let curves = [curve(30, 100, 101), curve(31, 200, 201)];
+    let curves = [
+        stream_sketch_curve(30, 100, 101),
+        stream_sketch_curve(31, 200, 201),
+    ];
     let sketch_entities = [
         SketchEntity::new(
             neutral_sketch_curve_id(&sketch, 100, 101),
@@ -719,7 +695,10 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
 fn entity_selection_path_uses_spatial_sketch_for_nonplanar_owner() {
     let placement = placement();
     let spatial_sketch = neutral_spatial_sketch_id(&placement);
-    let curves = [curve(30, 100, 101), curve(31, 200, 201)];
+    let curves = [
+        stream_sketch_curve(30, 100, 101),
+        stream_sketch_curve(31, 200, 201),
+    ];
     let spatial_entities = curves
         .iter()
         .map(|curve| {
@@ -782,7 +761,10 @@ fn entity_selection_path_uses_spatial_sketch_for_nonplanar_owner() {
 fn entity_selection_profile_requires_unique_profile_membership() {
     let placement = placement();
     let sketch = neutral_sketch_id(&placement);
-    let curves = [curve(30, 100, 101), curve(31, 200, 201)];
+    let curves = [
+        stream_sketch_curve(30, 100, 101),
+        stream_sketch_curve(31, 200, 201),
+    ];
     let curve_ids = curves
         .iter()
         .map(|curve| neutral_sketch_curve_id(&sketch, curve.primary_id.get(), curve.secondary_id))
@@ -872,7 +854,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
 fn entity_selection_profile_retains_an_open_curve_as_ordered_entities() {
     let placement = placement();
     let sketch = neutral_sketch_id(&placement);
-    let curve = curve(30, 100, 101);
+    let curve = stream_sketch_curve(30, 100, 101);
     let entity_id = neutral_sketch_curve_id(&sketch, curve.primary_id.get(), curve.secondary_id);
     let sketch_entities = [SketchEntity::new(
         entity_id.clone(),
@@ -1794,12 +1776,8 @@ fn a_cap_lies_at_one_offset_along_the_sketch_normal() {
 
 #[test]
 fn precomputed_arrangements_match_serial() {
-    use crate::design::profile_select::{
-        bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
-    };
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     use crate::design::sketches::SketchFrame;
-    use crate::records::feature::scope::DesignParameterScope;
 
     crate::test_support::with_decode_context(|ctx| {
         let mut sketches = Vec::new();
@@ -1837,7 +1815,11 @@ fn precomputed_arrangements_match_serial() {
                 }]],
                 native_ref: None,
             });
-            curves.push(curve(20 + sketch_idx, u64::from(100 + sketch_idx), 0));
+            curves.push(stream_sketch_curve(
+                20 + sketch_idx,
+                u64::from(100 + sketch_idx),
+                0,
+            ));
         }
 
         for ext_idx in 0..4_u32 {
@@ -1845,57 +1827,12 @@ fn precomputed_arrangements_match_serial() {
             let scope_idx = 10 + ext_idx * 10;
             let op_idx = 200 + ext_idx * 10;
             let region_idx = 300 + ext_idx * 10;
-            let operand: DesignSketchProfileOperand =
-                cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-                    "scope_reference_ordinal": 0,
-                    "record_index": op_idx,
-                    "byte_offset": 10,
-                    "class_tag": "301",
-                    "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
-                    "asset_id_offset": 20,
-                    "entity_id": "0_42",
-                    "entity_suffix": 42,
-                    "entity_reference_offset": 100,
-                    "paired_class_tag": "259",
-                    "paired_byte_offset": 200,
-                    "region_selection": {
-                        "record_index": region_idx,
-                        "byte_offset": 300,
-                        "class_tag": "302",
-                        "region_count_offset": 336,
-                        "regions": [{
-                            "member_count_offset": 340,
-                            "members": [{
-                                "kind": 3,
-                                "kind_offset": 0,
-                                "curve_primary_id": curve_primary,
-                                "curve_primary_id_offset": 4,
-                                "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0],
-                                "incidence_words_offset": 8
-                            }]
-                        }],
-                        "companion_class_tag": "260",
-                        "companion_byte_offset": 700
-                    }
-                }))
-                .unwrap();
-            let mut scope = DesignParameterScope::empty(
-                &format!("f3d:Design/BulkStream.dat:scope#{scope_idx}"),
-                crate::records::feature::scope::DesignScopePayload::Extrude(Some(
-                    crate::records::feature::scope::DesignExtrudeScope {
-                        extrude_profile: Some(operand),
-                        ..crate::records::feature::scope::DesignExtrudeScope::default()
-                    },
-                )),
+            scopes.push(circle_region_scope(
                 scope_idx,
-            );
-            scope
-                .try_edit(|draft| {
-                    draft.frame_length = 124;
-                    draft.paired_byte_offset = 124;
-                })
-                .unwrap();
-            scopes.push(scope);
+                op_idx,
+                region_idx,
+                curve_primary,
+            ));
         }
         for (ext_idx, scope) in scopes.iter().enumerate() {
             let sketch = &sketches[ext_idx % 2];
@@ -1907,73 +1844,27 @@ fn precomputed_arrangements_match_serial() {
 
         let work_batch = ProfileGeometryWork::new();
         let mut batch_extrusions = extrusions.clone();
-        let batch_losses = bind_extrude_profile_selections(
+        let batch_losses = bind_sketch_profiles(
+            ctx,
             &mut batch_extrusions,
-            &ExtrudeBindInputs {
-                groups: &[],
-                members: &[],
-                sketches: &sketches,
-                curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &[],
-                    curve_identities: &curves,
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
-                },
-                resolution: ExtrudeProfileResolution {
-                    entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_entities: &[],
-                    histories: &[],
-                    scope_histories: &HashMap::new(),
-                    linear_tolerance: 1.0e-6,
-                    angular_tolerance: 1.0e-9,
-                    profile_work: &work_batch,
-                    ctx,
-                },
-            },
-        )
-        .unwrap();
+            &sketches,
+            &entities,
+            &curves,
+            &work_batch,
+        );
 
         let mut serial_losses = Vec::new();
         let mut serial_extrusions = extrusions;
         for ext in &mut serial_extrusions {
             let work_single = ProfileGeometryWork::new();
-            let losses = bind_extrude_profile_selections(
+            let losses = bind_sketch_profiles(
+                ctx,
                 std::slice::from_mut(ext),
-                &ExtrudeBindInputs {
-                    groups: &[],
-                    members: &[],
-                    sketches: &sketches,
-                    curve_resolution: &SketchCurveSelectionResolution {
-                        groups: &[],
-                        operands: &[],
-                        profile_curves: &[],
-                        placements: &[],
-                        curve_identities: &curves,
-                        sketches: &sketches,
-                        sketch_entities: &entities,
-                        spatial_sketches: &[],
-                        spatial_sketch_entities: &[],
-                    },
-                    resolution: ExtrudeProfileResolution {
-                        entities: &entities,
-                        spatial_sketches: &[],
-                        spatial_entities: &[],
-                        histories: &[],
-                        scope_histories: &HashMap::new(),
-                        linear_tolerance: 1.0e-6,
-                        angular_tolerance: 1.0e-9,
-                        profile_work: &work_single,
-                        ctx,
-                    },
-                },
-            )
-            .unwrap();
+                &sketches,
+                &entities,
+                &curves,
+                &work_single,
+            );
             serial_losses.extend(losses);
         }
 

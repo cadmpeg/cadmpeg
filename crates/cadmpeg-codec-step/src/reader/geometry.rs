@@ -4,7 +4,10 @@
 use crate::ids::{key_word, kind};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use super::{named_parameter, record_values, step_instance_id, RecordExt, ValueExt};
+use super::{
+    entity_type, inherited_attribute, listed_pcurves, named_parameter, record_values,
+    step_instance_id, RecordExt, ValueExt, SURFACE_CURVE_NAMES,
+};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -35,6 +38,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
+use crate::geometry::knot_domain;
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
@@ -1710,9 +1714,7 @@ pub(super) fn decode(
             e.insert(curve_index);
         }
     }
-    for (id, record) in
-        exchange.entities_any(&["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"])
-    {
+    for (id, record) in exchange.entities_any(&SURFACE_CURVE_NAMES) {
         let Some(basis) = surface_curve_basis(record) else {
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "{} #{id} has no decoded 3D curve",
@@ -2990,21 +2992,7 @@ pub(super) fn associate_free_geometric_set_members(
             continue;
         };
         for member in members.iter().filter_map(Value::reference) {
-            let name = exchange
-                .records()
-                .get(member)
-                .and_then(representation_item_name)
-                .and_then(|value| {
-                    super::decode_text(
-                        exchange,
-                        value,
-                        losses,
-                        member,
-                        "geometric-set member name",
-                        StepLossCode::MetadataStringInvalid,
-                    )
-                })
-                .filter(|name| !name.is_empty());
+            let name = carrier_name(exchange, member, "geometric-set member name", losses);
             if let Some(index) = index.curves.get(&member) {
                 if owned.curves.contains(index) {
                     continue;
@@ -3047,51 +3035,8 @@ pub(super) fn associate_free_representation_members(
             continue;
         };
         for member in items {
-            let source_name = exchange
-                .records()
-                .get(member)
-                .and_then(representation_item_name)
-                .and_then(|value| {
-                    super::decode_text(
-                        exchange,
-                        value,
-                        losses,
-                        member,
-                        "representation member name",
-                        StepLossCode::MetadataStringInvalid,
-                    )
-                })
-                .filter(|name| !name.is_empty());
-            if let Some(index) = index.curves.get(&member) {
-                if !owned.curves.contains(index) {
-                    attach_geometry_source(
-                        ir,
-                        FreeCarrier::Curve(index.0),
-                        member,
-                        source_name.as_deref(),
-                    );
-                }
-            }
-            if let Some(index) = index.points.get(&member).map(|point| &point.index) {
-                if !owned.points.contains(index) {
-                    attach_geometry_source(
-                        ir,
-                        FreeCarrier::Point(index.0),
-                        member,
-                        source_name.as_deref(),
-                    );
-                }
-            }
-            if let Some(index) = index.surfaces.get(&member) {
-                if !owned.surfaces.contains(index) {
-                    attach_geometry_source(
-                        ir,
-                        FreeCarrier::Surface(index.0),
-                        member,
-                        source_name.as_deref(),
-                    );
-                }
-            }
+            let name = carrier_name(exchange, member, "representation member name", losses);
+            attach_unowned_carrier(ir, index, owned, (member, member), name.as_deref());
         }
     }
 }
@@ -3147,7 +3092,18 @@ fn associate_presentation_carrier(
     (target, source_id): (u64, u64),
     losses: &mut Vec<LossNote>,
 ) {
-    let name = exchange
+    let name = carrier_name(exchange, target, "presentation carrier name", losses);
+    attach_unowned_carrier(ir, index, owned, (target, source_id), name.as_deref());
+}
+
+/// The non-empty name of the carrier record `target`.
+fn carrier_name(
+    exchange: &Exchange,
+    target: u64,
+    field: &str,
+    losses: &mut Vec<LossNote>,
+) -> Option<String> {
+    exchange
         .records()
         .get(target)
         .and_then(representation_item_name)
@@ -3157,29 +3113,35 @@ fn associate_presentation_carrier(
                 value,
                 losses,
                 target,
-                "presentation carrier name",
+                field,
                 StepLossCode::MetadataStringInvalid,
             )
         })
-        .filter(|name| !name.is_empty());
+        .filter(|name| !name.is_empty())
+}
+
+/// Makes `source_id` the source of each carrier of `target` that no topology
+/// owns.
+fn attach_unowned_carrier(
+    ir: &mut CadIr,
+    index: &CarrierIndex,
+    owned: &OwnedCarriers,
+    (target, source_id): (u64, u64),
+    name: Option<&str>,
+) {
     if let Some(index) = index.curves.get(&target) {
         if !owned.curves.contains(index) {
-            attach_geometry_source(ir, FreeCarrier::Curve(index.0), source_id, name.as_deref());
+            attach_geometry_source(ir, FreeCarrier::Curve(index.0), source_id, name);
         }
     }
     if let Some(index) = index.points.get(&target).map(|point| &point.index) {
         if !owned.points.contains(index) {
-            attach_geometry_source(ir, FreeCarrier::Point(index.0), source_id, name.as_deref());
+            attach_geometry_source(ir, FreeCarrier::Point(index.0), source_id, name);
         }
     }
     if let Some(index) = index.surfaces.get(&target) {
         if !owned.surfaces.contains(index) {
-            attach_geometry_source(
-                ir,
-                FreeCarrier::Surface(index.0),
-                source_id,
-                name.as_deref(),
-            );
+            attach_geometry_source(ir, FreeCarrier::Surface(index.0), source_id, name);
         }
     }
 }
@@ -3364,13 +3326,6 @@ pub(super) fn non_point_geometry(record: &RawRecord) -> Option<&'static str> {
     .or_else(|| LeafSurfaceEntity::of(record).map(LeafSurfaceEntity::name))
 }
 
-fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
-    names
-        .iter()
-        .copied()
-        .find(|name| record.partial(name).is_some())
-}
-
 fn is_apll_leader_line(record: &RawRecord) -> bool {
     record.partials.iter().any(|partial| {
         matches!(
@@ -3408,12 +3363,7 @@ fn vertex_point_reference(record: &RawRecord) -> Option<u64> {
 }
 
 fn edge_curve_geometry_reference(record: &RawRecord) -> Option<u64> {
-    if record.partials.len() == 1 {
-        return record.parameter(3).and_then(Value::reference);
-    }
-    record
-        .partial("EDGE_CURVE")
-        .and_then(|partial| partial.parameters.iter().find_map(Value::reference))
+    inherited_attribute(record, 3, &["EDGE_CURVE"], Value::reference)
 }
 
 #[derive(Clone, Copy)]
@@ -3449,14 +3399,7 @@ fn trimmed_curve_attributes(parameters: &[Value]) -> Option<(u64, bool, TrimMast
 }
 
 fn surface_curve_basis(record: &RawRecord) -> Option<u64> {
-    if record.partials.len() == 1 {
-        return record.parameter(1).and_then(Value::reference);
-    }
-    record
-        .partial("SURFACE_CURVE")
-        .or_else(|| record.partial("SEAM_CURVE"))
-        .or_else(|| record.partial("INTERSECTION_CURVE"))
-        .and_then(|partial| partial.parameters.iter().find_map(Value::reference))
+    inherited_attribute(record, 1, &SURFACE_CURVE_NAMES, Value::reference)
 }
 
 pub(super) struct OwnedCarriers {
@@ -3678,9 +3621,7 @@ pub(super) fn associate_surface_curve_supports(
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
     let retained = retained_surface_curve_ids(exchange, index, owned, ctx)?;
-    for (surface_curve_id, record) in
-        exchange.entities_any(&["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"])
-    {
+    for (surface_curve_id, record) in exchange.entities_any(&SURFACE_CURVE_NAMES) {
         if !retained.contains(&surface_curve_id) {
             continue;
         }
@@ -3814,7 +3755,7 @@ fn surface_curve_supports<'a>(
     exchange: &'a Exchange,
     index: &'a CarrierIndex,
 ) -> impl Iterator<Item = u64> + 'a {
-    surface_curve_associated_geometry(record)
+    inherited_attribute(record, 2, &SURFACE_CURVE_NAMES, Value::list)
         .into_iter()
         .flatten()
         .filter_map(Value::reference)
@@ -3832,19 +3773,6 @@ fn surface_curve_supports<'a>(
                 });
             surface.filter(|surface| index.surfaces.contains_key(surface))
         })
-}
-
-fn surface_curve_associated_geometry(record: &RawRecord) -> Option<&[Value]> {
-    let values = if record.partials.len() == 1 {
-        record.parameter(2)?.list()?
-    } else {
-        record
-            .partial("SURFACE_CURVE")
-            .or_else(|| record.partial("SEAM_CURVE"))
-            .or_else(|| record.partial("INTERSECTION_CURVE"))
-            .and_then(|partial| partial.parameters.iter().find_map(Value::list))?
-    };
-    Some(values)
 }
 
 fn resolve_unit_scales(
@@ -4525,23 +4453,31 @@ fn trimmed_curve_parameter_range(
     end: f64,
     sense: bool,
 ) -> [f64; 2] {
-    let mut start = start;
-    let mut end = end;
-    // A closed STEP curve may cross its parameter seam. Move the endpoint
-    // that follows the declared traversal onto the next parameter branch
-    // before projecting the directed trim onto the IR's ordered interval.
-    if let Some(domain) = curve_periodic_domain(geometry) {
+    directed_parameter_range(curve_periodic_domain(geometry), start, end, sense).0
+}
+
+/// Orders a directed STEP trim. A closed basis may cross its parameter seam, so
+/// the endpoint that follows the declared traversal moves onto the next branch
+/// of the periodic `domain` first. The flag is false when the ordered interval
+/// runs against the traversal.
+fn directed_parameter_range(
+    domain: Option<[f64; 2]>,
+    mut start: f64,
+    mut end: f64,
+    sense: bool,
+) -> ([f64; 2], bool) {
+    if let Some(domain) = domain {
         if sense && end < start {
             end = shift_periodic_parameter(end, domain);
         } else if !sense && start < end {
             start = shift_periodic_parameter(start, domain);
         }
     }
-    let range = if sense { [start, end] } else { [end, start] };
-    if range[0] <= range[1] {
-        range
+    let [from, to] = if sense { [start, end] } else { [end, start] };
+    if from <= to {
+        ([from, to], true)
     } else {
-        [range[1], range[0]]
+        ([to, from], false)
     }
 }
 
@@ -4960,7 +4896,7 @@ fn boundary_pcurve_steps(
                 )
             })
         })
-        .flat_map(surface_curve_pcurves)
+        .flat_map(|record| listed_pcurves(record, |partial| partial.parameters.get(1)))
         .filter(move |pcurve| {
             exchange
                 .records()
@@ -4969,24 +4905,6 @@ fn boundary_pcurve_steps(
                 .and_then(Value::reference)
                 == Some(support)
         })
-}
-
-fn surface_curve_pcurves(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
-    let value = if record.partials.len() == 1 {
-        record.parameter(2)
-    } else {
-        record
-            .partial("SURFACE_CURVE")
-            .or_else(|| record.partial("SEAM_CURVE"))
-            .or_else(|| record.partial("INTERSECTION_CURVE"))
-            .and_then(|partial| partial.parameters.get(1))
-    };
-    value
-        .and_then(Value::list)
-        .filter(|values| values.iter().all(|value| value.reference().is_some()))
-        .into_iter()
-        .flatten()
-        .filter_map(Value::reference)
 }
 
 fn logical_value(value: &Value) -> Result<Option<bool>, ()> {
@@ -5059,16 +4977,8 @@ fn named_coordinates(
     index: usize,
     scale: f64,
 ) -> Option<FinitePoint3> {
-    let values = named_parameter(record, name, index)?.list()?;
-    if values.len() != 3 {
-        return None;
-    }
-    let point = Point3::new(
-        values[0].number()? * scale,
-        values[1].number()? * scale,
-        values[2].number()? * scale,
-    );
-    FinitePoint3::new(point)
+    let [x, y, z] = fixed_numbers(named_parameter(record, name, index))?;
+    FinitePoint3::new(Point3::new(x * scale, y * scale, z * scale))
 }
 
 fn apll_point_coordinates(
@@ -5121,25 +5031,26 @@ fn named_coordinates2(record: &RawRecord, name: &str, index: usize) -> Option<Po
     Some(Point2::new(values[0].number()?, values[1].number()?))
 }
 
-fn direction2(value: Option<&Value>) -> Option<HypotDirection2> {
+/// A list of exactly `N` numbers.
+fn fixed_numbers<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
     let values = value?.list()?;
-    if values.len() != 2 {
+    if values.len() != N {
         return None;
     }
-    HypotDirection2::normalized_with_length([values[0].number()?, values[1].number()?])
-        .map(|(direction, _)| direction)
+    let mut numbers = [0.0; N];
+    for (number, value) in numbers.iter_mut().zip(values) {
+        *number = value.number()?;
+    }
+    Some(numbers)
+}
+
+fn direction2(value: Option<&Value>) -> Option<HypotDirection2> {
+    HypotDirection2::normalized_with_length(fixed_numbers(value)?).map(|(direction, _)| direction)
 }
 
 fn vector3(value: Option<&Value>, scale: f64) -> Option<Vector3> {
-    let values = value?.list()?;
-    if values.len() != 3 {
-        return None;
-    }
-    Some(Vector3::new(
-        values[0].number()? * scale,
-        values[1].number()? * scale,
-        values[2].number()? * scale,
-    ))
+    let [x, y, z] = fixed_numbers(value)?;
+    Some(Vector3::new(x * scale, y * scale, z * scale))
 }
 
 #[derive(Clone, Copy)]
@@ -5653,24 +5564,7 @@ fn trimmed_pcurve_parameterization(
     end: f64,
     sense: bool,
 ) -> ([f64; 2], bool) {
-    let mut start = start;
-    let mut end = end;
-    // Closed STEP pcurves use cyclic parameter branches. Move the endpoint
-    // that follows the declared traversal before projecting to an ordered
-    // basis interval; non-closed malformed input still gets a valid interval.
-    if let Some(domain) = pcurve_periodic_domain(geometry) {
-        if sense && end < start {
-            end = shift_periodic_parameter(end, domain);
-        } else if !sense && start < end {
-            start = shift_periodic_parameter(start, domain);
-        }
-    }
-    let [from, to] = if sense { [start, end] } else { [end, start] };
-    if from <= to {
-        ([from, to], true)
-    } else {
-        ([to, from], false)
-    }
+    directed_parameter_range(pcurve_periodic_domain(geometry), start, end, sense)
 }
 
 fn pcurve_periodic_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
@@ -5679,10 +5573,10 @@ fn pcurve_periodic_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
             Some([0.0, std::f64::consts::TAU])
         }
         PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => {
-            pcurve_nurbs_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
+            knot_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
         }
         PcurveGeometry::PolarNurbs { nurbs } if nurbs.periodic() => {
-            pcurve_nurbs_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
+            knot_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
         }
         PcurveGeometry::Offset(offset_pcurve) => {
             let basis = offset_pcurve.basis();
@@ -5691,17 +5585,6 @@ fn pcurve_periodic_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
         PcurveGeometry::Transformed(placed) => pcurve_periodic_domain(placed.basis()),
         _ => None,
     }
-}
-
-fn pcurve_nurbs_parameter_domain(
-    degree: u32,
-    knots: &KnotVector,
-    count: usize,
-) -> Option<[f64; 2]> {
-    let degree = usize::try_from(degree).ok()?;
-    let lower = *knots.get(degree)?;
-    let upper = *knots.get(count)?;
-    (upper > lower).then_some([lower, upper])
 }
 
 fn shift_periodic_parameter(value: f64, [lower, upper]: [f64; 2]) -> f64 {
@@ -6065,23 +5948,11 @@ pub(super) fn surface_periodic_domains(geometry: &SolvedSurfaceGeometry) -> [Opt
         SolvedSurfaceGeometry::Nurbs(surface) => [
             surface
                 .u_periodic()
-                .then(|| {
-                    nurbs_surface_parameter_domain(
-                        surface.u_degree(),
-                        surface.u_knots(),
-                        surface.u_count(),
-                    )
-                })
+                .then(|| knot_domain(surface.u_degree(), surface.u_knots(), surface.u_count()))
                 .flatten(),
             surface
                 .v_periodic()
-                .then(|| {
-                    nurbs_surface_parameter_domain(
-                        surface.v_degree(),
-                        surface.v_knots(),
-                        surface.v_count(),
-                    )
-                })
+                .then(|| knot_domain(surface.v_degree(), surface.v_knots(), surface.v_count()))
                 .flatten(),
         ],
         SolvedSurfaceGeometry::Transformed(placed) => surface_periodic_domains(placed.basis()),
@@ -6091,28 +5962,16 @@ pub(super) fn surface_periodic_domains(geometry: &SolvedSurfaceGeometry) -> [Opt
     }
 }
 
-fn nurbs_surface_parameter_domain(
-    degree: u32,
-    knots: &KnotVector,
-    count: usize,
-) -> Option<[f64; 2]> {
-    let degree = usize::try_from(degree).ok()?;
-    let lower = *knots.get(degree)?;
-    let upper = *knots.get(count)?;
-    (upper > lower).then_some([lower, upper])
-}
-
-fn polyline_pcurve(
-    id: u64,
+/// The control points of a `POLYLINE` record and the knots of its degree-one
+/// spline.
+fn polyline_lanes<P>(
     record: &RawRecord,
-    points: &BTreeMap<u64, Point2>,
-    losses: &mut Vec<LossNote>,
-) -> Option<PcurveGeometry> {
+    point: impl Fn(u64) -> Option<P>,
+) -> Option<(Vec<f64>, Vec<P>)> {
     let values = record.parameter(1).and_then(Value::list)?;
     let mut control_points = Vec::new();
     for value in values {
-        let point = value.reference().and_then(|id| points.get(&id).copied())?;
-        control_points.push(point);
+        control_points.push(value.reference().and_then(&point)?);
     }
     if control_points.len() < 2 {
         return None;
@@ -6125,6 +5984,16 @@ fn polyline_pcurve(
         knots.push(knot);
     }
     knots.push(last);
+    Some((knots, control_points))
+}
+
+fn polyline_pcurve(
+    id: u64,
+    record: &RawRecord,
+    points: &BTreeMap<u64, Point2>,
+    losses: &mut Vec<LossNote>,
+) -> Option<PcurveGeometry> {
+    let (knots, control_points) = polyline_lanes(record, |id| points.get(&id).copied())?;
     match PcurveNurbs::from_lanes(1, knots, control_points, None, false) {
         Ok(nurbs) => Some(PcurveGeometry::Nurbs { nurbs }),
         Err(error) => {
@@ -6141,25 +6010,8 @@ fn polyline(
     points: &BTreeMap<u64, FinitePoint3>,
     rejected: &mut Option<String>,
 ) -> Option<NurbsCurve> {
-    let values = record.parameter(1).and_then(Value::list)?;
-    let mut control_points = Vec::new();
-    for value in values {
-        let point = value
-            .reference()
-            .and_then(|id| points.get(&id).copied().map(FinitePoint3::get))?;
-        control_points.push(point);
-    }
-    if control_points.len() < 2 {
-        return None;
-    }
-    let last = cadmpeg_core::convert::f64_from_index(control_points.len() - 1)?;
-    let mut knots = Vec::new();
-    knots.push(0.0);
-    for index in 0..control_points.len() {
-        let knot = cadmpeg_core::convert::f64_from_index(index)?;
-        knots.push(knot);
-    }
-    knots.push(last);
+    let (knots, control_points) =
+        polyline_lanes(record, |id| points.get(&id).copied().map(FinitePoint3::get))?;
     match cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(1, knots, control_points, None, false)
     {
         Ok(curve) => Some(curve),
@@ -6357,13 +6209,7 @@ fn expand_knots(multiplicities: &Value, distinct: &Value, expected: usize) -> Op
 }
 
 fn references(value: &Value) -> Option<Vec<u64>> {
-    let values = value.list()?;
-    let mut references = Vec::new();
-    for value in values {
-        let id = value.reference()?;
-        references.push(id);
-    }
-    Some(references)
+    value.list()?.iter().map(Value::reference).collect()
 }
 
 pub(super) fn curve_carrier_record(id: u64, exchange: &Exchange) -> Option<u64> {
@@ -6381,13 +6227,7 @@ pub(super) fn curve_carrier_record(id: u64, exchange: &Exchange) -> Option<u64> 
 }
 
 fn numbers(value: &Value) -> Option<Vec<f64>> {
-    let values = value.list()?;
-    let mut numbers = Vec::new();
-    for value in values {
-        let number = value.number()?;
-        numbers.push(number);
-    }
-    Some(numbers)
+    value.list()?.iter().map(Value::number).collect()
 }
 
 pub(super) fn normalize(vector: Vector3) -> Option<UnitVector3> {

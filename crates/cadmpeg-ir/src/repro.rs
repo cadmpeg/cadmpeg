@@ -325,8 +325,7 @@ fn compact_json<T: Serialize + ?Sized>(value: &T, limit: usize) -> Result<Vec<u8
     let mut projection = CompactProjection {
         bytes: Vec::new(),
         limit,
-        in_string: false,
-        escaped: false,
+        tokens: crate::hash::finite_json::JsonTokens::default(),
     };
     write_serde_json(
         CanonicalAdmission::unlimited(),
@@ -487,24 +486,13 @@ impl std::io::Write for ByteCount {
 struct CompactProjection {
     bytes: Vec<u8>,
     limit: usize,
-    in_string: bool,
-    escaped: bool,
+    tokens: crate::hash::finite_json::JsonTokens,
 }
 impl std::io::Write for CompactProjection {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         for &byte in bytes {
-            if self.in_string {
-                if self.escaped {
-                    self.escaped = false;
-                } else if byte == b'\\' {
-                    self.escaped = true;
-                } else if byte == b'"' {
-                    self.in_string = false;
-                }
-            } else if byte == b' ' || byte == b'\n' {
+            if !self.tokens.keeps(byte) {
                 continue;
-            } else if byte == b'"' {
-                self.in_string = true;
             }
             if self.bytes.len() == self.limit {
                 return Err(std::io::Error::other("fragment byte limit exceeded"));

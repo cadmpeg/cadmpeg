@@ -1,12 +1,12 @@
 //! Byte-level tests of the Hole Wizard rule's catalogue tail.
 
 use super::super::holewzd;
-use crate::carchive::reader::{Reader, Stop, V};
+use crate::carchive::reader::{Stop, V};
 use crate::carchive::rules::feature::hole_data::SHORT_PREFIX_ASSUMED;
+use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{
     named_feature_object, put_empty_cstring, put_f64s, put_u32, AFTER_NAMED_OBJECT,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -88,17 +88,15 @@ fn assumes_short_prefix(assumptions: &[String]) -> bool {
 /// class index 1 and `moPMarkRecord_c` at index 2; returns the value, the end offset and the
 /// layout assumptions the read recorded.
 fn read_hole(bytes: &[u8]) -> (Result<V, Stop>, usize, Vec<String>) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([
         (1, Arc::<str>::from("moNodeName_c")),
         (2, Arc::<str>::from("moPMarkRecord_c")),
     ]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(9000));
-    let value = holewzd(&mut reader);
-    let at = reader.p;
-    (value, at, reader.layout_assumptions)
+    read_with_classes(bytes, known, 2, Some(9000), |reader| {
+        let value = holewzd(reader);
+        let at = reader.p;
+        (value, at, reader.layout_assumptions.clone())
+    })
 }
 
 #[test]

@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#[test]
-fn compact_cycle_projection_orders_closed_cycle() {
+use super::detached_legacy_sketch_tests::project_compact;
+use crate::design_read::nodes::Node;
+use crate::design_read::sketches::Sketch;
+use crate::records::{FeatureHistory, FeatureInputLane};
+
+/// The compact rectangle fixture with a sketch region whose chain cells name
+/// `addresses`, and the line class of those edges.
+fn region_cycle_fixture(addresses: [u16; 4]) -> (FeatureHistory, FeatureInputLane, Node) {
     let (history, mut lane, feature) =
         super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
     lane.native_payload.extend(b"moSketchRegion_c");
     lane.native_payload.extend(0x8060u16.to_le_bytes());
     lane.native_payload.extend(4u16.to_le_bytes());
-    // These paired region and chain addresses form four edges in a closed cycle.
-    for address in [2u16, 1, 4, 3] {
+    for address in addresses {
         lane.native_payload.extend(0x80e1u16.to_le_bytes());
         lane.native_payload.extend(address.to_le_bytes());
         lane.native_payload.extend([0xff; 4]);
@@ -21,28 +26,20 @@ fn compact_cycle_projection_orders_closed_cycle() {
         offset: 0,
         name: "sgLineHandle".into(),
     });
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &lane.native_payload,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut features = [feature];
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    let mut losses = Vec::new();
-    super::project_compact_sketch_profiles(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        &mut entities,
-        std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
-        &mut losses,
-    )
-    .unwrap();
-    let expected = (features, sketches, entities, losses);
+    (history, lane, feature)
+}
+
+fn set_marker_coordinates(lane: &mut FeatureInputLane, coordinates_m: [[f64; 2]; 4]) {
+    for (marker, coordinates) in lane.sketch_entities.iter_mut().zip(coordinates_m) {
+        marker.coordinates_m = Some(cadmpeg_ir::units::FiniteVector::new(coordinates).unwrap());
+    }
+}
+
+#[test]
+fn compact_cycle_projection_orders_closed_cycle() {
+    // These paired region and chain addresses form four edges in a closed cycle.
+    let (history, lane, feature) = region_cycle_fixture([2u16, 1, 4, 3]);
+    let expected = project_compact(&history, &lane, &feature);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
     assert_eq!(expected.1[0].profiles[0].len(), 4);
@@ -63,54 +60,12 @@ fn compact_cycle_projection_orders_closed_cycle() {
 
 #[test]
 fn compact_cycle_projection_keeps_a_crossing_profile_and_notes_it() {
-    let (history, mut lane, feature) =
-        super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
-    lane.native_payload.extend(b"moSketchRegion_c");
-    lane.native_payload.extend(0x8060u16.to_le_bytes());
-    lane.native_payload.extend(4u16.to_le_bytes());
-    for address in [2u16, 1, 4, 3] {
-        lane.native_payload.extend(0x80e1u16.to_le_bytes());
-        lane.native_payload.extend(address.to_le_bytes());
-        lane.native_payload.extend([0xff; 4]);
-        lane.native_payload.extend([0; 4]);
-    }
-    lane.classes.push(crate::records::FeatureInputClass {
-        id: "line-class".into(),
-        parent: lane.id.clone(),
-        ordinal: 0,
-        offset: 0,
-        name: "sgLineHandle".into(),
-    });
-    for (marker, coordinates) in lane.sketch_entities.iter_mut().zip([
-        [0.0, 0.0],
-        [0.007, 0.011],
-        [0.0, 0.011],
-        [0.007, 0.0],
-    ]) {
-        marker.coordinates_m = Some(cadmpeg_ir::units::FiniteVector::new(coordinates).unwrap());
-    }
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &lane.native_payload,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut features = [feature];
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    let mut losses = Vec::new();
-    super::project_compact_sketch_profiles(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        &mut entities,
-        std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
-        &mut losses,
-    )
-    .unwrap();
-    let expected = (features, sketches, entities, losses);
+    let (history, mut lane, feature) = region_cycle_fixture([2u16, 1, 4, 3]);
+    set_marker_coordinates(
+        &mut lane,
+        [[0.0, 0.0], [0.007, 0.011], [0.0, 0.011], [0.007, 0.0]],
+    );
+    let expected = project_compact(&history, &lane, &feature);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
     // The record states the segments and their join order; the crossing is a
@@ -124,6 +79,12 @@ fn compact_cycle_projection_keeps_a_crossing_profile_and_notes_it() {
     );
 }
 
+fn crossing_note(sketch: &cadmpeg_ir::design::ids::SketchId) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
+        "Sketch {sketch} profile crosses itself and is kept"
+    ))
+}
+
 /// DI-112: a crossing charge names the sketch the document keeps. The reading
 /// that replaces a sketch clears the notes that name it, so a crossing loop of
 /// a replaced reading is not reported.
@@ -133,12 +94,7 @@ fn a_replaced_sketch_takes_its_crossing_charge_with_it() {
         cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:30").unwrap();
     let marker =
         cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
-    let crossing = |sketch: &cadmpeg_ir::design::ids::SketchId| {
-        crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
-            "Sketch {sketch} profile crosses itself and is kept"
-        ))
-    };
-    let mut losses = vec![crossing(&compact), crossing(&marker)];
+    let mut losses = vec![crossing_note(&compact), crossing_note(&marker)];
     super::forget_sketch_notes(&mut losses, &compact);
     assert_eq!(losses.len(), 1);
     assert!(losses[0].message.contains(marker.as_str()));
@@ -152,15 +108,10 @@ fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
         cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:3").unwrap();
     let longer =
         cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:30").unwrap();
-    let crossing = |sketch: &cadmpeg_ir::design::ids::SketchId| {
-        crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
-            "Sketch {sketch} profile crosses itself and is kept"
-        ))
-    };
-    let mut losses = vec![crossing(&shorter), crossing(&longer)];
+    let mut losses = vec![crossing_note(&shorter), crossing_note(&longer)];
     super::forget_sketch_notes(&mut losses, &shorter);
     assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].message, crossing(&longer).message);
+    assert_eq!(losses[0].message, crossing_note(&longer).message);
 }
 
 /// Every charge that names the replaced sketch goes, not the crossing charge
@@ -206,54 +157,12 @@ fn a_replaced_sketch_takes_a_charge_that_names_it_before_a_colon() {
 
 #[test]
 fn compact_cycle_projection_admits_a_simple_closed_trapezoid() {
-    let (history, mut lane, feature) =
-        super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
-    lane.native_payload.extend(b"moSketchRegion_c");
-    lane.native_payload.extend(0x8060u16.to_le_bytes());
-    lane.native_payload.extend(4u16.to_le_bytes());
-    for address in [2u16, 1, 4, 3] {
-        lane.native_payload.extend(0x80e1u16.to_le_bytes());
-        lane.native_payload.extend(address.to_le_bytes());
-        lane.native_payload.extend([0xff; 4]);
-        lane.native_payload.extend([0; 4]);
-    }
-    lane.classes.push(crate::records::FeatureInputClass {
-        id: "line-class".into(),
-        parent: lane.id.clone(),
-        ordinal: 0,
-        offset: 0,
-        name: "sgLineHandle".into(),
-    });
-    for (marker, coordinates) in lane.sketch_entities.iter_mut().zip([
-        [0.0, 0.0],
-        [0.009, 0.0],
-        [0.006, 0.013],
-        [0.002, 0.013],
-    ]) {
-        marker.coordinates_m = Some(cadmpeg_ir::units::FiniteVector::new(coordinates).unwrap());
-    }
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &lane.native_payload,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut features = [feature];
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    let mut losses = Vec::new();
-    super::project_compact_sketch_profiles(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        &mut entities,
-        std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
-        &mut losses,
-    )
-    .unwrap();
-    let expected = (features, sketches, entities, losses);
+    let (history, mut lane, feature) = region_cycle_fixture([2u16, 1, 4, 3]);
+    set_marker_coordinates(
+        &mut lane,
+        [[0.0, 0.0], [0.009, 0.0], [0.006, 0.013], [0.002, 0.013]],
+    );
+    let expected = project_compact(&history, &lane, &feature);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
     assert_eq!(expected.1[0].profiles.len(), 1);
@@ -263,54 +172,12 @@ fn compact_cycle_projection_admits_a_simple_closed_trapezoid() {
 
 #[test]
 fn compact_cycle_projection_uses_rectangle_fallback_for_incomplete_lines() {
-    let (history, mut lane, feature) =
-        super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
-    lane.native_payload.extend(b"moSketchRegion_c");
-    lane.native_payload.extend(0x8060u16.to_le_bytes());
-    lane.native_payload.extend(4u16.to_le_bytes());
-    for address in [2u16, 1, 3, 4] {
-        lane.native_payload.extend(0x80e1u16.to_le_bytes());
-        lane.native_payload.extend(address.to_le_bytes());
-        lane.native_payload.extend([0xff; 4]);
-        lane.native_payload.extend([0; 4]);
-    }
-    lane.classes.push(crate::records::FeatureInputClass {
-        id: "line-class".into(),
-        parent: lane.id.clone(),
-        ordinal: 0,
-        offset: 0,
-        name: "sgLineHandle".into(),
-    });
-    for (marker, coordinates) in lane.sketch_entities.iter_mut().zip([
-        [0.0, 0.0],
-        [0.007, 0.011],
-        [0.0, 0.011],
-        [0.007, 0.0],
-    ]) {
-        marker.coordinates_m = Some(cadmpeg_ir::units::FiniteVector::new(coordinates).unwrap());
-    }
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &lane.native_payload,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut features = [feature];
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    let mut losses = Vec::new();
-    super::project_compact_sketch_profiles(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        &mut entities,
-        std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
-        &mut losses,
-    )
-    .unwrap();
-    let expected = (features, sketches, entities, losses);
+    let (history, mut lane, feature) = region_cycle_fixture([2u16, 1, 3, 4]);
+    set_marker_coordinates(
+        &mut lane,
+        [[0.0, 0.0], [0.007, 0.011], [0.0, 0.011], [0.007, 0.0]],
+    );
+    let expected = project_compact(&history, &lane, &feature);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
     assert_eq!(expected.1[0].profiles.len(), 1);
@@ -337,7 +204,7 @@ fn compact_cycle_projection_uses_rectangle_fallback_for_incomplete_lines() {
 #[test]
 fn the_configuration_pass_reads_no_compact_sketch_beside_its_marker_sketch() {
     use crate::design_read::nodes::Role;
-    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
+    use crate::design_read::sketches::{SketchPlacement, SketchProfiles};
     use cadmpeg_ir::design::ids::SketchId;
 
     let (history, lane, feature) =
@@ -404,24 +271,7 @@ fn a_compact_sketch_places_its_walked_texts_once() {
     use crate::carchive::reader::{TextSize, WalkedCharFormat, WalkedText};
     use crate::resolved_features::lane_cache::{CachedLaneContext, CachedLanes};
 
-    let (history, mut lane, feature) =
-        super::detached_legacy_sketch_tests::compact_profile_projection_fixture();
-    lane.native_payload.extend(b"moSketchRegion_c");
-    lane.native_payload.extend(0x8060u16.to_le_bytes());
-    lane.native_payload.extend(4u16.to_le_bytes());
-    for address in [2u16, 1, 4, 3] {
-        lane.native_payload.extend(0x80e1u16.to_le_bytes());
-        lane.native_payload.extend(address.to_le_bytes());
-        lane.native_payload.extend([0xff; 4]);
-        lane.native_payload.extend([0; 4]);
-    }
-    lane.classes.push(crate::records::FeatureInputClass {
-        id: "line-class".into(),
-        parent: lane.id.clone(),
-        ordinal: 0,
-        offset: 0,
-        name: "sgLineHandle".into(),
-    });
+    let (history, lane, feature) = region_cycle_fixture([2u16, 1, 4, 3]);
     let mut exact = super::ExactProfiles::default();
     exact.texts.insert(
         lane.id.clone(),

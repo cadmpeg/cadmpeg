@@ -9,19 +9,109 @@ use super::parasolid::circular_sketch_body;
 use super::parasolid::nurbs_sketch_body;
 use super::parasolid::parasolid_with_body;
 use super::parasolid::triangle_body;
+use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
+use std::collections::BTreeMap;
+
+use crate::records::{
+    FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
+};
+
+/// The feature-input lane `id` with no configuration, payload or records.
+pub(crate) fn bare_lane(id: &str) -> FeatureInputLane {
+    FeatureInputLane {
+        id: id.into(),
+        configuration: None,
+        native_payload: Vec::new().into(),
+        classes: Vec::new(),
+        names: Vec::new(),
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    }
+}
+
+/// The history `history` that holds `features` and states nothing else.
+pub(crate) fn history(features: Vec<Feature>) -> FeatureHistory {
+    FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features,
+    }
+}
+
+/// The record `id` of the history `history`, a `Feature` element named after
+/// its identity that states no source id, class, parameter or content.
+pub(crate) fn bare_feature(id: &str) -> Feature {
+    Feature {
+        id: id.into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: None,
+        ordinal: 0,
+        name: id.into(),
+        kind: "Feature".into(),
+        input_class: None,
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    }
+}
+
+/// A bare record whose source id and ordinal are both `source`.
+pub(crate) fn classed_feature(id: &str, source: u32, class: Option<&str>) -> Feature {
+    Feature {
+        source_id: FeatureSource::from_value(source),
+        ordinal: source,
+        input_class: class.map(Into::into),
+        ..bare_feature(id)
+    }
+}
 
 pub(crate) fn sldprt_with_keyword_classes(
     keywords: &[u8],
     classes: &[(&str, &str, u32)],
 ) -> Vec<u8> {
+    super::container::native_envelope_fixture(&with_history(
+        sldprt_with_body(&triangle_body()),
+        keywords,
+        classes,
+    ))
+}
+
+/// A triangle body with the keyword history `keywords`.
+pub(crate) fn sldprt_with_keywords(keywords: &[u8]) -> Vec<u8> {
     let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
+    source
+}
+
+/// `source` with the keyword history `keywords` and a lane that declares
+/// `classes`.
+pub(crate) fn with_history(
+    mut source: Vec<u8>,
+    keywords: &[u8],
+    classes: &[(&str, &str, u32)],
+) -> Vec<u8> {
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
         &resolved_feature_classes_with_ids(classes),
     ));
-    super::container::native_envelope_fixture(&source)
+    source
 }
 
 pub(crate) fn revolution_axis_reference(
@@ -235,18 +325,19 @@ pub(crate) fn sldprt_with_body_and_resolved_features(body: &[u8], codes: &[u32])
     file
 }
 
-pub(crate) fn sldprt_with_nested_sketch_profile(body: &[u8]) -> Vec<u8> {
-    sldprt_with_nested_sketch_profiles(body, 1)
-}
-
-pub(crate) fn sldprt_with_nested_sketch_profiles(body: &[u8], count: usize) -> Vec<u8> {
+/// `body` with a resolved-features block of `payload` and then one Parasolid
+/// stream per (description, sketch body) of `streams`.
+fn sldprt_with_feature_streams(
+    body: &[u8],
+    mut payload: Vec<u8>,
+    streams: &[(&str, &[u8])],
+) -> Vec<u8> {
     let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[0, 1, 1, 1]);
-    for _ in 0..count {
+    for (description, sketch) in streams {
         payload.extend(parasolid_with_body(
-            "feature input sketch",
+            description,
             super::parasolid::BODY_SCHEMA,
-            &triangle_body(),
+            sketch,
         ));
     }
     file.extend(make_block(
@@ -255,6 +346,42 @@ pub(crate) fn sldprt_with_nested_sketch_profiles(body: &[u8], count: usize) -> V
         &payload,
     ));
     file
+}
+
+/// `body` with the compact relation `payload`, whose operand tags become
+/// `operand_tags` in turn, and a triangle sketch.
+fn sldprt_with_compact_relation_payload(
+    body: &[u8],
+    mut payload: Vec<u8>,
+    operand_tags: [[u8; 2]; 2],
+) -> Vec<u8> {
+    let operand_offsets = payload
+        .windows(2)
+        .enumerate()
+        .filter_map(|(offset, bytes)| (bytes == [0xd6, 0x80]).then_some(offset))
+        .collect::<Vec<_>>();
+    for (ordinal, offset) in operand_offsets.into_iter().enumerate() {
+        payload[offset..offset + 2].copy_from_slice(&operand_tags[ordinal % 2]);
+    }
+    let d1_marker = super::name_record("D1");
+    let d1_offset = payload
+        .windows(d1_marker.len())
+        .position(|window| window == d1_marker.as_slice())
+        .expect("D1 scalar name");
+    payload[d1_offset + 69] = 1;
+    sldprt_with_feature_streams(body, payload, &[("feature input sketch", &triangle_body())])
+}
+
+pub(crate) fn sldprt_with_nested_sketch_profile(body: &[u8]) -> Vec<u8> {
+    sldprt_with_nested_sketch_profiles(body, 1)
+}
+
+pub(crate) fn sldprt_with_nested_sketch_profiles(body: &[u8], count: usize) -> Vec<u8> {
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[0, 1, 1, 1]),
+        &vec![("feature input sketch", triangle_body().as_slice()); count],
+    )
 }
 
 pub(crate) fn sldprt_with_compact_relation_pair(body: &[u8]) -> Vec<u8> {
@@ -280,34 +407,11 @@ pub(crate) fn sldprt_with_tagged_compact_relation_names(
     operand_tags: [[u8; 2]; 2],
     names: &[&str],
 ) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload =
-        resolved_features_payload_with_names_and_relation(&[0, 1, 1, 1], names, relation_class);
-    let operand_offsets = payload
-        .windows(2)
-        .enumerate()
-        .filter_map(|(offset, bytes)| (bytes == [0xd6, 0x80]).then_some(offset))
-        .collect::<Vec<_>>();
-    for (ordinal, offset) in operand_offsets.into_iter().enumerate() {
-        payload[offset..offset + 2].copy_from_slice(&operand_tags[ordinal % 2]);
-    }
-    let d1_marker = [0x04, 0x80, 0xff, 0xfe, 0xff, 2, b'D', 0, b'1', 0];
-    let d1_offset = payload
-        .windows(d1_marker.len())
-        .position(|window| window == d1_marker)
-        .expect("D1 scalar name");
-    payload[d1_offset + 69] = 1;
-    payload.extend(parasolid_with_body(
-        "feature input sketch",
-        super::parasolid::BODY_SCHEMA,
-        &triangle_body(),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_compact_relation_payload(
+        body,
+        resolved_features_payload_with_names_and_relation(&[0, 1, 1, 1], names, relation_class),
+        operand_tags,
+    )
 }
 
 pub(crate) fn sldprt_with_tagged_compact_relation_scalar(
@@ -316,38 +420,16 @@ pub(crate) fn sldprt_with_tagged_compact_relation_scalar(
     operand_tags: [[u8; 2]; 2],
     scalar_value: f64,
 ) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload_with_names_relation_and_scalar(
-        &[0, 1, 1, 1],
-        &["Sketch1", "D1", "D2"],
-        relation_class,
-        scalar_value,
-    );
-    let operand_offsets = payload
-        .windows(2)
-        .enumerate()
-        .filter_map(|(offset, bytes)| (bytes == [0xd6, 0x80]).then_some(offset))
-        .collect::<Vec<_>>();
-    for (ordinal, offset) in operand_offsets.into_iter().enumerate() {
-        payload[offset..offset + 2].copy_from_slice(&operand_tags[ordinal % 2]);
-    }
-    let d1_marker = [0x04, 0x80, 0xff, 0xfe, 0xff, 2, b'D', 0, b'1', 0];
-    let d1_offset = payload
-        .windows(d1_marker.len())
-        .position(|window| window == d1_marker)
-        .expect("D1 scalar name");
-    payload[d1_offset + 69] = 1;
-    payload.extend(parasolid_with_body(
-        "feature input sketch",
-        super::parasolid::BODY_SCHEMA,
-        &triangle_body(),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_compact_relation_payload(
+        body,
+        resolved_features_payload_with_names_relation_and_scalar(
+            &[0, 1, 1, 1],
+            &["Sketch1", "D1", "D2"],
+            relation_class,
+            scalar_value,
+        ),
+        operand_tags,
+    )
 }
 
 pub(crate) fn sldprt_with_compressed_nested_sketch_profile(body: &[u8]) -> Vec<u8> {
@@ -371,92 +453,126 @@ pub(crate) fn sldprt_with_compressed_nested_sketch_profile(body: &[u8]) -> Vec<u
 }
 
 pub(crate) fn sldprt_with_nested_circular_sketch(body: &[u8]) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[2]);
-    payload.extend(parasolid_with_body(
-        "feature input circular sketch",
-        super::parasolid::BODY_SCHEMA,
-        &circular_sketch_body(),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[2]),
+        &[("feature input circular sketch", &circular_sketch_body())],
+    )
 }
 
 pub(crate) fn sldprt_with_nested_arc_sketch(body: &[u8]) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[0, 2, 1, 1]);
-    payload.extend(parasolid_with_body(
-        "feature input arc sketch",
-        super::parasolid::BODY_SCHEMA,
-        &arc_sketch_body(),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[0, 2, 1, 1]),
+        &[("feature input arc sketch", &arc_sketch_body())],
+    )
 }
 
 pub(crate) fn sldprt_with_nested_elliptical_sketch(body: &[u8]) -> Vec<u8> {
-    let sketch = super::parasolid::elliptical_sketch_body();
-
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[2]);
-    payload.extend(parasolid_with_body(
-        "feature input elliptical sketch",
-        super::parasolid::BODY_SCHEMA,
-        &sketch,
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[2]),
+        &[(
+            "feature input elliptical sketch",
+            &super::parasolid::elliptical_sketch_body(),
+        )],
+    )
 }
 
 /// `body` with one nested triangle sketch per entry of `names`, each stream
 /// described by its name.
 pub(crate) fn sldprt_with_named_nested_sketches(body: &[u8], names: &[&str]) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&vec![1; names.len()]);
-    for name in names {
-        payload.extend(parasolid_with_body(
-            name,
-            super::parasolid::BODY_SCHEMA,
-            &triangle_body(),
-        ));
-    }
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    let triangle = triangle_body();
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&vec![1; names.len()]),
+        &names
+            .iter()
+            .map(|name| (*name, triangle.as_slice()))
+            .collect::<Vec<_>>(),
+    )
 }
 
 pub(crate) fn sldprt_with_nested_nurbs_sketches(body: &[u8]) -> Vec<u8> {
-    let mut file = sldprt_with_body(body);
-    let mut payload = resolved_features_payload(&[1, 1]);
-    payload.extend(parasolid_with_body(
-        "feature input nurbs sketch",
-        super::parasolid::BODY_SCHEMA,
-        &nurbs_sketch_body(false),
-    ));
-    payload.extend(parasolid_with_body(
-        "feature input nurbs sketch",
-        super::parasolid::BODY_SCHEMA,
-        &nurbs_sketch_body(true),
-    ));
-    file.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    file
+    sldprt_with_feature_streams(
+        body,
+        resolved_features_payload(&[1, 1]),
+        &[
+            ("feature input nurbs sketch", &nurbs_sketch_body(false)),
+            ("feature input nurbs sketch", &nurbs_sketch_body(true)),
+        ],
+    )
+}
+
+/// The id of the history record of `native` whose name is `name`.
+pub(crate) fn record_id(native: &crate::native::SldprtNative, name: &str) -> String {
+    native.feature_histories[0]
+        .features
+        .iter()
+        .find(|record| record.name == name)
+        .unwrap()
+        .id
+        .clone()
+}
+
+/// The face selection `ordinal` of a lane: the face whose component path is
+/// `path`, which `owner` produced and `consumer` selects.
+pub(crate) fn component_face(
+    consumer: &str,
+    owner: String,
+    ordinal: u32,
+    path: impl IntoIterator<Item = u32>,
+) -> FeatureInputSurfaceSelection {
+    FeatureInputSurfaceSelection {
+        id: format!("face:{ordinal}"),
+        parent: "lane".into(),
+        ordinal,
+        offset: u64::from(ordinal),
+        selector: 0,
+        kind: FeatureInputSurfaceSelectionKind::Component,
+        object_name_ref: "name".into(),
+        feature_ref: consumer.to_owned(),
+        producer_feature_refs: vec![owner.clone()],
+        terminal_feature_ref: Some(owner),
+        components: path
+            .into_iter()
+            .map(|local| FeatureInputComponentPathEntry {
+                instance: Some(1),
+                type_signature: [0; 12].into(),
+                local_id: Some(local),
+            })
+            .collect(),
+    }
+}
+
+/// A nine-scalar temporary-axis reference to the axis along `direction`
+/// through `origin`, in metres. `compact` names its child by the compact
+/// form; the other form declares the child class.
+pub(crate) fn authored_temporary_axis(
+    origin: [f64; 3],
+    direction: [f64; 3],
+    compact: bool,
+) -> Vec<u8> {
+    use crate::layout::temporary_axis_reference_nine_scalar as axis;
+    let mut payload = vec![0; 360];
+    payload[..4].copy_from_slice(&axis::CLASS_MARKER_VALUE);
+    payload[4..6].copy_from_slice(&axis::NAME_LENGTH_VALUE.to_le_bytes());
+    payload[6..21].copy_from_slice(&axis::NAME_VALUE);
+    payload[223..231].copy_from_slice(&axis::HANDLES_VALUE);
+    for (index, value) in [0.09, -0.08, 0.07]
+        .into_iter()
+        .chain(origin)
+        .chain(direction)
+        .enumerate()
+    {
+        let offset = axis::AXIS_FRAME + index * 8;
+        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    if compact {
+        payload[318..324].copy_from_slice(&[255, 254, 255, 0, 4, 0]);
+    } else {
+        payload[312..318].copy_from_slice(&[255, 255, 1, 0, 11, 0]);
+        payload[318..329].copy_from_slice(b"AxisChild_c");
+    }
+    payload
 }

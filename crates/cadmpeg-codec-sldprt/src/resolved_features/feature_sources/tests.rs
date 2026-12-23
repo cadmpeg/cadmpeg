@@ -8,34 +8,19 @@ use crate::resolved_features::component_paths::{
     surface_selection_producer_features,
 };
 use crate::resolved_features::scalars::FeatureObjectNames;
-use std::collections::BTreeMap;
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::bare_lane;
 
 fn feature(name: &str, source_id: Option<FeatureSource>, ordinal: u32) -> Feature {
     Feature {
-        id: name.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id,
         ordinal,
-        name: name.into(),
-        kind: "Feature".into(),
-        input_class: None,
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(name)
     }
 }
 
 fn lane(names: &[(&str, Option<u32>)]) -> FeatureInputLane {
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
         names: names
             .iter()
             .map(|(name, source)| FeatureInputName {
@@ -47,11 +32,6 @@ fn lane(names: &[(&str, Option<u32>)]) -> FeatureInputLane {
                 value: (*name).into(),
             })
             .collect(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
         surface_selections: vec![FeatureInputSurfaceSelection {
             id: "selection".into(),
             parent: "lane".into(),
@@ -65,9 +45,7 @@ fn lane(names: &[(&str, Option<u32>)]) -> FeatureInputLane {
             terminal_feature_ref: None,
             components: Vec::new(),
         }],
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     }
 }
 

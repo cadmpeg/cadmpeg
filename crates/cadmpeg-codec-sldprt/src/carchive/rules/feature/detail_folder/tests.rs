@@ -1,8 +1,7 @@
 use super::author_record;
-use crate::carchive::reader::{Reader, V};
+use crate::carchive::reader::V;
+use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{named_feature_object, AFTER_NAMED_OBJECT};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The bytes of a named feature object with a header string before its feature-object block.
@@ -29,16 +28,14 @@ fn read(bytes: &[u8]) -> (Option<V>, usize) {
 
 /// The author record in `bytes`, read with the detail folder held by an object of `parent`.
 fn read_in(bytes: &[u8], parent: Option<&str>) -> (Option<V>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(10000));
-    if let Some(parent) = parent {
-        reader.open.push((Arc::from(parent), 0));
-        reader.open.push((Arc::from("moDetailFolder_c"), 0));
-    }
-    let record = author_record(&mut reader, "moDetailFolder_c").expect("the record reads");
-    (record.map(|(author, _)| author), reader.p)
+    read_with(bytes, Some(10000), |reader| {
+        if let Some(parent) = parent {
+            reader.open.push((Arc::from(parent), 0));
+            reader.open.push((Arc::from("moDetailFolder_c"), 0));
+        }
+        let record = author_record(reader, "moDetailFolder_c").expect("the record reads");
+        (record.map(|(author, _)| author), reader.p)
+    })
 }
 
 #[test]

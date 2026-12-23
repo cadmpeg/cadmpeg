@@ -14,6 +14,7 @@
 //! face to the key of its `DisplayLists` table. Deltas streams carry no attribute
 //! dictionary, so a deltas body yields no bindings.
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_parasolid::records::PrimaryRecords;
@@ -117,23 +118,6 @@ impl Records {
 
 /// Stream-local attribute definitions with unique names or withheld conflicts.
 type DefinitionTable = HashMap<u32, Option<String>>;
-
-fn consistent_insert<T: PartialEq>(found: &mut HashMap<u32, Option<T>>, node: u32, value: T) {
-    match found.entry(node) {
-        std::collections::hash_map::Entry::Vacant(entry) => {
-            entry.insert(Some(value));
-        }
-        std::collections::hash_map::Entry::Occupied(mut entry) => {
-            if entry
-                .get()
-                .as_ref()
-                .is_some_and(|previous| previous != &value)
-            {
-                *entry.get_mut() = None;
-            }
-        }
-    }
-}
 
 /// Resolve the stream-local attribute-definition table.
 pub(super) fn definition_table(records: &Records) -> DefinitionTable {
@@ -243,7 +227,7 @@ fn identity_payloads(
             continue;
         };
         if values.len() == 1 && values[0] != 0 && values[0] != u32::MAX {
-            consistent_insert(&mut found, owner, values.to_vec());
+            insert_consistent(&mut found, owner, values.to_vec());
         }
     }
     let mut out: Vec<_> = found
@@ -338,7 +322,7 @@ pub(super) fn distinct_payloads(payloads: Vec<(u32, Vec<u32>)>) -> Vec<(u32, Vec
 pub(super) fn unique_payloads(payloads: Vec<(u32, Vec<u32>)>) -> Vec<(u32, Vec<u32>)> {
     let mut found = HashMap::new();
     for (owner, values) in payloads {
-        consistent_insert(&mut found, owner, values);
+        insert_consistent(&mut found, owner, values);
     }
     let mut out: Vec<_> = found
         .into_iter()

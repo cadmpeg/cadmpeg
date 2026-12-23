@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::families::b5::graph::controls::{B5FramingControl, B5VertexIncidenceControl};
+use crate::families::b5::graph::tests::b5_record;
+use crate::families::b5::graph::tests::evaluate_pcurve;
 use crate::families::b5::graph::tests::extended_loop_metadata;
+use crate::families::b5::graph::tests::offset_record;
 use crate::families::b5::graph::tests::test_pcurve;
 use crate::families::b5::graph::typed_face_records_from_records;
 use crate::families::b5::graph::typed_loop_records_from_records;
@@ -69,13 +72,6 @@ fn endpoint_parameter_duplicates_require_the_same_arc_and_local_parameter() {
 }
 
 use super::super::parse_face;
-
-fn evaluate_pcurve(pcurve: &B5Pcurve, parameter: f64) -> Option<[f64; 2]> {
-    crate::test_support::with_service_context(|ctx| {
-        super::super::evaluate_pcurve(ctx, pcurve, parameter)
-    })
-    .expect("evaluate pcurve")
-}
 
 use super::super::pcurve_nurbs_knots;
 
@@ -235,16 +231,14 @@ fn loop_metadata_accepts_exact_base_and_extended_forms() {
 
 #[test]
 fn loop_references_require_exact_matching_edge_count_and_metadata() {
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x62,
-        object_id: 400,
-        payload: vec![
+    let record = b5_record(
+        0x62,
+        400,
+        vec![
             0x83, 0x89, 0x8a, 0x8b, 0x81, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00,
             0x01,
         ],
-    };
+    );
     let (references, _, edge_controls) =
         loop_references_and_metadata(&record).expect("exact loop payload");
     assert_eq!(references, [9, 10, 11]);
@@ -395,13 +389,7 @@ fn loop_rejects_a_pcurve_bound_to_another_surface() {
         metadata: test_loop_metadata(),
         surface: 10,
     };
-    let edge = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x5e,
-        object_id: 3,
-        payload: Vec::new(),
-    };
+    let edge = b5_record(0x5e, 3, Vec::new());
     let records = HashMap::from([(3, &edge)]);
     let pcurves = BTreeMap::from([(2, test_pcurve(2, 11))]);
     let surfaces = BTreeMap::from([(
@@ -427,13 +415,7 @@ fn loop_rejects_a_pcurve_bound_to_another_surface() {
 #[test]
 fn pcurve_requires_one_complete_clamped_bezier_frame() {
     let payload = crate::test_support::test_b5::b5_linear_pcurve_payload(1, [0.0, 0.0], [1.0, 0.0]);
-    let record = |payload| B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x21,
-        object_id: 2,
-        payload,
-    };
+    let record = |payload| b5_record(0x21, 2, payload);
     let parse_pcurve = |record: &B5Record| super::super::parse_pcurve(record);
     assert_eq!(
         parse_pcurve(&record(payload.clone()))
@@ -496,14 +478,7 @@ fn class21_pcurve_rebases_nonzero_origin_to_zero_based_stations() {
         [0.0, 0.0],
         [1.0, 0.0],
     );
-    let pcurve = parse_pcurve(&B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x21,
-        object_id: 2,
-        payload,
-    })
-    .expect("translated class-21 pcurve");
+    let pcurve = parse_pcurve(&b5_record(0x21, 2, payload)).expect("translated class-21 pcurve");
 
     assert_eq!(
         pcurve.parameterization,
@@ -675,13 +650,7 @@ fn canonical_surface_identity_follows_unbounded_aliases_and_rejects_cycles() {
 
 #[test]
 fn surface_alias_closes_after_its_terminal_construction_resolves() {
-    let records = vec![B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x2e,
-        object_id: 1,
-        payload: vec![0x81, 0x82],
-    }];
+    let records = vec![b5_record(0x2e, 1, vec![0x81, 0x82])];
     let by_id = HashMap::from([(1, &records[0])]);
     let mut surfaces = BTreeMap::new();
     let mut conflicts = HashSet::new();
@@ -721,13 +690,7 @@ fn targeted_surface_resolution_follows_a_supported_surface_to_a_rolling_ball_car
     payload.extend_from_slice(&[0x03, 0x05]);
     payload.extend_from_slice(&0.0f64.to_le_bytes());
     payload.extend_from_slice(&[0x05, 0x05]);
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x37,
-        object_id: 10,
-        payload,
-    };
+    let record = b5_record(0x37, 10, payload);
     let mut records = HashMap::from([(10, Some(record))]);
     let rolling = HashMap::from([(
         1,
@@ -770,19 +733,7 @@ fn targeted_surface_resolution_validates_an_analytic_offset_carrier() {
         u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
         v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
     };
-    let mut payload = vec![0x82, 0x82, 0x83];
-    payload.extend_from_slice(&(-0.5f64).to_le_bytes());
-    payload.push(0x15);
-    for value in [-2.0f64, 3.0, -4.0, 5.0] {
-        payload.extend_from_slice(&value.to_le_bytes());
-    }
-    let offset = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x30,
-        object_id: 9,
-        payload,
-    };
+    let offset = offset_record(-0.5f64, 0x15, [-2.0f64, 3.0, -4.0, 5.0]);
     let records = HashMap::from([(9, Some(offset.clone()))]);
     let resolved = HashMap::from([(2, Some(carrier.clone())), (3, Some(source))]);
 
@@ -1001,13 +952,7 @@ fn face_surface_references_do_not_require_resolved_loops() {
 #[test]
 fn counted_face_references_accept_both_exact_terminal_controls() {
     for terminal_control in [0x03, 0x05] {
-        let record = B5Record {
-            offset: 0,
-            family: 0xb5,
-            class: 0x5f,
-            object_id: 3,
-            payload: vec![0x82, 0x81, 0x82, terminal_control],
-        };
+        let record = b5_record(0x5f, 3, vec![0x82, 0x81, 0x82, terminal_control]);
         assert_eq!(
             parse_face_record(&record),
             Some(B5FaceRecord {
@@ -1028,13 +973,7 @@ fn counted_face_references_accept_both_exact_terminal_controls() {
 
 #[test]
 fn counted_face_references_reject_unknown_terminal_controls() {
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x5f,
-        object_id: 3,
-        payload: vec![0x82, 0x81, 0x82, 0x04],
-    };
+    let record = b5_record(0x5f, 3, vec![0x82, 0x81, 0x82, 0x04]);
     assert_eq!(parse_face_record(&record), None);
 
     let mut empty = record;
@@ -1405,16 +1344,14 @@ fn targeted_surface_resolution_returns_a_cached_surface() {
 
 #[test]
 fn typed_loop_record_parses_one_member() {
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x62,
-        object_id: 400,
-        payload: vec![
+    let record = b5_record(
+        0x62,
+        400,
+        vec![
             0x83, 0x89, 0x8a, 0x8b, 0x81, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00,
             0x01,
         ],
-    };
+    );
     let parsed = typed_loop_records_from_records(&[record]);
     assert_eq!(parsed.get(&400).map(|loop_| loop_.members.len()), Some(1));
 }
@@ -1451,13 +1388,11 @@ fn loop_senses_have_one_entry_per_member() {
 
 #[test]
 fn class21_linear_pcurve_record_indexes_one_pcurve() {
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x21,
-        object_id: 2,
-        payload: crate::test_support::test_b5::b5_linear_pcurve_payload(1, [0.0, 0.0], [1.0, 0.0]),
-    };
+    let record = b5_record(
+        0x21,
+        2,
+        crate::test_support::test_b5::b5_linear_pcurve_payload(1, [0.0, 0.0], [1.0, 0.0]),
+    );
     assert_eq!(
         super::super::typed_class_21_pcurves_from_records(&[record]).len(),
         1
@@ -1466,13 +1401,7 @@ fn class21_linear_pcurve_record_indexes_one_pcurve() {
 
 #[test]
 fn typed_face_records_index_faces_by_object_id() {
-    let records = [B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x5f,
-        object_id: 3,
-        payload: vec![0x82, 0x81, 0x82, 0x03],
-    }];
+    let records = [b5_record(0x5f, 3, vec![0x82, 0x81, 0x82, 0x03])];
     let parsed = typed_face_records_from_records(&records);
     assert_eq!(
         parsed.get(&3).map(|face| face.references.as_slice()),

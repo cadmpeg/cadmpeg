@@ -361,7 +361,7 @@ mod tests {
     use crate::native::CatiaNative;
     use crate::native::CatiaValueBlock;
     use crate::value_block::ValueField;
-    use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
     use cadmpeg_ir::ids::{BodyId, FaceId, ShellId, SurfaceId};
     use cadmpeg_ir::topology::{Body, BodyKind, Face, Sense};
     use cadmpeg_ir::CadIr;
@@ -369,50 +369,14 @@ mod tests {
     #[test]
     fn appearance_entity_limit_refuses_before_asset() {
         let mut ir = model(0);
-        let native = native(vec![inline(&[0x01, 1, 2, 3])]);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-            .expect("empty root fits service input limit");
-        let error = transfer(
-            &ctx,
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-            None,
-        )
-        .expect_err("one appearance exceeds zero entities");
-        assert!(
-            matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
-                && limit.operation == "admit CATIA appearance")
-        );
+        entity_limit_refusal(&mut ir, 0, "admit CATIA appearance");
         assert!(ir.model.appearances.is_empty());
     }
 
     #[test]
     fn appearance_binding_entity_limit_refuses_before_binding() {
         let mut ir = model(0);
-        let native = native(vec![inline(&[0x01, 1, 2, 3])]);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-        policy.limits.max_entities = 1;
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-            .expect("empty root fits service input limit");
-        let error = transfer(
-            &ctx,
-            &mut ir,
-            &native,
-            &crate::decode::ModelingGraphScope::Unscoped,
-            None,
-        )
-        .expect_err("asset and binding need two entities");
-        assert!(
-            matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
-                && limit.operation == "admit CATIA appearance binding")
-        );
+        entity_limit_refusal(&mut ir, 1, "admit CATIA appearance binding");
         assert_eq!(ir.model.appearances.len(), 1);
         assert!(ir.model.appearance_bindings.is_empty());
     }
@@ -477,10 +441,87 @@ mod tests {
         }
     }
 
-    fn six_face_brep(rgba: [u8; 4]) -> Vec<u8> {
-        (0..6)
-            .flat_map(|_| [0xb0, 4, 4, 0xff, rgba[3], rgba[2], rgba[1], rgba[0]])
+    /// One flagged FBB face row per RGBA colour.
+    fn fbb_colour_rows(colors: impl IntoIterator<Item = [u8; 4]>) -> Vec<u8> {
+        colors
+            .into_iter()
+            .flat_map(|rgba| [0xb0, 4, 4, 0xff, rgba[3], rgba[2], rgba[1], rgba[0]])
             .collect()
+    }
+
+    fn six_face_brep(rgba: [u8; 4]) -> Vec<u8> {
+        fbb_colour_rows([rgba; 6])
+    }
+
+    fn rgba_packet([r, g, b, a]: [u8; 4]) -> ValueField {
+        inline(&[3, r, g, b, a])
+    }
+
+    #[track_caller]
+    fn transfer_scoped(
+        ir: &mut CadIr,
+        native: &CatiaNative,
+        scope: &crate::decode::ModelingGraphScope,
+        brep: Option<&[u8]>,
+    ) -> TransferResult {
+        crate::test_support::with_service_context(|ctx| transfer(ctx, ir, native, scope, brep))
+            .expect("transfer the appearance")
+    }
+
+    #[track_caller]
+    fn transfer_unscoped(
+        ir: &mut CadIr,
+        native: &CatiaNative,
+        brep: Option<&[u8]>,
+    ) -> TransferResult {
+        transfer_scoped(
+            ir,
+            native,
+            &crate::decode::ModelingGraphScope::Unscoped,
+            brep,
+        )
+    }
+
+    /// Decoded, transferred and unresolved packet counts.
+    fn packet_counts(result: &TransferResult) -> (usize, usize, usize) {
+        (
+            result.decoded_packets(),
+            result.transferred_packets(),
+            result.unresolved_packets(),
+        )
+    }
+
+    fn face_bindings(ir: &CadIr) -> impl Iterator<Item = &AppearanceBinding> {
+        ir.model
+            .appearance_bindings
+            .iter()
+            .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
+    }
+
+    fn unresolved_bindings(ir: &CadIr) -> impl Iterator<Item = &AppearanceBinding> {
+        ir.model
+            .appearance_bindings
+            .iter()
+            .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Unresolved))
+    }
+
+    fn entity_limit_refusal(ir: &mut CadIr, max_entities: u64, operation: &str) {
+        let native = native(vec![inline(&[0x01, 1, 2, 3])]);
+        let error = crate::test_support::with_entity_limit(max_entities, |ctx| {
+            transfer(
+                ctx,
+                ir,
+                &native,
+                &crate::decode::ModelingGraphScope::Unscoped,
+                None,
+            )
+        })
+        .expect_err("the appearance exceeds the entity allowance");
+        assert!(
+            matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
+            if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
+                && limit.operation == operation)
+        );
     }
 
     #[test]
@@ -534,16 +575,7 @@ mod tests {
                                 ..body.clone()
                             })
                             .collect();
-                        let result = crate::test_support::with_service_context(|ctx| {
-                            transfer(
-                                ctx,
-                                &mut ir,
-                                &native,
-                                &crate::decode::ModelingGraphScope::Unscoped,
-                                None,
-                            )
-                        })
-                        .expect("transfer the appearance");
+                        let result = transfer_unscoped(&mut ir, &native, None);
                         assert_eq!(
                             result.decoded_packets(),
                             all_face_count + body_packet_count,
@@ -560,39 +592,19 @@ mod tests {
     fn transfers_unstyled_body_and_all_faces_without_inventing_targets() {
         let mut ir = model(6);
         assert_eq!(
-            crate::test_support::with_service_context(|ctx| transfer(
-                ctx,
-                &mut ir,
-                &CatiaNative::default(),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                None
-            ))
-            .expect("transfer the appearance"),
+            transfer_unscoped(&mut ir, &CatiaNative::default(), None),
             TransferResult::default()
         );
         assert!(ir.model.appearances.is_empty());
 
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(vec![inline(&[3, 0xd1, 0x1a, 0x1f, 0xff])]),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                None,
-            )
-        })
-        .expect("transfer the appearance");
-        assert_eq!(
-            (
-                result.decoded_packets(),
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_assets,
-                result.emitted_bindings
-            ),
-            (1, 1, 0, 1, 1)
+        let result = transfer_unscoped(
+            &mut ir,
+            &native(vec![inline(&[3, 0xd1, 0x1a, 0x1f, 0xff])]),
+            None,
         );
+        assert_eq!(packet_counts(&result), (1, 1, 0));
+        assert_eq!((result.emitted_assets, result.emitted_bindings), (1, 1));
         assert!(matches!(
             &ir.model.appearance_bindings[0].target.entity,
             AppearanceTarget::Body(_)
@@ -603,26 +615,10 @@ mod tests {
         );
 
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(vec![inline(&[1, 0xd1, 0x1a, 0x1f])]),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                None,
-            )
-        })
-        .expect("transfer the appearance");
-        assert_eq!(
-            (
-                result.decoded_packets(),
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_assets,
-                result.emitted_bindings
-            ),
-            (1, 1, 0, 1, 6)
-        );
+        let result =
+            transfer_unscoped(&mut ir, &native(vec![inline(&[1, 0xd1, 0x1a, 0x1f])]), None);
+        assert_eq!(packet_counts(&result), (1, 1, 0));
+        assert_eq!((result.emitted_assets, result.emitted_bindings), (1, 6));
         assert!(ir
             .model
             .appearance_bindings
@@ -633,42 +629,22 @@ mod tests {
     #[test]
     fn retains_unbound_override_asset_and_reports_its_packet() {
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(vec![
-                    inline(&[1, 0xd1, 0x1a, 0x1f]),
-                    inline(&[3, 0x14, 0x3d, 0xe0, 0xff]),
-                ]),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                None,
-            )
-        })
-        .expect("transfer the appearance");
-        assert_eq!(
-            (
-                result.decoded_packets(),
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_assets,
-                result.emitted_bindings
-            ),
-            (2, 1, 1, 2, 7)
+        let result = transfer_unscoped(
+            &mut ir,
+            &native(vec![
+                inline(&[1, 0xd1, 0x1a, 0x1f]),
+                inline(&[3, 0x14, 0x3d, 0xe0, 0xff]),
+            ]),
+            None,
         );
+        assert_eq!(packet_counts(&result), (2, 1, 1));
+        assert_eq!((result.emitted_assets, result.emitted_bindings), (2, 7));
         assert!(ir
             .model
             .appearances
             .iter()
             .any(|asset| asset.id.as_str().contains("143de0ff")));
-        assert_eq!(
-            ir.model
-                .appearance_bindings
-                .iter()
-                .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Unresolved))
-                .count(),
-            1
-        );
+        assert_eq!(unresolved_bindings(&ir).count(), 1);
         assert!(ir.model.appearance_bindings.iter().any(|binding| {
             binding.appearance.as_str().contains("143de0ff")
                 && matches!(binding.target.entity, AppearanceTarget::Unresolved)
@@ -679,12 +655,7 @@ mod tests {
                     .map(cadmpeg_ir::ids::Identity::as_str)
                     == Some("catia:outer:value-block#values")
         }));
-        assert!(ir
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
-            .all(|binding| binding.appearance.as_str().contains("d11a1fff")));
+        assert!(face_bindings(&ir).all(|binding| binding.appearance.as_str().contains("d11a1fff")));
     }
 
     #[test]
@@ -725,30 +696,12 @@ mod tests {
     #[test]
     fn positional_transparency_requires_matching_fbb_values() {
         let rgba = [0xd1, 0x1a, 0x1f, 0x99];
-        let fields = (0..6)
-            .map(|_| inline(&[3, rgba[0], rgba[1], rgba[2], rgba[3]]))
-            .collect::<Vec<_>>();
+        let fields = (0..6).map(|_| rgba_packet(rgba)).collect::<Vec<_>>();
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(fields.clone()),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                Some(&six_face_brep(rgba)),
-            )
-        })
-        .expect("transfer the appearance");
-        assert_eq!(
-            (
-                result.decoded_packets(),
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_assets,
-                result.emitted_bindings
-            ),
-            (6, 6, 0, 1, 6)
-        );
+        let result =
+            transfer_unscoped(&mut ir, &native(fields.clone()), Some(&six_face_brep(rgba)));
+        assert_eq!(packet_counts(&result), (6, 6, 0));
+        assert_eq!((result.emitted_assets, result.emitted_bindings), (1, 6));
         let ids = ir
             .model
             .appearance_bindings
@@ -761,67 +714,25 @@ mod tests {
             .is_some_and(|color| color.a() == 0.6));
 
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(fields),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                Some(&six_face_brep([0x14, 0x3d, 0xe0, 0xff])),
-            )
-        })
-        .expect("transfer the appearance");
-        assert_eq!(
-            (
-                result.decoded_packets(),
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_bindings
-            ),
-            (6, 0, 6, 12)
+        let result = transfer_unscoped(
+            &mut ir,
+            &native(fields),
+            Some(&six_face_brep([0x14, 0x3d, 0xe0, 0xff])),
         );
-        assert_eq!(
-            ir.model
-                .appearance_bindings
-                .iter()
-                .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Unresolved))
-                .count(),
-            6
-        );
-        assert!(ir
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
-            .all(|binding| binding.appearance.as_str().contains("143de0ff")));
+        assert_eq!(packet_counts(&result), (6, 0, 6));
+        assert_eq!(result.emitted_bindings, 12);
+        assert_eq!(unresolved_bindings(&ir).count(), 6);
+        assert!(face_bindings(&ir).all(|binding| binding.appearance.as_str().contains("143de0ff")));
     }
 
     #[test]
     fn positional_colors_require_standard_face_population_provenance() {
         let rgba = [0xd1, 0x1a, 0x1f, 0x99];
-        let fields = (0..6)
-            .map(|_| inline(&[3, rgba[0], rgba[1], rgba[2], rgba[3]]))
-            .collect::<Vec<_>>();
+        let fields = (0..6).map(|_| rgba_packet(rgba)).collect::<Vec<_>>();
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(fields),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                None,
-            )
-        })
-        .expect("transfer the appearance");
-        assert_eq!(
-            (
-                result.decoded_packets(),
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_bindings,
-            ),
-            (6, 0, 6, 6)
-        );
+        let result = transfer_unscoped(&mut ir, &native(fields), None);
+        assert_eq!(packet_counts(&result), (6, 0, 6));
+        assert_eq!(result.emitted_bindings, 6);
         assert!(ir
             .model
             .appearance_bindings
@@ -833,16 +744,11 @@ mod tests {
     fn effective_face_colors_are_independent_of_presentation_packets() {
         for face_count in [5, 6] {
             let mut ir = model(face_count);
-            let result = crate::test_support::with_service_context(|ctx| {
-                transfer(
-                    ctx,
-                    &mut ir,
-                    &CatiaNative::default(),
-                    &crate::decode::ModelingGraphScope::Unscoped,
-                    Some(&six_face_brep([210, 210, 255, 255])),
-                )
-            })
-            .expect("service profile admits appearance transfer");
+            let result = transfer_unscoped(
+                &mut ir,
+                &CatiaNative::default(),
+                Some(&six_face_brep([210, 210, 255, 255])),
+            );
             assert_eq!(result.decoded_packets(), 0);
             let expected = if face_count == 6 { 6 } else { 0 };
             assert_eq!(result.emitted_bindings, expected);
@@ -861,16 +767,7 @@ mod tests {
         let brep = (0..12)
             .flat_map(|row| [0xb0, 4, 4, 0xff, 0xff, 0, 0, row])
             .collect::<Vec<_>>();
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &CatiaNative::default(),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                Some(&brep),
-            )
-        })
-        .expect("transfer the appearance");
+        let result = transfer_unscoped(&mut ir, &CatiaNative::default(), Some(&brep));
         assert_eq!(result.emitted_bindings, 12);
         for (row, binding) in ir.model.appearance_bindings.iter().enumerate() {
             let AppearanceTarget::Face(id) = &binding.target.entity else {
@@ -888,28 +785,12 @@ mod tests {
     fn positional_population_supersedes_but_still_accounts_for_all_faces_packet() {
         let rgba = [0xd1, 0x1a, 0x1f, 0x99];
         let mut fields = vec![inline(&[1, 0xd1, 0x1a, 0x1f])];
-        fields.extend((0..6).map(|_| inline(&[3, rgba[0], rgba[1], rgba[2], rgba[3]])));
+        fields.extend((0..6).map(|_| rgba_packet(rgba)));
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(fields.clone()),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                Some(&six_face_brep(rgba)),
-            )
-        })
-        .expect("transfer the appearance");
-        assert_eq!(
-            (
-                result.decoded_packets(),
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_assets,
-                result.emitted_bindings
-            ),
-            (7, 7, 0, 2, 6)
-        );
+        let result =
+            transfer_unscoped(&mut ir, &native(fields.clone()), Some(&six_face_brep(rgba)));
+        assert_eq!(packet_counts(&result), (7, 7, 0));
+        assert_eq!((result.emitted_assets, result.emitted_bindings), (2, 6));
         assert!(ir
             .model
             .appearance_bindings
@@ -917,39 +798,15 @@ mod tests {
             .all(|binding| binding.appearance.as_str().contains("d11a1f99")));
 
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(fields),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                Some(&six_face_brep([0x14, 0x3d, 0xe0, 0xff])),
-            )
-        })
-        .expect("transfer the appearance");
-        assert_eq!(
-            (
-                result.decoded_packets(),
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_bindings
-            ),
-            (7, 0, 7, 13)
+        let result = transfer_unscoped(
+            &mut ir,
+            &native(fields),
+            Some(&six_face_brep([0x14, 0x3d, 0xe0, 0xff])),
         );
-        assert_eq!(
-            ir.model
-                .appearance_bindings
-                .iter()
-                .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Unresolved))
-                .count(),
-            7
-        );
-        assert!(ir
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
-            .all(|binding| binding.appearance.as_str().contains("143de0ff")));
+        assert_eq!(packet_counts(&result), (7, 0, 7));
+        assert_eq!(result.emitted_bindings, 13);
+        assert_eq!(unresolved_bindings(&ir).count(), 7);
+        assert!(face_bindings(&ir).all(|binding| binding.appearance.as_str().contains("143de0ff")));
     }
 
     #[test]
@@ -959,34 +816,18 @@ mod tests {
         for target in 0..6 {
             let mut colors = [gray; 6];
             colors[target] = blue;
-            let brep = colors
-                .into_iter()
-                .flat_map(|rgba| [0xb0, 4, 4, 0xff, rgba[3], rgba[2], rgba[1], rgba[0]])
-                .collect::<Vec<_>>();
+            let brep = fbb_colour_rows(colors);
             let mut ir = model(6);
-            let result = crate::test_support::with_service_context(|ctx| {
-                transfer(
-                    ctx,
-                    &mut ir,
-                    &native(vec![
-                        inline(&[1, gray[0], gray[1], gray[2]]),
-                        inline(&[3, blue[0], blue[1], blue[2], blue[3]]),
-                    ]),
-                    &crate::decode::ModelingGraphScope::Unscoped,
-                    Some(&brep),
-                )
-            })
-            .expect("transfer the appearance");
-            assert_eq!(
-                (
-                    result.decoded_packets(),
-                    result.transferred_packets,
-                    result.unresolved_packets,
-                    result.emitted_assets,
-                    result.emitted_bindings
-                ),
-                (2, 2, 0, 2, 6)
+            let result = transfer_unscoped(
+                &mut ir,
+                &native(vec![
+                    inline(&[1, gray[0], gray[1], gray[2]]),
+                    inline(&[3, blue[0], blue[1], blue[2], blue[3]]),
+                ]),
+                Some(&brep),
             );
+            assert_eq!(packet_counts(&result), (2, 2, 0));
+            assert_eq!((result.emitted_assets, result.emitted_bindings), (2, 6));
             for (index, binding) in ir.model.appearance_bindings.iter().enumerate() {
                 let key = if index == target {
                     "0d26e6ff"
@@ -1009,36 +850,13 @@ mod tests {
             [0x0d, 0xcc, 0xd9, 0xff],
         ];
         let fields = std::iter::once(inline(&[1, colors[0][0], colors[0][1], colors[0][2]]))
-            .chain(
-                colors[1..]
-                    .iter()
-                    .map(|rgba| inline(&[3, rgba[0], rgba[1], rgba[2], rgba[3]])),
-            )
+            .chain(colors[1..].iter().copied().map(rgba_packet))
             .collect::<Vec<_>>();
-        let brep = colors
-            .into_iter()
-            .flat_map(|rgba| [0xb0, 4, 4, 0xff, rgba[3], rgba[2], rgba[1], rgba[0]])
-            .collect::<Vec<_>>();
+        let brep = fbb_colour_rows(colors);
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(fields.clone()),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                Some(&brep),
-            )
-        })
-        .expect("transfer the appearance");
-        assert_eq!(
-            (
-                result.decoded_packets(),
-                result.transferred_packets,
-                result.unresolved_packets,
-                result.emitted_bindings
-            ),
-            (6, 6, 0, 6)
-        );
+        let result = transfer_unscoped(&mut ir, &native(fields.clone()), Some(&brep));
+        assert_eq!(packet_counts(&result), (6, 6, 0));
+        assert_eq!(result.emitted_bindings, 6);
         for (binding, rgba) in ir.model.appearance_bindings.iter().zip(colors) {
             assert!(binding.appearance.as_str().contains(&format!(
                 "{:02x}{:02x}{:02x}{:02x}",
@@ -1049,16 +867,7 @@ mod tests {
         let mut mismatched = brep;
         mismatched[7] = 0xff;
         let mut ir = model(6);
-        let result = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut ir,
-                &native(fields),
-                &crate::decode::ModelingGraphScope::Unscoped,
-                Some(&mismatched),
-            )
-        })
-        .expect("transfer the appearance");
+        let result = transfer_unscoped(&mut ir, &native(fields), Some(&mismatched));
         assert_eq!(
             (
                 result.transferred_packets,
@@ -1067,13 +876,7 @@ mod tests {
             ),
             (0, 6, 12)
         );
-        for (index, binding) in ir
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
-            .enumerate()
-        {
+        for (index, binding) in face_bindings(&ir).enumerate() {
             let mut rgba = colors[index];
             if index == 0 {
                 rgba[0] = 0xff;
@@ -1083,29 +886,13 @@ mod tests {
                 rgba[0], rgba[1], rgba[2], rgba[3]
             )));
         }
-        assert_eq!(
-            ir.model
-                .appearance_bindings
-                .iter()
-                .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Unresolved))
-                .count(),
-            6
-        );
+        assert_eq!(unresolved_bindings(&ir).count(), 6);
     }
 
     #[test]
     fn transfer_decodes_one_inline_appearance_packet() {
         let input = native(vec![inline(&[0x01, 1, 2, 3])]);
-        let admitted = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                &mut model(0),
-                &input,
-                &crate::decode::ModelingGraphScope::Unscoped,
-                None,
-            )
-        })
-        .expect("transfer the appearance");
+        let admitted = transfer_unscoped(&mut model(0), &input, None);
         assert_eq!(admitted.decoded_packets(), 1);
     }
     #[test]
@@ -1113,18 +900,12 @@ mod tests {
         let mut ir = model(1);
         let mut native = native(vec![inline(&[0x03, 0, 0, 0, 0x7f])]);
         native.value_blocks[0].object_graph = Some("presentation-graph".to_string());
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-            .expect("bounded synthetic presentation source");
-        let result = transfer(
-            &ctx,
+        let result = transfer_scoped(
             &mut ir,
             &native,
             &crate::decode::ModelingGraphScope::Unresolved,
             None,
-        )
-        .expect("retain presentation source");
+        );
         assert_eq!(result.decoded_packets(), 1);
         assert_eq!(result.transferred_packets(), 0);
         assert_eq!(result.unresolved_packets(), 1);
@@ -1146,43 +927,18 @@ mod tests {
         source.object_graph = Some("presentation-graph".to_string());
         source.payload = vec![0x8e, 0xec, 0x84, 0x03, 0, 0, 0, 0x7f];
         native.value_blocks.push(source);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-            .expect("bounded synthetic presentation sources");
-        let result = transfer(
-            &ctx,
+        let result = transfer_scoped(
             &mut ir,
             &native,
             &crate::decode::ModelingGraphScope::Scoped("part-graph".to_string()),
             None,
-        )
-        .expect("separate topology and presentation targets");
+        );
         assert_eq!(result.decoded_packets(), 2);
         assert_eq!(result.transferred_packets(), 1);
         assert_eq!(result.unresolved_packets(), 1);
-        assert_eq!(
-            ir.model
-                .appearance_bindings
-                .iter()
-                .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
-                .count(),
-            1
-        );
-        assert_eq!(
-            ir.model
-                .appearance_bindings
-                .iter()
-                .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Unresolved))
-                .count(),
-            1
-        );
-        assert!(ir
-            .model
-            .appearance_bindings
-            .iter()
-            .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
-            .all(|binding| binding.appearance.as_str().ends_with("0a141eff")));
+        assert_eq!(face_bindings(&ir).count(), 1);
+        assert_eq!(unresolved_bindings(&ir).count(), 1);
+        assert!(face_bindings(&ir).all(|binding| binding.appearance.as_str().ends_with("0a141eff")));
     }
 
     #[test]
@@ -1195,40 +951,23 @@ mod tests {
             ]);
             native.value_blocks[0].object_graph = owner;
             let fbb = [0x30, 4, 4, 0xff, 0xff, 0xff, 0xd2, 0xd2].repeat(2);
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let policy = cadmpeg_core::decode::DecodePolicy::service();
-            let (ctx, _) =
-                cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-                    .expect("bounded independent source packets");
-            let result = transfer(
-                &ctx,
+            let result = transfer_scoped(
                 &mut ir,
                 &native,
                 &crate::decode::ModelingGraphScope::Unresolved,
                 Some(&fbb),
-            )
-            .expect("independent FBB and source presentations");
+            );
             assert_eq!(result.decoded_packets(), 2);
             assert_eq!(result.transferred_packets(), 0);
             assert_eq!(result.unresolved_packets(), 2);
             assert_eq!(ir.model.appearances.len(), 2);
             assert_eq!(ir.model.appearance_bindings.len(), 4);
-            let faces = ir
-                .model
-                .appearance_bindings
-                .iter()
-                .filter(|b| matches!(b.target.entity, AppearanceTarget::Face(_)))
-                .collect::<Vec<_>>();
+            let faces = face_bindings(&ir).collect::<Vec<_>>();
             assert_eq!(faces.len(), 2);
             assert!(faces
                 .iter()
                 .all(|b| b.appearance.as_str().ends_with("d2d2ffff")));
-            let sources = ir
-                .model
-                .appearance_bindings
-                .iter()
-                .filter(|b| matches!(b.target.entity, AppearanceTarget::Unresolved))
-                .collect::<Vec<_>>();
+            let sources = unresolved_bindings(&ir).collect::<Vec<_>>();
             assert_eq!(sources.len(), 2);
             assert!(sources
                 .iter()

@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
+use crate::test_support::decode;
 use cadmpeg_core::json;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::loss::IgesLossCode;
 use crate::test_support::test_owned::{
     owned_test_file_with_global_and_directory_fields, OwnedTestEntity,
 };
-use crate::IgesCodec;
 
 const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
 const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
@@ -17,20 +14,14 @@ const GLOBAL_V5_3: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,
 
 fn macro_entities() -> Vec<OwnedTestEntity> {
     vec![
-        OwnedTestEntity {
-            entity_type: 306,
-            form: 0,
-            label: "MACRODEF".into(),
-            status: "00000000",
-            parameters: "306,MACRO,621,X,Y;LET Z=0;ENDM;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 621,
-            form: 0,
-            label: "MACRO".into(),
-            status: "00000000",
-            parameters: "621,1.0,2.0;".into(),
-        },
+        OwnedTestEntity::new(
+            306,
+            0,
+            "MACRODEF",
+            "00000000",
+            "306,MACRO,621,X,Y;LET Z=0;ENDM;",
+        ),
+        OwnedTestEntity::new(621, 0, "MACRO", "00000000", "621,1.0,2.0;"),
     ]
 }
 
@@ -46,9 +37,7 @@ fn macro_definition_and_instance_are_retained_in_v4_and_v5_profiles() {
             &[],
             &[(3, -1)],
         );
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         let native = result.ir().native.namespace_any("iges").unwrap();
         let definitions = &native.arenas()["macro_definitions"];
         assert_eq!(definitions.len(), 1);
@@ -99,13 +88,13 @@ fn macro_definition_and_instance_are_retained_in_v4_and_v5_profiles() {
 #[test]
 fn malformed_macro_definition_is_quarantined_without_outside_envelope_loss() {
     let bytes = owned_test_file_with_global_and_directory_fields(
-        &[OwnedTestEntity {
-            entity_type: 306,
-            form: 0,
-            label: "BADMACRO".into(),
-            status: "00000000",
-            parameters: "306,MACRO,621,X;".into(),
-        }],
+        &[OwnedTestEntity::new(
+            306,
+            0,
+            "BADMACRO",
+            "00000000",
+            "306,MACRO,621,X;",
+        )],
         GLOBAL_V5_0,
         &[],
         &[],
@@ -113,9 +102,7 @@ fn malformed_macro_definition_is_quarantined_without_outside_envelope_loss() {
         &[],
         &[],
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     assert!(!native.arenas().contains_key("macro_definitions"));
     crate::test_support::given_up_part_bytes(&result, ("parameter-data", 1));
@@ -134,20 +121,8 @@ fn malformed_macro_definition_is_quarantined_without_outside_envelope_loss() {
 fn macro_instance_retains_a_type416_library_reference() {
     let bytes = owned_test_file_with_global_and_directory_fields(
         &[
-            OwnedTestEntity {
-                entity_type: 621,
-                form: 7,
-                label: "LIBMACRO".into(),
-                status: "00000000",
-                parameters: "621,1.0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 416,
-                form: 0,
-                label: "LIBRARY".into(),
-                status: "00000000",
-                parameters: "416,0H;".into(),
-            },
+            OwnedTestEntity::new(621, 7, "LIBMACRO", "00000000", "621,1.0;"),
+            OwnedTestEntity::new(416, 0, "LIBRARY", "00000000", "416,0H;"),
         ],
         GLOBAL_V5_0,
         &[],
@@ -156,9 +131,7 @@ fn macro_instance_retains_a_type416_library_reference() {
         &[],
         &[(1, -3)],
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let instances = &result.ir().native.namespace_any("iges").unwrap().arenas()["macro_instances"];
     assert_eq!(instances.len(), 1);
     assert!(instances[0].fields().unwrap()["macro_definition"].is_null());

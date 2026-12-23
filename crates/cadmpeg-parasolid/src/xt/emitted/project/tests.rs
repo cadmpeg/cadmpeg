@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of the generic projection helpers.
 
+use crate::test_support::with_decode_context;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::{Point3, Vector3};
+
 mod mint;
 
 mod emission;
@@ -19,6 +25,8 @@ mod pair_supports;
 
 mod stored_spine_fit;
 
+mod shared_blend;
+
 mod periodic_loop;
 
 mod collapsed_ends;
@@ -26,6 +34,27 @@ mod curve_orientation;
 mod cylindrical_pcurve;
 mod linear_sweep_patch;
 mod revolved_circle;
+
+/// The minted identity of the synthetic entity `name`.
+fn key(name: &str) -> String {
+    format!("test:model:entity#synthetic:{name}")
+}
+
+/// The plane through the origin with `normal` and the x axis as reference.
+fn plane(name: &str, normal: Vector3) -> Surface {
+    Surface {
+        id: SurfaceId::mint(key(name)).unwrap(),
+        source_object: None,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+    }
+}
 
 /// The identity profile of the derived-pass tests.
 const DERIVED_PASS_PROFILE: crate::xt::identity::ParasolidIdentityProfile<'static> =
@@ -83,16 +112,7 @@ fn numerical_followup_inverse_ambiguity_is_independent_of_parameter_units() {
     }
 }
 
-fn with_test_context<T>(f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("test context");
-    f(&ctx)
-}
-
-fn test_nurbs_curve(
+pub(in crate::xt::emitted::project) fn test_nurbs_curve(
     degree: u32,
     knots: Vec<f64>,
     control_points: Vec<cadmpeg_ir::math::Point3>,
@@ -149,7 +169,7 @@ fn repeated_nurbs_endpoint_candidates_are_ambiguous() {
         None,
     );
     assert!(matches!(
-        with_test_context(|ctx| super::nurbs_parameter_at_point(
+        with_decode_context(|ctx| super::nurbs_parameter_at_point(
             ctx,
             &curve,
             cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
@@ -179,7 +199,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     use std::sync::Arc;
 
     // 1. Verify `ordered_derive` installs `Projections::current()` on workers.
-    with_test_context(|ctx| {
+    with_decode_context(|ctx| {
         let shared = Arc::new(Projections::default());
         let saw_scope = AtomicBool::new(true);
         let items: Vec<usize> = (0..16).collect();
@@ -472,7 +492,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         boundary: LoopBoundary::Ring(LoopRing::new(nurbs_coedges, Vec::new()).unwrap()),
     });
 
-    with_test_context(|ctx| {
+    with_decode_context(|ctx| {
         let shared = Arc::new(Projections::default());
         let lookup = super::BrepLookup::new(super::BrepArenas::of(&brep));
         let policy = DerivedPassPolicy;

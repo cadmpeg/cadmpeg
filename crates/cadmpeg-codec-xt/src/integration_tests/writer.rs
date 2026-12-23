@@ -14,11 +14,12 @@ use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_parasolid::xt::file::{self, TransmitFileForm};
+use cadmpeg_test_support::assembly::part_definition;
 
-use super::POSITION_TOLERANCE;
+use super::{assert_one_polyline, POSITION_TOLERANCE};
 use crate::dialect::registry_ids::XT_TRANSMIT_BINARY;
 use crate::loss::XtLossCode;
-use crate::test_support::{assembly_file, depth, owner, part, place};
+use crate::test_support::{assembly_file, depth, owner, place};
 use crate::XtCodec;
 
 /// Writes `ir` to `xt:transmit-binary`.
@@ -63,20 +64,10 @@ fn vertex_positions(ir: &CadIr) -> Vec<[f64; 3]> {
 /// The placement rows of every occurrence, by depth and position among the
 /// occurrences of the definition that owns it.
 fn placements(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3])> {
-    let mut rows: Vec<_> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| {
-            (
-                depth(ir, &occurrence.id),
-                owner(ir, &occurrence.id).1,
-                rows_of(occurrence),
-            )
-        })
-        .collect();
-    rows.sort_by(|left, right| left.partial_cmp(right).unwrap());
-    rows
+    occurrence_tree(ir)
+        .into_iter()
+        .map(|(depth, position, rows, _)| (depth, position, rows))
+        .collect()
 }
 
 /// The placement rows of one occurrence; the identity where it states none.
@@ -174,7 +165,7 @@ fn a_decoded_assembly_writes_back_with_the_same_placements() {
 /// The unit cube with one root occurrence of its part at `transform`.
 fn cube_root(transform: Transform) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let definition = part(
+    let definition = part_definition(
         "test:model:product#cube",
         vec![ir.geometry.bodies[0].id.clone()],
     );
@@ -660,12 +651,12 @@ fn an_offset_of_a_reversed_nurbs_reads_back_with_its_distance_and_face_sense() {
 #[test]
 fn a_placed_part_with_a_body_and_a_child_reads_back_with_the_same_tree() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let cube = part(
+    let cube = part_definition(
         "test:model:product#cube",
         vec![ir.geometry.bodies[0].id.clone()],
     );
-    let top = part("test:model:product#top", Vec::new());
-    let slot = part("test:model:product#slot", Vec::new());
+    let top = part_definition("test:model:product#top", Vec::new());
+    let slot = part_definition("test:model:product#slot", Vec::new());
     let (cube_id, top_id, slot_id) = (cube.id.clone(), top.id.clone(), slot.id.clone());
     ir.model.product_definitions.extend([cube, top, slot]);
     let occurrence = |name: &str, definition: &ProductDefinitionId, x: f64| {
@@ -765,11 +756,11 @@ fn an_identity_root_with_one_child_reads_back_with_the_same_tree() {
         Transform::identity(),
     ] {
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let cube = part(
+        let cube = part_definition(
             "test:model:product#cube",
             vec![ir.geometry.bodies[0].id.clone()],
         );
-        let top = part("test:model:product#top", Vec::new());
+        let top = part_definition("test:model:product#top", Vec::new());
         let (cube_id, top_id) = (cube.id.clone(), top.id.clone());
         ir.model.product_definitions.extend([cube, top]);
         place(
@@ -820,33 +811,15 @@ fn an_unparameterized_polyline_is_charged_and_reads_back_with_index_parameters()
         1
     );
     let decoded = read(&bytes);
-    let polylines: Vec<_> = decoded
-        .ir()
-        .geometry
-        .curves
+    let samples: Vec<_> = written
         .iter()
-        .filter_map(|curve| match &curve.geometry {
-            cadmpeg_ir::geometry::CurveGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline),
-            ) => Some(polyline),
-            _ => None,
+        .enumerate()
+        .map(|(index, point)| {
+            let parameter = cadmpeg_core::convert::f64_from_index(index).unwrap();
+            (parameter, *point)
         })
         .collect();
-    let [polyline] = polylines.as_slice() else {
-        panic!("one polyline curve");
-    };
-    assert_eq!(polyline.point_count(), written.len());
-    for (index, sample) in written.iter().enumerate() {
-        let point = polyline.point_at(index).unwrap().get();
-        let parameter = cadmpeg_core::convert::f64_from_index(index).unwrap();
-        assert_eq!(
-            polyline.parameter_at(index).unwrap().get().to_bits(),
-            parameter.to_bits()
-        );
-        assert!((point.x - sample.x).abs() <= POSITION_TOLERANCE);
-        assert!((point.y - sample.y).abs() <= POSITION_TOLERANCE);
-        assert!((point.z - sample.z).abs() <= POSITION_TOLERANCE);
-    }
+    assert_one_polyline(decoded.ir().geometry.curves.iter(), &samples);
 }
 
 #[test]
@@ -1130,64 +1103,9 @@ fn an_edge_on_a_degenerate_curve_is_charged_as_stated_without_a_curve() {
 
 #[test]
 fn an_unbounded_edge_inside_its_polyline_domain_is_charged() {
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FinitePoint3;
-
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
-    let edge = &ir.geometry.edges[0];
-    let curve = edge.curve().expect("a curved edge").clone();
-    let position = |vertex: &cadmpeg_ir::ids::VertexId| {
-        let point = &ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|row| row.id == *vertex)
-            .expect("the edge vertex")
-            .point;
-        ir.geometry
-            .points
-            .iter()
-            .find(|row| row.id == *point)
-            .expect("the vertex point")
-            .position()
-            .get()
-    };
-    let (start, end) = (
-        position(edge.start().expect("a start vertex")),
-        position(edge.end().expect("an end vertex")),
-    );
     // The B-curve runs one edge length past each edge vertex, so its domain
     // ends are not the edge vertices.
-    let step = [end.x - start.x, end.y - start.y, end.z - start.z];
-    let pole = |base: Point3, sign: f64| {
-        FinitePoint3::new(Point3::new(
-            base.x + sign * step[0],
-            base.y + sign * step[1],
-            base.z + sign * step[2],
-        ))
-        .expect("a pole")
-    };
-    let knots = [0.0, 0.0, 1.0, 1.0].map(|knot| FiniteReal::new(knot).expect("a finite knot"));
-    let nurbs = NurbsCurve::from_finite_lanes(
-        1,
-        knots.to_vec(),
-        vec![pole(start, -1.0), pole(end, 1.0)],
-        None,
-        false,
-    )
-    .expect("a line segment");
-    let row = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("the edge curve");
-    row.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-    row.parameter_range = None;
-    ir.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::Curve(curve);
+    let ir = cadmpeg_parasolid::test_support::polyline::cube_with_unbounded_polyline_edge(1.0);
     let charged = charged_messages(&ir, XtLossCode::WriterEdgeIntervalFromVertices);
     assert_eq!(charged.len(), 1);
     assert!(charged[0].contains(ir.geometry.edges[0].id.as_str()));

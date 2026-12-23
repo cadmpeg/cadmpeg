@@ -33,15 +33,95 @@ use crate::test_support::test_b2::{
     b2_cone_stream, b2_construction_use_stream_for, b2_cylinder_stream,
     b2_edge_parameter_stream_for, b2_offset_support_stream_for,
 };
-use crate::test_support::test_bytes::{be32, be_f32, le_f64};
+use crate::test_support::test_bytes::{be_f32, le_f64};
 use crate::test_support::test_container::{
-    fbb_only_catpart, main_stream, standard_catpart, standard_catpart_from_streams, surf_stream,
-    tetrahedron_topology_catpart,
+    fbb_only_catpart, main_stream, standard_catpart, standard_catpart_from_streams,
+    standard_catpart_with_outer_body, surf_stream, tetrahedron_topology_catpart,
 };
 use crate::variant::Variant;
 use crate::CatiaCodec;
 
 const EPS_TRANSFER_PLANE_FRAME: f64 = 1.0e-6;
+
+/// The context of the resolved consolidated intersection construction.
+#[track_caller]
+fn consolidated_intersection(
+    decoded: &cadmpeg_ir::codec::DecodeResult,
+) -> &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext {
+    let procedural = decoded
+        .ir()
+        .geometry
+        .procedural_curves
+        .iter()
+        .find(|curve| {
+            curve
+                .id
+                .as_str()
+                .starts_with("catia:consolidated:construction#")
+        })
+        .expect("resolved consolidated construction");
+    let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
+        panic!("two resolved support sides form an intersection");
+    };
+    context
+}
+
+#[track_caller]
+fn assert_pcurve_ends(
+    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    start: [f64; 2],
+    end: [f64; 2],
+) {
+    for (t, expected) in [(0.0, start), (1.0, end)] {
+        let uv = cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            pcurve,
+            t,
+        )
+        .expect("pcurve end");
+        assert_eq!([uv.u, uv.v], expected);
+    }
+}
+
+/// Decode a standard part that carries the A5 surface and the construction
+/// `stream_for` builds over its parameter domain.
+fn decode_over_a5_surface_domain(
+    stream_for: fn([f64; 4]) -> Vec<u8>,
+) -> (cadmpeg_ir::codec::DecodeResult, [f64; 4]) {
+    let surface_bytes = a5_surface_stream();
+    let carriers = crate::families::a5a8::records::a5_surfaces(
+        &surface_bytes,
+        &mut crate::nurbs::LaneRefusals::new(),
+    )
+    .expect("decode the A5 surfaces");
+    let surface = &carriers[0].geometry;
+    let domain = [
+        surface.u_knots()[0],
+        surface.v_knots()[0],
+        *surface.u_knots().last().unwrap(),
+        *surface.v_knots().last().unwrap(),
+    ];
+    let mut payload = surface_bytes;
+    payload.extend_from_slice(&stream_for(domain));
+    let file = standard_catpart_with_outer_body(payload);
+    let decoded = CatiaCodec
+        .decode(&mut Cursor::new(file), &DecodeOptions::default())
+        .expect("standard decode");
+    (decoded, domain)
+}
+
+#[track_caller]
+fn assert_record_bounds(procedural: &cadmpeg_ir::geometry::ProceduralSurface, domain: [f64; 4]) {
+    let Some(bounds) = procedural.record_bounds() else {
+        panic!("offset parameter bounds");
+    };
+    for (actual, expected) in bounds.get().into_iter().zip(domain) {
+        let Some(actual) = actual else {
+            panic!("offset parameter bound");
+        };
+        assert!((actual - expected).abs() < 1.0e-12);
+    }
+}
 
 #[test]
 fn standard_population_scope_preserves_a_body_name_that_spells_its_identity() {
@@ -107,10 +187,7 @@ fn standard_decode_retains_native_surface_carrier_tags() {
 fn standard_decode_distinguishes_consolidated_surface_frames() {
     let mut payload = a5_surface_stream();
     payload.extend_from_slice(&a5_surface_stream());
-    let mut file = standard_catpart();
-    file.splice(16..16, payload);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(payload);
 
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
@@ -373,9 +450,7 @@ fn decode_standard_transfers_vertices_and_cylinder() {
     );
 
     // The produced IR validates (free carriers, no dangling references).
-    let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(report.is_ok(), "findings: {:?}", report.findings);
+    crate::test_support::assert_neutral_valid(result.ir());
 }
 
 #[test]
@@ -460,13 +535,9 @@ fn decode_standard_builds_surface_bound_topology_graph() {
             .map(|object_id| Some(object_id.as_str()))
             .collect::<Vec<_>>()
     );
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        matches!(
-            loss.code.category(),
-            cadmpeg_ir::report::loss::LossCategory::Geometry
-                | cadmpeg_ir::report::loss::LossCategory::Topology
-        ) && loss.severity == cadmpeg_ir::report::Severity::Blocking
-    }));
+    assert!(!crate::test_support::blocks_shape_transfer(
+        decoded.report()
+    ));
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -597,29 +668,14 @@ fn decode_standard_builds_surface_bound_topology_graph() {
 
 #[test]
 fn decode_fbb_only_without_parseable_counted_table_transfers_only_carriers() {
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(
-            ctx,
-            fbb_only_catpart()
-        ))
-        .expect("scan the container")
-        .variant,
-        Variant::FbbOnly
-    );
-    let mut cur = Cursor::new(fbb_only_catpart());
-    let result = CatiaCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode_catpart_as(fbb_only_catpart(), Variant::FbbOnly);
     assert!(result.ir().geometry.points.is_empty());
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
 }
 
 #[test]
 fn decode_standard_does_not_promote_unbound_consolidated_pcurve() {
-    let mut file = standard_catpart();
-    file.splice(16..16, a5_pcurve_stream());
-    let file_len = u32::try_from(file.len()).expect("pcurve fixture length");
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(a5_pcurve_stream());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode consolidated pcurve");
@@ -647,9 +703,7 @@ fn standard_decode_refines_a_unique_quantized_analytic_carrier() {
     let mut consolidated = b2_cylinder_stream();
     consolidated[5..13].copy_from_slice(&le_f64(exact_x));
     let mut file = standard_catpart_from_streams(&main_stream(), &surf);
-    file.splice(16..16, consolidated);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, consolidated);
 
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
@@ -691,45 +745,15 @@ fn standard_decode_transfers_resolved_consolidated_cylinder_surface_curve() {
         }
     }
     records.extend_from_slice(&a5_native_edge_run_stream(6, 139, 142));
-    let mut file = standard_catpart();
-    file.splice(16..16, records);
-    let file_len = u32::try_from(file.len()).expect("consolidated fixture length");
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(records);
 
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode resolved consolidated edge");
-    let procedural = decoded
-        .ir()
-        .geometry
-        .procedural_curves
-        .iter()
-        .find(|curve| {
-            curve
-                .id
-                .as_str()
-                .starts_with("catia:consolidated:construction#")
-        })
-        .expect("resolved consolidated construction");
-    let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
-        panic!("two resolved support sides form an intersection");
-    };
+    let context = consolidated_intersection(&decoded);
     assert!(context.sides().iter().all(|side| side.surface.is_some()));
     let pcurve = context.sides()[0].pcurve.as_ref().expect("cylinder pcurve");
-    let start = cadmpeg_ir::eval::decode::pcurve_uv(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &pcurve.geometry,
-        0.0,
-    )
-    .expect("pcurve start");
-    let end = cadmpeg_ir::eval::decode::pcurve_uv(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &pcurve.geometry,
-        1.0,
-    )
-    .expect("pcurve end");
-    assert_eq!([start.u, start.v], [0.0, 0.0]);
-    assert_eq!([end.u, end.v], [0.5, 1.0]);
+    assert_pcurve_ends(&pcurve.geometry, [0.0, 0.0], [0.5, 1.0]);
 }
 
 #[test]
@@ -756,93 +780,36 @@ fn standard_decode_transfers_resolved_consolidated_cone_surface_curve() {
             );
         }
     }
-    let mut file = standard_catpart();
-    file.splice(16..16, records);
-    let file_len = u32::try_from(file.len()).expect("consolidated fixture length");
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(records);
 
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode resolved consolidated cone edge");
-    let procedural = decoded
-        .ir()
-        .geometry
-        .procedural_curves
-        .iter()
-        .find(|curve| {
-            curve
-                .id
-                .as_str()
-                .starts_with("catia:consolidated:construction#")
-        })
-        .expect("resolved consolidated construction");
-    let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
-        panic!("two resolved support sides form an intersection");
-    };
+    let context = consolidated_intersection(&decoded);
     assert!(context.sides().iter().all(|side| side.surface.is_some()));
     let pcurve = context.sides()[0].pcurve.as_ref().expect("cone pcurve");
-    let start = cadmpeg_ir::eval::decode::pcurve_uv(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &pcurve.geometry,
-        0.0,
-    )
-    .expect("pcurve start");
-    let end = cadmpeg_ir::eval::decode::pcurve_uv(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &pcurve.geometry,
-        1.0,
-    )
-    .expect("pcurve end");
-    assert_eq!([start.u, start.v], [0.0, 0.0]);
-    assert_eq!([end.u, end.v], [1.0 / 3.0, 0.25f64.cos()]);
+    assert_pcurve_ends(&pcurve.geometry, [0.0, 0.0], [1.0 / 3.0, 0.25f64.cos()]);
 }
 
 #[test]
 fn standard_decode_transfers_resolved_consolidated_nurbs_surface_curves() {
     for offset in [0.0, 1.25] {
         let mut file = standard_catpart();
-        file.splice(16..16, a5_nurbs_bound_edge_stream(offset));
-        let file_len = u32::try_from(file.len()).expect("consolidated fixture length");
-        file[8..12].copy_from_slice(&be32(file_len));
+        crate::test_support::test_container::splice_outer_body(
+            &mut file,
+            a5_nurbs_bound_edge_stream(offset),
+        );
 
         let decoded = CatiaCodec
             .decode(&mut Cursor::new(file), &DecodeOptions::default())
             .expect("decode resolved consolidated NURBS edge");
-        let procedural = decoded
-            .ir()
-            .geometry
-            .procedural_curves
-            .iter()
-            .find(|curve| {
-                curve
-                    .id
-                    .as_str()
-                    .starts_with("catia:consolidated:construction#")
-            })
-            .expect("resolved consolidated construction");
-        let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
-        else {
-            panic!("two resolved support sides form an intersection");
-        };
+        let context = consolidated_intersection(&decoded);
         let surface_id = context.sides()[1]
             .surface
             .as_ref()
             .expect("resolved NURBS support");
         let pcurve = context.sides()[1].pcurve.as_ref().expect("NURBS pcurve");
-        let start = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &pcurve.geometry,
-            0.0,
-        )
-        .expect("pcurve start");
-        let end = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &pcurve.geometry,
-            1.0,
-        )
-        .expect("pcurve end");
-        assert_eq!([start.u, start.v], [0.0, 0.0]);
-        assert_eq!([end.u, end.v], [1.0, 0.0]);
+        assert_pcurve_ends(&pcurve.geometry, [0.0, 0.0], [1.0, 0.0]);
 
         if offset == 0.0 {
             let surface = decoded
@@ -888,29 +855,7 @@ fn standard_decode_transfers_resolved_consolidated_nurbs_surface_curves() {
 
 #[test]
 fn decode_standard_transfers_exact_offset_construction() {
-    let surface_bytes = a5_surface_stream();
-    let carriers = crate::families::a5a8::records::a5_surfaces(
-        &surface_bytes,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("decode the A5 surfaces");
-    let surface = &carriers[0].geometry;
-    let domain = [
-        surface.u_knots()[0],
-        surface.v_knots()[0],
-        *surface.u_knots().last().unwrap(),
-        *surface.v_knots().last().unwrap(),
-    ];
-    let mut payload = surface_bytes;
-    payload.extend_from_slice(&b2_offset_support_stream_for(domain));
-    let mut file = standard_catpart();
-    file.splice(16..16, payload);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("standard decode");
+    let (decoded, domain) = decode_over_a5_surface_domain(b2_offset_support_stream_for);
     let [procedural] = decoded.ir().geometry.procedural_surfaces.as_slice() else {
         panic!("one offset construction");
     };
@@ -931,42 +876,12 @@ fn decode_standard_transfers_exact_offset_construction() {
     assert_eq!(distance.get(), 2.5);
     // The standard offset states a distance. It does not state an ASM record.
     assert_eq!(definition_payload.asm(), None);
-    let Some(bounds) = procedural.record_bounds() else {
-        panic!("offset parameter bounds");
-    };
-    for (actual, expected) in bounds.get().into_iter().zip(domain) {
-        let Some(actual) = actual else {
-            panic!("offset parameter bound");
-        };
-        assert!((actual - expected).abs() < 1.0e-12);
-    }
+    assert_record_bounds(procedural, domain);
 }
 
 #[test]
 fn decode_standard_transfers_construction_use_offset() {
-    let surface_bytes = a5_surface_stream();
-    let carriers = crate::families::a5a8::records::a5_surfaces(
-        &surface_bytes,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("decode the A5 surfaces");
-    let surface = &carriers[0].geometry;
-    let domain = [
-        surface.u_knots()[0],
-        surface.v_knots()[0],
-        *surface.u_knots().last().unwrap(),
-        *surface.v_knots().last().unwrap(),
-    ];
-    let mut payload = surface_bytes;
-    payload.extend_from_slice(&b2_construction_use_stream_for(domain));
-    let mut file = standard_catpart();
-    file.splice(16..16, payload);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("standard decode");
+    let (decoded, domain) = decode_over_a5_surface_domain(b2_construction_use_stream_for);
     let [procedural] = decoded.ir().geometry.procedural_surfaces.as_slice() else {
         panic!("one offset construction");
     };
@@ -978,23 +893,12 @@ fn decode_standard_transfers_construction_use_offset() {
     };
     let distance = definition_payload.distance();
     assert_eq!(distance.get(), -2.0);
-    let Some(bounds) = procedural.record_bounds() else {
-        panic!("offset parameter bounds");
-    };
-    for (actual, expected) in bounds.get().into_iter().zip(domain) {
-        let Some(actual) = actual else {
-            panic!("offset parameter bound");
-        };
-        assert!((actual - expected).abs() < 1.0e-12);
-    }
+    assert_record_bounds(procedural, domain);
 }
 
 #[test]
 fn decode_standard_transfers_exact_rolling_ball_jet() {
-    let mut file = standard_catpart();
-    file.splice(16..16, a5_freeform_curve_stream());
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(a5_freeform_curve_stream());
 
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
@@ -1047,10 +951,7 @@ fn decode_standard_transfers_exact_rolling_ball_jet() {
 
 #[test]
 fn standard_decode_transfers_consolidated_guide_curve() {
-    let mut bytes = standard_catpart();
-    bytes.splice(16..16, a5_guide_curve_stream());
-    let file_len = u32::try_from(bytes.len()).expect("guide fixture length");
-    bytes[8..12].copy_from_slice(&be32(file_len));
+    let bytes = standard_catpart_with_outer_body(a5_guide_curve_stream());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode guide fixture");
@@ -1098,10 +999,7 @@ fn population_scope_prefixes_rewritten_body_ids() {
 #[test]
 fn standard_catpart_decodes_as_a_standard_population() {
     let file = standard_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, file.clone())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(file.clone());
     let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         let sources = crate::container::consolidated_record_sources(&scan);
         let consolidated_records =

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::cylinder_geometry;
+use crate::test_support::model_surface;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::ids::FaceId;
@@ -82,58 +84,36 @@ fn two_edge_links_select_each_edge_face_the_other_edge_does_not_bound() {
     assert_eq!(target.faces, vec![face("11"), face("12")]);
 }
 
+#[track_caller]
+fn assert_no_dimension_target(edges: &[(u32, &[u32])], links: &[(u32, u32)]) {
+    let ir = edge_ir(edges);
+    let resolved =
+        super::resolve_dimension(links, &super::TargetIndex::new(&ir), "Dimension 219:1");
+    assert!(resolved.0.is_none());
+}
+
 #[test]
 fn edge_links_without_a_shared_face_select_no_target() {
-    let ir = edge_ir(&[(1, &[10]), (2, &[11])]);
-    assert!(super::resolve_dimension(
-        &[(1, 1), (1, 2)],
-        &super::TargetIndex::new(&ir),
-        "Dimension 219:1"
-    )
-    .0
-    .is_none());
+    assert_no_dimension_target(&[(1, &[10]), (2, &[11])], &[(1, 1), (1, 2)]);
 }
 
 #[test]
 fn an_edge_with_two_unshared_faces_selects_no_target() {
-    let ir = edge_ir(&[(1, &[10, 11, 14]), (2, &[10, 12])]);
-    assert!(super::resolve_dimension(
-        &[(1, 1), (1, 2)],
-        &super::TargetIndex::new(&ir),
-        "Dimension 219:1"
-    )
-    .0
-    .is_none());
+    assert_no_dimension_target(&[(1, &[10, 11, 14]), (2, &[10, 12])], &[(1, 1), (1, 2)]);
 }
 
 #[test]
 fn one_edge_linked_twice_selects_no_target() {
-    let ir = edge_ir(&[(1, &[10, 11])]);
-    assert!(super::resolve_dimension(
-        &[(1, 1), (1, 1)],
-        &super::TargetIndex::new(&ir),
-        "Dimension 219:1"
-    )
-    .0
-    .is_none());
+    assert_no_dimension_target(&[(1, &[10, 11])], &[(1, 1), (1, 1)]);
 }
 
 fn cylinder_surface(id: &str, center_x: f64) -> cadmpeg_ir::geometry::Surface {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point3, Vector3};
-
-    Surface {
+    cadmpeg_ir::geometry::Surface {
         id: cadmpeg_ir::ids::SurfaceId::try_from(id.to_owned()).expect("surface id"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(center_x, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                17.5,
-            )
-            .expect("cylinder"),
-        )),
-        source_object: None,
+        ..model_surface(
+            0,
+            cylinder_geometry([center_x, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 17.5),
+        )
     }
 }
 

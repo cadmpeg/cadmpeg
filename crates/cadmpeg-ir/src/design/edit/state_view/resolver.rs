@@ -8,18 +8,20 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 
-use super::super::states::{apply_map, reach_counted, record_ref_id, topology_arenas, State};
+use super::super::states::{apply_map, reach_counted, State};
 use super::super::EditError;
 use super::{ResolvedState, StateResolutionError};
 use crate::design::evaluation::{StateBase, StateDelta};
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Position};
+use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
+use crate::products::ProductDefinition;
 use crate::schema::ArenaRecord;
+use crate::topology_arenas;
 use crate::transform::Transform;
 use crate::CadIr;
 
@@ -435,7 +437,7 @@ impl WorkingState {
     fn apply(&mut self, delta: &StateDelta, stats: &mut ResolverStats) {
         stats.applied_deltas += 1;
         if !delta.removed.is_empty() {
-            let drop_ids: Vec<&str> = delta.removed.iter().map(record_ref_id).collect();
+            let drop_ids: Vec<&str> = delta.removed.iter().map(RecordRef::id).collect();
             let drop_set = (drop_ids.len() > 2).then(|| {
                 let mut set =
                     HashSet::with_capacity_and_hasher(drop_ids.len(), FastBuildHasher::default());
@@ -1448,16 +1450,8 @@ impl<'a> EvaluationResolver<'a> {
     ) -> &HashMap<&'a BodyId, &'a ProductDefinitionId, FastBuildHasher> {
         let ir = self.ir;
         let hashed = &mut self.stats.hashed_identities;
-        self.body_owners.get_or_insert_with(|| {
-            let mut owners = HashMap::with_hasher(FastBuildHasher::default());
-            for definition in &ir.model.product_definitions {
-                for body in &definition.bodies {
-                    *hashed += 1;
-                    owners.entry(body).or_insert(&definition.id);
-                }
-            }
-            owners
-        })
+        self.body_owners
+            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.bodies))
     }
 
     fn ensure_occurrence_owners(
@@ -1465,16 +1459,8 @@ impl<'a> EvaluationResolver<'a> {
     ) -> &HashMap<&'a OccurrenceId, &'a ProductDefinitionId, FastBuildHasher> {
         let ir = self.ir;
         let hashed = &mut self.stats.hashed_identities;
-        self.occurrence_owners.get_or_insert_with(|| {
-            let mut owners = HashMap::with_hasher(FastBuildHasher::default());
-            for definition in &ir.model.product_definitions {
-                for occurrence in &definition.occurrences {
-                    *hashed += 1;
-                    owners.entry(occurrence).or_insert(&definition.id);
-                }
-            }
-            owners
-        })
+        self.occurrence_owners
+            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.occurrences))
     }
 
     fn ensure_spanned_for(&mut self, scope: &'a ProductDefinitionId) {
@@ -1539,3 +1525,20 @@ impl<'a> EvaluationResolver<'a> {
 
 #[cfg(test)]
 mod tests;
+
+/// Maps each member to the first definition that lists it, and counts the
+/// memberships that were hashed.
+fn first_owners<'a, K: Eq + std::hash::Hash>(
+    ir: &'a CadIr,
+    hashed: &mut usize,
+    members: impl Fn(&'a ProductDefinition) -> &'a [K],
+) -> HashMap<&'a K, &'a ProductDefinitionId, FastBuildHasher> {
+    let mut owners = HashMap::with_hasher(FastBuildHasher::default());
+    for definition in &ir.model.product_definitions {
+        for member in members(definition) {
+            *hashed += 1;
+            owners.entry(member).or_insert(&definition.id);
+        }
+    }
+    owners
+}

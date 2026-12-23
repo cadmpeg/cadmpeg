@@ -107,21 +107,11 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Need.** A document from another release whose `Style Manager` declaration has another index, with and without a user reference plane. Compare the relation word with that index. Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields.
 
-### DR-1021. Thin wall faces after the first
-
-**Question.** Where does a thin wall with several open faces store the faces after the first?
-
-**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens. An 827-byte proxy selects the open faces of a thin wall.
-
-**Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
-
-**Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
-
 ### DR-1261. Topology proxy creating feature
 
 **Question.** Does the `CLSID_JMPart` feature identifier in a topology proxy name the feature that created the selected edge?
 
-**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer.
+**Known.** The geometry records of straight-edge, spline-edge, planar-face, vertex and circular-edge proxies are in §7.6. The 13 bytes after the knots of a spline edge, and its rational form, are not read. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer.
 
 **Need.** A chamfer on an edge that a cut created.
 
@@ -132,11 +122,10 @@ Save a document with one feature suppressed, move the rollback position, then sa
 **Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
 
 The short dimension forms in §7.1 supply constant radii and finite
-extrusion depths. A radius slot
-that names another value class is not covered by those forms. The meaning
-of that slot requires an independent check before the decoder can read it.
+extrusion depths. A radius slot can name a `Double Value Object`. The decoder
+reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
-**Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
+**Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface. A round whose radius slot names a `Double Value Object`, with a copy that differs in the radius only.
 
 ### DR-1281. Side value 6
 
@@ -368,6 +357,14 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Save two nested profiles, two profiles whose chains close only together, and two profiles that cross. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
 
+### DR-1286. Result of an assembly feature
+
+**Question.** Which bodies does an occurrence show after an assembly feature operates on it?
+
+**Known.** Section 9.17 states the embedded document, its body copies and the links from a copy to its occurrence. Each copy has a cutout feature after it in the embedded document. A saved copy can have the same vertices as the body of the referenced document. The decoder reads the copy as the body that the occurrence shows and charges `assembly.instance-body-assumed`. It does not read the assembly feature, its participants or its saved status.
+
+**Need.** Save an assembly of two occurrences with one cutout through both parts, then a copy with the cutout suppressed and a copy with only one part selected. Save each again after one part file changes. Export each save, and compare the exported solids with the primary partition of the embedded document, its delta stream and the status fields of the assembly feature.
+
 ### DR-3806. Reference-plane parent constraints
 
 **Question.** Which constraints does the reference-plane construction selector apply to its parents?
@@ -415,6 +412,22 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** Section 4.2 states the member, seed and predecessor slots relative to the function name. A result list has one of two forms and no fixed position. The decoder searches the object for each list whose identifiers are all parts, or all members of one group, and accepts one run of the chain.
 
 **Need.** Save an older document with a user-defined pattern of two features, then a copy with a third feature in the pattern. Save a mirror of one feature, then a copy that mirrors two features, and a copy with only the mirror plane changed. Compare the group objects.
+
+### DR-4389A. Smart pattern groups
+
+**Question.** How does a smart pattern group store more than one seed, what do the two words after each occurrence name state, and which fields hold the counts, the spacing and the directions?
+
+**Known.** Section 8.3 states the occurrence entries, the seed and the result list of a group with one seed. The decoder uses them only to find the copies that the group made. The group itself stays unresolved with `feature.pattern-unread`.
+
+**Need.** A smart rectangular pattern of one cutout, then a copy with a second cutout in the pattern, a copy with one suppressed occurrence, and copies with only a count or only a spacing changed. Compare the group objects and their result groups.
+
+### DR-4389B. Parts of an owner that no navigator section names
+
+**Question.** Is a part that a `CLSID_JMPartOwner` object with the name `PROCEDURE` holds a feature?
+
+**Known.** A part with the function `JMSTSMMaterialThicknessAssocFunction` can be absent from all sections of the navigator. Its predecessor slot (§4.2) names a `Double Value Object` and not a feature, and no part names it as predecessor. The owner that holds it is not the owner of a section. The decoder charges `feature.unlisted` for the part.
+
+**Need.** A sheet-metal part with a material thickness from the gage table, then a copy with only the thickness changed. Compare the owner and the part.
 
 ### DR-3811. Empty profile-side selection with several profiles
 
@@ -476,37 +489,55 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-4247. Material side of an open profile
 
-**Question.** Which direction do left and right refer to for an open profile?
-Does the first member of the member list set the walk, and does a member that
-joins its stored start reverse the walk? Does the same walk apply to arcs and
-splines? Is the selected side the removed material of a cutout and the added
-material of a protrusion? With separate chains in one profile, which material
-region does the side select? What does an empty profile-side reference select
-for an open protrusion? Does the thickness side of a base contour flange (§15.5)
-use the same walk, with value `1` on its left?
+**Question.** Which way does the walk of an open chain go when other members
+join both ends of the first listed member? With several open chains of a
+protrusion or of a revolved feature, which material region does the side
+select? What does an empty profile-side reference select for an open
+protrusion? Does the thickness side of a base
+contour flange (§15.5) use the same walk, with value `1` on its left?
 
-**Known.** The slot, its class and its values are in section 6.2. A closed
-profile needs no material side. The first member of the member list and the
-member with the lowest object identifier can give opposite walks. The trimmed
-walls of cutouts then agree with the first member of the list. The decoder
-assumes the walk rules of section 6.2, expresses the side along the first curve
-of the sketch and charges `feature.open-profile-side-assumed`. For several
-chains that agree it charges the code a second time. It states no side for
-chains that disagree. For the thickness side of a base contour flange it assumes
-the walk of section 15.5 and charges `sheet-metal.contour-thickness-assumed`.
+**Known.** Section 6.2 states the slot, its values and the walk of a chain whose
+first listed member has a free end. These documents settle them. Each set was
+saved from one model with one change for each document, and the volume of each
+stored body agrees with the volume that is calculated from the walk:
 
-**Need.** Save a body with an open line cutout and a copy with only the
-material side changed. Repeat with an arc, a connected line and arc, a spline,
-reversed member direction, reversed member order, reversed profile normal and
-an open protrusion. Include a member list whose first member does not have the
-lowest object identifier. Compare the trimmed walls with the walk. Repeat with
-two separate open chains in matching and in opposing directions, and compare
-the selected material regions. Save an open protrusion with an empty side
-reference and a copy with an explicit side. Compare the side reference,
-dependent records and trimmed walls. Save a base contour flange with an open
+- Cutouts with one chain of three lines, with both side values, three drawing
+  orders and ends on and outside the body. Value `1` removes the left of the
+  walk in the order of the member list, and value `2` the right.
+- Cutouts with one arc and with one spline, each in both directions.
+- Cutouts with two separate lines in the same and in opposite directions. The
+  removed material is the union of the two sides.
+- Protrusions with one line in both directions, with a chain of three lines in
+  both orders, and with a line and an arc in both orders. The added material is
+  on the stated side.
+- Revolved cutouts with one line, with both side values and in both directions,
+  and with a line and an arc, with both side values. Revolved protrusions with
+  two lines in both orders, and with a line and an arc. Full turns and quarter
+  turns give the same side.
+
+The decoder reads the other cases by the same rules and charges
+`feature.open-profile-side-assumed`. It states no side for chains that disagree.
+For the thickness side of a base contour flange it assumes the walk of section
+15.5 and charges `sheet-metal.contour-thickness-assumed`.
+
+**Need.** Save a cutout whose first listed member lies inside the chain, and
+compare the trimmed walls with the walk. Save a protrusion with two open
+profiles in matching and in opposing directions, and one with two open chains
+in one profile, and compare the added material regions. Repeat with a revolved
+cutout and a revolved protrusion with two open chains. Save an open protrusion
+with an empty side reference and a copy with an explicit side. Compare the side
+reference, dependent records and trimmed walls. Save a base contour flange with an open
 profile of three lines and a copy with only the thickness side changed. Repeat
 both with the profile members listed in the reverse order. Compare the side of
 the thickness with the walk.
+
+### DR-4390. Thin wall second proxy
+
+**Question.** What does the second topology proxy of a thin wall select?
+
+**Known.** The proxy of the open faces holds one face record for each open face (section 7.5). A thin wall also stores a proxy 152 bytes after the end of its function name, whatever number of faces the thin wall opens. That proxy holds one face record. The selected face can keep its wall, so the proxy does not select an open face.
+
+**Need.** Two thin walls of one body, saved from the Solid Edge user interface, that differ only in the face that is selected first or in a face with its own thickness.
 
 ### DR-4388. Extruded surface and curve construction operands
 

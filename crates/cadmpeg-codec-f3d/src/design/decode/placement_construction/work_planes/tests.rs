@@ -1,6 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::zip_fixture::design_stream_archive;
 use cadmpeg_core::serde_erase::json;
+
+/// Binding leaves the work plane without a frame and charges one loss.
+#[track_caller]
+fn assert_frame_unbound(
+    scope: &mut crate::records::feature::scope::DesignParameterScope,
+    candidates: &[crate::records::placement_construction::DesignPlacementConstruction],
+) {
+    let losses = super::bind(std::slice::from_mut(scope), candidates);
+    assert!(scope.work_plane_frame().is_none());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::WorkPlaneFrameUnbound
+            .note("")
+            .code
+    );
+}
 
 #[test]
 fn work_plane_binds_explicit_unmarked_and_identity_placements() {
@@ -50,15 +68,7 @@ fn work_plane_refuses_missing_foreign_ambiguous_and_overflowing_placements_with_
         (vec![overflow], &both[..1]),
     ] {
         let mut scope = crate::test_support::work_plane::scope_referencing(references);
-        let losses = super::bind(std::slice::from_mut(&mut scope), &candidates);
-        assert!(scope.work_plane_frame().is_none());
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::WorkPlaneFrameUnbound
-                .note("")
-                .code
-        );
+        assert_frame_unbound(&mut scope, &candidates);
     }
 }
 
@@ -75,15 +85,7 @@ fn work_plane_refuses_nonzero_axis_states_and_direction_controls() {
             _ => panic!("unexpected branch"),
         }
         let mut scope = scope(&placement);
-        let losses = super::bind(std::slice::from_mut(&mut scope), &[candidate]);
-        assert!(scope.work_plane_frame().is_none());
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::WorkPlaneFrameUnbound
-                .note("")
-                .code
-        );
+        assert_frame_unbound(&mut scope, &[candidate]);
     }
 }
 
@@ -104,15 +106,7 @@ fn work_plane_modern_frames_refuse_unchecked_periodic_and_direction_modes_with_l
                 _ => panic!("unexpected branch"),
             }
             let mut scope = crate::test_support::work_plane::scope(&candidate);
-            let losses = super::bind(std::slice::from_mut(&mut scope), &[candidate]);
-            assert!(scope.work_plane_frame().is_none());
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code,
-                crate::loss::F3dLossCode::WorkPlaneFrameUnbound
-                    .note("")
-                    .code
-            );
+            assert_frame_unbound(&mut scope, &[candidate]);
         }
     }
 }
@@ -163,15 +157,7 @@ fn work_plane_frames_check_direction_values() {
         let mut candidate = placement.clone();
         candidate.fields.use_u_direction.as_mut().unwrap().value = 2;
         let mut scope = crate::test_support::work_plane::scope(&candidate);
-        let losses = super::bind(std::slice::from_mut(&mut scope), &[candidate]);
-        assert!(scope.work_plane_frame().is_none());
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            crate::loss::F3dLossCode::WorkPlaneFrameUnbound
-                .note("")
-                .code
-        );
+        assert_frame_unbound(&mut scope, &[candidate]);
     }
 }
 
@@ -551,9 +537,7 @@ fn work_plane_feature_name_conflicts_fail_closed_and_emit_loss() {
     );
 
     with_scan(&archive, |scan| {
-        let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
-        scope.id = format!("f3d:{stream}:design-parameter-scope#407");
-        scope.record_index = 407;
+        let mut scope = named_plane_scope(stream);
         let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
         assert_eq!(scope.display_name, None);
         assert_eq!(losses.len(), 1);
@@ -569,12 +553,9 @@ fn work_plane_feature_name_conflicts_fail_closed_and_emit_loss() {
 #[test]
 fn work_plane_feature_name_supports_typed_references_and_skips_origin_planes() {
     use crate::test_support::lp_ascii;
-    use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::streams_fixture::design_metastream_with_records;
     use crate::test_support::zip_fixture::with_scan;
     use cadmpeg_core::decode::u64_from_index;
-    use std::io::{Cursor, Write};
-    use zip::CompressionMethod;
 
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut bulk = Vec::new();
@@ -605,13 +586,6 @@ fn work_plane_feature_name_supports_typed_references_and_skips_origin_planes() {
     bulk.extend_from_slice(&[0, 1]);
     crate::test_support::lp_utf16(&mut bulk, "Typed Plane");
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let meta_name = stream.replace("BulkStream.dat", "MetaStream.dat");
-    zip.start_file(&meta_name, stored).unwrap();
     let meta_bytes = design_metastream_with_records(
         &[(
             super::WORK_PLANE_FEATURE_NAME_TYPE_GUID,
@@ -625,13 +599,10 @@ fn work_plane_feature_name_supports_typed_references_and_skips_origin_planes() {
             (406, u64_from_index(constructed_offset)),
         ],
     );
-    zip.write_all(&meta_bytes).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = design_stream_archive(stream, &bulk, &meta_bytes);
 
     with_scan(&archive, |scan| {
-        let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
-        scope.id = format!("f3d:{stream}:design-parameter-scope#407");
-        scope.record_index = 407;
+        let mut scope = named_plane_scope(stream);
         let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
         assert!(losses.is_empty());
         assert_eq!(scope.display_name.as_deref(), Some("Typed Plane"));
@@ -712,14 +683,19 @@ fn work_plane_feature_name_rejects_corrupt_marker_safely() {
     });
 }
 
+/// The work plane scope at record 407 of `stream`, whose name the bind reads.
+fn named_plane_scope(stream: &str) -> crate::records::feature::scope::DesignParameterScope {
+    let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
+    scope.id = format!("f3d:{stream}:design-parameter-scope#407");
+    scope.record_index = 407;
+    scope
+}
+
 #[test]
 fn work_plane_bind_feature_names_handles_metadata_mismatch_without_failing() {
-    use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::streams_fixture::design_metastream_with_records;
     use crate::test_support::zip_fixture::with_scan;
     use cadmpeg_core::decode::u64_from_index;
-    use std::io::{Cursor, Write};
-    use zip::CompressionMethod;
 
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut bulk = Vec::new();
@@ -740,13 +716,6 @@ fn work_plane_bind_feature_names_handles_metadata_mismatch_without_failing() {
     bulk.extend_from_slice(&[0, 0, 0, 1]);
     crate::test_support::lp_utf16(&mut bulk, "Typed Plane");
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let meta_name = stream.replace("BulkStream.dat", "MetaStream.dat");
-    zip.start_file(&meta_name, stored).unwrap();
     // Register with a mismatched base GUID
     let meta_bytes = design_metastream_with_records(
         &[(
@@ -758,13 +727,10 @@ fn work_plane_bind_feature_names_handles_metadata_mismatch_without_failing() {
         )],
         &[(406, u64_from_index(constructed_offset))],
     );
-    zip.write_all(&meta_bytes).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = design_stream_archive(stream, &bulk, &meta_bytes);
 
     with_scan(&archive, |scan| {
-        let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
-        scope.id = format!("f3d:{stream}:design-parameter-scope#407");
-        scope.record_index = 407;
+        let mut scope = named_plane_scope(stream);
         let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
         assert!(losses.is_empty());
         assert_eq!(scope.display_name, None);
@@ -789,9 +755,7 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
     let archive = zip.finish().unwrap().into_inner();
 
     with_scan(&archive, |scan| {
-        let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
-        scope.id = format!("f3d:{stream}:design-parameter-scope#407");
-        scope.record_index = 407;
+        let mut scope = named_plane_scope(stream);
         let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
         // With missing MetaStream, metadata_for_bulk_stream returns Ok(None), so no failure
         assert!(losses.is_empty());
@@ -802,12 +766,6 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
     crate::test_support::lp_ascii(&mut bulk, "256");
     bulk.extend_from_slice(&406u64.to_le_bytes());
 
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(stream, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    let meta_name = stream.replace("BulkStream.dat", "MetaStream.dat");
-    zip.start_file(&meta_name, stored).unwrap();
     let meta_bytes = design_metastream_with_records(
         &[
             (
@@ -827,13 +785,10 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
         ],
         &[(406, 0)],
     );
-    zip.write_all(&meta_bytes).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = design_stream_archive(stream, &bulk, &meta_bytes);
 
     with_scan(&archive, |scan| {
-        let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
-        scope.id = format!("f3d:{stream}:design-parameter-scope#407");
-        scope.record_index = 407;
+        let mut scope = named_plane_scope(stream);
         let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
         assert_eq!(losses.len(), 1);
         assert_eq!(
