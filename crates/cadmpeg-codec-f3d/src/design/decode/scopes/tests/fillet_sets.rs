@@ -412,6 +412,74 @@ fn current_padding_bytes_after_the_law_and_weight_owners_hold_any_value() {
     }
 }
 
+/// Current flag-run start in a prologue-zero prefix of one set.
+const CURRENT_RUN_AT: usize = 40;
+
+#[test]
+fn current_flag_run_padding_holds_any_value_under_an_assumption() {
+    for corner in [0, 1] {
+        let (mut bytes, scope) = stream(&Fixture::default());
+        bytes[CURRENT_RUN_AT] = corner;
+        assert_eq!(
+            bytes[CURRENT_RUN_AT + 1..CURRENT_RUN_AT + 3],
+            [0, 1],
+            "fixture places the current run"
+        );
+        let (zeroed, assumed) = decode_bytes(&bytes, &scope).unwrap();
+        assert_eq!(zeroed.form, DesignFilletSetListForm::Current);
+        assert_eq!(zeroed.rolling_ball_corner, corner == 1);
+        assert!(!assumed);
+        for padding in [
+            [0, b'n', 0, b'o', 0, b't', 0, b'e', 0],
+            [0, 0x10, 0x77, 0x9f, 0xce, 0xb1, 0x02, 0, 0],
+            [0xff; 9],
+        ] {
+            let mut bytes = bytes.clone();
+            bytes[CURRENT_RUN_AT + 3..CURRENT_RUN_AT + 12].copy_from_slice(&padding);
+            assert_eq!(
+                decode_bytes(&bytes, &scope),
+                Some((zeroed.clone(), true)),
+                "corner {corner}, padding {padding:?}"
+            );
+        }
+        for at in CURRENT_RUN_AT + 3..CURRENT_RUN_AT + 12 {
+            let mut bytes = bytes.clone();
+            bytes[at] = 0x30;
+            assert_eq!(
+                decode_bytes(&bytes, &scope),
+                Some((zeroed.clone(), true)),
+                "byte {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_padded_current_flag_run_keeps_each_refusal_of_the_prefix() {
+    let (mut bytes, scope) = stream(&Fixture::default());
+    bytes[CURRENT_RUN_AT + 4..CURRENT_RUN_AT + 12]
+        .copy_from_slice(&[b'n', 0, b'o', 0, b't', 0, b'e', 0]);
+    assert!(decode_bytes(&bytes, &scope).is_some());
+    for (at, value) in [
+        // The corner byte and the two marker bytes.
+        (CURRENT_RUN_AT, 2),
+        (CURRENT_RUN_AT + 1, 1),
+        (CURRENT_RUN_AT + 2, 0),
+        // The group count and the presence byte of the group reference.
+        (CURRENT_RUN_AT + 12, 2),
+        (CURRENT_RUN_AT + 16, 0),
+        // The code-unit count of the entity GUID.
+        (CURRENT_RUN_AT + 27, 35),
+    ] {
+        let mut broken = bytes.clone();
+        broken[at] = value;
+        assert!(
+            decode_bytes(&broken, &scope).is_none(),
+            "byte {at} = {value}"
+        );
+    }
+}
+
 #[test]
 fn law_owner_of_another_source_kind_rejects_the_set() {
     assert!(decode(&Fixture::default(), "ChordLen").is_none());
@@ -600,8 +668,8 @@ fn each_unadmitted_byte_rejects_the_set_list() {
         (20, 2),
         (21, 9),
         (36, 1),
+        (41, 1),
         (42, 0),
-        (44, 1),
         (67, 35),
         (set_start + 23, 0),
         (set_start + 26, 2),

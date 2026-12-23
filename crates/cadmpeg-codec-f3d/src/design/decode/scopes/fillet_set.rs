@@ -26,14 +26,17 @@ use cadmpeg_core::decode::View;
 const INDEXED_HEADER_LEN: usize = 11;
 const REFERENCE_LEN: usize = 11;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
-const CURRENT_FLAG_RUN_TAIL: [u8; 11] = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+/// The two bytes after the rolling-ball corner byte of the current flag run.
+const CURRENT_FLAG_RUN_MARKER: [u8; 2] = [0, 1];
+const CURRENT_FLAG_RUN_LEN: usize = 12;
 const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
 const COMPACT_FLAG_RUN_LEN: usize = 11;
 const PADDING_LEN: usize = 4;
 
 /// The fillet set list of `scope`, admitted when the prefix, every set frame,
 /// and every owner reference match their forms, and whether the third byte of
-/// its compact flag run or a padding byte of a current set frame is nonzero.
+/// its compact flag run or a padding byte of its current flag run or of a
+/// current set frame is nonzero.
 pub(super) fn fillet_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -64,19 +67,23 @@ pub(super) fn fillet_set_list(
     }
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
-    let mut padding_assumed = false;
-    let form = if matches!(rolling_ball, 0 | 1)
-        && frame.get(cursor + 1..cursor + 1 + CURRENT_FLAG_RUN_TAIL.len())? == CURRENT_FLAG_RUN_TAIL
+    let current_run = frame.get(cursor..cursor + CURRENT_FLAG_RUN_LEN)?;
+    let (form, mut padding_assumed) = if matches!(rolling_ball, 0 | 1)
+        && current_run[1..].starts_with(&CURRENT_FLAG_RUN_MARKER)
     {
-        cursor += 1 + CURRENT_FLAG_RUN_TAIL.len();
-        DesignFilletSetListForm::Current
+        let padding = &current_run[1 + CURRENT_FLAG_RUN_MARKER.len()..];
+        cursor += CURRENT_FLAG_RUN_LEN;
+        (
+            DesignFilletSetListForm::Current,
+            padding.iter().any(|byte| *byte != 0),
+        )
     } else if frame
         .get(cursor..cursor + COMPACT_FLAG_RUN_LEN)?
         .starts_with(&COMPACT_FLAG_RUN_HEAD)
     {
-        padding_assumed = *frame.get(cursor + COMPACT_FLAG_RUN_HEAD.len())? != 0;
+        let reserved = *frame.get(cursor + COMPACT_FLAG_RUN_HEAD.len())?;
         cursor += COMPACT_FLAG_RUN_LEN;
-        DesignFilletSetListForm::Compact
+        (DesignFilletSetListForm::Compact, reserved != 0)
     } else {
         return None;
     };
