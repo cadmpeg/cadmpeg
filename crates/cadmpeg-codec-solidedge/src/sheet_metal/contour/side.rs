@@ -11,7 +11,10 @@ use crate::sketches::current_members::{curve_ends, EPS_ENDPOINT};
 
 type Point = (f64, f64);
 
-/// How the walk of a profile starts where the member order does not state it.
+/// How the start of the walk of a profile is read.
+const FIRST_FREE_END: &str =
+    "the walk is read from the free end of the first profile member, with \
+                              side value 1 on its left";
 const STORED_DIRECTION: &str =
     "the profile has one curve, and the walk is read in its stored direction";
 const FIRST_NEIGHBOUR: &str = "the first profile member has a neighbour at each end, and the walk \
@@ -23,7 +26,7 @@ struct Walk {
     /// The walk runs against the stored direction of the curve.
     against: bool,
     /// The assumption that gives the start of the walk.
-    assumed: Option<&'static str>,
+    assumed: &'static str,
 }
 
 /// The curves other than `index` that have an end at end `side` of it, each
@@ -53,10 +56,10 @@ fn walk(curves: &[[Point; 2]], target: usize) -> Result<Walk, String> {
     }
     let next = |side| neighbours(curves, 0, side).first().map(|(other, _)| *other);
     let (first, assumed) = match (next(0), next(1)) {
-        (None, None) => (false, Some(STORED_DIRECTION)),
-        (None, Some(_)) => (false, None),
-        (Some(_), None) => (true, None),
-        (Some(start), Some(end)) => (start < end, Some(FIRST_NEIGHBOUR)),
+        (None, None) => (false, STORED_DIRECTION),
+        (None, Some(_)) => (false, FIRST_FREE_END),
+        (Some(_), None) => (true, FIRST_FREE_END),
+        (Some(start), Some(end)) => (start < end, FIRST_NEIGHBOUR),
     };
     let mut against = vec![None; curves.len()];
     against[0] = Some(first);
@@ -100,7 +103,7 @@ pub(super) fn thickness_side(
     types: &TypeTable,
     profile: u32,
     left: bool,
-) -> Result<(WallSide, Option<&'static str>), String> {
+) -> Result<(WallSide, &'static str), String> {
     let (curves, unread) = crate::sketches::profile_side_curves(cluster, types, profile)?;
     if unread {
         return Err("a profile member does not read".to_owned());
@@ -139,7 +142,7 @@ pub(super) fn thickness_side(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{walk, Walk, FIRST_NEIGHBOUR, STORED_DIRECTION};
+    use super::{walk, Walk, FIRST_FREE_END, FIRST_NEIGHBOUR, STORED_DIRECTION};
 
     const A: (f64, f64) = (0.0, 0.0);
     const B: (f64, f64) = (50.0, 0.0);
@@ -153,7 +156,7 @@ mod tests {
                 walk(&[curve], 0).unwrap(),
                 Walk {
                     against: false,
-                    assumed: Some(STORED_DIRECTION)
+                    assumed: STORED_DIRECTION
                 }
             );
         }
@@ -175,7 +178,7 @@ mod tests {
                 walk(&curves, target).unwrap(),
                 Walk {
                     against,
-                    assumed: None
+                    assumed: FIRST_FREE_END
                 },
                 "{curves:?} {target}"
             );
@@ -192,7 +195,7 @@ mod tests {
                 walk(&curves, 0).unwrap(),
                 Walk {
                     against,
-                    assumed: Some(FIRST_NEIGHBOUR)
+                    assumed: FIRST_NEIGHBOUR
                 },
                 "{curves:?}"
             );

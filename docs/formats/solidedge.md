@@ -2899,13 +2899,8 @@ flange against the profile normal, `2` along it, and `3` to both sides of the
 profile plane. The extent distance is the distance from the profile plane for
 a one-sided extent and the total extent for the symmetric extent `3`.
 
-The thickness side at offset 124 is `1` or `2`. The member list of the profile
-(§5.1) gives the direction of a walk along the open chain of lines and arcs.
-The walk starts at the free end of the first listed member and goes towards the
-other members. The object identifiers of the members do not set the direction.
-Value `1` puts the thickness on the left of the walk, with the profile normal
-towards the viewer, and value `2` puts it on the right. The projection side
-does not change the thickness side.
+The thickness side at offset 124 is `1` or `2`. It selects the side of the open
+profile on which the thickness lies.
 
 The decoder resolves the stored profile identifier to a sketch owned by the
 feature or to a listed standalone sketch. It states a readable profile, inside
@@ -2916,15 +2911,24 @@ symmetric total amount.
 
 The decoder states a one-sided thickness, with the side relative to the
 direction of the first curve of the sketch. The value is the sheet thickness at
-offset 96. The decoder charges `sheet-metal.contour-thickness-assumed` for each
-of these readings:
+offset 96.
 
-- The slot at offset 96 does not read. The value is the thickness of the
-  sheet-metal rule (§15.1). Without a rule, the value stays unstated with
-  `sheet-metal.contour-flange-unread`.
-- The profile has one member. The walk follows its stored direction.
-- The first listed member has a neighbour at each end. The walk goes towards the
-  neighbour that is listed first.
+The decoder assumes that the member list of the profile (§5.1) gives the
+direction of a walk along the open chain of lines and arcs, and that value `1`
+is the left of the walk, with the profile normal towards the viewer, and value
+`2` the right (DR-4247). It assumes that the projection side does not change the
+thickness side. The start of the walk is read in this way:
+
+- The walk starts at the free end of the first listed member and goes towards
+  the other members.
+- When the profile has one member, the walk follows its stored direction.
+- When the first listed member has a neighbour at each end, the walk goes
+  towards the neighbour that is listed first.
+
+The decoder charges `sheet-metal.contour-thickness-assumed` for each stated
+thickness side. It charges the code also when the slot at offset 96 does not
+read and the value is the thickness of the sheet-metal rule (§15.1). Without a
+rule, the value stays unstated with `sheet-metal.contour-flange-unread`.
 
 A closed or branched profile, separate chains, an unread member or a curve that
 is not a line or an arc leaves the side unstated with

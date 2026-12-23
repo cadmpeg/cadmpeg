@@ -110,7 +110,7 @@ fn contour_flange_states_its_profile_radius_and_extent_distance_natively() {
         panic!("expected the neutral factor, found {neutral:?}");
     };
     assert!((factor.get() - 0.33).abs() <= EPS_VALUE);
-    assert_eq!(codes(&result), ["sheet-metal.contour-flange-unread"]);
+    assert_eq!(codes(&result), [ASSUMED, UNREAD]);
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn the_thickness_side_and_the_projection_side_are_stated_independently() {
             integer(options, "projection_side"),
             Some(i64::from(projection))
         );
-        assert_eq!(codes(&result), ["sheet-metal.contour-flange-unread"]);
+        assert_eq!(codes(&result), [ASSUMED, UNREAD]);
         assert!(result.ir().design.features[0].unstated.is_none());
     }
 }
@@ -419,6 +419,7 @@ fn the_thickness_side_follows_the_walk_for_each_projection_side() {
             let (value, side) = thickness(&result);
             assert!((value.unwrap() - 2.0).abs() <= EPS_VALUE);
             assert_eq!(side, Some(expected));
+            assert_eq!(codes(&result), [ASSUMED, UNREAD]);
         }
     }
 }
@@ -432,7 +433,7 @@ fn the_member_list_and_not_the_identifiers_gives_the_walk() {
             &slots_with_sides(stored, 1.0),
         );
         assert_eq!(thickness(&result).1, Some(expected));
-        assert_eq!(codes(&result), [UNREAD]);
+        assert_eq!(codes(&result), [ASSUMED, UNREAD]);
     }
 }
 
@@ -445,7 +446,7 @@ fn a_chain_listed_from_its_last_line_has_the_other_side() {
     ];
     let result = decode(&members, &full_slots());
     assert_eq!(thickness(&result).1, Some(WallSide::Right));
-    assert_eq!(codes(&result), [UNREAD]);
+    assert_eq!(codes(&result), [ASSUMED, UNREAD]);
 }
 
 #[test]
@@ -469,12 +470,12 @@ fn an_arc_joins_the_walk_in_its_stored_direction() {
     ] {
         let result = decode(&members, &full_slots());
         assert_eq!(thickness(&result).1, Some(expected));
-        assert_eq!(codes(&result), [UNREAD]);
+        assert_eq!(codes(&result), [ASSUMED, UNREAD]);
     }
 }
 
 #[test]
-fn a_walk_that_the_member_order_does_not_start_is_an_assumption() {
+fn a_walk_without_a_free_first_end_states_a_side() {
     let single = vec![Member2d::Line([0.0, 0.0, 0.05, 0.0])];
     let inner = vec![
         Member2d::Line([0.05, 0.0, 0.05, 0.03]),
@@ -515,7 +516,7 @@ fn an_unread_thickness_takes_the_sheet_metal_rule_as_an_assumption() {
     let (value, side) = thickness(&result);
     assert!((value.unwrap() - 3.0).abs() <= EPS_VALUE);
     assert_eq!(side, Some(WallSide::Left));
-    assert_eq!(codes(&result), [ASSUMED, UNREAD]);
+    assert_eq!(codes(&result), [ASSUMED, ASSUMED, UNREAD]);
     assert!(result.ir().design.features[0].unstated.is_none());
     assert!(length(options(&result), "thickness").is_none());
 }
@@ -528,7 +529,7 @@ fn an_unread_thickness_without_a_rule_marks_the_feature_incomplete() {
         result.ir().design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
-    assert_eq!(codes(&result), [UNREAD, UNREAD]);
+    assert_eq!(codes(&result), [UNREAD, ASSUMED, UNREAD]);
 }
 
 #[test]

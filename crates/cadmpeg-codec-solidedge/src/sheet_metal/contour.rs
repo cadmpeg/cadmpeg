@@ -262,12 +262,12 @@ pub(crate) fn project(
             .and_then(|(code, profile)| {
                 match side::thickness_side(ir, cluster, types, profile, code == LEFT_OF_WALK) {
                     Ok((side, start)) => {
-                        assumed.extend(start.map(|start| {
-                            SolidEdgeLossCode::SheetMetalContourThicknessAssumed.note(format!(
+                        assumed.push(SolidEdgeLossCode::SheetMetalContourThicknessAssumed.note(
+                            format!(
                                 "the thickness side of the contour flange of feature object \
                                  {entry:#x} is assumed: {start}"
-                            ))
-                        }));
+                            ),
+                        ));
                         Some(side)
                     }
                     Err(reason) => {
