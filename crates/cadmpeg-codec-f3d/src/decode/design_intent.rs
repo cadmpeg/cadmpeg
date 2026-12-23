@@ -818,23 +818,6 @@ pub(crate) fn inject_failure(failure: fn() -> CodecError) {
     INJECTED_FAILURE.with(|slot| slot.set(Some(failure)));
 }
 
-/// A change of the edge operands and the losses before the groups resolve.
-#[cfg(test)]
-type EdgeReadingInjection = fn(&mut [DesignEdgeOperand], &mut Vec<LossNote>);
-
-#[cfg(test)]
-thread_local! {
-    static INJECTED_EDGE_READING: std::cell::Cell<Option<EdgeReadingInjection>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// Make the next phase-2 run on this thread apply `inject` before its edge
-/// groups resolve.
-#[cfg(test)]
-pub(crate) fn inject_edge_reading(inject: EdgeReadingInjection) {
-    INJECTED_EDGE_READING.with(|slot| slot.set(Some(inject)));
-}
-
 /// Decode design intent over the product prerequisites.
 pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecError> {
     #[cfg(test)]
@@ -1089,9 +1072,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         ),
     );
     losses.extend(
-        crate::design::decode::placement_construction::work_planes::bind_feature_names(
+        crate::design::decode::placement_construction::work_planes::bind_constructed_planes(
             scan,
             &mut design.design_parameter_scopes,
+            &prereqs.design_types,
         ),
     );
     losses.extend(
@@ -1369,31 +1353,21 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut losses,
     )?;
     losses.extend(scope_history_losses);
-    #[cfg(test)]
-    if let Some(inject) = INJECTED_EDGE_READING.with(std::cell::Cell::take) {
-        inject(&mut design.design_edge_operands, &mut losses);
-    }
-    let edge_sources = crate::design::edge_resolve::group_edges::Sources {
-        scopes: &design.design_parameter_scopes,
-        groups: &design.design_construction_operand_groups,
-        radius_groups: &design.design_fillet_radius_groups,
-        operands: &design.design_edge_operands,
-        identities: &design.design_edge_identity_operands,
-        vertices: &design.design_edge_treatment_vertex_operands,
-        owners: &prereqs.design_parameter_owners,
-        parameters: &prereqs.design_parameters,
-        boundaries: &design.asm_face_boundaries,
-    };
     let mut edge_groups = crate::design::edge_resolve::group_edges::resolve(
         ctx,
-        edge_sources,
+        crate::design::edge_resolve::group_edges::Sources {
+            scopes: &design.design_parameter_scopes,
+            groups: &design.design_construction_operand_groups,
+            radius_groups: &design.design_fillet_radius_groups,
+            operands: &design.design_edge_operands,
+            identities: &design.design_edge_identity_operands,
+            vertices: &design.design_edge_treatment_vertex_operands,
+            owners: &prereqs.design_parameter_owners,
+            parameters: &prereqs.design_parameters,
+            boundaries: &design.asm_face_boundaries,
+        },
         &design.asm_histories,
         &mut losses,
-    )?;
-    let first_side_readings = crate::design::edge_resolve::group_edges::first_side_readings(
-        ctx,
-        edge_sources,
-        &design.asm_histories,
     )?;
 
     let scopes_ref = &design.design_parameter_scopes;
@@ -1428,38 +1402,18 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         cadmpeg_core::parallelism() > 1,
         || -> Result<_, CodecError> {
             let mut pre_group_losses = Vec::new();
-            let mut fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
+            let fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
                 &mut edge_groups.treatments,
                 asm_histories_mut,
                 &scope_histories,
             );
-            let rebound = crate::history::fillet_blends::settle_node_edges(
-                &mut edge_groups.treatments,
-                asm_histories_mut,
-                &scope_histories,
-                &first_side_readings,
-                &mut fillet_bindings,
-            );
-            let released = (!rebound.is_empty()).then(|| {
-                let mut released = crate::history::edge_operand_history::release_node_edges(
-                    edge_operands_ref,
-                    &rebound,
-                    &edge_groups.treatment_notes,
-                );
-                pre_group_losses.append(&mut released.first_side_notes);
-                released
-            });
             pre_group_losses.extend(fillet_bindings.notes);
             // A fillet or chamfer that took the one history in which its edges
             // resolve reads its input topology and outputs from that history.
             scope_histories.extend(fillet_bindings.inferred_scope_histories);
             crate::history::fragment_fallback::apply(
                 &mut edge_groups.treatments,
-                released
-                    .as_ref()
-                    .map_or(edge_operands_ref.as_slice(), |released| {
-                        released.operands.as_slice()
-                    }),
+                edge_operands_ref,
                 edge_identities_ref,
                 boundaries_ref,
                 &mut pre_group_losses,
@@ -1521,7 +1475,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 fillet_bindings.equal_radius_blend_groups,
                 bound_outputs,
                 pre_group_losses,
-                released,
                 tails,
             ))
         },
@@ -1566,13 +1519,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         equal_radius_blend_groups,
         mut bound_outputs,
         pre_group_losses,
-        released,
         body_tails,
     ) = tail_res?;
-    if let Some(released) = released {
-        losses.retain(|note| !released.node_notes.contains(note));
-        design.design_edge_operands = released.operands;
-    }
     losses.extend(pre_group_losses);
     crate::design::edge_resolve::group_edges::bind(
         &mut design.design_construction_operand_groups,

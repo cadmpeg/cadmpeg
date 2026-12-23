@@ -722,31 +722,6 @@ fn a_zero_based_one_side_edge_names_its_operand_state_and_slot() {
 }
 
 #[test]
-fn a_node_edge_that_replaces_a_deleted_first_side_edge_names_both_slots() {
-    let note = crate::history::edge_operand_history::node_over_first_side_note(
-        "f3d:test:operand#20",
-        7,
-        31,
-        33,
-    );
-    assert_eq!(
-        note.code,
-        crate::loss::F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.kind()
-    );
-    assert!(note
-        .message
-        .starts_with("edge operand f3d:test:operand#20 reads edge slot 31 of history state 7"));
-    assert!(note.message.contains("in place of edge slot 33"));
-
-    let note = crate::history::edge_operand_history::unheld_name_note("f3d:test:operand#20", 7, 31);
-    assert_eq!(
-        note.code,
-        crate::loss::F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.kind()
-    );
-    assert!(note.message.contains("names no face of that state"));
-}
-
-#[test]
 fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling() {
     use crate::history_records::{
         AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag,

@@ -3817,9 +3817,15 @@ fn with_blend_spine_tolerance(
     fit_tolerance: f64,
     kind: SpineTolerance,
 ) -> f64 {
-    blend_spine_tolerance(index, surface, MAX_SPINE_TOLERANCE_DEPTH, kind)
-        .filter(|tolerance| *tolerance > 0.0)
-        .map_or(fit_tolerance, |tolerance| fit_tolerance + tolerance)
+    blend_spine_tolerance(
+        index,
+        surface,
+        MAX_SPINE_TOLERANCE_DEPTH,
+        kind,
+        &mut HashMap::default(),
+    )
+    .filter(|tolerance| *tolerance > 0.0)
+    .map_or(fit_tolerance, |tolerance| fit_tolerance + tolerance)
 }
 
 /// Blend spines followed when a lane's effective tolerance adds the effective
@@ -3831,12 +3837,29 @@ const MAX_SPINE_TOLERANCE_DEPTH: usize = 8;
 /// cache tolerance of `kind` plus the largest effective spine tolerance of
 /// the spine's own blend supports, to `depth` spines. During decode the
 /// effective tolerances are the serialized tolerances, so the value is the
-/// same whichever lanes completed first.
-fn blend_spine_tolerance(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
+/// same whichever lanes completed first. `known` keeps the tolerances that
+/// surfaces reached at one depth already stated for `kind`.
+fn blend_spine_tolerance<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &'a SurfaceId,
     depth: usize,
     kind: SpineTolerance,
+    known: &mut HashMap<(&'a SurfaceId, usize), Option<f64>, FastBuildHasher>,
+) -> Option<f64> {
+    if let Some(tolerance) = known.get(&(surface, depth)) {
+        return *tolerance;
+    }
+    let tolerance = read_blend_spine_tolerance(index, surface, depth, kind, known);
+    known.insert((surface, depth), tolerance);
+    tolerance
+}
+
+fn read_blend_spine_tolerance<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &'a SurfaceId,
+    depth: usize,
+    kind: SpineTolerance,
+    known: &mut HashMap<(&'a SurfaceId, usize), Option<f64>, FastBuildHasher>,
 ) -> Option<f64> {
     let CircularBlendDefinition { spine, .. } =
         blend_surface_definition_with_index(index, surface)?;
@@ -3858,7 +3881,7 @@ fn blend_spine_tolerance(
         .sides()
         .iter()
         .filter_map(|side| side.surface.as_ref())
-        .filter_map(|surface| blend_spine_tolerance(index, surface, depth, kind))
+        .filter_map(|surface| blend_spine_tolerance(index, surface, depth, kind, known))
         .fold(0.0_f64, f64::max);
     Some(tolerance + nested)
 }
@@ -3878,6 +3901,7 @@ pub(crate) fn blend_check_reads_incomplete_lane(
     surface: &SurfaceId,
 ) -> bool {
     let mut visited = BTreeSet::new();
+    let mut complete = HashSet::default();
     let mut pending = vec![(surface, 0_usize)];
     while let Some((surface, depth)) = pending.pop() {
         if !visited.insert(surface) {
@@ -3888,7 +3912,7 @@ pub(crate) fn blend_check_reads_incomplete_lane(
         else {
             continue;
         };
-        if spine_reads_incomplete_lane(index, surface, MAX_SPINE_TOLERANCE_DEPTH) {
+        if spine_reads_incomplete_lane(index, surface, MAX_SPINE_TOLERANCE_DEPTH, &mut complete) {
             return true;
         }
         if depth < MAX_PENDING_LANE_SUPPORT_DEPTH {
@@ -3899,12 +3923,18 @@ pub(crate) fn blend_check_reads_incomplete_lane(
 }
 
 /// Whether the spine of the blend `surface`, or a spine below it to `depth`
-/// spines, has a lane that requires completion.
-fn spine_reads_incomplete_lane(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
+/// spines, has a lane that requires completion. `read` holds the surfaces
+/// already read at one depth; a search stops at the first incomplete lane, so
+/// each of them reads none.
+fn spine_reads_incomplete_lane<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &'a SurfaceId,
     depth: usize,
+    read: &mut HashSet<(&'a SurfaceId, usize), FastBuildHasher>,
 ) -> bool {
+    if !read.insert((surface, depth)) {
+        return false;
+    }
     let Some(CircularBlendDefinition { spine, .. }) =
         blend_surface_definition_with_index(index, surface)
     else {
@@ -3925,7 +3955,7 @@ fn spine_reads_incomplete_lane(
             sides
                 .iter()
                 .filter_map(|side| side.surface.as_ref())
-                .any(|surface| spine_reads_incomplete_lane(index, surface, depth))
+                .any(|surface| spine_reads_incomplete_lane(index, surface, depth, read))
         })
 }
 
@@ -4714,9 +4744,18 @@ pub struct IntersectionCompletionSource<'a> {
     pub procedural_start: usize,
 }
 
-fn stream_owns_id(id: &str, prefix: &str) -> bool {
-    id.strip_prefix(prefix)
-        .is_some_and(|suffix| suffix.starts_with(':'))
+/// The first source whose scope prefix ends at a `:` of `id` and which `admits`.
+fn owning_source(
+    sources_by_prefix: &HashMap<String, Vec<usize>, FastBuildHasher>,
+    id: &str,
+    admits: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    id.match_indices(':')
+        .filter_map(|(end, _)| sources_by_prefix.get(&id[..end]))
+        .flatten()
+        .copied()
+        .filter(|&source| admits(source))
+        .min()
 }
 
 /// One stream ownership and provenance context for deferred intersection-chart attachment.
@@ -4842,9 +4881,12 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
     workers: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let (validated_endpoint_witnesses, raises) = proofs;
-    let mut source_prefixes = Vec::new();
-    for source in sources {
-        source_prefixes.push(source.scope.prefix());
+    let mut sources_by_prefix = HashMap::<String, Vec<usize>, FastBuildHasher>::default();
+    for (source_index, source) in sources.iter().enumerate() {
+        sources_by_prefix
+            .entry(source.scope.prefix())
+            .or_default()
+            .push(source_index);
     }
     let mut loop_faces: HashMap<
         &cadmpeg_ir::ids::LoopId,
@@ -4884,14 +4926,9 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         if !coedge.pcurves.is_empty() {
             continue;
         }
-        let Some(source_index) =
-            sources
-                .iter()
-                .zip(&source_prefixes)
-                .position(|(source, prefix)| {
-                    index >= source.coedge_start && stream_owns_id(coedge.id.as_str(), prefix)
-                })
-        else {
+        let Some(source_index) = owning_source(&sources_by_prefix, coedge.id.as_str(), |source| {
+            index >= sources[source].coedge_start
+        }) else {
             continue;
         };
         let Some(surface) = loop_faces
@@ -4933,26 +4970,8 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         .map(|source| source.procedural_start)
         .min()
         .unwrap_or(0);
-    let multiple_sources = sources.len() > 1;
     let owners = ir.geometry.procedural_curve_owners();
-    for (index, procedural) in ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .enumerate()
-        .skip(procedural_start)
-    {
-        if multiple_sources
-            && !sources
-                .iter()
-                .zip(&source_prefixes)
-                .any(|(source, prefix)| {
-                    index >= source.procedural_start
-                        && stream_owns_id(procedural.id.as_str(), prefix)
-                })
-        {
-            continue;
-        }
+    for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
         let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
         else {
             continue;
@@ -4982,8 +5001,22 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         }
     }
 
-    let replacements = {
-        let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let mut candidates_by_source: Vec<Vec<_>> = sources.iter().map(|_| Vec::new()).collect();
+    for candidate in coedge_candidates {
+        candidates_by_source[candidate.5].push(candidate);
+    }
+    let witness_map = validated_endpoint_witnesses
+        .iter()
+        .map(|((curve, surface), entries)| ((curve, surface), entries.as_slice()))
+        .collect::<HashMap<_, _, FastBuildHasher>>();
+    let mut replacements = Vec::new();
+    let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    // Each source settles its endpoints and departures before the next one
+    // charges the shared budget.
+    for coedge_candidates in candidates_by_source {
+        if coedge_candidates.is_empty() {
+            continue;
+        }
         let mut edge_endpoint_contracts: HashMap<&cadmpeg_ir::ids::EdgeId, _, FastBuildHasher> =
             HashMap::with_capacity_and_hasher(coedge_candidates.len(), FastBuildHasher::default());
         for &(_, edge_id, ..) in &coedge_candidates {
@@ -5030,20 +5063,16 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 endpoint_admissible_keys.insert(key);
             }
         }
-        let witness_map = validated_endpoint_witnesses
-            .iter()
-            .map(|((curve, surface), entries)| ((curve, surface), entries.as_slice()))
-            .collect::<HashMap<_, _, FastBuildHasher>>();
         let mut witnessed_keys: HashSet<(&CurveId, &SurfaceId), FastBuildHasher> =
             HashSet::with_hasher(FastBuildHasher::default());
         let mut candidate_endpoints: HashMap<(&CurveId, &SurfaceId), _, FastBuildHasher> =
-            HashMap::with_capacity_and_hasher(candidates.len(), FastBuildHasher::default());
+            HashMap::with_capacity_and_hasher(
+                endpoint_admissible_keys.len(),
+                FastBuildHasher::default(),
+            );
         let mut endpoint_tasks = Vec::new();
-        for (&key, values) in &candidates {
-            if !endpoint_admissible_keys.contains(&key) {
-                continue;
-            }
-            let [candidate] = values.as_slice() else {
+        for key in endpoint_admissible_keys {
+            let Some([candidate]) = candidates.get(&key).map(Vec::as_slice) else {
                 continue;
             };
             let witness = witness_map.get(&key).and_then(|entries| {
@@ -5150,7 +5179,6 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 },
             )?;
         }
-        let mut replacements = Vec::new();
         let mut pending = Vec::new();
         let default_schedule = Schedule::default();
         let workers = workers.max(1);
@@ -5267,8 +5295,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             }
         }
         flush(&mut pending)?;
-        replacements
-    };
+    }
     let mut existing_pcurves: HashSet<PcurveId, FastBuildHasher> =
         HashSet::with_capacity_and_hasher(
             ir.geometry.pcurves.len() + replacements.len(),

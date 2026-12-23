@@ -15,7 +15,6 @@ use crate::records::mesh::DesignRelaxedGuidText;
 use crate::records::recipes::DesignAxis;
 use crate::records::references::DesignClassTag;
 use cadmpeg_ir::ids::FaceId;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector3;
 use serde::Deserialize;
@@ -474,12 +473,9 @@ pub(crate) struct DesignEdgeOperand {
     /// Decode-only diagnostic, omitted from the wire representation.
     pub(crate) recipe_search_exhausted: bool,
     /// Edges that the owning transition deletes and that the endpoint clauses
-    /// of the recipe bind, for a treatment operand whose support faces select
-    /// no edge. Decode-only, omitted from the wire representation.
+    /// of the recipe bind, for a treatment operand. Decode-only, omitted from
+    /// the wire representation.
     pub(crate) clause_edge_slots: Vec<i64>,
-    /// The first-side reading that the edge of the recipe node replaces.
-    /// Decode-only, omitted from the wire representation.
-    pub(crate) replaced_first_side: Option<ReplacedFirstSide>,
     /// Alternate two-clause structure decoded from a `SurfacePatch` edge
     /// recipe program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -714,24 +710,7 @@ impl Serialize for DesignEdgeOperand {
     }
 }
 
-/// The first-side reading of an edge operand whose recipe node gives its edge.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ReplacedFirstSide {
-    pub(crate) edge_slot: Option<i64>,
-    /// The note that the first-side reading charges.
-    pub(crate) note: Option<LossNote>,
-    /// The note that the reading of the node charges.
-    pub(crate) node_note: Option<LossNote>,
-}
-
 impl DesignEdgeOperand {
-    /// Gives the operand back the edge of its first side.
-    pub(crate) fn release_node_edge(&mut self) -> Option<ReplacedFirstSide> {
-        let replaced = self.replaced_first_side.take()?;
-        self.resolved_edge_slot = replaced.edge_slot;
-        Some(replaced)
-    }
-
     pub(crate) fn try_new(draft: DesignEdgeOperandDraft) -> Result<Self, String> {
         if !(draft.byte_offset < draft.paired_byte_offset
             && draft.paired_byte_offset < draft.recipe_record_byte_offset
@@ -771,7 +750,6 @@ impl DesignEdgeOperand {
             recipe_structure: draft.recipe_structure,
             recipe_search_exhausted: false,
             clause_edge_slots: Vec::new(),
-            replaced_first_side: None,
             surface_patch_recipe_structure: draft.surface_patch_recipe_structure,
             local_topology_references: draft.local_topology_references,
             candidate_faces: draft.candidate_faces,

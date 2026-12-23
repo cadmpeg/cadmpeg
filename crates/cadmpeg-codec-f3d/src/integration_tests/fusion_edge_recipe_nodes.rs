@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! CC0 Fusion API saves of a Fillet and a Chamfer on known edges of a box. The
-//! recipe of each member names its edge as one face-recipe node.
+//! The endpoint clauses of Fillet and Chamfer edge recipes, against the faces
+//! around the ends of known edges of a box.
 
 use std::collections::BTreeSet;
 
@@ -30,20 +30,60 @@ fn boundary(topology: &AsmHistoricalTopology, face: i64) -> BTreeSet<i64> {
         .collect()
 }
 
-/// The faces with an edge that ends at `vertex`.
-fn faces_at(topology: &AsmHistoricalTopology, vertex: i64) -> BTreeSet<i64> {
-    let edges = topology
-        .edge_vertices
-        .iter()
-        .filter(|row| row.start_vertex == vertex || row.end_vertex == vertex)
-        .map(|row| row.edge)
-        .collect::<BTreeSet<_>>();
+/// A face at a vertex, with the edge by which its loop arrives there and the
+/// edge by which it leaves.
+struct Corner {
+    face: i64,
+    arriving: i64,
+    leaving: i64,
+}
+
+fn corners(topology: &AsmHistoricalTopology, vertex: i64) -> Vec<Corner> {
+    let ends_here = |edge: i64| {
+        topology
+            .edge_vertices
+            .iter()
+            .any(|row| row.edge == edge && (row.start_vertex == vertex || row.end_vertex == vertex))
+    };
     topology
-        .faces
+        .coedge_topology
         .iter()
-        .copied()
-        .filter(|&face| !boundary(topology, face).is_disjoint(&edges))
+        .filter_map(|row| {
+            let next = topology
+                .coedge_topology
+                .iter()
+                .find(|next| next.coedge == row.next)
+                .expect("the next coedge of the loop");
+            let face = topology
+                .face_loops
+                .iter()
+                .find(|face| face.member_refs.contains(&row.owner_loop))
+                .expect("the face of the loop")
+                .owner_ref;
+            (ends_here(row.edge) && ends_here(next.edge)).then_some(Corner {
+                face,
+                arriving: row.edge,
+                leaving: next.edge,
+            })
+        })
         .collect()
+}
+
+/// Whether `clause` lists each face around `vertex` once, against the coedges
+/// of the loops.
+fn lists_fan(topology: &AsmHistoricalTopology, vertex: i64, clause: &[i64]) -> bool {
+    let corners = corners(topology, vertex);
+    let corner = |face: i64| corners.iter().find(|corner| corner.face == face);
+    clause.len() == corners.len()
+        && clause.iter().collect::<BTreeSet<_>>().len() == clause.len()
+        && clause
+            .iter()
+            .zip(clause.iter().cycle().skip(1))
+            .all(|(&face, &following)| {
+                corner(face)
+                    .zip(corner(following))
+                    .is_some_and(|(face, following)| face.arriving == following.leaving)
+            })
 }
 
 fn position(topology: &AsmHistoricalTopology, vertex: i64) -> Point3 {
@@ -64,9 +104,13 @@ fn position(topology: &AsmHistoricalTopology, vertex: i64) -> Point3 {
 /// Checks that the edges of the treatment in `bytes` have the midpoints
 /// `expected`, and that the recipe of each member names its edge: operands
 /// zero and one are the faces of the edge, and each clause lists the faces
-/// around one end vertex by zero-based ordinals.
+/// around one end vertex by zero-based ordinals, against their loops.
 fn assert_nodes(bytes: &[u8], expected: &[[f64; 3]]) {
     let result = decode_full(bytes);
+    for loss in &result.report().losses {
+        let code = loss.code.to_string();
+        assert!(!code.contains("edge-selection"), "{code}: {}", loss.message);
+    }
     let native = f3d_native(result.ir());
     let histories = source_histories(bytes);
     let mut open = expected.to_vec();
@@ -128,21 +172,26 @@ fn assert_nodes(bytes: &[u8], expected: &[[f64; 3]]) {
             .map(|side| {
                 std::iter::once(side.header_value)
                     .chain(side.scalars.iter().copied())
-                    .map(|ordinal| named[usize::try_from(ordinal).unwrap()])
-                    .collect()
+                    .map(|ordinal| named[usize::try_from(ordinal).expect("an ordinal")])
+                    .collect::<Vec<_>>()
             })
-            .collect::<BTreeSet<BTreeSet<_>>>();
-        let fans = ends
-            .into_iter()
-            .map(|vertex| faces_at(&topology, vertex))
-            .collect::<BTreeSet<_>>();
-        assert_eq!(clauses, fans);
+            .collect::<Vec<_>>();
+        let [first, second] = clauses.as_slice() else {
+            panic!("one clause for each end, found {clauses:?}");
+        };
+        let lists = |vertices: [i64; 2]| {
+            lists_fan(&topology, vertices[0], first) && lists_fan(&topology, vertices[1], second)
+        };
+        assert!(
+            lists(ends) || lists([ends[1], ends[0]]),
+            "the clauses {clauses:?} of edge {edge}"
+        );
     }
     assert!(open.is_empty(), "no member selects {open:?}");
 }
 
 #[test]
-fn each_member_names_the_faces_of_its_edge_and_around_its_end_vertices() {
+fn each_clause_lists_the_faces_around_one_end_against_their_loops() {
     // Three edges in one set that meet at the corner (40, 0, 10).
     assert_nodes(
         include_bytes!("../../../../corpus/f3d/fillet_three_edges_at_corner.f3d"),
@@ -150,7 +199,7 @@ fn each_member_names_the_faces_of_its_edge_and_around_its_end_vertices() {
     );
     // Three vertical edges in three sets.
     assert_nodes(
-        include_bytes!("../../../../corpus/f3d/chamfer_three_sets.f3d"),
+        include_bytes!("../../../../corpus/f3d/chamfer_mixed_sets.f3d"),
         &[[0.0, 0.0, 5.0], [40.0, 0.0, 5.0], [40.0, 30.0, 5.0]],
     );
 }

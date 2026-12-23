@@ -7,11 +7,10 @@ use super::blend_spine::{
     CylinderAxis, EdgeGeometry, SurfaceIndex,
 };
 use crate::design::edge_resolve::group_edges::{
-    GroupEdges, Treatment, TreatmentReading, TreatmentSet, TreatmentSize,
+    GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -647,7 +646,7 @@ pub(super) fn bind_fillet_groups(
         .zip(&edges)
         .all(|(set, slots)| agrees(&set.edges, previous_state_id, slots))
     {
-        return GroupBinding::Refused;
+        return GroupBinding::Unbound;
     }
     let found = blends
         .iter()
@@ -718,14 +717,11 @@ pub(super) fn bind_fillet_groups(
     }
 }
 
-/// What `bind_fillet_groups` or `bind_chamfer_groups` bound from one transition.
+/// What `bind_fillet_groups` bound from one transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GroupBinding {
     /// No group binds.
     Unbound,
-    /// No group binds, because the edges of a set disagree with its blends or
-    /// bevels.
-    Refused,
     /// A group binds, and no blend of the transition takes the covering
     /// reading.
     Bound,
@@ -824,9 +820,6 @@ pub(crate) struct TreatmentBlendBindings {
     /// Each unbound scope that took the one history in which its edges
     /// resolve, with that history's id.
     pub(crate) inferred_scope_histories: Vec<(String, String)>,
-    /// The positions of the treatments whose edges disagree with the blends or
-    /// bevels of their transition.
-    pub(crate) refused: Vec<usize>,
 }
 
 /// Bind the edges of each fillet from the blend faces of its transition and
@@ -959,7 +952,7 @@ pub(crate) fn bind_treatment_edges(
         for (position, candidate, sets, local_notes, binding) in batch {
             match candidate {
                 None => {
-                    primary_results.insert(position, (sets, local_notes, binding));
+                    primary_results.insert(position, (sets, local_notes));
                 }
                 Some(idx) => {
                     candidate_results
@@ -972,7 +965,6 @@ pub(crate) fn bind_treatment_edges(
     }
     let mut notes = Vec::new();
     let mut inferred_scope_histories = Vec::new();
-    let mut refused = Vec::new();
     for (position, ((treatment, state), candidates)) in treatments
         .iter_mut()
         .zip(states)
@@ -980,12 +972,9 @@ pub(crate) fn bind_treatment_edges(
         .enumerate()
     {
         if state.is_some() {
-            if let Some((sets, mut primary_notes, binding)) = primary_results.remove(&position) {
+            if let Some((sets, mut primary_notes)) = primary_results.remove(&position) {
                 treatment.sets = sets;
                 notes.append(&mut primary_notes);
-                if binding == GroupBinding::Refused {
-                    refused.push(position);
-                }
             }
             continue;
         }
@@ -1000,13 +989,13 @@ pub(crate) fn bind_treatment_edges(
             let Some(state) = candidates.get(candidate) else {
                 continue;
             };
-            if !matches!(binding, GroupBinding::Bound | GroupBinding::BoundCovering) {
+            if binding == GroupBinding::BoundOverlapping {
                 continue;
             }
             let every_set_historical = sets
                 .iter()
                 .all(|set| matches!(set.edges, GroupEdges::State { .. }));
-            if every_set_historical {
+            if binding != GroupBinding::Unbound && every_set_historical {
                 resolved.push((
                     state.history,
                     sets,
@@ -1061,121 +1050,7 @@ pub(crate) fn bind_treatment_edges(
         notes,
         equal_radius_blend_groups,
         inferred_scope_histories,
-        refused,
     }
-}
-
-/// Settle the treatments whose edges come from recipe nodes against the edges
-/// that the first sides of their members give in `readings`.
-///
-/// Each refused treatment of `bindings` binds again from the first sides: the
-/// blends and bevels of a transition name exactly the treated edges, so a node
-/// edge that contradicts them names a like-named copy. Where the first sides
-/// contradict them too, the nodes stay with a note. A group whose nodes
-/// replace a reading of its first sides together by other edges gets a note.
-/// Returns the scopes that take the first sides.
-pub(crate) fn settle_node_edges<'a>(
-    treatments: &mut [Treatment<'a>],
-    histories: &mut [AsmHistory],
-    scope_histories: &HashMap<String, String>,
-    readings: &HashMap<String, TreatmentReading>,
-    bindings: &mut TreatmentBlendBindings,
-) -> Vec<&'a DesignParameterScope> {
-    let mut trials = Vec::new();
-    let mut sources = Vec::new();
-    for &position in &bindings.refused {
-        let Some(reading) = readings.get(&treatments[position].scope.id) else {
-            continue;
-        };
-        let mut trial = treatments[position].clone();
-        for (set, edges) in trial.sets.iter_mut().zip(&reading.edges) {
-            set.edges = edges.clone();
-        }
-        trials.push(trial);
-        sources.push((position, reading));
-    }
-    let mut scopes = Vec::new();
-    let mut settled = HashSet::new();
-    if !trials.is_empty() {
-        let rebound = bind_treatment_edges(&mut trials, histories, scope_histories);
-        let refused = rebound.refused.into_iter().collect::<HashSet<_>>();
-        for (index, (trial, (position, reading))) in trials.into_iter().zip(sources).enumerate() {
-            if refused.contains(&index) {
-                bindings
-                    .notes
-                    .push(node_against_faces_note(trial.feature.as_str()));
-                continue;
-            }
-            scopes.push(trial.scope);
-            settled.insert(position);
-            treatments[position].sets = trial.sets;
-            bindings.notes.extend(reading.notes.iter().cloned());
-        }
-        bindings.notes.extend(rebound.notes);
-        bindings
-            .equal_radius_blend_groups
-            .extend(rebound.equal_radius_blend_groups);
-    }
-    for (position, treatment) in treatments.iter().enumerate() {
-        if settled.contains(&position) {
-            continue;
-        }
-        let Some(reading) = readings.get(&treatment.scope.id) else {
-            continue;
-        };
-        let first_sides = reading.edges.iter().zip(&reading.member_edges);
-        for (set, (first_side, member_edges)) in treatment.sets.iter().zip(first_sides) {
-            if let Some(group) = set
-                .group
-                .filter(|_| replaces_group_reading(&set.edges, first_side, member_edges))
-            {
-                bindings.notes.push(node_over_group_note(&group.id));
-            }
-        }
-    }
-    scopes
-}
-
-/// Whether `edges` replaces edges that `first_side` reads from the members of a
-/// group together: an assumed reading of the whole group with other edges, or
-/// an edge that no member alone gives. `member_edges` holds the edges of the
-/// single members of the group, which the reading of each node settles.
-fn replaces_group_reading(
-    edges: &GroupEdges,
-    first_side: &GroupEdges,
-    member_edges: &HashSet<i64>,
-) -> bool {
-    let GroupEdges::State {
-        slots: replaced,
-        unresolved,
-        inferred,
-        ..
-    } = first_side
-    else {
-        return false;
-    };
-    let GroupEdges::State { slots, .. } = edges else {
-        return false;
-    };
-    let assumed = *inferred
-        && unresolved.is_empty()
-        && slots.iter().collect::<BTreeSet<_>>() != replaced.iter().collect::<BTreeSet<_>>();
-    assumed
-        || replaced
-            .iter()
-            .any(|edge| !slots.contains(edge) && !member_edges.contains(edge))
-}
-
-fn node_against_faces_note(feature: &str) -> LossNote {
-    F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.note(format!(
-        "feature {feature} reads its edges from the recipes of its members as face-recipe nodes. The blend or bevel faces of the operation name other edges than the nodes, and other edges than the first-side readings of the recipes. The reading assumes that the nodes name the selected edges (DR-4191)."
-    ))
-}
-
-fn node_over_group_note(group: &str) -> LossNote {
-    F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.note(format!(
-        "Group {group} reads its edges from the recipes of its members as face-recipe nodes, in place of other edges that the first-side readings select for the members of the group together. The reading assumes that the nodes name the selected edges (DR-4191)."
-    ))
 }
 
 /// Bind the sets of a fillet or chamfer from the blends or bevels of its
@@ -1204,4 +1079,4 @@ fn bind_treatment_groups(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+mod tests;

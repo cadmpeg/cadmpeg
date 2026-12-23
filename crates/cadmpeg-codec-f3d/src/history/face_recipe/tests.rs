@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{fan_matches, FaceRecipeIndex};
-use crate::design::edge_resolve::group_edges::{bind, BindInputs, GroupEdges};
-use crate::history::edge_operand_history::{
-    read_recipe_node, release_shared_node_edges, EdgeReading, FirstSide, NodeEdge,
-};
-use crate::history::topology_cache::TopologyQueryCache;
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
@@ -132,332 +125,6 @@ fn bounded_face_nodes_resolve_the_complete_referenced_boundary() {
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
     assert!(operand.preceding_candidate_faces.is_empty());
     assert!(operand.candidate_faces.is_empty());
-}
-
-/// The program of the standard edge recipe whose end vertices have the face
-/// fans `sides`.
-fn edge_program(sides: &[&[i32]]) -> Vec<i32> {
-    let mut program = vec![
-        -1,
-        -1,
-        2,
-        0,
-        -1,
-        1,
-        -1,
-        i32::try_from(sides.len()).unwrap(),
-        -1,
-    ];
-    for side in sides {
-        program.push(i32::try_from(side.len()).unwrap());
-        for ordinal in *side {
-            program.extend([*ordinal, -1]);
-        }
-        program.extend([0, 0, -1]);
-    }
-    program
-}
-
-fn edge_recipe(sides: &[&[i32]]) -> DesignEdgeRecipeStructure {
-    edge_structure(&edge_program(sides))
-}
-
-fn edge_structure(program: &[i32]) -> DesignEdgeRecipeStructure {
-    crate::test_support::with_decode_context(|ctx| {
-        crate::design::decode::operands::recipe_structure::edge_recipe_structure(ctx, program)
-            .unwrap()
-            .unwrap()
-    })
-}
-
-#[test]
-fn an_edge_recipe_binds_the_edge_of_operands_zero_and_one_by_its_end_fans() {
-    let index = FaceRecipeIndex::new(&topology());
-    let mut references = operand().recipe_references;
-    // Faces 100 and 101 meet at edge 10, which ends at faces 102 and 103.
-    for (sides, expected) in [
-        ([&[1, 0, 2][..], &[1, 3, 0][..]], &[10][..]),
-        ([&[1, 3, 0][..], &[2, 1, 0][..]], &[10][..]),
-        ([&[1, 0, 2][..], &[1, 0, 2][..]], &[][..]),
-        ([&[1, 0][..], &[1, 3, 0][..]], &[][..]),
-        ([&[1, 0, 4][..], &[1, 3, 0][..]], &[][..]),
-    ] {
-        assert_eq!(
-            index.recipe_edges(&edge_recipe(&sides), &references),
-            expected,
-            "{sides:?}"
-        );
-    }
-    // Faces 102 and 103 meet at edge 15, which ends at faces 100 and 101.
-    references.rotate_left(2);
-    assert_eq!(
-        index.recipe_edges(&edge_recipe(&[&[1, 0, 2], &[1, 3, 0]]), &references),
-        [15]
-    );
-    // An operand that names no live face binds no fan.
-    references[2].candidate_faces.clear();
-    assert!(index
-        .recipe_edges(&edge_recipe(&[&[1, 0, 2], &[1, 3, 0]]), &references)
-        .is_empty());
-}
-
-/// An edge operand with `program` and the prefix references of [`operand`].
-fn edge_operand(program: &[i32]) -> DesignEdgeOperand {
-    edge_operand_at(20, program)
-}
-
-fn edge_operand_at(record: u32, program: &[i32]) -> DesignEdgeOperand {
-    let mut edge: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:Design/BulkStream.dat:design-edge-operand#{record}"),
-        "scope_record_index": 10,
-        "scope_reference_ordinal": 0, "record_index": record, "byte_offset": 0,
-        "class_tag": "361", "paired_byte_offset": 16, "paired_class_tag": "262",
-        "recipe_record_index": record + 3, "recipe_record_byte_offset": 32,
-        "recipe_id": format!("f3d:Design/BulkStream.dat:construction-recipe#{}", record + 3),
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "", "recipe_references": [], "recipe_program_offset": 0,
-        "recipe_program": program, "next_record_index": record + 4, "next_byte_offset": 160
-    }))
-    .unwrap();
-    edge.recipe_references = operand().recipe_references;
-    edge.recipe_structure = Some(edge_structure(program));
-    edge
-}
-
-#[test]
-fn a_recipe_node_replaces_the_first_side_edge_when_the_transition_deletes_its_edge() {
-    let topology = topology();
-    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
-    // A counted prelude names its operands by other ordinals.
-    let mut counted = vec![0, -1, 2, 1, -1, 2, -1];
-    counted.extend(&program[7..]);
-    let plain = (Some(10), EdgeReading::Plain);
-    let first_side = (Some(12), EdgeReading::Inferred);
-    let replaced = (Some(10), EdgeReading::NodeOverFirstSide { first_side: 12 });
-    for (program, deleted, first, expected) in [
-        (&program, &[10, 12][..], Some(12), replaced),
-        (&program, &[10][..], Some(12), plain),
-        (&program, &[10, 12][..], Some(10), plain),
-        (&program, &[10, 12][..], None, plain),
-        // The node binds an edge that the transition keeps.
-        (&program, &[12][..], Some(12), first_side),
-        (&counted, &[10, 12][..], Some(12), first_side),
-    ] {
-        let mut edge = edge_operand(program);
-        edge.transition_deleted_edge_slots = deleted.to_vec();
-        edge.resolved_edge_slot = first;
-        let mut queries = TopologyQueryCache::default();
-        let reading = read_recipe_node(&mut edge, EdgeReading::Inferred, &topology, &mut queries);
-        assert_eq!((edge.resolved_edge_slot, reading), expected);
-    }
-}
-
-#[test]
-fn a_recipe_node_with_a_name_without_a_face_is_an_assumption_unless_the_first_side_agrees() {
-    let topology = topology();
-    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
-    let mut references = operand().recipe_references;
-    // A second name of the last operand, which names no face.
-    let mut unheld = references[3].clone();
-    unheld.token = "gone".into();
-    unheld.candidate_faces.clear();
-    references.push(unheld);
-    for (first, deleted, expected) in [
-        (None, &[10, 12][..], EdgeReading::NodeWithUnheldName),
-        (Some(12), &[10][..], EdgeReading::NodeWithUnheldName),
-        (Some(10), &[10, 12][..], EdgeReading::Plain),
-        (
-            Some(12),
-            &[10, 12][..],
-            EdgeReading::NodeOverFirstSide { first_side: 12 },
-        ),
-    ] {
-        let mut edge = edge_operand(&program);
-        edge.recipe_references.clone_from(&references);
-        edge.transition_deleted_edge_slots = deleted.to_vec();
-        edge.resolved_edge_slot = first;
-        let mut queries = TopologyQueryCache::default();
-        let reading = read_recipe_node(&mut edge, EdgeReading::Plain, &topology, &mut queries);
-        assert_eq!((edge.resolved_edge_slot, reading), (Some(10), expected));
-    }
-}
-
-/// Two recipes of one operation cannot select the same edge, so a member whose
-/// edge its node alone gives returns to its first side. A repeated recipe
-/// selects the same edge.
-#[test]
-fn a_node_edge_that_another_member_selects_returns_to_the_first_side() {
-    let programs =
-        [[1, 0, 2], [0, 2, 1], [2, 1, 0]].map(|clause| edge_program(&[&clause, &[1, 3, 0]]));
-    let none = (None, EdgeReading::Plain);
-    let first = (Some(12), EdgeReading::Inferred);
-    // The edge of each member, and the first side of each edge of a node.
-    for (recipes, edges, first_sides, expected, notes) in [
-        (
-            [0, 1, 2],
-            [Some(10), Some(11), None],
-            [Some(none), Some(first), None],
-            [Some(10), Some(11), None],
-            vec![],
-        ),
-        (
-            [0, 0, 1],
-            [Some(10), Some(10), Some(11)],
-            [Some(none), Some(none), None],
-            [Some(10), Some(10), Some(11)],
-            vec![],
-        ),
-        (
-            [0, 1, 2],
-            [Some(10), Some(10), Some(11)],
-            [Some(none), Some(first), None],
-            [None, Some(12), Some(11)],
-            vec![(1, 12)],
-        ),
-        // The edge that one member returns to is the edge of another node.
-        (
-            [0, 1, 2],
-            [Some(12), Some(10), Some(10)],
-            [Some(none), Some(first), None],
-            [None, Some(12), Some(10)],
-            vec![(1, 12)],
-        ),
-        // The first sides of two members can select one edge.
-        (
-            [0, 1, 2],
-            [Some(10), Some(10), None],
-            [None, None, None],
-            [Some(10), Some(10), None],
-            vec![],
-        ),
-    ] {
-        let mut operands = [(20, recipes[0]), (30, recipes[1]), (40, recipes[2])]
-            .map(|(record, recipe): (u32, usize)| edge_operand_at(record, &programs[recipe]));
-        for (operand, edge) in operands.iter_mut().zip(edges) {
-            operand.resolved_edge_slot = edge;
-        }
-        let node_edges = first_sides
-            .into_iter()
-            .enumerate()
-            .filter_map(|(position, first_side)| {
-                let (slot, reading) = first_side?;
-                Some(NodeEdge {
-                    position,
-                    state_id: 4,
-                    first_side: FirstSide { slot, reading },
-                })
-            })
-            .collect();
-        let mut inferred = Vec::new();
-        release_shared_node_edges(&mut operands, node_edges, &mut inferred);
-        assert_eq!(operands.map(|operand| operand.resolved_edge_slot), expected);
-        let inferred = inferred
-            .into_iter()
-            .map(|(position, reading, _, state, edge)| {
-                assert_eq!((reading, state), (EdgeReading::Inferred, 4));
-                (position, edge)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(inferred, notes);
-    }
-}
-
-#[test]
-fn a_released_operation_drops_the_notes_of_its_nodes_and_groups() {
-    use crate::history::edge_operand_history::release_node_edges;
-    use crate::loss::F3dLossCode;
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::records::topology::edge_identity::ReplacedFirstSide;
-    let note = |text: &str| F3dLossCode::HistoricalEdgeSelectionInferred.note(text);
-    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
-    let mut operands = [20, 30].map(|record| edge_operand_at(record, &program));
-    operands[1].scope_record_index = 11;
-    for operand in &mut operands {
-        operand.resolved_edge_slot = Some(10);
-        operand.replaced_first_side = Some(ReplacedFirstSide {
-            edge_slot: Some(12),
-            note: Some(note("first side")),
-            node_note: Some(note("node")),
-        });
-    }
-    let scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:scope#10",
-        DesignFeatureKind::Fillet,
-        10,
-    );
-    let notes = [
-        (scope.id.clone(), vec![note("group")]),
-        ("other".to_owned(), vec![note("other")]),
-    ]
-    .into();
-    let released = release_node_edges(&operands, &[&scope], &notes);
-    assert_eq!(released.node_notes, [note("group"), note("node")]);
-    assert_eq!(released.first_side_notes, [note("first side")]);
-    assert_eq!(released.operands[0].resolved_edge_slot, Some(12));
-    assert_eq!(released.operands[0].replaced_first_side, None);
-    assert_eq!(released.operands[1], operands[1]);
-}
-
-/// The members of a constant-radius group that the node does not resolve take
-/// the blend edges that are left, by their endpoint clauses.
-#[test]
-fn a_blend_group_orders_the_members_that_its_nodes_leave_open() {
-    let topology = topology();
-    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
-    let group: crate::records::topology::construction::DesignConstructionOperandGroup =
-        json::from_value(cadmpeg_core::json!({
-            "id": "f3d:Design/BulkStream.dat:design-construction-operand-group#2",
-            "scope_record_index": 10, "scope_reference_ordinal": 0,
-            "record_index": 2, "byte_offset": 0, "class_tag": "300",
-            "members": [20, 30, 40], "member_offsets": [0, 11, 22],
-            "frame": {
-                "layout": "counted", "member_count_offset": 0,
-                "identity_record_index": 9, "identity_record_offset": 0,
-                "opaque_index": 1, "opaque_index_offset": 18,
-                "opaque_scalar": 1.0, "opaque_scalar_offset": 22, "variant": false
-            },
-            "role": 0x10_0000_0000u64, "role_offset": 0,
-            "paired_class_tag": "258", "paired_byte_offset": 0
-        }))
-        .unwrap();
-    // The node of the last member binds edge 10. The clauses of the others
-    // bind the given edges.
-    for (clauses, expected, assumed) in [
-        ([&[12, 15][..], &[12][..]], [15, 12, 10], false),
-        ([&[][..], &[12, 15][..]], [12, 15, 10], true),
-    ] {
-        let mut operands = [20, 30, 40].map(|record| edge_operand_at(record, &program));
-        for (operand, clause) in operands.iter_mut().zip(clauses) {
-            operand.clause_edge_slots = clause.to_vec();
-        }
-        operands[2].transition_deleted_edge_slots = vec![10, 12, 15];
-        let mut queries = TopologyQueryCache::default();
-        read_recipe_node(
-            &mut operands[2],
-            EdgeReading::Plain,
-            &topology,
-            &mut queries,
-        );
-        let mut groups = [group.clone()];
-        let mut losses = Vec::new();
-        bind(
-            &mut groups,
-            &BindInputs {
-                scopes: &[],
-                histories: &[],
-                scope_histories: &std::collections::HashMap::default(),
-                selected: &[(group.id.clone(), GroupEdges::state(4, [10, 12, 15]))].into(),
-                operands: &operands,
-                identities: &[],
-                equal_radius_blend_groups: &[group.id.clone()].into(),
-            },
-            &mut losses,
-        );
-        let selected = groups[0].selected.as_ref().unwrap();
-        assert_eq!(selected.member_slots, expected.map(Some));
-        assert_eq!(selected.inferred, assumed);
-        assert_eq!(losses.len(), usize::from(assumed));
-    }
 }
 
 fn topology_with_four_face_edge() -> AsmHistoricalTopology {
@@ -800,7 +467,7 @@ fn a_one_clause_closed_edge_leaves_the_loop_recipe_unresolved() {
     assert!(operand.resolved_face_slots.is_empty());
     assert_eq!(operand.group_record_index(), Some(20));
     let mut lanes: Vec<_> = (100..=104).map(|face| BTreeSet::from([face])).collect();
-    assert!(index.node_matches(structure, 20, &lanes));
+    assert!(index.node_matches(structure, 20, &lanes, super::ClauseDirection::Either));
     assert_eq!(index.resolve_loop(&operand), None);
 
     let mut topology = topology_with_inner_loop();
@@ -811,7 +478,7 @@ fn a_one_clause_closed_edge_leaves_the_loop_recipe_unresolved() {
     lanes[4] = lanes[0].clone();
     let index = FaceRecipeIndex::new(&topology);
     assert_eq!(index.edge_faces[&20], [100, 100]);
-    assert!(index.node_matches(structure, 20, &lanes));
+    assert!(index.node_matches(structure, 20, &lanes, super::ClauseDirection::Either));
     assert_eq!(index.resolve_loop(&operand), None);
 }
 
@@ -1060,8 +727,8 @@ fn bounded_face_nodes_select_by_incidence_across_both_pair_lanes() {
     );
 }
 
-#[test]
-fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
+/// Three faces of two edges each between two vertices.
+fn two_edge_loops() -> AsmHistoricalTopology {
     let mut topology = topology();
     topology.faces = vec![100, 101, 102];
     topology.edge_vertices.truncate(3);
@@ -1086,6 +753,12 @@ fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
             });
         }
     }
+    topology
+}
+
+#[test]
+fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
+    let topology = two_edge_loops();
     let mut operand = operand();
     operand.recipe_program[2] = 2;
     operand.recipe_nodes.truncate(2);
@@ -1099,6 +772,119 @@ fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
         }
     }
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
+}
+
+#[test]
+fn edge_clauses_match_two_edge_loops_in_either_direction() {
+    let index = FaceRecipeIndex::new(&two_edge_loops());
+    let lanes = [100, 101, 102].map(|face| BTreeSet::from([face]));
+    let mut operand = operand();
+    let node = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
+    node.root = 0;
+    node.prelude[0] = 1;
+    for scalars in [vec![1, 2], vec![2, 1]] {
+        for side in &mut node.sides {
+            side.header_value = 0;
+            side.scalars.clone_from(&scalars);
+        }
+        assert_eq!(index.node_edges(node, &lanes, &[10, 11, 12]), vec![11]);
+    }
+}
+
+/// The index of the faces of `loops`, a `(face, edges of its one loop)` list,
+/// over the `(edge, start vertex, end vertex)` list `edges`.
+fn index_of_loops(edges: &[(i64, i64, i64)], loops: &[(i64, &[i64])]) -> FaceRecipeIndex {
+    let mut topology = AsmHistoricalTopology::default();
+    for &(edge, start_vertex, end_vertex) in edges {
+        topology.edge_vertices.push(AsmHistoricalEdge {
+            edge,
+            start_vertex,
+            end_vertex,
+        });
+    }
+    for &(face, edges) in loops {
+        let loop_ = face * 10;
+        let coedges = (loop_ * 10..).take(edges.len()).collect::<Vec<_>>();
+        topology.faces.push(face);
+        topology.face_loops.push(AsmHistoricalRelation {
+            owner_ref: face,
+            member_refs: vec![loop_],
+        });
+        for (&coedge, &edge) in coedges.iter().zip(edges) {
+            topology.coedge_topology.push(AsmHistoricalCoedge {
+                coedge,
+                owner_loop: loop_,
+                edge,
+                next: 0,
+                previous: 0,
+                radial_next: 0,
+            });
+        }
+        topology.loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: loop_,
+            member_refs: coedges,
+        });
+    }
+    FaceRecipeIndex::new(&topology)
+}
+
+/// The edges of `edges` that endpoint clauses `clauses` bind between the
+/// faces 100 and 101, which are prefix operands zero and one.
+fn clause_edges(index: &FaceRecipeIndex, clauses: &[&[i32]], edges: &[i64]) -> Vec<i64> {
+    let node = crate::records::topology::face::DesignFaceRecipeStructure {
+        root: 0,
+        prelude: [1, i32::try_from(clauses.len()).unwrap()],
+        sides: clauses
+            .iter()
+            .map(
+                |clause| crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+                    header_value: clause[0],
+                    scalars: clause[1..].to_vec(),
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+            )
+            .collect(),
+        postlude_value: None,
+    };
+    let lanes = [100, 101].map(|face| BTreeSet::from([face]));
+    index.node_edges(&node, &lanes, edges)
+}
+
+#[test]
+fn a_one_clause_fan_counts_a_face_twice_where_its_seam_meets_the_closed_edge() {
+    // Face 100 is a cylinder with the seam 2 between the circles 1 and 3.
+    let index = index_of_loops(
+        &[(1, 5, 5), (2, 5, 6), (3, 6, 6)],
+        &[(100, &[1, 2, 3, 2]), (101, &[1]), (102, &[3])],
+    );
+    for clause in [[0, 1, 0], [1, 0, 0], [0, 0, 1]] {
+        assert_eq!(clause_edges(&index, &[&clause], &[1, 2, 3]), vec![1]);
+    }
+    for clause in [&[0, 1][..], &[0, 1, 1], &[0, 1, 0, 0]] {
+        assert_eq!(
+            clause_edges(&index, &[clause], &[1, 2, 3]),
+            Vec::<i64>::new()
+        );
+    }
+}
+
+#[test]
+fn a_loop_can_run_along_an_edge_and_back() {
+    // The edges 1 and 2 bound face 101. Edge 3 starts at one of their
+    // vertices and ends inside face 100, which uses it twice in succession.
+    let index = index_of_loops(
+        &[(1, 5, 6), (2, 6, 5), (3, 6, 7)],
+        &[(100, &[1, 3, 3, 2]), (101, &[2, 1])],
+    );
+    assert_eq!(
+        clause_edges(&index, &[&[0, 1, 0], &[0, 1]], &[1, 2]),
+        vec![1, 2]
+    );
+    assert_eq!(
+        clause_edges(&index, &[&[0, 1], &[0, 1]], &[1, 2]),
+        Vec::<i64>::new()
+    );
 }
 
 #[test]
@@ -1129,7 +915,12 @@ fn counted_shell_program_binds_a_one_clause_closed_edge_loop() {
     let recipe = index.prepare(&operand, super::Lanes::Any).unwrap();
     assert_eq!(recipe.nodes[0].prelude[1], 1);
     assert_eq!(recipe.candidates, BTreeSet::from([100]));
-    assert!(index.node_matches(recipe.nodes[0], 20, &recipe.lanes));
+    assert!(index.node_matches(
+        recipe.nodes[0],
+        20,
+        &recipe.lanes,
+        super::ClauseDirection::Either
+    ));
     assert_eq!(
         index
             .resolve_loop_program(

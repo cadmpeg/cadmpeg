@@ -137,13 +137,13 @@ fn input() -> AsmHistoricalTopology {
 fn output(first: f64, second: f64) -> AsmHistoricalTopology {
     let mut topology = faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
     let normal = Vector3::new(0.0, first, second);
+    plane(&mut topology, 120, Point3::new(0.0, second, 0.0), normal);
     plane(
         &mut topology,
         110,
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 1.0, 0.0),
     );
-    plane(&mut topology, 120, Point3::new(0.0, second, 0.0), normal);
     topology
 }
 
@@ -350,49 +350,4 @@ fn a_group_whose_distance_the_bevel_does_not_cut_stays_native() {
     let (binding, selection) = bound(native.clone(), distance(0.6), &output(0.5, 0.5));
     assert_eq!(binding, GroupBinding::Unbound);
     assert_eq!(selection, native);
-}
-
-/// The bevel names edge 17, and its transition also deletes edge 18.
-#[test]
-fn a_node_edge_outside_the_bevels_gives_way_to_the_first_sides() {
-    use crate::design::edge_resolve::group_edges::{GroupEdges, Treatment, TreatmentReading};
-    use crate::history::fillet_blends::{
-        bind_treatment_edges, settle_node_edges, tests::history_between,
-    };
-    let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
-    let scope = scope();
-    let groups = [group()];
-    let native = EdgeSelection::Native(GROUP_ID.into());
-    for (first_side, expected) in [(GroupEdges::Unread, 17), (GroupEdges::state(1, [19]), 18)] {
-        let definition = chamfer(native.clone(), distance(0.5));
-        let mut sets =
-            crate::test_support::treatments::sets(&definition, &feature, &scope, &groups);
-        sets[0].edges = GroupEdges::state(1, [18]);
-        let mut treatments = [Treatment {
-            scope: &scope,
-            sets,
-            feature: feature.clone(),
-            fillet: false,
-        }];
-        let mut histories = [history_between("f3d:history", input(), output(0.5, 0.5))];
-        let scope_histories = std::collections::HashMap::new();
-        let mut bindings = bind_treatment_edges(&mut treatments, &mut histories, &scope_histories);
-        assert_eq!(bindings.refused, [0]);
-        let reading = TreatmentReading {
-            edges: vec![first_side],
-            notes: Vec::new(),
-            member_edges: vec![[19].into()],
-        };
-        settle_node_edges(
-            &mut treatments,
-            &mut histories,
-            &scope_histories,
-            &[(scope.id.clone(), reading)].into(),
-            &mut bindings,
-        );
-        assert_eq!(
-            treatments[0].sets[0].edges,
-            GroupEdges::state(1, [expected])
-        );
-    }
 }
