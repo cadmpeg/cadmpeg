@@ -205,6 +205,69 @@ fn tangent_extended_offset_keeps_its_unwritten_loss() {
 }
 
 #[test]
+fn a_tangent_extended_offset_of_a_linear_sweep_is_written_as_an_offset() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+    use cadmpeg_ir::ids::CurveId;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = ir.geometry.surfaces[0].geometry.solved()
+    else {
+        panic!("cube plane");
+    };
+    let origin = plane.origin().get();
+    let reference = *plane.frame().reference().as_raw();
+    let direction = *plane.frame().binormal().as_raw();
+    let directrix = CurveId::mint("test:model:curve#directrix".to_owned()).unwrap();
+    ir.geometry.curves.push(Curve {
+        id: directrix.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(origin, reference).unwrap(),
+        )),
+        parameter_range: None,
+        source_object: None,
+    });
+    let support = ir.geometry.surfaces[0].id.clone();
+    ir.geometry
+        .add_procedural_surface(
+            &support,
+            ProceduralSurface::new(
+                ProceduralSurfaceId::mint("test:model:construction#sweep".to_owned()).unwrap(),
+                ProceduralSurfaceDefinition::LinearSweep(
+                    LinearSweepSurfaceConstruction::try_new(directrix, direction).unwrap(),
+                ),
+                None,
+            ),
+        )
+        .unwrap();
+    let surface = offset(&mut ir, support.clone(), 1.0);
+    let construction = ir.geometry.procedural_surfaces.last_mut().unwrap();
+    *construction = ProceduralSurface::new(
+        construction.id.clone(),
+        ProceduralSurfaceDefinition::Offset(
+            OffsetSurfaceConstruction::neutral(support, FiniteReal::new(1.0).unwrap())
+                .with_linear_support_extension(true),
+        ),
+        None,
+    );
+    ir.geometry.faces[0].surface = surface.id.clone();
+    ir.geometry.surfaces.push(surface);
+    ir.finalize();
+    let mut bytes = Vec::new();
+    write_step(
+        &ir,
+        &mut bytes,
+        StepSchema::Ap214,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(text.contains("OFFSET_SURFACE("));
+    assert!(text.contains("SURFACE_OF_LINEAR_EXTRUSION("));
+}
+
+#[test]
 fn nested_offsets_follow_the_written_support_normal() {
     use cadmpeg_ir::geometry::analytic::SphereSurface;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;

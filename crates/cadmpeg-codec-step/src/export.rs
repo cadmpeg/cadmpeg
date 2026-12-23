@@ -15,7 +15,9 @@ use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstructi
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, EdgeId, LayerId, OccurrenceId, ProductDefinitionId,
     ShellId, VertexId,
@@ -5049,7 +5051,11 @@ impl<'a> Builder<'a> {
                 let solved = carrier.geometry.solved();
                 if let Some(procedural) = self.tables.procedural_surfaces.get(surface).copied() {
                     let definition = procedural.definition();
-                    if will_emit_procedural_surface(solved, definition) {
+                    if will_emit_procedural_surface(
+                        solved,
+                        definition,
+                        &self.tables.procedural_surfaces,
+                    ) {
                         match definition {
                             ProceduralSurfaceDefinition::LinearSweep(payload) => {
                                 self.visit_curve(payload.directrix().as_str(), depth + 1);
@@ -6754,6 +6760,7 @@ impl Builder<'_> {
 fn will_emit_procedural_surface(
     solved: Option<&SolvedSurfaceGeometry>,
     definition: &ProceduralSurfaceDefinition,
+    procedural_surfaces: &FastMap<&str, &ProceduralSurface>,
 ) -> bool {
     match definition {
         ProceduralSurfaceDefinition::LinearSweep(_)
@@ -6766,7 +6773,11 @@ fn will_emit_procedural_surface(
                 && payload.revision_form().is_none()
         }
         ProceduralSurfaceDefinition::Offset(payload) => {
-            payload.asm().is_none() && payload.linear_support_extension() != Some(true)
+            // The linear extension continues a B-spline support past its knot
+            // rectangle, so it states nothing on a linear sweep.
+            payload.asm().is_none()
+                && (payload.linear_support_extension() != Some(true)
+                    || offsets_a_linear_sweep(payload.support().as_str(), procedural_surfaces))
         }
         ProceduralSurfaceDefinition::Replica { transform, .. } => {
             geometry::states_similarity(transform)
@@ -6776,6 +6787,28 @@ fn will_emit_procedural_surface(
         }
         _ => false,
     }
+}
+
+/// Whether `surface`, through any offsets, is a linear sweep.
+fn offsets_a_linear_sweep<'a>(
+    mut surface: &'a str,
+    procedural_surfaces: &FastMap<&str, &'a ProceduralSurface>,
+) -> bool {
+    for _ in 0..procedural_surfaces.len() {
+        let found = procedural_surfaces.get(surface).copied();
+        match found.map(ProceduralSurface::definition) {
+            Some(ProceduralSurfaceDefinition::Offset(offset)) => {
+                surface = offset.support().as_str();
+            }
+            definition => {
+                return matches!(
+                    definition,
+                    Some(ProceduralSurfaceDefinition::LinearSweep(_))
+                )
+            }
+        }
+    }
+    false
 }
 
 /// Whether `Builder::emit_procedural_curve` states `definition` as a STEP construction. A

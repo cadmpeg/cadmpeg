@@ -2253,7 +2253,7 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
     solved: Option<&'a SolvedSurfaceGeometry>,
     definition: &ProceduralSurfaceDefinition,
 ) -> Option<Ref> {
-    if !will_emit_procedural_surface(solved, definition) {
+    if !will_emit_procedural_surface(solved, definition, &s.tables().procedural_surfaces) {
         return None;
     }
     match definition {
