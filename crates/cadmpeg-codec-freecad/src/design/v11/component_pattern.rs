@@ -244,7 +244,7 @@ fn operation(
         let copy = OccurrenceId::mint(crate::native::model_id(
             "occurrence",
             &pattern.object,
-            &position.to_string(),
+            position.to_string(),
         ))
         .ok()
         .filter(|copy| placed.contains(copy))?;
