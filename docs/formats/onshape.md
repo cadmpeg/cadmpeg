@@ -559,6 +559,31 @@ from its `sketchMatrix` row, which is coplanar with that datum plane.
 When that row is absent or does not give a frame on the datum plane, the decoder
 takes the in-plane frame of the datum plane and charges `sketch.plane-assumed`.
 A sketch feature that the decoder does not map does not keep this charge.
+`features.json` states the sketch geometry of the last edit of the sketch.
+A later change of a variable or of an earlier feature solves the sketch again
+and changes only `sketches.json`, so the two can state other positions, radii
+and angles. The decoder reads the geometry of the solved sketch. Entity ids,
+roles, constraints and construction state come from `features.json`.
+Each sketch row lists its solved `entities` by `sketchEntityId`, in metres and
+radians. An `skPoint` states `position2d`; an `skLineSegment` states
+`position2d`, `direction2d`, `startParameter` and `endParameter`; an `skCircle`
+states `center2d` and `radius`; an `skText` states `lowerLeftCornerPosition2d`,
+`baselineDirection2d` and `height`. An `skArc` states `center2d`, `radius` and
+`clockWise`; its parameters count from an axis that the row does not state, so
+the decoder takes its angles from the solved points that `startPointId` and
+`endPointId` name. An `skEllipticalArc` states no radii, and an
+`skSplineSegment` states no control points. The decoder keeps the listed radii
+when the solved end points lie at their solved parameters on the ellipse with
+these radii, and charges `sketch.solution-unread` when an end point does not
+depend on one of them, as on a half ellipse. It keeps the listed control points
+of a spline and charges the same loss, because equal end points do not state
+the curve between them. A solved entity that is missing, has another form, or
+does not agree keeps the geometry of `features.json` and charges the same
+loss. A `sketches.json` whose
+`sketches` table is empty or unreadable, or whose row lists no `entities`,
+charges the same loss for each sketch that it leaves unsolved. A suppressed
+sketch without a solved row charges no loss.
+
 The top-level `sketches` array in `sketches.json` contains sketch rows.
 Each row identifies its sketch through `featureId`.
 Its `sketchMatrix` stores a row-major homogeneous 4 by 4 transform.
@@ -1454,7 +1479,8 @@ native because the flange width fields cannot state those bounds.
 `useMinimalGapForStraight` and `useMinimalGapForTipGap` select
 `minimalClearance` as the gap.
 `hemAlignment` places the fold: `OUTER` starts the fold at the selected edge,
-and `IN_PLACE` keeps the fold tangent to the edge's side face. The decoder
+and `IN_PLACE` keeps the fold tangent to the edge's side face. The reading of
+`OUTER` is assumed and charges `sheet-metal.hem-placement-assumed`. The decoder
 refuses a hem with no `hemAlignment` or another value as a native form.
 `oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
 negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs

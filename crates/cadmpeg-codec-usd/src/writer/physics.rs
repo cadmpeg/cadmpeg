@@ -109,6 +109,9 @@ pub(super) struct Plan {
     scene_settings: BTreeMap<PhysicsSceneId, PrimPhysics>,
     /// Solver properties with no prim or attribute to write.
     pub(super) unwritten_settings: usize,
+    /// Whether any planned physics property contains a `PhysX` target
+    /// placeholder requiring a whole-layer rewrite pass.
+    has_placeholders: bool,
     /// The path of the `Physics` scope.
     scope: String,
 }
@@ -222,6 +225,12 @@ impl Plan {
             && self.colliders.is_empty()
             && self.materials.is_empty()
             && self.primitives.is_empty()
+    }
+
+    /// Whether any planned physics property holds a relationship-target
+    /// placeholder.
+    pub(super) fn has_placeholders(&self) -> bool {
+        self.has_placeholders
     }
 
     /// The plan of `ir`, in scene units of `length` millimetres.
@@ -506,6 +515,16 @@ impl Plan {
                 add(&target, &settings.schema, lines);
             }
         }
+        let any_mark = |lines: &[String]| lines.iter().any(|l| l.contains(super::physx::MARK));
+        let has_placeholders = occurrences.values().any(|(_, lines)| any_mark(lines))
+            || bodies.values().any(|(_, lines)| any_mark(lines))
+            || colliders.values().any(|(_, lines)| any_mark(lines))
+            || primitives
+                .values()
+                .any(|primitive| any_mark(&primitive.physics.1))
+            || joint_settings.values().any(|(_, lines)| any_mark(lines))
+            || material_settings.values().any(|(_, lines)| any_mark(lines))
+            || scene_settings.values().any(|(_, lines)| any_mark(lines));
         Self {
             occurrences,
             bodies,
@@ -523,6 +542,7 @@ impl Plan {
             material_settings,
             scene_settings,
             unwritten_settings,
+            has_placeholders,
             scope: String::new(),
         }
     }
@@ -766,7 +786,7 @@ fn joint_float(value: f64) -> String {
     float(super::canonical_zero(value))
 }
 
-impl Writer<'_> {
+impl Writer<'_, '_> {
     fn frame_lines(&mut self, side: usize, frame: &Transform) {
         let [r0, r1, r2] = frame.affine_rows();
         self.out.line(&format!(

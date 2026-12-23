@@ -933,6 +933,7 @@ mod synthetic {
             .map(|(at, record)| Primitive {
                 record,
                 curve: Curve::Point(at),
+                number: None,
             })
             .collect();
         History {

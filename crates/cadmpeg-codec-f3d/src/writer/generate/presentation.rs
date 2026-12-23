@@ -18,6 +18,12 @@ use crate::records::presentation::{
 
 use super::attributes::{source_less_body_key, AttributeIndex};
 
+/// Base type of every sketch-curve class (`f3d.md` §3.1).
+const SKETCH_CURVE_BASE_TYPE_GUID: &str = "9FF71F46-205F-484B-A2B5-A245D0D8FE33";
+const SKETCH_CURVE_BASE_PARENT_TYPE_GUID: &str = "8E9D588C-28EF-43C4-B9A6-AA5430A68D4B";
+const SKETCH_CURVE_BASE_TYPE_VERSION: u32 = 9;
+const DESIGN_MODULE_GEOMETRY: &str = "Geometry";
+
 /// A type GUID as a type-table row stores it: hexadecimal digits and
 /// hyphens, 36 to 38 characters (f3d.md §3.1 type tables store the base GUID
 /// `A7AEA631-985B-4DD1-8CE2-DE2C-14B54081` in 37).
@@ -314,6 +320,34 @@ impl GeneratedDesignRegistry {
             })
             .transpose()?;
 
+        if native.sketch_curve_identities.iter().any(|curve| {
+            curve.construction.is_some()
+                && matches!(
+                    curve.geometry,
+                    Some(
+                        crate::records::sketch_geometry::SketchCurveGeometry::Line { .. }
+                            | crate::records::sketch_geometry::SketchCurveGeometry::Arc { .. }
+                    )
+                )
+        }) && !types.iter().any(|row| {
+            row.module == DESIGN_MODULE_GEOMETRY
+                && row
+                    .type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE_GUID)
+        }) {
+            register_generated_type(
+                &mut types,
+                TypeRow {
+                    guid: SKETCH_CURVE_BASE_TYPE_GUID,
+                    base: Some(SKETCH_CURVE_BASE_PARENT_TYPE_GUID),
+                    version: SKETCH_CURVE_BASE_TYPE_VERSION,
+                    module: DESIGN_MODULE_GEOMETRY,
+                },
+                Vec::new(),
+            )?;
+        }
+
         Ok(Self {
             types,
             body_map,
@@ -340,6 +374,19 @@ impl GeneratedDesignRegistry {
             used_record_indices,
             next_record_index,
         }
+    }
+
+    /// The version of the segment's sketch-curve base type, when registered uniquely.
+    pub(super) fn sketch_curve_base_version(&self) -> Option<u32> {
+        let mut rows = self.types.iter().filter(|row| {
+            row.module == DESIGN_MODULE_GEOMETRY
+                && row
+                    .type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE_GUID)
+        });
+        let version = rows.next()?.version;
+        rows.next().is_none().then_some(version)
     }
 
     /// A record index no record of the stream uses. Index `0` is never
