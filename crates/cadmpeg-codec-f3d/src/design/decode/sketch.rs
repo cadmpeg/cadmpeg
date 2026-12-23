@@ -3424,10 +3424,13 @@ fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
     reference_index(&owner)
 }
 
-fn decode_indexed_sketch_text_record_tail(
+/// Reads the tail under each pair of slot forms. Returns it only when exactly
+/// one pair closes the record.
+fn decode_closed_sketch_text_tail(
     payload: &[u8],
     cursor: usize,
     width_factor: NonNegativeReal,
+    class_tail: ReadClassTail,
 ) -> Result<Option<SketchTextTail>, CodecError> {
     let mut closed = None;
     for first_slot in TEXT_REFERENCE_SLOTS {
@@ -3438,7 +3441,7 @@ fn decode_indexed_sketch_text_record_tail(
                 first_slot,
                 second_slot,
                 width_factor,
-                indexed_textex_class_tail,
+                class_tail,
             )?
             else {
                 continue;
@@ -3462,24 +3465,7 @@ fn decode_legacy_sketch_text_record_tail(
             decode_txt_tag_sketch_text_tail(payload, cursor, class_version, rotation)
         }
         SketchTextIdentity::TextexTag { width_factor } => {
-            let mut closed = None;
-            for first_slot in TEXT_REFERENCE_SLOTS {
-                for second_slot in TEXT_REFERENCE_SLOTS {
-                    if let Some(tail) = decode_sketch_text_tail(
-                        payload,
-                        cursor,
-                        first_slot,
-                        second_slot,
-                        width_factor,
-                        textex_class_tail,
-                    )? {
-                        if closed.replace(tail).is_some() {
-                            return Ok(None);
-                        }
-                    }
-                }
-            }
-            Ok(closed)
+            decode_closed_sketch_text_tail(payload, cursor, width_factor, textex_class_tail)
         }
     }
 }
@@ -3503,8 +3489,13 @@ pub(crate) fn sketch_text_neutral_state(text: &SketchText) -> Option<bool> {
         }
     }
     let (head, width_factor) = decode_indexed_sketch_text_head(payload).ok()??;
-    let tail =
-        decode_indexed_sketch_text_record_tail(payload, head.cursor, width_factor).ok()??;
+    let tail = decode_closed_sketch_text_tail(
+        payload,
+        head.cursor,
+        width_factor,
+        indexed_textex_class_tail,
+    )
+    .ok()??;
     Some(tail.neutral_orientation)
 }
 
@@ -3600,8 +3591,12 @@ pub(crate) fn decode_sketch_text_record(
             Ok(head) => head?,
             Err(error) => return Some(Err(error)),
         };
-        let tail = match decode_indexed_sketch_text_record_tail(payload, head.cursor, width_factor)
-        {
+        let tail = match decode_closed_sketch_text_tail(
+            payload,
+            head.cursor,
+            width_factor,
+            indexed_textex_class_tail,
+        ) {
             Ok(tail) => tail?,
             Err(error) => return Some(Err(error)),
         };

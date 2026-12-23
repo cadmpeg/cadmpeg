@@ -28,7 +28,7 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::{
     is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
-    lp_utf16_bounded_view, take_owned_reference, take_reference, Reference,
+    lp_utf16_bounded_view, matrix_rows_at, take_owned_reference, take_reference, Reference,
 };
 use crate::container::ContainerScan;
 use crate::layout::component_insert_grouped_identity_carrier as grouped_identity_layout;
@@ -4066,29 +4066,16 @@ fn placement_tail_with(
     (at == body.len()).then_some(())
 }
 
-/// The sixteen row-major `f64` values at `at`.
-fn matrix_rows(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
-    let mut view = View::over_retained(bytes);
-    view.seek(at)?;
-    let mut rows = [[0.0; 4]; 4];
-    for row in &mut rows {
-        for value in row {
-            *value = view.f64_le()?;
-        }
-    }
-    Some(rows)
-}
-
 /// A matrix whose linear block is orthonormal with determinant `1` or `-1`.
 fn decode_orthonormal_matrix(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
-    let rows = matrix_rows(bytes, at)?;
+    let rows = matrix_rows_at(bytes, at)?;
     crate::records::component_path::ComponentPathTransform::try_from(rows)
         .ok()
         .map(crate::records::component_path::ComponentPathTransform::rows)
 }
 
 fn decode_rigid_matrix(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
-    let rows = matrix_rows(bytes, at)?;
+    let rows = matrix_rows_at(bytes, at)?;
     crate::records::xref::XrefPlacementTransform::try_from(rows)
         .ok()
         .map(crate::records::xref::XrefPlacementTransform::rows)

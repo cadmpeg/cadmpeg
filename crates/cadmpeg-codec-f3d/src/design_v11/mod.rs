@@ -89,13 +89,14 @@ use cadmpeg_ir::design::feature::OperationFamily;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::{Member, Position, RecordRef};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::UnresolvedPickReason;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology_arenas;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
@@ -107,6 +108,17 @@ use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::topology::construction::DesignUnresolvedMemberReason;
+
+fn record_ref_id(reference: &RecordRef) -> &str {
+    macro_rules! id_of {
+        ($($field:ident $arm:ident),*) => {
+            match reference {
+                $(RecordRef::$arm(id) => id.as_str(),)*
+            }
+        };
+    }
+    topology_arenas!(id_of)
+}
 
 fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
     match reason {

@@ -16,6 +16,7 @@ use cadmpeg_ir::ids::{BodyId, ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::unknown::UnknownRecord;
 
+use super::super::record_ref_id;
 use crate::geometry_admission::Note;
 use crate::history::stored_states::patch::{Candidates, DirtyArenas};
 use crate::history::stored_states::{
@@ -922,17 +923,6 @@ impl<'c, 'r> Stepper<'c, 'r> {
     fn target(&self, records: &Topology, source: Option<Source>) -> Target {
         target_from(self.names, records, source)
     }
-}
-
-fn record_ref_id(reference: &RecordRef) -> &str {
-    macro_rules! id_of {
-        ($($field:ident $arm:ident),*) => {
-            match reference {
-                $(RecordRef::$arm(id) => id.as_str(),)*
-            }
-        };
-    }
-    topology_arenas!(id_of)
 }
 
 fn apply_named_delta(

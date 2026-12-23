@@ -49,6 +49,15 @@ pub(crate) fn f64s_at<const N: usize>(bytes: &[u8], offset: usize) -> Option<[f6
     Some(values)
 }
 
+/// Read sixteen little-endian `f64` values at `offset` as a row-major matrix.
+pub(crate) fn matrix_rows_at(bytes: &[u8], offset: usize) -> Option<[[f64; 4]; 4]> {
+    let mut rows = [[0.0; 4]; 4];
+    for (cell, value) in rows.iter_mut().flatten().zip(f64s_at::<16>(bytes, offset)?) {
+        *cell = value;
+    }
+    Some(rows)
+}
+
 /// Read `N` consecutive little-endian `f64` values at `offset`, or `None`
 /// when one is not finite.
 pub(crate) fn finite_reals_at<const N: usize>(

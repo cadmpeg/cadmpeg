@@ -16,6 +16,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use super::super::record_ref_id;
 use super::super::state_picks::refresh_native_loss;
 use super::super::states::Scope;
 use super::UNREAD_BODIES;
@@ -562,27 +563,6 @@ impl<'a, 'c> BodyStates<'a, 'c> {
         }
         self.cache_order.push_back(target_idx);
         Some(self.cached.entry(target_idx).or_insert(bodies))
-    }
-}
-
-fn record_ref_id(reference: &cadmpeg_ir::design::refs::RecordRef) -> &str {
-    use cadmpeg_ir::design::refs::RecordRef;
-    match reference {
-        RecordRef::Body(id) => id.as_str(),
-        RecordRef::Region(id) => id.as_str(),
-        RecordRef::Shell(id) => id.as_str(),
-        RecordRef::Face(id) => id.as_str(),
-        RecordRef::Loop(id) => id.as_str(),
-        RecordRef::Coedge(id) => id.as_str(),
-        RecordRef::Edge(id) => id.as_str(),
-        RecordRef::Vertex(id) => id.as_str(),
-        RecordRef::Point(id) => id.as_str(),
-        RecordRef::Surface(id) => id.as_str(),
-        RecordRef::Curve(id) => id.as_str(),
-        RecordRef::Subd(id) => id.as_str(),
-        RecordRef::Pcurve(id) => id.as_str(),
-        RecordRef::ProceduralSurface(id) => id.as_str(),
-        RecordRef::ProceduralCurve(id) => id.as_str(),
     }
 }
 

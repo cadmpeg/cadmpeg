@@ -3412,7 +3412,7 @@ fn decode_scanned_document<'a>(
                     (wave_breps.len() > 1).then(|| total_brep_capacities(&streams));
                 if decoded_brep_count > 1 {
                     if let Some(totals) = total_capacities.take() {
-                        reserve_additional_brep_capacities(&mut brep, &totals);
+                        reserve_brep_capacities(&mut brep, &totals, |total, _| Some(total));
                     }
                 }
                 for (&candidate, stream) in wave_breps.iter().zip(streams) {
@@ -3426,7 +3426,7 @@ fn decode_scanned_document<'a>(
                     if let Some(part) = stream.part {
                         if decoded_brep_count == 1 {
                             if let Some(totals) = total_capacities.take() {
-                                reserve_remaining_brep_capacities(&mut brep, &totals);
+                                reserve_brep_capacities(&mut brep, &totals, usize::checked_sub);
                             }
                         }
                         if primary_model_brep.is_none() {
@@ -5875,74 +5875,19 @@ fn total_brep_capacities(streams: &[Result<ModelStream, CodecError>]) -> BrepCap
     caps
 }
 
-fn reserve_additional_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
+/// Reserve in each arena of `brep` the number of records that `extra` derives
+/// from the arena's total in `totals` and its current length.
+fn reserve_brep_capacities(
+    brep: &mut Brep,
+    totals: &BrepCapacities,
+    extra: impl Fn(usize, usize) -> Option<usize>,
+) {
     macro_rules! reserve_asm {
         ($($field:ident),+ $(,)?) => {
             $(
-                if totals.$field > 0 {
-                    brep.asm.$field.reserve(totals.$field);
-                }
-            )+
-        };
-    }
-    macro_rules! reserve_brep {
-        ($($field:ident),+ $(,)?) => {
-            $(
-                if totals.$field > 0 {
-                    brep.$field.reserve(totals.$field);
-                }
-            )+
-        };
-    }
-    reserve_asm!(
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves,
-        edge_continuities,
-        edge_ownerships,
-        vertex_ownerships,
-        face_sidedness,
-        face_native_keys,
-        tolerant_coedge_parameters,
-        tolerant_edge_tails,
-        tolerant_vertex_tails,
-        mesh_surface_sentinels,
-        transform_hints,
-        body_native_keys,
-        wire_topologies,
-        attributes,
-        unknowns,
-        annotation_records,
-        unbounded_faces,
-        undecoded_procedural_curve_edges,
-        approximated_procedural_curve_edges,
-    );
-    reserve_brep!(
-        sketch_curve_links,
-        persistent_design_links,
-        persistent_subentity_tags,
-        creation_timestamps,
-    );
-}
-
-fn reserve_remaining_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
-    macro_rules! reserve_asm {
-        ($($field:ident),+ $(,)?) => {
-            $(
-                if let Some(extra) = totals.$field.checked_sub(brep.asm.$field.len()) {
-                    if extra > 0 {
-                        brep.asm.$field.reserve(extra);
+                if let Some(count) = extra(totals.$field, brep.asm.$field.len()) {
+                    if count > 0 {
+                        brep.asm.$field.reserve(count);
                     }
                 }
             )+
@@ -5951,9 +5896,9 @@ fn reserve_remaining_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
     macro_rules! reserve_brep {
         ($($field:ident),+ $(,)?) => {
             $(
-                if let Some(extra) = totals.$field.checked_sub(brep.$field.len()) {
-                    if extra > 0 {
-                        brep.$field.reserve(extra);
+                if let Some(count) = extra(totals.$field, brep.$field.len()) {
+                    if count > 0 {
+                        brep.$field.reserve(count);
                     }
                 }
             )+
