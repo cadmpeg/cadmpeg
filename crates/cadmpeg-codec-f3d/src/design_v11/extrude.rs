@@ -2,6 +2,7 @@
 //! Extrusions in the v11 design layer (§6.3).
 
 mod chain;
+mod target_side;
 
 use cadmpeg_ir::design::construction::{
     kinds, Construction, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
@@ -856,12 +857,28 @@ fn extent(
             Limit::ThroughAll,
             Sides::Symmetric,
         ),
-        Some(Form::OneSidedToFace) => (
-            Some(stored_reversed),
-            Limit::AtOrigin,
-            target(along, faces.end(), 0, source),
-            Sides::One,
-        ),
+        Some(Form::OneSidedToFace) => {
+            let toward = target_side::reversed_to(faces.end(), prologue, measures, faces, source);
+            let reversed = toward.unwrap_or(stored_reversed);
+            let along = if reversed { -1.0 } else { 1.0 };
+            let end = target(along, faces.end(), 0, source);
+            let assumed = match toward {
+                None => Some("by its stored direction reversal: its start and its target are not read as two distinct planes parallel to the profile plane"),
+                Some(false) if stored_reversed => {
+                    Some("along the profile normal to its target, against its stored direction reversal")
+                }
+                Some(_) => None,
+            };
+            if let Some(reading) = assumed {
+                losses.push(
+                    F3dLossCode::FeatureExtrudeTargetDirectionAssumed.note(format!(
+                        "Extrude {} travels {reading} (DR-461).",
+                        source.feature
+                    )),
+                );
+            }
+            (Some(reversed), Limit::AtOrigin, end, Sides::One)
+        }
         Some(Form::OneSidedThroughNext) => (
             Some(stored_reversed),
             Limit::AtOrigin,
@@ -1050,6 +1067,14 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
 
+/// Whether an extrusion with a selected-face start holds no start group, and
+/// so starts at the offset profile plane (DR-322).
+fn absent_start_group(prologue: DesignExtrudePrologue, faces: &LimitGroups<'_>) -> bool {
+    faces.start.is_empty()
+        && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
+        && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
+}
+
 /// The start, with `sign` the sign of the direction along the profile normal.
 fn origin(
     prologue: DesignExtrudePrologue,
@@ -1064,11 +1089,7 @@ fn origin(
     let offset = match prologue.start() {
         DesignExtrudeStart::ProfilePlane => return Some(ExtrudeOrigin::ProfilePlane),
         DesignExtrudeStart::OffsetProfilePlane => true,
-        DesignExtrudeStart::FromFace => {
-            faces.start.is_empty()
-                && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
-                && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
-        }
+        DesignExtrudeStart::FromFace => absent_start_group(prologue, faces),
     };
     if offset {
         let offset = stored.and_then(|offset| offset.length(sign));
