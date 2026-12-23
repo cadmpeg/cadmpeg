@@ -2333,7 +2333,7 @@ impl<'a> F3dDecodeSession<'a> {
         self.native.act_component_links = act.component_links;
         self.native.act_table_references = act.table_references;
 
-        let mut occurrence_appearances = materials::occurrences::OccurrenceAppearances::default();
+        let occurrence_appearances;
         let mut finalize_path = match path {
             SessionPath::Geometry(geometry_path) => {
                 let GeometrySessionPath { index } = *geometry_path;
