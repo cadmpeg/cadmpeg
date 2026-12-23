@@ -1799,7 +1799,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .tessellations
         .into_iter()
         .collect::<std::collections::HashMap<_, _>>();
+    let mut operations = mesh_records
+        .operations
+        .into_iter()
+        .collect::<std::collections::HashMap<_, _>>();
     for scope in &mut design.design_parameter_scopes {
+        scope.mesh_operation = operations.remove(&scope.id);
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
         scope.mesh_tessellation = tessellations.remove(&scope.id);
     }
@@ -2903,18 +2908,27 @@ fn extend_related_design_records(
         let stream = crate::ids::native_scope(&entry.name);
         stream_lengths.insert(stream, bytes.len());
     }
+    let companion_inputs = crate::design::decode::parameters::ParameterCompanionInputs {
+        parameters: &prereqs.design_parameters,
+        owners: &prereqs.design_parameter_owners,
+        scopes: &design.design_parameter_scopes,
+        entities: &prereqs.design_entity_headers,
+        headers: &design.design_record_headers,
+        recipes: &prereqs.construction_recipes,
+        stream_lengths: &stream_lengths,
+    };
+    for (stream, count) in crate::design::decode::parameters::companions_past_a_parameter(
+        &design.design_parameter_companions,
+        &companion_inputs,
+    ) {
+        profile_losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
+            "{count} parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."
+        )));
+    }
     design.design_parameter_companions =
         crate::design::decode::parameters::bind_parameter_companion_payloads(
             std::mem::take(&mut design.design_parameter_companions),
-            &crate::design::decode::parameters::ParameterCompanionInputs {
-                parameters: &prereqs.design_parameters,
-                owners: &prereqs.design_parameter_owners,
-                scopes: &design.design_parameter_scopes,
-                entities: &prereqs.design_entity_headers,
-                headers: &design.design_record_headers,
-                recipes: &prereqs.construction_recipes,
-                stream_lengths: &stream_lengths,
-            },
+            &companion_inputs,
         );
     design.design_dimension_recipe_records =
         crate::design::decode::dimension_frames::decode_dimension_recipe_records(

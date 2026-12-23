@@ -488,7 +488,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 31 B
 
-Offsets are relative to the indexed header of a discriminated parameter through the comment code-unit count. The comment code units follow, and every later field moves on by their byte length. The wide discriminated form stores every field from the zero run on four bytes later.
+Offsets are relative to the indexed header of a discriminated parameter through the comment code-unit count. The comment code units follow, and every later field moves on by their byte length. The wide discriminated form stores four zero bytes after the header flag, and every field from the family discriminator on four bytes later.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs`
@@ -555,7 +555,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 11 B
 
-This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6.
+This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6. DR-144 gives the first and the fourth flag.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs`
@@ -563,11 +563,12 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `text` | `u8` | little | spec | The wide expression trailer is eleven bytes |
-| 1 | 5 | `zero_run_5` | `bytes[5]` | little | spec | The wide expression trailer is eleven bytes |
+| 1 | 4 | `zero_run_4` | `bytes[4]` | little | spec | The wide expression trailer is eleven bytes |
+| 5 | 1 | `first_flag` | `u8` | little | spec | The wide expression trailer is eleven bytes |
 | 6 | 1 | `driven` | `u8` | little | spec | The wide expression trailer is eleven bytes |
 | 7 | 1 | `reserved_7` | `u8` | little | spec | The wide expression trailer is eleven bytes · value `0` |
 | 8 | 1 | `favorite` | `u8` | little | spec | The wide expression trailer is eleven bytes |
-| 9 | 1 | `reserved_9` | `u8` | little | spec | The wide expression trailer is eleven bytes · value `0` |
+| 9 | 1 | `fourth_flag` | `u8` | little | spec | The wide expression trailer is eleven bytes |
 | 10 | 1 | `document` | `u8` | little | spec | The wide expression trailer is eleven bytes |
 
 ## `design_parameter_discriminated_expression_trailer`
@@ -14589,6 +14590,21 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Their fold-scope prefix contains the indexed header |
 | 11 | 9 | `zero_run` | `bytes[9]` | little | spec | Their fold-scope prefix contains the indexed header |
 | 20 | 1 | `extension` | `u8` | little | spec | Their fold-scope prefix contains the indexed header |
+
+## `sheet_metal_bend_line`
+
+Spec §3.1 · layout: byte offsets · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fold.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | stores ten zero bytes after its indexed header, two control bytes |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | stores ten zero bytes after its indexed header, two control bytes |
+| 21 | 2 | `control_bytes` | `bytes[2]` | little | spec | two control bytes, the u32 position of the line in its bend |
+| 23 | 4 | `line_position` | `u32` | little | spec | 0 is the start of the bend, 1 its center and 2 its end. |
+| 27 | 1 | `angle_owner` | `u8` | little | spec | Presence byte of the angle-owner reference. The line-group reference follows it. A complete local reference occupies 11 or 51 bytes. |
 
 ## `sheet_metal_unfold_refold_group`
 

@@ -886,3 +886,103 @@ fn fork_each_with_beside_commits_like_the_serial_order() {
     assert!(forks.iter().all(|fork| ctx.commit_fork(fork)));
     assert_eq!(entities(&ctx), 5 + weights.iter().sum::<u64>());
 }
+
+/// Threads of the test pool hold here in their idle cleanup, so that they are
+/// busy without holding a helper permit.
+mod parked {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    thread_local! {
+        pub(super) static OWN: Cell<bool> = const { Cell::new(false) };
+    }
+    pub(super) static ARRIVED: AtomicUsize = AtomicUsize::new(0);
+    static TICKETS: Mutex<usize> = Mutex::new(0);
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Parks the first three threads of the test pool that become idle.
+    pub(super) fn hook() {
+        if !OWN.get() || ARRIVED.fetch_add(1, Ordering::SeqCst) >= 3 {
+            return;
+        }
+        let mut tickets = TICKETS.lock().unwrap_or_else(PoisonError::into_inner);
+        while *tickets == 0 {
+            tickets = RELEASED
+                .wait(tickets)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *tickets -= 1;
+    }
+
+    pub(super) fn release(count: usize) {
+        *TICKETS.lock().unwrap_or_else(PoisonError::into_inner) += count;
+        RELEASED.notify_all();
+    }
+}
+
+/// A worker that waits in a nested call takes a queued copy of its own
+/// fan-out. That copy must not wait for the admission window the worker's
+/// frame holds.
+#[test]
+fn a_nested_wait_does_not_block_on_its_own_admission_window() {
+    let pool: &'static WorkerPool =
+        Box::leak(Box::new(WorkerPool::new(4, Duration::from_millis(10))));
+    crate::parallelism::register_worker_idle_cleanup(parked::hook);
+    let started = Barrier::new(5);
+    let mark = || {
+        parked::OWN.set(true);
+        started.wait();
+    };
+    pool.join(4, &mark, || {
+        started.wait();
+    });
+    // One worker passes the hook and three stay in it.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while parked::ARRIVED.load(Ordering::SeqCst) < 4 {
+        assert!(std::time::Instant::now() < deadline, "workers never idled");
+        std::thread::yield_now();
+    }
+
+    let (finished, outcome) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let (entered, inside) = std::sync::mpsc::channel();
+        let entered = Mutex::new(entered);
+        let items = [0_usize, 1, 2];
+        let (forks, _) = ctx.fan_out(
+            pool,
+            options(3, Some(10)),
+            &items,
+            |_| 10,
+            &|_, &item| {
+                if item == 0 {
+                    entered.lock().unwrap().send(()).unwrap();
+                    let (running, nested) = std::sync::mpsc::channel();
+                    let running = Mutex::new(running);
+                    let task = || {
+                        running.lock().unwrap().send(()).unwrap();
+                        std::thread::sleep(Duration::from_millis(500));
+                    };
+                    pool.join(1, &task, || {
+                        // The released worker steals the nested copy, so this
+                        // worker waits and takes a queued item copy.
+                        parked::release(1);
+                        nested.recv().unwrap();
+                    });
+                }
+                Some(item)
+            },
+            // The calling thread takes no item before the only free worker.
+            Some(|_: &DecodeContext<'_>| {
+                inside.recv().unwrap();
+                Some(())
+            }),
+        );
+        finished.send(forks.len()).unwrap();
+    });
+    let committed = outcome.recv_timeout(Duration::from_secs(30));
+    parked::release(2);
+    assert_eq!(committed, Ok(3), "the fan-out hung");
+}
