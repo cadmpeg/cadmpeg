@@ -289,6 +289,12 @@ macro_rules! shared_topology_impl {
                 }
             }
 
+            fn from_topology(topology: Topology) -> Self {
+                Self {
+                    $($field: SharedArena::from_vec(topology.$field),)*
+                }
+            }
+
             fn select_where(topology: &Topology, mut keep: impl FnMut(&str) -> bool) -> Self {
                 let mut selected = Self::default();
                 $(
@@ -377,6 +383,17 @@ impl SharedState {
         }
     }
 
+    fn from_state(state: State) -> Self {
+        Self {
+            records: SharedTopology::from_topology(state.records),
+            names: Arc::new(state.names),
+            owners: Arc::new(state.owners),
+            members: Arc::new(state.members),
+            instance_bodies: Arc::new(state.instance_bodies),
+            poses: Arc::new(state.poses),
+        }
+    }
+
     fn to_state(&self) -> State {
         State {
             records: self.records.to_topology(),
@@ -459,6 +476,20 @@ impl WorkingState {
             apply_map(Arc::make_mut(&mut self.shared.poses), &delta.poses);
         }
     }
+}
+
+/// `state` with `deltas` applied in order. The arenas keep their identity
+/// indexes from one delta to the next.
+pub(in crate::design::edit) fn apply_chain<'d>(
+    state: State,
+    deltas: impl Iterator<Item = &'d StateDelta>,
+) -> State {
+    let mut working = WorkingState::from_shared(SharedState::from_state(state));
+    let mut stats = ResolverStats::default();
+    for delta in deltas {
+        working.apply(delta, &mut stats);
+    }
+    working.shared.into_state()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

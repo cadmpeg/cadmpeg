@@ -289,6 +289,29 @@ fn a_source_profile_can_name_the_curve_in_its_second_member_table() {
 }
 
 #[test]
+fn a_profile_keeps_its_curve_keys_beside_a_pattern_profile() {
+    let members = [(200, b'g'), (202, b'g')];
+    let result = decode(document(
+        "JMLoftedProtrusionFunction",
+        &[(72, 101), (92, PATTERN)],
+        &[&corner()],
+        &[pattern(&members)],
+        &[],
+    ));
+    let mut keys: Vec<_> = result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.id.as_str().rsplit('#').next().unwrap())
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["200", "201", "202", "310-200", "310-202"]);
+    assert_eq!(messages(&result, LINK).len(), 1);
+    assert!(messages(&result, "sketch.shared-curve-link-not-transferred").is_empty());
+}
+
+#[test]
 fn an_unknown_entry_tag_leaves_the_frame_unread() {
     let result = decode(document(
         EXTRUDE,

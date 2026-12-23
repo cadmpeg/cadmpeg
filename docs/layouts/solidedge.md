@@ -2872,6 +2872,92 @@ Unstated regions:
 - `0..88` (88 B): Fields before the marker are not read.
 - `96..126` (30 B): Fields between the target references are not read.
 
+## `part_owner_bodies`
+
+Spec §12.3 · layout: byte offsets · size: 60 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 33 | 4 | `entry_count` | `u32` | little | spec | holds a `u32` count `N` at offset 33 |
+
+Unstated regions:
+
+- `0..33` (33 B): §12.3 states no field before the entry count.
+- `37..60` (23 B): §12.3 states no field between the entry count and the first entry.
+
+## `part_owner_body_entry`
+
+Spec §12.3 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `feature_object` | `u32` | little | spec | is an entry: a feature object identifier |
+| 4 | 4 | `marker` | `bytes[4]` | little | spec | are `2c 04 04 01` for a `CLSID_JMGroup` object |
+| 8 | 4 | `owner_object` | `u32` | little | spec | four bytes, the owner object |
+| 12 | 4 | `feature_object_repeat` | `u32` | little | spec | feature object identifier again |
+
+## `part_owner_body_count`
+
+Spec §12.3 · layout: byte offsets · size: 403 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 399 | 4 | `record_count` | `u32` | little | spec | `E + 16N + 399` |
+
+Unstated regions:
+
+- `0..399` (399 B): Offsets count from the end of the entry table.
+
+## `part_owner_body_record`
+
+Spec §12.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `flags` | `u8` | little | spec | \| 0 \| `u8` flags: bit `0x01` set while the body is displayed \| |
+| 1 | 1 | `zero` | `u8` | little | spec | \| 1 \| `u8` `0` \| · value `0` |
+| 2 | 1 | `kind` | `u8` | little | spec | \| 2 \| `u8` kind: `1` design body, `2` construction body \| |
+| 3 | 1 | `marker` | `u8` | little | spec | \| 3 \| `u8` `0x84` \| · value `132` |
+| 4 | 4 | `form` | `u32` | little | spec | \| 4 \| `u32` record form \| |
+
+## `part_owner_body_zeros`
+
+Spec §12.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `zeros` | `bytes[8]` | little | spec | 8 zero bytes follow the header |
+
+## `part_owner_body_tail`
+
+Spec §12.3 · layout: byte offsets · size: 17 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `body_id` | `u32` | little | spec | \| 0 \| `u32` body identifier \| |
+| 4 | 4 | `style` | `u32` | little | spec | \| 4 \| `u32` style: `0`, or bit 31 set and the style index in the low bits \| |
+| 8 | 1 | `one` | `u8` | little | spec | \| 8 \| `u8` `1` \| · value `1` |
+| 9 | 4 | `feature` | `u32` | little | spec | \| 9 \| `u32` identifier of the feature object \| |
+| 13 | 4 | `feature_count` | `u32` | little | spec | \| 13 \| `u32` feature count `m` \| |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

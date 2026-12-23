@@ -235,50 +235,58 @@ pub(crate) fn stated_sketch(
     }
 }
 
-fn entity_id(member: u32) -> SketchEntityId {
-    SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
-        member,
-    )
+/// A curve that a stated sketch lists.
+struct ListedCurve {
+    /// The profile object of the sketch.
+    profile: u32,
+    /// The member identifier of the curve.
+    member: u32,
+    /// Whether the profile is a pattern profile (§5.4).
+    pattern: bool,
+    curve: PlanarCurve,
 }
 
-/// The entity of `member` in the sketch of profile `profile` where several
-/// sketches can state the member (§5.1, §5.4), so the profile is part of the
-/// key.
-fn profile_entity_id(profile: u32, member: u32) -> SketchEntityId {
-    SketchEntityId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
-        IdentityKey::from(profile).dash(member),
-    )
-}
-
-/// Give each entity of `current` whose identity another entity has too the
-/// identity of its own sketch, and count these entities. An item of `current`
-/// is the index of the entity, its profile and its member.
-fn separate_current_members(
-    entities: &mut [SketchEntity<Planar>],
-    current: &[(usize, u32, u32)],
-) -> usize {
-    if current.is_empty() {
-        return 0;
+/// The identity of the curve `member` in the sketch of `profile`. A curve of a
+/// pattern profile, and a curve that several stated sketches list, is one
+/// entity in each sketch, so its key names the profile too (§5.1, §5.4).
+fn entity_id(profile: u32, member: u32, per_profile: bool) -> SketchEntityId {
+    let namespace = cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity");
+    if per_profile {
+        SketchEntityId::compose(&namespace, IdentityKey::from(profile).dash(member))
+    } else {
+        SketchEntityId::compose(&namespace, member)
     }
+}
+
+/// The entities of `curves`, and the number of curve objects that several
+/// sketches list, pattern profiles aside.
+fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, usize) {
     let mut seen = BTreeSet::new();
-    let shared: BTreeSet<SketchEntityId> = entities
+    let shared: BTreeSet<u32> = curves
         .iter()
-        .filter(|entity| !seen.insert(&entity.id))
-        .map(|entity| entity.id.clone())
+        .filter(|listed| !listed.pattern && !seen.insert(listed.member))
+        .map(|listed| listed.member)
         .collect();
-    let mut copies = 0;
-    for &(index, profile, member) in current {
-        if let Some(entity) = entities
-            .get_mut(index)
-            .filter(|entity| shared.contains(&entity.id))
-        {
-            entity.id = profile_entity_id(profile, member);
-            copies += 1;
-        }
-    }
-    copies
+    let entities = curves
+        .into_iter()
+        .map(|listed| SketchEntity::<Planar> {
+            id: entity_id(
+                listed.profile,
+                listed.member,
+                listed.pattern || shared.contains(&listed.member),
+            ),
+            sketch: sketch_id(listed.profile),
+            definition: EntityDefinition::Free(listed.curve),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        })
+        .collect();
+    (entities, shared.len())
 }
 
 /// Three consecutive `f64` at `at`.
@@ -840,8 +848,7 @@ pub(crate) fn project(
         .collect::<std::collections::BTreeMap<_, _>>();
     let mut claimed = BTreeSet::new();
     let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    let mut current = Vec::new();
+    let mut curves = Vec::new();
     let mut unstated = 0_usize;
     let standalone =
         |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
@@ -1002,7 +1009,6 @@ pub(crate) fn project(
                 .checked_add(profile.unstated)
                 .ok_or_else(|| CodecError::malformed("sketch member count overflows"))?;
             ctx.charge_entities(1, "project Solid Edge sketch")?;
-            let id = sketch_id(profile_id);
             let mut native_options = BTreeMap::new();
             if let Some(plane) = profile.plane_reference {
                 if let Some(key) =
@@ -1027,7 +1033,7 @@ pub(crate) fn project(
             }
             sketches.push(Sketch {
                 loops: Vec::new(),
-                id: id.clone(),
+                id: sketch_id(profile_id),
                 owner: feature_id(entry.object),
                 name: None,
                 plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
@@ -1045,35 +1051,14 @@ pub(crate) fn project(
             });
             for (member_id, curve) in profile.curves {
                 ctx.charge_entities(1, "project Solid Edge sketch entity")?;
-                if profile.current.contains(&member_id) {
-                    current.push((entities.len(), profile_id, member_id));
-                }
-                entities.push(SketchEntity::<Planar> {
-                    id: if profile.pattern_sources.is_some() {
-                        profile_entity_id(profile_id, member_id)
-                    } else {
-                        entity_id(member_id)
-                    },
-                    sketch: id.clone(),
-                    definition: EntityDefinition::Free(curve),
-                    roles: Vec::new(),
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                    native_ref: None,
+                curves.push(ListedCurve {
+                    profile: profile_id,
+                    member: member_id,
+                    pattern: profile.pattern_sources.is_some(),
+                    curve,
                 });
             }
         }
-    }
-    let copies = separate_current_members(&mut entities, &current);
-    if copies > 0 {
-        losses.push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
-            "{copies} curve(s) that the second member table of a profile names are curves of \
-             another stated sketch too; each sketch states a copy, and an edit of one sketch does \
-             not change the other"
-        )));
     }
     if unstated > 0 {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
@@ -1082,6 +1067,15 @@ pub(crate) fn project(
         )));
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
+    let (mut entities, shared) = sketch_entities(curves);
+    if shared > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchSharedCurveLinkNotTransferred.note(format!(
+                "{shared} curve object(s) are members of several stated sketches; each sketch \
+                 states a copy, and an edit of one sketch does not change the others"
+            )),
+        );
+    }
     entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);
