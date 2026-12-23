@@ -65,37 +65,15 @@ impl Declarations {
         )
     }
 
-    /// The first of `names` that a foreign `MacroTree` can name as `target`.
-    pub(super) fn foreign_tree_names_trait(
+    /// The first of `names` that a foreign macro tree or impl header trait
+    /// path, spelled by `stream`, can name as `target`.
+    pub(super) fn foreign_stream_names_trait(
         &self,
-        tree: &MacroTree,
+        stream: &TokenStream,
         target: &Declaration,
         names: &[String],
     ) -> Option<String> {
-        stream_names_declaration(
-            self.resolver(),
-            Context::Foreign,
-            &tree.stream,
-            target,
-            names,
-        )
-    }
-
-    /// The first of `names` that a foreign `ImplHeader` trait path can name
-    /// as `target`.
-    pub(super) fn foreign_header_names_trait(
-        &self,
-        header: &ImplHeader,
-        target: &Declaration,
-        names: &[String],
-    ) -> Option<String> {
-        stream_names_declaration(
-            self.resolver(),
-            Context::Foreign,
-            &header.trait_stream,
-            target,
-            names,
-        )
+        stream_names_declaration(self.resolver(), Context::Foreign, stream, target, names)
     }
 
     /// Whether a qualified path `path` in `(file, scope)` is an associated item

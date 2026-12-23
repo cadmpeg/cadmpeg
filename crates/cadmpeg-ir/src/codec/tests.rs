@@ -1511,6 +1511,29 @@ fn given_up_record(message: &str) -> (String, std::collections::BTreeSet<String>
     (record, dropped)
 }
 
+/// The result of giving up the records of `ir`, in which one loss gives up
+/// `record` of `arena` and names `dropped` with it.
+#[track_caller]
+fn give_up_one(ir: CadIr, arena: &str, record: &str, dropped: &[&str]) -> DecodeResult {
+    let (result, unreadable) = given_up(ir);
+    let [loss] = unreadable.as_slice() else {
+        panic!("one loss for the one record: {unreadable:?}");
+    };
+    assert!(
+        loss.message.contains(&format!("of arena {arena}")),
+        "{}",
+        loss.message
+    );
+    assert_eq!(
+        given_up_record(&loss.message),
+        (
+            record.to_owned(),
+            dropped.iter().map(|&id| id.to_owned()).collect()
+        )
+    );
+    result
+}
+
 /// The curve `id` of `result`.
 fn curve<'a>(result: &'a DecodeResult, id: &str) -> &'a crate::geometry::Curve {
     result
@@ -1548,22 +1571,7 @@ fn a_carrier_past_the_document_bound_keeps_its_construction() {
     let mut ir = unit_cube().unwrap();
     add_procedural_curve(&mut ir, "deep", None, Some(deep_line()));
     add_procedural_curve(&mut ir, "kept", None, None);
-    let (result, unreadable) = given_up(ir);
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the one record: {unreadable:?}");
-    };
-    assert!(
-        loss.message.contains("of arena geometry.curves"),
-        "{}",
-        loss.message
-    );
-    assert_eq!(
-        given_up_record(&loss.message),
-        (
-            "test:model:curve#deep".to_owned(),
-            std::collections::BTreeSet::new()
-        )
-    );
+    let result = give_up_one(ir, "geometry.curves", "test:model:curve#deep", &[]);
     assert_eq!(
         curve(&result, "test:model:curve#deep").geometry,
         unknown_on("test:model:construction#deep")
@@ -1579,23 +1587,11 @@ fn a_construction_past_the_document_bound_is_given_up_with_its_carrier() {
     let mut ir = unit_cube().unwrap();
     add_procedural_curve(&mut ir, "deep", Some(deep_pcurve()), None);
     add_procedural_curve(&mut ir, "kept", None, None);
-    let (result, unreadable) = given_up(ir);
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the one record: {unreadable:?}");
-    };
-    assert!(
-        loss.message.contains("of arena geometry.procedural_curves"),
-        "{}",
-        loss.message
-    );
-    assert_eq!(
-        given_up_record(&loss.message),
-        (
-            "test:model:construction#deep".to_owned(),
-            ["test:model:construction#deep", "test:model:curve#deep"]
-                .map(str::to_owned)
-                .into()
-        )
+    let result = give_up_one(
+        ir,
+        "geometry.procedural_curves",
+        "test:model:construction#deep",
+        &["test:model:construction#deep", "test:model:curve#deep"],
     );
     assert!(!curve_ids(&result).contains(&"test:model:curve#deep"));
     assert!(curve_ids(&result).contains(&"test:model:curve#kept"));
@@ -1609,24 +1605,11 @@ fn a_surface_construction_past_the_document_bound_is_given_up_with_its_surface()
     let mut ir = unit_cube().unwrap();
     add_procedural_surface(&mut ir, "deep", Some(deep_pcurve()));
     add_procedural_surface(&mut ir, "kept", None);
-    let (result, unreadable) = given_up(ir);
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the one record: {unreadable:?}");
-    };
-    assert!(
-        loss.message
-            .contains("of arena geometry.procedural_surfaces"),
-        "{}",
-        loss.message
-    );
-    assert_eq!(
-        given_up_record(&loss.message),
-        (
-            "test:model:construction#deep".to_owned(),
-            ["test:model:construction#deep", "test:model:surface#deep"]
-                .map(str::to_owned)
-                .into()
-        )
+    let result = give_up_one(
+        ir,
+        "geometry.procedural_surfaces",
+        "test:model:construction#deep",
+        &["test:model:construction#deep", "test:model:surface#deep"],
     );
     let surfaces = result
         .ir()

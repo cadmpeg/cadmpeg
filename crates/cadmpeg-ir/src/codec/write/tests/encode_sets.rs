@@ -15,7 +15,7 @@ use crate::validate::design::fixture::{id, unresolved};
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
-use super::{reported_lowering, uniform_dispositions, NeutralEncoder};
+use super::{reported_lowering, uniform_dispositions, NEUTRAL_ENCODER};
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::CodecError;
 
@@ -42,7 +42,7 @@ fn output_name(name: &str) -> cadmpeg_core::text::NonBlankString {
 fn an_encode_whose_outputs_lack_a_name_for_an_output_is_refused_before_planning() {
     let (ir, root) = rooted("root");
     let names = OutputNames::new();
-    let error = NeutralEncoder
+    let error = NEUTRAL_ENCODER
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap_err();
     let EncodeError::OutputUnnamed { definition, reason } = error else {
@@ -56,7 +56,7 @@ fn an_encode_whose_outputs_lack_a_name_for_an_output_is_refused_before_planning(
 fn the_plan_lists_the_outputs_it_writes_with_the_callers_names() {
     let (ir, root) = rooted("root");
     let names = OutputNames::from([(root.clone(), output_name("part.out"))]);
-    let plan = NeutralEncoder
+    let plan = NEUTRAL_ENCODER
         .plan(EncodeInput::new(&ir, None).with_outputs(Outputs::Named(&names)))
         .unwrap();
     assert_eq!(
@@ -71,7 +71,7 @@ fn the_plan_lists_the_outputs_it_writes_with_the_callers_names() {
 #[test]
 fn the_destination_names_the_root_output_of_an_encode_that_names_none() {
     let (ir, root) = rooted("root");
-    let plan = NeutralEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    let plan = NEUTRAL_ENCODER.plan(EncodeInput::new(&ir, None)).unwrap();
     assert_eq!(
         plan.outputs(),
         [PlannedOutput {

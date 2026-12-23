@@ -5,32 +5,30 @@
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
-use super::{
-    angle, axis_construction, direction_construction, frame_construction, length, literal, ordered,
-    parameter, plane_construction, point_construction, refuses, text, to_value, Report,
-};
+use super::ordered;
 use crate::design::construction::FrameAxis;
+use crate::design::names::NameKind;
+use crate::design::ops::shared::tests::fixtures::{
+    angle, bound as parameter, length, lit as literal, nonnegative as non_negative, real, text,
+};
+use crate::design::ops::shared::tests::generated::{
+    axis_construction, frame_construction, path_axis_controls, path_roll_controls,
+    plane_construction, point_construction,
+};
 use crate::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Coupling, DriveAxis, DriveMode, JointConnector, JointDrive,
     JointKind, JointMotion, JointOffset, PairElement, PathAxisControl, PathPosition,
     PathRollControl, SlotPosition, TangentContact, WidthMode,
 };
-use crate::scalar::{Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal};
-
-fn real(value: f64) -> FiniteReal {
-    FiniteReal::new(value).unwrap()
-}
-
-fn non_negative(value: f64) -> NonNegativeLength {
-    NonNegativeLength::new(value).unwrap()
-}
+use crate::scalar::{Angle, Fraction, Length, NonNegativeReal};
+use crate::test_support::round_trip::{refuses, to_value, Report};
 
 pub(super) fn connectors() -> Vec<JointConnector> {
     vec![
-        JointConnector::Frame(frame_construction()),
-        JointConnector::Plane(plane_construction()),
-        JointConnector::Axis(axis_construction()),
-        JointConnector::Point(point_construction()),
+        JointConnector::Frame(frame_construction(NameKind::Face)),
+        JointConnector::Plane(plane_construction(NameKind::Face)),
+        JointConnector::Axis(axis_construction(NameKind::Face)),
+        JointConnector::Point(point_construction(NameKind::Face)),
         JointConnector::Entity(ordered(60)),
     ]
 }
@@ -221,42 +219,12 @@ fn path_positions() -> Vec<PathPosition> {
     ]
 }
 
-fn pitch_yaws() -> Vec<PathAxisControl> {
-    vec![
-        PathAxisControl::Free,
-        PathAxisControl::FollowPath {
-            axis: FrameAxis::X,
-            flip: Some(literal(false)),
-        },
-        PathAxisControl::FollowPath {
-            axis: FrameAxis::Y,
-            flip: None,
-        },
-    ]
-}
-
-fn rolls() -> Vec<PathRollControl> {
-    vec![
-        PathRollControl::Free,
-        PathRollControl::UpVector {
-            vector: Box::new(direction_construction()),
-            axis: FrameAxis::Z,
-            flip: Some(literal(true)),
-        },
-        PathRollControl::UpVector {
-            vector: Box::new(direction_construction()),
-            axis: FrameAxis::Y,
-            flip: None,
-        },
-    ]
-}
-
 fn kinds() -> Vec<JointKind> {
     let [first, second, ..] = <[_; 5]>::try_from(connectors()).unwrap();
     vec![
         JointKind::Motion {
             motion: JointMotion::Revolute { axis: FrameAxis::Z },
-            axes: Some(Box::new(frame_construction())),
+            axes: Some(Box::new(frame_construction(NameKind::Face))),
             offset: offsets().remove(0),
             limits: axis_limits(),
             drives: drives(),
@@ -304,7 +272,7 @@ fn kinds() -> Vec<JointKind> {
         },
         JointKind::PointOnAxis { distance: None },
         JointKind::Symmetric {
-            plane: plane_construction(),
+            plane: plane_construction(NameKind::Face),
         },
         JointKind::Width {
             pair: Box::new([first, second]),
@@ -327,8 +295,8 @@ fn kinds() -> Vec<JointKind> {
         },
         JointKind::Path {
             position: path_positions().pop(),
-            pitch_yaw: pitch_yaws().pop(),
-            roll: rolls().pop(),
+            pitch_yaw: path_axis_controls().pop(),
+            roll: path_roll_controls().pop(),
         },
         JointKind::Path {
             position: None,
@@ -369,8 +337,8 @@ fn every_joint_type_round_trips() {
     report.check("WidthMode", width_modes());
     report.check("SlotPosition", slot_positions());
     report.check("PathPosition", path_positions());
-    report.check("PathAxisControl", pitch_yaws());
-    report.check("PathRollControl", rolls());
+    report.check("PathAxisControl", path_axis_controls());
+    report.check("PathRollControl", path_roll_controls());
     report.check("PairElement", vec![PairElement::First, PairElement::Second]);
     report.finish();
 }

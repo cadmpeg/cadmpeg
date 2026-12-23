@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 
 use super::super::super::fixture::{design_findings, id, parameter};
 use super::{named, positive, sketch_pick, solid, with};
-use crate::design::configuration::{FeatureStateOverride, ParameterOverride};
+use crate::design::configuration::{DesignConfiguration, FeatureStateOverride, ParameterOverride};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::shared::{Limit, RadialDimension, Span};
@@ -146,6 +146,15 @@ fn a_negated_dimension_reads_its_cache_with_the_opposite_sign() {
         .all(|finding| !finding.message.contains(ANGLE)));
 }
 
+/// The configuration `#large` of `ir`.
+fn large_configuration(ir: &mut CadIr) -> &mut DesignConfiguration {
+    ir.design
+        .configurations
+        .iter_mut()
+        .find(|configuration| configuration.id.as_str().ends_with("#large"))
+        .unwrap()
+}
+
 #[test]
 fn a_configuration_reads_the_cache_its_override_states() {
     let mut ir = bound(
@@ -157,13 +166,7 @@ fn a_configuration_reads_the_cache_its_override_states() {
         Quantity::ANGLE,
         Some(TAU),
     );
-    let large = ir
-        .design
-        .configurations
-        .iter_mut()
-        .find(|configuration| configuration.id.as_str().ends_with("#large"))
-        .unwrap();
-    large.overrides.parameters.insert(
+    large_configuration(&mut ir).overrides.parameters.insert(
         id("parameter", "angle"),
         ParameterOverride {
             expression: None,
@@ -188,13 +191,7 @@ fn a_definition_is_read_in_the_configurations_where_it_is_in_force() {
     );
     let mut definition = ir.design.features[0].definition.clone();
     definition.operation = cone(literal_angle(1.0), literal_radius(1.0));
-    let large = ir
-        .design
-        .configurations
-        .iter_mut()
-        .find(|configuration| configuration.id.as_str().ends_with("#large"))
-        .unwrap();
-    large.overrides.features.insert(
+    large_configuration(&mut ir).overrides.features.insert(
         id("feature", "extrude"),
         FeatureStateOverride {
             suppressed: None,

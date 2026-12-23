@@ -9,7 +9,7 @@ use crate::design::feature::{FeatureDefinition, FeatureOperation, OperationFamil
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::document::CadIr;
 use crate::validate::design::fixture::{
-    assert_finding, assert_no_design_finding, design_findings, document, feature, id,
+    assert_finding, assert_no_design_finding, assert_no_finding_containing, document, feature, id,
 };
 
 /// The fixture with its timeline an unordered group of the extrude and the
@@ -32,17 +32,6 @@ fn grouped() -> CadIr {
 
 fn places(ir: &mut CadIr, index: usize, family: OperationFamily) {
     ir.design.features[index].definition.operation = FeatureOperation::unresolved(family);
-}
-
-#[track_caller]
-fn assert_no_message(ir: &CadIr, fragment: &str) {
-    let findings = design_findings(ir);
-    assert!(
-        findings
-            .iter()
-            .all(|finding| !finding.message.contains(fragment)),
-        "{findings:#?}"
-    );
 }
 
 #[test]
@@ -77,7 +66,7 @@ fn a_state_base_after_a_member_with_no_result_in_any_configuration_is_an_error()
             }),
         },
     );
-    assert_no_message(&ir, "in any configuration");
+    assert_no_finding_containing(&ir, "in any configuration");
 }
 
 #[test]
@@ -99,7 +88,7 @@ fn a_native_member_states_nothing_that_decides_its_result() {
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),
     };
-    assert_no_message(&ir, "no result of its own");
+    assert_no_finding_containing(&ir, "no result of its own");
 }
 
 #[test]

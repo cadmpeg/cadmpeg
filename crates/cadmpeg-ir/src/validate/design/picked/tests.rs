@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::super::fixture::{self, design_findings};
+use super::super::fixture::{self, apart, design_findings};
 use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
@@ -120,6 +120,21 @@ fn sheet(kind: SheetMetalKind) -> FeatureOperation {
 fn with(ir: &mut CadIr, make: impl FnOnce(&CadIr) -> FeatureOperation) {
     let operation = make(ir);
     ir.design.features[0].definition.operation = operation;
+}
+
+/// `rule` passes the operation `admitted` makes and reports the one `refused`
+/// makes once.
+#[track_caller]
+fn assert_rule_splits(
+    ir: &mut CadIr,
+    rule: &str,
+    admitted: impl FnOnce(&CadIr) -> FeatureOperation,
+    refused: impl FnOnce(&CadIr) -> FeatureOperation,
+) {
+    with(ir, admitted);
+    assert!(ruled(ir, rule).is_empty());
+    with(ir, refused);
+    assert_eq!(ruled(ir, rule).len(), 1);
 }
 
 /// The position of a vertex.
@@ -246,16 +261,6 @@ fn corner(ir: &CadIr) -> (EntityRef, Vec<usize>) {
     (EntityRef::Vertex(vertex), edges)
 }
 
-/// An edge that touches no end of edge 0.
-fn apart(ir: &CadIr) -> usize {
-    let ends: BTreeSet<_> = ir.geometry.edges[0].vertices().collect();
-    ir.geometry
-        .edges
-        .iter()
-        .position(|edge| edge.vertices().all(|end| !ends.contains(end)))
-        .unwrap()
-}
-
 #[test]
 fn a_fixed_face_is_planar_and_a_bend_pick_is_not() {
     let unfold = |ir: &CadIr| {
@@ -298,10 +303,7 @@ fn bore(ir: &CadIr, center: Construction<kinds::Point>) -> FeatureOperation {
 fn a_circle_outline_center_lies_on_the_entry_plane() {
     let rule = "design.circle-outline-center-off-entry-plane";
     let mut ir = fixture::document();
-    with(&mut ir, |ir| hole(ir, 0.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| hole(ir, 1.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| hole(ir, 0.0), |ir| hole(ir, 1.0));
 }
 
 #[test]
@@ -309,10 +311,7 @@ fn a_circle_outline_center_is_read_in_its_entry_face_s_frame() {
     let rule = "design.circle-outline-center-off-entry-plane";
     let mut ir = fixture::document();
     turn_body(&mut ir);
-    with(&mut ir, |ir| hole(ir, 100.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| hole(ir, 0.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| hole(ir, 100.0), |ir| hole(ir, 0.0));
 }
 
 /// A stiffening rib on the bottom face, at (`x`, 5, 3).
@@ -350,10 +349,7 @@ fn a_stiffening_rib_point_is_read_in_its_bend_face_s_frame() {
     curve_bottom(&mut ir);
     // The turn carries the cylinder's axis to (-2, 5), 5 from (3, 5, 3).
     turn_body(&mut ir);
-    with(&mut ir, |ir| rib(ir, 3.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| rib(ir, 10.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| rib(ir, 3.0), |ir| rib(ir, 10.0));
 }
 
 #[test]
@@ -453,10 +449,12 @@ fn a_corner_setback_edge_ends_at_the_corner_vertex() {
     let rule = "design.edge-setback-edge-not-incident";
     let mut ir = fixture::document();
     let (_, at) = corner(&ir);
-    with(&mut ir, |ir| corner_at(ir, &at));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| corner_at(ir, &[at[0], apart(ir)]));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| corner_at(ir, &at),
+        |ir| corner_at(ir, &[at[0], apart(ir)]),
+    );
 }
 
 #[test]
@@ -474,10 +472,12 @@ fn a_vertex_chamfer_edges_meet_at_one_vertex() {
     let rule = "design.chamfer-vertex-edges-meet-no-vertex";
     let mut ir = fixture::document();
     let (_, at) = corner(&ir);
-    with(&mut ir, |ir| vertex_chamfer(ir, &at));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| vertex_chamfer(ir, &[at[0], at[1], apart(ir)]));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| vertex_chamfer(ir, &at),
+        |ir| vertex_chamfer(ir, &[at[0], at[1], apart(ir)]),
+    );
 }
 
 /// A flange on edge 0, set back 4 and `second` from its ends.
@@ -502,10 +502,7 @@ fn flange(ir: &CadIr, second: f64) -> FeatureOperation {
 fn flange_setbacks_from_the_ends_fit_the_edge() {
     let rule = "design.from-ends-setbacks-exceed-edge";
     let mut ir = fixture::document();
-    with(&mut ir, |ir| flange(ir, 6.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| flange(ir, 7.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| flange(ir, 6.0), |ir| flange(ir, 7.0));
 }
 
 #[test]
@@ -513,10 +510,7 @@ fn flange_setbacks_fit_the_edge_of_a_placed_body() {
     let rule = "design.from-ends-setbacks-exceed-edge";
     let mut ir = fixture::document();
     turn_body(&mut ir);
-    with(&mut ir, |ir| flange(ir, 6.0));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| flange(ir, 7.0));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| flange(ir, 6.0), |ir| flange(ir, 7.0));
 }
 
 fn bend() -> BendSpec {
@@ -716,10 +710,12 @@ fn a_variable_fillet_chain_starts_at_an_end_of_its_chain() {
     let mut ir = fixture::document();
     let around = bottom_edges(&ir);
     let three = &around[..3];
-    with(&mut ir, |ir| fillet(ir, three, meeting(ir, three, 1)));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| fillet(ir, three, meeting(ir, three, 2)));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| fillet(ir, three, meeting(ir, three, 1)),
+        |ir| fillet(ir, three, meeting(ir, three, 2)),
+    );
     with(&mut ir, |ir| fillet(ir, &around, meeting(ir, &around, 2)));
     assert!(ruled(&ir, rule).is_empty());
 }
@@ -759,10 +755,12 @@ fn a_patch_support_face_meets_its_boundary_curve() {
     let top = level_edges(&ir, 10.0)[0];
     with(&mut ir, |ir| supported(ir, bottom_edges(ir)[0], bottom(ir)));
     assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| supported(ir, top, level(ir, 10.0)));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| supported(ir, top, bottom(ir)));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| supported(ir, top, level(ir, 10.0)),
+        |ir| supported(ir, top, bottom(ir)),
+    );
     round_edge(&mut ir, top);
     assert!(ruled(&ir, rule).is_empty());
 }
@@ -833,10 +831,12 @@ fn a_patch_loop_is_one_closed_chain() {
     let rule = "design.patch-loop-not-closed-chain";
     let mut ir = fixture::document();
     let around = bottom_edges(&ir);
-    with(&mut ir, |ir| looped(ir, &around));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| looped(ir, &around[..3]));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| looped(ir, &around),
+        |ir| looped(ir, &around[..3]),
+    );
 }
 
 #[test]
@@ -879,10 +879,7 @@ fn a_guide_path_is_one_connected_chain() {
     let (_, star) = corner(&ir);
     with(&mut ir, |ir| loft(ir, &around[..3]));
     assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| loft(ir, &around));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| loft(ir, &star));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(&mut ir, rule, |ir| loft(ir, &around), |ir| loft(ir, &star));
     with(&mut ir, |ir| loft(ir, &[0, apart(ir)]));
     assert_eq!(ruled(&ir, rule).len(), 1);
 
@@ -1074,10 +1071,12 @@ fn a_spine_limit_resolves_to_a_point_or_a_plane() {
     let rule = "design.spine-limit-resolves-no-point-or-plane";
     let mut ir = fixture::document();
     let three = bottom_edges(&ir)[..3].to_vec();
-    with(&mut ir, |ir| spine_sweep(ir, &three, face(ir, bottom(ir))));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| spine_sweep(ir, &three, edge(ir, three[0])));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| spine_sweep(ir, &three, face(ir, bottom(ir))),
+        |ir| spine_sweep(ir, &three, edge(ir, three[0])),
+    );
     with(&mut ir, |ir| spine_sweep(ir, &three, body(ir)));
     assert_eq!(ruled(&ir, rule).len(), 1);
     with(&mut ir, |ir| spine_sweep(ir, &three, face(ir, bottom(ir))));
@@ -1120,10 +1119,12 @@ fn a_spine_limit_without_a_spine_resolves_to_a_point_or_a_plane() {
     };
     let rule = "design.spine-limit-resolves-no-point-or-plane";
     let mut ir = fixture::document();
-    with(&mut ir, |ir| spineless(face(ir, bottom(ir))));
-    assert!(ruled(&ir, rule).is_empty());
-    with(&mut ir, |ir| spineless(edge(ir, 0)));
-    assert_eq!(ruled(&ir, rule).len(), 1);
+    assert_rule_splits(
+        &mut ir,
+        rule,
+        |ir| spineless(face(ir, bottom(ir))),
+        |ir| spineless(edge(ir, 0)),
+    );
 }
 
 #[test]

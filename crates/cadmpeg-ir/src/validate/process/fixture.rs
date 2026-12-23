@@ -27,7 +27,6 @@ use crate::process::settings::{CycleSettings, HoleDepth};
 use crate::process::setup::{Program, ProgramOutput, ProgramStep, Setup, Step, WorkpieceSetup};
 use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
 use crate::process::stock::Wcs;
-use crate::process::technology::Technology;
 use crate::process::tool::{Cutter, Machine, NcNumbers, Preset, Tool, ToolClass, ToolPocket};
 use crate::process::toolpath::{Motion, Toolpath, ToolpathContent};
 use crate::process::{Choice, ProcessDimension, WorkpieceSelection};
@@ -68,50 +67,6 @@ pub(super) fn lit<T>(value: T) -> ProcessDimension<T> {
     Dimension::Literal(value)
 }
 
-pub(super) fn empty_technology() -> Technology {
-    Technology {
-        feeds: BTreeMap::new(),
-        spindle: None,
-        spindle_direction: None,
-        coolant: None,
-        stepover: None,
-        stepdown: None,
-        stock_to_leave_radial: None,
-        stock_to_leave_axial: None,
-        tolerance: None,
-        cut_mode: None,
-        stepdown_rule: None,
-        stepover_rule: None,
-        multiple_depths: None,
-        finishing_stepdown: None,
-        finishing_stepover: None,
-        compensation: None,
-        repeat_final_pass: None,
-        closed_pass_overlap: None,
-        corners: None,
-        roughing_passes: None,
-        finishing_passes: None,
-        pass_transition: None,
-        reduce_feed: None,
-        pass_angle: None,
-        roughing_pass_count: None,
-        tabs: None,
-        chamfer: None,
-        jet_cut: None,
-        rest: None,
-        helix_rise: None,
-        thread_hand: None,
-        thread_depth: None,
-        thread_infeed_angle: None,
-        angular_stepover: None,
-        axial_offset: None,
-        intermediate_stepdown: None,
-        stepdown_count: None,
-        bottom_up: None,
-        turning_side: None,
-    }
-}
-
 /// A selection of the setup's scope whose members the decoder did not read.
 pub(super) fn unread<O: crate::design::selection::MemberOrder>() -> Selection<O> {
     Selection {
@@ -143,7 +98,7 @@ pub(super) fn machining(key: &str, class: OperationClass) -> Operation {
         heights: BTreeMap::new(),
         radii: BTreeMap::new(),
         axial: BTreeMap::new(),
-        technology: empty_technology(),
+        technology: crate::test_support::empty_technology(),
         tool_frame: None,
         tool_axis: None,
         leads: None,
@@ -329,7 +284,7 @@ pub(crate) fn document() -> CadIr {
         tool: Some(id("tool", "1")),
         name: None,
         nc: no_numbers(),
-        technology: empty_technology(),
+        technology: crate::test_support::empty_technology(),
         unstated: None,
         native_ref: None,
     });

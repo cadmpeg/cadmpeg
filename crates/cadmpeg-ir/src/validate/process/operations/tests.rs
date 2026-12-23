@@ -504,7 +504,7 @@ fn technology_literals_and_rules() {
         &ir,
         "`jet_cut` is stated where the technology's tool is no jet cutter",
     );
-    ir.process.presets[0].technology = crate::validate::process::fixture::empty_technology();
+    ir.process.presets[0].technology = crate::test_support::empty_technology();
     ir.process.presets[0].technology.stepover_rule = Some(constant(StepRule::ConstantEngagement));
     assert_no_process_finding(&ir);
 }

@@ -3,7 +3,6 @@
 //! it states, and every node variant through the `Neutral` wire form.
 
 use super::fixtures::{self, parameter_ref};
-use super::round_trip;
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::expr::{
     self, AddOp, BendVariable, BinaryOp, Constant, Expression, Function, MulOp, Neutral,
@@ -11,6 +10,7 @@ use crate::design::expr::{
 };
 use crate::design::units::UnitSymbol;
 use crate::scalar::NonNegativeReal;
+use crate::test_support::round_trip::round_trip_bytes;
 use cadmpeg_core::serde_erase::json;
 
 /// "Every example of a neutral tree in this document, read with its operand
@@ -218,7 +218,7 @@ fn every_node_variant_round_trips_as_neutral_text() {
         .into_iter()
         .filter_map(|node| {
             let expression = Expression::Neutral(Neutral(node.clone()));
-            round_trip(&expression)
+            round_trip_bytes(&expression)
                 .err()
                 .map(|error| format!("{node:?}: {error}"))
         })
@@ -358,7 +358,7 @@ fn every_printed_expression_reads_back() {
         match expr::print(&node) {
             Ok(wire) => {
                 assert_eq!(expr::read(&wire).as_ref(), Ok(&node), "{}", wire.text);
-                round_trip(&Neutral(node)).unwrap();
+                round_trip_bytes(&Neutral(node)).unwrap();
                 printed += 1;
             }
             Err(expr::ExprError::Malformed(error)) => {
@@ -400,7 +400,7 @@ fn a_negative_literal_is_a_negated_number() {
         matches!(&read_back, Node::Unary { op: UnaryOp::Negate, operand }
         if matches!(operand.as_ref(), Node::Number { value, .. } if value.get() == 2.25))
     );
-    round_trip(&Expression::Neutral(Neutral(read_back))).unwrap();
+    round_trip_bytes(&Expression::Neutral(Neutral(read_back))).unwrap();
 }
 
 #[test]

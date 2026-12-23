@@ -2,14 +2,10 @@
 //! Leaf sample values and the strict round trip that the operation tests
 //! share.
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
-use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
 
 use crate::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue,
@@ -18,10 +14,11 @@ use crate::design::construction::{
 use crate::design::dimension::Dimension;
 use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use crate::design::ids::ParameterId;
+use crate::design::ops::shared::{RunSides, Spacing, UpToFill};
+use crate::design::options::SymmetricMeasure;
 use crate::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, Solidify,
 };
-use crate::design::read;
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
@@ -89,13 +86,22 @@ pub(in crate::design::ops) fn fraction(value: f64) -> Fraction {
     Fraction::new(value).unwrap()
 }
 
-fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
+pub(in crate::design::ops) fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3 { x, y, z }).unwrap()
+}
+
+/// A selection of one named pick at the input.
+pub(in crate::design::ops) fn named<O: MemberOrder>(pick: Picked) -> Selection<O> {
+    Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(Members::new(vec![pick]).unwrap()),
+        native: None,
+    }
 }
 
 /// A named selection of one sketch entity.
 pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
-    let pick = Picked {
+    named(Picked {
         target: PickTarget::SketchEntity(id("sketch-entity", key)),
         context: None,
         native: None,
@@ -103,12 +109,7 @@ pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O
         witness: None,
         resolved: None,
         resolution: None,
-    };
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-        native: None,
-    }
+    })
 }
 
 /// A selection whose picks the decoder did not read.
@@ -120,7 +121,9 @@ pub(in crate::design::ops) fn unread<O: MemberOrder>() -> Selection<O> {
     }
 }
 
-fn construction<K: ConstructionKind>(resolved: Option<K::Value>) -> Construction<K> {
+pub(in crate::design::ops) fn construction<K: ConstructionKind>(
+    resolved: Option<K::Value>,
+) -> Construction<K> {
     let inputs = if resolved.is_some() {
         vec![ConstructionInput {
             role: Some(InputRole {
@@ -212,54 +215,59 @@ pub(in crate::design::ops) fn expression() -> Expression {
     }
 }
 
-/// Writes `value`, reads it back strictly under the desktop ceilings, writes
-/// it again, and requires the same bytes and the same value.
-pub(in crate::design::ops) fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(
-    value: &T,
-) -> Result<(), String> {
-    let first = json::to_string(value).map_err(|error| error.to_string())?;
-    let back: T = read::from_str(&first, &ResourceLimits::desktop())
-        .map_err(|error| format!("{first}: {error}"))?;
-    let second = json::to_string(&back).map_err(|error| error.to_string())?;
-    if first != second {
-        return Err(format!("{first} wrote back as {second}"));
-    }
-    if &back != value {
-        return Err(format!("{first} read back as another value"));
-    }
-    Ok(())
+pub(in crate::design::ops) fn length_fills() -> Vec<UpToFill<Length>> {
+    vec![UpToFill::Count(lit(4)), UpToFill::Pitch(lit(length(2.5)))]
 }
 
-pub(in crate::design::ops) fn to_value<T: Serialize>(value: &T) -> serde_json::Value {
-    json::to_value(value).unwrap()
+pub(in crate::design::ops) fn angle_fills() -> Vec<UpToFill<Angle>> {
+    vec![UpToFill::Count(bound(1)), UpToFill::Pitch(lit(angle(0.5)))]
 }
 
-/// Reads `text`, requires a refusal, and returns its message.
-pub(in crate::design::ops) fn refuses<T: DeserializeOwned + Debug>(text: &str) -> String {
-    match read::from_str::<T>(text, &ResourceLimits::desktop()) {
-        Ok(value) => panic!("{text} was read as {value:?}"),
-        Err(error) => error.to_string(),
-    }
+pub(in crate::design::ops) fn angle_spacings() -> Vec<Spacing<Angle>> {
+    vec![
+        Spacing::Pitch {
+            count: Some(lit(6)),
+            pitch: Some(lit(angle(1.0))),
+        },
+        Spacing::Span {
+            count: Some(lit(4)),
+            span: Some(lit(angle(3.0))),
+        },
+        Spacing::Fit {
+            count: Some(lit(8)),
+        },
+        Spacing::List(Vec::new()),
+    ]
 }
 
-/// The failures of a set of round trips.
-#[derive(Default)]
-pub(in crate::design::ops) struct Report {
-    pub(in crate::design::ops) failures: Vec<String>,
+pub(in crate::design::ops) fn length_sides() -> Vec<RunSides<Length>> {
+    vec![
+        RunSides::One,
+        RunSides::Against,
+        RunSides::Symmetric {
+            count: Some(SymmetricMeasure::Total),
+            extent: Some(SymmetricMeasure::PerSide),
+        },
+        RunSides::Symmetric {
+            count: None,
+            extent: None,
+        },
+        RunSides::Reverse(Box::new(Spacing::Pitch {
+            count: Some(lit(2)),
+            pitch: Some(lit(length(5.0))),
+        })),
+    ]
 }
 
-impl Report {
-    /// Round-trips every sample of one type.
-    pub(in crate::design::ops) fn check<T: Serialize + DeserializeOwned + PartialEq + Debug>(
-        &mut self,
-        name: &str,
-        samples: Vec<T>,
-    ) {
-        assert!(!samples.is_empty(), "{name} has no sample");
-        for sample in samples {
-            if let Err(error) = round_trip(&sample) {
-                self.failures.push(format!("{name}: {error}"));
-            }
-        }
-    }
+pub(in crate::design::ops) fn angle_sides() -> Vec<RunSides<Angle>> {
+    vec![
+        RunSides::One,
+        RunSides::Symmetric {
+            count: Some(SymmetricMeasure::PerSide),
+            extent: None,
+        },
+        RunSides::Reverse(Box::new(Spacing::Fit {
+            count: Some(lit(3)),
+        })),
+    ]
 }

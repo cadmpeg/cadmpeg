@@ -140,7 +140,7 @@ fn an_extrusion_whose_directrix_point_overflows_reports_the_point_its_extrusion_
 
 /// The line along `y` through the origin, placed by a transform that adds
 /// `f64::MAX` to `x` twice: every point it reaches has `x = +inf`.
-fn overflowing_placed_line() -> CurveGeometry {
+pub(super) fn overflowing_placed_line() -> CurveGeometry {
     CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
         PlacedCurve::try_new(
             Box::new(SolvedCurveGeometry::Line(

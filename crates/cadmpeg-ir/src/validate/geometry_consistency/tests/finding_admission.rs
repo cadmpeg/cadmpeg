@@ -24,15 +24,7 @@ fn support_side_finding_is_reported() {
     let ir = super::mapped_surface_curve([3.0, 2.0]);
     finds(
         &ir,
-        |ctx, ir, findings| {
-            let index = crate::index::ModelIndex::new_model_only(ir);
-            super::super::check_procedural_support_consistency(
-                ctx,
-                &index,
-                &crate::eval::admission::ModelEvaluationPass::new(),
-                findings,
-            )
-        },
+        super::support_checks,
         "procedural support side 0 misses",
     );
 }
@@ -49,15 +41,7 @@ fn surface_offset_distance_finding_is_reported() {
     ));
     finds(
         &ir,
-        |ctx, ir, findings| {
-            let index = crate::index::ModelIndex::new_model_only(ir);
-            super::super::check_procedural_support_consistency(
-                ctx,
-                &index,
-                &crate::eval::admission::ModelEvaluationPass::new(),
-                findings,
-            )
-        },
+        super::support_checks,
         "surface-offset solved curve misses",
     );
 }
@@ -156,43 +140,15 @@ fn mapped_pcurve_finding_is_reported() {
 }
 
 fn charted(with_supports: bool) -> CadIr {
-    use crate::geometry::procedural_curves::ProceduralCurveDefinition;
-    use crate::geometry::{ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     let mut ir = CadIr::empty();
     let supports: [crate::ids::SurfaceId; 2] =
         ["test:model:surface#first", "test:model:surface#second"].map(|id| id.try_into().unwrap());
     if with_supports {
-        for (id, normal) in supports
-            .iter()
-            .zip([Vector3::new(0.0, 0.0, 1.0), Vector3::new(0.0, -1.0, 0.0)])
-        {
-            ir.geometry.surfaces.push(Surface {
-                id: id.clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    crate::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        normal,
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .unwrap(),
-                )),
-            });
-        }
+        ir.geometry.surfaces.extend([
+            super::plane_surface(supports[0].clone(), Vector3::new(0.0, 0.0, 1.0)),
+            super::plane_surface(supports[1].clone(), Vector3::new(0.0, -1.0, 0.0)),
+        ]);
     }
-    let curve: crate::ids::CurveId = "test:model:curve#charted".try_into().unwrap();
-    ir.geometry.curves.push(crate::geometry::Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-    });
     let pcurve = crate::geometry::pcurve::PcurveGeometry::Line(
         crate::geometry::pcurve::LinePcurve::try_new(
             crate::math::Point2::new(0.0, 0.0),
@@ -200,30 +156,17 @@ fn charted(with_supports: bool) -> CadIr {
         )
         .unwrap(),
     );
-    ir.geometry
-        .add_procedural_curve(
-            &curve,
-            ProceduralCurve::new(
-                "test:model:procedural#charted".try_into().unwrap(),
-                ProceduralCurveDefinition::TolerantIntersection {
-                    construction: crate::geometry::intersection_curves::TolerantIntersectionConstruction::try_new(
-                        supports,
-                        [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-                        0.01,
-                    )
-                    .unwrap(),
-                    parameterization: Some(
-                        crate::geometry::intersection_curves::TolerantIntersectionParameterization::try_new(
-                            [pcurve.clone(), pcurve],
-                            [0.0, 1.0],
-                        )
-                        .unwrap(),
-                    ),
-                    cache: None,
-                },
-            ),
+    super::add_charted_intersection(
+        &mut ir,
+        crate::geometry::intersection_curves::TolerantIntersectionConstruction::try_new(
+            supports,
+            [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+            0.01,
         )
-        .unwrap();
+        .unwrap(),
+        pcurve,
+        [0.0, 1.0],
+    );
     ir
 }
 
@@ -231,15 +174,7 @@ fn charted(with_supports: bool) -> CadIr {
 fn charted_intersection_missing_evaluation_finding_is_reported() {
     finds(
         &charted(false),
-        |ctx, ir, findings| {
-            let index = crate::index::ModelIndex::new_model_only(ir);
-            super::super::check_procedural_support_consistency(
-                ctx,
-                &index,
-                &crate::eval::admission::ModelEvaluationPass::new(),
-                findings,
-            )
-        },
+        super::support_checks,
         "charted tolerant intersection does not evaluate",
     );
 }
@@ -248,15 +183,7 @@ fn charted_intersection_missing_evaluation_finding_is_reported() {
 fn charted_intersection_witness_finding_is_reported() {
     finds(
         &charted(true),
-        |ctx, ir, findings| {
-            let index = crate::index::ModelIndex::new_model_only(ir);
-            super::super::check_procedural_support_consistency(
-                ctx,
-                &index,
-                &crate::eval::admission::ModelEvaluationPass::new(),
-                findings,
-            )
-        },
+        super::support_checks,
         "charted tolerant intersection misses its endpoint witnesses",
     );
 }

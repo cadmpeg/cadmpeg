@@ -12,7 +12,7 @@ use crate::design::ids::SketchEntityId;
 use crate::design::ops::sheet_metal::SheetMetalKind;
 use crate::design::ops::sketch::{
     BoundedCurve, EntityDefinition, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
-    SpatialCurve, SpatialSketch,
+    SketchSpace, SpatialCurve, SpatialSketch,
 };
 use crate::design::ops::swept::Revolve;
 use crate::design::options::{BodyForm, CornerRound, SolidOutput, Thickness, ThinWall, WallSide};
@@ -53,6 +53,35 @@ fn square() -> Vec<PlanarCurve> {
     ]
 }
 
+/// The free entities `c0`, `c1`, … of `sketch`, one for each curve in order.
+fn free_entities<S>(
+    kind: &str,
+    sketch: &S::Sketch,
+    curves: impl IntoIterator<Item = S::Curve>,
+) -> Vec<SketchEntity<S>>
+where
+    S: SketchSpace,
+    S::Entity: TryFrom<String>,
+    <S::Entity as TryFrom<String>>::Error: std::fmt::Debug,
+{
+    curves
+        .into_iter()
+        .enumerate()
+        .map(|(at, curve)| SketchEntity {
+            id: id(kind, &format!("c{at}")),
+            sketch: sketch.clone(),
+            definition: EntityDefinition::Free(curve),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+            native_ref: None,
+        })
+        .collect()
+}
+
 /// Gives the fixture the current sketch of the extrude that holds `curves`,
 /// keyed by their place.
 fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
@@ -71,22 +100,7 @@ fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
         source_settings: BTreeMap::new(),
         native_ref: None,
     }];
-    ir.design.sketch_entities = curves
-        .into_iter()
-        .enumerate()
-        .map(|(at, curve)| SketchEntity {
-            id: id("sketch-entity", &format!("c{at}")),
-            sketch: id("sketch", "profile"),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        })
-        .collect();
+    ir.design.sketch_entities = free_entities("sketch-entity", &id("sketch", "profile"), curves);
     ir.design
         .sketch_entities
         .iter()
@@ -326,22 +340,11 @@ fn spatially_sketched(ir: &mut CadIr, pieces: Vec<BoundedCurve>) -> Vec<PickTarg
         source_settings: BTreeMap::new(),
         native_ref: None,
     }];
-    ir.design.spatial_sketch_entities = pieces
-        .into_iter()
-        .enumerate()
-        .map(|(at, piece)| SketchEntity {
-            id: id("spatial-sketch-entity", &format!("c{at}")),
-            sketch: id("spatial-sketch", "path"),
-            definition: EntityDefinition::Free(SpatialCurve::Bounded(piece)),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        })
-        .collect();
+    ir.design.spatial_sketch_entities = free_entities(
+        "spatial-sketch-entity",
+        &id("spatial-sketch", "path"),
+        pieces.into_iter().map(SpatialCurve::Bounded),
+    );
     ir.design
         .spatial_sketch_entities
         .iter()
