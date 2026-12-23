@@ -202,7 +202,7 @@ fn the_active_row_decides_a_feature_whose_scope_stores_no_suppression() {
     );
     sketch_scope.tail_flags = stored_scope.tail_flags;
     let sketch = neutral_feature(&sketch_scope);
-    natives.scopes.extend([
+    natives.scopes.extend(vec![
         scope(315),
         stored_scope,
         scope(317),

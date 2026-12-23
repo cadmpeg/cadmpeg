@@ -168,11 +168,11 @@ const CROSSED: [Stored; 4] = [
 ];
 
 /// The evaluations of a timeline in which the item `x` owns the state that
-/// the later item `l` commits, and the item `y` owns the state of a history
-/// that no other item commits to. The items take these states where `taken`
-/// holds. The history of `l` then stops at `x`.
+/// the later item `l` commits after the item `k`, and the item `y` owns the
+/// state of a history that no other item commits to. The items take these
+/// states where `taken` holds. The history of `l` then stops at `x`.
 fn crossed(taken: bool) -> Outcome {
-    let design = design(&["f", "x", "l", "y", "z"], "z", Vec::new());
+    let design = design(&["f", "x", "k", "l", "y", "z"], "z", Vec::new());
     let item = |part: Part| {
         if taken {
             owned(&[part])
@@ -186,6 +186,7 @@ fn crossed(taken: bool) -> Outcome {
         vec![
             bound(0, 3, Some(2)),
             item(part(1, 10, 7)),
+            bound(1, 9, Some(7)),
             bound(1, 10, Some(9)),
             item(part(2, 3, 2)),
             bound(3, 3, Some(2)),
@@ -285,16 +286,19 @@ fn offer(
 #[test]
 fn a_reading_that_gains_one_state_and_loses_another_is_refused() {
     let (without, mut with) = (crossed(false), crossed(true));
-    assert_eq!(stated(&without.evaluations), [&after("l"), &after("f")]);
+    assert_eq!(
+        stated(&without.evaluations),
+        [&after("l"), &after("k"), &after("f")]
+    );
     assert_eq!(
         stated(&with.evaluations),
-        [&after("y"), &after("l"), &after("f")]
+        [&after("y"), &after("l"), &after("k"), &after("f")]
     );
     assert!(keeps(&without.evaluations, &with.evaluations));
     with.evaluations.pop();
     assert!(!keeps(&without.evaluations, &with.evaluations));
     let (kept, left) = offer(without, with, (3, Some(0)));
-    assert_eq!(stated(&kept), [&after("l"), &after("f")]);
+    assert_eq!(stated(&kept), [&after("l"), &after("k"), &after("f")]);
     assert_eq!(left, 64, "the refused reading costs the decode nothing");
 }
 
@@ -306,7 +310,10 @@ fn a_reading_that_keeps_each_state_is_taken_where_the_decode_keeps_a_reserve() {
         base
     };
     let (kept, left) = offer(base(), crossed(true), (8, Some(0)));
-    assert_eq!(stated(&kept), [&after("y"), &after("l"), &after("f")]);
+    assert_eq!(
+        stated(&kept),
+        [&after("y"), &after("l"), &after("k"), &after("f")]
+    );
     assert_eq!(left, 56);
     for (cost, owed) in [
         (9, Some(0)),

@@ -155,7 +155,7 @@ fn scope_of(kind: DesignFeatureKind, state: Option<i64>) -> DesignParameterScope
     scope
         .try_edit(|draft| {
             draft.byte_offset = 100;
-            draft.history_state_id = state;
+            draft.history_state_id = Some(3);
             draft.previous_history_state_id = Some(2);
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
@@ -164,6 +164,9 @@ fn scope_of(kind: DesignFeatureKind, state: Option<i64>) -> DesignParameterScope
             draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
             draft.layout_fixture_tail();
         })
+        .unwrap();
+    scope
+        .try_edit(|draft| draft.history_state_id = state)
         .unwrap();
     scope
 }
