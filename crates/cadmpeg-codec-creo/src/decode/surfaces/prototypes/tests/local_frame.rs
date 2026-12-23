@@ -144,3 +144,22 @@ fn compact_cylinder_matrix_columns_override_generic_support_slot_guesses() {
     );
     assert!(losses.is_empty());
 }
+
+#[test]
+fn torus_general_rotation_matrix_uses_column_frame() {
+    let mut torus = record([0.0; 12]);
+    torus.parameters[0].value = SurfaceNamedValue::Opaque(Vec::new());
+    torus.parameters[0].body = vec![
+        0xf9, 4, 3, 0x0f, 0x18, 0xe4, 0x18, 0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18,
+    ];
+    let mut losses = Vec::new();
+    let frame = crate::decode::with_service_context(|ctx| {
+        super::super::prototype_analytic_local_frame(ctx, &torus, 7, &mut losses)
+    })
+    .expect("bounded torus matrix");
+    assert_eq!(
+        frame,
+        Some(([0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]))
+    );
+    assert!(losses.is_empty());
+}

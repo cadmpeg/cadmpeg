@@ -4,8 +4,8 @@
 //!
 //! A feature whose slots do not resolve, or hold a value the specification
 //! does not state, stays unresolved and adds `feature.dressup-unread`. The
-//! edges a round or a chamfer selects are stated as picks with their line
-//! where the topology proxy stores a straight edge (§7.6). Every other
+//! edges a round or a chamfer selects carry the stored line or circle
+//! geometry and arc end points (§7.6). Every other
 //! selection is a topology proxy that the decoder does not read; it is stated
 //! as an unread selection and adds one `feature.selection-unread` note for
 //! the document. The stations of a variable-radius round read from the
@@ -28,7 +28,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
-use cadmpeg_ir::design::options::{Targets, Thickness, WallSide};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
@@ -40,19 +40,20 @@ use crate::construction;
 use crate::extents::{
     dimension_value, double_slot, is, measure_slot, named, profile_selection, real_at, slot,
     DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
-    MM_PER_M, PART_CLASS, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
+    MM_PER_M, PART_CLASS, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{edge_line, edge_selection, vertex_point};
+use crate::proxy::{edge_line, edge_selection, selects_several_edges, vertex_point};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
 
-/// The side value of a hole that is read as [`SIDE_AGAINST`] by assumption.
-const SIDE_ASSUMED_AGAINST: f64 = 3.0;
+/// The native option of a hole that drills to both sides of its profile plane
+/// (§7.2).
+const HOLE_SIDE_KEY: &str = "solidedge:hole-side";
 
 /// The class of the hole parameters.
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
@@ -203,8 +204,8 @@ fn is_proxy(
     })
 }
 
-/// The selection of the edges the proxy a slot names stores, and whether the
-/// proxy stores a straight edge.
+/// The selection of the edges the proxy a slot names stores, and whether each
+/// of them reads.
 fn edges_of<O: MemberOrder>(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -299,6 +300,9 @@ fn variable_size(
     vertices_at: usize,
 ) -> Result<FilletSize, String> {
     let edge = proxy_at(cluster, types, object, end, ROUND_PROXY_AFTER_NAME, "edge")?;
+    if selects_several_edges(&edge) {
+        return Err("a variable-radius set selects several edges".to_owned());
+    }
     let line = edge_line(edge.bytes)
         .ok_or_else(|| "the edge proxy does not hold a straight edge".to_owned())?;
     let (start, finish) = (line.start, line.end());
@@ -429,12 +433,13 @@ fn positions(
 }
 
 /// The drilling direction of the side value: along the profile normal for
-/// side 2, against it for side 1 or the assumed side 3.
+/// side 2, and against it for side 1 and for side 3, which drills to both
+/// sides.
 fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direction>, String> {
     let normal = Vector3::from(frame.z_axis);
     let sign = if is(side, SIDE_ALONG) {
         1.0
-    } else if is(side, SIDE_AGAINST) || is(side, SIDE_ASSUMED_AGAINST) {
+    } else if is(side, SIDE_AGAINST) || is(side, SIDE_BOTH) {
         -1.0
     } else {
         return Err(format!("the side value {side} is not 1, 2 or 3"));
@@ -449,6 +454,18 @@ fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direct
         resolved: Some(resolved),
         ..construction::empty()
     })
+}
+
+/// The native options of a hole with this side value.
+fn side_options(side: f64) -> NativeOptions {
+    if is(side, SIDE_BOTH) {
+        BTreeMap::from([(
+            cadmpeg_ir::codec_name!(HOLE_SIDE_KEY),
+            NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("both"))),
+        )])
+    } else {
+        BTreeMap::new()
+    }
 }
 
 /// The hole of a `JMHoleFunction` feature (§7.2).
@@ -588,7 +605,7 @@ fn hole(
                 native: None,
             })),
             series: Vec::new(),
-            native_options: BTreeMap::new(),
+            native_options: side_options(side),
             source_settings: BTreeMap::new(),
         })),
         selection_unread: false,
@@ -846,12 +863,13 @@ pub(crate) fn project(
         };
         match read {
             Ok(read) => {
-                if matches!(&read.operation, FeatureOperation::Hole(_))
-                    && double_slot(cluster, types, &object, end, SIDE_AFTER_NAME_HOLE, "side")
-                        .is_ok_and(|side| is(side, SIDE_ASSUMED_AGAINST))
-                {
+                let second_side_unstated = matches!(
+                    &read.operation,
+                    FeatureOperation::Hole(hole) if hole.native_options.contains_key(HOLE_SIDE_KEY)
+                );
+                if second_side_unstated {
                     losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
-                        "feature object {:#x}: hole side 3 is assumed to drill against the profile normal",
+                        "feature object {:#x}: hole side 3 is assumed to drill to both sides of the profile plane; the hole states the stored extent against the profile normal only, and the native option {HOLE_SIDE_KEY} states both sides",
                         entry.object
                     )));
                 }
@@ -868,7 +886,7 @@ pub(crate) fn project(
                 }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = read.operation;
-                    if read.thread_unread {
+                    if read.thread_unread || second_side_unstated {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                     }
                     selections += usize::from(read.selection_unread);
@@ -886,7 +904,7 @@ pub(crate) fn project(
     if selections > 0 {
         losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
             "{selections} feature(s) select edges or faces that are not read; each states an \
-             unread selection"
+             unread selection or a pick without geometry"
         )));
     }
     if threads > 0 {

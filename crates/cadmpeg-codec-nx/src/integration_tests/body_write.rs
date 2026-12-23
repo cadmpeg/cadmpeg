@@ -24,18 +24,29 @@ fn body_write_native_check_rejects_zero_class_indices() {
         crate::test_support::with_decode_context(|ctx| {
             let mut ir = cadmpeg_ir::CadIr::empty();
             ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+                .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
                 .set_arena(ctx, arena, &[&wire])
                 .unwrap();
-            assert!(crate::NxCodec::validate_native(ctx, &ir, None)
-                .unwrap()
-                .is_empty());
+            assert!(crate::NxCodec::validate_native(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                &ir,
+                None
+            )
+            .unwrap()
+            .is_empty());
             wire["endpoint_class_index"] = cadmpeg_core::json!(0);
             ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+                .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
                 .set_arena(ctx, arena, &[&wire])
                 .unwrap();
-            let findings = crate::NxCodec::validate_native(ctx, &ir, None).unwrap();
+            let findings = crate::NxCodec::validate_native(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                &ir,
+                None,
+            )
+            .unwrap();
             assert_eq!(findings.len(), 1);
             assert_eq!(
                 findings[0].check,
@@ -70,7 +81,7 @@ fn multiple_body_writes_form_one_checked_feature_result() {
     let result = crate::NxCodec
         .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
         .expect("two-body write fixture");
-    let namespace = result.ir().native.namespace("nx").unwrap();
+    let namespace = result.ir().native.namespace_any("nx").unwrap();
     let writes = &namespace.arenas()["feature_operation_body_writes"];
     assert_eq!(writes.len(), 2);
     let writes = writes
@@ -85,10 +96,13 @@ fn multiple_body_writes_form_one_checked_feature_result() {
         .expect("complete model/fidelity check");
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
-        assert!(
-            <crate::NxCodec as CodecBackend>::validate_native(ctx, &ir, Some(&fidelity))
-                .unwrap()
-                .is_empty()
-        );
+        assert!(<crate::NxCodec as CodecBackend>::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            &ir,
+            Some(&fidelity)
+        )
+        .unwrap()
+        .is_empty());
     });
 }

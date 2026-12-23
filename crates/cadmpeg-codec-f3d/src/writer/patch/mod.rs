@@ -10,6 +10,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::native::NativeToken;
 
 use crate::decode;
 use crate::loss::F3dLossCode;
@@ -23,22 +24,22 @@ pub(super) mod parameters;
 pub(crate) mod records;
 mod user_knots;
 use edits::{
-    validate_act_appearance_bindings, validate_act_entity_edits, validate_act_guid_edits,
-    validate_act_link_edits, validate_act_registry_channel_edits, validate_body_color_edits,
-    validate_body_member_edits, validate_body_native_key_edits, validate_body_transform_edits,
-    validate_body_visibility_edits, validate_coedge_sense_edits, validate_configuration_edits,
-    validate_construction_recipe_edits, validate_creation_timestamp_edits, validate_curve_edits,
-    validate_design_type_edits, validate_edge_continuity_edits, validate_edge_ownership_edits,
-    validate_edge_range_edits, validate_entity_header_edits, validate_face_color_edits,
-    validate_face_sense_edits, validate_face_sidedness_edits, validate_history_state_edits,
-    validate_lost_edge_edits, validate_material_assignment_appearances,
-    validate_material_assignment_edits, validate_pcurve_edits, validate_persistent_reference_edits,
-    validate_procedural_curve_edits, validate_procedural_surface_edits,
-    validate_procedural_surface_fit_edits, validate_sketch_curve_edits,
-    validate_sketch_point_edits, validate_sketch_relation_edits, validate_surface_edits,
-    validate_tolerant_coedge_edits, validate_tolerant_edge_edits, validate_tolerant_vertex_edits,
-    validate_transform_hint_edits, validate_vertex_ownership_edits, validate_wire_topology_edits,
-    NurbsCurveEdit, NurbsSurfaceEdit, PatchNatives,
+    assumed_body_display_loss, validate_act_appearance_bindings, validate_act_entity_edits,
+    validate_act_guid_edits, validate_act_link_edits, validate_act_registry_channel_edits,
+    validate_body_color_edits, validate_body_member_edits, validate_body_native_key_edits,
+    validate_body_transform_edits, validate_body_visibility_edits, validate_coedge_sense_edits,
+    validate_configuration_edits, validate_construction_recipe_edits,
+    validate_creation_timestamp_edits, validate_curve_edits, validate_design_type_edits,
+    validate_edge_continuity_edits, validate_edge_ownership_edits, validate_edge_range_edits,
+    validate_entity_header_edits, validate_face_color_edits, validate_face_sense_edits,
+    validate_face_sidedness_edits, validate_history_state_edits, validate_lost_edge_edits,
+    validate_material_assignment_appearances, validate_material_assignment_edits,
+    validate_pcurve_edits, validate_persistent_reference_edits, validate_procedural_curve_edits,
+    validate_procedural_surface_edits, validate_procedural_surface_fit_edits,
+    validate_sketch_curve_edits, validate_sketch_point_edits, validate_sketch_relation_edits,
+    validate_surface_edits, validate_tolerant_coedge_edits, validate_tolerant_edge_edits,
+    validate_tolerant_vertex_edits, validate_transform_hint_edits, validate_vertex_ownership_edits,
+    validate_wire_topology_edits, NurbsCurveEdit, NurbsSurfaceEdit, PatchNatives,
 };
 use geometry::patch_geometry;
 use records::{
@@ -68,6 +69,7 @@ use records::{
 /// because the question is whether an unsupported field moved at all.
 pub(crate) fn write_semantic(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     target: &CadIr,
     source_image: &[u8],
     writer: &mut dyn Write,
@@ -76,7 +78,7 @@ pub(crate) fn write_semantic(
 ) -> Result<Vec<design::Dropped>, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let source = &ctx.with_arena(&arena, |ctx| {
-        super::RetainedArchive::read(ctx, source_image)
+        super::RetainedArchive::read(ctx, token, source_image)
     })?;
     let baseline = &source.decoded;
     let mut projected_target =
@@ -101,14 +103,14 @@ pub(crate) fn write_semantic(
             "F3D semantic patching refuses a source whose design intent was not decoded".into(),
         ));
     }
-    let baseline_native = f3d_native(ctx, baseline.ir())?;
-    let target_was_compacted = match (baseline_native.as_ref(), target.native.namespace("f3d")) {
+    let baseline_native = f3d_native(ctx, token, baseline.ir())?;
+    let target_was_compacted = match (baseline_native.as_ref(), target.native.own(token)) {
         (Some(baseline), Some(namespace)) => {
             crate::native::F3dNative::is_source_image_compacted(baseline, namespace)
         }
         _ => false,
     };
-    let mut target_native = f3d_native(ctx, target)?;
+    let mut target_native = f3d_native(ctx, token, target)?;
     if target_was_compacted {
         if let (Some(baseline), Some(target_native)) =
             (baseline_native.as_ref(), target_native.as_mut())
@@ -309,6 +311,7 @@ pub(crate) fn write_semantic(
     let body_transform_edits =
         validate_body_transform_edits(&baseline.ir().geometry.bodies, &target.geometry.bodies)?;
     let body_visibility_edits = validate_body_visibility_edits(natives, baseline.ir(), target)?;
+    table_losses.extend(assumed_body_display_loss(&body_visibility_edits));
     let body_native_key_edits = validate_body_native_key_edits(natives)?;
     let transform_hint_edits = validate_transform_hint_edits(natives)?;
     let mut entity_color_edits =
@@ -513,19 +516,14 @@ pub(crate) fn write_semantic(
         supported
             .wire_topologies
             .clone_from(&target_native.wire_topologies);
-        supported.store(
-            ctx,
-            supported_target
-                .native
-                .namespace_mut(cadmpeg_ir::codec_id!("f3d")),
-        )?;
+        supported.store(ctx, supported_target.native.own_mut(token))?;
         if target_was_compacted {
-            crate::decode::compact_root_source_backed(&mut supported_target, target);
+            crate::decode::compact_root_source_backed(token, &mut supported_target, target);
         }
     }
     let mut stated = target.clone();
     if target_was_compacted {
-        if let Some(namespace) = stated.native.0.get_mut("f3d") {
+        if let Some(namespace) = stated.native.own_get_mut(token) {
             namespace.arenas_mut().retain(|name, records| {
                 !crate::native::F3dNative::is_source_backed_arena(name.as_str())
                     || !records.is_empty()
@@ -916,13 +914,17 @@ pub(crate) fn write_semantic(
         .finish()
         .map_err(|error| CodecError::malformed(format_args!("cannot finish F3D ZIP: {error}")))?
         .into_inner();
-    parameter_edits.verify(ctx, &output, table_target, &mut table_losses)?;
+    parameter_edits.verify(ctx, token, &output, table_target, &mut table_losses)?;
     parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {
         table_losses.extend(tables.losses);
-        tables
-            .destination
-            .read_back(ctx.policy(), &output, table_target, &mut table_losses);
+        tables.destination.read_back(
+            token,
+            ctx.policy(),
+            &output,
+            table_target,
+            &mut table_losses,
+        );
     }
     writer.write_all(&output)?;
     losses.extend(table_losses);

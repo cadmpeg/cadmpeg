@@ -89,7 +89,7 @@ fn a_two_sided_or_symmetric_distance_prologue_reads_its_target_option_and_measur
     );
 }
 
-/// The scope references of [`through_all`]; `GROUP` is the fifth.
+/// The record index of the group that the seventh slot of [`slotted`] names.
 const GROUP: u32 = 400;
 const SLOTTED_FIRST: usize = 87;
 
@@ -157,6 +157,28 @@ fn a_second_through_all_side_stores_its_control_word() {
             parse(&bytes).and_then(DesignExtrudePrologue::extent),
             extent,
             "second side {second}, control {control}"
+        );
+    }
+}
+
+#[test]
+fn a_second_through_all_side_can_store_a_prefix_before_its_control_word() {
+    for (second, prefix, extent) in [
+        (4, 1, Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll)),
+        (4, 2, None),
+        (1, 1, None),
+    ] {
+        let mut bytes = frame(2, second, 1, 0);
+        bytes[SECOND + 4..SECOND + 6].copy_from_slice(&u16::to_le_bytes(prefix));
+        let parsed = parse(&bytes);
+        assert_eq!(
+            parsed.and_then(DesignExtrudePrologue::extent),
+            extent,
+            "second side {second}, prefix {prefix}"
+        );
+        assert_eq!(
+            parsed.and_then(DesignExtrudePrologue::distance_tail),
+            extent.map(|_| tail(1, DesignExtrudeMeasurement::Sided, TAPER_SLOT + 12))
         );
     }
 }
@@ -266,4 +288,42 @@ fn a_tapered_through_all_prologue_keeps_the_second_taper_tail() {
         &[TAPER]
     )
     .is_none());
+}
+
+#[test]
+fn a_solid_one_sided_distance_keeps_an_opaque_target_option_word() {
+    const WORD: u32 = 0x1234_abcd;
+    let solid = |word: u32| {
+        let mut bytes = frame(1, 0, word, 0);
+        bytes[36..40].copy_from_slice(&2u32.to_le_bytes());
+        bytes[41] = 1;
+        bytes
+    };
+    let read = |bytes: &[u8]| {
+        super::super::exact_extrude_prologue(
+            bytes,
+            0,
+            bytes.len(),
+            "300",
+            "260",
+            REFERENCE_COUNT,
+            &[TAPER],
+        )
+    };
+    let parsed = read(&solid(WORD)).unwrap();
+    assert_eq!(parsed.extent(), Some(DesignExtrudeExtent::OneSidedDistance));
+    let word = parsed.opaque_distance_word().unwrap();
+    assert_eq!(word.value.get(), WORD);
+    assert_eq!(
+        word.byte_offset,
+        u64::try_from(FIRST + pair::TARGET_OPTION).unwrap()
+    );
+    assert_eq!(read(&solid(0)).unwrap().opaque_distance_word(), None);
+
+    // A sheet, another direction, or another side extent does not take it.
+    for (offset, value) in [(41, 0), (32, 3), (36, 1), (SECOND, 1)] {
+        let mut different = solid(WORD);
+        different[offset] = value;
+        assert!(read(&different).is_none());
+    }
 }

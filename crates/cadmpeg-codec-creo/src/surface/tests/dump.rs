@@ -106,7 +106,8 @@ fn decode_transfers_positional_line_extrusion_plane() {
         ),
         _ => false,
     });
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["surface_parameters"][0];
+    let record =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert_eq!(record.fields().unwrap()["surface_type_byte"], 0x2c);
     assert_eq!(record.fields().unwrap()["extrusion_direction"][0], 0.0);
     assert_eq!(record.fields().unwrap()["extrusion_direction"][1], 0.0);
@@ -176,7 +177,8 @@ fn decode_transfers_lane_specific_tabulated_line_extrusion_plane() {
         }
         _ => false,
     });
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["surface_parameters"][0];
+    let record =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert_ne!(
         record.fields().unwrap()["scalar_frames"]
             .as_array()
@@ -254,7 +256,7 @@ fn decode_withholds_positional_line_extrusion_for_duplicate_surface_id() {
     let rows = result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .and_then(|namespace| namespace.arenas().get("surface_rows"))
         .expect("surface rows");
     assert_eq!(
@@ -291,7 +293,8 @@ fn decode_preserves_type_2c_direction_before_named_record() {
         )
         .expect("decode");
 
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["surface_parameters"][0];
+    let record =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert_eq!(record.fields().unwrap()["boundary"], "named_record");
     assert_eq!(record.fields().unwrap()["extrusion_direction"][0], 0.0);
     assert_eq!(record.fields().unwrap()["extrusion_direction"][1], 1.0);
@@ -312,7 +315,7 @@ fn decode_preserves_surface_parameter_slots_in_native_ir() {
             .expect("decode surface parameters"),
     );
 
-    let records = &result.ir().native.namespace("creo").unwrap().arenas()["surface_parameters"];
+    let records = &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"];
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].fields().unwrap()["surface_id"], 7);
     assert_eq!(
@@ -357,7 +360,7 @@ fn decode_preserves_surface_parameter_slots_in_native_ir() {
             .len(),
         1
     );
-    let row = &result.ir().native.namespace("creo").unwrap().arenas()["surface_rows"][0];
+    let row = &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_rows"][0];
     assert_eq!(row.fields().unwrap()["surface_id"], 7);
     assert_eq!(row.fields().unwrap()["type_byte"], 0x26);
     assert_eq!(row.fields().unwrap()["surface_family"], "torus_or_sphere");
@@ -389,7 +392,8 @@ fn decode_retains_type26_coordinate_envelope_in_native_ir() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode type-26 envelope");
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["surface_parameters"][0];
+    let record =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     let envelope = &record.fields().unwrap()["type26_five_coordinate_envelope"];
     assert_eq!(envelope["offset"], 7);
     let values = envelope["values"].as_array().expect("coordinate values");
@@ -446,20 +450,21 @@ fn decode_places_complete_positional_torus() {
         let ref_direction = torus_surface.frame().reference().as_raw();
         let major_radius = torus_surface.major_radius().get();
         let minor_radius = torus_surface.minor_radius().get();
-                    (center.x - 1.0).abs() < EPS_ANALYTIC_FRAME
+                    center.x.abs() < EPS_ANALYTIC_FRAME
                         && (center.y + 16.74).abs() < EPS_ANALYTIC_FRAME
                         && center.z.abs() < EPS_ANALYTIC_FRAME
                         && axis.x.abs() < EPS_ANALYTIC_FRAME
-                        && axis.y.abs() < EPS_ANALYTIC_FRAME
-                        && (axis.z - 1.0).abs() < EPS_ANALYTIC_FRAME
+                        && (axis.y + 1.0).abs() < EPS_ANALYTIC_FRAME
+                        && axis.z.abs() < EPS_ANALYTIC_FRAME
                         && (ref_direction.x + 0.999_899_554_583_406_1).abs() < EPS_ANALYTIC_FRAME
-                        && (ref_direction.y + 0.014_173_240_416_574_131).abs() < EPS_ANALYTIC_FRAME
-                        && ref_direction.z.abs() < EPS_ANALYTIC_FRAME
+                        && ref_direction.y.abs() < EPS_ANALYTIC_FRAME
+                        && (ref_direction.z - 0.014_173_240_416_574_131).abs() < EPS_ANALYTIC_FRAME
                         && (major_radius - 4.45).abs() < EPS_ANALYTIC_FRAME
                         && (minor_radius - 0.5).abs() < EPS_ANALYTIC_FRAME
                 })
     );
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["surface_parameters"][0];
+    let record =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert!(
         (record.fields().unwrap()["positional_torus_frame"]["major_radius"]
             .as_f64()
@@ -601,7 +606,8 @@ fn decode_retains_split_type26_coordinate_envelope_in_native_ir() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode split type-26 envelope");
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["surface_parameters"][0];
+    let record =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     let envelope = &record.fields().unwrap()["type26_split_coordinate_envelope"];
     assert_eq!(envelope["offset"], 19);
     let values = envelope["values"].as_array().expect("coordinate values");
@@ -633,7 +639,8 @@ fn decode_preserves_unframed_surface_parameter_spans() {
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode surface parameter spans");
 
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["surface_parameters"][0];
+    let record =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert_eq!(record.fields().unwrap()["slots"][0]["offset"], 1);
     assert_eq!(record.fields().unwrap()["slots"][1]["offset"], 4);
     assert_eq!(record.fields().unwrap()["opaque_spans"][0]["offset"], 0);
@@ -681,7 +688,7 @@ fn decode_transfers_axis_aligned_plane_from_outline() {
             .decode(&mut Cursor::new(data), &DecodeOptions::default())
             .expect("decode"),
     );
-    let namespace = result.ir().native.namespace("creo").unwrap();
+    let namespace = result.ir().native.namespace_any("creo").unwrap();
     assert_eq!(
         namespace.arenas()["plane_local_systems"][0]
             .fields()
@@ -1017,7 +1024,8 @@ fn decode_replays_a_unique_section_prototype_minor_radius_at_type26_row_end() {
             &DecodeOptions::default(),
         )
         .expect("decode");
-    let native = &result.ir().native.namespace("creo").unwrap().arenas()["surface_parameters"][0];
+    let native =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert_eq!(
         native.fields().unwrap()["replayed_torus_minor_radius"],
         0.199_999_999_999_999_98
@@ -1531,7 +1539,7 @@ fn decode_places_x_axis_cylinder_from_outline_bound_cap_pair() {
         )
         .expect("decode");
     let cap_pairs =
-        &result.ir().native.namespace("creo").unwrap().arenas()["fc05_cylinder_cap_pairs"];
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["fc05_cylinder_cap_pairs"];
     assert_eq!(cap_pairs.len(), 1);
     assert_eq!(cap_pairs[0].fields().unwrap()["surface_id"], 10);
     assert_eq!(cap_pairs[0].fields().unwrap()["curve_ids"][0], 20);

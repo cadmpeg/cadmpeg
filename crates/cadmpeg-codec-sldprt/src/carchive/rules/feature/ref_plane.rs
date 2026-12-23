@@ -236,12 +236,16 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                     break;
                 }
                 f64s(r, 3)?;
-                refs = if objat(r, r.p) {
+                refs = if objat(r, r.p) && super::next_named_object(r, r.p, 1)?.is_none() {
                     byref_refs(r).map(|more| count + 1 + more)
                 } else {
                     Ok(count + 1)
                 };
                 continue;
+            }
+            if r.zeros(r.p, 4) && super::axis::tail_at(r, r.p + 4) {
+                // The axis of a line reference: its values can hold the bytes of a class tag.
+                break;
             }
             let gap = if r.zeros(r.p + 24, 4) && objat(r, r.p + 28) {
                 4
@@ -269,6 +273,10 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                 V::from(u32::try_from(refs).map_err(|_| bad("reference count exceeds u32"))?),
             ),
         ]);
+        if super::next_named_object(r, r.p, 1)?.is_some() {
+            // The next feature follows the last reference's point at once.
+            return Ok(done);
+        }
         if let Some(len) = byref_tail_at(r, r.p) {
             r.skip(len);
             return Ok(done);
@@ -352,6 +360,13 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             r.p = next;
             let mut done = done;
             done.set("component", V::from(component));
+            return Ok(done);
+        }
+        if end_pointer_at(r, r.p) {
+            // u16 `0` and an object pointer before the next object or the stream's end.
+            r.skip(2);
+            let mut done = done;
+            done.set("end", V::from(r.ptr(None)?));
             return Ok(done);
         }
         let values = 8 * PLANE_REF_TAIL_VALUES;
@@ -446,6 +461,21 @@ const BYREF_TAIL_LENGTHS: [usize; 2] = [12, 11];
 
 /// The largest u32 in that tail.
 const BYREF_TAIL_WORD_MAX: u32 = 2;
+
+/// Whether a plane by references ends at `at` with u16 `0` and an object pointer: a null pointer
+/// that ends the stream, or the index of an earlier object before the next object. The component
+/// form (u16 `0`, u16 `1`, a component) begins with the same bytes and is read before it.
+fn end_pointer_at(r: &Reader<'_>, at: usize) -> bool {
+    let end = at + 4;
+    r.zeros(at, 2)
+        && r.pu16(at + 2).is_ok_and(|index| {
+            if index == 0 {
+                end == r.len()
+            } else {
+                index != 1 && index < 0x7fff && u32::from(index) < r.counter && objat(r, end)
+            }
+        })
+}
 
 /// The length of a plane by references' tail at `at` when the next object
 /// follows it: zero bytes, then two small u32 that are not both `0`.

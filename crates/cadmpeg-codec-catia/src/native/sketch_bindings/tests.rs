@@ -41,7 +41,7 @@ fn sketch_bindings_preserve_roster_occurrences_groups_children_and_tail() {
         .sketch_membership
         .as_ref()
         .expect("counted roster");
-    assert_eq!(membership.declared_count, 4);
+    assert_eq!(membership.declared_count, 5);
     assert_eq!(membership.list_payload_offset, 0);
     assert_eq!(
         membership
@@ -82,9 +82,9 @@ fn sketch_bindings_require_complete_initial_reference_list() {
     let value = finite_pair(1.25_f64.to_bits(), 0.0_f64.to_bits());
     for list in [
         vec![0xfe],
-        vec![0x3b, 0x84, 0x81, 0x82, 0xfe],
-        vec![0x3b, 0x81, 0x80, 0x82, 0xfe],
-        vec![0x81, 0x83, 0x3b, 0x81, 0x81, 0x82, 0xfe],
+        vec![0x3b, 0x84, 0x81, 0x83, 0xfe],
+        vec![0x3b, 0x82, 0x80, 0x82, 0xfe],
+        vec![0x81, 0x84, 0x3b, 0x81, 0x81, 0x83, 0xfe],
     ] {
         let native = CatiaNative::decode(&sketch_bindings_source(
             &list, &value, false, false, "2DPoint",
@@ -92,7 +92,7 @@ fn sketch_bindings_require_complete_initial_reference_list() {
         assert!(group(&native, 1).sketch_membership.is_none(), "{list:?}");
     }
     let native = CatiaNative::decode(&sketch_bindings_source(
-        &[0x3b, 0x80, 0xfe],
+        &[0x3b, 0x81, 0xfe],
         &value,
         false,
         false,
@@ -102,7 +102,7 @@ fn sketch_bindings_require_complete_initial_reference_list() {
         .sketch_membership
         .as_ref()
         .expect("complete empty roster");
-    assert_eq!(membership.declared_count, 0);
+    assert_eq!(membership.declared_count, 1);
     assert!(membership.items.is_empty());
 }
 
@@ -122,7 +122,7 @@ fn sketch_bindings_require_exact_owner_declaration() {
         "class-entry",
         "owner-record",
         "head-owner",
-        "head-class",
+        "unbound-class",
     ] {
         let mut native = CatiaNative::decode(&positive_sketch_bindings_source());
         match control {
@@ -131,7 +131,7 @@ fn sketch_bindings_require_exact_owner_declaration() {
                     .class
                     .as_mut()
                     .expect("class")
-                    .name = Some("PRTSketch".to_owned());
+                    .name = Some("Sketch".to_owned());
             }
             "class-entry" => {
                 record_mut(&mut native, 1)
@@ -149,10 +149,10 @@ fn sketch_bindings_require_exact_owner_declaration() {
                     .owner_record = None;
             }
             "head-owner" => {
-                record_mut(&mut native, 1).head[2] = crate::object_graph::HeadToken::Reference(77);
+                record_mut(&mut native, 1).head[3] = crate::object_graph::HeadToken::Reference(77);
             }
-            "head-class" => {
-                record_mut(&mut native, 1).head[3] = crate::object_graph::HeadToken::Reference(5);
+            "unbound-class" => {
+                record_mut(&mut native, 1).class = None;
             }
             _ => panic!("named control"),
         }
@@ -469,7 +469,7 @@ fn local_point_pairs_require_unique_same_graph_ownership() {
                 native.design_objects.push(duplicate);
             }
             "head-owner" => {
-                record_mut(&mut native, 4).head[2] = crate::object_graph::HeadToken::Reference(77);
+                record_mut(&mut native, 4).head[3] = crate::object_graph::HeadToken::Reference(77);
             }
             _ => panic!("named control"),
         }

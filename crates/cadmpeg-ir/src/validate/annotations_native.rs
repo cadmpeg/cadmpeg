@@ -150,7 +150,7 @@ impl<'ir> Unindexed<'ir> {
                 };
             let committed = if delta_list.len() >= 4 {
                 ctx.fork_prefix(
-                    cadmpeg_core::parallelism().min(4),
+                    cadmpeg_core::parallelism(),
                     &delta_list,
                     |fork_ctx, &(qualifier, records)| {
                         project_delta(fork_ctx, qualifier, records).ok()
@@ -339,14 +339,7 @@ fn native_field_path_resolves(
     for component in components {
         value = match value {
             serde_json::Value::Object(object) => {
-                let mut next = None;
-                for (key, child) in object {
-                    if key == component {
-                        next = Some(child);
-                        break;
-                    }
-                }
-                let Some(child) = next else {
+                let Some(child) = object.get(component) else {
                     return false;
                 };
                 child

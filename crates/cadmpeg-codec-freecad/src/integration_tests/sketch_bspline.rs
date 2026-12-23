@@ -84,7 +84,7 @@ fn recipe_sketch_bspline_knots_and_points() {
             let source_properties = decoded
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<crate::native::PropertyRecord>("properties")
                 .unwrap();
@@ -349,7 +349,7 @@ fn check_recipe_sketch_bspline_body_measures(version: &str) {
 }
 
 fn assert_recipe_pad_topology(ir: &cadmpeg_ir::CadIr, periodic: bool, height: f64, label: &str) {
-    let native = ir.native.namespace("fcstd").unwrap();
+    let native = ir.native.namespace_any("fcstd").unwrap();
     let properties = native
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

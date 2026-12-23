@@ -110,7 +110,12 @@ impl CodecBackend for SolidcraftCodec {
         inspect::inspect(ctx, root)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         decode::decode(ctx, root)
     }
 }
@@ -128,10 +133,11 @@ impl EncoderBackend for SolidcraftCodec {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        token: cadmpeg_ir::native::NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        SolidcraftEncoder::new().plan_resolved(ctx, input, target)
+        SolidcraftEncoder::new().plan_resolved(ctx, token, input, target)
     }
 }
 
@@ -147,6 +153,7 @@ impl EncoderBackend for SolidcraftEncoder {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {

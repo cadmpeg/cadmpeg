@@ -1660,7 +1660,12 @@ impl CodecBackend for DeepCodec {
         panic!("the normalizer tests do not inspect")
     }
 
-    fn decode_impl(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
+        _: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let mut ir = crate::examples::unit_cube().unwrap();
         ir.design
             .features

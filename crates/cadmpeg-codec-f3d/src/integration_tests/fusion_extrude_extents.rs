@@ -11,8 +11,8 @@ use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, scalar, wire};
 use crate::F3dCodec;
 
-/// The document and its last Extrude. The decode charges no assumed start
-/// offset direction.
+/// The document and its last Extrude. The decode charges no assumption for the
+/// offsets and the through-all controls.
 fn last_extrude(bytes: &[u8]) -> (Value, Value) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -20,12 +20,16 @@ fn last_extrude(bytes: &[u8]) -> (Value, Value) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let losses = &result.report().losses;
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.kind()),
-        "{losses:#?}"
-    );
+    for code in [
+        F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed,
+        F3dLossCode::FeatureExtrudeTargetOffsetAssumed,
+        F3dLossCode::FeatureExtrudeThroughAllControlsAssumed,
+    ] {
+        assert!(
+            !losses.iter().any(|loss| loss.code == code.kind()),
+            "{losses:#?}"
+        );
+    }
     let ir = wire(result.ir());
     let extrude = rows(&ir["design"]["features"])
         .iter()
@@ -36,25 +40,40 @@ fn last_extrude(bytes: &[u8]) -> (Value, Value) {
     (ir, extrude)
 }
 
-/// The outward normal of each target face points against the travel, so the
-/// positive offset ends the limit before the face.
+/// The offset of 2 mm runs along the outward normal of the target face, and the
+/// neutral offset counts along the profile normal. The bottom face of the box
+/// points against the profile normal and the 45 degree face along it.
 #[test]
 fn a_target_face_offset_runs_along_its_outward_normal() {
-    for bytes in [
-        &include_bytes!("../../../../corpus/f3d/extrude_to_face_plus2.f3d")[..],
-        &include_bytes!("../../../../corpus/f3d/extrude_to_inclined_face_plus2.f3d")[..],
+    for (bytes, expected) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/extrude_to_face_plus2.f3d")[..],
+            -2.0,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/extrude_to_inclined_face_plus2.f3d")[..],
+            2.0,
+        ),
     ] {
         let (ir, extrude) = last_extrude(bytes);
+        assert_eq!(
+            extrude["direction"]["reversed"]["value"], false,
+            "{extrude}"
+        );
         let end = &extrude["span"]["end"];
         assert_eq!(end["kind"], "to_geometry", "{extrude}");
         let offset = &end["value"]["offset"];
         assert_eq!(offset["kind"], "distance", "{extrude}");
         let distance = scalar(&ir, &offset["value"]);
-        assert!((distance + 2.0).abs() < 1e-9, "{extrude}");
+        assert!((distance - expected).abs() < 1e-9, "{extrude}");
+        assert!(
+            extrude["native_options"].get("f3d:Side1Offset").is_none(),
+            "{extrude}"
+        );
     }
 }
 
-/// The Extrude travels along -Z to a plane at z = -12 mm with the normal +Z.
+/// The Extrude ends at a plane at z = -12 mm with the normal +Z.
 #[test]
 fn a_target_plane_offset_keeps_its_sense_against_the_travel() {
     let (ir, extrude) = last_extrude(include_bytes!(
@@ -82,13 +101,14 @@ fn an_inclined_start_face_offsets_along_its_normal() {
 }
 
 #[test]
-fn a_tapered_through_all_cut_keeps_no_control_word() {
+fn a_tapered_through_all_cut_keeps_its_target_option_without_an_assumption() {
     let (_, extrude) = last_extrude(include_bytes!(
-        "../../../../corpus/f3d/extrude_through_all_both_tapers.f3d"
+        "../../../../corpus/f3d/extrude_cut_taper_two_sided.f3d"
     ));
     let span = &extrude["span"];
     for side in ["start", "end"] {
         assert_eq!(span[side]["kind"], "through_all", "{extrude}");
     }
-    assert!(!extrude.to_string().contains("target_option"), "{extrude}");
+    let option = &extrude["native_options"]["f3d:through_all_target_option"];
+    assert_eq!(option["value"]["value"], 1, "{extrude}");
 }

@@ -518,6 +518,7 @@ fn duplicate_physical_metadata_owners_are_carried_and_their_excess_named() {
             member_reads: &crate::writer::default_properties::PropertyReads::default(),
             stale: &std::collections::BTreeSet::new(),
             ctx: &ctx,
+            token: cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         },
     )
     .unwrap();
@@ -902,7 +903,12 @@ fn changed_display_semantics_do_not_replay_an_unchanged_source_member() {
         &cadmpeg_core::decode::DecodePolicy::desktop(),
     )
     .unwrap();
-    let mut baseline = crate::decode::decode_without_digests(&ctx, root).unwrap();
+    let mut baseline = crate::decode::decode_without_digests(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+        root,
+    )
+    .unwrap();
     crate::decode::record_digests(&ctx, &mut baseline).unwrap();
     let scan = crate::container::scan(&ctx, root).unwrap();
     let retained =

@@ -204,6 +204,10 @@ record, the `objects` arena, and the `entries` records that a model asset names;
 states this. Its native validation checks object identity and dependencies and the digests of the
 kept entries.
 
+A `Design` decode whose caller reads no `fcstd` records keeps the same records, and each `properties`
+record that the model or the stub of a given-up part names. A decode that keeps no
+`physical_ledger` names the `document` record as the container of an archive entry that it gives up.
+
 Serialized Python and extension payloads are inert bytes. Reading, inspecting, validating,
 diffing, and exporting never executes or imports them.
 
@@ -573,6 +577,11 @@ from reference resolution. An empty key with no nonnegative reference index is d
 no link. A short prefix, wrong reserved id, duplicate current link match, or any `GeometryList`
 count/direct-child mismatch is malformed. Constraints address entity, endpoint, and center loci
 independently of cached coordinates.
+
+A `Construction` child with a `value` other than `0` marks construction geometry. FreeCAD 0.21 writes no
+`Construction` child. There the `geometryModeFlags` of the `Sketcher::SketchGeometryExtension` states it:
+the attribute is a bit set written most significant bit first, and the second bit from the end is set for
+construction geometry. A stored `Construction` child takes precedence over the flags.
 
 Sketch persistence has separate ordered `GeometryList` and `ConstraintList` values. The geometry
 list carries source entity order and the constraint list carries append order and geometry-position
@@ -1204,7 +1213,7 @@ available. An unresolved selection keeps its
 source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
-An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement.
+An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement. The name of the linked object is not significant: a document with several bodies numbers each origin's lines (`Z_Axis012`), and the link resolves through the placement of the object it names. A sketch link resolves `H_Axis`, `V_Axis`, and `N_Axis` to the X, Y, and Z axes of the sketch placement. The decoder does not yet resolve a construction-line selector (`Axis0`), an edge selector, or a link to an edge of a feature. A linear pattern with such a direction keeps the selection and charges `feature.operand-not-transferred` for the pattern direction.
 Revolution and groove operations retain their linked profile, explicit base point and axis,
 one-angle or two-angle extent, and additive or subtractive effect. Fillet operations retain a
 constant radius, and chamfers distinguish equal-distance, two-distance, and distance-angle laws.
@@ -1297,7 +1306,10 @@ values whose indices `0` and `1` mean Extent and Spacing. LinearPattern `Mode2` 
 indices for its second direction. Extent divides the total `Length` or `Angle` across the gaps;
 Spacing uses each explicit per-gap value, then a repeating multi-value `SpacingPattern`, then
 the `Offset` fallback. The suffixed properties provide the same rules for the second linear
-direction. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
+direction. A PolarPattern in Extent mode whose `Angle` is 360 degrees divides the turn into
+`Occurrences` gaps, so no instance repeats the first; it projects as a fit of the count into
+the whole turn, and the native option `fcstd:Angle` holds the angle. Below 360 degrees the angle is the span from the first instance to the last,
+divided into `Occurrences` minus one gaps. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
 greater than one; a persisted Mode2 has no effect when that occurrence count is one. Linear and
 polar `Occurrences` use an `App::PropertyIntegerConstraint` carrier with direct `Integer` values
 and absent defaults `2` and `3`, respectively. Their `Reversed` carrier is an
@@ -2727,6 +2739,13 @@ The decoder gives up a part (CADIR §3.3) in these cases:
 | `property-element` | The `Document.xml` property XML of a shape property whose element map has a count past the decoder's bound, or whose side entry has a `BeginElementMap` version other than `v1`. | `record.undecoded` |
 | `archive-entry` | `GuiDocument.xml`, when it is not UTF-8 XML, or when a schema-1 document breaks the GUI grammar of §11. | `record.unreadable` |
 | `archive-entry` | `GuiDocument.xml`, when a tag holds more attributes or the text declares more namespace prefixes than the decoder's XML reader admits, when it holds a TechDraw geometry type or a material-list version that the decoder does not read, or when a document of another schema does not read with the schema-1 vocabulary. | `record.undecoded` |
+
+The decoder also gives up one exact shape, and keeps the rest of the document, when its
+`Part` carrier or its B-rep payload breaks the grammar or does not transfer: an unsupported
+or unsolved curve or surface, or a malformed record. The loss is `record.unreadable`, or
+`record.undecoded` for a form that the decoder does not decode, and it names the property.
+The shape states no body, curve or surface. Its native property and entry records stay. A
+resource limit refuses the document.
 
 These codes carry strict floor Warning (CADIR §3.2). Each records input that breaks a stated
 rule, and the decoder reads past it:

@@ -96,7 +96,7 @@ fn full_decode_of_a_document_without_features_states_no_design() {
 
 #[test]
 fn full_decode_reports_a_psm_stream_that_does_not_parse() {
-    let mut streams = vec![
+    let streams = vec![
         ("PSMcluster0", vec![0_u8; 40]),
         ("PSMspacemap/0x00000000", b"nope".to_vec()),
         ("PSMtypetable", vec![1_u8; 10]),
@@ -104,12 +104,6 @@ fn full_decode_reports_a_psm_stream_that_does_not_parse() {
     let result = decode(test_support::document(&streams));
     assert!(loss_codes(&result).contains(&"feature.storage-unread".to_owned()));
     assert!(result.ir().design.features.is_empty());
-    // A document with no type table runs no feature read.
-    streams.pop();
-    let result = decode(test_support::document(&streams));
-    assert!(!loss_codes(&result)
-        .iter()
-        .any(|code| code.starts_with("feature.")));
 }
 
 #[test]
@@ -502,4 +496,194 @@ fn full_decode_reports_legacy_feature_storage_without_a_navigator() {
         assert!(loss_codes(&result).contains(&"feature.navigator-absent".to_owned()));
         assert!(result.ir().design.features.is_empty());
     }
+}
+
+#[test]
+fn full_decode_reports_missing_feature_storage() {
+    for (map, types) in [(false, false), (true, false), (false, true)] {
+        let mut streams = vec![("PSMcluster0", vec![0_u8; 40])];
+        if map {
+            streams.push(("PSMspacemap/0x00000000", b"nope".to_vec()));
+        }
+        if types {
+            streams.push(("PSMtypetable", vec![1_u8; 10]));
+        }
+        let result = decode(test_support::document(&streams));
+        assert!(result.ir().design.features.is_empty());
+        assert_eq!(
+            loss_codes(&result)
+                .iter()
+                .filter(|code| code.as_str() == "feature.storage-unread")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn full_decode_reports_an_older_navigator_without_part_objects() {
+    let objects = [test_support::Object {
+        id: 42,
+        form: 0,
+        flags: 0,
+        body: vec![0; 216],
+    }];
+    let (cluster, map) = test_support::cluster_and_map(&objects);
+    let streams = [
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        (
+            "PSMtypetable",
+            test_support::type_table(&["Feature Navigator View"], &[]),
+        ),
+    ];
+    let result = decode(test_support::document(&streams));
+    assert!(result.ir().design.features.is_empty());
+    let codes = loss_codes(&result);
+    assert!(codes.iter().any(|code| code == "feature.storage-unread"));
+    assert!(!codes.iter().any(|code| code == "feature.navigator-absent"));
+}
+
+#[test]
+fn a_chain_through_a_construction_object_names_its_assumption() {
+    use test_support::{cluster_and_map, document, part_body, type_table, Object};
+
+    let chained = |id: u32, form, function, previous: u32| {
+        let mut body = part_body(function);
+        body.resize(body.len() + 40, 0);
+        body.extend_from_slice(&previous.to_le_bytes());
+        Object {
+            id,
+            form,
+            flags: 0,
+            body,
+        }
+    };
+    let (cluster, map) = cluster_and_map(&[
+        chained(7, 0, "JMHoleFunction", 31),
+        chained(20, 1, "JMIntersectionCurveAssocFunc", 0),
+        chained(31, 0, "JMMultiSweepProtrusionFunction", 20),
+        chained(60, 1, "JMExtrudedSurfaceAssocFunc", 0),
+    ]);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        (
+            "PSMtypetable",
+            type_table(&["PartObject", "Construction object"], &[]),
+        ),
+    ]));
+    let ids: Vec<_> = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect();
+    assert_eq!(ids, [20, 31, 7].map(crate::features::feature_id));
+    let assumed: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "feature.chain-assumed")
+        .collect();
+    assert_eq!(assumed.len(), 1);
+    assert!(assumed[0]
+        .message
+        .contains("the chain passes through construction objects"));
+    assert!(assumed[0]
+        .message
+        .contains("1 group or construction object"));
+}
+
+#[test]
+fn a_pattern_group_without_a_carrier_is_a_folder_and_names_its_assumption() {
+    use cadmpeg_ir::design::container::Container;
+    use test_support::{cluster_and_map, document, part_body, type_table, Object};
+
+    let part = |id: u32, function, previous: u32| {
+        let mut body = part_body(function);
+        body.resize(body.len() + 40, 0);
+        body.extend_from_slice(&previous.to_le_bytes());
+        Object {
+            id,
+            form: 0,
+            flags: 0,
+            body,
+        }
+    };
+    let group = |id: u32, members: [u32; 2], previous: u32| {
+        let mut body = 29_u32.to_le_bytes().to_vec();
+        body.extend_from_slice(b"JMUserDefinedPatternFunction\0");
+        body.resize(body.len() + 32, 0);
+        for word in [0x8000_0010, 2, 0x8000_0000, members[0]] {
+            body.extend_from_slice(&u32::to_le_bytes(word));
+        }
+        body.resize(body.len() + 16, 0);
+        body.extend_from_slice(&members[1].to_le_bytes());
+        body.resize(body.len() + 24, 0);
+        body.extend_from_slice(&previous.to_le_bytes());
+        Object {
+            id,
+            form: 1,
+            flags: 0,
+            body,
+        }
+    };
+    let (cluster, map) = cluster_and_map(&[
+        part(7, "JMHoleFunction", 31),
+        part(9, "JMHoleFunction", 7),
+        part(31, "JMProtrusionFunction", 0),
+        group(60, [7, 9], 31),
+        group(61, [9, 31], 7),
+    ]);
+    let placed = |objects: (Vec<u8>, Vec<u8>)| {
+        decode(document(&[
+            ("PSMcluster0", objects.0),
+            ("PSMspacemap/0x00000000", objects.1),
+            (
+                "PSMtypetable",
+                type_table(&["PartObject", "GrouFeatureObject"], &[]),
+            ),
+        ]))
+    };
+    let assumed = |result: &cadmpeg_ir::codec::DecodeResult| {
+        result
+            .report()
+            .losses
+            .iter()
+            .find(|loss| loss.code.local_code() == "feature.chain-assumed")
+            .unwrap()
+            .message
+            .clone()
+    };
+    let shared = placed((cluster, map));
+    let (Container::Ordered { folders, .. }, _) = timeline_of(&shared) else {
+        panic!("the timeline is an ordered container");
+    };
+    assert!(folders.is_empty());
+    assert!(assumed(&shared).contains("2 group or construction object(s) have no place"));
+
+    let single = placed(cluster_and_map(&[
+        part(7, "JMHoleFunction", 31),
+        part(9, "JMHoleFunction", 7),
+        part(31, "JMProtrusionFunction", 0),
+        group(60, [7, 9], 31),
+    ]));
+    let ids: Vec<_> = single
+        .ir()
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect();
+    assert_eq!(ids, [31, 7, 9].map(crate::features::feature_id));
+    let (Container::Ordered { folders, .. }, _) = timeline_of(&single) else {
+        panic!("the timeline is an ordered container");
+    };
+    assert_eq!(folders.len(), 1);
+    assert_eq!((folders[0].first, folders[0].last), (1, 2));
+    let text = assumed(&single);
+    assert!(text.contains("1 pattern group(s) with no carrier list parts"));
+    assert!(!text.contains("have no place"));
 }

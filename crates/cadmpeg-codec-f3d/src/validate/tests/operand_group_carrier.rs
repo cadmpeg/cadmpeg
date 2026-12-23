@@ -89,7 +89,12 @@ fn operand_group_missing_member_preserves_finding_text() {
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let native = native(false);
-        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::operand_groups::validate_operand_group_carriers(
             &ctx,
@@ -114,7 +119,12 @@ fn operand_group_exact_identity_member_has_no_finding() {
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let native = native_with_identity();
-        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         let exact_members = HashSet::from([("f3d:Design/BulkStream.dat", 101)]);
         super::super::operand_groups::validate_operand_group_carriers(
@@ -140,7 +150,12 @@ fn a_pattern_face_group_needs_a_typed_member_or_an_identity() {
         let mut native = native(false);
         native.design_construction_operand_groups[0].operand_role =
             DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
-        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let findings_with = |identity: &HashSet<(&str, u32)>| {
             let mut findings = Vec::new();
             super::super::operand_groups::validate_operand_group_carriers(
@@ -224,7 +239,12 @@ fn native_with_native_profiles(members: [u32; 2]) -> crate::native::F3dNative {
 fn carrier_findings(native: &crate::native::F3dNative) -> Vec<cadmpeg_ir::report::check::Finding> {
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, native, service_ctx);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::operand_groups::validate_operand_group_carriers(
             &ctx,

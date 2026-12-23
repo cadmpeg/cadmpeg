@@ -11039,7 +11039,7 @@ mod circle_axis_tests {
 
     #[test]
     fn refine_planar_circle_intersection_vertices_marks_derived_and_charges_loss() {
-        use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey, FieldName};
+        use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey};
         use cadmpeg_ir::document::CadIr;
         use cadmpeg_ir::geometry::Surface;
         use cadmpeg_ir::ids::SurfaceId;
@@ -11119,7 +11119,7 @@ mod circle_axis_tests {
                 .get(&key)
                 .and_then(|note| note
                     .fields()
-                    .get(&FieldName::from_static("position"))
+                    .get(&cadmpeg_ir::field_name!("position"))
                     .copied()),
             Some(Exactness::Derived)
         );

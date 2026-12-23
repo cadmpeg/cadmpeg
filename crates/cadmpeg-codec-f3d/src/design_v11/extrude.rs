@@ -30,11 +30,12 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::body::{construction, input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
 use super::read::Read;
+use crate::design::decode::scopes::extrude::walls::stores_wall_block;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
-    DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
+    DesignExtrudeSideControls, DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 use crate::records::feature::fixed_parameters::{
     DesignFixedExtrudeDistance, DesignFixedExtrudeScalar,
@@ -238,6 +239,12 @@ pub(super) fn extrude(
     let groups = source.read.groups(source.scope).iter().copied();
     let faces = LimitGroups::read(prologue, groups);
     let mut native_options = NativeOptions::new();
+    if crate::design::decode::scopes::extrude::is_tapered_through_all(prologue) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:through_all_target_option"),
+            NativeOption::Integer(Dimension::Literal(1)),
+        );
+    }
     let profile = profile(source);
     let Extent {
         reversed,
@@ -259,7 +266,19 @@ pub(super) fn extrude(
     }
     let sign = if reversed == Some(true) { -1.0 } else { 1.0 };
     let origin = origin(prologue, &measures, &faces, sign, source, losses);
-    assumptions(prologue, source, losses);
+    assumptions(prologue, stored.extrude_side_controls, source, losses);
+    walls_behind_opaque_word(prologue, stored.extrude_walls.as_ref(), source, losses);
+    if let Some(controls) = stored.extrude_side_controls {
+        side_controls(controls, prologue, source, &mut native_options, losses);
+        if (controls.second_prefix, controls.second) != (0, 0)
+            && stored.extrude_walls.is_some_and(|walls| walls.thin)
+        {
+            losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
+                "Extrude {} assumes that its thin-wall block keeps its place behind the nonzero control fields of the second side (DR-4208).",
+                source.feature
+            )));
+        }
+    }
     unused(prologue, &measures, &faces, source);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
@@ -285,6 +304,17 @@ pub(super) fn extrude(
         &mut native_options,
         source,
     );
+    if draft.is_some()
+        && !adds(prologue)
+        && !(prologue.operation() == DesignExtrudeOperation::Cut
+            && !walled(stored.extrude_walls.as_ref(), source)
+            && regions_without_holes(&profile))
+    {
+        losses.push(F3dLossCode::FeatureExtrudeToolTaperAssumed.note(format!(
+            "feature {}: the taper is read as the taper of an extrusion that adds material (DR-4240).",
+            source.feature
+        )));
+    }
     if sides == Sides::Second && measures.tapers[0].is_some() {
         losses.push(
             F3dLossCode::FeatureExtrudeZeroSideTaperIgnored.note(format!(
@@ -320,8 +350,39 @@ pub(super) fn extrude(
     })))
 }
 
-/// The form of an extrusion's result. Owning a wall-thickness parameter makes
-/// the result a thin wall (§3.1).
+/// Whether the result is a thin wall: the extrusion owns a wall-thickness
+/// parameter or stores the thin flag (§3.1).
+fn walled(walls: Option<&DesignExtrudeWalls>, source: &Source<'_>) -> bool {
+    walls.is_some_and(|walls| walls.thin) || WALLS.iter().any(|role| !source.held(role).is_empty())
+}
+
+/// Charge the thin-wall block of a scope that stores an opaque distance word:
+/// the assumed place of a thin block, and a block that does not read.
+fn walls_behind_opaque_word(
+    prologue: DesignExtrudePrologue,
+    walls: Option<&DesignExtrudeWalls>,
+    source: &Source<'_>,
+    losses: &mut Vec<LossNote>,
+) {
+    let typed = source.scope.has_typed_references();
+    if prologue.opaque_distance_word().is_none() || !stores_wall_block(&prologue, typed) {
+        return;
+    }
+    let feature = &source.feature;
+    match walls {
+        Some(walls) if walls.thin => {
+            losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
+                "Extrude {feature} assumes that its thin-wall block keeps its place behind the opaque distance word (DR-819)."
+            )));
+        }
+        Some(_) => {}
+        None => losses.push(F3dLossCode::FeatureExtrudeWallBlockUnparsed.note(format!(
+            "Extrude {feature} stores an opaque distance word, and its thin-wall block does not read (DR-819)."
+        ))),
+    }
+}
+
+/// The form of an extrusion's result.
 fn walled_body(
     prologue: DesignExtrudePrologue,
     walls: Option<&DesignExtrudeWalls>,
@@ -331,8 +392,7 @@ fn walled_body(
     source: &mut Source<'_>,
 ) -> Option<BodyForm> {
     let solid = prologue.solid_operation();
-    let held = WALLS.iter().any(|role| !source.held(role).is_empty());
-    if !held && walls.is_none_or(|walls| !walls.thin) {
+    if !walled(walls, source) {
         return body_form(Some(solid));
     }
     let wall = walls
@@ -353,7 +413,7 @@ fn walled_body(
             );
         }
     }
-    (solid && held && walls.is_none()).then(|| {
+    (solid && walls.is_none()).then(|| {
         BodyForm::Thin(ThinWall::new(Thickness::Native(
             cadmpeg_core::nonblank_literal!("f3d:wall"),
         )))
@@ -591,7 +651,36 @@ pub(super) fn body_form(solid: Option<bool>) -> Option<BodyForm> {
     })
 }
 
-/// The plane that `group` selects as a limit or a start.
+/// The plane that `group` selects as a limit or a start of the travel. A work
+/// plane is an assumption where the entity that the selection names does not
+/// reference its scope (DR-400).
+pub(super) fn travel_plane(
+    group: &Group,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> Option<Construction<kinds::Plane>> {
+    let plane = plane(group, operand, source)?;
+    let named = group
+        .members()
+        .first()
+        .and_then(|member| source.read.named_work_plane(source.scope, member.value));
+    if let Some(scope) = named.filter(|scope| {
+        scope
+            .work_plane_frame()
+            .is_none_or(|frame| frame.work_plane_entity.is_none())
+    }) {
+        source.assume(
+            F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
+            format_args!(
+                "{operand} is read from work plane scope {}, the record after the identity of its selection; no constructed plane entity at that identity references the scope (DR-400)",
+                scope.record_index
+            ),
+        );
+    }
+    Some(plane)
+}
+
+/// The plane that `group` selects.
 pub(super) fn plane(
     group: &Group,
     operand: &'static str,
@@ -672,7 +761,7 @@ fn extent(
     let along = if stored_reversed { -1.0 } else { 1.0 };
     let mut target = |sense: f64, group, side: usize, source: &mut Source<'_>| {
         let offset = measures.offsets[side].as_ref();
-        to_group(group, (side, offset), sense, native_options, source)
+        to_group(group, (side, offset), sense, native_options, source, losses)
     };
     let (reversed, start, end, sides) = match prologue.extent() {
         None => {
@@ -851,6 +940,7 @@ fn to_group(
     sense: f64,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Limit<Length> {
     const TARGET: &str = "the target of the extent";
     let Some(group) = group else {
@@ -858,11 +948,18 @@ fn to_group(
         return Limit::Unread;
     };
     let offset = offset.filter(|offset| offset.value != 0.0);
-    if let Some(plane) = plane(group, TARGET, source) {
-        return Limit::ToPlane(match offset {
-            Some(offset) => offset_plane(plane, side, offset, native_options, source),
-            None => plane,
-        });
+    if let Some(mut plane) = travel_plane(group, TARGET, source) {
+        if let Some(offset) = offset {
+            match offset_plane(&mut plane, offset) {
+                Some(normal) if faces_along(normal, 1.0, source) => {}
+                Some(_) => losses.push(F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
+                    "feature {}: the offset of a target of the extent is read along the normal of the target plane (DR-461).",
+                    source.feature
+                ))),
+                None => keep_offset(side, offset, native_options, source),
+            }
+        }
+        return Limit::ToPlane(plane);
     }
     let target = source.members(Some(group), TARGET);
     let offset = offset.and_then(|offset| {
@@ -883,34 +980,31 @@ fn to_group(
     }
 }
 
-/// The target `plane` moved by the stored `offset`, which runs along the normal
-/// of the plane.
-fn offset_plane(
-    mut plane: Construction<kinds::Plane>,
-    side: usize,
-    offset: &Measure,
-    native_options: &mut NativeOptions,
-    source: &mut Source<'_>,
-) -> Construction<kinds::Plane> {
-    let moved = plane.resolved.as_ref().and_then(|value| {
-        let along = Vector3::from(value.normal);
-        Some(PlaneValue {
-            origin: FinitePoint3::new(value.origin.get().translated(along, offset.value))?,
-            ..value.clone()
-        })
+/// Move `plane` by the stored `offset` along its normal, and return the normal.
+fn offset_plane(plane: &mut Construction<kinds::Plane>, offset: &Measure) -> Option<Vector3> {
+    let [input] = plane.inputs.as_mut_slice() else {
+        return None;
+    };
+    let value = plane.resolved.as_ref()?;
+    let distance = offset.length(1.0)?;
+    let normal = Vector3::from(value.normal);
+    let moved = PlaneValue {
+        origin: FinitePoint3::new(value.origin.get().translated(normal, offset.value))?,
+        ..value.clone()
+    };
+    input.role = Some(InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Offset,
     });
-    match (moved, offset.length(1.0), plane.inputs.as_mut_slice()) {
-        (Some(moved), Some(distance), [input]) => {
-            input.role = Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Offset,
-            });
-            input.value = Some(ScalarDimension::Length(distance));
-            plane.resolved = Some(moved);
-        }
-        _ => keep_offset(side, offset, native_options, source),
-    }
-    plane
+    input.value = Some(ScalarDimension::Length(distance));
+    plane.resolved = Some(moved);
+    Some(normal)
+}
+
+/// Whether `normal` is `sign` times the profile normal.
+fn faces_along(normal: Vector3, sign: f64, source: &Source<'_>) -> bool {
+    let profile: Option<Vector3> = source.read.profile_normal(source.scope);
+    profile.is_some_and(|profile| 1.0 - sign * normal.dot(profile) <= EPS_PARALLEL)
 }
 
 /// Keep the target offset of `side` as a native option.
@@ -938,38 +1032,6 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     let outward = source.read.outward(source.scope, group)?.unit()?;
     let normal: Vector3 = source.read.profile_normal(source.scope)?;
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
-}
-
-/// The start `plane` moved by the stored `offset` along its normal.
-fn lifted(
-    mut plane: Construction<kinds::Plane>,
-    offset: &Measure,
-    source: &mut Source<'_>,
-) -> Construction<kinds::Plane> {
-    let origin = plane.resolved.as_ref().and_then(|value| {
-        let moved = value
-            .origin
-            .get()
-            .translated(Vector3::from(value.normal), offset.value);
-        FinitePoint3::new(moved)
-    });
-    match (
-        origin,
-        offset.length(1.0),
-        plane.resolved.as_mut(),
-        plane.inputs.as_mut_slice(),
-    ) {
-        (Some(origin), Some(distance), Some(value), [input]) => {
-            input.role = Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Offset,
-            });
-            input.value = Some(ScalarDimension::Length(distance));
-            value.origin = origin;
-        }
-        _ => source.unstated("the start offset"),
-    }
-    plane
 }
 
 /// The start, with `sign` the sign of the direction along the profile normal.
@@ -1007,11 +1069,18 @@ fn origin(
     }
     let stored = stored.filter(|offset| offset.value != 0.0);
     if let [group] = faces.start[..] {
-        if let Some(plane) = plane(group, START, source) {
-            return Some(ExtrudeOrigin::Plane(match stored {
-                Some(offset) => lifted(plane, offset, source),
-                None => plane,
-            }));
+        if let Some(mut plane) = travel_plane(group, START, source) {
+            if let Some(offset) = stored {
+                match offset_plane(&mut plane, offset) {
+                    Some(normal) if faces_along(normal, sign, source) => {}
+                    Some(_) => losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
+                        "Extrude {} reads its start offset along the normal of the start plane, which does not face along the travel (DR-1085).",
+                        source.feature
+                    ))),
+                    None => source.unstated("the start offset"),
+                }
+            }
+            return Some(ExtrudeOrigin::Plane(plane));
         }
     }
     let cosine = match faces.start[..] {
@@ -1020,7 +1089,7 @@ fn origin(
     };
     if stored.is_some() && cosine.is_none() {
         losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
-            "Extrude {} states its start-face offset as a distance along the travel. Fusion offsets the start face along its outward normal; the two differ on a curved face, and the decoder reads no plane for this start face (DR-1085).",
+            "Extrude {} states its start-face offset as a distance along the travel; its start face is not read as a plane that crosses the travel (DR-1085).",
             source.feature
         )));
     }
@@ -1043,10 +1112,85 @@ fn origin(
     })
 }
 
+/// Keep the nonzero control fields of the sides as native options and charge
+/// the readings that the specification leaves open.
+fn side_controls(
+    controls: DesignExtrudeSideControls,
+    prologue: DesignExtrudePrologue,
+    source: &Source<'_>,
+    native_options: &mut NativeOptions,
+    losses: &mut Vec<LossNote>,
+) {
+    use crate::design::decode::scopes::extrude::side_controls::{
+        settled_side_controls, SideSpelling,
+    };
+
+    let feature = &source.feature;
+    let spelling = SideSpelling::of(prologue, source.scope.has_typed_references());
+    let settled = settled_side_controls(controls, prologue, spelling);
+    let mut assumed = Vec::new();
+    for ((key, name, value), settled) in [
+        (
+            cadmpeg_ir::codec_name!("f3d:first_side_control"),
+            "first-side control word",
+            controls.first,
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:second_side_control_prefix"),
+            "second-side control prefix",
+            u32::from(controls.second_prefix),
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:second_side_control"),
+            "second-side control word",
+            controls.second,
+        ),
+    ]
+    .into_iter()
+    .zip(settled)
+    {
+        if value != 0 {
+            native_options.insert(
+                key,
+                NativeOption::Integer(Dimension::Literal(i64::from(value))),
+            );
+        }
+        if !settled {
+            assumed.push(format!("{name} {value}"));
+        }
+    }
+    if !assumed.is_empty() {
+        losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
+            "Extrude {feature} assumes that {} does not change the stored extent of its side for these side extents in the {} spelling (DR-4208).",
+            assumed.join(", "),
+            spelling.name()
+        )));
+    }
+    if let Some(target) = controls.shape_target {
+        losses.push(F3dLossCode::FeatureExtrudeShapeTargetOrdinalAssumed.note(format!(
+            "Extrude {feature} reads the value {} at offset {} as a through-all extent; the bytes also spell a shape target at that scope-reference ordinal (DR-4208A).",
+            target.scope_reference_ordinal, target.scope_reference_ordinal_offset
+        )));
+    }
+}
+
 /// Charge each reading that the records of the extrusion do not settle.
-fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mut Vec<LossNote>) {
+fn assumptions(
+    prologue: DesignExtrudePrologue,
+    controls: Option<DesignExtrudeSideControls>,
+    source: &Source<'_>,
+    losses: &mut Vec<LossNote>,
+) {
     use DesignExtrudeExtent as Form;
     let feature = &source.feature;
+    if crate::design::decode::scopes::extrude::is_tapered_through_all(prologue)
+        && !settles_tapered_through_all(prologue, controls, source.scope.has_typed_references())
+    {
+        losses.push(F3dLossCode::FeatureExtrudeThroughAllControlsAssumed.note(format!(
+            "Extrude {feature} assumes that target option 1 preserves both through-all terminations and the independent side taper angles with these side controls and this reference spelling (DR-1197)."
+        )));
+    }
+
     if let Some(edges) = source.read.swept_edges(source.scope) {
         losses.push(
             F3dLossCode::FeatureExtrudeSurfaceProfileAssumed.note(format!(
@@ -1093,10 +1237,27 @@ fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mu
     }
     if let Some(word) = prologue.opaque_distance_word() {
         losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
-            "Extrude {feature} reads the stored blind distance with an opaque word {:#010x} at offset {} (DR-819).",
-            word.value, word.byte_offset
+            "Extrude {feature} reads the stored blind distance with an unspecified word at offset {} (DR-819).",
+            word.byte_offset
         )));
     }
+}
+
+/// Whether the side controls of a two-sided through-all extrusion with target
+/// option `1` settle its terminations and its side tapers.
+fn settles_tapered_through_all(
+    prologue: DesignExtrudePrologue,
+    controls: Option<DesignExtrudeSideControls>,
+    typed: bool,
+) -> bool {
+    use crate::design::decode::scopes::extrude::side_controls::SideSpelling;
+    use crate::layout::current_extrude_tapered_through_all_tail as tail;
+
+    SideSpelling::of(prologue, typed) == SideSpelling::Plain
+        && controls.is_some_and(|controls| {
+            (controls.first, controls.second_prefix, controls.second)
+                == (tail::FIRST_CONTROL_VALUE, 0, tail::SECOND_CONTROL_VALUE)
+        })
 }
 
 /// Charge each stored number and group that no limit and no start reads.
@@ -1187,8 +1348,29 @@ fn unused(
     }
 }
 
-/// The taper of an extrusion that adds material from its profile plane. The
-/// sign of other tapers is not established (part 11), so they are options.
+/// Whether the extrusion adds material.
+fn adds(prologue: DesignExtrudePrologue) -> bool {
+    matches!(
+        prologue.operation(),
+        DesignExtrudeOperation::NewBody | DesignExtrudeOperation::Join
+    )
+}
+
+/// Whether every pick of `profile` is a sketch region that one loop bounds.
+fn regions_without_holes(profile: &OrderedSelection) -> bool {
+    let Picks::Named(picks) = &profile.picks else {
+        return false;
+    };
+    picks.as_slice().iter().all(|pick| match &pick.target {
+        PickTarget::SketchRegion { region, .. } => region.holes.is_empty(),
+        PickTarget::SketchLoopRegion { holes, .. } => holes.is_empty(),
+        _ => false,
+    })
+}
+
+/// The taper of an extrusion from its profile plane. A positive angle widens
+/// the outer loop away from the plane. The tapers of an extrusion from another
+/// plane are options.
 fn draft(
     prologue: DesignExtrudePrologue,
     measures: &Measures,
@@ -1199,10 +1381,6 @@ fn draft(
 ) -> Option<ExtrudeDraft> {
     let [first, second] = measures.tapers.each_ref().map(Option::as_ref);
     first.or(second)?;
-    let adds = matches!(
-        prologue.operation(),
-        DesignExtrudeOperation::NewBody | DesignExtrudeOperation::Join
-    );
     let ends = match sides {
         Sides::One if second.is_none() => Some([first, None]),
         Sides::Symmetric if second.is_none() => Some(match prologue.extent() {
@@ -1213,10 +1391,10 @@ fn draft(
         Sides::Second => Some([second, None]),
         Sides::One | Sides::Symmetric | Sides::Same => None,
     };
-    if adds && ends.is_none() {
+    if ends.is_none() {
         source.unstated("the taper");
     }
-    if let Some([end, start]) = ends.filter(|_| adds && from_profile) {
+    if let Some([end, start]) = ends.filter(|_| from_profile) {
         let angle = |taper: Option<&Measure>| taper.and_then(|taper| taper.angle(-1.0));
         return Some(ExtrudeDraft {
             end: angle(end),

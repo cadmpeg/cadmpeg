@@ -7,9 +7,13 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendPosition, BendSet, BendSpec, Convert, ConvertFrom, CornerBreak, Flange,
-    FlangeHeight, Hem, HemForm, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
+    FlangeHeight, HeightDatum, Hem, HemForm, NormalSide, RadiusSide, Relief, ReliefShape,
+    SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+
+/// How far (rad) a bend may lie from a right angle and still state the outer-sharp datum.
+const RIGHT_ANGLE_TOLERANCE: f64 = 1e-9;
 
 fn owned(source: &Source<'_>, role: &str) -> Option<ParameterId> {
     source.parameters.iter().find_map(|parameter| {
@@ -45,6 +49,48 @@ fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
     } else {
         Err(format!("{key} is absent; its default is unresolved").into())
     }
+}
+
+pub(super) fn assumption(source: &Source<'_>) -> Option<super::Assumption> {
+    let keys: &[&str] = match source.kind() {
+        Some("sheetMetalFlange") => &["isPartialFlange"],
+        Some("sheetMetalCornerBreak") if source.peek_tag("blendType") == Some("FILLET") => {
+            &["crossSection", "blendControlType", "isAsymmetric"]
+        }
+        _ => return None,
+    };
+    let rows = source.record.get("parameters")?.as_array()?;
+    keys.iter()
+        .any(|key| !rows.iter().any(|row| row["parameterId"] == *key))
+        .then_some((
+            crate::loss::OnshapeLossCode::SheetMetalControlsAssumed,
+            "absent sheet-metal controls are read as full-edge flanges or circular symmetric radius corner breaks",
+        ))
+}
+
+/// The readings of a flange that place its faces and its height datum by assumption.
+pub(in crate::reader::design) fn flange_placement_assumed(
+    kind: &SheetMetalKind,
+) -> impl Iterator<Item = &'static str> {
+    let flange = match kind {
+        SheetMetalKind::Flange(flange) => Some(flange),
+        _ => None,
+    };
+    let face = match flange.and_then(|flange| flange.position.as_ref()) {
+        Some(BendPosition::MaterialInside) => Some(
+            "flangeAlignment OUTER is read as the outer face of the flange on the selected edge (ONSHAPE-4440)",
+        ),
+        Some(BendPosition::MaterialOutside) => Some(
+            "flangeAlignment INNER is read as the inner face of the flange on the selected edge (ONSHAPE-4440)",
+        ),
+        _ => None,
+    };
+    let datum = flange
+        .is_some_and(|flange| flange.height_datum.is_some())
+        .then_some(
+            "the distance of a right-angle flange is read from the intersection of the outer faces (ONSHAPE-4440)",
+        );
+    face.into_iter().chain(datum)
 }
 
 pub(super) fn project<'a>(
@@ -116,15 +162,23 @@ pub(super) fn project<'a>(
             )?)
         }
         Some("sheetMetalFlange") => {
-            if source.tag("limitType") != Some("BLIND")
-                || source.tag("angleControlType") != Some("BEND_ANGLE")
-                || required_flag(source, "isPartialFlange")?
-            {
-                return Err("sheetMetalFlange requires a blind full-edge bend-angle form".into());
+            if source.tag("limitType") != Some("BLIND") {
+                return Err(
+                    "limitType: flange termination target and offset are unresolved".into(),
+                );
+            }
+            if source.tag("angleControlType") != Some("BEND_ANGLE") {
+                return Err("angleControlType: flange angle reference is unresolved".into());
+            }
+            if source.flag("isPartialFlange")? {
+                return Err(
+                    "isPartialFlange: bounding entities cannot be stated as stored edge setbacks"
+                        .into(),
+                );
             }
             let position = flange_position(source.tag("flangeAlignment"))?;
             let input = context.state(source);
-            let ids = picks::ids(source, "edges")?;
+            let ids = picks::references(source, "edges")?;
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
             let reverse = required_flag(source, "oppositeDirection")?;
@@ -136,6 +190,10 @@ pub(super) fn project<'a>(
                 reverse,
             )?;
 
+            let bend = source.quantity("bendAngle", Some)?;
+            let height_datum = ((bend - std::f64::consts::FRAC_PI_2).abs()
+                <= RIGHT_ANGLE_TOLERANCE)
+                .then_some(HeightDatum::OuterSharp);
             let radius = if required_flag(source, "useDefaultRadius")? {
                 Some(bound(
                     context.owned(
@@ -163,14 +221,14 @@ pub(super) fn project<'a>(
                     relief: None,
                 },
                 rule: rule_id.clone(),
-                height_datum: None,
+                height_datum,
                 position: Some(position),
                 outline: None,
             })
         }
         Some("sheetMetalHem") => {
             let input = context.state(source);
-            let ids = picks::ids(source, "edges")?;
+            let ids = picks::references(source, "edges")?;
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
             let form = hem_form(source, shared)?;
@@ -216,8 +274,12 @@ fn corner_break(
     source.usage.account(&["allowEdgeOverflow", "keepEdges"]);
     let (shape, size) = match source.tag("blendType") {
         Some("FILLET") => {
-            if source.tag("crossSection") != Some("CIRCULAR")
-                || source.tag("blendControlType") != Some("RADIUS")
+            if source
+                .tag("crossSection")
+                .is_some_and(|value| value != "CIRCULAR")
+                || source
+                    .tag("blendControlType")
+                    .is_some_and(|value| value != "RADIUS")
             {
                 return Err("a filleted corner break requires a circular radius form".into());
             }
@@ -292,8 +354,8 @@ fn unfold(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<SheetMetalK
 
 fn flange_position(value: Option<&str>) -> Reading<BendPosition> {
     match value {
-        Some("INNER") => Ok(BendPosition::MaterialInside),
-        Some("OUTER") => Ok(BendPosition::MaterialOutside),
+        Some("INNER") => Ok(BendPosition::MaterialOutside),
+        Some("OUTER") => Ok(BendPosition::MaterialInside),
         Some("BEND") => Ok(BendPosition::AtEdge),
         Some("MIDDLE") => Ok(BendPosition::TangentToSide),
         _ => Err("flangeAlignment has no exact bend placement".into()),
@@ -315,11 +377,11 @@ mod tests {
     fn flange_alignment_forms() {
         assert_eq!(
             flange_position(Some("INNER")).unwrap(),
-            BendPosition::MaterialInside
+            BendPosition::MaterialOutside
         );
         assert_eq!(
             flange_position(Some("OUTER")).unwrap(),
-            BendPosition::MaterialOutside
+            BendPosition::MaterialInside
         );
         assert_eq!(flange_position(Some("BEND")).unwrap(), BendPosition::AtEdge);
         assert_eq!(
@@ -478,7 +540,18 @@ fn shared_bend(source: &Source<'_>) -> BendSpec {
             .ok()
             .map(|v| bound(owned(source, "Radius"), v)),
         radius_side: Some(RadiusSide::Inside),
-        relief: None,
+        relief: match source.peek_tag("defaultBendReliefStyle") {
+            Some("OBROUND") => {
+                source.usage.account(&["defaultBendReliefStyle"]);
+                Some(Relief {
+                    shape: Some(ReliefShape::Obround),
+                    width: None,
+                    width_ratio: None,
+                    depth: None,
+                })
+            }
+            _ => None,
+        },
     }
 }
 
@@ -486,6 +559,9 @@ pub(in crate::reader::design) fn rule(
     source: &Source<'_>,
     scope: cadmpeg_ir::ids::ProductDefinitionId,
 ) -> Reading<SheetMetalRule> {
+    if source.peek_tag("bendCalculationType") == Some("K_FACTOR") {
+        source.usage.account(&["bendCalculationType"]);
+    }
     Ok(SheetMetalRule {
         id: rule_id(source)?,
         scope,
@@ -611,6 +687,7 @@ mod shared_tests {
     fn shared_rule_and_minimal_hem_gaps() {
         let record = json!({"featureType":"sheetMetalStart", "parameters":[
             {"parameterId":"radius", "expression":"2 mm"},
+            {"parameterId":"defaultBendReliefStyle", "value":"OBROUND"},
             {"parameterId":"thickness", "expression":"1 mm"},
             {"parameterId":"kFactor", "expression":"0.4"},
             {"parameterId":"minimalClearance", "expression":"0.5 mm"}
@@ -628,6 +705,15 @@ mod shared_tests {
                 .unwrap();
         let defaults = rule(&source, scope.clone()).unwrap();
         assert_eq!(defaults.scope, scope);
+        assert_eq!(
+            defaults.bend.relief,
+            Some(super::Relief {
+                shape: Some(super::ReliefShape::Obround),
+                width: None,
+                width_ratio: None,
+                depth: None,
+            })
+        );
         assert_eq!(
             defaults.bend.radius,
             Some(bound(None, NonNegativeLength::new(2.0).unwrap()))
