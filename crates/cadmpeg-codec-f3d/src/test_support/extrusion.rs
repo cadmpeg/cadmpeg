@@ -80,6 +80,7 @@ pub(crate) fn extrusion(
         profile,
         inferred: false,
         travel,
+        absent_curves: None,
         properties: BTreeMap::new(),
     }
 }

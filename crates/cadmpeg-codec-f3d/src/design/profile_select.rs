@@ -150,6 +150,7 @@ impl<'a> ExtrudeFastIndex<'a> {
     }
 }
 
+pub(crate) mod absent_curves;
 mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
@@ -611,6 +612,7 @@ fn bind_one_extrude_profile_selection_indexed(
         profile,
         inferred,
         travel,
+        absent_curves,
         properties,
     } = extrusion;
     let assumptions = resolution.profile_work.assumptions();
@@ -618,6 +620,8 @@ fn bind_one_extrude_profile_selection_indexed(
     let travel = &*travel;
     let cut = travel.operation == DesignExtrudeOperation::Cut;
     let is_to_termination = travel.sides.limited();
+    let absent_curves = absent_curves.as_ref();
+    let charged_from = losses.len();
     {
         let mut to_distance_info = None;
         let mut historical_face_sketch_info: Option<(String, String)> = None;
@@ -626,6 +630,8 @@ fn bind_one_extrude_profile_selection_indexed(
         // A same-sketch profile group whose bind-time loss was deferred stays
         // unresolved unless its regions compose below.
         let mut unresolved_profile_group = false;
+        // Whether the profile holds the curves that replace the absent ones.
+        let mut absent_curves_read = false;
         let mut planar_source = None;
         // Whether the stored rings contradict the regions of the transition.
         let mut transition_refused = false;
@@ -812,6 +818,21 @@ fn bind_one_extrude_profile_selection_indexed(
                                 }
                                 break 'feature_edit;
                             }
+                        }
+                    }
+                    if matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))) {
+                        if let Some(current) = absent_curves::current_profile(
+                            feature_id,
+                            scope,
+                            absent_curves,
+                            curve_resolution,
+                            scoped_resolution,
+                        )? {
+                            *profile = ProfileRef::Planar(current.selected);
+                            *inferred |= current.assumed.is_some();
+                            absent_curves_read = true;
+                            losses.extend(current.assumed);
+                            break 'feature_edit;
                         }
                     }
                     // A group whose first region is the union of its further
@@ -1222,6 +1243,21 @@ fn bind_one_extrude_profile_selection_indexed(
                         unresolved_region_operand = Some(operand);
                     }
                 }
+                if unresolved_region_operand.is_some() {
+                    if let Some(current) = absent_curves::current_profile(
+                        feature_id,
+                        scope,
+                        absent_curves,
+                        curve_resolution,
+                        scoped_resolution,
+                    )? {
+                        *profile = ProfileRef::Planar(current.selected);
+                        *inferred |= current.assumed.is_some();
+                        absent_curves_read = true;
+                        losses.extend(current.assumed);
+                        break 'feature_edit;
+                    }
+                }
                 if !matching_groups.is_empty() {
                     let inferred_before = scoped_resolution.profile_work.inferred_counts();
                     let assumed_before = scoped_resolution.profile_work.assumed_flags();
@@ -1285,19 +1321,25 @@ fn bind_one_extrude_profile_selection_indexed(
                             _ if use_merged => Checked::Agrees,
                             _ => Checked::Refused,
                         };
+                        let lost = absent_curves.map_or_else(String::new, |absent| {
+                            format!(
+                                " Its Sketch does not hold the stored curves {:?}.",
+                                absent.identities
+                            )
+                        });
                         let shown = match checked {
                             Checked::Agrees => Some(merged),
                             Checked::Assumed(assumed) => {
                                 *inferred = true;
                                 transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
-                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; no stored ring contradicts them, and not every stored ring closes with its stored pieces."
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; no stored ring contradicts them, and not every stored ring closes with its stored pieces.{lost}"
                                 )));
                                 Some(ProfileRef::Planar(assumed))
                             }
                             Checked::Unread => {
                                 *inferred = true;
                                 transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
-                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; the reading of its stored rings reached a work cap, so they are not compared."
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; the reading of its stored rings reached a work cap, so they are not compared.{lost}"
                                 )));
                                 Some(merged)
                             }
@@ -1610,6 +1652,34 @@ fn bind_one_extrude_profile_selection_indexed(
                     )),
                 );
             }
+        }
+        if let Some(absent) = absent_curves.filter(|_| {
+            !absent_curves_read
+                && matches!(
+                    &*profile,
+                    ProfileRef::Planar(
+                        PlanarProfileRef::Sketch(_)
+                            | PlanarProfileRef::SketchRegions { .. }
+                            | PlanarProfileRef::SketchProfiles { .. }
+                    )
+                )
+                && !losses[charged_from..].iter().any(|loss| {
+                    [
+                        crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale,
+                        crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed,
+                        crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost,
+                    ]
+                    .iter()
+                    .any(|code| loss.code == code.kind())
+                })
+        }) {
+            *inferred = true;
+            losses.push(
+                crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
+                    "Feature {feature_id} reads its profile without the curves {:?} of its stored selection, which its Sketch does not hold.",
+                    absent.identities
+                )),
+            );
         }
         if let Some(reason) = native_profile_reason(
             profile,
