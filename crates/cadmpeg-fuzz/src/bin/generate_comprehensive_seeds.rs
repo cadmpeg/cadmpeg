@@ -93,8 +93,11 @@ fn generate_sldprt_seeds() -> Result<(), SeedError> {
 
 mod sldprt {
     use cadmpeg_fuzz::seeds::sldprt::{
-        be16, be32, bef64, bridge, coedge, edge_use, loop_head, make_block, outer_header,
-        parasolid_with_body, plane_carrier, sldprt_with_body, triangle_body, vertex_use,
+        edge_use, make_block, outer_header, parasolid_with_body, sldprt_with_body, triangle_body,
+        vertex_use,
+    };
+    use cadmpeg_parasolid::test_support::parasolid::{
+        be16, be32, bef64, bridge, bridge_owned, coedge, line_carrier, loop_head, plane_carrier,
         world_point,
     };
 
@@ -170,26 +173,6 @@ mod sldprt {
             &parasolid_with_body("deltas body", "SCH_SW_33103_11000", &[])?,
         )?);
         Ok(f)
-    }
-
-    fn line_carrier(attr: u16, point: [f64; 3], dir: [f64; 3]) -> Vec<u8> {
-        let mut b = vec![0x00, 0x1e];
-        be16(&mut b, attr);
-        be32(&mut b, 0);
-        for _ in 0..5 {
-            be16(&mut b, 0);
-        }
-        b.push(0x2b);
-        for v in point.into_iter().chain(dir) {
-            bef64(&mut b, v);
-        }
-        b
-    }
-
-    fn bridge_owned(attr: u16, loop_attr: u16, surface_attr: u16, owner: u16) -> Vec<u8> {
-        let mut b = bridge(attr, loop_attr, surface_attr);
-        b[8..10].copy_from_slice(&owner.to_be_bytes());
-        b
     }
 
     fn entity51(flags: u32, attr: u16, disc: u16, slots: &[u16]) -> Vec<u8> {
