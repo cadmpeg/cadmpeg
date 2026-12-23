@@ -79,6 +79,8 @@ pub(crate) enum SolidEdgeLossCode {
     SketchDeletedMemberAssumed,
     SketchPatternProfileAssumed,
     SketchPatternLinkNotTransferred,
+    SketchCurrentMemberAssumed,
+    SketchSharedCurveLinkNotTransferred,
     FeatureExtentUnread,
     FeatureRevolveSenseAssumed,
     FeatureProfileSideAssumed,
@@ -571,6 +573,10 @@ impl SolidEdgeLossCode {
                 "sketch.deleted-member-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchCurrentMemberAssumed => (
+                "sketch.current-member-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SketchArcDirectionAssumed => (
                 "sketch.arc-direction-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -585,6 +591,10 @@ impl SolidEdgeLossCode {
             ),
             Self::SketchPatternLinkNotTransferred => (
                 "sketch.pattern-link-not-transferred",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchSharedCurveLinkNotTransferred => (
+                "sketch.shared-curve-link-not-transferred",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::SketchStandaloneAssumed => {

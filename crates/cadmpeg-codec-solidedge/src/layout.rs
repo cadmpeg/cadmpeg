@@ -220,6 +220,31 @@ pub(crate) mod profile_2d {
     pub(crate) const FIRST_MEMBER: usize = 12;
 }
 
+/// Byte offsets for the `profile_2d_current_members` record.
+///
+/// Spec §5.1. Record length 25 B.
+///
+/// ```text
+/// Offsets are relative to the end of the first member table.
+/// ```
+pub(crate) mod profile_2d_current_members {
+    /// Offset of `marker` (`u8`). Spec §5.1.
+    pub(crate) const MARKER: usize = 0;
+    /// Stated value of `marker` (`u8`). Spec §5.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `class` (`bytes[16]`). Spec §5.1.
+    pub(crate) const CLASS: usize = 1;
+    /// Stated value of `class` (`bytes[16]`). Spec §5.1.
+    pub(crate) const CLASS_VALUE: [u8; 16] = [
+        0x50, 0x6d, 0xf6, 0x44, 0xd1, 0x4d, 0xce, 0x11, 0xbf, 0x4e, 0x08, 0x00, 0x36, 0x01, 0xc7,
+        0x2a,
+    ];
+    /// Offset of `count` (`u32`, little-endian). Spec §5.1.
+    pub(crate) const COUNT: usize = 17;
+    /// Offset of `first_member` (`u32`, little-endian). Spec §5.1.
+    pub(crate) const FIRST_MEMBER: usize = 21;
+}
+
 /// Byte offsets for the `line_2d` record.
 ///
 /// Spec §5.2. Record length 42 B.
