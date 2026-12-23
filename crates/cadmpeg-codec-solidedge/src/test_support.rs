@@ -372,6 +372,8 @@ pub(crate) enum Feature<'a> {
         valid_source: bool,
         linked: bool,
         suppressed: bool,
+        /// Declare the source and site classes under their older names.
+        older_classes: bool,
     },
     /// A `CLSID_JMPart` with this function name and state word.
     PartState(&'a str, u32),
@@ -444,15 +446,16 @@ pub(crate) fn feature_document_streams(
                 valid_source,
                 linked,
                 suppressed,
+                older_classes,
             } => {
                 let mut body = part_body_state("JMPartCopyFunction", u32::from(*suppressed) * 0x10);
                 let end = body.len();
                 body.resize(end + crate::layout::part_copy::SECOND_SOURCE + 4, 0);
                 let source_id = 1000 + id * 10;
-                classes.push(if *valid_source {
-                    "CLSID_JMPartReference"
-                } else {
-                    "OtherObject"
+                classes.push(match (*valid_source, *older_classes) {
+                    (true, false) => "CLSID_JMPartReference",
+                    (true, true) => "JMPartReference Object",
+                    (false, _) => "OtherObject",
                 });
                 objects.push(Object {
                     id: source_id,
@@ -470,7 +473,11 @@ pub(crate) fn feature_document_streams(
                     let source = objects.last_mut().unwrap();
                     source.body.resize(24, 0);
                     source.body[20..24].copy_from_slice(&4000_u32.to_le_bytes());
-                    classes.push("CLSID_JSite");
+                    classes.push(if *older_classes {
+                        "JSite"
+                    } else {
+                        "CLSID_JSite"
+                    });
                     objects.push(Object {
                         id: 4000,
                         form: u16::try_from(classes.len() - 1).unwrap(),
@@ -548,6 +555,7 @@ pub(crate) fn feature_document_streams(
     if features
         .iter()
         .any(|f| matches!(f, Feature::PartCopy { linked: true, .. }))
+        && !extra.iter().any(|(name, _)| *name == "JSite4000/\u{1}Ole")
     {
         streams.push((
             "JSite4000/\u{1}Ole",
@@ -1655,8 +1663,8 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 mod partitions;
 pub(crate) use partitions::{
     body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
-    intersection_ring_partition, intersection_swept_support_partition, role_partition,
-    role_partition_with_identifier, solid_regions_with_void_shell_partition,
+    intersection_ring_partition, intersection_swept_support_partition, older_body_entry,
+    role_partition, role_partition_with_identifier, solid_regions_with_void_shell_partition,
     solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
     two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
     wire_members_partition,
