@@ -37,12 +37,13 @@ use crate::families::b2::records::{
     b2_sphere_geometry, b2_spheres_from_records, b2_tori_from_records, b2_torus_geometry,
 };
 use crate::families::consolidated::allocation::AllocationJournal;
+use crate::families::consolidated::owner_closure::surface_carrier as owner_surface_carrier;
 use crate::families::standard::records::{
     standard_face_bounds, AnalyticSurfaceKind, StandardSurfaceRecord,
 };
 use crate::layout::b2_axis_mask_cylinder_header as axis_mask_cyl_hdr;
 use crate::layout::b2_unbounded_bitmask_plane_header as unbounded_plane_hdr;
-use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
+use crate::wire::bytes::{allocation_reference, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
 use super::rolling_ball_patch::{fit_edge_with_error_seeded, pcurve_seed_knots};
@@ -701,7 +702,7 @@ pub(super) fn unwrap_surface_alias_record<'a>(
             }
             _ => return Some((carrier_index, carrier, depth)),
         };
-        let inner = resolve_ref(journal, carrier_index, inner_ref)?;
+        let inner = journal.resolve_reference(carrier_index, inner_ref)?;
         let next_index = journal.index(inner.source_index(), inner.source_range().start)?;
         carrier = inner;
         carrier_index = next_index;
@@ -755,7 +756,7 @@ impl<'a> CarrierResolver<'a> {
                 let Some(inner_ref) = allocation_reference(&payload, &mut at) else {
                     return Ok(None);
                 };
-                let Some(inner) = resolve_ref(self.journal, carrier_index, inner_ref) else {
+                let Some(inner) = self.journal.resolve_reference(carrier_index, inner_ref) else {
                     return Ok(None);
                 };
                 self.resolve_journal_surface(carrier_index, inner, refusal, depth + 1)
@@ -771,7 +772,7 @@ impl<'a> CarrierResolver<'a> {
                 let Some(inner_ref) = allocation_reference(&payload, &mut at) else {
                     return Ok(None);
                 };
-                let Some(inner) = resolve_ref(self.journal, carrier_index, inner_ref) else {
+                let Some(inner) = self.journal.resolve_reference(carrier_index, inner_ref) else {
                     return Ok(None);
                 };
                 self.resolve_journal_surface(carrier_index, inner, refusal, depth + 1)
@@ -787,7 +788,7 @@ impl<'a> CarrierResolver<'a> {
                 let Some(inner_ref) = allocation_reference(&payload, &mut at) else {
                     return Ok(None);
                 };
-                let Some(inner) = resolve_ref(self.journal, carrier_index, inner_ref) else {
+                let Some(inner) = self.journal.resolve_reference(carrier_index, inner_ref) else {
                     return Ok(None);
                 };
                 self.resolve_journal_surface(carrier_index, inner, refusal, depth + 1)
@@ -970,7 +971,7 @@ impl<'a> CarrierResolver<'a> {
                         let mut at = 1;
                         if let Some(target_ref) = allocation_reference(&payload, &mut at) {
                             if let Some(target) =
-                                resolve_ref(self.journal, carrier_index, target_ref)
+                                self.journal.resolve_reference(carrier_index, target_ref)
                             {
                                 if let Some(solved) = self.resolve_surface_and_chart(
                                     carrier_index,
@@ -1047,8 +1048,8 @@ impl<'a> CarrierResolver<'a> {
             let Some(support_ref) = allocation_reference(&payload, &mut at) else {
                 return Ok(None);
             };
-            let support_record = resolve_ref(self.journal, carrier_index, support_ref);
-            if let Some(result_record) = resolve_ref(self.journal, carrier_index, result_ref) {
+            let support_record = self.journal.resolve_reference(carrier_index, support_ref);
+            if let Some(result_record) = self.journal.resolve_reference(carrier_index, result_ref) {
                 let distinct_from_support = support_record.is_none_or(|s| {
                     (result_record.source_index(), result_record.byte_offset())
                         != (s.source_index(), s.byte_offset())
@@ -1077,7 +1078,7 @@ impl<'a> CarrierResolver<'a> {
             };
             base
         };
-        let Some(base_record) = resolve_ref(self.journal, carrier_index, base_ref) else {
+        let Some(base_record) = self.journal.resolve_reference(carrier_index, base_ref) else {
             return Ok(None);
         };
         let (distance, u_range, v_range) =
@@ -1186,7 +1187,8 @@ impl<'a> CarrierResolver<'a> {
         if !matches!(tail, [0x05, 0x05] | [0x01 | 0x05, 0x29]) {
             return Ok(None);
         }
-        let Some(directrix_record) = resolve_ref(self.journal, carrier_index, directrix_ref) else {
+        let Some(directrix_record) = self.journal.resolve_reference(carrier_index, directrix_ref)
+        else {
             return Ok(None);
         };
         let Some(directrix_index) = self.journal.index(
@@ -1231,7 +1233,7 @@ impl<'a> CarrierResolver<'a> {
                     return Ok(None);
                 }
             }
-            let Some(target) = resolve_ref(self.journal, directrix_index, cref) else {
+            let Some(target) = self.journal.resolve_reference(directrix_index, cref) else {
                 return Ok(None);
             };
             let Some(target_index) = self
@@ -1395,7 +1397,8 @@ impl<'a> CarrierResolver<'a> {
         {
             return Ok(None);
         }
-        let Some(profile_record) = resolve_ref(self.journal, carrier_index, profile_ref) else {
+        let Some(profile_record) = self.journal.resolve_reference(carrier_index, profile_ref)
+        else {
             return Ok(None);
         };
         let Some(profile_index) = self.journal.index(
@@ -1454,7 +1457,7 @@ impl<'a> CarrierResolver<'a> {
                             Parsed24Range::Absent => None,
                             Parsed24Range::Invalid => return Ok(None),
                         };
-                        let Some(target) = resolve_ref(self.journal, curve_index, cref) else {
+                        let Some(target) = self.journal.resolve_reference(curve_index, cref) else {
                             return Ok(None);
                         };
                         let Some(target_index) = self
@@ -1507,7 +1510,7 @@ impl<'a> CarrierResolver<'a> {
                 else {
                     return Ok(None);
                 };
-                let Some(support_record) = resolve_ref(self.journal, curve_index, support_ref)
+                let Some(support_record) = self.journal.resolve_reference(curve_index, support_ref)
                 else {
                     return Ok(None);
                 };
@@ -1539,7 +1542,7 @@ impl<'a> CarrierResolver<'a> {
                             let mut at = 0;
                             allocation_reference(&payload, &mut at)
                         })
-                        .and_then(|sref| resolve_ref(self.journal, curve_index, sref))
+                        .and_then(|sref| self.journal.resolve_reference(curve_index, sref))
                         .or_else(|| {
                             self.journal
                                 .resolve_weighted_distance(curve_index, jet.support_id)
@@ -1582,7 +1585,8 @@ impl<'a> CarrierResolver<'a> {
                     else {
                         return Ok(None);
                     };
-                    let Some(support_record) = resolve_ref(self.journal, curve_index, support_ref)
+                    let Some(support_record) =
+                        self.journal.resolve_reference(curve_index, support_ref)
                     else {
                         return Ok(None);
                     };
@@ -1613,7 +1617,7 @@ impl<'a> CarrierResolver<'a> {
                 let Some(support_ref) = allocation_reference(&payload, &mut at) else {
                     return Ok(None);
                 };
-                let Some(support_record) = resolve_ref(self.journal, curve_index, support_ref)
+                let Some(support_record) = self.journal.resolve_reference(curve_index, support_ref)
                 else {
                     return Ok(None);
                 };
@@ -2787,7 +2791,7 @@ fn resolve_b2_plane<'a>(
                 let payload = carrier.payload_bytes(data, sources)?;
                 let mut at = usize::from(payload.first() == Some(&0x81));
                 let inner_ref = allocation_reference(&payload, &mut at)?;
-                carrier = resolve_ref(journal, carrier_index, inner_ref)?;
+                carrier = journal.resolve_reference(carrier_index, inner_ref)?;
                 depth += 1;
             }
             (ConsolidatedFamily::B, 0x37 | 0x3b) => {
@@ -2799,7 +2803,7 @@ fn resolve_b2_plane<'a>(
                 }
                 let mut at = 1;
                 let inner_ref = allocation_reference(&payload, &mut at)?;
-                carrier = resolve_ref(journal, carrier_index, inner_ref)?;
+                carrier = journal.resolve_reference(carrier_index, inner_ref)?;
                 depth += 1;
             }
             (ConsolidatedFamily::B, 0x38) => {
@@ -2811,7 +2815,7 @@ fn resolve_b2_plane<'a>(
                 }
                 let mut at = 1;
                 let inner_ref = allocation_reference(&payload, &mut at)?;
-                carrier = resolve_ref(journal, carrier_index, inner_ref)?;
+                carrier = journal.resolve_reference(carrier_index, inner_ref)?;
                 depth += 1;
             }
             _ => break,
@@ -2828,7 +2832,7 @@ fn resolve_b2_plane<'a>(
             if payload.first() == Some(&0x82) {
                 let mut at = 1;
                 if let Some(target_ref) = allocation_reference(&payload, &mut at) {
-                    if let Some(target) = resolve_ref(journal, carrier_index, target_ref) {
+                    if let Some(target) = journal.resolve_reference(carrier_index, target_ref) {
                         if let Some(plane) = resolve_b2_plane(
                             data,
                             sources,
@@ -2847,8 +2851,8 @@ fn resolve_b2_plane<'a>(
             let base_ref = if carrier.class() == 0x30 {
                 let result_ref = allocation_reference(&payload, &mut at)?;
                 let support_ref = allocation_reference(&payload, &mut at)?;
-                let support_record = resolve_ref(journal, carrier_index, support_ref);
-                if let Some(result_record) = resolve_ref(journal, carrier_index, result_ref) {
+                let support_record = journal.resolve_reference(carrier_index, support_ref);
+                if let Some(result_record) = journal.resolve_reference(carrier_index, result_ref) {
                     let distinct_from_support = support_record.is_none_or(|s| {
                         (result_record.source_index(), result_record.byte_offset())
                             != (s.source_index(), s.byte_offset())
@@ -2874,7 +2878,7 @@ fn resolve_b2_plane<'a>(
             } else {
                 allocation_reference(&payload, &mut at)?
             };
-            let base = resolve_ref(journal, carrier_index, base_ref)?;
+            let base = journal.resolve_reference(carrier_index, base_ref)?;
             let distance = if let Some(parsed) = b2_offsets.get(&carrier.byte_offset()) {
                 parsed.distance.get()
             } else {
@@ -4120,26 +4124,11 @@ struct Unique5fCarriers<'a> {
 }
 
 fn is_journal_surface_carrier(record: &ConsolidatedRecord) -> bool {
-    matches!(
-        (record.family(), record.class()),
-        (ConsolidatedFamily::A, 0x32 | 0x34)
-            | (
-                ConsolidatedFamily::B,
-                0x27 | 0x28
-                    | 0x29
-                    | 0x2a
-                    | 0x2b
-                    | 0x2c
-                    | 0x2d
-                    | 0x2e
-                    | 0x30
-                    | 0x31
-                    | 0x37
-                    | 0x38
-                    | 0x39
-                    | 0x3b
-            )
-    )
+    owner_surface_carrier(record)
+        || matches!(
+            (record.family(), record.class()),
+            (ConsolidatedFamily::B, 0x38 | 0x39 | 0x3b)
+        )
 }
 
 fn validate_counted_5f_carrier<'a>(
@@ -4162,13 +4151,13 @@ fn validate_counted_5f_carrier<'a>(
     if !matches!(payload.get(at..), Some([0x03 | 0x05])) {
         return None;
     }
-    let carrier = resolve_ref(journal, face_index, carrier_ref)?;
+    let carrier = journal.resolve_reference(face_index, carrier_ref)?;
     if !is_journal_surface_carrier(carrier) {
         return None;
     }
     let mut seen_owners = HashSet::with_capacity(owner_refs.len());
     for owner_ref in owner_refs {
-        let owner_record = resolve_ref(journal, face_index, owner_ref)?;
+        let owner_record = journal.resolve_reference(face_index, owner_ref)?;
         if owner_record.family() != ConsolidatedFamily::B || owner_record.class() != 0x62 {
             return None;
         }
@@ -4189,7 +4178,7 @@ fn validate_counted_5f_carrier<'a>(
             value: owner_refs[support_slot].0,
             encoding: owner_refs[support_slot].1,
         };
-        if resolve_ref(journal, owner_index, final_ref) != Some(carrier) {
+        if journal.resolve_reference(owner_index, final_ref) != Some(carrier) {
             return None;
         }
         for &(rep_val, rep_enc) in owner_refs[..support_slot].iter().step_by(2) {
@@ -4197,7 +4186,7 @@ fn validate_counted_5f_carrier<'a>(
                 value: rep_val,
                 encoding: rep_enc,
             };
-            let rep = resolve_ref(journal, owner_index, rep_ref)?;
+            let rep = journal.resolve_reference(owner_index, rep_ref)?;
             if !matches!(
                 (rep.family(), rep.class()),
                 (ConsolidatedFamily::A, 0x20 | 0x21)
@@ -4209,7 +4198,7 @@ fn validate_counted_5f_carrier<'a>(
             let rep_payload = rep.payload_bytes(data, sources)?;
             let mut rep_at = 0;
             let rep_support_ref = allocation_reference(&rep_payload, &mut rep_at)?;
-            if resolve_ref(journal, rep_index, rep_support_ref) != Some(carrier) {
+            if journal.resolve_reference(rep_index, rep_support_ref) != Some(carrier) {
                 return None;
             }
         }
@@ -4218,7 +4207,7 @@ fn validate_counted_5f_carrier<'a>(
                 value: edge_val,
                 encoding: edge_enc,
             };
-            let edge = resolve_ref(journal, owner_index, edge_ref)?;
+            let edge = journal.resolve_reference(owner_index, edge_ref)?;
             if edge.family() != ConsolidatedFamily::B || edge.class() != 0x5e {
                 return None;
             }
@@ -4273,31 +4262,6 @@ fn unique_5f_carriers<'a>(
     }
 }
 
-pub(in crate::families) fn resolve_ref<'a>(
-    journal: &AllocationJournal<'a>,
-    origin: usize,
-    reference: AllocationReference,
-) -> Option<&'a ConsolidatedRecord> {
-    match reference.encoding {
-        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            journal.resolve_weighted_distance(origin, reference.value)
-        }
-        AllocationReferenceEncoding::OwnedChild => {
-            journal.resolve_owned_child(origin, reference.value)
-        }
-        AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => journal.resolve_address(
-            origin,
-            journal
-                .address(origin)?
-                .checked_add(u64::from(reference.value))?
-                .checked_add(1)?,
-        ),
-        AllocationReferenceEncoding::Selector2 => None,
-    }
-}
-
 fn source_carrier_tag(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Option<u64> {
     let source = source?;
     u64::from_str_radix(source.object_id.as_str().strip_prefix("cgm-carrier:")?, 16).ok()
@@ -4306,6 +4270,8 @@ fn source_carrier_tag(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_b2::{b2_frame, uv_line_payload};
+    use crate::wire::bytes::AllocationReferenceEncoding;
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
 
     #[test]
@@ -4362,14 +4328,7 @@ mod tests {
             payload.extend_from_slice(&(f64::from(i)).to_le_bytes());
             payload.extend_from_slice(&(f64::from(i) * 2.0).to_le_bytes());
         }
-        let mut frame = vec![
-            0xb2,
-            0x03,
-            0x21,
-            u8::try_from(payload.len()).expect("payload length fits in u8"),
-            0x05,
-        ];
-        frame.extend_from_slice(&payload);
+        let frame = b2_frame(0x21, 0x05, &payload);
         let records = crate::wire::records::consolidated_records(&frame);
         assert_eq!(records.len(), 1);
         let (support_ref, nurbs, range) =
@@ -4396,8 +4355,7 @@ mod tests {
         for v in [0.0_f64, 1.0, 0.0, 1.0] {
             p30.extend_from_slice(&v.to_le_bytes());
         }
-        stream_no_cache.extend([0xb2, 0x03, 0x30, u8::try_from(p30.len()).unwrap(), 0x05]);
-        stream_no_cache.extend_from_slice(&p30);
+        stream_no_cache.extend(b2_frame(0x30, 0x05, &p30));
         let recs1 = crate::wire::records::consolidated_records(&stream_no_cache);
         let journal1 = AllocationJournal::new(&recs1);
         let b2_planes1: HashMap<_, _> = b2_plane_carriers_from_records(&stream_no_cache, &recs1)
@@ -4428,21 +4386,13 @@ mod tests {
         for v in [0.0_f64, 1.0, 0.0, 1.0] {
             p30_with_cache.extend_from_slice(&v.to_le_bytes());
         }
-        stream_with_cache.extend([
-            0xb2,
-            0x03,
-            0x30,
-            u8::try_from(p30_with_cache.len()).unwrap(),
-            0x05,
-        ]);
-        stream_with_cache.extend_from_slice(&p30_with_cache);
+        stream_with_cache.extend(b2_frame(0x30, 0x05, &p30_with_cache));
         let mut p31 = vec![0x09]; // base=backward 2 (addr 1)
         p31.extend_from_slice(&5.0_f64.to_le_bytes());
         for v in [0.0_f64, 0.0, 1.0, 1.0] {
             p31.extend_from_slice(&v.to_le_bytes());
         }
-        stream_with_cache.extend([0xb2, 0x03, 0x31, u8::try_from(p31.len()).unwrap(), 0x05]);
-        stream_with_cache.extend_from_slice(&p31);
+        stream_with_cache.extend(b2_frame(0x31, 0x05, &p31));
         let recs2 = crate::wire::records::consolidated_records(&stream_with_cache);
         let journal2 = AllocationJournal::new(&recs2);
         let b2_planes2: HashMap<_, _> = b2_plane_carriers_from_records(&stream_with_cache, &recs2)
@@ -4635,14 +4585,7 @@ mod tests {
             payload.extend_from_slice(&v.to_le_bytes());
         }
         payload.extend_from_slice(&[0x00, 0x07]);
-        let mut frame = vec![
-            0xb2,
-            0x03,
-            0x16,
-            u8::try_from(payload.len()).expect("payload length fits in u8"),
-            0x05,
-        ];
-        frame.extend_from_slice(&payload);
+        let frame = b2_frame(0x16, 0x05, &payload);
         let records = crate::wire::records::consolidated_records(&frame);
         let mut refusal = crate::nurbs::LaneRefusals::new();
         let curve = super::decode_compact_nurbs_curve(&frame, &[], &records[0], &mut refusal)
@@ -4860,7 +4803,8 @@ mod tests {
             value: 0,
             encoding: AllocationReferenceEncoding::OwnedChild,
         };
-        let resolved = super::resolve_ref(&journal, 0, owned_ref)
+        let resolved = journal
+            .resolve_reference(0, owned_ref)
             .expect("OwnedChild(0) resolves ordinal child across non-0x05 header_token");
         assert_eq!(resolved.class(), 0x27);
         assert_eq!(resolved.byte_offset(), 6);
@@ -4892,14 +4836,7 @@ mod tests {
             payload.extend_from_slice(&v.to_le_bytes());
         }
         payload.extend_from_slice(&[0xfe, 0xff]);
-        let mut frame = vec![
-            0xb2,
-            0x03,
-            0x20,
-            u8::try_from(payload.len()).expect("payload length fits in u8"),
-            0x05,
-        ];
-        frame.extend_from_slice(&payload);
+        let frame = b2_frame(0x20, 0x05, &payload);
         let records = crate::wire::records::consolidated_records(&frame);
         let mut refusal = crate::nurbs::LaneRefusals::new();
         let (support_ref, _pcurve, range) =
@@ -4930,14 +4867,7 @@ mod tests {
             payload.extend_from_slice(&(f64::from(i)).to_le_bytes());
             payload.extend_from_slice(&(f64::from(i) * 0.5).to_le_bytes());
         }
-        let mut frame = vec![
-            0xb2,
-            0x03,
-            0x21,
-            u8::try_from(payload.len()).expect("payload length fits in u8"),
-            0x05,
-        ];
-        frame.extend_from_slice(&payload);
+        let frame = b2_frame(0x21, 0x05, &payload);
         let records = crate::wire::records::consolidated_records(&frame);
         let (support_ref, nurbs, range) =
             super::decode_u32_bspline_pcurve_payload(&payload).expect("0x21 explicit mults");
@@ -4949,51 +4879,60 @@ mod tests {
         assert!((range[1] - 2.0).abs() < TOL);
     }
 
+    /// Run `use_resolver` over `stream` with no sources and no indexed carriers.
+    fn with_resolver(
+        stream: &[u8],
+        use_resolver: impl for<'a> FnOnce(&CarrierResolver<'a>, &'a [ConsolidatedRecord]),
+    ) {
+        let records = crate::wire::records::consolidated_records(stream);
+        let journal = AllocationJournal::new(&records);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::service();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(stream, &arena, &policy)
+                .expect("test context");
+        let a5 = HashMap::new();
+        let planes = HashMap::new();
+        let cylinders = HashMap::new();
+        let cones = HashMap::new();
+        let spheres = HashMap::new();
+        let tori = HashMap::new();
+        let curves = HashMap::new();
+        let offsets = HashMap::new();
+        let jets = HashMap::new();
+        let resolver = CarrierResolver {
+            ctx: &ctx,
+            data: stream,
+            sources: &[],
+            journal: &journal,
+            a5_by_pos: &a5,
+            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
+            b2_planes: &planes,
+            b2_cylinders: &cylinders,
+            b2_cones: &cones,
+            b2_spheres: &spheres,
+            b2_tori: &tori,
+            b2_nurbs_curves: &curves,
+            b2_offsets: &offsets,
+            compact_jets: &jets,
+        };
+        use_resolver(&resolver, &records);
+    }
+
     #[test]
     fn unproven_0x25_dual_carrier_0x82_is_refused() {
         let mut dpl = vec![0x82, 0x05, 0x05, 0x0a, 0x05, 0x00];
         for v in [0.0_f64, 1.0, 0.01, 0.0, 1.0] {
             dpl.extend_from_slice(&v.to_le_bytes());
         }
-        let mut stream = vec![0xb2, 0x03, 0x25, u8::try_from(dpl.len()).unwrap(), 0x05];
-        stream.extend_from_slice(&dpl);
-        let records = crate::wire::records::consolidated_records(&stream);
-        let journal = AllocationJournal::new(&records);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
-                .expect("test context");
-        let empty_a5 = HashMap::new();
-        let empty_planes = HashMap::new();
-        let empty_cyl = HashMap::new();
-        let empty_cone = HashMap::new();
-        let empty_sph = HashMap::new();
-        let empty_tor = HashMap::new();
-        let empty_curves = HashMap::new();
-        let empty_offsets = HashMap::new();
-        let empty_jets = HashMap::new();
-        let resolver = CarrierResolver {
-            ctx: &ctx,
-            data: &stream,
-            sources: &[],
-            journal: &journal,
-            a5_by_pos: &empty_a5,
-            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
-            b2_cylinders: &empty_cyl,
-            b2_cones: &empty_cone,
-            b2_spheres: &empty_sph,
-            b2_tori: &empty_tor,
-            b2_nurbs_curves: &empty_curves,
-            b2_offsets: &empty_offsets,
-            compact_jets: &empty_jets,
-        };
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        assert!(resolver
-            .decode_3d_curve(0, &records[0], None, &mut refusal, 0)
-            .expect("no resource error")
-            .is_none());
+        let stream = b2_frame(0x25, 0x05, &dpl);
+        with_resolver(&stream, |resolver, records| {
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            assert!(resolver
+                .decode_3d_curve(0, &records[0], None, &mut refusal, 0)
+                .expect("no resource error")
+                .is_none());
+        });
     }
 
     #[test]
@@ -5296,26 +5235,6 @@ mod tests {
         assert!(super::collect_compact_jets(&mismatched_frame, &mismatched_records).is_empty());
     }
 
-    fn b2_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
-        let mut out = vec![
-            0xb2,
-            0x03,
-            class,
-            u8::try_from(payload.len()).unwrap(),
-            token,
-        ];
-        out.extend_from_slice(payload);
-        out
-    }
-
-    fn uv_line_payload(support_ref: u8) -> Vec<u8> {
-        let mut out = vec![support_ref, 0x00, 0x00];
-        for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        out
-    }
-
     #[test]
     fn bind_journal_standard_surfaces_skips_compact_5f_nodes_and_requires_owner_closure() {
         use cadmpeg_ir::document::CadIr;
@@ -5497,43 +5416,13 @@ mod tests {
         frame.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
         frame.push(0x05);
         frame.extend_from_slice(&payload);
-        let records = crate::wire::records::consolidated_records(&frame);
-        let journal = AllocationJournal::new(&records);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&frame, &arena, &policy)
-                .expect("ctx");
-        let empty_a5 = HashMap::new();
-        let empty_planes = HashMap::new();
-        let empty_cyl = HashMap::new();
-        let empty_cone = HashMap::new();
-        let empty_sph = HashMap::new();
-        let empty_tor = HashMap::new();
-        let empty_curves = HashMap::new();
-        let empty_offsets = HashMap::new();
-        let empty_jets = HashMap::new();
-        let resolver = CarrierResolver {
-            ctx: &ctx,
-            data: &frame,
-            sources: &[],
-            journal: &journal,
-            a5_by_pos: &empty_a5,
-            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
-            b2_cylinders: &empty_cyl,
-            b2_cones: &empty_cone,
-            b2_spheres: &empty_sph,
-            b2_tori: &empty_tor,
-            b2_nurbs_curves: &empty_curves,
-            b2_offsets: &empty_offsets,
-            compact_jets: &empty_jets,
-        };
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        assert!(resolver
-            .resolve_surface_and_chart(0, &records[0], &mut refusal, 0)
-            .expect("no error")
-            .is_none());
+        with_resolver(&frame, |resolver, records| {
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            assert!(resolver
+                .resolve_surface_and_chart(0, &records[0], &mut refusal, 0)
+                .expect("no error")
+                .is_none());
+        });
     }
 
     #[test]
@@ -5569,60 +5458,30 @@ mod tests {
         };
 
         let stream = make_extrusion(true, 2.0, 6.0, &[0x05, 0x05]);
-        let records = crate::wire::records::consolidated_records(&stream);
-        let journal = AllocationJournal::new(&records);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
-                .expect("ctx");
-        let empty_a5 = HashMap::new();
-        let empty_planes = HashMap::new();
-        let empty_cyl = HashMap::new();
-        let empty_cone = HashMap::new();
-        let empty_sph = HashMap::new();
-        let empty_tor = HashMap::new();
-        let empty_curves = HashMap::new();
-        let empty_offsets = HashMap::new();
-        let empty_jets = HashMap::new();
-        let resolver = CarrierResolver {
-            ctx: &ctx,
-            data: &stream,
-            sources: &[],
-            journal: &journal,
-            a5_by_pos: &empty_a5,
-            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
-            b2_cylinders: &empty_cyl,
-            b2_cones: &empty_cone,
-            b2_spheres: &empty_sph,
-            b2_tori: &empty_tor,
-            b2_nurbs_curves: &empty_curves,
-            b2_offsets: &empty_offsets,
-            compact_jets: &empty_jets,
-        };
         let mut refusal = crate::nurbs::LaneRefusals::new();
-        let Some(ResolvedJournalSurface::Extrusion {
-            directrix_range,
-            solved,
-            ..
-        }) = resolver
-            .decode_extrusion(1, &records[1], &mut refusal, 0)
-            .expect("no error")
-        else {
-            panic!("expected extrusion");
-        };
-        assert_eq!(directrix_range, Some([2.0, 6.0]));
-        let p_start =
-            eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &solved, 2.0, 0.0)
-                .expect("start point")
-                .get();
-        let p_end =
-            eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &solved, 6.0, 5.0)
-                .expect("end point")
-                .get();
-        assert!((p_start.x - 2.0).abs() < 1.0e-3);
-        assert!((p_end.x - 6.0).abs() < 1.0e-3 && (p_end.z - 5.0).abs() < 1.0e-3);
+        with_resolver(&stream, |resolver, records| {
+            let Some(ResolvedJournalSurface::Extrusion {
+                directrix_range,
+                solved,
+                ..
+            }) = resolver
+                .decode_extrusion(1, &records[1], &mut refusal, 0)
+                .expect("no error")
+            else {
+                panic!("expected extrusion");
+            };
+            assert_eq!(directrix_range, Some([2.0, 6.0]));
+            let p_start =
+                eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &solved, 2.0, 0.0)
+                    .expect("start point")
+                    .get();
+            let p_end =
+                eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &solved, 6.0, 5.0)
+                    .expect("end point")
+                    .get();
+            assert!((p_start.x - 2.0).abs() < 1.0e-3);
+            assert!((p_end.x - 6.0).abs() < 1.0e-3 && (p_end.z - 5.0).abs() < 1.0e-3);
+        });
 
         // Scaled control `05 11`, descending V `[6.0, 2.0]`, and unstated 8-byte tail are rejected.
         for bad_stream in [
@@ -5630,31 +5489,12 @@ mod tests {
             make_extrusion(true, 6.0, 2.0, &[0x05, 0x05]),
             make_extrusion(true, 2.0, 6.0, &[0u8; 8]),
         ] {
-            let bad_records = crate::wire::records::consolidated_records(&bad_stream);
-            let bad_journal = AllocationJournal::new(&bad_records);
-            let (bad_ctx, _) =
-                cadmpeg_core::decode::DecodeContext::from_root_bytes(&bad_stream, &arena, &policy)
-                    .expect("ctx");
-            let bad_resolver = CarrierResolver {
-                ctx: &bad_ctx,
-                data: &bad_stream,
-                sources: &[],
-                journal: &bad_journal,
-                a5_by_pos: &empty_a5,
-                a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-                b2_planes: &empty_planes,
-                b2_cylinders: &empty_cyl,
-                b2_cones: &empty_cone,
-                b2_spheres: &empty_sph,
-                b2_tori: &empty_tor,
-                b2_nurbs_curves: &empty_curves,
-                b2_offsets: &empty_offsets,
-                compact_jets: &empty_jets,
-            };
-            assert!(bad_resolver
-                .decode_extrusion(1, &bad_records[1], &mut refusal, 0)
-                .expect("no error")
-                .is_none());
+            with_resolver(&bad_stream, |resolver, records| {
+                assert!(resolver
+                    .decode_extrusion(1, &records[1], &mut refusal, 0)
+                    .expect("no error")
+                    .is_none());
+            });
         }
     }
 
@@ -5695,71 +5535,41 @@ mod tests {
         }
 
         let stream = [b2_frame(0x28, 0x05, &cyl), b2_frame(0x21, 0x05, &pcurve)].concat();
-        let records = crate::wire::records::consolidated_records(&stream);
-        let journal = AllocationJournal::new(&records);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
-                .expect("ctx");
-        let empty_a5 = HashMap::new();
-        let empty_planes = HashMap::new();
-        let empty_cyl = HashMap::new();
-        let empty_cone = HashMap::new();
-        let empty_sph = HashMap::new();
-        let empty_tor = HashMap::new();
-        let empty_curves = HashMap::new();
-        let empty_offsets = HashMap::new();
-        let empty_jets = HashMap::new();
-        let resolver = CarrierResolver {
-            ctx: &ctx,
-            data: &stream,
-            sources: &[],
-            journal: &journal,
-            a5_by_pos: &empty_a5,
-            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
-            b2_cylinders: &empty_cyl,
-            b2_cones: &empty_cone,
-            b2_spheres: &empty_sph,
-            b2_tori: &empty_tor,
-            b2_nurbs_curves: &empty_curves,
-            b2_offsets: &empty_offsets,
-            compact_jets: &empty_jets,
-        };
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        let (lifted, _) = resolver
-            .decode_3d_curve(1, &records[1], None, &mut refusal, 0)
-            .expect("no error")
-            .expect("lifted axis-mask cylinder directrix");
-        let p_end = eval::decode::curve_point(
-            EvaluationAdmission::Standard,
-            &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
-            1.0,
-        )
-        .expect("endpoint")
-        .get();
-        assert!((p_end.x - 10.0 * 1.0_f64.cos()).abs() < 1.0e-3);
-        assert!((p_end.y - 10.0 * 1.0_f64.sin()).abs() < 1.0e-3);
+        with_resolver(&stream, |resolver, records| {
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            let (lifted, _) = resolver
+                .decode_3d_curve(1, &records[1], None, &mut refusal, 0)
+                .expect("no error")
+                .expect("lifted axis-mask cylinder directrix");
+            let p_end = eval::decode::curve_point(
+                EvaluationAdmission::Standard,
+                &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
+                1.0,
+            )
+            .expect("endpoint")
+            .get();
+            assert!((p_end.x - 10.0 * 1.0_f64.cos()).abs() < 1.0e-3);
+            assert!((p_end.y - 10.0 * 1.0_f64.sin()).abs() < 1.0e-3);
 
-        // Oversized distinct knot count on u32le 0x16 returns Ok(None) without allocating.
-        let mut oversized = Vec::new();
-        oversized.extend_from_slice(&64_u32.to_le_bytes());
-        oversized.extend_from_slice(&2_000_000_u32.to_le_bytes());
-        let mut bad_frame = vec![0xa5, 0x03, 0x16];
-        bad_frame.extend_from_slice(&u32::try_from(oversized.len()).unwrap().to_le_bytes());
-        bad_frame.push(0x05);
-        bad_frame.extend_from_slice(&oversized);
-        let bad_records = crate::wire::records::consolidated_records(&bad_frame);
-        assert!(super::decode_u32_nurbs_curve(
-            &ctx,
-            &bad_frame,
-            &[],
-            &bad_records[0],
-            &mut refusal
-        )
-        .expect("no resource error")
-        .is_none());
+            // Oversized distinct knot count on u32le 0x16 returns Ok(None) without allocating.
+            let mut oversized = Vec::new();
+            oversized.extend_from_slice(&64_u32.to_le_bytes());
+            oversized.extend_from_slice(&2_000_000_u32.to_le_bytes());
+            let mut bad_frame = vec![0xa5, 0x03, 0x16];
+            bad_frame.extend_from_slice(&u32::try_from(oversized.len()).unwrap().to_le_bytes());
+            bad_frame.push(0x05);
+            bad_frame.extend_from_slice(&oversized);
+            let bad_records = crate::wire::records::consolidated_records(&bad_frame);
+            assert!(super::decode_u32_nurbs_curve(
+                resolver.ctx,
+                &bad_frame,
+                &[],
+                &bad_records[0],
+                &mut refusal
+            )
+            .expect("no resource error")
+            .is_none());
+        });
     }
 
     #[test]

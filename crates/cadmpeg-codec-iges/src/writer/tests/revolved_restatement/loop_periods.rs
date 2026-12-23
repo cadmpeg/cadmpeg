@@ -2,6 +2,7 @@
 //! Faces whose loops the writer moves by whole turns of a periodic parameter
 //! into one window of a turn.
 
+use cadmpeg_test_support::model::{push_edge, push_vertex};
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -58,7 +59,7 @@ fn rectangle_loop(
     let corner = |u: usize, v: usize| format!("{key}-{u}{v}");
     for (i, u) in us.into_iter().enumerate() {
         for (j, v) in vs.into_iter().enumerate() {
-            sheet.vertex(&corner(i, j), (chart.point)(u, v));
+            push_vertex(&mut sheet.ir, &corner(i, j), (chart.point)(u, v));
         }
     }
     let sides = [
@@ -74,7 +75,13 @@ fn rectangle_loop(
             ((chart.along_v)(from[0]), vs)
         };
         let ends = ends.map(|(u, v)| corner(u, v));
-        sheet.edge(&format!("{key}-{side}"), curve, range, [&ends[0], &ends[1]]);
+        push_edge(
+            &mut sheet.ir,
+            &format!("{key}-{side}"),
+            curve,
+            range,
+            [&ends[0], &ends[1]],
+        );
     }
     let ring = if hole {
         [
@@ -192,8 +199,14 @@ const BAND_HOLES: [(&str, [[f64; 2]; 2]); 2] = [
 fn cylinder_band_with_holes(keys: [&str; 4]) -> CadIr {
     let mut sheet = cylinder_sheet();
     for (key, height) in [("lower", 0.0), ("upper", BAND_HEIGHT)] {
-        sheet.vertex(key, (CYLINDER.point)(0.0, height));
-        sheet.edge(key, (CYLINDER.along_u)(height), [0.0, TAU], [key, key]);
+        push_vertex(&mut sheet.ir, key, (CYLINDER.point)(0.0, height));
+        push_edge(
+            &mut sheet.ir,
+            key,
+            (CYLINDER.along_u)(height),
+            [0.0, TAU],
+            [key, key],
+        );
     }
     let lower = parameter_line(&mut sheet.ir, "lower", [0.0, 0.0], [1.0, 0.0], TAU);
     let upper = parameter_line(&mut sheet.ir, "upper", [TAU, BAND_HEIGHT], [-1.0, 0.0], TAU);
@@ -294,30 +307,11 @@ fn torus_patch_with_a_hole(classified: bool) -> CadIr {
 
 #[test]
 fn a_torus_hole_stated_a_turn_away_around_the_tube_moves_into_the_face() {
-    for classified in [false, true] {
-        for stretch in [STRETCH, MIRROR_STRETCH] {
-            let read = read_back(torus_patch_with_a_hole(classified), stretch);
-            assert_eq!(read.geometry.faces.len(), 1);
-            assert_eq!(read.geometry.faces[0].loops.stated().count(), 2);
-            assert_boundary_in_domain(&read);
-            let (points, _) = boundary(&read);
-            for point in points.into_iter().map(|point| stretch.source(point)) {
-                let radial = point.x.hypot(point.y) - TORUS_MAJOR;
-                assert!(
-                    (radial.hypot(point.z) - TORUS_MINOR).abs() <= ON_SURFACE,
-                    "{point:?} lies off the torus"
-                );
-                let [azimuths, tubes] = PATCH;
-                assert!(
-                    (azimuths[0] - ON_SURFACE..=azimuths[1] + ON_SURFACE)
-                        .contains(&point.y.atan2(point.x))
-                        && (tubes[0] - ON_SURFACE..=tubes[1] + ON_SURFACE)
-                            .contains(&point.z.atan2(radial)),
-                    "{point:?} lies outside the patch"
-                );
-            }
-        }
-    }
+    let [azimuths, tubes] = PATCH;
+    assert_torus_face(2, torus_patch_with_a_hole, |azimuth, tube| {
+        (azimuths[0] - ON_SURFACE..=azimuths[1] + ON_SURFACE).contains(&azimuth)
+            && (tubes[0] - ON_SURFACE..=tubes[1] + ON_SURFACE).contains(&tube)
+    });
 }
 
 fn torus_sheet() -> Sheet {
@@ -355,8 +349,14 @@ fn torus_parallel_band(
 ) -> CadIr {
     let mut sheet = torus_sheet();
     for (key, v) in [("lower", low), ("upper", high)] {
-        sheet.vertex(key, (TORUS.point)(0.0, v));
-        sheet.edge(key, (TORUS.along_u)(v), [0.0, TAU], [key, key]);
+        push_vertex(&mut sheet.ir, key, (TORUS.point)(0.0, v));
+        push_edge(
+            &mut sheet.ir,
+            key,
+            (TORUS.along_u)(v),
+            [0.0, TAU],
+            [key, key],
+        );
     }
     let lower = parameter_line(&mut sheet.ir, "lower", [0.0, low], [1.0, 0.0], TAU);
     let upper = parameter_line(&mut sheet.ir, "upper", [TAU, high], [-1.0, 0.0], TAU);
@@ -382,8 +382,14 @@ fn torus_parallel_band(
 fn torus_meridian_band([low, high]: [f64; 2], hole: [[f64; 2]; 2], classified: bool) -> CadIr {
     let mut sheet = torus_sheet();
     for (key, u) in [("lower", low), ("upper", high)] {
-        sheet.vertex(key, (TORUS.point)(u, 0.0));
-        sheet.edge(key, (TORUS.along_v)(u), [0.0, TAU], [key, key]);
+        push_vertex(&mut sheet.ir, key, (TORUS.point)(u, 0.0));
+        push_edge(
+            &mut sheet.ir,
+            key,
+            (TORUS.along_v)(u),
+            [0.0, TAU],
+            [key, key],
+        );
     }
     let lower = parameter_line(&mut sheet.ir, "lower", [low, TAU], [0.0, -1.0], TAU);
     let upper = parameter_line(&mut sheet.ir, "upper", [high, 0.0], [0.0, 1.0], TAU);
@@ -403,16 +409,20 @@ fn torus_meridian_band([low, high]: [f64; 2], hole: [[f64; 2]; 2], classified: b
     sheet.faced(band_loops(lower, upper, hole, classified))
 }
 
-/// Assert that the face `band` builds, with its loops unclassified and
-/// classified, is written and read back under each stretch with its three
-/// loops in the domain of its support, and that its boundary lies on the
-/// torus where `inside` holds for the azimuth and tube angle.
-fn assert_torus_band(band: impl Fn(bool) -> CadIr, inside: impl Fn(f64, f64) -> bool) {
+/// Assert that the face `face` builds, with its loops unclassified and
+/// classified, is written and read back under each stretch with its
+/// `loop_count` loops in the domain of its support, and that its boundary lies
+/// on the torus where `inside` holds for the azimuth and tube angle.
+fn assert_torus_face(
+    loop_count: usize,
+    face: impl Fn(bool) -> CadIr,
+    inside: impl Fn(f64, f64) -> bool,
+) {
     for classified in [false, true] {
         for stretch in [STRETCH, MIRROR_STRETCH] {
-            let read = read_back(band(classified), stretch);
+            let read = read_back(face(classified), stretch);
             assert_eq!(read.geometry.faces.len(), 1);
-            assert_eq!(read.geometry.faces[0].loops.stated().count(), 3);
+            assert_eq!(read.geometry.faces[0].loops.stated().count(), loop_count);
             assert_boundary_in_domain(&read);
             let (points, _) = boundary(&read);
             for point in points.into_iter().map(|point| stretch.source(point)) {
@@ -423,7 +433,7 @@ fn assert_torus_band(band: impl Fn(bool) -> CadIr, inside: impl Fn(f64, f64) -> 
                 );
                 assert!(
                     inside(point.y.atan2(point.x), point.z.atan2(radial)),
-                    "{point:?} lies outside the band"
+                    "{point:?} lies outside the face"
                 );
             }
         }
@@ -436,7 +446,8 @@ const TUBE_BAND: [f64; 2] = [-1.5, 2.5];
 
 #[test]
 fn a_hole_near_the_upper_parallel_of_a_torus_band_stays_in_the_band() {
-    assert_torus_band(
+    assert_torus_face(
+        3,
         |classified| {
             torus_parallel_band(TUBE_BAND, [[1.0, 1.3], [1.8, 2.1]], [0.0, 0.0], classified)
         },
@@ -446,7 +457,8 @@ fn a_hole_near_the_upper_parallel_of_a_torus_band_stays_in_the_band() {
 
 #[test]
 fn a_hole_across_the_azimuth_seam_of_a_torus_band_cuts_each_parallel_there() {
-    assert_torus_band(
+    assert_torus_face(
+        3,
         |classified| {
             torus_parallel_band(TUBE_BAND, [[-0.1, 0.1], [0.5, 0.9]], [0.0, 0.0], classified)
         },
@@ -460,7 +472,8 @@ const AZIMUTH_BAND: [f64; 2] = [-1.5, 2.5];
 
 #[test]
 fn a_hole_near_the_upper_meridian_of_a_torus_band_stays_in_the_band() {
-    assert_torus_band(
+    assert_torus_face(
+        3,
         |classified| torus_meridian_band(AZIMUTH_BAND, [[1.8, 2.1], [0.5, 0.9]], classified),
         |azimuth, _| {
             (AZIMUTH_BAND[0] - ON_SURFACE..=AZIMUTH_BAND[1] + ON_SURFACE).contains(&azimuth)
@@ -472,7 +485,8 @@ fn a_hole_near_the_upper_meridian_of_a_torus_band_stays_in_the_band() {
 fn a_hole_across_the_tube_seam_of_a_torus_band_moves_into_the_band() {
     // The band runs up from `BAND_LOW` across the tube angle `π`; the hole
     // states its parameter lines one turn below its edges.
-    assert_torus_band(
+    assert_torus_face(
+        3,
         |classified| {
             torus_parallel_band(
                 [BAND_LOW, -BAND_LOW],
@@ -642,8 +656,9 @@ fn cylinder_band(
         .into_iter()
         .zip(starts)
     {
-        sheet.vertex(key, (CYLINDER.point)(start, height));
-        sheet.edge(
+        push_vertex(&mut sheet.ir, key, (CYLINDER.point)(start, height));
+        push_edge(
+            &mut sheet.ir,
             key,
             (CYLINDER.along_u)(height),
             [start, start + TAU],
@@ -1219,7 +1234,11 @@ fn a_band_whose_b_spline_comes_back_near_the_seam_cut_cuts_the_circle_there() {
 /// loop.
 fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
     for (position, [u, v]) in points.iter().enumerate() {
-        sheet.vertex(&format!("{key}-{position}"), (CYLINDER.point)(*u, *v));
+        push_vertex(
+            &mut sheet.ir,
+            &format!("{key}-{position}"),
+            (CYLINDER.point)(*u, *v),
+        );
     }
     let mut coedges = Vec::new();
     for position in 0..points.len() {
@@ -1242,7 +1261,7 @@ fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
         } else {
             ([to_t, from_t], [&ends[1], &ends[0]], Sense::Reversed)
         };
-        sheet.edge(&name, curve, range, ends.map(String::as_str));
+        push_edge(&mut sheet.ir, &name, curve, range, ends.map(String::as_str));
         let length = (to[0] - from[0]).hypot(to[1] - from[1]);
         let pcurve = parameter_line(
             &mut sheet.ir,
@@ -1276,8 +1295,9 @@ fn ring_through(sheet: &mut Sheet, key: &str, points: &[[f64; 2]]) -> LoopId {
 fn ring_band(lower: &[[f64; 2]], hole: Option<[[f64; 2]; 2]>, classified: bool) -> CadIr {
     let mut sheet = cylinder_sheet();
     let lower = ring_through(&mut sheet, "ring", lower);
-    sheet.vertex("upper", (CYLINDER.point)(0.0, BAND_HEIGHT));
-    sheet.edge(
+    push_vertex(&mut sheet.ir, "upper", (CYLINDER.point)(0.0, BAND_HEIGHT));
+    push_edge(
+        &mut sheet.ir,
         "upper",
         (CYLINDER.along_u)(BAND_HEIGHT),
         [0.0, TAU],

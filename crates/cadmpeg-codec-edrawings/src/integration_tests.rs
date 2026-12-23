@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Codec-wide inspect and decode contracts over synthetic packages.
 
+use cadmpeg_test_support::losses::loss_kinds;
+use cadmpeg_test_support::zip_fixture::stored_archive;
 use std::io::Cursor;
 
 use cadmpeg_core::container::ContainerRole;
@@ -12,7 +14,7 @@ use cadmpeg_ir::ContainerSummary;
 
 use crate::loss::EdrawingsLossCode;
 use crate::test_support::{
-    assembly_package, emodel, emodel_with, package_of, part_package, zip_of, zlib_stored,
+    assembly_package, emodel, emodel_with, package_of, part_package, zlib_stored,
 };
 use crate::EdrawingsCodec;
 
@@ -36,15 +38,6 @@ fn decode_with(bytes: &[u8], options: &DecodeOptions) -> Result<DecodeResult, Co
 
 fn decode(bytes: &[u8]) -> Result<DecodeResult, CodecError> {
     decode_with(bytes, &DecodeOptions::default())
-}
-
-fn loss_codes(result: &DecodeResult) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    result
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.code.clone())
-        .collect()
 }
 
 #[test]
@@ -131,7 +124,7 @@ fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() 
 
     assert!(!result.report().geometry_transferred());
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [cadmpeg_ir::unknown::part::record_undecoded_kind()]
     );
     let note = result.report().losses.first().unwrap();
@@ -149,7 +142,7 @@ fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() 
     options.strictness.pinned = true;
     let pinned = decode_with(&package, &options).unwrap();
     assert_eq!(
-        loss_codes(&pinned),
+        loss_kinds(&pinned),
         [cadmpeg_ir::unknown::part::record_undecoded_kind()]
     );
 }
@@ -162,7 +155,7 @@ fn container_depth_decode_skips_the_model_stream() {
     };
     let result = decode_with(&part_package(b"body"), &options).unwrap();
     assert!(!result.report().geometry_transferred());
-    assert!(loss_codes(&result).is_empty());
+    assert!(loss_kinds(&result).is_empty());
 }
 
 #[test]
@@ -172,7 +165,7 @@ fn an_unknown_stream_version_decodes_on_the_residual_path() {
     let primary = result.ir().source.as_ref().unwrap().dialect().unwrap();
     assert_eq!(primary.dialect().as_str(), "edrawings:unknown");
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [
             EdrawingsLossCode::SourceDialectUnverified.kind(),
             EdrawingsLossCode::ModelNoGeometry.kind(),
@@ -185,7 +178,7 @@ fn bytes_after_the_zlib_stream_are_charged_unless_they_are_the_observed_tail() {
     let member = emodel_with("19.10", &[], &zlib_stored(b"z"), &[0, 1, 2]);
     let result = decode(&package_of(&member, &[])).unwrap();
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [
             EdrawingsLossCode::StreamTrailingBytes.kind(),
             EdrawingsLossCode::ModelNoGeometry.kind(),
@@ -200,7 +193,7 @@ fn a_truncated_zlib_stream_gives_up_the_model_member() {
     let package = package_of(&cut, &[]);
     let result = decode(&package).unwrap();
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [cadmpeg_ir::unknown::part::record_unreadable_kind()]
     );
     let note = result.report().losses.first().unwrap();
@@ -236,7 +229,7 @@ fn an_expansion_past_the_session_cap_is_a_resource_refusal() {
 
 #[test]
 fn hostile_packages_are_errors_and_never_panics() {
-    let not_edrawings = zip_of(&[("readme.txt", b"text")]);
+    let not_edrawings = stored_archive(&[("readme.txt", b"text")]);
     assert!(matches!(
         decode(&not_edrawings),
         Err(CodecError::WrongFormat(_))
@@ -262,7 +255,7 @@ fn hostile_packages_are_errors_and_never_panics() {
     let empty = emodel_with("19.10", &[], &[], &[]);
     let result = decode(&package_of(&empty, &[])).unwrap();
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [cadmpeg_ir::unknown::part::record_unreadable_kind()]
     );
 }
@@ -277,7 +270,7 @@ fn members_recovered_from_local_headers_are_charged() {
     let cut = package.get(..central).unwrap();
     let result = decode(cut).unwrap();
     assert_eq!(
-        loss_codes(&result),
+        loss_kinds(&result),
         [
             EdrawingsLossCode::ContainerDirectoryRecovered.kind(),
             EdrawingsLossCode::ModelNoGeometry.kind(),

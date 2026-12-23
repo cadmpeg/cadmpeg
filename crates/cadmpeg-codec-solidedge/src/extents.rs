@@ -37,8 +37,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::construction;
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::features::feature_id;
+use crate::features::part_functions;
+use crate::features::Kind;
+use crate::features::Listed;
 use crate::layout::{
     between_planes_slots, double_value, extent_slots, hole_slots, key_point_extent,
     multi_profile_slots, ref_axis, revolve_slots,
@@ -118,7 +120,7 @@ fn shape(function: &str) -> Option<Shape> {
 }
 
 /// The sketch a feature owns: its identifier, frame, the model-space end
-/// points of its lines and its circular curves, in millimetres.
+/// points of its lines and its circular and elliptical curves, in millimetres.
 pub(crate) struct Profile {
     pub(crate) id: SketchId,
     frame: FrameValue,
@@ -155,7 +157,7 @@ impl Profile {
     }
 }
 
-/// A circle or arc in model space: the points `centre + u cos t + v sin t`
+/// A circle, ellipse or arc in model space: the points `centre + u cos t + v sin t`
 /// for `t` from `start` through `sweep` radians.
 struct ModelArc {
     centre: Vector3,
@@ -196,6 +198,21 @@ pub(crate) fn named<'a>(
     Ok((object, class))
 }
 
+/// The object `id` names, which is of class `class`.
+pub(crate) fn named_of_class<'a>(
+    cluster: &Cluster<'a>,
+    types: &'a TypeTable,
+    id: u32,
+    what: &str,
+    class: &str,
+) -> Result<Object<'a>, String> {
+    let (object, found) = named(cluster, types, id, what)?;
+    if found != class {
+        return Err(format!("the {what} object is of class {found}"));
+    }
+    Ok(object)
+}
+
 pub(crate) fn real_at(object: &Object<'_>, at: usize, what: &str) -> Result<f64, String> {
     View::f64_le_at(object.bytes, at)
         .filter(|value| value.is_finite())
@@ -218,10 +235,7 @@ pub(crate) fn double_slot(
     what: &str,
 ) -> Result<f64, String> {
     let id = slot(object, end, after)?;
-    let (found, class) = named(cluster, types, id, what)?;
-    if class != DOUBLE_CLASS {
-        return Err(format!("the {what} object is of class {class}"));
-    }
+    let found = named_of_class(cluster, types, id, what, DOUBLE_CLASS)?;
     real_at(&found, double_value::VALUE, what)
 }
 
@@ -240,6 +254,20 @@ pub(crate) fn optional_double_slot(
     } else {
         Ok(None)
     }
+}
+
+/// The value of the `CLSID_JDim` that the slot `after` names.
+pub(crate) fn dimension_slot(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+    what: &str,
+) -> Result<f64, String> {
+    let id = slot(object, end, after)?;
+    let found = named_of_class(cluster, types, id, what, DIMENSION_CLASS)?;
+    dimension_value(&found, what)
 }
 
 /// The value of a `CLSID_JDim` or a `Double Value Object`.
@@ -281,10 +309,23 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
 }
 
 fn profiles_selection(sketches: &[SketchId]) -> Result<OrderedSelection, String> {
-    let picks = sketches
-        .iter()
-        .map(|sketch| Picked {
-            target: PickTarget::Sketch(sketch.clone()),
+    input_selection(
+        sketches
+            .iter()
+            .map(|sketch| PickTarget::Sketch(sketch.clone())),
+        "the profile selection is invalid",
+    )
+}
+
+/// A selection of the inputs `targets`, each picked by its identity alone.
+/// `invalid` is the error where the targets are not a member set.
+pub(crate) fn input_selection(
+    targets: impl Iterator<Item = PickTarget>,
+    invalid: &str,
+) -> Result<OrderedSelection, String> {
+    let picks = targets
+        .map(|target| Picked {
+            target,
             context: None,
             native: None,
             domain: None,
@@ -295,9 +336,7 @@ fn profiles_selection(sketches: &[SketchId]) -> Result<OrderedSelection, String>
         .collect();
     Ok(Selection {
         at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(picks).map_err(|_| "the profile selection is invalid".to_owned())?,
-        ),
+        picks: Picks::Named(Members::new(picks).map_err(|_| invalid.to_owned())?),
         native: None,
     })
 }
@@ -314,15 +353,13 @@ fn key_point_limit(
     object: &Object<'_>,
     end: usize,
 ) -> Result<Limit<Length>, String> {
-    let (extent, class) = named(
+    let extent = named_of_class(
         cluster,
         types,
         slot(object, end, DEPTH_AFTER_NAME)?,
         "key point extent",
+        "CLSID_JMKeyPointExtent",
     )?;
-    if class != "CLSID_JMKeyPointExtent" {
-        return Err(format!("the key point extent object is of class {class}"));
-    }
     let proxy_id = slot(&extent, 0, key_point_extent::VERTEX)?;
     let (proxy, class) = named(cluster, types, proxy_id, "limiting vertex")?;
     if !matches!(class, "CLSID_JMTopologyProxy" | "CLSID_JExtRefObject") {
@@ -369,7 +406,7 @@ fn key_point_limit(
             reversed: None,
         }],
         resolved: Some(point),
-        ..construction::empty()
+        ..Construction::default()
     }))
 }
 
@@ -477,10 +514,13 @@ fn between_planes(
         return Err("exactly one end plane or end face must be set".to_owned());
     }
     let read_plane = |id| {
-        let (plane, class) = named(cluster, types, id, "limiting plane")?;
-        if class != crate::patterns::PLANE_CLASS {
-            return Err(format!("the limiting plane object is of class {class}"));
-        }
+        let plane = named_of_class(
+            cluster,
+            types,
+            id,
+            "limiting plane",
+            crate::patterns::PLANE_CLASS,
+        )?;
         crate::reference_planes::plane(&plane)
     };
     let start = read_plane(slot(object, end, between_planes_slots::START_PLANE)?)?;
@@ -549,10 +589,13 @@ fn between_planes(
         });
         (Limit::ToPlane(plane), order == PlaneOrder::Reversed, note)
     } else {
-        let (face, class) = named(cluster, types, face_id, "end face")?;
-        if class != "CLSID_JMTopologyProxy" {
-            return Err(format!("the end face object is of class {class}"));
-        }
+        let face = named_of_class(
+            cluster,
+            types,
+            face_id,
+            "end face",
+            crate::proxy::PROXY_CLASS,
+        )?;
         let (pick, note) = end_pick(object, &face, run.keys);
         (
             Limit::ToGeometry {
@@ -601,6 +644,7 @@ struct ProfileRun<'a> {
     sketches: &'a [SketchId],
     geometry: &'a [Profile],
     stored: usize,
+    cut: bool,
     keys: &'a BTreeMap<u32, BodyId>,
 }
 
@@ -617,13 +661,13 @@ fn extrude(
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-    cut: bool,
     run: &ProfileRun<'_>,
 ) -> Result<ReadExtrude, String> {
     let ProfileRun {
         sketches: profiles,
         geometry: profile_geometry,
         stored,
+        cut,
         ..
     } = *run;
     let shift = stored
@@ -796,10 +840,7 @@ pub(crate) fn axis_at(
     after: usize,
 ) -> Result<AxisValue, String> {
     let id = slot(object, end, after)?;
-    let (found, class) = named(cluster, types, id, "axis")?;
-    if class != AXIS_CLASS {
-        return Err(format!("the axis object is of class {class}"));
-    }
+    let found = named_of_class(cluster, types, id, "axis", AXIS_CLASS)?;
     if found.bytes.get(ref_axis::MARKER).copied() != Some(ref_axis::MARKER_VALUE) {
         return Err("the axis object does not carry the axis marker".to_owned());
     }
@@ -930,7 +971,7 @@ fn revolve(
         loops: None,
         axis: Some(Construction::<kinds::Axis> {
             resolved: Some(axis),
-            ..construction::empty()
+            ..Construction::default()
         }),
         span: Some(span),
         fit: None,
@@ -1012,6 +1053,33 @@ fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
                     sweep: (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
                 });
             }
+            PlanarCurve::Ellipse {
+                center,
+                major,
+                radii: [first, second],
+                range,
+            } => {
+                let (c, [du, dv]) = (center.get(), major.get());
+                let (first, second) = (first.get(), second.get());
+                let [start, sweep] = range.map_or([0.0, std::f64::consts::TAU], |[start, end]| {
+                    let sweep = (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
+                    [start.get(), sweep]
+                });
+                let combined = |across: f64, up: f64| {
+                    Vector3::new(
+                        x.x * across + y.x * up,
+                        x.y * across + y.y * up,
+                        x.z * across + y.z * up,
+                    )
+                };
+                arcs.push(ModelArc {
+                    centre: model_point(&frame, c.u, c.v),
+                    u: combined(first * du, first * dv),
+                    v: combined(-second * dv, second * du),
+                    start,
+                    sweep,
+                });
+            }
             PlanarCurve::Nurbs(spline) => poles.extend(
                 spline
                     .control_points()
@@ -1089,23 +1157,11 @@ pub(crate) fn project(
         .enumerate()
         .map(|(i, row)| (row.id.clone(), i))
         .collect::<std::collections::BTreeMap<_, _>>();
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
+    for (object_id, function, object, end) in part_functions(cluster, types, listed, |_| true) {
         let Some(shape) = shape(function) else {
             continue;
         };
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        let id = feature_id(entry.object);
+        let id = feature_id(object_id);
         let mut unread = 0_usize;
         let mut combined = None;
         let read = match shape {
@@ -1128,51 +1184,28 @@ pub(crate) fn project(
                     sketches: &sketches,
                     geometry: &geometry,
                     stored: profiles.len(),
+                    cut,
                     keys,
                 };
                 let ReadExtrude {
                     mut operation,
                     profile_side_unread,
                     limit_note,
-                } = extrude(cluster, types, &object, end, cut, &run)?;
+                } = extrude(cluster, types, &object, end, &run)?;
                 losses.extend(limit_note);
                 combined = combined::read(ir, &id, &profiles, &sketches);
-                let open_side = if combined.is_some() {
-                    Ok((BTreeMap::new(), false))
+                let side = if combined.is_some() {
+                    Ok((BTreeMap::new(), open_side::Assumed::default()))
                 } else {
                     open_side::read(ir, cluster, types, &object, end, &profiles, &run)
                 };
-                match open_side {
-                    Ok((options, several)) => {
-                        if !options.is_empty() {
-                            losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
-                                format!(
-                                    "feature object {:#x}: the side of the open profile is assumed to follow the walk that the first listed member sets, with the profile normal towards the viewer",
-                                    object.id
-                                ),
-                            ));
-                        }
-                        if several {
-                            losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
-                                format!(
-                                    "feature object {:#x}: the profile has several open chains; its side is assumed to select the material of each chain",
-                                    object.id
-                                ),
-                            ));
-                        }
-                        if let FeatureOperation::Extrude(extrude) = &mut operation {
-                            extrude.native_options.extend(options);
-                        }
-                    }
-                    Err(reason) => losses.push(
-                        SolidEdgeLossCode::FeatureOpenProfileSideUnread
-                            .note(format!("feature object {:#x}: {reason}", object.id)),
-                    ),
+                if let FeatureOperation::Extrude(extrude) = &mut operation {
+                    let target = &mut extrude.native_options;
+                    open_side::state(side, object.id, !cut, target, losses);
                 }
                 if profile_side_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                        "feature object {:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated",
-                        entry.object
+                        "feature object {object_id:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated"
                     )));
                 }
                 unread = profiles.len() - sketches.len();
@@ -1180,7 +1213,7 @@ pub(crate) fn project(
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {:#x}: {unread} of {} profiles do not read; the feature \
                          states the others and leaves its members unstated",
-                        entry.object,
+                        object_id,
                         profiles.len()
                     )));
                 }
@@ -1200,8 +1233,7 @@ pub(crate) fn project(
                         if matches!(start.as_ref(), Limit::ToPlane(_)) || matches!(end.as_ref(), Limit::ToPlane(_))))
                 {
                     losses.push(SolidEdgeLossCode::FeatureLimitPlanesAssumed.note(format!(
-                        "feature object {:#x}: the start reference plane and end reference plane or topology proxy are assumed to limit the extent; an end face uses the proxy identifier and an end body its body identifier as a native pick",
-                        entry.object
+                        "feature object {object_id:#x}: the start reference plane and end reference plane or topology proxy are assumed to limit the extent; an end face uses the proxy identifier and an end body its body identifier as a native pick"
                     )));
                 }
                 let (key_point, both) = match &operation {
@@ -1218,13 +1250,12 @@ pub(crate) fn project(
                 };
                 if key_point && both {
                     losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
-                        "feature object {:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other",
-                        entry.object
+                        "feature object {object_id:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other"
                     )));
                 }
                 if key_point {
                     losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(
-                        format!("feature object {:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved", entry.object)
+                        format!("feature object {object_id:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved")
                     ));
                 }
                 if let (Some(combined), FeatureOperation::Extrude(extrude)) =
@@ -1232,20 +1263,21 @@ pub(crate) fn project(
                 {
                     extrude.profile = profile_selection(&combined.sketch)?;
                     losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
-                        format!("feature object {:#x}: the curves of {} consecutive profiles are assumed to bound one region set, where a profile completely inside another profile bounds holes; one sketch states the curves", entry.object, profiles.len())
+                        format!("feature object {object_id:#x}: the curves of {} consecutive profiles are assumed to bound one region set, where a profile completely inside another profile bounds holes; one sketch states the curves", profiles.len())
                     ));
                 } else if sketches.len() > 1 {
                     losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
-                        format!("feature object {:#x}: consecutive profiles are assumed to form one combined region set", entry.object)
+                        format!("feature object {object_id:#x}: consecutive profiles are assumed to form one combined region set")
                     ));
                 }
                 unread += usize::from(profile_side_unread);
                 Ok(operation)
             })(),
             Shape::Revolve { cut } => {
-                let sketch = end
+                let stored = end
                     .checked_add(crate::sketches::PROFILE_AFTER_NAME)
-                    .and_then(|at| View::u32_le_at(object.bytes, at))
+                    .and_then(|at| View::u32_le_at(object.bytes, at));
+                let sketch = stored
                     .and_then(|profile| {
                         crate::sketches::stated_sketch(ir, &id, profile, "revolution").ok()
                     })
@@ -1260,6 +1292,19 @@ pub(crate) fn project(
                 revolve(cluster, types, &object, end, &profile, losses).map(|mut operation| {
                     if let FeatureOperation::Revolve(ref mut definition) = operation {
                         definition.output = output(cut);
+                        let run = ProfileRun {
+                            sketches: std::slice::from_ref(&profile.id),
+                            geometry: std::slice::from_ref(&profile),
+                            stored: 1,
+                            cut,
+                            keys,
+                        };
+                        let profiles = stored.as_slice();
+                        let side =
+                            open_side::read(ir, cluster, types, &object, end, profiles, &run);
+                        let target = &mut definition.native_options;
+                        // Several chains are settled for extruded cutouts only.
+                        open_side::state(side, object.id, true, target, losses);
                     }
                     operation
                 })
@@ -1288,9 +1333,8 @@ pub(crate) fn project(
                     feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 }
                 losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                    "the extent of feature object {:#x} ({function}) does not read: {reason}; the \
-                     feature stays unresolved",
-                    entry.object
+                    "the extent of feature object {object_id:#x} ({function}) does not read: {reason}; the \
+                     feature stays unresolved"
                 )));
             }
         }

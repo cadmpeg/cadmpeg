@@ -176,17 +176,10 @@ mod tests {
     use super::{select_native_surface_namespace, NativeSurfaceNamespaces};
     use crate::container::ContainerScan;
     use crate::surface::{SurfaceKind, SurfaceRow};
+    use crate::test_support::positional_cylinder_frame;
 
     fn row(id: u32, offset: usize) -> SurfaceRow {
-        SurfaceRow {
-            id,
-            kind: SurfaceKind::Plane,
-            feature_id: 1,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset,
-        }
+        crate::test_support::surface_row(id, SurfaceKind::Plane, 1, offset)
     }
 
     fn datum(id: u32, offset_in_payload: usize) -> crate::datum::DatumCylinder {
@@ -194,14 +187,13 @@ mod tests {
             id,
             feature_id: 1,
             reversed: false,
-            frame: crate::surface::PositionalCylinderFrame::new(
+            frame: positional_cylinder_frame(
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0],
                 [1.0, 0.0, 0.0],
                 1.0,
                 None,
-            )
-            .expect("valid positional cylinder frame"),
+            ),
             offset_in_payload,
         }
     }

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
+use super::feature::f64s;
 use super::feature::{isver, objat, ver_or, FFFEFF};
 use crate::layout::context_form_a_tail as form_a_tail;
 use crate::layout::context_form_a_tail_middle as form_a_middle;
@@ -17,10 +18,7 @@ pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
     if (a, b) != (1, 0) || fl > 1 {
         return Err(bad("context transform head"));
     }
-    let mut m = Vec::new();
-    for _ in 0..if fl != 0 { 12 } else { 3 } {
-        m.push(V::from(r.f64()?));
-    }
+    let m = f64s(r, if fl != 0 { 12 } else { 3 })?;
     if r.f64()? != 1.0 {
         return Err(bad("context transform scale"));
     }
@@ -60,10 +58,7 @@ pub(crate) fn placement(r: &mut Reader<'_>) -> Res<V> {
     if flag > 1 {
         return Err(bad("placement flag"));
     }
-    let mut values = Vec::new();
-    for _ in 0..if flag == 1 { 12 } else { 3 } {
-        values.push(V::from(r.f64()?));
-    }
+    let values = f64s(r, if flag == 1 { 12 } else { 3 })?;
     if r.f64()? != 1.0 {
         return Err(bad("placement scale"));
     }

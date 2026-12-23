@@ -43,16 +43,13 @@ fn saved_arc_joins_through_order_table() {
         trim_entities: None,
         trim_vertices: None,
         order_table: Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+            offset: 8,
+            ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
                 external_id: 42,
                 internal_id: 3,
                 bitmask: 0,
                 offset: 10,
-            }],
-            offset: 8,
+            }])
         }),
         section_3d: None,
         dimensions: None,
@@ -93,17 +90,7 @@ fn saved_arc_joins_through_order_table() {
         Some(vec![(7, [0.0, -2.0]), (9, [-2.0, 0.0]), (8, [0.0, 0.0]),])
     );
     let mut witness_definition = definition.clone();
-    witness_definition.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: vec![crate::feature::segment_rows::SegmentRow::Ordinary(
-            segment.clone(),
-        )]
-        .into_iter()
-        .collect(),
-        offset: 0,
-    });
+    witness_definition.segments = Some(crate::test_support::segment_table(vec![segment.clone()]));
     assert_eq!(
         saved_section_coordinate_witnesses(&witness_definition, &BTreeSet::new()),
         vec![(7, [0.0, -2.0]), (9, [-2.0, 0.0]), (8, [0.0, 0.0])]
@@ -128,14 +115,8 @@ fn saved_arc_joins_through_order_table() {
             .to_vec(),
     ));
     coordinate_definition.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: (vec![segment.clone()])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
         offset: 38,
+        ..crate::test_support::segment_table(vec![segment.clone()])
     });
     assert_eq!(
         crate::decode::with_service_context(|ctx| resolved_section_points(
@@ -270,14 +251,8 @@ fn saved_arc_joins_through_order_table() {
 
     let mut trimmed = definition;
     trimmed.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-        declared_count: 1,
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: (vec![segment])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
         offset: 38,
+        ..crate::test_support::segment_table(vec![segment])
     });
     trimmed.trim_entities = Some(crate::feature::definitions::FeatureTrimEntityTable {
         declared_count: None,

@@ -5,9 +5,9 @@ mod allocation_tests;
 mod declared_counts;
 mod nesting;
 
+use crate::test_support::with_default_context;
 use cadmpeg_core::serde_erase::json;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
@@ -23,20 +23,12 @@ use super::{
     TextTShape, TextTShapeGeometry, TextTShapeWire, TextTShapes,
 };
 use crate::native::{EntryRecord, PropertyRecord};
-use crate::test_support::test_archive::archive_entries;
+use crate::test_support::test_archive::{archive_entries, decode_entries};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
 const EPS_SAME_POINT: f64 = 1.0e-12;
-
-fn in_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty root is within the input limit");
-    f(&ctx)
-}
 
 fn test_parse_text(
     bytes: &[u8],
@@ -54,7 +46,7 @@ fn test_parse_payloads(
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
 ) -> Result<Vec<ShapePayloadRecord>, CodecError> {
-    in_decode_context(|ctx| parse_payloads(ctx, properties, entries))
+    with_default_context(|ctx| parse_payloads(ctx, properties, entries))
 }
 
 #[test]
@@ -500,74 +492,60 @@ fn binds_only_the_direct_shape_entry_as_typed_payload() {
     assert!(matches!(payloads[0].payload, ShapePayload::Empty));
 }
 
-#[test]
-fn ignores_nested_shape_part_carriers() {
-    let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:Nested"),
+/// A persisted geometry property `name` of object `Shape`.
+fn shape_property(name: &str, type_name: &str, side_entries: &[&str], xml: &str) -> PropertyRecord {
+    PropertyRecord {
+        id: crate::native::native_id("property", format!("Shape:{name}")),
         owner: crate::native::native_id("object", "Shape"),
-        name: "Nested".into(),
-        type_name: "Part::PropertyPartShape".into(),
+        name: name.into(),
+        type_name: type_name.into(),
         family: crate::native::PropertyFamily::Geometry,
         status: None,
         body: crate::native::PropertyBody::Persisted {
             values: Vec::new(),
             links: Vec::new(),
-            side_entries: vec!["nested.brp".into()],
+            side_entries: side_entries.iter().map(|&entry| entry.into()).collect(),
             dynamic: None,
         },
         order: 0,
-        xml: crate::native::RetainedXml::from_text(
-            r#"<Property><Wrapper><Part file="nested.brp"/></Wrapper></Property>"#.into(),
-            0,
-        )
-        .unwrap(),
-    };
+        xml: crate::native::RetainedXml::from_text(xml.into(), 0).unwrap(),
+    }
+}
+
+#[test]
+fn ignores_nested_shape_part_carriers() {
+    let property = shape_property(
+        "Nested",
+        "Part::PropertyPartShape",
+        &["nested.brp"],
+        r#"<Property><Wrapper><Part file="nested.brp"/></Wrapper></Property>"#,
+    );
     let payloads = test_parse_payloads(&[property], &[]).expect("nested carrier is ignored");
     assert!(payloads.is_empty());
 }
 
 #[test]
 fn rejects_duplicate_direct_shape_part_carriers() {
-    let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:Duplicate"),
-        owner: crate::native::native_id("object", "Shape"),
-        name: "Duplicate".into(),
-        type_name: "Part::PropertyPartShape".into(),
-        family: crate::native::PropertyFamily::Geometry,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values: Vec::new(),
-            links: Vec::new(),
-            side_entries: vec!["first.brp".into(), "second.brp".into()],
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text(
-            r#"<Property><Part file="first.brp"/><Part file="second.brp"/></Property>"#.into(),
-            0,
-        )
-        .unwrap(),
-    };
+    let property = shape_property(
+        "Duplicate",
+        "Part::PropertyPartShape",
+        &["first.brp", "second.brp"],
+        r#"<Property><Part file="first.brp"/><Part file="second.brp"/></Property>"#,
+    );
     assert!(test_parse_payloads(&[property], &[]).is_err());
 }
 
 #[test]
 fn retains_transient_shape_without_a_carrier() {
     let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:PreviewShape"),
-        owner: crate::native::native_id("object", "Shape"),
-        name: "PreviewShape".into(),
-        type_name: "Part::PropertyPartShape".into(),
-        family: crate::native::PropertyFamily::Geometry,
         status: Some(152),
         body: crate::native::PropertyBody::Transient,
-        order: 0,
-        xml: crate::native::RetainedXml::from_text(
-            r#"<_Property name="PreviewShape" type="Part::PropertyPartShape" status="152"/>"#
-                .into(),
-            0,
+        ..shape_property(
+            "PreviewShape",
+            "Part::PropertyPartShape",
+            &[],
+            r#"<_Property name="PreviewShape" type="Part::PropertyPartShape" status="152"/>"#,
         )
-        .unwrap(),
     };
     let payloads = test_parse_payloads(&[property], &[]).expect("transient shape is retained");
     assert!(payloads.is_empty());
@@ -576,20 +554,13 @@ fn retains_transient_shape_without_a_carrier() {
 #[test]
 fn ignores_non_shape_runtime_names_when_framing_payloads() {
     let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:Custom"),
-        owner: crate::native::native_id("object", "Shape"),
-        name: "Custom".into(),
-        type_name: "Custom::PropertyPartShape".into(),
         family: crate::native::PropertyFamily::Unknown,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values: Vec::new(),
-            links: Vec::new(),
-            side_entries: vec!["custom.brp".into()],
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text("<Property/>".into(), 0).unwrap(),
+        ..shape_property(
+            "Custom",
+            "Custom::PropertyPartShape",
+            &["custom.brp"],
+            "<Property/>",
+        )
     };
 
     let payloads = test_parse_payloads(&[property], &[]).expect("unknown type is retained");
@@ -1221,9 +1192,7 @@ pub(crate) fn transfers_binary_exact_curve_and_surface_carriers() {
     );
 
     brep[face_use_orientation] = 1;
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.bin", &brep)]);
-    let reversed = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let reversed = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.bin", &brep)])
         .expect("reversed binary face use");
     assert_eq!(
         reversed.ir().geometry.faces[0].sense,
@@ -1249,7 +1218,7 @@ fn transfers_zero_radius_brep_circles_as_degenerate_curves() {
     };
     let mut transfer = crate::brep::CurveTransfer::default();
 
-    let index = in_decode_context(|ctx| {
+    let index = with_default_context(|ctx| {
         crate::brep::append_text_curve(
             ctx,
             &curve,
@@ -1368,7 +1337,7 @@ fn transfers_occt_revolution_surface_parameter_order() {
     };
     let mut curves = crate::brep::CurveTransfer::default();
     let mut surfaces = crate::brep::SurfaceTransfer::default();
-    in_decode_context(|ctx| {
+    with_default_context(|ctx| {
         crate::brep::append_text_surface(
             ctx,
             &surface,
@@ -1407,7 +1376,7 @@ fn transfers_a_signed_cone_half_angle_without_moving_the_frame() {
     };
     let mut curves = crate::brep::CurveTransfer::default();
     let mut surfaces = crate::brep::SurfaceTransfer::default();
-    let index = in_decode_context(|ctx| {
+    let index = with_default_context(|ctx| {
         crate::brep::append_text_surface(
             ctx,
             &surface,

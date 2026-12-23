@@ -78,7 +78,10 @@ fn regions(profiles: &[u32]) -> ProfileRef {
 fn a_lost_member_joins_the_complete_group_before_the_live_members() {
     // Both members name Sketch curves: the complete group resolves and keeps
     // the lost member, which carries its note.
-    let mut selections = [selection(10, 0, 11, true), selection(11, 1, 12, true)];
+    let mut selections = [
+        loop_selection(10, 0, &[11], true),
+        loop_selection(11, 1, &[12], true),
+    ];
     selections[1].lost_reference_records = vec![120];
     assert_eq!(bind(&selections), (regions(&[0, 1]), 1));
 

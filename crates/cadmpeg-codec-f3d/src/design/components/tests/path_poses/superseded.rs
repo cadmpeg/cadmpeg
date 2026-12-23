@@ -200,6 +200,7 @@ fn a_root_contained_occurrence_ignores_the_pose_of_a_former_container() {
             carrier_record_index: 900,
             frame_bytes: path.frame_bytes.clone(),
             transform: Some(old_pose().try_into().unwrap()),
+            superseded: false,
         });
         let paths = [path];
         let superseded = superseded_paths(&paths, &carriers, &components);

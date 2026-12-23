@@ -1,10 +1,8 @@
-use std::collections::HashMap;
-
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
 
 use super::super::{record, sketch, skip_record_gap};
 use super::attribute_record;
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::Stop;
 
 /// The file version the records are read in.
 const VERSION: u32 = 16000;
@@ -50,14 +48,12 @@ fn two_records(zeros: usize, third: u32, index: u32) -> (Vec<u8>, usize, usize) 
 
 /// Where reading one record at the start of `bytes` ends, and where the gap skip after it ends.
 fn ends_of_first(bytes: &[u8]) -> Result<(usize, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(VERSION));
-    record(&mut reader)?;
-    let record_end = reader.p;
-    skip_record_gap(&mut reader)?;
-    Ok((record_end, reader.p))
+    read_with(bytes, Some(VERSION), |reader| {
+        record(reader)?;
+        let record_end = reader.p;
+        skip_record_gap(reader)?;
+        Ok((record_end, reader.p))
+    })
 }
 
 #[test]
@@ -108,11 +104,7 @@ fn sketch_head(count: u32, first: u16, second: u16, third: u16) -> Vec<u8> {
 
 /// Reads an `sgSketch` body from the start of `bytes`.
 fn read_sketch(bytes: &[u8]) -> Result<(), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(VERSION));
-    sketch(&mut reader).map(|_| ())
+    read_with(bytes, Some(VERSION), |reader| sketch(reader).map(|_| ()))
 }
 
 #[test]

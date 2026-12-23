@@ -23,7 +23,7 @@ use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
 use super::coil::exact_long_coil_transform;
-use super::combine::exact_combine_operation;
+use super::combine::{exact_combine_operation, MiddleLists};
 use super::component_constructions::bind_component_pattern_occurrences;
 use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
@@ -268,6 +268,7 @@ struct StreamScopeContext<'a> {
     mesh_scope_ranges: &'a HashMap<u64, (usize, usize)>,
     placement_owners:
         &'a std::sync::OnceLock<Vec<crate::records::parameters::DesignParameterOwner>>,
+    joint_claims: &'a std::sync::OnceLock<super::assembly_v3::separate_joint::JointClaims>,
     sources: &'a ParameterScopeSources<'a>,
     mode: PrereqMode,
     owner_targets: &'a HashSet<u32>,
@@ -415,6 +416,7 @@ fn read_streams(
             }
         }
         let placement_owners = std::sync::OnceLock::new();
+        let joint_claims = std::sync::OnceLock::new();
         let stream_ctx = StreamScopeContext {
             scan,
             entry_name: &entry.name,
@@ -430,6 +432,7 @@ fn read_streams(
             paste_nodes: &paste_nodes,
             mesh_scope_ranges: &mesh_scope_ranges,
             placement_owners: &placement_owners,
+            joint_claims: &joint_claims,
             sources,
             mode,
             owner_targets: &owner_targets,
@@ -1173,8 +1176,14 @@ fn decode_header_chunk(
                 )));
         }
         {
-            let construction =
-                exact_combine_operation(bytes, records, &scope, stream_types, losses)?;
+            let middle_lists = MiddleLists::of(&scope, class_types);
+            let construction = exact_combine_operation(
+                bytes,
+                records,
+                &scope,
+                (stream_types, middle_lists),
+                losses,
+            )?;
             if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
                 slot.operation = construction;
             }
@@ -1226,11 +1235,19 @@ fn decode_header_chunk(
                 parameter_owners,
             )?;
             if let Some(stored) = &construction {
-                let linked = records
+                let linked = matches!(
+                    stored.axis,
+                    crate::records::feature::patterns::DesignCircularPatternAxis::Inline { .. }
+                ) && records
                     .frames(stored.axis_record_index)
                     .any(|(start, end)| {
-                        end.checked_sub(start)
-                            == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
+                        matches!(
+                            end.checked_sub(start),
+                            Some(
+                                crate::layout::circular_pattern_linked_axis_record::LEN
+                                    | crate::layout::rectangular_pattern_linked_extent_direction_record::LEN
+                            )
+                        )
                     });
                 if linked {
                     losses.push(
@@ -1284,6 +1301,28 @@ fn decode_header_chunk(
                 parameter_owners,
                 stream_types,
             )?;
+            if let Some(alignment) = &mut construction {
+                super::assembly_v3::separate_joint::bind(
+                    &super::assembly_v3::separate_joint::Sources {
+                        bytes,
+                        records,
+                        types: stream_types,
+                        owners: parameter_owners,
+                        occurrences: component_occurrences,
+                    },
+                    &scope,
+                    alignment,
+                    || {
+                        stream_ctx.joint_claims.get_or_init(|| {
+                            super::assembly_v3::separate_joint::joint_claims(
+                                bytes,
+                                records,
+                                stream_types,
+                            )
+                        })
+                    },
+                )?;
+            }
             if let Some(alignment) = construction
                 .as_mut()
                 .filter(|_| crate::design::assembly::rigid_as_built_scope(&scope))

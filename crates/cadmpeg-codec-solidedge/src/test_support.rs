@@ -2,6 +2,12 @@
 
 use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
+use std::io::Cursor;
+
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+
+use crate::SolidEdgeCodec;
 
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;
@@ -25,6 +31,35 @@ fn name_key(name: &str) -> (usize, String) {
 
 fn chunks(len: usize, size: usize) -> usize {
     len.div_ceil(size)
+}
+
+/// The four sides of the square of side 10 mm at the sketch origin.
+pub(crate) fn square() -> Vec<Member2d> {
+    vec![
+        Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+        Member2d::Line([0.01, 0.0, 0.01, 0.01]),
+        Member2d::Line([0.01, 0.01, 0.0, 0.01]),
+        Member2d::Line([0.0, 0.01, 0.0, 0.0]),
+    ]
+}
+
+/// The one target that `selection` picks.
+#[track_caller]
+pub(crate) fn picked_sketch(selection: &OrderedSelection) -> PickTarget {
+    let Picks::Named(members) = &selection.picks else {
+        panic!("expected a named selection");
+    };
+    let [pick] = members.as_slice() else {
+        panic!("expected one pick");
+    };
+    pick.target.clone()
+}
+
+/// Decodes the Solid Edge document `bytes`.
+pub(crate) fn decode(bytes: Vec<u8>) -> DecodeResult {
+    SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("the document decodes")
 }
 
 /// A compound document with a Solid Edge directory signature and the streams
@@ -591,6 +626,9 @@ pub(crate) enum Member2d {
     Arc([f64; 5]),
     /// An arc with its direction byte.
     DirectedArc([f64; 5], u8),
+    /// An elliptical arc by centre x, y, axis vector x, y, ratio, start angle
+    /// and end angle, with its direction byte.
+    EllipticalArc([f64; 7], u8),
     /// A keypoint.
     Keypoint,
     /// A constraint.
@@ -669,6 +707,9 @@ pub(crate) fn profile_group(
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values, 1)),
             Member2d::DirectedArc(values, direction) => (10, arc_body(values, *direction)),
+            Member2d::EllipticalArc(values, direction) => {
+                (18, elliptical_arc_body(values, *direction))
+            }
             Member2d::Keypoint => (11, vec![0; 8]),
             Member2d::Deleted => (DELETED_FORM, Vec::new()),
             Member2d::Constraint => (12, vec![0; 8]),
@@ -728,6 +769,14 @@ fn arc_body(values: &[f64; 5], direction: u8) -> Vec<u8> {
     put_reals(&mut body, 10, &values[..3]);
     body[34 - 8] = direction;
     put_reals(&mut body, 35, &values[3..]);
+    body
+}
+
+fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
+    let mut body = vec![0_u8; 71 - 8];
+    put_reals(&mut body, 10, &values[..5]);
+    body[50 - 8] = direction;
+    put_reals(&mut body, 51, &values[5..]);
     body
 }
 
@@ -1115,7 +1164,11 @@ pub(crate) fn extent_document_with_streams(
 /// Adds to `classes` the classes that a profile group numbers by another class
 /// list than [`EXTENT_CLASSES`], and renumbers their `objects`.
 fn number_profile_classes(objects: &mut [Object], classes: &mut Vec<&str>) {
-    for (code, class) in [(14, "CLSID_JBspCurve2d"), (17, "CLSID_JHole2d")] {
+    for (code, class) in [
+        (14, "CLSID_JBspCurve2d"),
+        (17, "CLSID_JHole2d"),
+        (18, "Elliptical Arc Object"),
+    ] {
         let index = classes.len();
         let mut used = false;
         for object in objects.iter_mut().filter(|object| object.form == code) {
@@ -1259,6 +1312,27 @@ pub(crate) fn multi_profile_extent_document(
     profile_side: Slot,
     depth: Slot,
 ) -> Vec<u8> {
+    let circle = |x| Member2d::Circle([x, 0.0, 0.001]);
+    multi_profile_document_of(
+        function,
+        count,
+        duplicate,
+        broken,
+        [profile_side, depth],
+        circle,
+    )
+}
+
+/// The document of [`multi_profile_extent_document`] with the slots
+/// `[profile side, depth]`, where profile `n` holds `member` at `n` centimetres.
+pub(crate) fn multi_profile_document_of(
+    function: &str,
+    count: usize,
+    duplicate: bool,
+    broken: Option<usize>,
+    [profile_side, depth]: [Slot; 2],
+    member: fn(f64) -> Member2d,
+) -> Vec<u8> {
     let profiles = (0..count)
         .map(|index| {
             let frame = ProfileFrame {
@@ -1270,8 +1344,8 @@ pub(crate) fn multi_profile_extent_document(
                 },
                 x_axis: [1.0, 0.0, 0.0],
             };
-            let centre = f64::from(u32::try_from(index).unwrap()) * 0.01;
-            (frame, vec![Member2d::Circle([centre, 0.0, 0.001])])
+            let at = f64::from(u32::try_from(index).unwrap()) * 0.01;
+            (frame, vec![member(at)])
         })
         .collect::<Vec<_>>();
     profile_run_document(function, &profiles, duplicate, profile_side, depth)
@@ -1421,8 +1495,16 @@ pub(crate) enum Dress {
     Edges(&'static [([f64; 3], [f64; 3], f64)]),
     /// A `CLSID_JMTopologyProxy` that holds a vertex, in metres.
     Vertex([f64; 3]),
+    /// A `CLSID_JMTopologyProxy` that holds one polynomial spline edge, with
+    /// its poles in metres and its knots.
+    Spline {
+        poles: &'static [[f64; 3]],
+        knots: &'static [f64],
+    },
     /// A `CLSID_JMHolePropData`.
     Props(HoleProps),
+    /// The object that the bytes hold, from its 8-byte frame.
+    Proxied(fn() -> Vec<u8>),
 }
 
 /// The body of a synthetic topology proxy up to its geometry record: leading
@@ -1518,6 +1600,12 @@ fn slotted_document(
                     body: bytes,
                 })
             }
+            Dress::Spline { poles, knots } => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: spline_edge_record(0, poles, knots),
+            }),
             Dress::Vertex(point) => {
                 let mut bytes = proxy_geometry_prefix();
                 for value in point {
@@ -1530,6 +1618,12 @@ fn slotted_document(
                     body: bytes,
                 })
             }
+            Dress::Proxied(bytes) => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: bytes().split_off(8),
+            }),
             Dress::Props(props) => {
                 let mut bytes = vec![0_u8; 80 - 8];
                 put_words(&mut bytes, 8, &[props.kind]);
@@ -1572,6 +1666,9 @@ pub(crate) mod sweep;
 
 pub(crate) mod loft;
 
+mod spline_edge;
+pub(crate) use spline_edge::spline_edge_record;
+
 mod container;
 use container::name;
 pub(crate) use container::{
@@ -1595,7 +1692,7 @@ use profiles::{put_reals, put_words};
 mod patterns;
 pub(crate) use patterns::{
     fast_mirror_document, mirror_document, mirror_document_listing, mirror_of_mirror_document,
-    pattern_document, MirrorSpec, PatternSpec, FIRST_COPY, SECOND_MIRROR,
+    older_pattern_document, pattern_document, MirrorSpec, PatternSpec, FIRST_COPY, SECOND_MIRROR,
 };
 
 mod assembly;
@@ -1604,10 +1701,11 @@ pub(crate) use assembly::{
     assembly_document_with_names, assembly_document_with_relation_classes,
     assembly_document_with_relations, assembly_document_with_structure,
     assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
-    assembly_pattern_document_named, family_document, family_document_with_streams, family_info,
-    link_stream, member_table, member_table_of, member_table_with_replacements, plane_pick_bytes,
-    relation_list_body, structure_entry, structure_items, structure_node, structure_stream,
-    visibility_stream, words_bytes, AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec,
+    assembly_pattern_document_named, assembly_with_embedded_document, family_document,
+    family_document_with_streams, family_info, link_stream, member_table, member_table_of,
+    member_table_with_replacements, plane_pick_bytes, relation_list_body, structure_entry,
+    structure_items, structure_node, structure_stream, visibility_stream, words_bytes,
+    AssemblyPatternSpec, BodyCopySpec, CopySpec, MemberSpec, OccurrenceSpec, RecordSpec,
     RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
 };
 
@@ -1726,7 +1824,7 @@ pub(crate) use partitions::{
     two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
     wire_members_partition,
 };
-use partitions::{integer, node, pointer, pointers, real, vector};
+use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 
 mod reference_planes;
 pub(crate) use reference_planes::reference_plane_document;
@@ -1863,4 +1961,26 @@ pub(crate) fn older_owner_without_records() -> Vec<u8> {
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend([0; 64]);
     bytes
+}
+
+/// The messages of the validation errors on the model `result` decodes,
+/// checked without its source.
+pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validation runs")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+        .map(|finding| finding.message)
+        .collect()
+}
+
+/// The messages of the losses of `result` whose `family.detail` code is `code`.
+pub(crate) fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> Vec<String> {
+    cadmpeg_test_support::losses::charged_local(&result.report().losses, code)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
 }

@@ -230,6 +230,14 @@ pub(crate) fn curve_is_supported(curve: &CurveGeometry) -> bool {
     ) || curve.solved().is_some_and(leaf_curve_is_supported)
 }
 
+/// The parameter interval `[knots[degree], knots[count]]` of a B-spline axis.
+pub(crate) fn knot_domain(degree: u32, knots: &[f64], count: usize) -> Option<[f64; 2]> {
+    let degree = usize::try_from(degree).ok()?;
+    let start = *knots.get(degree)?;
+    let end = *knots.get(count)?;
+    (start < end).then_some([start, end])
+}
+
 /// The affine placements over `curve`, outermost first, and the basis carrier
 /// under them.
 ///
@@ -762,13 +770,23 @@ pub(crate) fn surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Optio
             return basis_surface(e, &placed);
         }
     }
-    let mut reference = basis_surface(e, basis)?;
-    // The chain is emitted from the basis outwards, so each `SURFACE_REPLICA`
-    // references the record written for the placement inside it.
+    let reference = basis_surface(e, basis)?;
+    emit_replicas(e, reference, &placements, "SURFACE_REPLICA")
+}
+
+/// Wraps `reference` in one `replica` record for each placement, from the basis
+/// outwards, so each record references the one written for the placement inside
+/// it.
+fn emit_replicas(
+    e: &mut impl StepEmit,
+    mut reference: Ref,
+    placements: &[&Transform],
+    replica: &'static str,
+) -> Option<Ref> {
     for transform in placements.iter().rev() {
         let operator = transformation_operator(e, **transform)?;
         let inner = reference;
-        reference = e.emit_entity("SURFACE_REPLICA", |out| {
+        reference = e.emit_entity(replica, |out| {
             out.push_str("'',");
             push_ref(out, inner);
             out.push(',');
@@ -932,20 +950,8 @@ pub(crate) fn curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Re
             return basis_curve(e, &placed);
         }
     }
-    let mut reference = basis_curve(e, basis)?;
-    // The chain is emitted from the basis outwards, so each `CURVE_REPLICA`
-    // references the record written for the placement inside it.
-    for transform in placements.iter().rev() {
-        let operator = transformation_operator(e, **transform)?;
-        let inner = reference;
-        reference = e.emit_entity("CURVE_REPLICA", |out| {
-            out.push_str("'',");
-            push_ref(out, inner);
-            out.push(',');
-            push_ref(out, operator);
-        });
-    }
-    Some(reference)
+    let reference = basis_curve(e, basis)?;
+    emit_replicas(e, reference, &placements, "CURVE_REPLICA")
 }
 
 /// Emit the basis carrier under a chain of affine placements.

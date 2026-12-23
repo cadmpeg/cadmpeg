@@ -5,11 +5,13 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
+use crate::archive::clipped;
 use crate::layout::stream_end_trailer;
 
 /// Why a read stopped.
@@ -725,6 +727,9 @@ pub(crate) enum WalkedEntity {
     Edge(Vec<Vec<u32>>),
     /// A vertex, by the faces that meet at it.
     Vertex(Vec<Vec<u32>>),
+    /// A body, by the list of the face that its component names. `None` for a body of another
+    /// document, and for a face without a list.
+    Body(Option<Vec<u32>>),
     /// A point of the sketch whose feature has the number `sketch`, and the model position, in
     /// metres, that the reference stores after its handle block.
     SketchPoint { sketch: u32, held: Option<[f64; 3]> },
@@ -738,9 +743,27 @@ const ENTITY_CLASSES: &[&str] = &[
     "moCompEdge_c",
     "moCompVertex_c",
     SKETCH_ENTITY_CLASS,
+    "moCompSolidBody_c",
+    "moCompSurfaceBody_c",
 ];
+/// The classes of a component that names a body.
+const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
 /// The class of a component that names an entity of a sketch.
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
+
+/// What a `Chamfer_c` that the walk read selects.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedChamfer {
+    /// The name of the chamfer feature.
+    pub(crate) name: String,
+    /// What the entries of its object lists name, and none for each null entry after them.
+    pub(crate) selected: Vec<Option<WalkedEntity>>,
+    /// The faces of the edge after its dimensions, on which its first dimension is measured.
+    pub(crate) edge: Vec<Vec<u32>>,
+    /// Which of the first two faces of that edge the distance runs along, by the flag byte
+    /// before the edge, where its lead has one.
+    pub(crate) reference: Option<usize>,
+}
 
 /// One `moFromEndSpec_c` object read inside an archive walk whose start type names a face, a
 /// plane or a vertex.
@@ -885,6 +908,11 @@ pub(crate) struct Reader<'b> {
     pub(crate) end_specs: Vec<WalkedEndSpec>,
     /// The modeled threads read, in stream order.
     pub(crate) threads: Vec<WalkedThread>,
+    /// Where the body of each `moThinSpec_c` object read starts, and its wall type, in stream
+    /// order.
+    pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The chamfers read, in stream order.
+    pub(crate) chamfers: Vec<WalkedChamfer>,
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
     hop_reads: Vec<(usize, WalkedFaceHop)>,
@@ -893,7 +921,7 @@ pub(crate) struct Reader<'b> {
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     /// The components that the objects read name, in stream order, each with the position after
     /// the pointer or the component.
-    entity_reads: Vec<(usize, Option<WalkedEntity>)>,
+    pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<WalkedStart>,
     /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
@@ -1081,6 +1109,8 @@ pub(crate) struct Snapshot {
     end_specs: usize,
     edge_refs: usize,
     threads: usize,
+    thin_walls: usize,
+    chamfers: usize,
     hop_reads: usize,
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     entity_reads: usize,
@@ -1151,6 +1181,8 @@ impl<'b> Reader<'b> {
             end_specs: Vec::new(),
             edge_refs: Vec::new(),
             threads: Vec::new(),
+            thin_walls: Vec::new(),
+            chamfers: Vec::new(),
             hop_reads: Vec::new(),
             entities: SharedMap::default(),
             entity_reads: Vec::new(),
@@ -1270,6 +1302,8 @@ impl<'b> Reader<'b> {
             end_specs: self.end_specs.len(),
             edge_refs: self.edge_refs.len(),
             threads: self.threads.len(),
+            thin_walls: self.thin_walls.len(),
+            chamfers: self.chamfers.len(),
             hop_reads: self.hop_reads.len(),
             entities: self.entities.clone(),
             entity_reads: self.entity_reads.len(),
@@ -1329,6 +1363,8 @@ impl<'b> Reader<'b> {
         self.end_specs.truncate(snapshot.end_specs);
         self.edge_refs.truncate(snapshot.edge_refs);
         self.threads.truncate(snapshot.threads);
+        self.thin_walls.truncate(snapshot.thin_walls);
+        self.chamfers.truncate(snapshot.chamfers);
         self.hop_reads.truncate(snapshot.hop_reads);
         self.entities = snapshot.entities;
         self.entity_reads.truncate(snapshot.entity_reads);
@@ -1490,36 +1526,43 @@ impl<'b> Reader<'b> {
         });
     }
 
+    /// The last seed list, when it is that of the object being read.
+    fn open_pattern_list(&mut self) -> Option<&mut PatternSeedList> {
+        let &(_, owner) = self.open.last()?;
+        self.pattern_seeds
+            .last_mut()
+            .filter(|list| list.at == owner)
+    }
+
     pub(crate) fn note_pattern_body_helper(&mut self, helper_byte: u8) {
-        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
-            if list.at == owner {
-                list.body_carrier = Some(PatternBodyCarrier {
-                    helper_byte,
-                    end: None,
-                });
-            }
+        if let Some(list) = self.open_pattern_list() {
+            list.body_carrier = Some(PatternBodyCarrier {
+                helper_byte,
+                end: None,
+            });
         }
     }
 
     pub(crate) fn note_pattern_body_end(&mut self, end: PatternBodyEnd) {
-        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
-            if let Some(carrier) = list.body_carrier.as_mut().filter(|_| list.at == owner) {
-                carrier.end = Some(end);
-            }
+        if let Some(carrier) = self
+            .open_pattern_list()
+            .and_then(|list| list.body_carrier.as_mut())
+        {
+            carrier.end = Some(end);
         }
     }
 
     pub(crate) fn note_pattern_body_sources(&mut self, at: usize, count: usize) {
-        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
-            if list.at == owner && list.seeds.is_empty() {
+        if let Some(list) = self.open_pattern_list() {
+            if list.seeds.is_empty() {
                 list.body_sources = Some((at, count));
             }
         }
     }
 
     pub(crate) fn note_pattern_axis_reference(&mut self, at: usize, entity: Option<WalkedEntity>) {
-        if let (Some(list), Some(&(_, owner))) = (self.pattern_seeds.last_mut(), self.open.last()) {
-            if list.at == owner && list.axis.is_some() {
+        if let Some(list) = self.open_pattern_list() {
+            if list.axis.is_some() {
                 list.axis_reference = Some(at);
                 list.axis_entity = entity;
             }
@@ -1947,7 +1990,7 @@ impl<'b> Reader<'b> {
         if !self.eq(self.p, bytes) {
             return Err(bad(format!(
                 "expected {} {what} at +{}",
-                hex(bytes),
+                lower_hex(bytes),
                 self.p
             )));
         }
@@ -2181,7 +2224,11 @@ impl<'b> Reader<'b> {
             );
         }
         if ENTITY_CLASSES.contains(&&*class) {
-            let entity = self.entity(&class, at, &value);
+            let entity = self.entity(&class, at, &value).or_else(|| {
+                BODY_CLASSES
+                    .contains(&&*class)
+                    .then_some(WalkedEntity::Body(None))
+            });
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
         }
@@ -2216,8 +2263,12 @@ impl<'b> Reader<'b> {
         }
         let first = self.hop_reads.partition_point(|(end, _)| *end <= at);
         let mut lists = self.hop_reads[first..].iter().map(|(_, hop)| hop.list());
-        if class == "moCompFace_c" {
-            return lists.next()?.map(WalkedEntity::Face);
+        match class {
+            "moCompFace_c" => return lists.next()?.map(WalkedEntity::Face),
+            _ if BODY_CLASSES.contains(&class) => {
+                return lists.next()?.map(|list| WalkedEntity::Body(Some(list)));
+            }
+            _ => {}
         }
         lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
     }
@@ -2231,6 +2282,13 @@ impl<'b> Reader<'b> {
             };
             self.entities.insert(at, Some(point));
         }
+    }
+
+    /// What each component that the objects read from `start` on hold names, in stream order.
+    pub(crate) fn entities_from(&self, start: usize) -> Vec<Option<WalkedEntity>> {
+        let first = self.entity_reads.partition_point(|(end, _)| *end <= start);
+        let read = self.entity_reads[first..].iter();
+        read.map(|(_, entity)| entity.clone()).collect()
     }
 
     /// The entity of the one component that the objects read from `start` on name.
@@ -2608,11 +2666,7 @@ impl<'b> Reader<'b> {
 
     /// `n` bytes from `at`, clipped to the stream.
     pub(crate) fn slice(&self, at: usize, n: usize) -> &'b [u8] {
-        let start = at.min(self.b.len());
-        let end = at
-            .checked_add(n)
-            .map_or(self.b.len(), |end| end.min(self.b.len()));
-        &self.b[start..end]
+        clipped(self.b, at, n)
     }
 
     /// The byte at `at`.
@@ -2716,17 +2770,6 @@ fn retained_value_bytes(value: &V) -> Res<u64> {
         V::None | V::Bool(_) | V::Int(_) | V::F(_) | V::Str(_) => {}
     }
     Ok(total)
-}
-
-/// Lower-case hex of `bytes`.
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        out.push(char::from(DIGITS[usize::from(byte & 0xf)]));
-    }
-    out
 }
 
 #[cfg(test)]

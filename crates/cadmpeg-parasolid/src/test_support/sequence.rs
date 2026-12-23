@@ -2,7 +2,8 @@
 //! A complete base-schema node sequence with one node of each topology type.
 
 #![allow(missing_docs)]
-#![allow(clippy::unwrap_used)]
+use super::transmit::transmit_header_of;
+
 /// One field value in base-schema order.
 #[derive(Clone)]
 pub enum F {
@@ -29,6 +30,8 @@ pub enum F {
     Ints(Vec<u32>),
     /// A variable pointer field.
     Pointers(Vec<u16>),
+    /// A pointer in its shortest encoded form, small or large.
+    W(u32),
 }
 
 /// The null-real sentinel.
@@ -40,7 +43,34 @@ fn node(out: &mut Vec<u8>, kind: u16, index: u16, fields: &[F]) {
 
 /// A node whose first-use schema information is `program`: `ff` for the
 /// base field list, or a field count and an edit program.
-fn node_with_program(out: &mut Vec<u8>, kind: u16, program: &[u8], index: u16, fields: &[F]) {
+pub fn node_with_program(out: &mut Vec<u8>, kind: u16, program: &[u8], index: u16, fields: &[F]) {
+    write_node(out, kind, program, index, fields, false);
+}
+
+/// Write a Deltas image of one node with the base field list.
+pub fn status_node(out: &mut Vec<u8>, kind: u16, index: u16, fields: &[F]) {
+    write_node(out, kind, &[0xff], index, fields, true);
+}
+
+fn write_node(
+    out: &mut Vec<u8>,
+    kind: u16,
+    program: &[u8],
+    index: u16,
+    fields: &[F],
+    status: bool,
+) {
+    write_indexed_node(out, kind, program, &index.to_be_bytes(), fields, status);
+}
+
+fn write_indexed_node(
+    out: &mut Vec<u8>,
+    kind: u16,
+    program: &[u8],
+    index: &[u8],
+    fields: &[F],
+    status: bool,
+) {
     out.extend_from_slice(&kind.to_be_bytes());
     out.extend_from_slice(program);
     let count = fields.iter().find_map(|field| match field {
@@ -55,11 +85,20 @@ fn node_with_program(out: &mut Vec<u8>, kind: u16, program: &[u8], index: u16, f
     if let Some(count) = count {
         out.extend_from_slice(&u32::try_from(count).unwrap().to_be_bytes());
     }
-    out.extend_from_slice(&index.to_be_bytes());
+    out.extend_from_slice(index);
     for field in fields {
         match field {
+            F::W(value) => {
+                crate::pointer::write(out, *value).expect("the pointer is in the two-word range");
+            }
             F::I(value) => out.extend_from_slice(&value.to_be_bytes()),
-            F::P(value) | F::S(value) => out.extend_from_slice(&value.to_be_bytes()),
+            F::S(value) => out.extend_from_slice(&value.to_be_bytes()),
+            F::P(value) => {
+                out.extend_from_slice(&value.to_be_bytes());
+                if status {
+                    out.push(0);
+                }
+            }
             F::R(value) => out.extend_from_slice(&value.to_be_bytes()),
             F::C(value) | F::B(value) => out.push(*value),
             F::L(value) => out.push(u8::from(*value)),
@@ -80,9 +119,14 @@ fn node_with_program(out: &mut Vec<u8>, kind: u16, program: &[u8], index: u16, f
             F::Ints(values) => values
                 .iter()
                 .for_each(|value| out.extend_from_slice(&value.to_be_bytes())),
-            F::Pointers(values) => values
-                .iter()
-                .for_each(|value| out.extend_from_slice(&value.to_be_bytes())),
+            F::Pointers(values) => {
+                for value in values {
+                    out.extend_from_slice(&value.to_be_bytes());
+                    if status {
+                        out.push(0);
+                    }
+                }
+            }
         }
     }
 }
@@ -104,19 +148,13 @@ pub fn face_fields() -> Vec<F> {
     fields
 }
 
-/// `topology_sequence` with FACE 5 written as `(program, fields)`.
 /// A partition transmit header with an embedded 13006 schema.
 fn header() -> Vec<u8> {
-    let description = b": TRANSMIT FILE (partition) node sequence";
-    let schema = b"SCH_999_999_13006";
-    let mut out = b"PS".to_vec();
-    out.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    out.extend_from_slice(description);
-    out.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    out.extend_from_slice(schema);
-    out.extend_from_slice(&250u16.to_be_bytes());
-    out.extend_from_slice(&0u32.to_be_bytes());
-    out
+    transmit_header_of(
+        b": TRANSMIT FILE (partition) node sequence",
+        b"SCH_999_999_13006",
+        Some(250),
+    )
 }
 
 /// A partition stream of `nodes`, each `(kind, index, fields)`, and the
@@ -134,6 +172,21 @@ pub fn sequence_of(nodes: &[(u16, u16, Vec<F>)]) -> (Vec<u8>, usize) {
     (out, body_offset)
 }
 
+/// [`sequence_of`] whose node indices take their shortest encoded form.
+pub fn wide_sequence_of(nodes: &[(u16, u32, Vec<F>)]) -> Vec<u8> {
+    let mut out = header();
+    let mut kinds = std::collections::HashSet::new();
+    for (kind, index, fields) in nodes {
+        let program: &[u8] = if kinds.insert(*kind) { &[0xff] } else { &[] };
+        let mut encoded = Vec::new();
+        crate::pointer::write(&mut encoded, *index).expect("the index is in the two-word range");
+        write_indexed_node(&mut out, *kind, program, &encoded, fields, false);
+    }
+    out.extend_from_slice(&[0, 1, 0, 1]);
+    out
+}
+
+/// `topology_sequence` with FACE 5 written as `(program, fields)`.
 pub fn topology_sequence_with_face(face: Option<(&[u8], &[F])>) -> (Vec<u8>, usize) {
     use F::{B, C, I, P, R, V};
     let mut out = header();

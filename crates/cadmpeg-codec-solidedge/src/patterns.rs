@@ -21,20 +21,30 @@ use cadmpeg_ir::design::ops::shared::{
     CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides,
     Spacing,
 };
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
-};
+use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::construction;
-use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
+use crate::extents::input_selection;
+use crate::extents::model_point;
+use crate::extents::named;
+use crate::extents::named_of_class;
+use crate::extents::real_at;
+use crate::extents::slot;
+use crate::extents::MM_PER_M;
+use crate::extents::PART_CLASS;
+use crate::features::feature_id;
+use crate::features::function_span;
 use crate::features::part_groups::{mirror_group as mirror_group_of, MirrorGroup};
-use crate::features::{feature_id, function_span, Kind, Listed, GROUP_CLASS};
-use crate::layout::{arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group};
+use crate::features::Kind;
+use crate::features::Listed;
+use crate::features::GROUP_CLASS;
+use crate::layout::{
+    arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group, pattern_group_older,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
@@ -70,6 +80,8 @@ const FIRST_COUNT_AFTER_GUID: usize = 26;
 const SECOND_COUNT_AFTER_GUID: usize = 30;
 const FIRST_STEP_AFTER_GUID: usize = 34;
 const SECOND_STEP_AFTER_GUID: usize = 42;
+/// Bytes by which the parameters of the older pattern object come earlier (§8.1).
+const OLDER_PARAMETER_SHIFT: usize = 8;
 /// The pattern kinds (§8.1).
 const KIND_RECTANGULAR: u32 = 1;
 const KIND_CIRCULAR: u32 = 2;
@@ -113,25 +125,11 @@ fn seed_of(
 }
 
 fn seeds(ids: &[u32]) -> Result<PatternSeeds, String> {
-    let picks = ids
-        .iter()
-        .map(|&id| Picked {
-            target: PickTarget::FeatureResult(feature_id(id)),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect();
-    let features: OrderedSelection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(picks).map_err(|_| "the seed selection is invalid".to_owned())?,
-        ),
-        native: None,
-    };
+    let features = input_selection(
+        ids.iter()
+            .map(|&id| PickTarget::FeatureResult(feature_id(id))),
+        "the seed selection is invalid",
+    )?;
     Ok(PatternSeeds::Features {
         features,
         method: None,
@@ -201,7 +199,7 @@ fn run_direction(
     .ok_or_else(|| "a pattern line has no direction".to_owned())?;
     Ok(Construction::<kinds::Direction> {
         resolved: Some(resolved),
-        ..construction::empty()
+        ..Construction::default()
     })
 }
 
@@ -256,6 +254,19 @@ fn linear_run(
     })
 }
 
+/// The offset of the seed identifier of a pattern group whose carrier is
+/// `part`. The older group form stores both identifiers later (§8.1).
+fn seed_offset(group: &Object<'_>, part: u32) -> usize {
+    let names_part = |at| View::u32_le_at(group.bytes, at) == Some(part);
+    if !names_part(pattern_group::FAST_PATTERN_PART)
+        && names_part(pattern_group_older::FAST_PATTERN_PART)
+    {
+        pattern_group_older::SEED
+    } else {
+        pattern_group::SEED
+    }
+}
+
 /// The pattern of a group whose `JMFastPatternFunction` part is `part` (§8.1).
 fn read_pattern(
     cluster: &Cluster<'_>,
@@ -270,7 +281,7 @@ fn read_pattern(
         types,
         listed,
         group.id,
-        word(group, pattern_group::SEED, "seed")?,
+        word(group, seed_offset(group, part.id), "seed")?,
     )?;
     let profile = slot(part, end, PROFILE_AFTER_NAME_SHORT)?;
     let frame = profile_frame(cluster, types, profile)
@@ -286,20 +297,31 @@ fn read_pattern(
         return Err("its profile has no single pattern-2d member".to_owned());
     };
     let seeds = seeds(&[seed])?;
-    let base = parameter_base(&object)?;
+    let base = parameter_base(types, &object)?;
     let layout = sketch_layout(cluster, types, &frame, &object, base)?;
     Ok(pattern(seeds, layout))
 }
 
 /// The offset `E` of the parameters of a part pattern's pattern-2d object: the
-/// offset after the last occurrence of the parameter GUID (§8.1).
-fn parameter_base(object: &Object<'_>) -> Result<usize, String> {
-    object
+/// offset after the last occurrence of the parameter GUID, or the offset that
+/// gives the older circular form the same field positions (§8.1).
+fn parameter_base(types: &TypeTable, object: &Object<'_>) -> Result<usize, String> {
+    let after = object
         .bytes
         .windows(PATTERN_GUID.len())
         .rposition(|window| window == PATTERN_GUID)
         .and_then(|at| at.checked_add(PATTERN_GUID.len()))
-        .ok_or_else(|| "the pattern object holds no parameter GUID".to_owned())
+        .ok_or_else(|| "the pattern object holds no parameter GUID".to_owned())?;
+    let kind_at = |base: usize| {
+        base.checked_add(KIND_AFTER_GUID)
+            .and_then(|at| View::u32_le_at(object.bytes, at))
+    };
+    let older = after.checked_sub(OLDER_PARAMETER_SHIFT).filter(|&base| {
+        types.assumed_class(object.form, object.flags).is_some()
+            && !matches!(kind_at(after), Some(KIND_RECTANGULAR | KIND_CIRCULAR))
+            && kind_at(base) == Some(KIND_CIRCULAR)
+    });
+    Ok(older.unwrap_or(after))
 }
 
 /// The layout of the pattern-2d object `object` in the profile frame `frame`,
@@ -326,6 +348,18 @@ pub(crate) fn sketch_layout(
             let [first, second, ..] = lines.as_slice() else {
                 return Err("a rectangular pattern references fewer than two lines".to_owned());
             };
+            // One row with no spacing has no second run.
+            let second = if second_count == 1 && second_step == 0.0 {
+                None
+            } else {
+                Some(linear_run(
+                    frame,
+                    second,
+                    count(second_count, "second")?,
+                    second_step,
+                    "second",
+                )?)
+            };
             let layout = PatternLayout::Linear(LinearLayout {
                 first: linear_run(
                     frame,
@@ -334,14 +368,8 @@ pub(crate) fn sketch_layout(
                     first_step,
                     "first",
                 )?,
-                second: Some(linear_run(
-                    frame,
-                    second,
-                    count(second_count, "second")?,
-                    second_step,
-                    "second",
-                )?),
-                seed_only: Some(Dimension::Literal(false)),
+                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
+                second,
             });
             Ok(layout)
         }
@@ -365,7 +393,7 @@ pub(crate) fn sketch_layout(
             let layout = PatternLayout::Circular(CircularLayout {
                 axis: Construction::<kinds::Axis> {
                     resolved: Some(axis),
-                    ..construction::empty()
+                    ..Construction::default()
                 },
                 angular: run(instances, Dimension::Literal(step)),
                 radial: None,
@@ -505,15 +533,13 @@ fn read_mirror(
     group: &Object<'_>,
 ) -> Result<FeatureOperation, String> {
     let (ids, plane_at) = mirror_seeds(cluster, types, listed, group)?;
-    let (plane, class) = named(
+    let plane = named_of_class(
         cluster,
         types,
         word(group, plane_at, "mirror plane")?,
         "mirror plane",
+        PLANE_CLASS,
     )?;
-    if class != PLANE_CLASS {
-        return Err(format!("the mirror plane object is of class {class}"));
-    }
     let layout = PatternLayout::Mirror(MirrorLayout {
         plane: crate::reference_planes::plane(&plane)?,
         stitch_tolerance: None,
@@ -540,10 +566,7 @@ fn read_own_mirror(
             ids.push(seed_of(cluster, types, listed, group.id, id)?);
         }
     }
-    let (plane, class) = named(cluster, types, mirror.plane, "mirror plane")?;
-    if class != PLANE_CLASS {
-        return Err(format!("the mirror plane object is of class {class}"));
-    }
+    let plane = named_of_class(cluster, types, mirror.plane, "mirror plane", PLANE_CLASS)?;
     Ok(pattern(
         seeds(&ids)?,
         PatternLayout::Mirror(MirrorLayout {

@@ -3,6 +3,10 @@
 
 use super::container::make_block;
 use super::container::sldprt_with_body;
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
 
 /// Build a display-list descriptor header followed by its payload bytes.
 pub(crate) fn descriptor(item_size: u32, kind: u32, count: u32, data: &[u8]) -> Vec<u8> {
@@ -15,8 +19,11 @@ pub(crate) fn descriptor(item_size: u32, kind: u32, count: u32, data: &[u8]) -> 
     out
 }
 
+/// The corners of the triangle with legs of one metre along x and y.
+pub(crate) const UNIT_TRIANGLE: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+
 pub(crate) fn display_list_payload() -> Vec<u8> {
-    display_list_payload_with_positions([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    display_list_payload_with_positions(UNIT_TRIANGLE)
 }
 
 /// One compact triangle table with three positions, in metres.
@@ -26,17 +33,24 @@ pub(crate) fn display_list_payload_with_positions(positions: [f32; 9]) -> Vec<u8
     b.extend_from_slice(b"uoTempFaceTessData_c");
     b.extend_from_slice(&1u32.to_le_bytes());
     b.extend_from_slice(&1u32.to_le_bytes());
-    b.extend(descriptor(4, 8, 1, &3u32.to_le_bytes()));
+    b.extend(face_table(positions));
+    b
+}
+
+/// The descriptors of one compact triangle table with the three `positions`,
+/// in metres.
+pub(crate) fn face_table(positions: [f32; 9]) -> Vec<u8> {
+    let mut out = descriptor(4, 8, 1, &3u32.to_le_bytes());
     let positions = positions
         .into_iter()
         .flat_map(f32::to_le_bytes)
         .collect::<Vec<_>>();
-    b.extend(descriptor(12, 100, 3, &positions));
-    b.extend(descriptor(12, 100, 3, &[0u8; 36]));
-    b.extend(descriptor(4, 8, 4, &[0; 16]));
-    b.extend(descriptor(4, 8, 1, &4u32.to_le_bytes()));
-    b.extend(descriptor(1, 8, 4, &[0; 4]));
-    b
+    out.extend(descriptor(12, 100, 3, &positions));
+    out.extend(descriptor(12, 100, 3, &[0u8; 36]));
+    out.extend(descriptor(4, 8, 4, &[0; 16]));
+    out.extend(descriptor(4, 8, 1, &4u32.to_le_bytes()));
+    out.extend(descriptor(1, 8, 4, &[0; 4]));
+    out
 }
 
 /// Table metadata after the sixth descriptor: `state` at `M+0x60` and `key` at `M+0x64`.
@@ -89,4 +103,47 @@ pub(crate) fn class_with_sources(payload: &mut Vec<u8>, name: &str, sources: &[u
         payload.extend_from_slice(&crate::layout::display_lists_scene_source_binding::MARKER_VALUE);
         payload.extend_from_slice(&source.to_le_bytes());
     }
+}
+
+/// A mesh of the top face of the first body, the plane `z = 10`, that leaves the square `inner`
+/// open in the square from `(0, 0)` to `(10, 10)`.
+pub(crate) fn open_top_mesh(geometry: &Topology, id: &str, inner: [(f64, f64); 4]) -> Tessellation {
+    let top = geometry
+        .faces
+        .iter()
+        .find(|face| {
+            let surface = geometry.surfaces.iter().find(|s| s.id == face.surface);
+            matches!(
+                surface.and_then(|surface| surface.geometry.solved()),
+                Some(SolvedSurfaceGeometry::Plane(plane)) if plane.origin().get().z == 10.0
+                    && plane.frame().axis().as_raw().z.abs() == 1.0
+            )
+        })
+        .unwrap();
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let vertices = corners
+        .into_iter()
+        .chain(inner)
+        .map(|(x, y)| Point3::new(x, y, 10.0))
+        .collect();
+    let triangles = (0..4)
+        .flat_map(|side| {
+            let next = (side + 1) % 4;
+            [[side, next, next + 4], [side, next + 4, side + 4]]
+        })
+        .collect();
+    let mut mesh = Tessellation::new(
+        TessellationId::mint(id).unwrap(),
+        TessellationMesh::List {
+            vertices,
+            triangles,
+        },
+        Vec::new(),
+    )
+    .unwrap();
+    mesh.of = Meshed::Body {
+        body: geometry.bodies[0].id.clone(),
+        faces: vec![top.id.clone()],
+    };
+    mesh
 }

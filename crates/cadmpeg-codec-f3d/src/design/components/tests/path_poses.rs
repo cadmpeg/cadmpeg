@@ -105,18 +105,7 @@ fn project(
     components: &BTreeMap<String, StreamComponents>,
     paths: &[DesignComponentPath],
 ) -> super::super::LocalComponentProjection {
-    let empty = BTreeSet::new();
-    super::super::project_local_components(&super::super::LocalComponentSources {
-        hidden_bodies: None,
-        scopes: &[],
-        occurrences: carriers,
-        paths,
-        components,
-        body_bindings: &[],
-        bodies: Some(&empty),
-        limits: cadmpeg_core::decode::ResourceLimits::default(),
-    })
-    .unwrap()
+    project_with_scopes(carriers, components, paths, &[])
 }
 
 fn by_record(carriers: &[DesignComponentOccurrence], record: u32) -> &DesignComponentOccurrence {
@@ -1049,6 +1038,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         carrier_record_index: 900,
         frame_bytes: Vec::new().into(),
         transform: Some(saved.try_into().unwrap()),
+        superseded: false,
     });
     let operand = |ordinal: u32| {
         let path = DesignAssemblyOperandPath::try_new(
@@ -1536,6 +1526,7 @@ fn a_current_pose_path_naming_an_unplaced_carrier_removes_the_assumption() {
         carrier_record_index: 903,
         frame_bytes: Vec::new().into(),
         transform: Some(pose(EYE, [1.0, 0.0, 0.0]).try_into().unwrap()),
+        superseded: false,
     });
     let unbound_path = path(
         903,
@@ -1604,6 +1595,7 @@ fn an_object_snapshot_with_a_resolved_world_path_uses_the_path_pose() {
         carrier_record_index: 900,
         frame_bytes: Vec::new().into(),
         transform: Some(saved.try_into().unwrap()),
+        superseded: false,
     });
     let projection = project(&carriers, &components, &[]);
     assert_close(

@@ -367,7 +367,7 @@ fn definitions(overrides: &Overrides) -> impl Iterator<Item = (&str, &FeatureDef
     states.filter_map(|(feature, state)| Some((feature.as_str(), state.definition.as_ref()?)))
 }
 
-fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
+pub(super) fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
     record_finding(
         findings,
         Check::Design,

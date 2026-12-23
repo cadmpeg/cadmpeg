@@ -80,13 +80,7 @@ impl Scalar<'_> {
 fn blend_controls(corner_style: Option<CornerStyle>) -> BlendControls {
     BlendControls {
         corner_style,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
+        ..BlendControls::default()
     }
 }
 
@@ -496,13 +490,13 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
                 ),
             );
         }
-        if set.entry_count != 0
-            && members.is_some_and(|members| u32::try_from(members) != Ok(set.entry_count))
-        {
+        if members.is_some_and(|members| {
+            u32::try_from(members).is_ok_and(|members| members < set.entry_count)
+        }) {
             source.assume(
                 F3dLossCode::ChamferTangentChainAssumed,
                 format_args!(
-                    "the group of set {} has a member count other than its entry count and is read as the edges that the set treats (DR-460)",
+                    "the group of set {} has fewer members than its entry count and is read as the edges that the set treats (DR-460)",
                     set.record_index
                 ),
             );

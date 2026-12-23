@@ -22,53 +22,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU64;
 
-/// [`NativeNamespace::set_arena`] of `records`, with chunks of `chunk`
-/// records serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
-/// charges and refusals are those of serializing them in order. Each chunk is
-/// sorted stably by identity; a stable sort of the chunks joined in order
-/// gives the order a stable sort of all records gives. A refused record is
-/// reported at its ordinal among all `records`.
-///
-/// [`NativeNamespace::set_arena`]: cadmpeg_ir::native::NativeNamespace::set_arena
-/// [`DecodeContext::map_ordered`]: cadmpeg_core::decode::DecodeContext::map_ordered
-pub(crate) fn set_arena_forked<T: Serialize + Sync>(
-    namespace: &mut cadmpeg_ir::native::NativeNamespace,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    name: &str,
-    records: &[T],
-    chunk: usize,
-) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
-    use cadmpeg_ir::native::NativeConvertError;
-    let chunks = records.chunks(chunk).collect::<Vec<_>>();
-    let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
-        cadmpeg_ir::native::arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
-    });
-    let mut arena = Vec::with_capacity(records.len());
-    for (index, converted) in converted.into_iter().enumerate() {
-        let source = match converted {
-            Ok(converted) => {
-                arena.extend(converted);
-                continue;
-            }
-            Err(source @ NativeConvertError::Resource(CodecError::ResourceLimit(_))) => {
-                return Err(source)
-            }
-            Err(NativeConvertError::WriteRecord { ordinal, source }) => {
-                NativeConvertError::WriteRecord {
-                    ordinal: index * chunk + ordinal,
-                    source,
-                }
-            }
-            Err(source) => source,
-        };
-        return Err(NativeConvertError::Arena {
-            arena: name.to_owned(),
-            source: Box::new(source),
-        });
-    }
-    namespace.set_arena_records(name, arena)
-}
-
 /// Whether the decode stores every `fcstd` native record. Otherwise it stores
 /// the document, its objects, and the records that a stored record names.
 pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
@@ -701,6 +654,15 @@ mod tests {
         })
     }
 
+    /// Asserts that `T` reads `wire` and writes it back unchanged.
+    #[track_caller]
+    fn assert_wire_round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(
+        wire: &serde_json::Value,
+    ) {
+        let record = json::from_value::<T>(wire.clone()).unwrap();
+        assert_eq!(&json::to_value(record).unwrap(), wire);
+    }
+
     #[test]
     fn an_attachment_writes_its_supports_frames_and_effective_frame() {
         let wire = cadmpeg_core::json!({
@@ -712,16 +674,14 @@ mod tests {
             "offset": identity(),
             "effective_frame": identity()
         });
-        let record = json::from_value::<super::AttachmentRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&record).unwrap(), wire);
+        assert_wire_round_trip::<super::AttachmentRecord>(&wire);
 
         let mut bare = wire;
         bare["supports"] = cadmpeg_core::json!([]);
         bare["map_mode"] = serde_json::Value::Null;
         bare["placement"] = serde_json::Value::Null;
         bare["offset"] = serde_json::Value::Null;
-        let record = json::from_value::<super::AttachmentRecord>(bare.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), bare);
+        assert_wire_round_trip::<super::AttachmentRecord>(&bare);
     }
 
     #[test]
@@ -766,15 +726,13 @@ mod tests {
             "parameters": {"Scale": "1.0"},
             "side_entries": ["template.svg"]
         });
-        let record = json::from_value::<super::DrawingRecord>(base.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), base);
+        assert_wire_round_trip::<super::DrawingRecord>(&base);
 
         let mut other = base;
         other["kind"] = cadmpeg_core::json!("TechDraw::DrawViewPart");
         other["views"] = cadmpeg_core::json!([]);
         other["template"] = serde_json::Value::Null;
-        let record = json::from_value::<super::DrawingRecord>(other.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), other);
+        assert_wire_round_trip::<super::DrawingRecord>(&other);
     }
 
     #[test]
@@ -787,8 +745,7 @@ mod tests {
             "dependency_allow_partial": 2, "order": 0,
             "raw_xml": "<A/>", "byte_start": 10, "byte_end": 14
         });
-        let record = json::from_value::<super::ObjectRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), wire);
+        assert_wire_round_trip::<super::ObjectRecord>(&wire);
 
         let mut bare = wire;
         bare["persistent_id"] = serde_json::Value::Null;
@@ -797,8 +754,7 @@ mod tests {
         bare["raw_xml"] = serde_json::Value::Null;
         bare["byte_start"] = serde_json::Value::Null;
         bare["byte_end"] = serde_json::Value::Null;
-        let record = json::from_value::<super::ObjectRecord>(bare.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), bare);
+        assert_wire_round_trip::<super::ObjectRecord>(&bare);
     }
 
     #[test]
@@ -1618,6 +1574,9 @@ pub(crate) enum ProductNode {
     },
     /// `App::Link` or `App::LinkElement`.
     Occurrence(Box<LinkOccurrence>),
+    /// An object whose definition places copies of one prototype: a `Draft`
+    /// array or a mirrored product.
+    Array(Box<LinkOccurrence>),
 }
 
 /// Shared payload of a non-occurrence product container.
@@ -1775,6 +1734,7 @@ impl ProductNodeRecord {
             ProductNode::Part(_) => "part",
             ProductNode::LinkGroup { .. } => "link_group",
             ProductNode::Occurrence(_) => "occurrence",
+            ProductNode::Array(_) => "array",
         }
     }
 
@@ -1786,7 +1746,7 @@ impl ProductNodeRecord {
             | ProductNode::LinkGroup {
                 container: node, ..
             } => &node.members,
-            ProductNode::Occurrence(node) => &node.members,
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => &node.members,
         }
     }
 
@@ -1798,7 +1758,7 @@ impl ProductNodeRecord {
             | ProductNode::LinkGroup {
                 container: node, ..
             } => node.local_transform,
-            ProductNode::Occurrence(node) => node.local_transform,
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => node.local_transform,
         }
     }
 
@@ -1810,14 +1770,16 @@ impl ProductNodeRecord {
             | ProductNode::LinkGroup {
                 container: node, ..
             } => node.placement_property.as_deref(),
-            ProductNode::Occurrence(node) => node.placement_property.as_deref(),
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => {
+                node.placement_property.as_deref()
+            }
         }
     }
 
-    /// Occurrence payload when this node is a link.
+    /// Occurrence payload when this node is a link or an array.
     pub(crate) fn occurrence(&self) -> Option<&LinkOccurrence> {
         match &self.node {
-            ProductNode::Occurrence(node) => Some(node),
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => Some(node),
             _ => None,
         }
     }
@@ -1838,7 +1800,7 @@ impl ProductNodeRecord {
         self.occurrence().and_then(|node| node.array.count)
     }
 
-    /// Element cardinality of a link occurrence. A non-occurrence node has none.
+    /// Element cardinality of a link or an array. A container has none.
     pub(crate) fn element_cardinality(&self) -> Option<LinkArrayCardinality> {
         self.occurrence().map(|node| node.array.cardinality())
     }
@@ -1918,7 +1880,7 @@ impl ProductNodeRecord {
             ProductNode::LinkGroup {
                 element_objects, ..
             } => element_objects,
-            ProductNode::Occurrence(node) => &node.array.objects,
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => &node.array.objects,
             ProductNode::Group(_) | ProductNode::Part(_) => &[],
         }
     }
@@ -2050,7 +2012,7 @@ impl TryFrom<ProductNodeRecordWire> for ProductNodeRecord {
     type Error = String;
 
     fn try_from(wire: ProductNodeRecordWire) -> Result<Self, Self::Error> {
-        if wire.kind != "occurrence" && wire.has_occurrence_fields() {
+        if !matches!(wire.kind.as_str(), "occurrence" | "array") && wire.has_occurrence_fields() {
             return Err("container product node carries occurrence-only link fields".to_owned());
         }
         if matches!(wire.kind.as_str(), "group" | "part") && !wire.element_objects.is_empty() {
@@ -2076,54 +2038,62 @@ impl TryFrom<ProductNodeRecordWire> for ProductNodeRecord {
                     },
                 }
             }
-            "occurrence" => ProductNode::Occurrence(Box::new(LinkOccurrence {
-                members: wire.members,
-                prototype: wire.prototype,
-                external_document: ExternalDocument::from_wire(
-                    wire.external_document,
-                    wire.external_document_attribute.as_deref(),
-                )?,
-                local_transform: wire
-                    .local_transform
-                    .map(FiniteFrame::try_from)
-                    .transpose()
-                    .map_err(|error| format!("local_transform: {error}"))?,
-                placement_property: wire.placement_property,
-                array: LinkArray::new(
-                    wire.element_count,
-                    wire.element_transforms
-                        .into_iter()
+            "occurrence" | "array" => {
+                let link = Box::new(LinkOccurrence {
+                    members: wire.members,
+                    prototype: wire.prototype,
+                    external_document: ExternalDocument::from_wire(
+                        wire.external_document,
+                        wire.external_document_attribute.as_deref(),
+                    )?,
+                    local_transform: wire
+                        .local_transform
                         .map(FiniteFrame::try_from)
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|error| format!("element_transforms: {error}"))?,
-                    wire.element_scales
-                        .into_iter()
+                        .transpose()
+                        .map_err(|error| format!("local_transform: {error}"))?,
+                    placement_property: wire.placement_property,
+                    array: LinkArray::new(
+                        wire.element_count,
+                        wire.element_transforms
+                            .into_iter()
+                            .map(FiniteFrame::try_from)
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|error| format!("element_transforms: {error}"))?,
+                        wire.element_scales
+                            .into_iter()
+                            .map(|values| {
+                                FiniteVector::new(values)
+                                    .ok_or("scale vector components must be finite")
+                            })
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|error| format!("element_scales: {error}"))?,
+                        wire.element_visibility,
+                        wire.element_objects,
+                    ),
+                    link_transform: wire.link_transform,
+                    linked_subelements: wire.linked_subelements,
+                    claim_child: wire.claim_child,
+                    copy_on_change: CopyOnChange::from_wire(
+                        wire.copy_on_change,
+                        wire.copy_on_change_source,
+                        wire.copy_on_change_group,
+                        wire.copy_on_change_touched,
+                    )?,
+                    scale: wire
+                        .scale
                         .map(|values| {
                             FiniteVector::new(values)
                                 .ok_or("scale vector components must be finite")
                         })
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|error| format!("element_scales: {error}"))?,
-                    wire.element_visibility,
-                    wire.element_objects,
-                ),
-                link_transform: wire.link_transform,
-                linked_subelements: wire.linked_subelements,
-                claim_child: wire.claim_child,
-                copy_on_change: CopyOnChange::from_wire(
-                    wire.copy_on_change,
-                    wire.copy_on_change_source,
-                    wire.copy_on_change_group,
-                    wire.copy_on_change_touched,
-                )?,
-                scale: wire
-                    .scale
-                    .map(|values| {
-                        FiniteVector::new(values).ok_or("scale vector components must be finite")
-                    })
-                    .transpose()
-                    .map_err(|error| format!("scale: {error}"))?,
-            })),
+                        .transpose()
+                        .map_err(|error| format!("scale: {error}"))?,
+                });
+                if wire.kind == "array" {
+                    ProductNode::Array(link)
+                } else {
+                    ProductNode::Occurrence(link)
+                }
+            }
             _ => return Err("unknown product node kind".to_owned()),
         };
         Ok(Self {

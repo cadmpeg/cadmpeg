@@ -816,28 +816,34 @@ fn the_flag_byte_of_a_face_group_set_states_the_tangent_chain() {
 }
 
 #[test]
-fn a_group_whose_members_differ_from_the_entries_is_an_assumed_tangent_chain() {
-    let spec = cadmpeg_core::json!({
+fn a_group_with_fewer_members_than_entries_is_an_assumed_tangent_chain() {
+    let distances = cadmpeg_core::json!({
         "kind": "two_distances",
         "first_owner_record_index": 20, "second_owner_record_index": 24
     });
-    for (members, entry_count, assumed) in [
-        (&[101][..], 1, false),
-        (&[101, 102, 103][..], 1, true),
-        (&[101, 102, 103][..], 0, false),
-    ] {
-        let mut set = bevel(200, 100, &spec);
-        set["entry_count"] = entry_count.into();
-        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
-            .groups([group(0, 100, members, EDGES)])
-            .owners([(20, 0.1), (24, 0.2)])
-            .stated();
-        assert_eq!(
-            stated.noted(F3dLossCode::ChamferTangentChainAssumed),
-            assumed,
-            "{} members, {entry_count} entries",
-            members.len()
-        );
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    for (spec, frame_length) in [(&distances, 93), (&equal, 82)] {
+        for (members, assumed) in [
+            (&[101][..], true),
+            (&[101, 102][..], false),
+            (&[101, 102, 103][..], false),
+        ] {
+            let mut set = bevel(200, 100, spec);
+            set["frame_length"] = frame_length.into();
+            set["entry_count"] = 2.into();
+            let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+                .groups([group(0, 100, members, EDGES)])
+                .owners([(20, 0.1), (24, 0.2)])
+                .stated();
+            assert_eq!(
+                stated.noted(F3dLossCode::ChamferTangentChainAssumed),
+                assumed,
+                "frame {frame_length}, {} members",
+                members.len()
+            );
+        }
     }
 }
 

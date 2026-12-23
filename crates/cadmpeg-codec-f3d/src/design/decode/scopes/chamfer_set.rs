@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
 
-use super::shared_frames::{marked_record_reference, Members};
+use super::shared_frames::{distinct_marked_references, Members};
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -19,7 +19,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
 const INDEXED_HEADER_LEN: usize = 11;
-const REFERENCE_LEN: usize = 11;
 const ENTRY_LEN: usize = 10;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
 /// The set class.
@@ -214,10 +213,10 @@ fn set_list(
     }
     let count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
-    let set_references = references(frame, &mut cursor, count)?;
+    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
     let group_count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
-    let group_references = references(frame, &mut cursor, group_count)?;
+    let group_references = distinct_marked_references(frame, &mut cursor, group_count)?;
     if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
@@ -282,25 +281,6 @@ pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec
         *slot = slot.checked_add(1)?;
     }
     counts.iter().all(|count| *count > 0).then_some(counts)
-}
-
-/// `count` consecutive distinct marked references from `cursor`.
-fn references(frame: &[u8], cursor: &mut usize, count: u32) -> Option<Vec<u32>> {
-    let count = usize::try_from(count).ok()?;
-    if count > frame.len() / REFERENCE_LEN {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..count {
-        let value = marked_record_reference(frame, *cursor)?;
-        if !seen.insert(value) {
-            return None;
-        }
-        out.push(value);
-        *cursor += REFERENCE_LEN;
-    }
-    Some(out)
 }
 
 /// The chamfer set record `record_index` with 1-based `set_number` and

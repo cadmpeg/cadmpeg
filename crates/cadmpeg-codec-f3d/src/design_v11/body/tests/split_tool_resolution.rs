@@ -35,6 +35,7 @@ fn multi_component_split(owner: DesignScopeOwner, plane_identity: u64) -> Stated
             context_uuid_offset: 0,
             name: None,
             name_offset: None,
+            body_context: None,
         },
         DesignComponentNamingSpace {
             id: format!("{STREAM}:design-component-naming-space#1887"),
@@ -44,6 +45,7 @@ fn multi_component_split(owner: DesignScopeOwner, plane_identity: u64) -> Stated
             context_uuid_offset: 0,
             name: None,
             name_offset: None,
+            body_context: None,
         },
     ];
     document.stated()

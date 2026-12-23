@@ -4,6 +4,7 @@ use crate::design::decode::scopes::direct_face::{
     exact_modify_operation, exact_move_face_operation, exact_move_operation,
     marked_move_transform_loss, move_transform_references_loss,
 };
+use crate::design::test_support::fusion_segment_type;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 fn fixture(class: &str, length: usize) -> (Vec<u8>, DesignParameterScope) {
@@ -43,7 +44,7 @@ fn fixture(class: &str, length: usize) -> (Vec<u8>, DesignParameterScope) {
 
 #[test]
 fn move_transform_added_classes_decode_exact_matrix() {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let class_types = super::move_transform_types(
         &row,
         &[330, 273, 408, 372, 289, 394, 406, 282, 403, 391, 452, 500],
@@ -328,7 +329,7 @@ fn move_face_transform_refuses_a_record_with_two_admitted_frames() {
 
 #[test]
 fn move_transform_refuses_wrong_length_controls_and_matrix() {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let class_types = super::move_transform_types(
         &row,
         &[330, 273, 408, 372, 289, 394, 406, 282, 403, 391, 452, 500],
@@ -380,7 +381,7 @@ fn decoded_move(
     bytes: &[u8],
     scope: &DesignParameterScope,
 ) -> Option<crate::records::feature::direct_face::DesignMoveOperation> {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let class_types = super::move_transform_types(
         &row,
         &[330, 273, 408, 372, 289, 394, 406, 282, 403, 391, 452, 500],
@@ -458,7 +459,7 @@ fn a_broken_marked_prologue_leaves_an_unlisted_transform_unselected() {
 
 #[test]
 fn move_transform_selects_type_and_length_form() {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let types = std::collections::HashMap::from([(500, &row)]);
     let (bytes, scope) = fixture("500", 253);
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -484,7 +485,7 @@ fn move_transform_selects_type_and_length_form() {
             .transform_record_index,
         71
     );
-    let wrong = super::move_transform_type("11111111-2222-3333-4444-555555555555", 2);
+    let wrong = fusion_segment_type("11111111-2222-3333-4444-555555555555", 2);
     assert!(exact_move_operation(
         &bytes,
         &records,
@@ -492,7 +493,7 @@ fn move_transform_selects_type_and_length_form() {
         &std::collections::HashMap::from([(500, &wrong)])
     )
     .is_none());
-    let wrong_version = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 1);
+    let wrong_version = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 1);
     assert!(exact_move_operation(
         &bytes,
         &records,
@@ -513,7 +514,7 @@ fn marked_move_loss(bytes: &[u8], scope: &DesignParameterScope) -> Option<String
 /// The DR-306 loss message of a marked Move whose rigid-transform type has
 /// `version`.
 fn marked_move_loss_of(bytes: &[u8], scope: &DesignParameterScope, version: u32) -> Option<String> {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", version);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", version);
     let class_types = super::move_transform_types(&row, &[452, 500]);
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
     let operation = exact_move_operation(bytes, &records, scope, &class_types).unwrap();
@@ -678,7 +679,7 @@ fn modify_refuses_broken_prologues_and_tables() {
 
 #[test]
 fn a_284_byte_transform_record_stores_form_zero() {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let class_types = super::move_transform_types(&row, &[433]);
     let (bytes, scope, _) = modify_fixture(false);
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -742,7 +743,7 @@ fn form_two_fixture_of(length: usize) -> (Vec<u8>, DesignParameterScope) {
 
 #[test]
 fn a_form_two_transform_record_stores_its_matrix_after_four_references() {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let class_types = super::move_transform_types(&row, &[424]);
     let (bytes, scope) = form_two_fixture();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -769,7 +770,7 @@ fn a_form_two_transform_record_stores_its_matrix_after_four_references() {
 
 #[test]
 fn a_form_two_transform_record_with_a_broken_field_is_refused() {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let class_types = super::move_transform_types(&row, &[424]);
     for at in [20, 31, 42, 53, 68, 83, 87] {
         let (mut bytes, scope) = form_two_fixture();
@@ -810,7 +811,7 @@ fn a_version_three_transform_record_is_three_bytes_longer_than_version_two() {
     );
 
     for (version, loss) in [(3, false), (2, true)] {
-        let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", version);
+        let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", version);
         let class_types = super::move_transform_types(&row, &[424]);
         let (bytes, scope) = form_two_fixture_of(296);
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -832,7 +833,7 @@ fn a_version_three_record_at_a_version_two_length_reports_its_frame() {
             Some(format!("Move scope f3d:test:scope#17 keeps the rigid matrix of its marked transform record 71, which has a {length}-byte frame (DR-306).").as_str())
         );
     }
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 3);
+    let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 3);
     let class_types = super::move_transform_types(&row, &[424]);
     let (bytes, scope) = form_two_fixture_of(293);
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
@@ -845,7 +846,7 @@ fn a_move_without_a_prologue_selects_only_a_version_two_record() {
     for (version, length, form, selected) in
         [(2, 253, 5u32, true), (3, 256, 5, false), (3, 276, 1, false)]
     {
-        let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", version);
+        let row = fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", version);
         let class_types = super::move_transform_types(&row, &[452]);
         let (mut bytes, scope) = fixture("452", length);
         bytes[43..47].copy_from_slice(&form.to_le_bytes());

@@ -1,24 +1,11 @@
-use super::super::{evaluate_expression_graphs, ExpressionUnit, ParameterFormula};
+use super::super::ExpressionUnit;
+use super::{assert_evaluated, parameter_formula};
 
 #[test]
 fn graph_scopes_equal_names_by_native_unit_label() {
     let expression =
-        |id: &str, name: &str, unit: ExpressionUnit, formula: &str, value: Option<f64>| {
-            ParameterFormula {
-                id: id.into(),
-                owner: None,
-                declaration: None,
-                name: crate::om::parameter_name::ParameterName::new(name.to_string()),
-                unit,
-                expression: formula.into(),
-                value: value.map(|value| cadmpeg_ir::scalar::FiniteReal::try_from(value).unwrap()),
-                cached_value: None,
-                source_entry: "part".into(),
-                source_table: cadmpeg_core::text::NonBlankString::new("table").unwrap(),
-                source_offset: 0,
-            }
-        };
-    let mut expressions = vec![
+        |id, name, unit, formula, value| parameter_formula(id, "table", name, unit, formula, value);
+    let expressions = vec![
         expression(
             "custom-p1",
             "p1",
@@ -63,26 +50,8 @@ fn graph_scopes_equal_names_by_native_unit_label() {
         ),
     ];
 
-    {
-        evaluate_expression_graphs(&mut expressions);
-    };
-
-    assert_eq!(
-        expressions[1]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(12.0)
-    );
-    assert_eq!(
-        expressions[3]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(36.0)
-    );
-    assert_eq!(
-        expressions[5]
-            .value
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        Some(10.0)
+    assert_evaluated(
+        expressions,
+        &[(1, Some(12.0)), (3, Some(36.0)), (5, Some(10.0))],
     );
 }

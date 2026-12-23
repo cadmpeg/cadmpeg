@@ -1,31 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::NativeOption;
 
 use crate::test_support::{kind_document, Operand, Slot};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 fn decode(slots: &[(usize, Slot)]) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(kind_document(
-                "JMCloseCornerAssocFunction",
-                &Operand::None,
-                slots,
-                &[],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(kind_document(
+        "JMCloseCornerAssocFunction",
+        &Operand::None,
+        slots,
+        &[],
+    ))
 }
 
 #[test]
@@ -70,13 +62,10 @@ fn a_close_corner_stays_native_and_keeps_its_stored_fields() {
 }
 
 fn unread(result: &DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "sheet-metal.corner-field-unread")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "sheet-metal.corner-field-unread",
+    )
 }
 
 #[test]
@@ -178,20 +167,15 @@ fn corner_parameters_are_independent_of_selection_direction() {
     };
     assert_eq!(expected.len(), 5);
     for direction in [[0.6, 0.0, 0.8], [0.0, 0.8, -0.6]] {
-        let result = SolidEdgeCodec
-            .decode(
-                &mut Cursor::new(kind_document(
-                    "JMCloseCornerAssocFunction",
-                    &Operand::Edge(EdgeSpec {
-                        direction,
-                        ..EdgeSpec::default()
-                    }),
-                    &slots,
-                    &[],
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = crate::test_support::decode(kind_document(
+            "JMCloseCornerAssocFunction",
+            &Operand::Edge(EdgeSpec {
+                direction,
+                ..EdgeSpec::default()
+            }),
+            &slots,
+            &[],
+        ));
         let FeatureOperation::Native { native_options, .. } =
             &result.ir().design.features[0].definition.operation
         else {

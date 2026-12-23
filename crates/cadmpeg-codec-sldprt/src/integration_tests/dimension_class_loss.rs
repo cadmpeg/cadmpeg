@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::name_record;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
@@ -120,15 +121,6 @@ fn declare(bytes: &mut Vec<u8>, class: &str) {
     bytes.extend_from_slice(class.as_bytes());
 }
 
-/// Appends the name record of `name`.
-fn name_record(bytes: &mut Vec<u8>, name: &str) {
-    bytes.extend_from_slice(&[0x04, 0x80, 0xff, 0xfe, 0xff]);
-    bytes.push(u8::try_from(name.encode_utf16().count()).unwrap());
-    for unit in name.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-}
-
 /// The scalar header between a scalar's name record and its f64 value; a
 /// value-only scalar stores its first fourteen bytes and four zero bytes.
 const SCALAR_HEADER: [u8; 22] = [
@@ -206,11 +198,11 @@ fn token_dimension_part(reach: f64, stream: LaneStream, linear_resolution: f64) 
     if matches!(stream, LaneStream::Configuration) {
         declare(&mut lane, "sgSketch");
     }
-    name_record(&mut lane, "Sketch1");
+    lane.extend(name_record("Sketch1"));
     declare(&mut lane, "sgPntPntDist");
     lane.extend_from_slice(&[0; 4]);
     declare(&mut lane, "moLengthParameter_c");
-    name_record(&mut lane, "D1");
+    lane.extend(name_record("D1"));
     lane.extend_from_slice(&SCALAR_HEADER[..14]);
     lane.extend_from_slice(&[0; 4]);
     scalar_value(&mut lane, 0.0215, 0x40, 0, POINT_CELL, [1, 2]);
@@ -230,7 +222,7 @@ fn token_dimension_part(reach: f64, stream: LaneStream, linear_resolution: f64) 
         }
         lane.extend_from_slice(&[0; 4]);
         lane.extend_from_slice(&PARAMETER_TOKEN.to_le_bytes());
-        name_record(&mut lane, name);
+        lane.extend(name_record(name));
         lane.extend_from_slice(&SCALAR_HEADER);
         scalar_value(&mut lane, metres, object, role, tag, points);
     }

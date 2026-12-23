@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino appearance, grouping, and lighting presentation records.
 
+use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -18,16 +19,15 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_ranges, verify_checksum_ranges, ArchiveVersion,
-    BoundedReader, ChecksumStatus, FramingError,
+    checked_count_bytes, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader,
+    FramingError,
 };
 use crate::container::{give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan};
-use crate::instances::hex;
 use crate::loss::RhinoLossCode;
 use crate::objects::{
     apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_class_wrapper,
     parse_class_wrapper_with_userdata, parse_user_string_list, AttributeUserdataDescriptor,
-    ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
+    ClassDescriptor, ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
 };
 use crate::settings::{self, MillimeterScale, StandardUnit, UnitBinding};
 use crate::wire::{read_finite, scaled_coordinate, uuid, Uuid};
@@ -1727,18 +1727,27 @@ fn classify_rdk_material_payload(
     ))
 }
 
+/// The class userdata that holds an RDK material instance.
+fn rdk_material_records(
+    userdata: &[UserdataDescriptor],
+) -> impl DoubleEndedIterator<Item = &ClassUserdata> {
+    userdata
+        .iter()
+        .filter_map(UserdataDescriptor::known)
+        .filter(|value| {
+            value.class_uuid == RDK_CLASS
+                && value.item_uuid == RDK_USERDATA
+                && (value.application_uuid.is_none()
+                    || value.application_uuid == Some(RDK_APPLICATION))
+        })
+}
+
 fn legacy_rdk_material_instance_id(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<Option<Uuid>, CodecError> {
-    for value in userdata.iter().filter_map(UserdataDescriptor::known).rev() {
-        if value.class_uuid != RDK_CLASS
-            || value.item_uuid != RDK_USERDATA
-            || (value.application_uuid.is_some() && value.application_uuid != Some(RDK_APPLICATION))
-        {
-            continue;
-        }
+    for value in rdk_material_records(userdata).rev() {
         match parse_legacy_rdk_material_instance_id(ctx, data, value.payload_range.clone()) {
             Ok(Some(instance)) => return Ok(Some(instance)),
             Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
@@ -1753,13 +1762,7 @@ fn rdk_material_userdata_requires_opaque(
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<bool, CodecError> {
-    for value in userdata.iter().filter_map(UserdataDescriptor::known) {
-        if value.class_uuid != RDK_CLASS
-            || value.item_uuid != RDK_USERDATA
-            || (value.application_uuid.is_some() && value.application_uuid != Some(RDK_APPLICATION))
-        {
-            continue;
-        }
+    for value in rdk_material_records(userdata) {
         match classify_rdk_material_payload(ctx, data, value.payload_range.clone()) {
             Ok(RdkMaterialPayload::Compatibility(_)) => {}
             Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
@@ -1810,13 +1813,7 @@ fn class_data(
     expected: Uuid,
 ) -> Result<Range<usize>, FramingError> {
     let class = parse_class_wrapper(data, record.body(), archive, &mut Diagnostics::new())?;
-    if class.class_uuid != expected {
-        return Err(FramingError::structural(
-            record.range.start,
-            "table record has the wrong class",
-        ));
-    }
-    Ok(class.class_data_range)
+    expect_class(class, record, expected)
 }
 
 fn class_data_prefix(
@@ -1832,6 +1829,15 @@ fn class_data_prefix(
         archive,
         &mut Diagnostics::new(),
     )?;
+    expect_class(class, record, expected)
+}
+
+/// The class data range of `class`, which must be of the `expected` class.
+fn expect_class(
+    class: ClassDescriptor,
+    record: &Record,
+    expected: Uuid,
+) -> Result<Range<usize>, FramingError> {
     if class.class_uuid != expected {
         return Err(FramingError::structural(
             record.range.start,
@@ -1961,14 +1967,8 @@ fn parse_light_record_attributes(
         let child = attributes
             .as_ref()
             .and_then(|value| value.rendering_range.clone());
-        let direct = direct_checksum_ranges(&item.body(), child.as_slice())?;
-        if let ChecksumStatus::Mismatch { expected, actual } =
-            verify_checksum_ranges(data, item, &direct)?
-        {
-            warnings.push_coded(RhinoLossCode::IntegrityFailure, format_args!(
-                "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-                item.header_start, item.typecode
-            ));
+        if let Some(note) = direct_checksum_note(data, item, child.as_slice())? {
+            warnings.push_coded(RhinoLossCode::IntegrityFailure, note);
         }
     }
     let Some(attributes) = attributes.as_mut() else {
@@ -2027,13 +2027,7 @@ fn class_data_with_userdata(
 ) -> Result<(Range<usize>, Vec<UserdataDescriptor>), FramingError> {
     let (class, userdata) =
         parse_class_wrapper_with_userdata(data, record.body(), archive, &mut Diagnostics::new())?;
-    if class.class_uuid != expected {
-        return Err(FramingError::structural(
-            record.range.start,
-            "table record has the wrong class",
-        ));
-    }
-    Ok((class.class_data_range, userdata))
+    Ok((expect_class(class, record, expected)?, userdata))
 }
 
 /// The value of `value`, or `None` with the cause and the text of its
@@ -2149,8 +2143,8 @@ fn parse_texture(
             referenced_byte_count: value.content_hash.byte_count,
             hash_time: value.content_hash.hash_time,
             content_time: value.content_hash.content_time,
-            name_sha1: hex(&value.content_hash.name_sha1),
-            content_sha1: hex(&value.content_hash.content_sha1),
+            name_sha1: lower_hex(&value.content_hash.name_sha1),
+            content_sha1: lower_hex(&value.content_hash.content_sha1),
             path_status: value.path_status,
             embedded_file_uuid: value.embedded_file_id.map(|id| format!("{id}")),
         })
@@ -3205,7 +3199,7 @@ fn named_child(
     Ok(cadmpeg_core::json!({
         "offset": offset,
         "byte_len": chunk.next_offset() - offset,
-        "sha256": hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
+        "sha256": lower_hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
     }))
 }
 
@@ -3858,7 +3852,7 @@ fn parse_embedded_image(
         uncompressed_byte_len,
         buffer_offset: cadmpeg_core::decode::u64_from_index(buffer_offset),
         buffer_byte_len: cadmpeg_core::decode::u64_from_index(buffer_end - buffer_offset),
-        buffer_sha256: hex(&cadmpeg_ir::hash::sha256(&data[buffer_offset..buffer_end])),
+        buffer_sha256: lower_hex(&cadmpeg_ir::hash::sha256(&data[buffer_offset..buffer_end])),
     })
 }
 
@@ -4006,7 +4000,7 @@ fn parse_windows_bitmap(
         important_colors,
         pixel_buffer_offset: cadmpeg_core::decode::u64_from_index(pixel_buffer_offset),
         pixel_buffer_byte_len: cadmpeg_core::decode::u64_from_index(buffer.len()),
-        pixel_buffer_sha256: hex(&cadmpeg_ir::hash::sha256(buffer)),
+        pixel_buffer_sha256: lower_hex(&cadmpeg_ir::hash::sha256(buffer)),
     })
 }
 

@@ -2,27 +2,16 @@ use super::{final_scale, lane_scales};
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputClass, FeatureInputName};
+use crate::test_support::records::input_class;
+use crate::test_support::records::input_name;
 use cadmpeg_ir::report::loss::LossNote;
 
 fn class(name: &str, offset: u64) -> FeatureInputClass {
-    FeatureInputClass {
-        id: format!("class-{offset}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
-        name: name.into(),
-    }
+    input_class(&format!("class-{offset}"), "lane", offset, name)
 }
 
 fn name(value: &str, offset: u64) -> FeatureInputName {
-    FeatureInputName {
-        id: format!("name-{offset}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
-        object_id: None,
-        value: value.into(),
-    }
+    input_name(&format!("name-{offset}"), "lane", offset, value)
 }
 
 /// Forty zero bytes and the tail of a scale with `identifiers` whose center
@@ -192,7 +181,8 @@ fn duplicate_walked_names_drop_factors_without_tail_recovery() {
 
 #[test]
 fn scale_factors_require_one_history_feature_of_the_name() {
-    use crate::test_support::datums::{history, plane_record};
+    use crate::test_support::datums::plane_record;
+    use crate::test_support::history::history;
     for duplicate in [false, true] {
         let mut scale = plane_record("Scale1", 1, 0, None);
         scale.input_class = Some("moScale_c".into());
@@ -294,6 +284,12 @@ impl Interval {
         self.tag(MARK_TAG);
     }
 
+    fn first_scale(&mut self, factors: [f64; 3], bodies: u16) {
+        self.scale_decl("Scale1");
+        self.mark();
+        self.tail(1, factors, 0, bodies);
+    }
+
     fn fillet(&mut self, feature: &str) {
         self.tag(FILLET_TAG);
         self.named(feature);
@@ -377,6 +373,54 @@ fn read_losses(interval: Interval) -> (Vec<(String, Scale)>, Vec<LossNote>) {
     (scales, losses)
 }
 
+/// The `laid_out` classes, `Scale1` with its mark, and one tail of lead word 1
+/// and center word 0.
+fn laid_out_scale(factors: [f64; 3], bodies: u16) -> Interval {
+    let mut interval = laid_out();
+    interval.first_scale(factors, bodies);
+    interval
+}
+
+/// Assert that `interval` reads `Scale1` with `factors` and `center`, and
+/// charges no loss.
+#[track_caller]
+fn assert_scale1(interval: Interval, factors: [f64; 3], center: ScaleCenter) {
+    assert_eq!(
+        read_interval(interval),
+        vec![("Scale1".to_owned(), scaled(factors, center))]
+    );
+}
+
+/// Assert that the body list of `Scale1` is unread and stores nothing.
+#[track_caller]
+fn assert_unread_bodies(interval: Interval) {
+    let (scales, losses) = read_losses(interval);
+    assert!(scales.is_empty());
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
+}
+
+/// Assert that `Scale1` reads `bodies` from tagged references as an assumption.
+#[track_caller]
+fn assert_assumed_bodies(interval: Interval, factors: [f64; 3], bodies: &[u32]) {
+    let (scales, losses) = read_losses(interval);
+    assert_eq!(
+        scales,
+        vec![(
+            "Scale1".to_owned(),
+            scaled_bodies(factors, ScaleCenter::Centroid, bodies)
+        )]
+    );
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesAssumed,
+        &["Scale1"],
+    );
+}
+
 /// Assert that `losses` is the one note of `code` that names each of `facts`.
 fn assert_note(losses: &[LossNote], code: SldprtLossCode, facts: &[&str]) {
     let [note] = losses else {
@@ -390,41 +434,23 @@ fn assert_note(losses: &[LossNote], code: SldprtLossCode, facts: &[&str]) {
 
 #[test]
 fn a_zero_body_identifier_list_before_the_next_object_gives_its_factors() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.5; 3], 0, 0);
+    let mut interval = laid_out_scale([2.5; 3], 0);
     interval.identifier_list(&[100_001, 100_002], 8);
     interval.fillet("Round1");
-    assert_eq!(
-        read_interval(interval),
-        vec![("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid))]
-    );
+    assert_scale1(interval, [2.5; 3], ScaleCenter::Centroid);
 }
 
 #[test]
 fn a_scale_that_ends_at_its_body_count_gives_its_factors() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.5; 3], 0, 0);
-    assert_eq!(
-        read_interval(interval),
-        vec![("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid))]
-    );
+    let interval = laid_out_scale([2.5; 3], 0);
+    assert_scale1(interval, [2.5; 3], ScaleCenter::Centroid);
 }
 
 #[test]
 fn an_empty_identifier_list_at_the_stream_end_gives_its_factors() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [0.5; 3], 0, 0);
+    let mut interval = laid_out_scale([0.5; 3], 0);
     interval.payload.extend_from_slice(&0u32.to_le_bytes());
-    assert_eq!(
-        read_interval(interval),
-        vec![("Scale1".to_owned(), scaled([0.5; 3], ScaleCenter::Centroid))]
-    );
+    assert_scale1(interval, [0.5; 3], ScaleCenter::Centroid);
 }
 
 #[test]
@@ -441,40 +467,25 @@ fn a_class_tag_without_a_scale_declaration_is_not_a_scale() {
 
 #[test]
 fn an_unequal_factor_tag_is_not_a_second_scale() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.5; 3], 0, 0);
+    let mut interval = laid_out_scale([2.5; 3], 0);
     interval.scale_tag("Scale2");
     interval.mark();
     interval.tail(1, [2.0, 3.0, 4.0], 0, 0);
-    assert_eq!(
-        read_interval(interval),
-        vec![("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid))]
-    );
+    assert_scale1(interval, [2.5; 3], ScaleCenter::Centroid);
 }
 
 #[test]
 fn a_tiny_uniform_tag_is_not_a_second_scale() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.5; 3], 0, 0);
+    let mut interval = laid_out_scale([2.5; 3], 0);
     interval.scale_tag("Scale2");
     interval.mark();
     interval.tail(1, [1e-8; 3], 0, 0);
-    assert_eq!(
-        read_interval(interval),
-        vec![("Scale1".to_owned(), scaled([2.5; 3], ScaleCenter::Centroid))]
-    );
+    assert_scale1(interval, [2.5; 3], ScaleCenter::Centroid);
 }
 
 #[test]
 fn a_second_scale_is_a_class_tag() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.5; 3], 0, 0);
+    let mut interval = laid_out_scale([2.5; 3], 0);
     interval.identifier_list(&[100_001], 8);
     interval.scale_tag("Scale2");
     interval.mark();
@@ -493,17 +504,11 @@ fn a_second_scale_is_a_class_tag() {
 
 #[test]
 fn tagged_bodies_give_the_scale_factors() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [5.0; 3], 0, 2);
+    let mut interval = laid_out_scale([5.0; 3], 2);
     interval.tagged_body(&[11], 8);
     interval.tagged_body(&[22, 33], 8);
     interval.fillet("Round1");
-    assert_eq!(
-        read_interval(interval),
-        vec![("Scale1".to_owned(), scaled([5.0; 3], ScaleCenter::Centroid))]
-    );
+    assert_scale1(interval, [5.0; 3], ScaleCenter::Centroid);
 }
 
 #[test]
@@ -514,67 +519,37 @@ fn a_child_class_does_not_end_the_scale_interval() {
     interval.class("moBBoxCenterData_c", None);
     interval.tail(1, [5.0; 3], 1, 0);
     interval.class("Fillet_c", Some("Round1"));
-    assert_eq!(
-        read_interval(interval),
-        vec![("Scale1".to_owned(), scaled([5.0; 3], ScaleCenter::Origin))]
-    );
+    assert_scale1(interval, [5.0; 3], ScaleCenter::Origin);
 }
 
 #[test]
 fn an_in_place_body_class_matches_the_body_count() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [5.0; 3], 0, 1);
+    let mut interval = laid_out_scale([5.0; 3], 1);
     interval.declare("moCompSurfaceBody_c");
     interval.fillet("Round1");
-    assert_eq!(
-        read_interval(interval),
-        vec![("Scale1".to_owned(), scaled([5.0; 3], ScaleCenter::Centroid))]
-    );
+    assert_scale1(interval, [5.0; 3], ScaleCenter::Centroid);
 }
 
 #[test]
 fn an_unreadable_body_list_charges_a_loss_and_stores_nothing() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [1.0; 3], 0, 2);
+    let mut interval = laid_out_scale([1.0; 3], 2);
     interval.tokens();
     interval.payload.extend_from_slice(&[0; 16]);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
 fn a_short_gap_after_a_zero_body_count_charges_a_loss() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [1.0; 3], 0, 0);
+    let mut interval = laid_out_scale([1.0; 3], 0);
     interval.payload.extend_from_slice(&[1, 0, 0, 0]);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
 fn two_accepted_tails_in_one_interval_charge_an_ambiguous_interval() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [16.5; 3], 0, 2);
+    let mut interval = laid_out_scale([16.5; 3], 2);
     interval.declare("moCompSurfaceBody_c");
     interval.tail(1, [0.33; 3], 0, 1);
     interval.declare("moCompAtomBody_c");
@@ -593,9 +568,7 @@ fn an_interval_of_several_tails_still_gives_the_factors_at_the_stream_end() {
     let mut interval = laid_out();
     interval.identity_head(0x802d, 0x802b, 103);
     interval.identity_head(0x8045, 0x802c, 104);
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.0; 3], 0, 1);
+    interval.first_scale([2.0; 3], 1);
     interval.body_reference(0x8272, 0x802b, 103);
     interval.tail(1, [3.0; 3], 0, 1);
     interval.body_reference(0x8273, 0x802c, 104);
@@ -616,10 +589,7 @@ fn an_interval_of_several_tails_still_gives_the_factors_at_the_stream_end() {
 
 #[test]
 fn an_in_place_body_class_list_counts_in_offset_order() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [5.0; 3], 0, 2);
+    let mut interval = laid_out_scale([5.0; 3], 2);
     interval.declare("moCompSurfaceBody_c");
     interval.declare("moCompAtomBody_c");
     interval.fillet("Round1");
@@ -634,10 +604,7 @@ fn an_in_place_body_class_list_counts_in_offset_order() {
 
 #[test]
 fn a_subnormal_factor_is_not_a_scale_tail() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [f64::from_bits(1); 3], 0, 0);
+    let mut interval = laid_out_scale([f64::from_bits(1); 3], 0);
     interval.fillet("Round1");
     assert!(read_interval(interval).is_empty());
 }
@@ -652,10 +619,7 @@ fn a_lead_word_of_zero_loses_to_a_lead_word_of_one() {
     interval.declare("moExtrusion_c");
     interval.tail(1, [4.0; 3], 0, 1);
     interval.declare("moCompAtomBody_c");
-    assert_eq!(
-        read_interval(interval),
-        vec![("Scale1".to_owned(), scaled([4.0; 3], ScaleCenter::Centroid))]
-    );
+    assert_scale1(interval, [4.0; 3], ScaleCenter::Centroid);
 }
 
 #[test]
@@ -668,21 +632,12 @@ fn a_lead_word_of_one_with_an_unread_list_does_not_keep_a_lead_word_of_zero() {
     interval.tail(1, [4.0; 3], 0, 1);
     interval.tokens();
     interval.payload.extend_from_slice(&[0; 8]);
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
 fn an_unread_body_list_blocks_the_factors_at_the_stream_end() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [9.0; 3], 0, 1);
+    let mut interval = laid_out_scale([9.0; 3], 1);
     interval.tokens();
     for factor in [2.0f64; 3] {
         interval.payload.extend_from_slice(&factor.to_le_bytes());
@@ -691,21 +646,12 @@ fn an_unread_body_list_blocks_the_factors_at_the_stream_end() {
     interval.payload.extend_from_slice(&0u16.to_le_bytes());
     interval.payload.extend_from_slice(&0u16.to_le_bytes());
     interval.payload.extend_from_slice(&0u32.to_le_bytes());
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
 fn walked_factors_win_over_an_unread_body_list() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.5; 3], 0, 1);
+    let mut interval = laid_out_scale([2.5; 3], 1);
     interval.tokens();
     interval.payload.extend_from_slice(&[0; 8]);
     let lane = interval.lane();
@@ -725,41 +671,18 @@ fn walked_factors_win_over_an_unread_body_list() {
 fn a_tagged_reference_whose_identity_occurs_earlier_gives_the_factors() {
     let mut interval = laid_out();
     interval.identity_head(0x802d, 0x802b, 103);
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.0; 3], 0, 1);
+    interval.first_scale([2.0; 3], 1);
     interval.body_reference(0x8272, 0x802b, 103);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert_eq!(
-        scales,
-        vec![(
-            "Scale1".to_owned(),
-            scaled_bodies([2.0; 3], ScaleCenter::Centroid, &[103])
-        )]
-    );
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesAssumed,
-        &["Scale1"],
-    );
+    assert_assumed_bodies(interval, [2.0; 3], &[103]);
 }
 
 #[test]
 fn a_tagged_reference_without_an_earlier_identity_charges_a_loss() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.0; 3], 0, 1);
+    let mut interval = laid_out_scale([2.0; 3], 1);
     interval.body_reference(0x8272, 0x802b, 103);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
@@ -767,28 +690,14 @@ fn two_tagged_references_match_a_body_count_of_two() {
     let mut interval = laid_out();
     interval.identity_head(0x802d, 0x802b, 101);
     interval.identity_head(0x8045, 0x802b, 102);
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [3.0; 3], 0, 2);
+    interval.first_scale([3.0; 3], 2);
     interval.body_reference(0x830e, 0x8083, 101);
     interval
         .payload
         .extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
     interval.body_reference(0x830e, 0x8083, 102);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert_eq!(
-        scales,
-        vec![(
-            "Scale1".to_owned(),
-            scaled_bodies([3.0; 3], ScaleCenter::Centroid, &[101, 102])
-        )]
-    );
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesAssumed,
-        &["Scale1"],
-    );
+    assert_assumed_bodies(interval, [3.0; 3], &[101, 102]);
 }
 
 #[test]
@@ -796,107 +705,65 @@ fn an_extra_tagged_reference_charges_a_loss() {
     let mut interval = laid_out();
     interval.identity_head(0x802d, 0x802b, 101);
     interval.identity_head(0x802d, 0x802b, 102);
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [3.0; 3], 0, 1);
+    interval.first_scale([3.0; 3], 1);
     interval.body_reference(0x830e, 0x8083, 101);
     interval.body_reference(0x830e, 0x8083, 102);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
 fn a_body_count_of_two_with_one_earlier_identity_charges_a_loss() {
     let mut interval = laid_out();
     interval.identity_head(0x802d, 0x802b, 101);
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [3.0; 3], 0, 2);
+    interval.first_scale([3.0; 3], 2);
     interval.body_reference(0x830e, 0x8083, 101);
     interval.body_reference(0x830e, 0x8083, 102);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
 fn two_tagged_references_with_one_identity_charge_a_loss() {
     let mut interval = laid_out();
     interval.identity_head(0x802d, 0x802b, 103);
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [3.0; 3], 0, 2);
+    interval.first_scale([3.0; 3], 2);
     interval.body_reference(0x830e, 0x8083, 103);
     interval
         .payload
         .extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
     interval.body_reference(0x830e, 0x8083, 103);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
 fn an_identity_head_after_the_tail_charges_a_loss() {
-    let mut interval = laid_out();
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.0; 3], 0, 1);
+    let mut interval = laid_out_scale([2.0; 3], 1);
     interval.body_reference(0x8272, 0x802b, 103);
     interval.identity_head(0x802d, 0x802b, 103);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
 fn an_identity_of_all_ones_charges_a_loss() {
     let mut interval = laid_out();
     interval.identity_head(0x802d, 0x802b, u32::MAX);
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [2.0; 3], 0, 1);
+    interval.first_scale([2.0; 3], 1);
     interval.body_reference(0x8272, 0x802b, u32::MAX);
     interval.fillet("Round1");
-    let (scales, losses) = read_losses(interval);
-    assert!(scales.is_empty());
-    assert_note(
-        &losses,
-        SldprtLossCode::FeatureScaleBodiesUnread,
-        &["Scale1"],
-    );
+    assert_unread_bodies(interval);
 }
 
 #[test]
 fn stored_body_identities_are_written_to_the_history_feature() {
-    use crate::test_support::datums::{history, plane_record};
+    use crate::test_support::datums::plane_record;
+    use crate::test_support::history::history;
     let mut interval = laid_out();
     interval.identity_head(0x802d, 0x802b, 101);
     interval.identity_head(0x8045, 0x802b, 102);
-    interval.scale_decl("Scale1");
-    interval.mark();
-    interval.tail(1, [3.0; 3], 0, 2);
+    interval.first_scale([3.0; 3], 2);
     interval.body_reference(0x830e, 0x8083, 101);
     interval
         .payload

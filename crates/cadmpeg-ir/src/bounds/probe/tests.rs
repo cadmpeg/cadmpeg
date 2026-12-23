@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::negations;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::SerAdapter;
@@ -9,7 +10,7 @@ use serde_json::Value;
 use super::{probe, Floats};
 use crate::bounds::{Measure, Measured, MAX_DOCUMENT_DEPTH, MAX_EXPRESSION_DEPTH};
 use crate::design::dimension::ParameterRef;
-use crate::design::expr::{Neutral, Node, UnaryOp};
+use crate::design::expr::Neutral;
 use crate::hash::finite_json::admission::CanonicalAdmission;
 use crate::hash::finite_json::{
     write_canonical_json_erased, write_serde_json_erased, CanonicalJsonError,
@@ -17,15 +18,6 @@ use crate::hash::finite_json::{
 
 fn nest(depth: usize) -> Value {
     (0..depth).fold(Value::Null, |inner, _| Value::Array(vec![inner]))
-}
-
-fn negations(depth: usize) -> Neutral<ParameterRef> {
-    Neutral(
-        (1..depth).fold(Node::Boolean(true), |operand, _| Node::Unary {
-            op: UnaryOp::Not,
-            operand: Box::new(operand),
-        }),
-    )
 }
 
 type Walked = (Result<(), String>, Measured);

@@ -220,7 +220,7 @@ impl<'a, S: Space> Entities<'a, S> {
 
     /// The shape of an entity's curve: its free curve or its solved one.
     fn shape(&self, id: &str) -> Option<Shape> {
-        curve(self.by_id.get(id)?).map(S::shape)
+        self.by_id.get(id)?.definition.solved_curve().map(S::shape)
     }
 
     fn form(&self, id: &str) -> Option<&'a EntityForm<S>> {
@@ -274,15 +274,10 @@ fn role_key(role: &DefiningRole) -> String {
     format!("{role:?}")
 }
 
-fn curve<S: SketchSpace>(entity: &SketchEntity<S>) -> Option<&S::Curve> {
-    match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
-}
-
 fn shape_in<'a, S: Space + 'a>(index: &DesignRecords<'a>, id: &str) -> Option<Shape> {
-    S::entity_by_id(index, id).and_then(curve).map(S::shape)
+    S::entity_by_id(index, id)
+        .and_then(|entity| entity.definition.solved_curve())
+        .map(S::shape)
 }
 
 /// The stated shape of the sketch entity a pick targets. `None` where the
@@ -846,7 +841,7 @@ fn check_role<S: Space>(
         );
         return;
     }
-    let holder_shape = curve(holder).map(S::shape);
+    let holder_shape = holder.definition.solved_curve().map(S::shape);
     let derived_unsolved = matches!(
         &holder.definition,
         EntityDefinition::Defined { form, solved: None } if matches!(**form, EntityForm::Derived(_))
@@ -1946,7 +1941,10 @@ fn names_region_curve(
         .is_some_and(|entity| {
             &entity.sketch == sketch
                 && entity.construction != Some(true)
-                && curve(entity).is_none_or(|c| Planar::shape(c) != Shape::Point)
+                && entity
+                    .definition
+                    .solved_curve()
+                    .is_none_or(|c| Planar::shape(c) != Shape::Point)
         })
 }
 

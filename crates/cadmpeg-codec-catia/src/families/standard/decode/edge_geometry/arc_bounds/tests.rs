@@ -171,8 +171,11 @@ fn cylinder_witness_selects_oblique_ellipse_arc_independently_of_height() {
     }
 }
 
-#[test]
-fn cylinder_witness_cannot_override_either_incident_box() {
+/// A radius-two cylinder about +Z and its circular section through the origin.
+fn radius_two_cylinder() -> (
+    cadmpeg_ir::geometry::analytic::CylinderSurface,
+    cadmpeg_ir::geometry::analytic::EllipseCurve,
+) {
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, EllipseCurve};
     let cylinder = CylinderSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -189,6 +192,12 @@ fn cylinder_witness_cannot_override_either_incident_box() {
         2.0,
     )
     .expect("circular section");
+    (cylinder, ellipse)
+}
+
+#[test]
+fn cylinder_witness_cannot_override_either_incident_box() {
+    let (cylinder, ellipse) = radius_two_cylinder();
     let endpoints = [Point3::new(2.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0)];
     let broad = Some(bounds([0.0; 3], [2.0, 2.0, 0.1]));
     let quarter = Some(bounds([1.0, 1.0, 0.0], [1.0, 1.0, 0.1]));
@@ -222,22 +231,7 @@ fn cylinder_witness_cannot_override_either_incident_box() {
 
 #[test]
 fn cylinder_witness_reports_box_excess_and_rejects_opposite_face_evidence() {
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, EllipseCurve};
-    let cylinder = CylinderSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        2.0,
-    )
-    .expect("valid analytic carrier");
-    let ellipse = EllipseCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        2.0,
-        2.0,
-    )
-    .expect("valid analytic carrier");
+    let (cylinder, ellipse) = radius_two_cylinder();
     let endpoints = [Point3::new(2.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0)];
     let undersized = Some(bounds([0.9983, 0.9983, 0.0], [0.9983, 0.9983, 0.1]));
     let witness = Point3::new(1.0, 1.0, 0.0);
