@@ -8,11 +8,13 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::bodies::assume_references;
 use super::body::{Source, MM_PER_CM};
+use super::read::BoundFaces;
 use cadmpeg_ir::math::Vector3;
 const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
 const EPS_MOVE_FACE_MOTION_ROUNDING: f64 = 32.0 * f64::EPSILON;
@@ -70,6 +72,22 @@ fn matrix(operation: &DesignMoveOperation) -> Option<Transform> {
     Transform::affine(rows)
 }
 
+/// The selection of the faces that a scope moves.
+pub(super) fn bound_faces<O: MemberOrder>(
+    bound: BoundFaces,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> Selection<O> {
+    source.bound_move_faces = true;
+    if bound.named {
+        source.assume(
+            F3dLossCode::FeatureFaceRecipeOwnNameAssumed,
+            "a member recipe binds no complete counted boundary and selects the face that its first prefix operand names",
+        );
+    }
+    source.selection(bound.picks, operand)
+}
+
 pub(super) fn move_faces(
     stored: Option<&DesignMoveOperation>,
     source: &mut Source<'_>,
@@ -96,10 +114,7 @@ pub(super) fn move_faces(
         );
     }
     let faces = match bound {
-        Some(picks) => {
-            source.bound_move_faces = true;
-            source.selection(picks, "the moved faces")
-        }
+        Some(bound) => bound_faces(bound, "the moved faces", source),
         None => source.members(group, "the moved faces"),
     };
     let motion = stored

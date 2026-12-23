@@ -10,7 +10,7 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
 mod feature_side;
-mod named_face;
+mod own_name;
 mod profile_cap;
 
 #[test]

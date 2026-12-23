@@ -5,10 +5,12 @@ use crate::design::sketches::{Sketch, SketchFrame};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::design::face_resolve::FaceSelection;
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::output_chain::OutputChain;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -139,7 +141,7 @@ fn reconciled(
     if referenced.is_empty() {
         return Ok(None);
     }
-    let named = super::face_recipe::named_faces(operand, &before);
+    let named = named_faces(operand, &before);
     let targets = if named.is_empty() {
         &referenced
     } else {
@@ -147,13 +149,18 @@ fn reconciled(
     };
     let retained = selection_slots(&face).unwrap_or_default();
     let stands = !retained.is_empty() && retained.iter().all(|slot| targets.contains(slot));
-    let recipes = (named.len() > 1).then(|| super::face_recipe::FaceRecipeIndex::new(&before));
-    if stands
-        && recipes.as_ref().is_none_or(
-            |recipes| matches!(retained[..], [slot] if recipes.binds_face(operand, slot)),
-        )
-    {
+    if stands && named.is_empty() {
         return Ok(None);
+    }
+    let sole_retained = match retained[..] {
+        [slot] if stands => Some(slot),
+        _ => None,
+    };
+    let recipes = (named.len() > 1).then(|| FaceRecipeIndex::new(&before));
+    if let (Some(recipes), Some(slot)) = (&recipes, sole_retained) {
+        if recipes.binds_face(operand, slot) {
+            return Ok(None);
+        }
     }
     let admitted = |slot: &i64| named.is_empty() || named.contains(slot);
     let retained: BTreeSet<_> = retained.into_iter().filter(admitted).collect();
@@ -239,16 +246,40 @@ fn reconciled(
             || "no stored cap confirms it alone".to_owned(),
             |other| format!("a stored cap agrees with face {other}, which does not carry the name"),
         );
-        crate::loss::F3dLossCode::FeatureExtrudeTargetRecipeNameAssumed.note(format!(
-            "Extrude termination {} selects {selection} by the persistent name that every node of its recipe shares; no complete face boundary confirms the selection, and {caps}.", operand.id
+        crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+            "Extrude termination {} selects {selection} by the names of the first prefix operand of its recipe; no complete face boundary confirms the selection, and {caps}.", operand.id
         ))
     };
+    let own = recipes.as_ref().and_then(|recipes| {
+        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        recipes.resolve_own_name(operand, &before, &work).ok()?
+    });
+    if let Some(slot) = sole_retained {
+        if selected == Some(slot) {
+            return Ok(None);
+        }
+        // The history binding charges a face that it selects by its name.
+        if selected.is_none() && (named.len() == 1 || own == Some(slot)) {
+            if contradicting.is_some()
+                && (recipes.is_some() || !FaceRecipeIndex::new(&before).binds_face(operand, slot))
+            {
+                losses.push(assumed(&format!("preceding face {slot}")));
+            }
+            return Ok(None);
+        }
+        if let Some(capped) = selected.filter(|_| own == Some(slot)) {
+            losses.push(crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+                "Extrude termination {} selects preceding face {capped} in place of face {slot}, which carries the same names of the first prefix operand of its recipe: a stored cap agrees with face {capped}.", operand.id
+            )));
+        }
+    }
     let selected = selected.or_else(|| {
         let slot = match &recipes {
-            Some(recipes) => {
-                let closest = recipes.closest_faces(operand, &named);
-                equal_target(&closest, &retained, &before, tolerances)?
-            }
+            Some(recipes) => own.or_else(|| {
+                let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+                let closest = recipes.closest_named_faces(operand, &named, &work).ok()?;
+                equal_target(&closest, &retained, &before, tolerances)
+            })?,
             None => named.first().copied()?,
         };
         losses.push(assumed(&format!("preceding face {slot}")));

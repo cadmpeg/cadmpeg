@@ -12,6 +12,7 @@ use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 mod mixed_nodes;
+pub(super) mod own_name;
 
 // resource-cap: MAX_FACE_RECIPE_MATCH_WORK = 4
 pub(super) const MAX_FACE_RECIPE_MATCH_WORK: usize = 1 << 22;
@@ -61,54 +62,6 @@ pub(super) fn bind_operation_operand<'a>(
     };
     operand.resolved_face_slots = face.into_iter().collect();
     None
-}
-
-/// The prefix-operand ordinals of the two faces at the boundary edge of `node`.
-fn incident_pair(node: &DesignFaceRecipeStructure) -> [i32; 2] {
-    [node.root, node.prelude[0]]
-}
-
-/// The prefix operand that names the face of a recipe: the one operand that
-/// the incident pair of every node holds. Nodes that all hold two operands in
-/// common, or none, do not tell which operand that is.
-fn face_operand_ordinal(nodes: &[&DesignFaceRecipeStructure]) -> Option<usize> {
-    let [root, other] = incident_pair(nodes.first()?);
-    let shared = |ordinal: i32| {
-        nodes
-            .iter()
-            .all(|node| incident_pair(node).contains(&ordinal))
-    };
-    let ordinal = match (shared(root), shared(other)) {
-        (true, false) => root,
-        (false, true) => other,
-        (true, true) if root == other => root,
-        _ => return None,
-    };
-    usize::try_from(ordinal).ok()
-}
-
-/// The faces of `topology` that carry a persistent name of the face of the
-/// counted recipe of `operand`.
-pub(super) fn named_faces(
-    operand: &DesignFaceOperand,
-    topology: &AsmHistoricalTopology,
-) -> BTreeSet<i64> {
-    let Some((ordinals, nodes)) = FaceRecipeIndex::counted(operand) else {
-        return BTreeSet::new();
-    };
-    let Some(named) = face_operand_ordinal(&nodes) else {
-        return BTreeSet::new();
-    };
-    let faces = operand
-        .recipe_references
-        .iter()
-        .zip(&ordinals)
-        .filter(|(reference, ordinal)| **ordinal == named && reference.design_reference >= 0)
-        .flat_map(|(reference, _)| super::face_resolution::effective_faces(reference));
-    super::selection::faces_in_topology(faces, topology)
-        .iter()
-        .filter_map(|face| super::body_closures::stable_ref(face.as_str()))
-        .collect()
 }
 
 struct Corner {
@@ -629,76 +582,15 @@ impl FaceRecipeIndex {
         kept.next().is_none().then_some(face)
     }
 
-    /// Whether the nodes of the recipe of `operand` bind the complete boundary
-    /// of `face` and of no other face.
+    /// Whether the nodes of the recipe of `operand` bind the complete boundary,
+    /// or one complete loop, of `face` and of no other face.
     pub(super) fn binds_face(&self, operand: &DesignFaceOperand, face: i64) -> bool {
         self.resolve(operand) == Some(face)
             || self.resolve_every_name(operand) == Some(face)
+            || self.resolve_loop(operand) == Some(face)
             || self
                 .resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
                 .is_ok_and(|bound| bound == Some(face))
-    }
-
-    /// The faces of `faces` that meet, across their boundary edges, the faces
-    /// that the most nodes of the counted recipe of `operand` name.
-    pub(super) fn closest_faces(
-        &self,
-        operand: &DesignFaceOperand,
-        faces: &BTreeSet<i64>,
-    ) -> Vec<i64> {
-        let Some(recipe) = self.prepare(operand, Lanes::Any) else {
-            return Vec::new();
-        };
-        let Some(named) = face_operand_ordinal(&recipe.nodes) else {
-            return Vec::new();
-        };
-        let across: Vec<usize> = recipe
-            .nodes
-            .iter()
-            .filter_map(|node| {
-                let [root, other] =
-                    incident_pair(node).map(|ordinal| usize::try_from(ordinal).ok());
-                if root? == named {
-                    other
-                } else {
-                    root
-                }
-            })
-            .collect();
-        let mut face_ordinals = HashMap::<i64, Vec<usize>>::new();
-        for (ordinal, lane) in recipe.lanes.iter().enumerate() {
-            for &face in lane {
-                face_ordinals.entry(face).or_default().push(ordinal);
-            }
-        }
-        let mut closest = Vec::new();
-        let mut most = 0;
-        for &face in faces {
-            let neighbors: HashSet<usize> = self
-                .boundaries
-                .get(&face)
-                .into_iter()
-                .flatten()
-                .filter_map(|edge| self.edge_faces.get(edge))
-                .flatten()
-                .filter(|neighbor| **neighbor != face)
-                .filter_map(|neighbor| face_ordinals.get(neighbor))
-                .flatten()
-                .copied()
-                .collect();
-            let count = across
-                .iter()
-                .filter(|ordinal| neighbors.contains(ordinal))
-                .count();
-            if count > most {
-                most = count;
-                closest.clear();
-            }
-            if count == most {
-                closest.push(face);
-            }
-        }
-        closest
     }
 
     pub(super) fn resolve_loop(&self, operand: &DesignFaceOperand) -> Option<i64> {

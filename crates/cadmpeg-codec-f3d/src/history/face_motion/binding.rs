@@ -5,12 +5,14 @@
 use crate::history::face_motion::FaceMotion;
 use crate::history::{
     body_closures::stable_ref,
+    face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK},
     face_resolution::effective_faces,
     surface_rows::{Carrier, StateRows},
 };
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::math::Vector3;
 use std::collections::{BTreeSet, HashSet};
 
@@ -530,6 +532,67 @@ fn recipe_face_selection(
             return None;
         };
         if !input.faces.contains(face) || !faces.insert(*face) {
+            return None;
+        }
+    }
+    (!faces.is_empty()).then(|| faces.into_iter().collect())
+}
+
+/// Faces of the input state that the members of a group name, sorted, where the
+/// recipe of a member binds no complete boundary: such a member selects the
+/// face that its first prefix operand names. Each distinct member selects one
+/// distinct face, and the transitions change or delete it.
+pub(crate) fn named(
+    members: &[u32],
+    history: &AsmHistory,
+    state: &AsmDeltaState,
+    previous: &AsmDeltaState,
+    input: &AsmHistoricalTopology,
+    operands: &[&DesignFaceOperand],
+) -> Option<Vec<i64>> {
+    let changes = face_changes(&[], history, state, previous.state_id)?;
+    named_among(members, &changes, input, operands)
+}
+
+fn named_among(
+    members: &[u32],
+    changes: &FaceChanges,
+    input: &AsmHistoricalTopology,
+    operands: &[&DesignFaceOperand],
+) -> Option<Vec<i64>> {
+    let mut seen = HashSet::new();
+    let mut held = Vec::new();
+    for member in members {
+        if !seen.insert(member) {
+            continue;
+        }
+        let mut matching = operands
+            .iter()
+            .filter(|operand| operand.record_index() == *member);
+        let (Some(operand), None) = (matching.next(), matching.next()) else {
+            return None;
+        };
+        held.push(*operand);
+    }
+    if held
+        .iter()
+        .all(|operand| !operand.resolved_face_slots.is_empty())
+    {
+        return None;
+    }
+    let index = FaceRecipeIndex::new(input);
+    let mut faces = BTreeSet::new();
+    for operand in held {
+        let face = match operand.resolved_face_slots[..] {
+            [face] => face,
+            [] => {
+                let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+                index.resolve_own_name(operand, input, &work).ok()??
+            }
+            _ => return None,
+        };
+        let changed = changes.updated.contains(&face) || changes.deleted.contains(&face);
+        if !changed || !input.faces.contains(&face) || !faces.insert(face) {
             return None;
         }
     }

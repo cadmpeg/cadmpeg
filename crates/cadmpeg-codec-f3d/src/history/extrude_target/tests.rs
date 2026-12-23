@@ -414,7 +414,7 @@ fn a_rejected_preceding_target_charges_a_dispute_without_a_sketch() {
 }
 
 /// Run a reversed extrusion from the sketch plane to the recipe whose nodes
-/// share the first operand, which names `named`. The other operands name
+/// all hold the first operand, which names `named`. The other operands name
 /// lateral planes. Face 3465, the sole preceding candidate, lies in a plane
 /// at 20 that the step changes; a further cap lies at `cap`.
 fn run_named(named: &[(i64, f64)], cap: f64) -> (Target, Vec<i64>, Vec<LossNote>) {
@@ -430,7 +430,8 @@ fn run_named_configured(
         extrusion.travel.start = TravelStart::ProfilePlane;
         extrusion.travel.reversed = Some(true);
         extrusion.travel.sides = to_face(0.0);
-        let recipe = crate::test_support::history::four_face_bounded_operand();
+        let recipe = crate::test_support::history::standard_prefix_operand();
+        operand.recipe_prefix_bytes = recipe.recipe_prefix_bytes;
         operand.recipe_references = recipe.recipe_references;
         operand.recipe_program = recipe.recipe_program;
         operand.recipe_nodes = recipe.recipe_nodes;
@@ -457,7 +458,7 @@ fn run_named_configured(
 }
 
 #[test]
-fn a_kept_face_of_several_with_the_shared_name_is_an_assumption() {
+fn a_kept_face_of_several_named_faces_is_an_assumption() {
     for (other, cap) in [(-8.0, 30.0), (-8.0, -8.0), (-5.0, 30.0)] {
         let named = [(99, other), (100, -8.0)];
         let (face, slots, losses) = run_named_configured(&named, cap, |operand, _| {
@@ -468,7 +469,7 @@ fn a_kept_face_of_several_with_the_shared_name_is_an_assumption() {
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code.local_code(),
-            "feature.extrude-target-recipe-name-assumed"
+            "feature.face-recipe-own-name-assumed"
         );
     }
 }
@@ -493,23 +494,68 @@ fn the_loss_names_the_face_that_a_stored_cap_prefers() {
 }
 
 #[test]
-fn the_name_that_every_node_shares_wins_over_a_cap_of_another_face() {
+fn the_named_face_wins_over_a_cap_of_another_face() {
     let (face, slots, losses) = run_named(&[(100, -8.0)], 30.0);
     assert_eq!(face.face, Some((6, 100)));
     assert_eq!(slots, [100]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
-        "feature.extrude-target-recipe-name-assumed"
+        "feature.face-recipe-own-name-assumed"
     );
 }
 
 #[test]
-fn a_stored_cap_confirms_the_face_that_every_node_names() {
+fn a_stored_cap_selects_one_of_several_named_faces() {
     let (face, slots, losses) = run_named(&[(99, -5.0), (100, -8.0)], -8.0);
     assert_eq!(face.face, Some((6, 100)));
     assert_eq!(slots, [100]);
     assert!(losses.is_empty());
+}
+
+/// The first operand names face 100 at -8, which two nodes bind, and face 101
+/// at -5, which one of these nodes binds.
+fn name_two_faces(operand: &mut DesignFaceOperand, before: &mut AsmHistoricalTopology) {
+    let bounded = crate::test_support::history::tetrahedron_topology();
+    before.face_loops = bounded.face_loops;
+    before.loop_coedges = bounded.loop_coedges;
+    before.coedge_topology = bounded.coedge_topology;
+    before.edge_vertices = bounded.edge_vertices;
+    operand.recipe_references[0]
+        .candidate_faces
+        .push(crate::ids::brep_face_id(101));
+    operand.recipe_references[2].candidate_faces.clear();
+    let plane = before
+        .surface_planes
+        .iter_mut()
+        .find(|plane| plane.surface == 10101)
+        .unwrap();
+    plane.origin = Point3::new(0.0, 0.0, -5.0);
+    plane.normal = Vector3::new(0.0, 0.0, 1.0);
+}
+
+#[test]
+fn the_named_face_that_agrees_with_more_nodes_is_the_assumed_target() {
+    let (face, slots, losses) = run_named_configured(&[(100, -8.0)], 30.0, name_two_faces);
+    assert_eq!(face.face, Some((6, 100)));
+    assert_eq!(slots, [100]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.face-recipe-own-name-assumed"
+    );
+}
+
+#[test]
+fn a_stored_cap_of_a_named_face_wins_over_the_face_that_agrees_with_more_nodes() {
+    let (face, slots, losses) = run_named_configured(&[(100, -8.0)], -5.0, |operand, before| {
+        name_two_faces(operand, before);
+        operand.resolved_active_face = Some(crate::ids::brep_face_id(100));
+    });
+    assert_eq!(face.face, Some((6, 101)));
+    assert_eq!(slots, [101]);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("in place of face 100"));
 }
 
 #[test]
