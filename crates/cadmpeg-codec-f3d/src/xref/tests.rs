@@ -1611,6 +1611,7 @@ fn redirections_leaf_form_parses_empty_object_references() {
 mod schema;
 
 mod document_admission;
+mod message_names;
 
 #[test]
 fn identity_insert_carrier_requires_duplicate_targets_and_exact_closure() {

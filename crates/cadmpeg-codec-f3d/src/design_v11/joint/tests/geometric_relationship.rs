@@ -63,7 +63,7 @@ fn scalar_parameter(
         display: None,
         dependencies: deps,
         role: Some("Offset".to_owned()),
-        hole: None,
+        host: None,
         comment: None,
         driven: None,
     };
@@ -450,6 +450,106 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
             angle: Some(Dimension::Parameter(param_id("a1"))),
             limits: None,
         }
+    );
+}
+
+/// A cylindrical relationship whose zero offset names a parameter of a joint
+/// operand keeps its native kind and its offset, because the name binds. The
+/// same offset is a literal zero where no joint names the operand.
+#[test]
+fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native() {
+    use crate::design_v11::tests::joint_origin_parameters::{joint, zero, ORIGIN};
+    let geom_model = GeometricModel::new();
+    let side = |at| side(at, at + 1, [0.0; 3]);
+    let operand = |locator, record, pose| DesignGeometricOperand {
+        locator,
+        table: locator + 10,
+        occurrence_path: vec![record],
+        pose,
+    };
+    let relationship = relationship_scope(
+        100,
+        Some(DesignGeometricRelationship {
+            operands: [
+                operand(201, 30, None),
+                operand(202, 50, Some([[1.0, 0.0, 0.0, 0.0]; 4])),
+            ],
+            constraints: vec![DesignGeometricConstraint {
+                relation: 300,
+                form: DesignGeometricForm::Linear {
+                    code: 3,
+                    flipped: false,
+                },
+                owner: 311,
+                sides: [side(400), side(500)],
+            }],
+        }),
+    );
+    let mut origin =
+        DesignParameterScope::empty(&scope(ORIGIN), DesignFeatureKind::JointOrigin, ORIGIN);
+    crate::design::test_support::name_scope_references(&mut origin, [111]);
+    let (parameters, owners): (Vec<_>, Vec<_>) = [
+        zero(110, "OffsetX", "0.00 mm", ORIGIN, 0),
+        zero(310, "Offset", "d110", 100, 0),
+    ]
+    .into_iter()
+    .unzip();
+    let kind = |scopes: &[DesignParameterScope]| {
+        let timelines = crate::design::test_support::synthetic_feature_timelines(
+            &scopes
+                .iter()
+                .filter(|scope| scope.record_index != ORIGIN)
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        let stated = crate::design::parameters::read(
+            &crate::design::parameters::Inputs {
+                parameters: &parameters,
+                owners: &owners,
+                scopes,
+                ordinals: crate::design::features::ordinals(scopes, &timelines),
+                ..Default::default()
+            },
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let mut feature = geometric_feature("cylinder", 100);
+        feature.id = crate::record_ids::neutral_feature_id(&relationship);
+        let mut features = [feature];
+        let losses = run_projection(
+            &mut features,
+            &definition("root"),
+            scopes,
+            &stated,
+            &crate::design_v11::parameters::owner_places(&owners, &parameters),
+            &geom_model,
+        );
+        let [Feature { definition, .. }] = features;
+        let FeatureOperation::Joint(joint) = definition.operation else {
+            panic!("a joint")
+        };
+        let offset = joint
+            .native_options
+            .get(&codec_name("offset").unwrap())
+            .cloned();
+        (joint.kind, offset, crate::test_support::loss_codes(&losses))
+    };
+    let offset = crate::record_ids::neutral_parameter_id(&parameters[1]);
+    assert_eq!(
+        kind(&[joint(), relationship.clone(), origin.clone()]),
+        (
+            JointKind::Native(nonblank_literal!("f3d:geometric_cylindrical_offset")),
+            Some(NativeOption::Length(Dimension::Parameter(offset))),
+            vec![F3dLossCode::AssemblyDesignJointUnprojected.kind()]
+        )
+    );
+    assert_eq!(
+        kind(&[relationship.clone(), origin]),
+        (
+            JointKind::Concentric,
+            None,
+            vec![F3dLossCode::AssemblyGeometricAlignmentNative.kind()]
+        )
     );
 }
 
