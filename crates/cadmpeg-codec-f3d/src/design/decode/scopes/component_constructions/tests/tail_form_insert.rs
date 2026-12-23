@@ -338,6 +338,12 @@ fn each_tail_form_decodes_and_validates_as_its_frame() {
             construction.transform_offset(),
             transform_at.map(|at| u64_from_index(scope_at + at))
         );
+        if frame_length == 403 {
+            assert_eq!(
+                construction.carrier_transform_offset(),
+                Some(u64_from_index(compact_carrier_matrix_at(&carrier)))
+            );
+        }
         assert!(!paired_frame_rejected(scope, construction, relation_at));
     }
     for (marked, matrix, carrier_matrix, frame_length) in [
