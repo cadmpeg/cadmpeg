@@ -665,7 +665,7 @@ fn a_face_entry_count_or_the_modeled_flag_states_a_modeled_thread() {
         })
     };
     let layout = F3dLossCode::ThreadLayoutAssumed.kind();
-    let assumed = vec![layout, F3dLossCode::ThreadModeledFlagAssumed.kind()];
+    let assumed = vec![layout.clone(), F3dLossCode::ThreadModeledFlagAssumed.kind()];
     let absent = vec![F3dLossCode::ThreadModeledEntriesAbsent.kind()];
     assert_eq!(read(None, 0), Some((false, assumed)));
     assert_eq!(read(None, 1), Some((true, vec![layout])));
