@@ -438,6 +438,7 @@ fn unequal_two_distance_chamfer_names_its_support_face() {
             first: positive(2.0),
             second: positive(4.0),
             support: operands::InputFace {
+                sample: None,
                 id: cadmpeg_ir::ids::HistoricalFaceId::mint("inventor:input-face#synthetic-9")
                     .expect("id"),
                 selector: 9,

@@ -10961,11 +10961,18 @@ source = "spec"
 anchor = "has ten zero bytes after its indexed header"
 
 [[record.field]]
-name = "one_run_4"
+name = "flags"
 offset = 21
-type = "bytes[4]"
+type = "bytes[3]"
 source = "spec"
 anchor = "four flag bytes of value `0` or `1`"
+
+[[record.field]]
+name = "merge_tangent_edges"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "The flag byte immediately before the result operation is the tangent-edge merge flag"
 
 [[record.field]]
 name = "operation"
@@ -11072,9 +11079,16 @@ anchor = "four zero bytes at offsets 21 through 24"
 [[record.field]]
 name = "flags"
 offset = 25
-type = "bytes[4]"
+type = "bytes[3]"
 source = "spec"
 anchor = "four flag bytes at offsets 25 through 28"
+
+[[record.field]]
+name = "merge_tangent_edges"
+offset = 28
+type = "u8"
+source = "spec"
+anchor = "The flag byte immediately before the result operation is the tangent-edge merge flag"
 
 [[record.field]]
 name = "operation"
@@ -11123,28 +11137,28 @@ kind = "byte"
 section = "3.1"
 anchor = "The `Loft` scope body starts after the result-operation u32"
 size = 12
-note = "Offsets are relative to the first byte of the Loft scope body. A reference follows the head at offset 12."
+note = "Offsets are relative to the first byte of an end condition of the Loft scope body. A reference follows the head at offset 12."
 
 [[record.field]]
 name = "first_word"
 offset = 0
 type = "i32"
 source = "spec"
-anchor = "an i32 at body offset 0"
+anchor = "an i32 at head offset 0"
 
 [[record.field]]
 name = "second_word"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "u32 values at body offsets 4 and 8"
+anchor = "u32 values at head offsets 4 and 8"
 
 [[record.field]]
 name = "third_word"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "u32 values at body offsets 4 and 8"
+anchor = "u32 values at head offsets 4 and 8"
 
 [[record]]
 name = "three_flag_standard_loft_operation_prefix"
@@ -27719,6 +27733,88 @@ offset = 11
 type = "bytes[10]"
 source = "spec"
 anchor = "The bytes from indexed-header offset 11 through 20 are zero"
+
+[[record]]
+name = "surface_ruled_scope_header"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A `SurfaceRuled` scope starts with the [SurfaceRuled scope header]"
+size = 21
+note = "Offsets are relative to the primary indexed header."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19 after its indexed header"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19 after its indexed header"
+
+[[record.field]]
+name = "property_flag"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "a property-block presence byte at offset 20"
+
+[[record]]
+name = "surface_ruled_controls"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The [SurfaceRuled controls](../layouts/f3d.md#surface_ruled_controls) follow the header"
+size = 29
+note = "Offsets are relative to the end of the SurfaceRuled scope header."
+
+[[record.field]]
+name = "alternate_face"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "The alternate-face byte at control offset 0"
+
+[[record.field]]
+name = "mitered_corner"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "The mitered-corner byte at control offset 1"
+
+[[record.field]]
+name = "zero_byte"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "Control offset 2 stores a zero byte"
+
+[[record.field]]
+name = "angle_owner_reference"
+offset = 3
+type = "bytes[11]"
+source = "spec"
+anchor = "Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners"
+
+[[record.field]]
+name = "distance_owner_reference"
+offset = 14
+type = "bytes[11]"
+source = "spec"
+anchor = "Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners"
+
+[[record.field]]
+name = "ruled_type"
+offset = 25
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "The ruled-type u32 at control offset 25"
 
 [[record]]
 name = "surface_extend_scope_prologue"
@@ -44494,26 +44590,26 @@ source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
 
 [[record.field]]
-name = "first_boolean"
+name = "tail_marker"
 offset = 929
 type = "u8"
 source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
+value = 1
 
 [[record.field]]
-name = "second_boolean"
+name = "no_result"
 offset = 930
 type = "u8"
 source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
 
 [[record.field]]
-name = "tail_separator"
+name = "second_flag"
 offset = 931
-type = "bytes[1]"
+type = "u8"
 source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
-value = [0]
 
 [[record.field]]
 name = "last_tail_reference"
@@ -46967,6 +47063,72 @@ source = "spec"
 anchor = "The u32 plane kind, the lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the upper display corner, and an LP-UTF16 Design entity ID follow the property block"
 
 [[record]]
+name = "constructed_plane_entity_without_id"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/placement_construction/work_planes.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+size = 114
+note = "Offsets are relative to the end of the property block that follows `constructed_plane_entity_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block. The `WorkPlane` scope reference follows."
+
+[[record.field]]
+name = "lower_corner"
+offset = 0
+type = "f64[2]"
+source = "spec"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+
+[[record.field]]
+name = "zero_byte"
+offset = 16
+type = "u8"
+source = "spec"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+value = 0
+
+[[record.field]]
+name = "origin"
+offset = 17
+type = "f64[3]"
+source = "spec"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+
+[[record.field]]
+name = "u_direction"
+offset = 41
+type = "f64[3]"
+source = "spec"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+
+[[record.field]]
+name = "v_direction"
+offset = 65
+type = "f64[3]"
+source = "spec"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+
+[[record.field]]
+name = "upper_corner"
+offset = 89
+type = "f64[2]"
+source = "spec"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+
+[[record.field]]
+name = "ordinal"
+offset = 105
+type = "u32"
+source = "spec"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+
+[[record.field]]
+name = "zero_run_5"
+offset = 109
+type = "bytes[5]"
+source = "spec"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+
+[[record]]
 name = "derived_instance_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs"
 kind = "byte"
@@ -48665,14 +48827,14 @@ source = "spec"
 anchor = "The extended version-three tail adds a nonnull reference"
 
 [[record.field]]
-name = "first_boolean"
+name = "no_result"
 offset = 72
 type = "u8"
 source = "spec"
 anchor = "The extended version-three tail adds a nonnull reference"
 
 [[record.field]]
-name = "second_boolean"
+name = "rolled_back"
 offset = 73
 type = "u8"
 source = "spec"
@@ -48767,14 +48929,14 @@ source = "spec"
 anchor = "The typed-reference extended tail has four 51-byte references"
 
 [[record.field]]
-name = "first_boolean"
+name = "no_result"
 offset = 192
 type = "u8"
 source = "spec"
 anchor = "The typed-reference extended tail has four 51-byte references"
 
 [[record.field]]
-name = "second_boolean"
+name = "rolled_back"
 offset = 193
 type = "u8"
 source = "spec"
@@ -49770,6 +49932,50 @@ offset = 20
 type = "u8"
 source = "spec"
 anchor = "Their fold-scope prefix contains the indexed header"
+
+[[record]]
+name = "sheet_metal_bend_line"
+kind = "byte"
+section = "3.1"
+anchor = "The scope names one bend-line record of type"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fold.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header, two control bytes"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header, two control bytes"
+
+[[record.field]]
+name = "control_bytes"
+offset = 21
+type = "bytes[2]"
+source = "spec"
+anchor = "two control bytes, the u32 position of the line in its bend"
+
+[[record.field]]
+name = "line_position"
+offset = 23
+type = "u32"
+source = "spec"
+anchor = "the u32 position of the line in its bend"
+note = "0 is the start of the bend, 1 its center and 2 its end."
+
+[[record.field]]
+name = "angle_owner"
+offset = 27
+type = "u8"
+source = "spec"
+anchor = "a reference to the owner of the `BendAngle` of the line"
+note = "Presence byte of the angle-owner reference. The line-group reference follows it. A complete local reference occupies 11 or 51 bytes."
 
 [[record]]
 name = "sheet_metal_unfold_refold_group"

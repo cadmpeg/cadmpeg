@@ -620,6 +620,25 @@ fn decode_container<'a>(
             &design_inventory.assembly.feature_items,
         )?;
     }
+    // The assembly's own work-geometry records. A history datum names the
+    // record it projects, and the copies a constraint side stores stay here.
+    if !design_inventory.assembly.work_planes.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "am_dc_work_planes",
+            &design_inventory.assembly.work_planes,
+        )?;
+    }
+    if !design_inventory.assembly.work_axes.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_axes", &design_inventory.assembly.work_axes)?;
+    }
+    if !design_inventory.assembly.work_points.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "am_dc_work_points",
+            &design_inventory.assembly.work_points,
+        )?;
+    }
     namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
     namespace.set_arena(ctx, "pm_app_default_styles", &pm_app_default_styles)?;
     namespace.set_arena(ctx, "pm_app_rendering_styles", &pm_app_rendering_styles)?;

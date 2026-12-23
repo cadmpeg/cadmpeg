@@ -123,7 +123,8 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
 
-The short dimension forms in §7.1 supply constant radii. A radius slot
+The short dimension forms in §7.1 supply constant radii and finite
+extrusion depths. A radius slot
 that names another value class is not covered by those forms. The meaning
 of that slot requires an independent check before the decoder can read it.
 
