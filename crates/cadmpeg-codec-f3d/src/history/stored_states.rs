@@ -637,6 +637,7 @@ impl StateReader {
                     Ok(found) => {
                         head = Some(found.map(|(found, records)| {
                             sink.head_records(records);
+                            decoder.carriers.clear();
                             (state_id, found)
                         }));
                     }

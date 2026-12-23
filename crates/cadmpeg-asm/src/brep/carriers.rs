@@ -32,6 +32,7 @@ pub struct StreamCarriers<'t> {
     /// reference.
     reach: RefCell<ReferenceReach>,
     tables: Cell<u64>,
+    reach_only: bool,
     frozen: Option<Arc<FrozenCarriers>>,
     procedural_surfaces: Decoded<DecodedProceduralSurface>,
     surface_caches: Decoded<NurbsSurface>,
@@ -94,6 +95,7 @@ impl<'t> StreamCarriers<'t> {
             table,
             reach: RefCell::new(ReferenceReach::new(table)),
             tables: Cell::new(0),
+            reach_only: false,
             frozen: None,
             procedural_surfaces: Decoded::default(),
             surface_caches: Decoded::default(),
@@ -103,6 +105,21 @@ impl<'t> StreamCarriers<'t> {
             isolines: Decoded::default(),
             pcurves: Decoded::default(),
         }
+    }
+
+    /// Subtype-reach tracker that records references without caching decoded
+    /// carrier payloads.
+    #[must_use]
+    pub fn reach_only(table: &'t SubtypeTable) -> Self {
+        Self {
+            reach_only: true,
+            ..Self::new(table)
+        }
+    }
+
+    #[inline]
+    fn cache(&self) -> Option<&Self> {
+        (!self.reach_only).then_some(self)
     }
 
     /// Empty thread-local carrier delta backed by shared immutable head carriers.
@@ -195,7 +212,7 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<DecodedProceduralSurface, CodecError>> {
         decode(
-            self.shared.map(|shared| {
+            self.shared.and_then(StreamCarriers::cache).map(|shared| {
                 (
                     &shared.procedural_surfaces,
                     shared.frozen.as_deref().map(|f| &f.procedural_surfaces),
@@ -218,7 +235,7 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<NurbsSurface, CodecError>> {
         decode(
-            self.shared.map(|shared| {
+            self.shared.and_then(StreamCarriers::cache).map(|shared| {
                 (
                     &shared.surface_caches,
                     shared.frozen.as_deref().map(|f| &f.surface_caches),
@@ -239,7 +256,7 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<NurbsSurface, CodecError>> {
         decode(
-            self.shared.map(|shared| {
+            self.shared.and_then(StreamCarriers::cache).map(|shared| {
                 (
                     &shared.untyped_surface_caches,
                     shared.frozen.as_deref().map(|f| &f.untyped_surface_caches),
@@ -258,7 +275,7 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<DecodedProceduralCurve, CodecError>> {
         decode(
-            self.shared.map(|shared| {
+            self.shared.and_then(StreamCarriers::cache).map(|shared| {
                 (
                     &shared.procedural_curves,
                     shared.frozen.as_deref().map(|f| &f.procedural_curves),
@@ -277,7 +294,7 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<HelixDefinition, CodecError>> {
         decode(
-            self.shared.map(|shared| {
+            self.shared.and_then(StreamCarriers::cache).map(|shared| {
                 (
                     &shared.cacheless_curves,
                     shared.frozen.as_deref().map(|f| &f.cacheless_curves),
@@ -300,7 +317,7 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<NurbsCurve, CodecError>> {
         decode(
-            self.shared.map(|shared| {
+            self.shared.and_then(StreamCarriers::cache).map(|shared| {
                 (
                     &shared.isolines,
                     shared.frozen.as_deref().map(|f| &f.isolines),
@@ -330,7 +347,7 @@ impl CarrierDecodes<'_> {
         selector: i64,
     ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
         decode(
-            self.shared.map(|shared| {
+            self.shared.and_then(StreamCarriers::cache).map(|shared| {
                 (
                     &shared.pcurves,
                     shared.frozen.as_deref().map(|f| &f.pcurves),
