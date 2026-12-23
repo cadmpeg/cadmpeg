@@ -2850,6 +2850,22 @@ bend. A record of the type token `Tab` in a history that holds a
 a typed flat pattern; the shared token does not tell which of the two classes
 it has. The decoder charges `design.sheet-kind-native` for the native kinds.
 
+A break corner (`moBreakCornerFeat_c`) is a `BreakCorner` when its corners, its
+size and its shape are proven. Each `moCompEdge_c` object of the feature names
+one corner by the identities of its two bounding faces. Two objects that name
+the same two faces are one corner. The corner is the one straight edge between
+those faces in the stored state before the feature, and both faces are planes.
+The feature's one length is the size. The stored state before the feature and
+the state after it give the shape. When the file stores no state directly after
+the feature, the current bodies are the state after it. Only surfaces that the
+state before does not have count: a round leaves at each corner a cylinder whose
+radius is the size and whose axis is parallel to the edge and lies at the size
+from both planes, and a chamfer leaves at each corner a plane that is parallel
+to the edge and cuts the size from both planes. The shape is stated when every
+corner takes the same one of the two. Otherwise the feature keeps the kind
+`sldprt:break_corner`, and the decoder charges
+`design.sheet-break-corner-unproven` with the operand that is not proven.
+
 A base flange consumes the `moProfileFeature_c` object that is the nearest
 object before it in the object stream. Objects are ordered by the offset of the
 first name marker that holds their object identifier. Only a
@@ -3017,7 +3033,7 @@ A flange whose bend radius takes its value from a bend table writes the table in
 
 A sheet-metal corner relief (`moCornerRelief_c`) writes the feature, whose block has no children, and then 126 bytes: 14 zero bytes, a u32 word, 16 zero bytes, u32 `1`, 16 zero bytes, u32 `1`, a u16 class tag and the 16 bytes of the object it opens (two u32 identifiers, u32 `1` and a u32 identifier), and 50 zero bytes (open item DR-1179). The radius's display objects follow at once, each with its dimension and its parameter object. The relief's own objects follow the display objects: 19 bytes (three zero bytes, u32 `1`, u32 `1` and eight zero bytes), a `moCompFeature_c` object and objects that class declarations open (open item DR-1185). The next named object lies within 6144 bytes of the end of the display objects. A sheet-metal hem (`moHem_c`) writes the feature, whose block has a child count of `2` and whose first child is a `moProfileFeature_c`. The block has no head zero bytes, fixed bytes or tail after its children. The first child ends with its in-place plane, a `moRefPlane_c` object. The second child, an object that a class tag opens, follows the plane at once, and the hem's own fields follow it: 359 bytes in all, with fields that are open (open item DR-1180). The next named object follows at once.
 
-A sheet-metal break corner (`moBreakCornerFeat_c`) writes the feature, whose block has no children, and then the 126 bytes of a corner relief's tail. The size's display objects follow at once, each with its dimension and its parameter object. The break corner's own objects follow the display objects: named parameter objects with the identifier `-1`, `moCompEdge_c` objects, `moEdgeRef_c` objects and objects that class declarations open, with fields that are open (open item DR-1190). The next named object lies within 12288 bytes of the end of the display objects. The mark record in those 126 bytes opens with a u32 identifier of any size.
+A sheet-metal break corner (`moBreakCornerFeat_c`) writes the feature, whose block has no children, and then the 126 bytes of a corner relief's tail. The size's display objects follow at once, each with its dimension and its parameter object. The break corner's own objects follow the display objects: named parameter objects with the identifier `-1`, `moCompEdge_c` objects with `moEdgeRef_c` references, `moSurfaceIdRep_c` and `moFilletSurfIdRep_c` identity objects, and a `suObArray`. The tail word and the selection roster have open semantics (open item DR-1190). The next named object lies within 12288 bytes of the end of the display objects. The mark record in those 126 bytes opens with a u32 identifier of any size.
 
 A `moTemplateFlatPattern_c` then writes 269 bytes ending in u32 `4` four times, i32 `-1`, u32 `0`, a u32 count of `1` or more (open item DR-1173) and an identifier, and a `moPerBodySheetMetalDataNew_c` (u16 `0` and two u32, the first of which repeats the identifier). A `moFlatPattern_c` writes 17 bytes, a `moCompSheetmetalFeat_c`, sixteen zero bytes, its two fixed faces (`moCompFace_c`, u16 `0` between), 66 bytes (two f64 `0.005` among them), a `moCompFeature_c` and a closing block: f64 values (104 or 128 bytes; open items EV-23 and DR-1174), u32 `4` four times, a u32 identifier that is not zero, u32 `0`, a u32 flag of `0` or `1`, a u32 that is the identifier of the previous body when the flag is `1` and `ffffffff` when it is `0`, i32 `-1` and u32 `0` (40 bytes from the first u32 `4`).
 

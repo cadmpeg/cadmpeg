@@ -18,6 +18,7 @@ use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
 
+use super::super::break_corner;
 use super::super::read::selections::{Stored, StoredEdges};
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::{picks, Reader};
@@ -370,6 +371,27 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
+}
+
+/// A break corner, or what its record does not state: the edges that its edge
+/// objects name by two bounding faces, and its one length.
+pub(super) fn break_corner(mut reader: Reader<'_>) -> Result<FeatureOperation, &'static str> {
+    let context = reader.context;
+    let stored = context
+        .read
+        .edges(reader.record)
+        .ok_or("its records name no corner edge")?;
+    let corners = reader
+        .bounded_edges(&stored.edges, &stored.native)
+        .ok_or("a corner edge names no two bounding faces")?;
+    let dimensions = reader.dimensions();
+    let [name] = dimensions[..] else {
+        return Err("it has no single size");
+    };
+    let size = reader
+        .named_size(name, &LENGTH, PositiveLength::new)
+        .ok_or("its size is not a positive length")?;
+    Ok(break_corner::operation(corners, size))
 }
 
 /// The size of a chamfer by the kinds of its dimensions: one length is the

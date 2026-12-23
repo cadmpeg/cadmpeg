@@ -884,18 +884,48 @@ pub(crate) fn corner_relief(reader: &mut Reader<'_>) -> Res<V> {
     corner_feature(reader, "moCornerRelief_c", "corner relief", RELIEF_WINDOW)
 }
 
-/// `moBreakCornerFeat_c`: the feature, whose block has no children, the 126 bytes of a corner relief's tail, the size's
-/// display objects and, up to the next named object, the break corner's own objects (parameter objects, `moCompEdge_c`
-/// objects with their edge references, and objects that class declarations open), whose fields are open (DR-1190). The
-/// next named object frames them, and the bytes between give their class declarations and objects their map indices.
+/// The break corner's stored word, dimensions and edge components. Shape
+/// semantics remain open until the stored solid establishes them.
 pub(crate) fn break_corner(reader: &mut Reader<'_>) -> Res<V> {
-    corner_feature(
-        reader,
-        "moBreakCornerFeat_c",
-        "break corner",
-        BREAK_CORNER_WINDOW,
-    )
+    let mut head = feature(reader, "moBreakCornerFeat_c")?;
+    let word = reader.pu32(reader.p + relief_tail::WORD)?;
+    corner_feature_tail(reader, "break corner")?;
+    let mut dims = Vec::new();
+    displays(reader, &mut dims)?;
+    let end = named_object_within(reader, reader.p, BREAK_CORNER_WINDOW, true)?
+        .ok_or_else(|| bad("break corner: no next object"))?;
+    let mut objects = Vec::new();
+    while reader.p < end && isclass(reader, reader.p, BREAK_CORNER_CLASSES)? {
+        let snapshot = reader.snapshot();
+        match reader.ptr(Some(BREAK_CORNER_CLASSES)) {
+            Ok(object) if reader.p <= end => objects.push(object),
+            Err(error @ (Stop::Refused(_) | Stop::DepthLimit)) => return Err(error),
+            _ => {
+                reader.restore(snapshot);
+                break;
+            }
+        }
+    }
+    let complete = reader.p == end;
+    reader.jump(end)?;
+    head.set("break_corner_word", V::from(word));
+    head.set("dims", V::from(dims));
+    head.set("corner_objects", V::from(objects));
+    head.set("corner_objects_complete", V::Bool(complete));
+    Ok(head)
 }
+
+const BREAK_CORNER_CLASSES: &[&str] = &[
+    "moLengthParameter_c",
+    "moAngleParameter_c",
+    "moScalerParameter_c",
+    "moIntegerParameter_c",
+    "moCompEdge_c",
+    "moEdgeRef_c",
+    "moSurfaceIdRep_c",
+    "moFilletSurfIdRep_c",
+    "suObArray",
+];
 
 /// A sheet-metal corner feature of class `class`, called `label` in refusals: the feature, the tail of
 /// [`corner_feature_tail`], the display objects and the objects that the next named object within `window` bytes of the
