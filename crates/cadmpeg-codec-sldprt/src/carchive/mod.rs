@@ -17,6 +17,7 @@ use profile_inputs::recover_profile_inputs;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use crate::archive::{ClassIndexScan, ObjectStream};
 use cadmpeg_core::decode::{DecodeContext, View};
 
 #[cfg(test)]
@@ -573,19 +574,18 @@ pub(crate) fn configuration_map(
     let Some(count) = crate::archive::resolved_features_count(resolved) else {
         return Ok(None);
     };
-    let exact = exact_class_index_map(ctx, config, resolved, count, ver)?;
+    let stream = ObjectStream::new(config, resolved, ctx);
+    let exact = exact_class_index_map(ctx, config, &stream, count, ver)?;
     Ok(Some(match exact {
         ExactMap::Read(map) | ExactMap::Seeded(map) => {
             Ok((crate::archive::ClassIndexMap::stated(map), true))
         }
-        ExactMap::None => match crate::archive::class_index_scan(config, count, resolved, ctx)? {
-            Ok(map) => Ok((map, true)),
-            Err(reached) => {
-                match crate::archive::count_matched_class_index_map(config, count, resolved, ctx)? {
-                    Some(map) => Ok((crate::archive::ClassIndexMap::stated(map), false)),
-                    None => Err(reached),
-                }
+        ExactMap::None => match crate::archive::scan_object_stream(&stream, count)? {
+            ClassIndexScan::Reconciled(map) => Ok((map, true)),
+            ClassIndexScan::Ended { reached, classes } if reached == i64::from(count) => {
+                Ok((crate::archive::ClassIndexMap::stated(classes), false))
             }
+            ClassIndexScan::Ended { reached, .. } => Err(reached),
         },
     }))
 }
@@ -826,7 +826,7 @@ enum ExactMap {
 fn exact_class_index_map(
     ctx: &DecodeContext<'_>,
     config: &[u8],
-    resolved: &[u8],
+    stream: &ObjectStream<'_, '_, '_>,
     count: u32,
     ver: Option<u32>,
 ) -> Result<ExactMap, cadmpeg_core::CodecError> {
@@ -852,9 +852,7 @@ fn exact_class_index_map(
             known: known_map(checkpoint),
             next: checkpoint.counter,
         };
-        if let Some(map) =
-            crate::archive::seeded_class_index_map(config, count, resolved, ctx, seed)?
-        {
+        if let Some(map) = crate::archive::seeded_class_index_map(stream, count, seed)? {
             return Ok(ExactMap::Seeded(map));
         }
     }

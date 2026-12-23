@@ -290,6 +290,8 @@ struct ProfileEntitiesBounds {
 struct ProfileLayout {
     boundaries: Vec<ProfileBoundary>,
     containment: Vec<Vec<bool>>,
+    /// The profiles each profile immediately contains.
+    holes: Vec<Vec<usize>>,
     profile_entities: Vec<ProfileEntitiesBounds>,
 }
 
@@ -6580,9 +6582,13 @@ fn profile_layout(
             ProfileEntitiesBounds { bounds, members }
         })
         .collect();
+    let holes = (0..boundaries.len())
+        .map(|outer| immediate_containment_children(outer, &containment))
+        .collect();
     Ok(Some(ProfileLayout {
         boundaries,
         containment,
+        holes,
         profile_entities,
     }))
 }
@@ -6606,6 +6612,7 @@ pub(super) fn region_containing_points(
     let ProfileLayout {
         boundaries,
         containment,
+        holes,
         profile_entities,
     } = &*layout;
     let mut projected = Vec::new();
@@ -6631,31 +6638,24 @@ pub(super) fn region_containing_points(
         }
         incidences.push(incident);
     }
-    let region = |outer: usize| -> Result<Option<(usize, Vec<usize>)>, CodecError> {
-        let holes = immediate_containment_children(outer, containment);
-        Ok(projected
-            .iter()
-            .zip(&incidences)
-            .all(|(point, incident)| {
-                incident.contains(&outer)
-                    || holes.iter().any(|hole| incident.contains(hole))
-                    || incident.is_empty()
-                        && boundaries[outer].contains_point(*point)
-                        && holes
-                            .iter()
-                            .all(|hole| !boundaries[*hole].contains_point(*point))
-            })
-            .then_some((outer, holes)))
+    let covers = |outer: usize| {
+        let holes = &holes[outer];
+        projected.iter().zip(&incidences).all(|(point, incident)| {
+            incident.contains(&outer)
+                || holes.iter().any(|hole| incident.contains(hole))
+                || incident.is_empty()
+                    && boundaries[outer].contains_point(*point)
+                    && holes
+                        .iter()
+                        .all(|hole| !boundaries[*hole].contains_point(*point))
+        })
     };
-    let mut closure_matches = Vec::new();
-    for outer in 0..boundaries.len() {
-        if let Some(candidate) = region(outer)? {
-            closure_matches.push(candidate);
-        }
-    }
-    if let [(outer, holes)] = closure_matches.as_slice() {
+    let closure_matches = (0..boundaries.len())
+        .filter(|&outer| covers(outer))
+        .collect::<Vec<_>>();
+    if let [outer] = closure_matches.as_slice() {
         let mut converted_holes = Vec::new();
-        for hole in holes {
+        for hole in &holes[*outer] {
             let hole = geometric!(u32::try_from(*hole).ok());
             converted_holes.push(hole);
         }
@@ -6690,10 +6690,9 @@ pub(super) fn region_containing_points(
             .iter()
             .all(|other| other == *candidate || containment[*other][**candidate])
     }));
-    let holes = immediate_containment_children(outer, containment);
     let mut converted_holes = Vec::new();
-    for hole in holes {
-        let hole = geometric!(u32::try_from(hole).ok());
+    for hole in &holes[outer] {
+        let hole = geometric!(u32::try_from(*hole).ok());
         converted_holes.push(hole);
     }
     Ok(SketchProfileRegion::loops(geometric!(u32::try_from(outer).ok()), converted_holes).ok())

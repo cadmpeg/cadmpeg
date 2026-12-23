@@ -639,7 +639,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Question.** What do the mesh-GUID bytes at offsets 21 through 31, the mesh-body prefix words, and the remaining mesh-operation member fields store?
 
-**Known.** The mesh-GUID record carries eleven bytes. A mesh body carries one prefix word; a flagged mesh body carries two. The operation member references a mesh body. The operation scope frame can also store marked same-segment references to the mesh-GUID records of input meshes, at frame positions that vary. The decoder takes every reference in the scope frame that names a mesh-GUID record with a reciprocal entry name as an input. The decoder retains the words and the operation source records and reports `mesh.guid-bytes-uninterpreted`, `mesh.body-words-native`, and `mesh.operation-records-native`.
+**Known.** The mesh-GUID record carries eleven bytes. A mesh body carries one prefix word; a flagged mesh body carries two. The operation member references a mesh body. The operation scope frame can also store marked same-segment references to the mesh-GUID records of geometry states, the state that the operation makes before the states that it takes, at frame positions that vary. The decoder lists every reference in the scope frame that names a mesh-GUID record with a reciprocal entry name among the inputs of the operation. The decoder retains the words and the operation source records and reports `mesh.guid-bytes-uninterpreted`, `mesh.body-words-native`, and `mesh.operation-records-native`.
 
 **Need.** A design saved after individual body insert, move, and scale operations establishes the meanings of these fields. A controlled mesh operation establishes the remaining member fields.
 
@@ -1415,7 +1415,7 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Question.** Which edge does a one-clause edge recipe select when its clause does not bind the one transition-deleted edge that both named faces bound?
 
-**Known.** `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel" gives the binding of a one-clause recipe to a closed edge. A one-clause recipe can store the fan `[0, 1]` while the one transition-deleted edge between the two named faces has two distinct end vertices, and a third face meets both of them. A recipe with the counted prelude `[0, -1, 2, 1, -1, 2, -1]` can store the one clause `[1, 2]`. Prefix reference zero then binds no preceding face, the closed edge that the transition deletes bounds the face of reference two, and its other face is not a face of reference one.
+**Known.** `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel" gives the binding of a one-clause recipe to a closed edge. A one-clause recipe can store the fan `[0, 1]` while the one transition-deleted edge between the two named faces has two distinct end vertices, and a third face meets both of them. A recipe with the counted prelude `[0, -1, 2, 1, -1, 2, -1]` can store the one clause `[1, 2]`. Prefix reference zero then names the edge and no face, the closed edge that the transition deletes bounds the face of reference two, and its other face is not a face of reference one.
 
 **Need.** Saves of a constant-radius Fillet on one closed edge, before and after an edit upstream that splits the edge at a second vertex, and a save whose edge recipe stores the counted prelude, with the face tags of the preceding state compared with the prefix references.
 
@@ -1495,9 +1495,9 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Question.** Which stored field tells apart the members of a constant-radius `Fillet` construction-operand group whose recipes bind the same edges?
 
-**Known.** `f3d.md` §3.1 "For a constant-radius Fillet group whose output-state blends" assigns the edges when the endpoint clauses of the member recipes allow one assignment. The persistent names of one prefix reference can bind several faces, such as the faces of each pattern instance. Several members then bind the same set of edges. Two such members can store identical recipe programs. Others differ in the cyclic order of the ordinals in their clauses, or in the prefix references that the third ordinals name.
+**Known.** `f3d.md` §3.1 "For a constant-radius Fillet group whose output-state blends" assigns the edges when the endpoint clauses of the member recipes allow one assignment. The persistent names of one prefix reference can bind several faces, such as the faces of each pattern instance. Several members then bind the same set of edges. Two such members can store identical recipe programs. Members whose clauses have opposite cyclic order bind mirror-image edges, by the clause direction of `f3d.md` §3.1 "A clause of a two-clause edge recipe lists the faces". The clause of the start vertex of the edge usually comes first. A recipe can also store the clause of the end vertex first, so the clause order does not prove the edge.
 
-**Need.** Saves of a constant-radius `Fillet` on two edges that are mirror images of each other between the same two faces, and on one edge of each instance of a pattern, each in two pick orders. Compare the clause order and topology entries of each member with the edge that it treats.
+**Need.** Saves of a constant-radius `Fillet` on one edge of each instance of a pattern, in two pick orders, and a save before and after an upstream edit that reverses an edge. Compare the clause order and topology entries of each member with the edge that it treats.
 
 **Note.** Assumed slot-order assignments report `feature.fillet-member-edge-order-assumed`.
 
@@ -2138,9 +2138,9 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 ### DR-400. Plane-frame record of a plane selection
 
-**Question.** Which fields of the record that an entity-selection member's trailing reference names state the selected plane's frame, and does every plane selection store one? Which record binds the primary identity of a plane selection to its `WorkPlane` scope?
+**Question.** Which fields of the record that an entity-selection member's trailing reference names state the selected plane's frame, and does every plane selection store one? Which record binds the primary identity of a Revolve plane target to its `WorkPlane` scope, and which record binds the identity of an Extrude or a Hole plane when the record of that identity does not reference the scope?
 
-**Known.** The trailing reference of an entity-selection member that selects a plane names a record with type GUID `CC54ECAD-6DE8-4DE1-803D-BBE0E751975B`. The record stores the plane origin in centimetres and the unit u and v axes, each as three f64 values. A selection of the XY, XZ, or YZ origin plane stores the canonical origin-plane frame, and a `WorkPlane` selection stores the columns of the `WorkPlane` matrix. The decoder takes an origin plane's frame from the canonical table by ordinal and does not read or compare the record. It states the frame of a Draft origin plane, and of a Revolve origin-plane or `WorkPlane` target, only when the scope's Design stream binds one component. A Revolve target with no face-recipe member and one primary identity `p` that the Design type table rules out as an origin entity, and with exactly one `WorkPlane` scope at record `p + 1`, is read as that plane with `feature.revolve-plane-work-plane-assumed`.
+**Known.** The trailing reference of an entity-selection member that selects a plane names a record with type GUID `CC54ECAD-6DE8-4DE1-803D-BBE0E751975B`. The record stores the plane origin in centimetres and the unit u and v axes, each as three f64 values. A selection of the XY, XZ, or YZ origin plane stores the canonical origin-plane frame, and a `WorkPlane` selection stores the columns of the `WorkPlane` matrix. `f3d.md` §3.1 "A one-member `Extrude` termination group" gives the constructed plane entity that binds the identity `p` of an Extrude or a Hole target to the `WorkPlane` scope at record `p + 1`. When the record `p` does not reference that scope, the decoder reads the `WorkPlane` scope at record `p + 1` with `feature.revolve-plane-work-plane-assumed`. It does the same for a version-`1` plane entity whose collection reference follows the upper display corner directly, without a Design entity ID; the ordinal, the five zero bytes, and the reference of record `p + 1` follow that collection reference. The decoder takes an origin plane's frame from the canonical table by ordinal and does not read or compare the record. It states the frame of a Draft origin plane, and of a Revolve origin-plane or `WorkPlane` target, only when the scope's Design stream binds one component. A Revolve target with no face-recipe member and one primary identity `p` that the Design type table rules out as an origin entity, and with exactly one `WorkPlane` scope at record `p + 1`, is read as that plane with `feature.revolve-plane-work-plane-assumed`.
 
 **Need.** Saves with an angled `WorkPlane`, a `WorkPlane` moved after the selecting feature, and an origin plane of a non-root component, to type the remaining bytes of the record and its refresh rule.
 
@@ -2488,9 +2488,9 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-164. Primary edge-recipe references with several face fragments
 
-**Question.** Which selector rule selects the edge when the primary-reference lane unions, distinct-support-face constraint, and recipe-boundary constraint leave zero or several edges? Which face does a lane select when its persistent names bind to disjoint face sets? Does the singleton deletion proof apply to a one-side Chamfer recipe?
+**Question.** Which rule selects the edge of a `Fillet` or `Chamfer` recipe whose endpoint clauses bind no edge? Are the first-side values of the recipes of other feature kinds one-based ordinals or endpoint-clause ordinals? Which selector rule selects the edge when the primary-reference lane unions, distinct-support-face constraint, and recipe-boundary constraint leave zero or several edges? Which face does a lane select when its persistent names bind to disjoint face sets? Does the singleton deletion proof apply to a one-side Chamfer recipe?
 
-**Known.** The first side carries one-based prefix-reference ordinals. A prefix reference can bind to several preceding faces through persistent token and Design-reference tags. Each first-side reference lane contributes the union of its live face-fragment loop edges. The lane intersection requires distinct supporting faces. The recipe-boundary constraint selects a unique edge. A standard two-side Chamfer or Fillet recipe has transition proof for a singleton lane intersection when the owning transition deletes that edge and the persistent names within each lane have a common face. Chamfer and Fillet operands, including fragment-lane operands, can make singleton selections outside the candidate-face boundaries. In each such selection the owning transition deletes the selected edge and changes its supporting faces. Stored recipe programs, face-loop boundaries, edge revisions, and state transitions prove the same reading in independent designs. A one-side Chamfer operand has a 37-word program. Its side header is `0`, its scalars are `[1, 2, 1]`, and its two topology entries have boundary counts `2` and `7`. Its first side names two faces whose common edge a later history state deletes, and that state changes both faces. The recipe candidate face is a third face. This one-side reading retains `history.edge-selection-inferred`. A disjoint-name lane still uses a deleted-edge restriction as an assumption.
+**Known.** `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel" gives the zero-based endpoint-clause reading, which applies first to `Fillet` and `Chamfer` recipes. The rules here apply to a recipe whose clauses bind no edge. In this reading, the first side carries one-based prefix-reference ordinals. A prefix reference can bind to several preceding faces through persistent token and Design-reference tags. Each first-side reference lane contributes the union of its live face-fragment loop edges. The lane intersection requires distinct supporting faces. The recipe-boundary constraint selects a unique edge. A standard two-side Chamfer or Fillet recipe has transition proof for a singleton lane intersection when the owning transition deletes that edge and the persistent names within each lane have a common face. Chamfer and Fillet operands, including fragment-lane operands, can make singleton selections outside the candidate-face boundaries. In each such selection the owning transition deletes the selected edge and changes its supporting faces. Stored recipe programs, face-loop boundaries, edge revisions, and state transitions prove the same reading in independent designs. A one-side Chamfer operand has a 37-word program. Its side header is `0`, its scalars are `[1, 2, 1]`, and its two topology entries have boundary counts `2` and `7`. Its first side names two faces whose common edge a later history state deletes, and that state changes both faces. The recipe candidate face is a third face. This one-side reading retains `history.edge-selection-inferred`. A disjoint-name lane still uses a deleted-edge restriction as an assumption.
 
 A Fillet group of the same form can have two paired members that each retain the same two edges, and the transition deletes both edges.
 
@@ -2498,13 +2498,13 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Need.** The selector rule for several remaining edges and for first-side lanes with disjoint edge sets, the face-binding rule for disjoint persistent names, and an independent one-side Chamfer design that distinguishes the selected edge from collateral deletion. Controlled recipe changes that preserve the prefix references and vary the selected fragment must distinguish the candidate rules. For paired members with the same two remaining edges, identify the fragment selector. Confirm the roles of the third and fourth prefix lanes in independent designs that distinguish selected-edge identity from neighboring-face context.
 
-**Conflict.** The clauses of a two-clause recipe also fit the endpoint-clause rule of `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel": as zero-based ordinals, each clause lists the faces around one end vertex of the selected edge, and ordinals zero and one name the two faces of the edge. A first clause `[0, 1, 2]` in any order gives the same two faces under both readings, because its one-based nonzero ordinals are one and two. A first clause that names reference three, such as `[0, 1, 3]`, gives different faces.
+**Conflict.** The zero-based and one-based readings of the first side give the same two faces when the first clause is any order of `[0, 1, 2]`, because its one-based nonzero ordinals are one and two. A first clause that names two faces, such as `[1, 0]`, or that names reference three, such as `[0, 1, 3]`, gives different faces. In a `Fillet` or `Chamfer` recipe, the edge of the one-based reading then has a face or an end that the clauses do not state.
 
 **Note.** An unresolved member retains the native group. A singleton without the deletion proof and a disjoint-name reading report `history.edge-selection-inferred`. A non-unique or incomplete reference proof reports `feature.design-operand-native`. A Chamfer operand can have two common preceding edges of which the transition deletes one, or deletes both. A Fillet operand can name three faces whose edge-set intersection in the preceding state is empty. These cases require the recipe selector proof. A deletion filter changes the cardinality of an ambiguous intersection. On two-sided primary-side edge recipes, the decoder also resolves a unique transition-deleted changed edge slot shared by the primary side, optionally narrowed by selector incidence or clause-triplet edges.
 
 ### DR-1060. Chamfer members whose first side names three face references
 
-**Question.** Which edge does a standard Chamfer recipe select when its first side carries three non-null face references, and how does a group with several members that keep the same two candidate edges select its edge set?
+**Question.** Which edge does a standard Chamfer recipe select when its endpoint clauses bind no edge and its first side carries three non-null face references, and how does a group with several members that keep the same two candidate edges select its edge set?
 
 **Known.** A member whose first side names two face references selects an edge that both reference lanes hold among the changed edges of the owning transition. The edges that the transition deletes include every selected edge. A member whose first side names three references has an empty intersection of the three lanes' changed-edge sets. Such a member can occur in a group together with members that resolve by two references; the group then keeps its resolved edges as a partial selection. Members that keep the same two candidate edges are interchangeable, and the pair of edges they cover is the same under both assignments. The local topology references of a three-reference member start with its three first-side reference numbers in first-side order. The first side stores the third reference number in its header value, ahead of the other two numbers in its scalars. That third face can be the fragment across a split edge from the second face, and the split edge ends at an end vertex of the selected edge. Two of its three faces share one transition-deleted edge, and the third face shares one transition-deleted edge with one of the other two. When shared edge slots have no pairwise overlap, the decoder falls back to changed-reference edge slots (at least two non-empty lanes, no triple overlap, all raw pairs deleted). In a group of two-reference and three-reference members, fixed-point singleton peeling and unique bipartite assignment select distinct edges and charge `history.edge-selection-first-side-pair-assumed`. In the assigned instances, the selected edge is the edge that the faces of the first two prefix references share. A recipe's selector contexts can exclude the edge that the first-side lane intersection proves, so they do not corroborate the lane intersection for these members.
 
@@ -2583,6 +2583,14 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 **Conflict.** A class-387 frame with zero at offset 25 and bytes `01 00` at offsets 29 and 30 also satisfies the operand-list fixed fields. The two readings give different operation and keep-tools values. The rule that resolves a stored `Join` with kept tools to `Cut` applies only to the older forms and can follow from this difference.
 
 **Note.** Class tags are local to a stream, so a class value does not identify a frame layout.
+
+### DR-4238. Body display members outside type version `19`, and the opacity of coloured faces and transparent appearances
+
+**Question.** Do the display flag and the opacity of a body-presentation record of a type version other than `19` have the meaning that they have in version `19`? Does the opacity of a body apply to the faces that have an appearance of their own? How does the opacity combine with an appearance that is transparent itself?
+
+**Known.** `f3d.md` §3.1 "A body-presentation record of type" gives the members and their meaning in version `19`. Records of versions `13` to `18` store members of the same form at the same place, with a flag of `0` or `1` and an opacity from `0` to `1`. Records of version `10` store the flag in the same form and u32 `0` in the place of the opacity. The decoder applies the version `19` meaning from version `13` on and leaves the members of lower versions unread. It multiplies the opacity into the alpha of the display colours of the body and of its painted faces. It charges `appearance.body-display-assumed` for a body that a record of a version other than `19` hides or makes translucent, for painted faces of a translucent body, and for a transparent colour of a translucent body or of its faces. A visibility edit of a body with a record of a version other than `19` writes the hidden flag of the browser node and the display flag, and charges `writer.body-display-assumed` when the display flag changes. The native body-visibility record keeps the flag, the opacity, and the record version.
+
+**Need.** A design with a hidden body and a translucent body, saved by a Fusion version that writes a body-presentation record of versions `13` to `18`, with the display state of each body. The same design with a record of a version above `19`. A design with a painted face on a body of opacity `0.5`, and a design with a transparent appearance on a body of opacity `0.5`, each with the display that Fusion shows.
 
 ### DR-201. Byte after the hidden flag of a Combine browser node
 
@@ -3189,17 +3197,15 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** An import without a joined tessellation keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
-### DR-473. Geometry states of mesh operation scopes
+### DR-473. Copied mesh state under an older import
 
-**Question.** Which tessellation does each output-geometry and input-geometry reference of a mesh operation scope select?
+**Question.** Did the mesh operation change a mesh body that names the state that the operation makes, where the body is newer than the operation scope and its import scope is older?
 
-**Known.** Each reference names the Design GUID record of one mesh geometry state. The source group names the mesh bodies of the operation. The decoder retains neither GUID record nor a historical mesh source in a typed neutral operation; the feature stays native with `feature.native-value-omitted`.
+**Known.** `f3d.md` §3.1 "The current mesh body count is the sum of the body counts in the mesh collections" gives the body that an operation changes and the later copy, whose feature scope is newer too. In the remaining case, the import states the mesh and the decoder reports `feature.mesh-import-state-assumed`.
 
-**Need.** The join from the GUID record of a superseded geometry state to its `.paramesh` container, checked against a controlled operation whose input and output meshes are known.
+**Need.** A save in which a mesh body of an import is copied after a mesh operation changed the original.
 
 **Conflict.** None.
-
-**Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
 ### DR-474. Zero byte of a mesh reduction
 
@@ -3873,17 +3879,17 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-### DR-341. Chamfer distance reference face
+### DR-341. Chamfer reference side of chains, concave edges, split and curved faces, and face selections
 
-**Question.** How do the set controls and ordered recipe references assign the first distance of a two-distance chamfer, or the distance of a distance-angle chamfer, to an input support face?
+**Question.** On which support face does the first distance of a two-distance chamfer, or the distance of a distance-angle chamfer, lie for a set that treats several edges, for a concave edge, for an edge of a face that an earlier operation split or in whose plane another face lies, also a flat spline face, for an edge of a curved face or of a plane face with a curved boundary, for an edge of a sheet body, for the edges that a selected face adds, for a set whose parameters have the source kinds `leftDistance`, `rightDistance`, `Angle`, or `rotateAngle`, and in a scope without a set list?
 
-**Known.** Chamfer sets reference their edge groups and dimensional owners independently. One scope can combine equal-distance, two-distance, and distance-angle sets. Chamfer parameter owners supply ordered dimensional specifications. Edge recipes retain ordered sides and prefix-reference ordinals. Exact ASM transitions retain support-face carriers and the inserted treatment carriers. The projector transfers the dimensional specification and the edge selection into `ChamferGroup`. That IR type carries the selection and specification. A two-distance or distance-angle set stores a distance-reversal byte (`0` or `1`) at primary-relative offset 22. With `0`, the first distance of a two-distance set, or the distance of a distance-angle set, is the setback along the face whose coedge runs in the direction of the treated edge in the state before the feature; with `1`, the two faces exchange roles. The projector sets `flip_direction` to `true` when any resolved asymmetric set has its reversal byte set and `false` otherwise. On the top edges of a cube, two distance-angle sets store 1 mm and 30 degrees with reversal bytes 0 and 1. Their selected edges are at `y=10, z=10` and `y=0, z=10`, and their result treatment planes give top/side setbacks of `(1, 0.577350269189626)` mm and `(0.577350269189625, 1)` mm. Two two-distance sets store first/second distances `(1, 3)` mm and `(3, 1)` mm on the edges at `x=10, z=10` and `x=0, z=10`; their top/side setbacks agree with that order. A single chamfer on a front top edge with first/second distances `(1, 3)` mm or `(3, 1)` mm has top/front setbacks equal to those distances. With 1 mm and 30 degrees on that edge, reversal bytes 0 and 1 give top/front setbacks of `(1, 0.577350269189626)` mm and `(0.577350269189625, 1)` mm. Each 30-degree treatment plane forms that angle with the face carrying the 1 mm setback.
+**Known.** `f3d.md` §3.1 "The scope reference names the Chamfer scope" gives the side for a set that has the source kinds `Distance`, `Distance 1`, `Distance 2`, or `Rotate Angle` and treats one convex edge of a closed shell between two plane faces, where only planes that cross the plane of a face bound it and no other face of the state before the feature lies in its plane. A cut through a block divides its top into two faces of two bodies, which lie in one plane on two surface records and do not touch. A set stores one reversal byte for all of its edges, and the edges of one tangent chain can run against each other.
 
-**Need.** A rule that binds each selected input edge to its distance reference face, with both face widths checked against the stored dimensional specification. The rule must cover reversed recipe-reference order, propagated edge chains, and support faces split by earlier operations.
+**Need.** A two-distance chamfer of 1 mm and 2 mm on each of: a tangent chain whose edges run against each other, the inner edge of an L-shaped block, an edge of a face that a Split Face divided, an edge of a face that a cut divided into faces of two bodies, an edge of a face in whose plane a flat spline face lies, an edge between a plane and a cylinder, and a selected face of a box. Also a chamfer with `leftDistance` and `rightDistance`, and one with `leftDistance` and `rotateAngle`, on one edge of a box. Each case needs the setback on every support face, with the reversal off and on.
 
 **Conflict.** None.
 
-**Note.** Projection retains each distance-reversal flag in its native set, emits `Chamfer { sets }` with per-set `ChamferSet::flip` (from `reversed` when sided), and reports `feature.chamfer-reference-face-assumed` (including when asymmetric sets within one scope disagree on reversal). For an unequal two-distance chamfer whose selected edge meets two planar or plane-and-cylinder faces with one forward coedge, input-edge support records store both faces and their outward normals with the forward-coedge face marked `with_edge` as the assumed Distance 1 side under `feature.chamfer-reference-face-assumed`. The neutral representation still needs a proven reference-face binding per selected edge to retire the assumption.
+**Note.** The decoder applies the rule of the single convex edge to these sets and reports `feature.chamfer-reference-face-assumed`. It reports the same code where the state before the feature does not show the two faces of the edge, where another face of any body lies in the plane of a support face, where a support face reaches past the plane of the other or has a boundary edge that no crossing plane makes, where the surface of any face of that state is not read, where the shell is open, and where the edge of the set is itself an assumption.
 
 ### DR-342. Chamfer recipes with conflicting transition selections
 
@@ -3897,17 +3903,17 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** DR-333 tracks the candidate-face meaning of prefix record index `1`.
 
-### DR-343. Chamfer rotation parameter on oblique support faces
+### DR-343. Chamfer angle of source kind `rotateAngle` or `Angle`
 
-**Question.** How does `rotateAngle` determine the second setback of a chamfer whose input support faces meet at an oblique angle?
+**Question.** How does an angle of source kind `rotateAngle` or `Angle` determine the second setback of a chamfer?
 
-**Known.** The projector pairs `leftDistance` with `rotateAngle` and transfers the pair as `ChamferSize::DistanceAngle`. That IR form measures its angle from the distance reference face. An operation with a 0.4 mm `leftDistance` and a 30-degree `rotateAngle` has input plane normals `(0, 0, 1)` and `(0.8660254037844384, 0, 0.5000000000000004)`. Its result treatment plane has normal `(0.6265218814381287, 0, 0.779403831193578)`. The stored distance is the setback on the second input plane. The other setback is approximately 0.230940108 mm.
+**Known.** `f3d.md` §3.1 "The scope reference names the Chamfer scope" gives the rule for source kind `Rotate Angle`. An operation with a 0.4 mm `leftDistance` and a 30-degree `rotateAngle` has input plane normals `(0, 0, 1)` and `(0.8660254037844384, 0, 0.5000000000000004)`. Its result treatment plane has normal `(0.6265218814381287, 0, 0.779403831193578)`. The stored distance is the setback on the second input plane. The other setback is approximately 0.230940108 mm, the distance multiplied by the tangent of the angle.
 
-**Need.** A dimension rule checked on acute, right-angle, and obtuse support pairs with both setback assignments. The checks must distinguish a face angle from a parameter that encodes the ratio of two setbacks.
+**Need.** Chamfers with a `rotateAngle` parameter on edges whose faces meet at acute, right, and obtuse angles, with both setbacks.
 
-**Conflict.** The result plane forms an angle of approximately 21.2 degrees with the second input plane and 38.8 degrees with the first. Each differs from the 30-degree IR angle.
+**Conflict.** The result plane of that operation forms an angle of approximately 21.2 degrees with the second input plane and 38.8 degrees with the first. The rule for `Rotate Angle` gives 30 degrees.
 
-**Note.** Projection reports `feature.chamfer-angle-reference-assumed` when it reads the stored angle as the neutral reference-face angle. DR-341 tracks the input reference-face assignment.
+**Note.** The decoder reads each source kind as the angle at the reference face. It reports `feature.chamfer-angle-reference-assumed` for a source kind other than `Rotate Angle`, and for a set whose reference side is open (DR-341).
 
 ### DR-640. Chamfer parameter recovery from incomplete definitions
 
@@ -4116,7 +4122,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-461. One-sided face-target Extrude direction and offset reference
 
-**Question.** Which vector defines the signed `Side1Offset` of a one-sided face-target Extrude, and how is travel selected when the target lies behind the start plane?
+**Question.** Which vector defines the signed `Side1Offset` of a one-sided face-target Extrude, and how is travel selected when the target face lies behind the start plane? Which vector defines the signed target offset of a side that ends at a construction plane whose normal is not the profile normal?
 
 **Known.** An Extrude record can store profile normal `+Z`, profile offset `0.75` cm, direction `1`, direction reversal `0`, and `Side1Offset = -0.15` cm. Its ASM transition inserts a plane face at z=7.5 mm, a plane face at z=18.5 mm, and 120 cylindrical side faces with boundary z coordinates from 7.5 to 18.5 mm. The input state has planar annular faces at z=0 and z=20 mm. The termination operand carries both faces among its recipe candidates. The decoder projects the z=20 mm face as the historical termination: the z=20 mm target with a displacement of -1.5 mm along `+Z` gives the inserted z=18.5 mm cap. Another Extrude record stores profile normal `+Z`, a target face at z=8 mm, and `Side1Offset = 1.6` cm; its transition inserts a plane face at z=24 mm. The travel, profile normal, and target surface normal are parallel in that case.
 
@@ -4124,7 +4130,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The transition travels along `+Z` and agrees with direction reversal `0`. The decoder source property `extrude_to_distance = 7.5` equals the start-plane offset in this transition. The design layer reads an offset from one plane face along the outward normal of that face, and charges `feature.extrude-target-offset-assumed`. Where the target is not one plane face parallel to the profile plane, the offset is the native option `f3d:Side1Offset` or `f3d:Side2Offset`.
+**Note.** The transition travels along `+Z` and agrees with direction reversal `0`. The decoder source property `extrude_to_distance = 7.5` equals the start-plane offset in this transition. The design layer reads an offset from one plane face along the outward normal of that face, and charges `feature.extrude-target-offset-assumed`. An offset from one construction plane moves the plane along its normal, and charges the same code where that normal is not the profile normal. Where the target is neither one plane face parallel to the profile plane nor one construction plane, the offset is the native option `f3d:Side1Offset` or `f3d:Side2Offset`.
 
 ### DR-465. Matrix Scale prologue word
 
@@ -4334,7 +4340,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** The user-facing tolerance is described as a proportion of mesh extent; the native parameter is dimensioned as length.
 
-**Note.** The design states no operation for these scopes and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the mesh references, the settings and the UUID run.
+**Note.** The design states no operation for these scopes and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the mesh references, the settings and the UUID run. A mesh import states the current mesh of a body whose GUID record a face-group scope names, also where an operation made an earlier state of that mesh, and reports `feature.mesh-import-state-assumed`. Where a mesh operation scope of `f3d.md` §3.1 made the current state itself, the import leaves that mesh to the operation. A mesh operation scope of another type version has the effect of a face-group scope on the import.
 
 ### DR-493. Partial PathPattern seed and placement semantics
 
@@ -4882,15 +4888,13 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** When the distinct members of the one selection group of an Extrude match no Sketch point, Sketch curve, or history binding and outnumber the atomic regions of the line, arc, and circle curves of a Sketch with non-construction text, the decoder takes the excess members as glyph picks. When the member count equals the count of non-whitespace characters of the Sketch text, the profile names the text entities and the decoder reports `feature.profile-text-glyphs-assumed`. Otherwise a Sketch with one profile loop selects that loop, any other Sketch keeps the group as a native selection within the Sketch, and the decoder reports `feature.profile-text-glyphs-native`. A Sketch with text and exactly one profile loop resolves to that loop when the distinct members are at most its atomic regions.
 
-### DR-920. Scene slot of a tessellated mesh body
+### DR-920. Scene node of a tessellated mesh body
 
-**Question.** What does the Scene-node slot of a `MeshTessellate` produced body name, and which Scene node displays the body?
+**Question.** Which Scene node displays the mesh body that a `MeshTessellate` produces?
 
-**Known.** The slot names a record of type `4912A0EC-8A3D-4FE2-9F0F-A5C2CB493A07`, base-type GUID `804A1AC8-DCA8-4204-AED5-1E64BE8B7CAB`, type version `0`, and add-in name `Scene`. Each record is 95 bytes: its indexed header, 34 zero bytes, byte `01`, six f64 values, and byte `01`, the form of the Scene-state record. The six values are the maximum and minimum corners of the body in centimetres. The Scene nodes of type `702B9CD2-537C-429E-8CC4-22BEEEB98C37` are as many as the source bodies. Fusion 2706.1.17 saved the produced bodies in this form.
+**Known.** The Scene slot of the body names a Scene state of its own (`f3d.md` §3.1), and the body joins its mesh without a Scene node. A design with a `MeshTessellate` has as many Scene nodes of type `702B9CD2-537C-429E-8CC4-22BEEEB98C37` as source bodies.
 
-**Need.** A mesh import saved by Fusion 2706.1.17, and a `MeshTessellate` feature saved by an earlier Fusion version.
-
-**Note.** `f3d.md` §3.1 registers `4912A0EC-8A3D-4FE2-9F0F-A5C2CB493A07` and projects `MeshTessellate` itself as native (leaving source and produced bodies unbound with `feature.native-value-omitted`). The mesh graph requires a Scene node in that slot; `design/decode/mesh.rs` does not parse `4912A0EC`, and the decoder gives up the `.paramesh` entries of such a design with `decode/record.undecoded`.
+**Need.** A stored reference between a Scene node and a produced body, or a design in which one produced body is hidden and the others are shown.
 
 ### DR-1074. Visible bodies named by Remove Body scopes
 

@@ -5,7 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::FrameValue;
@@ -125,6 +125,8 @@ pub(super) struct Index<'a> {
     procedural_surfaces: &'a [ProceduralSurface],
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
+    /// The mesh imports that list a body without a joined mesh.
+    partial_meshes: HashSet<(&'a str, u32)>,
     inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
@@ -398,10 +400,17 @@ impl<'a> Index<'a> {
             }
         }
         let mut meshes = HashMap::<_, Vec<_>>::new();
+        let mut partial_meshes = HashSet::new();
         for feature in &records.design_mesh_features {
             let Some(stream) = native_stream(&feature.id) else {
                 continue;
             };
+            partial_meshes.extend(
+                feature
+                    .scopes()
+                    .filter(|scope| !scope.absent_body_records.is_empty())
+                    .map(|scope| (stream, scope.record().record_index())),
+            );
             for body in feature.bodies() {
                 if let Some(scope) = body.scope_record_index {
                     meshes.entry((stream, scope)).or_default().push(body);
@@ -672,6 +681,7 @@ impl<'a> Index<'a> {
             scope_histories: scope_histories.clone(),
             bindings,
             meshes,
+            partial_meshes,
             inline_meshes: unique(records.design_inline_meshes.iter().filter_map(|mesh| {
                 Some(((native_stream(&mesh.id)?, mesh.scope_record_index), mesh))
             })),
@@ -817,6 +827,15 @@ impl<'a> Read<'a> {
         native_stream(&scope.id)
             .and_then(|stream| self.index.meshes.get(&(stream, scope.record_index)))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether the mesh import `scope` lists a body without a joined mesh.
+    pub(super) fn lists_absent_mesh(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id).is_some_and(|stream| {
+            self.index
+                .partial_meshes
+                .contains(&(stream, scope.record_index))
+        })
     }
 
     /// The one mesh that the `Mesh` scope `scope` stores in its stream.
@@ -2152,6 +2171,26 @@ impl<'a> Read<'a> {
         input(state, slot)
     }
 
+    /// Whether the records show without an assumption that `group` selects one
+    /// edge of the state before the feature, and that edge is plain
+    /// ([`DesignInputEntity::plain_edge`]).
+    pub(super) fn one_plain_edge(
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> bool {
+        let Some(selected) = &group.selected else {
+            return false;
+        };
+        let ([_], [slot]) = (group.members(), selected.slots.as_slice()) else {
+            return false;
+        };
+        selected.entity == DesignGroupEntity::Edge
+            && !selected.inferred
+            && scope.previous_history_state_id() == Some(selected.state_id)
+            && Self::input(scope, selected.state_id, selected.entity, *slot)
+                .is_some_and(|edge| edge.plain_edge)
+    }
+
     /// The face slot that the face selection of the Hole `scope` at `record`
     /// names in the state before the Hole, with whether its placement supplies it.
     pub(super) fn hole_start_face(
@@ -2570,6 +2609,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let mut missing = stored.clone();
@@ -2668,6 +2708,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let mut document = Document::new([stored]);

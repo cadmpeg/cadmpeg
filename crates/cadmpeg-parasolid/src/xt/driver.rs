@@ -3381,11 +3381,13 @@ fn complete_model_lanes(
     } = budgets;
     IntersectionIncidenceIndex::default().complete_from_model(ir);
     // Each source's surfaces are evaluated under the tolerances of its own
-    // stream.
+    // stream. Consecutive sources that share tolerances share one model index.
+    let mut batches = Vec::<(cadmpeg_ir::units::Tolerances, Vec<_>)>::new();
     for (si, ordinal, source_stream) in completion_streams.iter() {
-        if let Some(tolerances) = stream_tolerances.get(si) {
-            ir.tolerances = *tolerances;
-        }
+        let inherited = batches
+            .last()
+            .map_or(ir.tolerances, |(tolerances, _)| *tolerances);
+        let tolerances = stream_tolerances.get(si).copied().unwrap_or(inherited);
         let source = IntersectionCompletionSource {
             scope: host
                 .profiles
@@ -3397,6 +3399,13 @@ fn complete_model_lanes(
             procedural_start: 0,
             profiles: host.profiles,
         };
+        match batches.last_mut() {
+            Some((shared, sources)) if *shared == tolerances => sources.push(source),
+            _ => batches.push((tolerances, vec![source])),
+        }
+    }
+    for (tolerances, sources) in batches {
+        ir.tolerances = tolerances;
         let max_workers = cadmpeg_core::parallelism();
         let permit = max_workers
             .checked_sub(1)
@@ -3407,7 +3416,7 @@ fn complete_model_lanes(
             .map_or(max_workers, |permit| 1 + permit.count());
         attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
             ir,
-            std::slice::from_ref(&source),
+            &sources,
             annotations,
             (model_endpoint_witnesses, completion_ledger),
             attachment_geometry_budget,
