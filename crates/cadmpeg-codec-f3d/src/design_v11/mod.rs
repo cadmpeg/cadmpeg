@@ -502,6 +502,13 @@ pub(crate) fn project_with_states(
     );
     let places =
         parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
+    let stated = parameters::with_item_owners(
+        stated,
+        &places,
+        timelines,
+        scopes.values().flat_map(|(_, projected)| &projected.items),
+    );
+    let stated = stated.as_ref();
     let joints = joint_inputs(
         records,
         &ir.model,
