@@ -4985,9 +4985,7 @@ fn populate_annotations_owned(
         sketches,
         scan,
         native,
-        has_brep,
-        unknowns,
-        compact,
+        (has_brep, unknowns, compact),
     )
 }
 
@@ -5010,22 +5008,17 @@ fn populate_annotations_filtered(
         sketches,
         scan,
         native,
-        brep.is_some(),
-        unknowns,
-        compact,
+        (brep.is_some(), unknowns, compact),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn finish_annotations(
     mut annotations: AnnotationBuilder,
     ir: &CadIr,
     sketches: &crate::design::sketches::Sketches,
     scan: &ContainerScan,
     native: &F3dNative,
-    has_brep: bool,
-    unknowns: &[UnknownRecord],
-    compact: NativeCompact,
+    (has_brep, unknowns, compact): (bool, &[UnknownRecord], NativeCompact),
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     use std::collections::HashMap;
 
