@@ -477,6 +477,9 @@ fn precompute_touch_cache<'h>(
                 };
                 let revs = revisions.get_or_insert_with(|| Revisions::new(history));
                 if attribute_only(before, state, &local, revs) {
+                    for deleted in [false, true] {
+                        entries.push((state_index, deleted, CachedStateTouch::NoChange));
+                    }
                     continue;
                 }
                 let left_opt = match prev_topo.take() {
@@ -872,9 +875,6 @@ fn changed_after_with_store<'h>(
     work: &WorkBudget,
     (touch_store, revisions): (&mut TouchStore<'_, 'h>, &mut Option<Revisions<'h>>),
 ) -> bool {
-    if !work.charge_by(work_units(history.states().len())) {
-        return true;
-    }
     if current == previous
         || histories
             .iter()
@@ -891,6 +891,9 @@ fn changed_after_with_store<'h>(
     let mut chain = Vec::new();
     let mut cursor = current;
     while cursor != previous {
+        if !work.charge_by(1) {
+            return true;
+        }
         let Some(Some(state)) = states.get(&cursor) else {
             return true;
         };
@@ -925,10 +928,13 @@ fn changed_after_with_store<'h>(
         else {
             return true;
         };
-        let revs = revisions.get_or_insert_with(|| Revisions::new(history));
-        // Each body pays for the transition and advances the revision replay.
-        if attribute_only(before, state, work, revs) {
-            continue;
+        if touch_store.get_cached(state, false).is_none() {
+            let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+            if attribute_only(before, state, work, revs) {
+                for deleted in [false, true] {
+                    touch_store.insert_cached(state, deleted, CachedStateTouch::NoChange);
+                }
+            }
         }
         for (target_state, deleted) in [(state, false), (before, true)] {
             if !work.charge_by(1) {

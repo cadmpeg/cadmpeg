@@ -909,7 +909,8 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         (&mut cache, &mut revisions),
     ));
     let hit = cached - work.remaining();
-    assert_eq!(hit, history.states().len() + 2);
+    // One step of the interval, and the insertions and deletions of its state.
+    assert_eq!(hit, 1 + 2);
     let comparison = tail_work(histories);
     let initial = comparison.remaining();
     assert_eq!(
@@ -928,6 +929,58 @@ fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
         topology_slots(&history.topology(&history.states()[0]).unwrap()).unwrap() + initial
             - comparison.remaining()
     );
+}
+
+#[test]
+fn an_interval_pays_only_for_the_states_it_walks() {
+    let history = three_state_history(false);
+    let histories = std::slice::from_ref(&history);
+    let states = crate::history_records::states::history_state_index(&history);
+    let mut cache = TouchCache::default();
+    let mut revisions = Revisions::new(&history);
+    let mut paid = |interval| {
+        let work = tail_work(histories);
+        let initial = work.remaining();
+        changed_after_with_cache(
+            &history,
+            histories,
+            &states,
+            interval,
+            2,
+            &work,
+            (&mut cache, &mut revisions),
+        );
+        initial - work.remaining()
+    };
+    paid((59, 64));
+    let [older, newer] = [(59, 61), (61, 64)].map(&mut paid);
+    assert_eq!(paid((59, 64)), older + newer);
+}
+
+#[test]
+fn the_bodies_of_an_attribute_only_state_share_its_comparison() {
+    let history = body_update(3, 4);
+    let histories = std::slice::from_ref(&history);
+    let states = crate::history_records::states::history_state_index(&history);
+    let mut cache = TouchCache::default();
+    let mut revisions = Revisions::new(&history);
+    let [first, second] = [1, 2].map(|body| {
+        let work = tail_work(histories);
+        let initial = work.remaining();
+        assert!(!changed_after_with_cache(
+            &history,
+            histories,
+            &states,
+            (59, 64),
+            body,
+            &work,
+            (&mut cache, &mut revisions),
+        ));
+        initial - work.remaining()
+    });
+    // One step of the interval, and the insertions and deletions of its state.
+    assert_eq!(second, 1 + 2);
+    assert!(first > second);
 }
 
 #[test]
