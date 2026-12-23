@@ -4578,7 +4578,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** Planar frames with nonzero secondary members whose selected regions are proven against the stored Extrude bodies.
 
-**Note.** The decoder reads a planar frame's member with a nonzero secondary identity as naming the curve of the Sketch with that primary and secondary pair, as in a spatial frame; a member whose pair no curve of the Sketch holds leaves the selection unresolved. In the saves seen, every such member's pair is the persistent identity pair of a curve record of the Sketch (curves made by one sketch command, such as an offset, carry nonzero secondary identities), and the regions it selects rebuild the stored Extrude bodies.
+**Note.** The decoder reads a planar frame's member with a nonzero secondary identity as naming the curve of the Sketch with that primary and secondary pair, as in a spatial frame; a member whose pair no curve of the Sketch holds leaves the selection unresolved. Curves that one sketch command makes together, such as an offset, carry nonzero secondary identities.
 
 ### DR-810. ReplaceFace control and partial support selections
 
