@@ -8,6 +8,7 @@
 //! lengths are metres; the design states millimetres.
 
 mod open_side;
+mod sheet_cut;
 
 use std::collections::BTreeMap;
 
@@ -1134,6 +1135,18 @@ pub(crate) fn project(
                     limit_note,
                 } = extrude(cluster, types, &object, end, cut, &run)?;
                 losses.extend(limit_note);
+                if function == crate::features::SHEET_CUTOUT_FUNCTION {
+                    let shift = (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE;
+                    losses.extend(sheet_cut::state(
+                        cluster,
+                        types,
+                        &object,
+                        end + shift,
+                        ir,
+                        &id,
+                        &mut operation,
+                    ));
+                }
                 match open_side::read(ir, cluster, types, &object, end, &profiles, &run) {
                     Ok((options, several)) => {
                         if !options.is_empty() {

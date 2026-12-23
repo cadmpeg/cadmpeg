@@ -2487,3 +2487,15 @@ pub(crate) mod part_owner_function_end {
     /// Stated value of `reference_count` (`u32`). Spec §12.3.
     pub(crate) const REFERENCE_COUNT_VALUE: u32 = 0x0000_0002;
 }
+
+/// Byte offsets for the `sheet_cutout_slots` record.
+///
+/// Spec §6.1. Record length 356 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod sheet_cutout_slots {
+    /// Offset of `cut_option` (`u32`, little-endian). Spec §6.1.
+    pub(crate) const CUT_OPTION: usize = 352;
+}
