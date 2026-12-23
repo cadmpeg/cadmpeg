@@ -5964,8 +5964,8 @@ Offsets are relative to the scope's primary indexed header. The feature item tai
 | 147 | 4 | `profile_group_count` | `u32` | little | spec | the profile-group count `1` and the profile group · value `1` |
 | 151 | 11 | `profile_group` | `bytes[11]` | little | spec | the profile-group count `1` and the profile group |
 | 162 | 4 | `zero_word_162` | `u32` | little | spec | the profile-group count `1` and the profile group, a zero u32 · value `0` |
-| 166 | 4 | `body_node_count` | `u32` | little | spec | When `n` is `0` · value `0` |
-| 170 | 4 | `zero_word_170` | `u32` | little | spec | a zero u32, the body-operand group count `1` · value `0` |
+| 166 | 4 | `body_node_count` | `u32` | little | spec | When `n` and `m` are `0` · value `0` |
+| 170 | 4 | `zero_word_170` | `u32` | little | spec | the consumed-node count `m` and `m` browser-node members, the body-operand group count `1` · value `0` |
 | 174 | 4 | `body_operand_group_count` | `u32` | little | spec | the body-operand group count at offset 174 · value `1` |
 | 178 | 11 | `body_operand_group` | `bytes[11]` | little | spec | the body-operand group at offset 178 |
 | 189 | 4 | `zero_guid_length` | `u32` | little | spec | the LP-UTF16 zero GUID `00000000-0000-0000-0000-000000000000` · value `36` |

@@ -628,6 +628,12 @@ fn termination(end: &Termination) -> Projected<Limit<Length>> {
         Termination::ToFirst => Limit::Next,
         Termination::Unread => Limit::Unread,
         Termination::ToPlane(target) => Limit::ToPlane(plane_of(target)?),
+        Termination::JoinedFace(face) => Limit::ToGeometry {
+            target: selections::faces(face)?,
+            offset: None,
+            extend: None,
+            far: None,
+        },
         Termination::ToFace { native, .. } => Limit::ToGeometry {
             target: selections::native(native)?,
             offset: None,

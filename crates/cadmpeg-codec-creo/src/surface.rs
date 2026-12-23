@@ -8109,6 +8109,7 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
             // reports, so `cursor < next <= body.len()`. The `get` is the
             // bounded access, not a second test of that range.
             let token = body.get(cursor..next)?;
+            let value = signed_world_coordinate(token).unwrap_or(value);
             slots.push((Some(value), token));
             cursor = next;
         } else {
@@ -9318,14 +9319,8 @@ fn complete_plane_compact_scalar_suffix<'a>(
     if frame.offset == 0 || frame.slots.len() != 9 {
         return None;
     }
-    let mut slots =
-        plane_envelope_scalar_slots_with_tokens_and_end(&body[frame.offset..], 9, cache)?;
+    let slots = plane_envelope_scalar_slots_with_tokens_and_end(&body[frame.offset..], 9, cache)?;
     (slots.consumed == body.len() - frame.offset).then_some(())?;
-    for (value, token) in &mut slots.slots[3..] {
-        if let Some(signed) = signed_world_coordinate(token) {
-            *value = Some(signed);
-        }
-    }
     slots
         .slots
         .iter()

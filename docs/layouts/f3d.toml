@@ -19268,7 +19268,7 @@ name = "body_node_count"
 offset = 166
 type = "u32"
 source = "spec"
-anchor = "When `n` is `0`"
+anchor = "When `n` and `m` are `0`"
 value = 0
 
 [[record.field]]
@@ -19276,7 +19276,7 @@ name = "zero_word_170"
 offset = 170
 type = "u32"
 source = "spec"
-anchor = "a zero u32, the body-operand group count `1`"
+anchor = "the consumed-node count `m` and `m` browser-node members, the body-operand group count `1`"
 value = 0
 
 [[record.field]]

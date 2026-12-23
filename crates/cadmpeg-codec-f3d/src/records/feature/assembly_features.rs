@@ -356,6 +356,11 @@ pub(crate) struct DesignDerivedInstanceConstruction {
 }
 
 impl DesignDerivedInstanceConstruction {
+    /// Whether the source placement run is empty.
+    pub(crate) fn places_no_source(&self) -> bool {
+        self.placements.is_empty()
+    }
+
     pub(crate) fn placement_for(&self, target: u64) -> Option<DesignDerivedInstancePlacement> {
         let mut placements = self
             .placements
