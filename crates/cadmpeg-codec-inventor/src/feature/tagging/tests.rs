@@ -5,22 +5,18 @@ use std::collections::BTreeMap;
 use super::{native_losses, non_solid_derived_result_count, refusal, CLASS_ID};
 use crate::feature::step_effects::StepEffect;
 use crate::feature::{FeatureInventory, PmDcFeature, PmDcFeatureProperty};
-use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
+use crate::pmdc::{PmDcReference, PmDcReferenceList};
+use crate::test_support::reference_list::counted_list;
 use cadmpeg_core::serde_erase::json;
 
 fn list(marker: u16, refs: &[u32]) -> PmDcReferenceList {
-    PmDcReferenceList::new(
+    counted_list(
         marker,
-        (!refs.is_empty()).then_some(PmDcListMetadata::U32([
-            u32::try_from(refs.len()).expect("count"),
-            0,
-        ])),
         refs.iter()
             .copied()
             .map(PmDcReference::from_packed)
             .collect(),
     )
-    .expect("list")
 }
 
 fn feature() -> PmDcFeature {

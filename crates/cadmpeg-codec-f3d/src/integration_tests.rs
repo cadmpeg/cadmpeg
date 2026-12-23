@@ -13,6 +13,7 @@ mod body_reference_tails;
 mod cam;
 mod cc0_controller;
 mod component_insert_moved;
+mod component_insert_tail_forms;
 mod component_properties;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
@@ -28,6 +29,7 @@ mod extrude_through_all;
 mod f30_placements;
 mod face_appearances;
 mod feature_input_geometry;
+mod fillet_set_laws;
 mod flange_heights;
 mod fold_line_angles;
 mod fusion_body_to_component;
@@ -42,6 +44,7 @@ mod fusion_combine_tools;
 mod fusion_copy_paste;
 mod fusion_cut_taper;
 mod fusion_cylinder_489;
+mod fusion_double_tags;
 mod fusion_edge_recipe_nodes;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_face_side;
@@ -49,9 +52,11 @@ mod fusion_extrude_start_offset;
 mod fusion_folds;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;
+mod fusion_hole_participants;
 mod fusion_join_participants;
 mod fusion_joint_record_lanes;
 mod fusion_joint_tail;
+mod fusion_mirror_component;
 mod fusion_mirror_remove;
 mod fusion_occurrence_placements;
 mod fusion_patterns;
@@ -86,6 +91,7 @@ mod procedural_support;
 mod product_owners;
 mod profile_region_selection;
 mod reference_rows;
+mod roster_owners;
 mod ruled_surface_controls;
 mod saved_cadir;
 mod scan;
@@ -97,6 +103,7 @@ mod sketch_derivation_sources;
 mod sketch_regions;
 mod split_face_secondary_proof;
 mod state_picks;
+mod superseded_poses;
 mod sweep_guide_rails;
 mod tracking_path_headers;
 mod treatment_losses;
@@ -654,6 +661,27 @@ fn named_target(plan: &cadmpeg_ir::codec::write::ExportPlan) -> String {
     .to_string()
 }
 
+/// `plan` names `target` and writes `source` back byte for byte.
+#[track_caller]
+fn assert_replays(
+    plan: cadmpeg_ir::codec::write::ExportPlan,
+    target: &str,
+    source: &[u8],
+    case: &str,
+) {
+    assert!(
+        matches!(
+            plan.report().write_path(),
+            cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
+        ),
+        "{case}"
+    );
+    assert_eq!(named_target(&plan), target, "{case}");
+    let mut written = Vec::new();
+    plan.write_to(&mut written).unwrap();
+    assert_eq!(written, source, "{case}");
+}
+
 /// The flagship case: `convert in.f3d -o out.f3d` on an archive that is not the
 /// catalog row keeps the archive it was handed, and says so.
 ///
@@ -667,14 +695,7 @@ fn inherit_replays_an_off_catalog_dialect_and_names_it() {
     let result = decode(source.clone());
     let plan = plan(&result, true, TargetRequest::Unnamed).expect("preservation is available");
 
-    assert!(matches!(
-        plan.report().write_path(),
-        cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
-    ));
-    assert_eq!(named_target(&plan), "f3d:unknown");
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert_eq!(written, source);
+    assert_replays(plan, "f3d:unknown", &source, "off-catalog source");
 }
 
 /// A dialect this codec reads but cannot generate is written as the catalog
@@ -754,14 +775,12 @@ fn a_same_dialect_request_replays_under_both_spellings() {
         TargetRequest::Explicit("3-2-0-0"),
     ] {
         let plan = plan(&result, true, request).expect("the source's own dialect is writable");
-        assert!(matches!(
-            plan.report().write_path(),
-            cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
-        ));
-        assert_eq!(named_target(&plan), "f3d:manifest-3-2-0-0");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).unwrap();
-        assert_eq!(written, source, "{request:?}");
+        assert_replays(
+            plan,
+            "f3d:manifest-3-2-0-0",
+            &source,
+            &format!("{request:?}"),
+        );
     }
 }
 

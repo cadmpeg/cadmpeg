@@ -2,12 +2,11 @@
 //! A `Fold` input's edges in the fixture cube's current state.
 
 use cadmpeg_core::serde_erase::json;
-use std::collections::BTreeSet;
 
 use cadmpeg_core::json;
 use serde_json::Value;
 
-use super::super::fixture::{design_findings, document};
+use super::super::fixture::{apart, design_findings, document};
 use crate::document::CadIr;
 use crate::report::Severity;
 
@@ -56,16 +55,6 @@ fn corner(ir: &CadIr) -> (usize, usize, usize) {
         .map(|(index, _)| index)
         .collect();
     (at[0], at[1], at[2])
-}
-
-/// An edge that touches no end of edge 0.
-fn apart(ir: &CadIr) -> usize {
-    let ends: BTreeSet<_> = ir.geometry.edges[0].vertices().collect();
-    ir.geometry
-        .edges
-        .iter()
-        .position(|edge| edge.vertices().all(|end| !ends.contains(end)))
-        .unwrap()
 }
 
 fn fold_errors(ir: &CadIr) -> Vec<String> {

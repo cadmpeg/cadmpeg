@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::collections::unique_values;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::design::sketches::{SketchFrame, SketchGeometry};
-use crate::design::unique;
 use crate::history::topology_cache::BoundaryEdges;
 use crate::history_records::AsmHistoricalTopology;
 
@@ -35,25 +35,25 @@ pub(super) struct EdgeTraces(HashMap<i64, EdgeTrace>);
 
 impl EdgeTraces {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let positions = unique(
+        let positions = unique_values(
             topology
                 .point_positions
                 .iter()
                 .map(|point| (point.point, point.position)),
         );
-        let points = unique(
+        let points = unique_values(
             topology
                 .vertex_points
                 .iter()
                 .map(|binding| (binding.entity, binding.carrier)),
         );
-        let middles = unique(
+        let middles = unique_values(
             topology
                 .edge_samples
                 .iter()
                 .map(|sample| (sample.edge, (sample.interior, sample.tangent))),
         );
-        let vertices = unique(
+        let vertices = unique_values(
             topology
                 .edge_vertices
                 .iter()

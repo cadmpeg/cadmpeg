@@ -46,6 +46,26 @@ impl JoinedPayload {
         })
     }
 
+    pub(super) fn source_offset_at(&self, index: usize) -> Option<u64> {
+        self.source_offset(u64_from_index(index))
+    }
+
+    /// Source offsets of a pair's discriminator and of its two values.
+    pub(super) fn pair_source_offsets(
+        &self,
+        offset: usize,
+        value_offsets: [usize; 2],
+    ) -> Option<(u64, [u64; 2])> {
+        let [first, second] = value_offsets;
+        Some((
+            self.source_offset_at(offset)?,
+            [
+                self.source_offset_at(first)?,
+                self.source_offset_at(second)?,
+            ],
+        ))
+    }
+
     pub(super) fn source_offset(&self, relative: u64) -> Option<u64> {
         self.source_spans().find_map(|(start, length, source)| {
             (relative >= start && relative - start < length).then(|| source + (relative - start))

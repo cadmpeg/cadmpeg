@@ -29,6 +29,14 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use std::collections::HashMap;
 
+fn sketch_entity(sketch: &SketchId, name: &str, geometry: SketchGeometry) -> SketchEntity {
+    SketchEntity::new(
+        SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap(),
+        sketch.clone(),
+        geometry,
+    )
+}
+
 #[test]
 fn spatial_dimension_matchers_refuse_infinite_measured_distances() {
     use crate::design::sketches::{SpatialSketchEntity, SpatialSketchGeometry};
@@ -321,9 +329,9 @@ fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
 fn owner_scoped_line_lengths_preserve_repeated_entities() {
     let sketch = SketchId::mint("f3d:model:sketch#line-length").unwrap();
     let line = |name: &str, v: f64, length: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap(),
-            sketch.clone(),
+        sketch_entity(
+            &sketch,
+            name,
             SketchGeometry::line(Point2::new(0.0, v), Point2::new(length, v)).unwrap(),
         )
     };
@@ -364,9 +372,9 @@ fn owner_scoped_line_lengths_preserve_repeated_entities() {
 fn owner_scoped_angular_dimension_requires_one_matching_line_pair() {
     let sketch = SketchId::mint("f3d:model:sketch#angular").unwrap();
     let line = |name: &str, angle: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap(),
-            sketch.clone(),
+        sketch_entity(
+            &sketch,
+            name,
             SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(angle.cos(), angle.sin()))
                 .unwrap(),
         )
@@ -512,9 +520,9 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
 fn owner_scoped_point_dimensions_quotient_coincident_identities() {
     let sketch = SketchId::mint("f3d:model:sketch#point-classes").unwrap();
     let point = |name: &str, u: f64, v: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap(),
-            sketch.clone(),
+        sketch_entity(
+            &sketch,
+            name,
             SketchGeometry::point(Point2::new(u, v)).unwrap(),
         )
     };

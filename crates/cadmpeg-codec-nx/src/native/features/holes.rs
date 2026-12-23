@@ -9,10 +9,10 @@ use super::operation_record::FeatureOperationRecord;
 
 use super::reference::ConstructionReference;
 use super::unique_offset_data_block_id;
-use super::visit_feature_history_operation_records;
 use super::FeatureOperationLabel;
 use super::FeaturePayloadString;
 use super::OperationStores;
+use super::{try_visit_feature_history_operation_records, visit_feature_history_operation_records};
 use crate::container::Container;
 
 use crate::native::om::DataBlock;
@@ -763,48 +763,26 @@ pub(in crate::native) fn feature_symbolic_threads(
     container: &Container,
 ) -> Result<Vec<FeatureSymbolicThread>, cadmpeg_core::CodecError> {
     let mut threads = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
             let Some(frames) = symbolic_thread_text_frames(record.payload_view()) else {
-                return;
+                return Ok(());
             };
-            let construction = match super::symbolic_thread::read_construction(
-                section,
-                record,
-                &frames,
-                entry_offset,
-            ) {
-                Ok(construction) => construction,
-                Err(error) => {
-                    failure = Some(error);
-                    return;
-                }
-            };
-            let thread = match owned_symbolic_thread(
+            let construction =
+                super::symbolic_thread::read_construction(section, record, &frames, entry_offset)?;
+            let thread = owned_symbolic_thread(
                 frames,
                 construction,
                 section_key,
                 entry_offset,
                 operation_ordinal,
                 record.offset(),
-            ) {
-                Ok(thread) => thread,
-                Err(error) => {
-                    failure = Some(error);
-                    return;
-                }
-            };
+            )?;
             threads.push(thread);
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(threads)
 }
 

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::test_support::{decode, decode_container, strict_rejection};
 
 use super::{
     code_count, point_file_with_field, report_code_count, resolve_global_fields, strict_options,
@@ -11,7 +9,6 @@ use super::{
 use crate::loss::IgesLossCode;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
-use crate::IgesCodec;
 
 const DELEGATED_LENGTH_SYMBOLS: [(&str, f64); 25] = [
     ("A", 0.000_000_1_f64),
@@ -184,29 +181,22 @@ fn trailing_decimal_recovery_requires_an_exponent_prefix() {
 #[test]
 fn recovered_global_real_is_strictly_reported_as_noncanonical() {
     let bytes = point_file_with_field(18, "2e-06.");
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
 
     assert_eq!(
         report_code_count(result.report(), IgesLossCode::GlobalNumericSyntaxRecovered),
         1
     );
-    let error = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
-        )
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-            rejection.loss().code.to_string(),
-            IgesLossCode::GlobalNumericSyntaxRecovered
-                .kind()
-                .to_string()
-        ),
-        other => panic!("expected a shared-gate strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(
+        bytes,
+        &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
+    );
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::GlobalNumericSyntaxRecovered
+            .kind()
+            .to_string()
+    );
 }
 
 #[test]
@@ -215,9 +205,7 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
         b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,3,7Hfurlong,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;",
     );
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["native_units"],
         "furlong"
@@ -248,29 +236,16 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
         cadmpeg_ir::report::Severity::Blocking
     );
 
-    let error = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.clone()),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
-        )
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-            rejection.loss().code.to_string(),
-            IgesLossCode::GlobalLengthUnitUnresolved.kind().to_string()
-        ),
-        other => panic!("expected a shared-gate strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(
+        bytes.clone(),
+        &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
+    );
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::GlobalLengthUnitUnresolved.kind().to_string()
+    );
 
-    let container = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let container = decode_container(bytes);
     assert_eq!(
         report_code_count(container.report(), IgesLossCode::GlobalLengthUnitUnresolved),
         1
@@ -282,9 +257,7 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
 fn a_zero_model_scale_suppresses_geometry_and_charges_one_length_loss() {
     let bytes = point_file_with_field(12, "0.0");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert!(result.ir().geometry.points.is_empty());
     assert_eq!(
         report_code_count(result.report(), IgesLossCode::GlobalLengthUnitUnresolved),
@@ -293,15 +266,7 @@ fn a_zero_model_scale_suppresses_geometry_and_charges_one_length_loss() {
         result.report().losses
     );
 
-    let container = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let container = decode_container(bytes);
     assert_eq!(
         report_code_count(container.report(), IgesLossCode::GlobalLengthUnitUnresolved),
         1

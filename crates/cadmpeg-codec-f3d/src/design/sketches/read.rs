@@ -22,7 +22,7 @@ use crate::records::dimensions::{
 };
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::sketch_geometry::{
-    SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
+    SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchSurface, SketchText,
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
@@ -181,7 +181,7 @@ pub(crate) fn read(
         })
         .filter_map(|constraint| constraint.native_ref.as_deref())
         .collect::<BTreeSet<_>>();
-    let mut fixed = BTreeMap::<&str, [usize; 2]>::new();
+    let mut fixed = BTreeMap::<&str, [[usize; 2]; 2]>::new();
     for curve in sources
         .curves
         .iter()
@@ -190,9 +190,10 @@ pub(crate) fn read(
         let counts = fixed
             .entry(native_stream(&curve.id).unwrap_or(crate::ids::DEFAULT_STREAM))
             .or_default();
-        counts[usize::from(!stated.contains(curve.id.as_str()))] += 1;
+        let circular = matches!(curve.geometry, Some(SketchCurveGeometry::Arc { .. }));
+        counts[usize::from(circular)][usize::from(!stated.contains(curve.id.as_str()))] += 1;
     }
-    for (stream, [projected, unprojected]) in fixed {
+    for (stream, [[projected, unprojected], [projected_circular, unprojected_circular]]) in fixed {
         if projected != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedLineAssumed.note(format!(
                 "{projected} planar sketch line(s) in {stream} store a unit auxiliary normal and `1` in the third pad byte after two point references, which f3d.md §3.1 gives for a fixed line; each is read as a fixed line and states a Fixed relation."
@@ -201,6 +202,16 @@ pub(crate) fn read(
         if unprojected != 0 {
             losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note(format!(
                 "{unprojected} planar sketch line(s) in {stream} store a unit auxiliary normal and `1` in the third pad byte after two point references, as a fixed line does, but project to no planar sketch entity; the reader emits no Fixed relation for them."
+            )));
+        }
+        if projected_circular != 0 {
+            losses.push(crate::loss::F3dLossCode::SketchFixedArcAssumed.note(format!(
+                "{projected_circular} circular sketch curve(s) in {stream} store the fixed byte `1`, which f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve and states a Fixed relation."
+            )));
+        }
+        if unprojected_circular != 0 {
+            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note(format!(
+                "{unprojected_circular} circular sketch curve(s) in {stream} store the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."
             )));
         }
     }

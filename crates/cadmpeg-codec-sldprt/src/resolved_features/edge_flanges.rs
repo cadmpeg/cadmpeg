@@ -131,15 +131,7 @@ struct Reading {
 pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<EdgeFlange> {
     let mut flanges = Vec::new();
     for history in histories {
-        let mut by_source = HashMap::<u32, Option<&Feature>>::new();
-        for feature in &history.features {
-            if let Some(source) = feature.source_value() {
-                by_source
-                    .entry(source)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(feature));
-            }
-        }
+        let by_source = history.features_by_source();
         for feature in history
             .features
             .iter()

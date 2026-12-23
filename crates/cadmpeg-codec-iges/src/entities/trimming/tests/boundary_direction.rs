@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Traversal direction of Type 144 boundaries about the support normal.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::test_support::decode;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -21,7 +19,6 @@ use crate::test_support::test_drawing_and_trimming::{
     trimmed_plane_with_boundaries, trimmed_plane_with_boundaries_and_inner,
     trimmed_plane_with_inner_loop_file,
 };
-use crate::IgesCodec;
 
 /// A clockwise square about `+z` from `(0.2, 0.2)` over `[0, 4]`.
 const CLOCKWISE_SQUARE: &str = "106,1,5,0,0.2,0.2,0.2,0.8,0.8,0.8,0.8,0.2,0.2,0.2;";
@@ -146,9 +143,7 @@ fn face_loops(ir: &CadIr) -> Vec<(String, LoopBoundaryRole)> {
 }
 
 fn decoded(bytes: Vec<u8>) -> CadIr {
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert!(result.report().losses.is_empty());
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok());
@@ -274,12 +269,7 @@ fn counterclockwise_outer_boundary_on_a_nurbs_support_keeps_its_source_direction
 /// reports the unresolved winding.
 #[test]
 fn model_space_boundary_on_a_nurbs_support_keeps_its_source_traversal_with_a_loss() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_nurbs_patch_file(CLOCKWISE_SQUARE, false)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_nurbs_patch_file(CLOCKWISE_SQUARE, false));
     assert!(result
         .report()
         .losses

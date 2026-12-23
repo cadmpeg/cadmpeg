@@ -22,6 +22,12 @@ const SHIFTED_X: &str = "1 0 0 0 0 1 0 0 0 0 1 0 0.003 0 0 1";
 const SHIFTED_X_10: &str = "1 0 0 0 0 1 0 0 0 0 1 0 0.01 0 0 1";
 const IDENTITY: &str = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1";
 
+/// The projection of the tree of [`tree_with`].
+#[track_caller]
+fn project_of(references: &str, models: &str) -> super::AssemblyProjection {
+    super::project(&ctx(), &tree_with(references, models)).expect("project")
+}
+
 /// A top assembly (model 2) that places sub-assembly model 5 twice, a
 /// suppressed part, and a hidden virtual part. Model 5 places part model 8 in
 /// its `Long` configuration. Model 15 is an inactive flexible configuration of
@@ -90,6 +96,13 @@ fn synthetic_scan(
         noncanonical: Vec::new(),
         configuration_bodies: false,
     }
+}
+/// The projection of the assembly document in `scan`.
+#[track_caller]
+fn projection_of(scan: &ContainerScan<'_>) -> super::AssemblyProjection {
+    crate::assembly::read(&ctx(), scan)
+        .expect("read")
+        .expect("an assembly document")
 }
 /// One part for each component tree stream of `streams` that gives the
 /// stream up as `cause` and states `message`, and no other loss: the

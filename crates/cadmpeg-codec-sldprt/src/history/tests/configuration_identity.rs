@@ -2,25 +2,9 @@
 //! Keywords configuration partition-identity resolution tests.
 
 use crate::records::Configuration;
-use crate::test_support::container::make_block;
-use crate::test_support::container::outer_header;
 
 fn parsed_configurations(payload: &[u8]) -> Vec<Configuration> {
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "", payload));
-    let scan = crate::test_support::container::scan(&source);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &source,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-    let mut losses = Vec::new();
-    let histories =
-        crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new())
-            .unwrap();
+    let (histories, _, losses) = super::parsed_histories("", payload);
     assert_eq!(histories.len(), 1);
     assert!(losses.is_empty());
     histories.into_iter().next().unwrap().configurations

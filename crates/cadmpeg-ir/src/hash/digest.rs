@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admitted SHA-256 digests.
 
+use cadmpeg_core::text::push_lower_hex;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// A SHA-256 digest spelled as exactly 64 lowercase hexadecimal characters.
@@ -41,11 +42,7 @@ impl Sha256Digest {
     }
 
     fn encode_bytes(bytes: [u8; 32], mut text: String) -> Self {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        for byte in bytes {
-            text.push(char::from(HEX[usize::from(byte >> 4)]));
-            text.push(char::from(HEX[usize::from(byte & 15)]));
-        }
+        push_lower_hex(&mut text, &bytes);
         Self(text)
     }
 

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::validate::design_records::validate_body_bindings;
-use crate::validate::Ctx;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::{report::check::Check, CadIr};
 
@@ -23,12 +22,7 @@ fn repro_fragment_skips_external_body_keys_and_checks_local_binding_frames() {
     let mut document = CadIr::empty();
     let mut findings = Vec::new();
     validate_body_bindings(
-        &Ctx::new(
-            &document,
-            &native,
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        ),
+        &super::validation_ctx(&document, &native, &ctx),
         &mut findings,
     )
     .unwrap();
@@ -38,12 +32,7 @@ fn repro_fragment_skips_external_body_keys_and_checks_local_binding_frames() {
     document.fragment = true;
     findings.clear();
     validate_body_bindings(
-        &Ctx::new(
-            &document,
-            &native,
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        ),
+        &super::validation_ctx(&document, &native, &ctx),
         &mut findings,
     )
     .unwrap();
@@ -58,12 +47,7 @@ fn repro_fragment_skips_external_body_keys_and_checks_local_binding_frames() {
         .push(native.design_body_bindings[0].clone());
     findings.clear();
     validate_body_bindings(
-        &Ctx::new(
-            &document,
-            &native,
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        ),
+        &super::validation_ctx(&document, &native, &ctx),
         &mut findings,
     )
     .unwrap();

@@ -57,13 +57,10 @@ fn reconciled_plane_uses_source_carrier_after_millimeter_admission() {
             &mut ir,
             Surface {
                 id: SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 7),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(1.0, 0.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        Vector3::new(0.0, 1.0, 0.0),
-                    )
-                    .expect("source plane"),
+                geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                    [1.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
                 )),
                 source_object: None,
             },
@@ -568,29 +565,26 @@ fn frame_bound_outline_supplies_the_plane_chart_origin() {
     assert!(frame_bound_outline_plane_candidate(&frame, &conflicting).is_none());
 }
 
-#[test]
-fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
+/// Plane 42 with a standard envelope and a support frame, its outline placed.
+fn framed_plane_scan(
+    corners_3d: [[Option<f64>; 3]; 2],
+    corner_coordinate_equal: [Option<bool>; 3],
+    slots: [Option<f64>; 12],
+    layout: crate::scalar::PlaneSupportFrameLayout,
+) -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 42,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
         boundary_type: crate::surface::BoundaryType::Code01,
-        next_surface: 0,
-        offset: 10,
+        ..crate::test_support::surface_row(42, crate::surface::SurfaceKind::Plane, 4, 10)
     });
     scan.planes.envelopes.push(PlaneEnvelopeRecord {
         surface_id: 42,
         body: Vec::new(),
         envelope: PlaneEnvelope::Standard {
             bounds_2d: [[None; 2]; 2],
-            corners_3d: [
-                [Some(-3.0), Some(-4.0), Some(7.0)],
-                [Some(-3.0), Some(-4.0), Some(9.0)],
-            ],
+            corners_3d,
         },
-        corner_coordinate_equal: [Some(true), Some(true), Some(false)],
+        corner_coordinate_equal,
         scalar_tokens: Vec::new(),
         row_offset: 10,
         offset: 20,
@@ -598,18 +592,31 @@ fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
     scan.planes.local_systems.push(PlaneLocalSystem {
         surface_id: 42,
         body: Vec::new(),
-        slots: [
-            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 100.0, 200.0, 300.0,
-        ]
-        .map(Some),
-        layout: Some(crate::scalar::PlaneSupportFrameLayout::DirectNormalTriples),
+        slots,
+        layout: Some(layout),
         classification: LocalSystemClassification::Unclassified,
         row_offset: 10,
         offset: 30,
     });
-    scan.planes.outlines = {
-        crate::surface::placed_outline_planes(&scan.planes.envelopes, &scan.planes.local_systems)
-    };
+    scan.planes.outlines =
+        crate::surface::placed_outline_planes(&scan.planes.envelopes, &scan.planes.local_systems);
+    scan
+}
+
+#[test]
+fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
+    let scan = framed_plane_scan(
+        [
+            [Some(-3.0), Some(-4.0), Some(7.0)],
+            [Some(-3.0), Some(-4.0), Some(9.0)],
+        ],
+        [Some(true), Some(true), Some(false)],
+        [
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 100.0, 200.0, 300.0,
+        ]
+        .map(Some),
+        crate::scalar::PlaneSupportFrameLayout::DirectNormalTriples,
+    );
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");
@@ -622,57 +629,16 @@ fn support_frame_selects_one_axis_from_a_line_shaped_plane_outline() {
 
 #[test]
 fn matrix_frame_owns_conflicting_held_coordinate_plane() {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 42,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code01,
-        next_surface: 0,
-        offset: 10,
-    });
-    scan.planes.envelopes.push(PlaneEnvelopeRecord {
-        surface_id: 42,
-        body: Vec::new(),
-        envelope: PlaneEnvelope::Standard {
-            bounds_2d: [[None; 2]; 2],
-            corners_3d: [
-                [Some(-1.0), Some(0.0), Some(1.0)],
-                [Some(1.0), Some(0.0), Some(-1.0)],
-            ],
-        },
-        corner_coordinate_equal: [Some(false), Some(true), Some(false)],
-        scalar_tokens: Vec::new(),
-        row_offset: 10,
-        offset: 20,
-    });
-    let component = std::f64::consts::FRAC_1_SQRT_2;
-    scan.planes.local_systems.push(PlaneLocalSystem {
-        surface_id: 42,
-        body: Vec::new(),
-        slots: [
-            Some(1.0),
-            Some(0.0),
-            Some(1.0),
-            Some(0.0),
-            Some(0.0),
-            Some(0.0),
-            Some(-1.0),
-            Some(0.0),
-            Some(1.0),
-            Some(0.0),
-            Some(0.0),
-            Some(0.0),
+    let scan = framed_plane_scan(
+        [
+            [Some(-1.0), Some(0.0), Some(1.0)],
+            [Some(1.0), Some(0.0), Some(-1.0)],
         ],
-        layout: Some(crate::scalar::PlaneSupportFrameLayout::MatrixColumns),
-        classification: LocalSystemClassification::Unclassified,
-        row_offset: 10,
-        offset: 30,
-    });
-    scan.planes.outlines = {
-        crate::surface::placed_outline_planes(&scan.planes.envelopes, &scan.planes.local_systems)
-    };
+        [Some(false), Some(true), Some(false)],
+        [1.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0].map(Some),
+        crate::scalar::PlaneSupportFrameLayout::MatrixColumns,
+    );
+    let component = std::f64::consts::FRAC_1_SQRT_2;
 
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
     let candidates = candidates.get(&42).expect("plane candidates");

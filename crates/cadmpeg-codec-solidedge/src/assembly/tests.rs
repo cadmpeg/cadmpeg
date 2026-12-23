@@ -1,34 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
 use super::link_path;
 use crate::layout::file_moniker;
+use crate::test_support::decode;
 use crate::test_support::{
-    assembly_document, assembly_document_unprefixed, assembly_document_with_structure,
-    assembly_document_with_table, assembly_document_with_visibility, break_stream, family_document,
-    family_info, link_stream, member_table, member_table_of, mirror_document, structure_entry,
-    structure_items, structure_node, structure_stream, visibility_stream, MemberSpec, MirrorSpec,
+    assembly_document, assembly_document_unprefixed, assembly_document_with_names,
+    assembly_document_with_structure, assembly_document_with_table,
+    assembly_document_with_visibility, break_stream, family_document, family_info, link_stream,
+    member_table, member_table_of, mirror_document, structure_entry, structure_items,
+    structure_node, structure_stream, visibility_stream, words_bytes, MemberSpec, MirrorSpec,
     OccurrenceSpec, RecordSpec, SiteSpec,
 };
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
 
 const ABSOLUTE: &str = "C:\\x\\a.par";
 const RELATIVE: &str = "a.par";
-
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
 
 fn codes(result: &DecodeResult) -> Vec<String> {
     result
@@ -271,6 +264,113 @@ fn unresolved_collection_uses_reference_objects() {
 }
 
 #[test]
+fn collection_entries_state_the_occurrence_names_and_order() {
+    let specs = [20, 21, 22].map(|id| OccurrenceSpec::at_identity(id, SITE));
+    let listed: [(u32, Option<&[u8]>); 3] =
+        [(22, Some(b"a.par:2")), (20, Some(b"a.par:1")), (21, None)];
+    for form in [1, 3] {
+        let result = decode(assembly_document_with_names(
+            form,
+            &listed,
+            &specs,
+            &[site()],
+        ));
+        let root = result
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root())
+            .unwrap();
+        let found: Vec<_> = root
+            .occurrences
+            .iter()
+            .map(|id| {
+                let occurrence = occurrences(&result)
+                    .iter()
+                    .find(|occurrence| occurrence.id == *id)
+                    .unwrap();
+                (id.clone(), occurrence.name.as_deref())
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (super::occurrence_id(22), Some("a.par:2")),
+                (super::occurrence_id(20), Some("a.par:1")),
+                (super::occurrence_id(21), None),
+            ],
+            "form {form}"
+        );
+        assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 0);
+        assert_eq!(count(&result, "assembly.occurrence-name-unread"), 0);
+        assert_eq!(count(&result, "assembly.collection-form-assumed"), 0);
+    }
+}
+
+#[test]
+fn an_object_listed_twice_keeps_the_name_of_its_first_entry() {
+    let result = decode(assembly_document_with_names(
+        3,
+        &[(20, Some(b"a.par:1")), (20, Some(b"a.par:2"))],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[site()],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(occurrence.name.as_deref(), Some("a.par:1"));
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+}
+
+#[test]
+fn an_unresolved_entry_keeps_the_names_of_the_other_entries() {
+    let result = decode(assembly_document_with_names(
+        3,
+        &[(20, Some(b"a.par:1")), (99, Some(b"a.par:2"))],
+        &[20, 21].map(|id| OccurrenceSpec::at_identity(id, SITE)),
+        &[site()],
+    ));
+    let names: Vec<_> = occurrences(&result)
+        .iter()
+        .map(|occurrence| occurrence.name.as_deref())
+        .collect();
+    assert_eq!(names, [Some("a.par:1"), None]);
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 1);
+}
+
+#[test]
+fn an_unknown_collection_form_reads_as_form_three_with_an_assumption() {
+    let result = decode(assembly_document_with_names(
+        2,
+        &[(20, Some(b"a.par:1"))],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[site()],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(occurrence.name.as_deref(), Some("a.par:1"));
+    assert_eq!(count(&result, "assembly.collection-form-assumed"), 1);
+    assert_eq!(count(&result, "assembly.occurrence-order-assumed"), 0);
+}
+
+#[test]
+fn a_name_that_is_not_ascii_keeps_the_occurrence_without_a_name() {
+    let result = decode(assembly_document_with_names(
+        3,
+        &[(20, Some(b"\xE9.par:1"))],
+        &[OccurrenceSpec::at_identity(20, SITE)],
+        &[site()],
+    ));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence")
+    };
+    assert_eq!(occurrence.name, None);
+    assert_eq!(count(&result, "assembly.occurrence-name-unread"), 1);
+}
+
+#[test]
 fn no_transferred_occurrence_states_no_design_scope() {
     let result = decode(assembly_document(&[99], &[], &[site()]));
     assert!(occurrences(&result).is_empty());
@@ -462,13 +562,13 @@ fn family_places_the_occurrences_the_active_member_lists() {
 /// The notes of the occurrences on which the member record and the member
 /// storage disagree.
 fn mismatches(result: &DecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "family.occurrence-mismatch")
-        .map(|loss| loss.message.clone())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "family.occurrence-mismatch",
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 #[test]
@@ -664,6 +764,129 @@ fn listed_objects_are_hidden() {
         let want: Vec<Option<bool>> = (20..24).map(|id| Some(!hidden.contains(&id))).collect();
         assert_eq!(visible_states(&result), want);
         assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+    }
+}
+
+/// Occurrences 20 to 22 of the site with the visibility stream `words`.
+fn three_with_visibility_words(words: &[u32]) -> DecodeResult {
+    let specs = [20, 21, 22].map(|id| OccurrenceSpec::at_identity(id, SITE));
+    decode(assembly_document_with_table(
+        &[20, 21, 22],
+        &specs,
+        &[site()],
+        Some(words_bytes(words)),
+    ))
+}
+
+#[test]
+fn a_visibility_record_without_the_hidden_flag_is_a_shown_occurrence() {
+    // Two properties, then an entry with one more word, a hidden node with
+    // one property and one member, and a hidden entry with two more words.
+    let words = [
+        2,
+        0x9000_0000,
+        0,
+        0,
+        2,
+        0x24,
+        4,
+        1,
+        0x25,
+        4,
+        0,
+        3, //
+        0x4000_0001,
+        0,
+        20,
+        0x8000_000D, //
+        0x9000_0002,
+        0,
+        21,
+        1,
+        0x24,
+        4,
+        1,
+        1,
+        0x4000_0002,
+        0,
+        20, //
+        0x4008_0003,
+        0,
+        22,
+        0x8000_0074,
+        0x8000_0018, //
+        0x155,
+    ];
+    let result = three_with_visibility_words(&words);
+    assert_eq!(
+        visible_states(&result),
+        [Some(true), Some(false), Some(false)]
+    );
+    assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+    assert_eq!(count(&result, "assembly.visibility-form-assumed"), 0);
+}
+
+#[test]
+fn a_placement_block_of_a_visibility_entry_is_stepped_over() {
+    let block = |head: [u32; 2]| {
+        let mut words = vec![2, 0x9000_0000, 0, 0, 0, 2, 0x4000_8000, 0, 20];
+        words.extend(head);
+        words.push(0x79);
+        words.extend([0; 32]);
+        words.extend([0x4000_0002, 0, 21]);
+        three_with_visibility_words(&words)
+    };
+    let result = block([1, 1]);
+    assert_eq!(
+        visible_states(&result),
+        [Some(true), Some(false), Some(true)]
+    );
+    let result = block([2, 1]);
+    assert_eq!(visible_states(&result), [None; 3]);
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
+#[test]
+fn the_short_visibility_form_reads_with_an_assumption() {
+    let words = [
+        1,
+        0x8000_0000,
+        0,
+        3, //
+        0x4000_0001,
+        20,
+        3, //
+        0x8000_0000,
+        21,
+        2,
+        0x4000_0002,
+        22,
+        0x4000_0000,
+        9, //
+        0x4001_00C2,
+        22,
+    ];
+    let result = three_with_visibility_words(&words);
+    assert_eq!(
+        visible_states(&result),
+        [Some(true), Some(true), Some(false)]
+    );
+    assert_eq!(count(&result, "assembly.visibility-form-assumed"), 1);
+    assert_eq!(count(&result, "assembly.visibility-unread"), 0);
+}
+
+#[test]
+fn a_visibility_node_past_the_stream_states_no_visibility() {
+    for words in [
+        &[2, 0x9000_0000, 0, 0, u32::MAX][..],
+        &[2, 0x9000_0000, 0, 0, 0, u32::MAX],
+        &[2, 0x9000_0000, 0, 0, 0, 1, 0x4000_0001, 0, 20],
+        &[2, 0x4000_0000, 0, 0, 0, 0],
+        &[1, 0x8000_0000, 0, 1, 0x8000_0000, 20, 1],
+    ] {
+        let result = three_with_visibility_words(words);
+        assert_eq!(visible_states(&result), [None; 3], "{words:x?}");
+        assert_eq!(count(&result, "assembly.visibility-unread"), 1);
     }
 }
 
@@ -904,7 +1127,12 @@ fn absent_space_map_without_assembly_evidence_stays_silent() {
 
 #[test]
 fn occurrence_grounding_states_are_transferred() {
-    for (state, expected) in [(2, Some(true)), (4, Some(false)), (8, None)] {
+    for (state, expected) in [
+        (2, Some(true)),
+        (1, Some(false)),
+        (4, Some(false)),
+        (8, None),
+    ] {
         let result = single(|spec| spec.state = state);
         let occurrence = &occurrences(&result)[0];
         let scopes = &result.ir().design.scopes;

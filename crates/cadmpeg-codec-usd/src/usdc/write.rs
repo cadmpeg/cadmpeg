@@ -14,6 +14,7 @@ type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuil
 
 use cadmpeg_core::CodecError;
 
+use crate::stage::under_prim;
 use crate::text::grammar::DOCUMENTATION_KEY;
 use crate::text::syntax::{
     AttributeField, AttributeSpec, AttributeValue, Dictionary, DictionaryValue, Layer, ListOp,
@@ -145,16 +146,7 @@ fn absolute(anchor: &str, path: &str) -> String {
         rest = "";
     }
     let rest = rest.strip_prefix("./").unwrap_or(rest);
-    let base = format!("/{}", parts.join("/"));
-    if rest.is_empty() {
-        base
-    } else if rest.starts_with('.') {
-        format!("{base}{rest}")
-    } else if base == "/" {
-        format!("/{rest}")
-    } else {
-        format!("{base}/{rest}")
-    }
+    under_prim(&parts, rest)
 }
 
 impl Crate {

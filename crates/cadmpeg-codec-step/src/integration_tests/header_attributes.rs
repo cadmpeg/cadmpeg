@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
-use crate::StepCodec;
+use crate::test_support::exchange::decode_source;
 
 fn source(header: &str) -> String {
     format!(
@@ -15,12 +12,7 @@ fn source(header: &str) -> String {
 
 /// The decoded source attributes whose keys name a header record.
 fn header_attributes(header: &str) -> BTreeMap<String, String> {
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source(header).into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_source(source(header).into_bytes());
     result
         .ir()
         .source
@@ -185,11 +177,7 @@ fn protocol_context_readability_controls_opaque_retention() {
              {context_record}#2=APPLICATION_PROTOCOL_DEFINITION('s','n',2000,#1);\
              ENDSEC;END-ISO-10303-21;"
         );
-        let decoded = EditableDecodeResult::from(
-            StepCodec::default()
-                .decode(&mut Cursor::new(source), &DecodeOptions::default())
-                .expect("decode protocol context"),
-        );
+        let decoded = EditableDecodeResult::from(decode_source(source));
         let attributes = decoded
             .ir()
             .source

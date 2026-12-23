@@ -2,8 +2,9 @@
 //! The planar and spatial sketches of a Fusion design (§6.1), restated from
 //! the decoder's sketch records. Each sketch is the operation of the feature
 //! that owns it. A sketch whose owner has no item of a listing timeline is
-//! placed before the first timeline item, or in an unordered `Group` where
-//! the document has no timeline (§5.2). A construction plane, axis, or point
+//! placed before the item that stores it as a result, else before the first
+//! timeline item, or in an unordered `Group` where the document has no
+//! timeline (§5.2). A construction plane, axis, or point
 //! of a document without timeline items is a member of that group.
 //!
 //! A point entity that lies at the start, end, or center of a curve holds
@@ -29,7 +30,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId, SpatialSketchId};
@@ -49,7 +50,6 @@ use cadmpeg_ir::ids::{Identity, IdentityKeyTail, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
 
 use self::points::Points;
 use self::relations::{Measure, Value};
@@ -59,7 +59,9 @@ use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches;
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope::DesignParameterScope;
 use crate::records::sketch_geometry::{SketchDerivation, SketchPointClosure};
+use crate::records::sketch_placement::DesignSketchPlacement;
 
 mod points;
 mod relations;
@@ -136,13 +138,13 @@ pub(super) fn outside(
             continue;
         }
         let member = match stored {
-            Some(stored) => owner(stored, operation),
+            Some(stored) => timeline::stated_item(stored, operation),
             None => Feature {
                 unstated: None,
                 id: minted(id, &operation),
                 name: name.cloned(),
                 suppressed: None,
-                definition: definition(operation),
+                definition: timeline::definition(operation),
                 placement: None,
                 component: None,
                 driven_by: None,
@@ -163,7 +165,7 @@ pub(super) fn outside(
     }) {
         out.entry(prefix(Some(&stored.scope.id)))
             .or_default()
-            .push(owner(
+            .push(timeline::stated_item(
                 stored,
                 FeatureOperation::unresolved(OperationFamily::Datum),
             ));
@@ -179,34 +181,52 @@ fn prefix(native: Option<&str>) -> String {
         .to_owned()
 }
 
-/// The member that `stored` states, with `operation`.
-fn owner(stored: &Stored<'_>, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: stored.id.clone(),
-        name: Some(stored.name.clone()),
-        suppressed: Some(Dimension::Literal(stored.suppressed)),
-        definition: definition(operation),
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: native_record_id(stored.scope.id.clone()),
-    }
-}
-
-fn definition(operation: FeatureOperation) -> FeatureDefinition {
-    FeatureDefinition {
-        operation,
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    }
-}
-
 /// Whether `stored` is a construction plane, axis, point, or joint origin.
 pub(super) fn construction(stored: &Stored<'_>) -> bool {
     super::operation::family(&stored.scope.kind())
         == super::operation::Family::Typed(OperationFamily::Datum)
+}
+
+/// The timeline item whose result owner lists each sketch, by planar and
+/// spatial sketch id.
+pub(super) type Listed<'a> = HashMap<String, (&'a str, u64)>;
+
+/// The item of `scopes` whose result owner lists the sketch of each of
+/// `placements`.
+pub(super) fn listed<'a>(
+    scopes: &'a [DesignParameterScope],
+    placements: &[DesignSketchPlacement],
+) -> Listed<'a> {
+    let containers = scopes
+        .iter()
+        .filter_map(|scope| Some((crate::ids::native_stream(&scope.id)?, scope)))
+        .flat_map(|(stream, scope)| {
+            let item = (stream, u64::from(scope.record_index));
+            scope
+                .result_sketches
+                .iter()
+                .map(move |sketch| ((stream, u64::from(*sketch)), item))
+        })
+        .collect::<HashMap<_, _>>();
+    let mut out = Listed::new();
+    if containers.is_empty() {
+        return out;
+    }
+    for placement in placements {
+        let item = crate::ids::native_stream(&placement.id)
+            .and_then(|stream| containers.get(&(stream, placement.entity_id.suffix())));
+        if let Some(item) = item {
+            out.insert(
+                crate::record_ids::neutral_sketch_id(placement).to_string(),
+                *item,
+            );
+            out.insert(
+                crate::record_ids::neutral_spatial_sketch_id(placement).to_string(),
+                *item,
+            );
+        }
+    }
+    out
 }
 
 /// Place unlisted owners in the history order of the first ordered container,
@@ -214,15 +234,16 @@ pub(super) fn construction(stored: &Stored<'_>) -> bool {
 ///
 /// An owner whose scope tail stores a state in the history of a listed item
 /// takes the place before the first such item whose state follows it, or after
-/// the last such item where none follows. An owner whose tail names no state
-/// of a listed item, such as a synthesized owner, takes the first place, and a
-/// loss names it.
+/// the last such item where none follows. Another owner takes the place before
+/// the item whose result owner lists its sketch: the sketch is a result that
+/// the item stores. An owner with neither takes the first place, and a loss
+/// names it.
 pub(super) fn hold(
     ctx: &DecodeContext<'_>,
     prefix: &str,
     owners: Vec<Feature>,
     stored: &[Stored<'_>],
-    tails: &super::states::Tails<'_>,
+    (tails, listed): (&super::states::Tails<'_>, &Listed<'_>),
     into: &mut timeline::Projected,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -234,13 +255,15 @@ pub(super) fn hold(
     {
         let mut before = BTreeMap::<usize, Vec<Member>>::new();
         for owner in &owners {
-            let index = place(owner, stored, tails, members, items).unwrap_or_else(|| {
-                losses.push(F3dLossCode::HistorySketchOwnerAssumed.note(format!(
-                    "the scope tail of sketch owner {} stores no state of a timeline item, and the owner takes the first place of the history order",
-                    owner.id.as_str()
-                )));
-                0
-            });
+            let index = place(owner, stored, tails, members, items)
+                .or_else(|| before_item(owner, listed, members, items))
+                .unwrap_or_else(|| {
+                    losses.push(F3dLossCode::HistorySketchOwnerAssumed.note(format!(
+                        "the scope tail of sketch owner {} stores no state of a timeline item, no result owner of one timeline item lists its sketch, and the owner takes the first place of the history order",
+                        owner.id.as_str()
+                    )));
+                    0
+                });
             before
                 .entry(index)
                 .or_default()
@@ -308,6 +331,28 @@ fn place(
         after = Some(index + 1);
     }
     after
+}
+
+/// The index of the item of `members` whose result owner lists the sketch of
+/// `owner`.
+fn before_item(
+    owner: &Feature,
+    listed: &Listed<'_>,
+    members: &[Member],
+    items: &BTreeMap<FeatureId, (String, u64)>,
+) -> Option<usize> {
+    let sketch = match &owner.definition.operation {
+        FeatureOperation::Sketch(sketch) => sketch.as_str(),
+        FeatureOperation::SpatialSketch(sketch) => sketch.as_str(),
+        _ => return None,
+    };
+    let (stream, record) = listed.get(sketch)?;
+    members.iter().position(|member| match member {
+        Member::Feature(id) => items
+            .get(id)
+            .is_some_and(|(found, item)| found == stream && item == record),
+        Member::Container(_) => false,
+    })
 }
 
 /// The container of the sketches outside the timelines of the document at
@@ -928,7 +973,11 @@ fn restate(
                 value: None,
                 reversed: None,
             }],
-            resolved: frame(&record.frame),
+            resolved: FrameValue::from_normal_and_u_axis(
+                record.frame.origin,
+                record.frame.normal,
+                record.frame.u_axis,
+            ),
             after: Vec::new(),
             solution: None,
             mode: None,
@@ -1050,18 +1099,6 @@ pub(crate) fn restate_derivation_sources(
         }
     }
     *losses = updated;
-}
-
-fn frame(stored: &sketches::SketchFrame) -> Option<FrameValue> {
-    let z_axis = UnitVector3::normalized_nonzero(stored.normal)?;
-    let x_axis = UnitVector3::normalized_nonzero(stored.u_axis)?;
-    let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
-    Some(FrameValue {
-        origin: stored.origin,
-        x_axis,
-        y_axis,
-        z_axis,
-    })
 }
 
 /// The relation that states `constraint` of the sketch of `owner`, and

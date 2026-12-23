@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::*;
+use crate::test_support::test_b2::append_b2_frame;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
-
-fn frame(bytes: &mut Vec<u8>, class: u8, payload: &[u8]) {
-    bytes.extend([
-        0xb2,
-        0x03,
-        class,
-        u8::try_from(payload.len()).expect("short payload"),
-        5,
-    ]);
-    bytes.extend_from_slice(payload);
-}
 
 fn chamfer_stream() -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -23,7 +13,7 @@ fn chamfer_stream() -> Vec<u8> {
     ] {
         plane.extend(value.to_le_bytes());
     }
-    frame(&mut bytes, 0x27, &plane);
+    append_b2_frame(&mut bytes, 0x27, &plane);
     for reference in [0x05, 0x09] {
         let mut offset = vec![reference, reference];
         offset.extend(0.0_f64.to_le_bytes());
@@ -31,19 +21,19 @@ fn chamfer_stream() -> Vec<u8> {
         for value in [-2.0_f64, 2.0, -3.0, 3.0] {
             offset.extend(value.to_le_bytes());
         }
-        frame(&mut bytes, 0x30, &offset);
+        append_b2_frame(&mut bytes, 0x30, &offset);
     }
     for _ in 0..2 {
         let mut line = vec![0x05, 0x0d];
         line.extend(0.0_f64.to_le_bytes());
-        frame(&mut bytes, 0x18, &line);
+        append_b2_frame(&mut bytes, 0x18, &line);
     }
     let mut chamfer = vec![
         0x85, 0x15, 0x11, 0x0d, 0x09, 0x05, 0x09, 0x01, 0x01, 0x05, 0x05, 0x0d,
     ];
     chamfer.extend(1.0_f64.to_le_bytes());
     chamfer.extend(1.0_f64.to_le_bytes());
-    frame(&mut bytes, 0x3b, &chamfer);
+    append_b2_frame(&mut bytes, 0x3b, &chamfer);
     bytes
 }
 
