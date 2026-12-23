@@ -47,8 +47,8 @@ fn marked_references(bytes: &[u8], view: &mut View<'_>) -> Option<Vec<u32>> {
         .collect()
 }
 
-/// The pieces that the scope removes: one list record for each target body, and
-/// in each list one bounded-face recipe for each piece.
+/// The pieces that the scope removes: one list record for each removed region,
+/// and in each list one bounded-face recipe for each face piece of the region.
 fn removed_pieces(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -70,7 +70,7 @@ fn removed_pieces(
         _ => return None,
     }
     let mut pieces = Vec::new();
-    for (target_ordinal, list) in marked_references(bytes, &mut view)?.into_iter().enumerate() {
+    for (region_ordinal, list) in marked_references(bytes, &mut view)?.into_iter().enumerate() {
         let mut frames = records.frames(list);
         let (primary, paired) = frames.next().filter(|_| frames.next().is_none())?;
         let zeros = primary.checked_add(piece_list::ZERO_RUN)?;
@@ -88,7 +88,7 @@ fn removed_pieces(
             pieces.push(removed_piece(
                 bytes,
                 records,
-                u32::try_from(target_ordinal).ok()?,
+                u32::try_from(region_ordinal).ok()?,
                 record_index,
             )?);
         }
@@ -101,7 +101,7 @@ fn removed_pieces(
 fn removed_piece(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    target_ordinal: u32,
+    region_ordinal: u32,
     record_index: u32,
 ) -> Option<DesignSurfaceTrimPiece> {
     let [start] = records.offsets(record_index) else {
@@ -131,7 +131,7 @@ fn removed_piece(
         })
         .collect::<Option<Vec<_>>>()?;
     (!design_references.is_empty() && view.u32_le()? == 0).then(|| DesignSurfaceTrimPiece {
-        target_ordinal,
+        region_ordinal,
         record_index,
         token: token.to_owned(),
         number,

@@ -449,7 +449,7 @@ fn direction(
 }
 
 /// A trim of the bodies of the first group by the members of the second. The
-/// scope lists the pieces that it removes from each target.
+/// scope lists the pieces of each region that it removes.
 pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     let groups = source.read.groups(source.scope);
     let (target, tool) = match groups {

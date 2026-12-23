@@ -66,7 +66,8 @@ pub(crate) fn bind(
 }
 
 /// The faces of `topology` that carry the name of the face that `piece`
-/// divides, each with the token integer of the name.
+/// divides, each with the token integer of the name. A negative Design
+/// reference marks a face that the feature changed and names none.
 fn named_faces(
     piece: &DesignSurfaceTrimPiece,
     topology: &AsmHistoricalTopology,
@@ -80,7 +81,7 @@ fn named_faces(
                 && tag
                     .design_references
                     .iter()
-                    .any(|reference| piece.design_references.contains(reference))
+                    .any(|reference| *reference >= 0 && piece.design_references.contains(reference))
                 && topology.faces.contains(&tag.entity_ref)
         })
         .map(|tag| (tag.entity_ref, tag.token_integer))
@@ -88,9 +89,9 @@ fn named_faces(
 }
 
 /// The partition of the face that `piece` names. One face of the state before
-/// the trim carries the name without a piece number. The numbers of the removed
-/// pieces and of the faces that the trim leaves are the numbers from one to the
-/// piece count, each once.
+/// the trim carries the name; its token integer is the number that an earlier
+/// division gave it. The numbers of the removed pieces and of the faces that
+/// the trim leaves are the numbers from one to the piece count, each once.
 fn partition(
     piece: &DesignSurfaceTrimPiece,
     removed: &[DesignSurfaceTrimPiece],
@@ -98,9 +99,7 @@ fn partition(
     after: &AsmHistoricalTopology,
 ) -> Option<DesignSurfaceTrimPartition> {
     let mut divided = named_faces(piece, before).into_iter();
-    let (face_slot, 0) = divided.next().filter(|_| divided.next().is_none())? else {
-        return None;
-    };
+    let (face_slot, _) = divided.next().filter(|_| divided.next().is_none())?;
     let same_face = |other: &&DesignSurfaceTrimPiece| {
         other.token == piece.token && other.design_references == piece.design_references
     };

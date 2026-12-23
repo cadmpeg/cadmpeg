@@ -3738,11 +3738,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-298. SurfaceTrim cell tables with repeated entry values
 
-**Question.** Which topology does each entry of a `SurfaceTrim` cell table generate when two entries store the same value, and what does the trailing value count?
+**Question.** When does the entry of an intersection repeat the value of an earlier entry of a `SurfaceTrim` cell table, and what does the trailing value count?
 
-**Known.** `f3d.md` §3.1 "A `SurfaceTrim` scope has two nonempty counted construction-operand groups" gives the table layout and the meaning of an entry value. A table can repeat an entry value, for example the values `1, 1` with trailing value `2`, or `1, 2, 3, 3` with trailing value `4`. The values of a table without a repeated value are `1` through the entry count, and its trailing value is the entry count or a greater value.
+**Known.** `f3d.md` §3.1 "A `SurfaceTrim` scope has two nonempty counted construction-operand groups" gives the table layout and the meaning of an entry value. The entries of a tool precede the entries of the intersections. A Work Plane has the value `1`, a Sketch circle has the values `1` for the curve and `2` for its swept surface, and a tool surface has no entry. A Work Plane that crosses one target face gives the values `1, 1` with trailing value `2`; the intersection repeats the value of the plane. A Work Plane that crosses two target faces, of one body or of two, gives the values `1, 2, 3` with trailing value `4`. A Sketch circle with one closed intersection gives the values `1, 2, 3` with trailing value `3`, and with two intersections the values `1, 2, 3, 4` with trailing value `5`. A tool surface with one intersection gives the value `1` with trailing value `1`. A table can store the values `1, 2, 3, 3` with trailing value `4`.
 
-**Need.** Saves of one trim whose tool crosses one target face and then two target faces, with the records and the values of the entries of each save.
+**Need.** The records and the values of the entries of trims by an open Sketch line and by a tool surface, each across one target face and then two.
 
 **Conflict.** None.
 

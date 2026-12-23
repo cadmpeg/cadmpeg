@@ -743,7 +743,7 @@ fn cells(pieces: &[(u32, Option<u32>)]) -> DesignSurfaceTrimOperation {
             .zip(200..)
             .map(
                 |(&(number, piece_count), record_index)| DesignSurfaceTrimPiece {
-                    target_ordinal: 0,
+                    region_ordinal: 0,
                     record_index,
                     token: "6".into(),
                     number: number.try_into().unwrap(),

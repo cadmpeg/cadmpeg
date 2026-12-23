@@ -262,7 +262,7 @@ fn removed(bytes: &[u8], scope: &DesignParameterScope) -> Option<Vec<(u32, u32, 
 }
 
 #[test]
-fn surface_trim_lists_the_numbered_pieces_of_each_target() {
+fn surface_trim_lists_the_numbered_pieces_of_each_region() {
     for property_flag in [0, 1] {
         let (mut bytes, scope) = scope_with_lists(property_flag, &[820, 821]);
         piece_list(&mut bytes, 820, &[830, 831]);

@@ -242,7 +242,9 @@ pub(crate) struct DesignSurfaceTrimCellEntry {
     pub(crate) ordinal_offset: u64,
 }
 
-/// One piece of a target body that a `SurfaceTrim` operation removes.
+/// One piece of a face that a `SurfaceTrim` operation removes.
+///
+/// A removed region is connected and can have pieces of several faces.
 ///
 /// The recipe of a removed piece names the piece itself by its first operand:
 /// the name of the divided face, whose token integer is the one-based number
@@ -250,8 +252,8 @@ pub(crate) struct DesignSurfaceTrimCellEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignSurfaceTrimPiece {
-    /// Position of the target body in the scope's run of piece lists.
-    pub(crate) target_ordinal: u32,
+    /// Position of the removed region in the scope's run of piece lists.
+    pub(crate) region_ordinal: u32,
     /// Indexed record of the bounded-face recipe of the piece.
     pub(crate) record_index: u32,
     /// Persistent token of the divided face.
@@ -317,7 +319,7 @@ pub(crate) struct DesignSurfaceTrimOperation {
     pub(crate) trailing_value_offset: u64,
     /// Byte offset of the zero value after `trailing_value`.
     pub(crate) trailing_zero_offset: u64,
-    /// Pieces that the operation removes, in target and list order.
+    /// Pieces that the operation removes, in region and list order.
     pub(crate) removed_pieces: Vec<DesignSurfaceTrimPiece>,
 }
 
@@ -423,7 +425,7 @@ pub(crate) struct DesignSurfaceTrimOperationWire {
     pub(crate) trailing_value_offset: u64,
     /// Byte offset of the zero value after `trailing_value`.
     pub(crate) trailing_zero_offset: u64,
-    /// Pieces that the operation removes, in target and list order.
+    /// Pieces that the operation removes, in region and list order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) removed_pieces: Vec<DesignSurfaceTrimPiece>,
 }
@@ -473,12 +475,6 @@ impl From<DesignSurfaceTrimOperation> for DesignSurfaceTrimOperationWire {
             trailing_zero_offset: value.trailing_zero_offset,
             removed_pieces: value.removed_pieces,
         }
-    }
-}
-
-impl DesignSurfaceTrimOperation {
-    pub(crate) fn cell_entries(&self) -> &[DesignSurfaceTrimCellEntry] {
-        self.cell_entries.as_slice()
     }
 }
 
