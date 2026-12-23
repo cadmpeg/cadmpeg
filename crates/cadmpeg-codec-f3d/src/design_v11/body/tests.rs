@@ -1317,7 +1317,10 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
             let witness = pick.witness.as_ref().unwrap();
             assert_eq!(witness.point, Some(origin));
             assert_eq!(witness.direction, Some(UnitVector3::Z_AXIS));
-            assert!(mirror.plane.resolved.is_none());
+            let resolved = mirror.plane.resolved.as_ref().unwrap();
+            assert_eq!(resolved.origin, origin);
+            assert_eq!(resolved.normal, UnitVector3::Z_AXIS);
+            assert_eq!(resolved.x_axis, UnitVector3::X_AXIS);
         }
     }
 }
