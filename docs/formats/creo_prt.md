@@ -3599,7 +3599,12 @@ leaves that membership unresolved; a count or the first component does not
 supply it.
 
 Within an independently owned material group, neutral shells follow admitted
-face connectivity through shared edges or vertices. Solved edges not used by
+face connectivity through shared edges or vertices. A connected admitted-face
+shell whose faces all lack a visible surface row, so that every face is an
+active-datum or non-visible carrier, is a non-body carrier shell: its faces and
+loop-only curves remain native and its face identifiers are reported as
+`topology.non-body-component`. Its retained curve rows do not open or extend
+the closed material shell. Solved edges not used by
 an admitted face loop remain wire topology. Components without admitted faces
 or solved edges remain Native. Body cardinality and the independently proved
 grouping must agree before neutral body/region ownership is assigned. A

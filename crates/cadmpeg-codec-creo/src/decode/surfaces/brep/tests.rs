@@ -23,6 +23,7 @@ use super::{
 };
 
 mod body_index;
+mod carrier_shells;
 mod chart_hole_order;
 mod chord_arc;
 mod component_topology;

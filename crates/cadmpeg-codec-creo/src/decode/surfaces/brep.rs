@@ -842,6 +842,84 @@ fn explicit_unowned_faces(scan: &ContainerScan, face_ids: &BTreeSet<u32>) -> BTr
         .collect()
 }
 
+/// Drop admitted faces that form a shell of only non-visible or active-datum
+/// carrier surfaces, with no visible material surface row.
+///
+/// Visible rows can name carrier faces beside a body face loop, so the source
+/// face component still connects them to the body. Their own loops lie outside
+/// every material face loop and would emit open shells. Such carrier-only
+/// shells remain native; the body's material shell stays closed.
+fn exclude_carrier_only_shells(
+    namespaces: &NativeSurfaceNamespaces<'_>,
+    eligible_faces: &mut BTreeMap<u32, Vec<&crate::topology::Loop>>,
+    face_regions: &mut BTreeMap<u32, Vec<Vec<&crate::topology::Loop>>>,
+    edge_vertices: &BTreeMap<u32, [u32; 2]>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> BTreeSet<u32> {
+    let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut by_curve = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut by_vertex = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for (face_id, loops) in eligible_faces.iter() {
+        adjacency.entry(*face_id).or_default();
+        for lp in loops {
+            for half_edge in lp.half_edges() {
+                by_curve
+                    .entry(half_edge.curve_id)
+                    .or_default()
+                    .insert(*face_id);
+                if let Some([start, end]) = edge_vertices.get(&half_edge.curve_id) {
+                    for vertex in [*start, *end] {
+                        by_vertex.entry(vertex).or_default().insert(*face_id);
+                    }
+                }
+            }
+        }
+    }
+    for incident in by_curve.values().chain(by_vertex.values()) {
+        for (index, first) in incident.iter().enumerate() {
+            for second in incident.iter().skip(index + 1) {
+                adjacency.entry(*first).or_default().insert(*second);
+                adjacency.entry(*second).or_default().insert(*first);
+            }
+        }
+    }
+    let mut remaining: BTreeSet<u32> = eligible_faces.keys().copied().collect();
+    let mut excluded = BTreeSet::new();
+    let mut removed_curves = BTreeSet::new();
+    while let Some(start) = remaining.pop_first() {
+        let mut group = BTreeSet::from([start]);
+        let mut pending = vec![start];
+        while let Some(face_id) = pending.pop() {
+            for neighbor in adjacency.get(&face_id).into_iter().flatten() {
+                if remaining.remove(neighbor) {
+                    group.insert(*neighbor);
+                    pending.push(*neighbor);
+                }
+            }
+        }
+        if group.iter().all(|face_id| !namespaces.is_visible(*face_id)) {
+            for face_id in &group {
+                if let Some(loops) = eligible_faces.get(face_id) {
+                    for lp in loops {
+                        for half_edge in lp.half_edges() {
+                            removed_curves.insert(half_edge.curve_id);
+                        }
+                    }
+                }
+            }
+            excluded.extend(group);
+        }
+    }
+    eligible_faces.retain(|face_id, _| !excluded.contains(face_id));
+    face_regions.retain(|face_id, _| !excluded.contains(face_id));
+    losses.extend(excluded.iter().map(|face_id| {
+        crate::loss::CreoLossCode::TopologyNonBodyComponent.note(format!(
+            "source face {face_id} belongs to a non-visible or active-datum carrier shell with no material body face; its topology remains native"
+        ))
+    }));
+    removed_curves
+}
+
 fn exclude_explicit_unowned_faces(
     scan: &ContainerScan,
     eligible_faces: &mut BTreeMap<u32, Vec<&crate::topology::Loop>>,
@@ -4261,6 +4339,13 @@ pub(in super::super) fn transfer_native_brep(
         losses,
     );
     report_incomplete_compact_frame_components(scan, &eligible_faces, losses);
+    let carrier_shell_curves = exclude_carrier_only_shells(
+        &namespaces,
+        &mut eligible_faces,
+        &mut face_regions,
+        &edge_vertices,
+        losses,
+    );
     let (unowned_face_ids, unowned_loop_curves, body_loop_curves) =
         exclude_explicit_unowned_faces(scan, &mut eligible_faces, &mut face_regions, losses);
     diagnostics.admitted_face_count = eligible_faces.len();
@@ -4303,6 +4388,14 @@ pub(in super::super) fn transfer_native_brep(
         &eligible_face_ids,
         &curve_faces,
     );
+    neutral_edge_curves.retain(|curve_id| {
+        !carrier_shell_curves.contains(curve_id) || body_loop_curves.contains(curve_id)
+    });
+    for component in &mut body_components {
+        component
+            .wire_curves
+            .retain(|curve_id| neutral_edge_curves.contains(curve_id));
+    }
     retain_body_topology(
         &mut admitted_components,
         &mut body_components,

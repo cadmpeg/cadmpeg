@@ -164,7 +164,10 @@ that gate.
   when they close a same-face successor cycle; a missing successor can join
   the unique same-face row whose stored parameter endpoint continues the
   walk. Their curve, edge, and loop identities use the `NovisGeom` namespace.
-  A component's material body is solid
+  A connected admitted-face shell whose faces all lack a visible surface row
+  (only active-datum or non-visible carrier faces) is a non-body carrier shell
+  and remains native; its retained rows neither open nor extend the closed
+  material shell. A component's material body is solid
   when each curve used by its admitted face loops names faces of that component
   on both native half-edge sides, including a side outside every closed loop.
   Body ownership skips active-datum and non-visible-carrier faces without a
