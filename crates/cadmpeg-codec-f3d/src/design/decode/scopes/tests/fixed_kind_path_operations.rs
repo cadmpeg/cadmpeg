@@ -57,6 +57,9 @@ pub(super) fn fixed_kind_path_operations(
                 rail_groups: Vec::new(),
                 closed_flag: None,
                 solid_flag: None,
+                merge_flag: None,
+                first_condition: None,
+                last_condition: None,
             }
         ))
     );

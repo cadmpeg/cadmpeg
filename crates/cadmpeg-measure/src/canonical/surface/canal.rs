@@ -435,13 +435,11 @@ fn nearest_parameter(
     let mut t = match (seed, curve.closed_form_parameter(point), interval) {
         (Some(seed), _, _) | (None, Some(seed), _) => seed,
         (None, None, Some([low, high])) => {
-            let mut best = (f64::INFINITY, low);
+            let mut best = (NearestDist::None, low);
             for index in 0..=CANAL_CURVE_FOOT_GRID {
                 let t = grid_parameter(low, high, index, CANAL_CURVE_FOOT_GRID);
-                let distance = curve.point(eval, wrap_eval(t))?.distance(point);
-                if distance < best.0 {
-                    best = (distance, t);
-                }
+                let at = curve.point(eval, wrap_eval(t))?;
+                update_nearest(&mut best, at, point, t);
             }
             best.1
         }
@@ -1435,15 +1433,44 @@ impl<'ir> CanalChart<'ir> {
     }
 }
 
+enum NearestDist {
+    None,
+    Sq(f64),
+    Linear(f64),
+}
+
+#[inline]
+fn update_nearest<T>(best: &mut (NearestDist, T), at: Point3, point: Point3, value: T) {
+    let dx = at.x - point.x;
+    let dy = at.y - point.y;
+    let dz = at.z - point.z;
+    let max_d = dx.abs().max(dy.abs()).max(dz.abs());
+    let closer = if max_d <= 1.0e120 {
+        let d2 = dx * dx + dy * dy + dz * dz;
+        match best.0 {
+            NearestDist::None => Some(NearestDist::Sq(d2)),
+            NearestDist::Sq(b2) => (d2 < b2).then_some(NearestDist::Sq(d2)),
+            NearestDist::Linear(b) => (d2.sqrt() < b).then_some(NearestDist::Sq(d2)),
+        }
+    } else {
+        let d = at.distance(point);
+        match best.0 {
+            NearestDist::None => Some(NearestDist::Linear(d)),
+            NearestDist::Sq(b2) => (d < b2.sqrt()).then_some(NearestDist::Linear(d)),
+            NearestDist::Linear(b) => (d < b).then_some(NearestDist::Linear(d)),
+        }
+    };
+    if let Some(next) = closer {
+        *best = (next, value);
+    }
+}
+
 /// The parameters of the point of `grid` nearest `point`.
 fn nearest_on_grid(grid: &FootGrid, point: Point3) -> Measure<[f64; 2]> {
-    let mut best = (f64::INFINITY, None);
+    let mut best = (NearestDist::None, None);
     for &(uv, at) in grid.iter() {
         if let Some(at) = at {
-            let distance = at.distance(point);
-            if distance < best.0 {
-                best = (distance, Some(uv));
-            }
+            update_nearest(&mut best, at, point, Some(uv));
         }
     }
     best.1

@@ -60,7 +60,8 @@ pub(super) fn refine_nurbs_surface_parameters(
             position.y - point.y,
             position.z - point.z,
         );
-        let Some((step_u, step_v)) = least_squares_step(partials.du, partials.dv, residual) else {
+        let Some((step_u, step_v)) = fast_gauss_newton_step(partials.du, partials.dv, residual)
+        else {
             break;
         };
         let current_distance = distance(position.get());
