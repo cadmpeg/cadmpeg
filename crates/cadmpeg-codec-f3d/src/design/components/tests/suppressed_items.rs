@@ -11,6 +11,7 @@ use super::{
     STREAM,
 };
 use crate::design::components::suppressed::{state, Sources};
+use crate::design::decode::new_component::GROUP_TYPE;
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{
@@ -167,6 +168,7 @@ fn derived_scope(record: u32, suppressed: bool) -> DesignParameterScope {
 
 #[test]
 fn a_new_component_step_suppresses_its_occurrence_and_a_rolled_back_step_does_not() {
+    let types = [item_type(GROUP_TYPE)];
     let group = DesignNewComponent::try_new(
         format!("{STREAM}:design-new-component#7"),
         7,
@@ -187,7 +189,7 @@ fn a_new_component_step_suppresses_its_occurrence_and_a_rolled_back_step_does_no
             &Sources {
                 scopes: &[],
                 timelines: &[timeline(&[(GROUP, flags(suppressed, rolled_back))])],
-                types: &[],
+                types: &types,
                 groups: std::slice::from_ref(&group),
                 carriers: &[created()],
                 references: &[],
@@ -474,7 +476,7 @@ fn a_scope_off_the_timeline_neither_suppresses_nor_keeps_an_occurrence() {
 
 #[test]
 fn a_new_component_item_whose_group_is_not_read_charges_a_loss() {
-    let types = [item_type("54F9ACE8-B5B8-4A6E-B582-64F629511DE4")];
+    let types = [item_type(GROUP_TYPE)];
     for (suppressed, expected) in [(true, assumed()), (false, Vec::new())] {
         let read = stated(
             &created().id,
