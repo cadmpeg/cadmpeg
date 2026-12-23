@@ -2195,6 +2195,12 @@ fn companion_interval_passes(parameter: &DesignParameter) -> bool {
         && parameter.expression_trailer_length() == Some(u64_from_index(wide_trailer::LEN))
 }
 
+/// Whether the record of `scope` ends a companion interval. A Position scope
+/// without ordered references does not (f3d-open-items.md DR-4471).
+fn ends_companion_interval(scope: &DesignParameterScope) -> bool {
+    scope.kind().as_str() != super::scopes::position::KIND || !scope.reference_members().is_empty()
+}
+
 /// Record offsets that end the byte interval a parameter companion owns,
 /// indexed by stream.
 pub(crate) struct CompanionBounds<'a> {
@@ -2243,6 +2249,7 @@ impl<'a> CompanionBounds<'a> {
             .chain(
                 scopes
                     .iter()
+                    .filter(|scope| ends_companion_interval(scope))
                     .map(|scope| (scope.id.as_str(), scope.byte_offset())),
             )
         {

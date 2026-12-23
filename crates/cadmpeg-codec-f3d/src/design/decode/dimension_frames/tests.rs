@@ -1043,6 +1043,38 @@ fn companion_interval_ends_only_at_members_another_scope_lists() {
 }
 
 #[test]
+fn a_position_without_ordered_references_does_not_end_an_interval() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::identity::ReferenceRun;
+
+    let (companion, _, _) = scope_member_fixture();
+    for (kind, members, interval, after) in [
+        ("Position", Vec::new(), (58, 400), None),
+        ("Position", vec![55], (58, 80), Some((1, 80))),
+        ("Extrude", Vec::new(), (58, 80), Some((1, 80))),
+    ] {
+        let mut scope = DesignParameterScope::empty(
+            "f3d:native:parameter-scope#12",
+            DesignFeatureKind::native(kind),
+            12,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.byte_offset = 80;
+                draft.reference_count_offset = 89;
+                draft.reference_members = ReferenceRun::unlocated(members);
+                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+                draft.layout_fixture_frame();
+            })
+            .unwrap();
+        let scopes = [scope];
+        let bounds = super::CompanionBounds::new(std::iter::empty(), &[], &scopes, &[]);
+        assert_eq!(bounds.interval(&companion, 400), Some(interval), "{kind}");
+        assert_eq!(bounds.after_record("f3d:native", 0), after, "{kind}");
+    }
+}
+
+#[test]
 fn dimension_annotation_interval_of_zero_bytes_has_no_frames() {
     use std::io::{Cursor, Write};
     use zip::CompressionMethod;
