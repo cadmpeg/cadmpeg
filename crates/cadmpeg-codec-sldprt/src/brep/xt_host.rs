@@ -15,12 +15,11 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, StreamName};
 use cadmpeg_parasolid::xt::carrier::geometry_work::projections::Projections;
-use cadmpeg_parasolid::xt::driver::{BlendBoundaries, XtHost, XtHostHooks, XtSelection};
+use cadmpeg_parasolid::xt::driver::{BlendBoundaries, XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     CarrierKey, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles, XtScopeRole,
@@ -627,15 +626,6 @@ struct SldprtXtHost {
 }
 
 impl XtHostHooks for SldprtXtHost {
-    fn select_streams(
-        &mut self,
-        _ctx: &DecodeContext<'_>,
-        _parsed: &ParsedStreams<'_>,
-        _body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
-    ) -> Result<Option<XtSelection>, CodecError> {
-        Ok(None)
-    }
-
     fn source_meta(&mut self, _parsed: &ParsedStreams<'_>) -> Result<SourceMeta, CodecError> {
         Ok(SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(
@@ -922,8 +912,7 @@ impl XtHostHooks for SldprtXtHost {
             &decomposed,
         )?;
         self.notes.extend(unresolved.iter().map(|(_, fact)| {
-            crate::loss::SldprtLossCode::MetadataAttributeUnresolved
-                .note(super::xt_loss::attribute_fact_message(fact))
+            crate::loss::SldprtLossCode::MetadataAttributeUnresolved.note(fact.message())
         }));
         Ok(())
     }
