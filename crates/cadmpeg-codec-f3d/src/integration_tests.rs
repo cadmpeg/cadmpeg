@@ -70,6 +70,7 @@ mod history_scale;
 mod inconsistent_records;
 mod inline_mesh;
 mod measured_geometry;
+mod merged_history_rows;
 mod mesh_current_bodies;
 mod modeling_history_slice;
 mod module_layering;
@@ -878,5 +879,6 @@ mod stale_region_certificate;
 mod move_face;
 
 mod form;
+mod hem_forms;
 
 mod history_floors;
