@@ -68,28 +68,31 @@ pub(crate) fn project(
 /// Whether the body of `record` comes from the first feature that can change a
 /// body, and no listed feature has an unread effect on bodies.
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
-    listed
+    effects_after_first(listed).is_some_and(|(first, effects)| {
+        listed[first].object == record.creator && !effects.contains(&BodyEffect::Unknown)
+    })
+}
+
+/// The position of the feature that creates the first body, and the effect of
+/// each listed feature. `None` where the first feature that can change a body
+/// does not create one.
+fn effects_after_first(listed: &[Listed]) -> Option<(usize, Vec<BodyEffect>)> {
+    let mut effects = listed.iter().map(effect).collect::<Vec<_>>();
+    let first = effects
         .iter()
-        .find(|entry| effect(entry) != BodyEffect::None)
-        .is_some_and(|entry| creates_body(entry) && entry.object == record.creator)
-        && listed
-            .iter()
-            .all(|entry| effect(entry) != BodyEffect::Unknown)
+        .position(|effect| *effect != BodyEffect::None)
+        .filter(|index| creates_body(&listed[*index]))?;
+    effects[first] = BodyEffect::First;
+    Some((first, effects))
 }
 
 /// Whether each listed feature has the sole design body as its input. The
 /// first feature that can change a body creates that body.
 fn proofs(listed: &[Listed]) -> Vec<bool> {
-    let Some(first) = listed
-        .iter()
-        .position(|entry| effect(entry) != BodyEffect::None)
-        .filter(|index| creates_body(&listed[*index]))
-    else {
-        return vec![false; listed.len()];
-    };
-    let mut effects = listed.iter().map(effect).collect::<Vec<_>>();
-    effects[first] = BodyEffect::First;
-    single_body_before(&effects, Some(1))
+    effects_after_first(listed).map_or_else(
+        || vec![false; listed.len()],
+        |(_, effects)| single_body_before(&effects, Some(1)),
+    )
 }
 
 /// Whether the active feature can create the first body of a part.

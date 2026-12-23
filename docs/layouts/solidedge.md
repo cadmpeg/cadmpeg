@@ -2863,10 +2863,10 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-
-Unstated regions:
-
-- `0..16` (16 B): The decoder skips the entry.
+| 0 | 4 | `feature_object` | `u32` | little | spec | Each entry holds a feature object |
+| 4 | 4 | `marker` | `bytes[4]` | little | spec | the bytes `2c 04 02 01` |
+| 8 | 4 | `owner_object` | `u32` | little | spec | the owner object identifier |
+| 12 | 4 | `feature_object_repeat` | `u32` | little | spec | feature object identifier again |
 
 ## `part_owner_body_count`
 
@@ -2907,10 +2907,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-
-Unstated regions:
-
-- `0..8` (8 B): Zero bytes of the long record form.
+| 0 | 8 | `zeros` | `bytes[8]` | little | spec | 8 zero bytes follow the header |
 
 ## `part_owner_body_tail`
 

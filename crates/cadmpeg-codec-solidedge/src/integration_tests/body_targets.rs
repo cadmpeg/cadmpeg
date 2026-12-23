@@ -118,8 +118,23 @@ fn the_sole_body_record_states_the_target_of_a_listed_cut_between_patterns() {
         creator,
         features: features.iter().copied().collect(),
     };
+    let created_by = |name: &str| {
+        let mut listed = listed.to_vec();
+        listed[0] = entry(0, function(name));
+        listed
+    };
+    let tab = created_by("JMBaseTabFunction");
+    let second_tab = [&tab[..], &[entry(4, function("JMBaseTabFunction"))]].concat();
     for (record, listed, stated) in [
         (Some(record(0, &[0, 2])), listed.to_vec(), true),
+        (Some(record(0, &[0, 2])), tab.clone(), true),
+        (
+            Some(record(0, &[0, 2])),
+            created_by("JMBaseContourFlangeFunction"),
+            true,
+        ),
+        (Some(record(1, &[0, 2])), tab, false),
+        (Some(record(0, &[0, 2])), second_tab, false),
         (None, listed.to_vec(), false),
         (Some(record(0, &[0])), listed.to_vec(), false),
         (Some(record(1, &[0, 2])), listed.to_vec(), false),

@@ -6881,10 +6881,33 @@ section = "12.3"
 anchor = "from offset `E`, `N` entries of 16 bytes"
 size = 16
 
-[[record.gap]]
+[[record.field]]
+name = "feature_object"
 offset = 0
-size = 16
-note = "The decoder skips the entry."
+type = "u32"
+source = "spec"
+anchor = "Each entry holds a feature object"
+
+[[record.field]]
+name = "marker"
+offset = 4
+type = "bytes[4]"
+source = "spec"
+anchor = "the bytes `2c 04 02 01`"
+
+[[record.field]]
+name = "owner_object"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the owner object identifier"
+
+[[record.field]]
+name = "feature_object_repeat"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "feature object identifier again"
 
 [[record]]
 name = "part_owner_body_count"
@@ -6959,10 +6982,12 @@ section = "12.3"
 anchor = "8 zero bytes follow the header"
 size = 8
 
-[[record.gap]]
+[[record.field]]
+name = "zeros"
 offset = 0
-size = 8
-note = "Zero bytes of the long record form."
+type = "bytes[8]"
+source = "spec"
+anchor = "8 zero bytes follow the header"
 
 [[record]]
 name = "part_owner_body_tail"
