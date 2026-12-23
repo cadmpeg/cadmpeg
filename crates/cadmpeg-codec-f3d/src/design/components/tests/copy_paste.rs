@@ -17,19 +17,26 @@ fn translated(x: f64) -> [[f64; 4]; 4] {
     transform
 }
 
-fn copy_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#348"),
-        crate::records::feature::scope::DesignFeatureKind::CopyPaste,
-        348,
-    );
+/// The occurrence transfer scope at record 348, which names record 346.
+fn transfer_scope(
+    kind: crate::records::feature::scope::DesignFeatureKind,
+    intent: crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent,
+) -> DesignParameterScope {
+    let mut scope =
+        DesignParameterScope::empty(&format!("{STREAM}:design-parameter-scope#348"), kind, 348);
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![346]);
             draft.layout_fixture_references();
         })
         .unwrap();
-    scope.occurrence_transfer_intent = Some(
+    scope.occurrence_transfer_intent = Some(intent);
+    scope
+}
+
+fn copy_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
+    transfer_scope(
+        crate::records::feature::scope::DesignFeatureKind::CopyPaste,
         crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent {
             mode: crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Copy,
             relation_record_index: Some(346),
@@ -41,8 +48,7 @@ fn copy_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
             source_transform: Some(target.try_into().unwrap()),
             target_transform: Some(target.try_into().unwrap()),
         },
-    );
-    scope
+    )
 }
 
 fn strict_copy_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
@@ -70,18 +76,8 @@ fn strict_copy_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
 }
 
 fn cut_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#348"),
+    transfer_scope(
         crate::records::feature::scope::DesignFeatureKind::try_from("CutPaste".to_owned()).unwrap(),
-        348,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![346]);
-            draft.layout_fixture_references();
-        })
-        .unwrap();
-    scope.occurrence_transfer_intent = Some(
         crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent {
             mode:
                 crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode::Reparent,
@@ -94,8 +90,7 @@ fn cut_scope(target: [[f64; 4]; 4]) -> DesignParameterScope {
             source_transform: None,
             target_transform: Some(target.try_into().unwrap()),
         },
-    );
-    scope
+    )
 }
 
 fn copy() -> DesignComponentOccurrence {

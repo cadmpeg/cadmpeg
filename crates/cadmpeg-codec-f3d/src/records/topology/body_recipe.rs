@@ -54,6 +54,9 @@ pub(crate) struct DesignBodyRecipeOperand {
     /// face clauses name two bodies of the input state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) disputed_body_slot: Option<i64>,
+    /// The body that a `Combine` tool of another component selects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) component_body: Option<DesignComponentBody>,
     /// Complete boundary-face set of the resolved body in its input state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) resolved_body_face_slots: Vec<i64>,
@@ -90,6 +93,7 @@ impl Clone for DesignBodyRecipeOperand {
             resolved_body_state_id: self.resolved_body_state_id,
             resolved_body_slot: self.resolved_body_slot,
             disputed_body_slot: self.disputed_body_slot,
+            component_body: self.component_body.clone(),
             resolved_body_face_slots: self.resolved_body_face_slots.clone(),
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
@@ -192,6 +196,7 @@ impl DesignBodyRecipeOperand {
             resolved_body_state_id: draft.resolved_body_state_id,
             resolved_body_slot: draft.resolved_body_slot,
             disputed_body_slot: None,
+            component_body: None,
             resolved_body_face_slots: draft.resolved_body_face_slots,
             next_record_index: draft.next_record_index,
             next_byte_offset: draft.next_byte_offset,
@@ -306,6 +311,8 @@ impl Serialize for DesignBodyRecipeOperand {
             resolved_body_slot: Option<i64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             disputed_body_slot: Option<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            component_body: Option<&'a DesignComponentBody>,
             #[serde(skip_serializing_if = "<[i64]>::is_empty")]
             resolved_body_face_slots: &'a [i64],
             next_record_index: u32,
@@ -332,6 +339,7 @@ impl Serialize for DesignBodyRecipeOperand {
             resolved_body_state_id: self.resolved_body_state_id,
             resolved_body_slot: self.resolved_body_slot,
             disputed_body_slot: self.disputed_body_slot,
+            component_body: self.component_body.as_ref(),
             resolved_body_face_slots: &self.resolved_body_face_slots,
             next_record_index: self.next_record_index(),
             next_byte_offset: self.next_byte_offset,
@@ -467,6 +475,13 @@ struct DesignBodyRecipeOperandWire {
         deserialize_with = "deserialize_disputed_body_slot"
     )]
     disputed_body_slot: Option<i64>,
+    /// The body that a `Combine` tool of another component selects.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_component_body"
+    )]
+    component_body: Option<DesignComponentBody>,
     /// Complete boundary-face set of the resolved body in its input state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     resolved_body_face_slots: Vec<i64>,
@@ -507,6 +522,7 @@ impl TryFrom<DesignBodyRecipeOperandWire> for DesignBodyRecipeOperand {
             next_byte_offset: wire.next_byte_offset,
         })?;
         operand.disputed_body_slot = wire.disputed_body_slot;
+        operand.component_body = wire.component_body;
         Ok(operand)
     }
 }
@@ -515,6 +531,7 @@ impl TryFrom<DesignBodyRecipeOperandWire> for DesignBodyRecipeOperand {
 impl From<DesignBodyRecipeOperand> for DesignBodyRecipeOperandWire {
     fn from(record: DesignBodyRecipeOperand) -> Self {
         let disputed_body_slot = record.disputed_body_slot;
+        let component_body = record.component_body.clone();
         let record = record.into_draft();
         Self {
             id: record.id,
@@ -537,11 +554,23 @@ impl From<DesignBodyRecipeOperand> for DesignBodyRecipeOperandWire {
             resolved_body_state_id: record.resolved_body_state_id,
             resolved_body_slot: record.resolved_body_slot,
             disputed_body_slot,
+            component_body,
             resolved_body_face_slots: record.resolved_body_face_slots,
             next_record_index: record.next_record_index,
             next_byte_offset: record.next_byte_offset,
         }
     }
+}
+
+/// A body slot in the ASM history of another component.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentBody {
+    /// The BREP stream whose history holds the slot, without its `BREP.`
+    /// prefix.
+    pub(crate) brep_source: String,
+    /// The body slot.
+    pub(crate) slot: i64,
 }
 
 /// Construction-operand group record and member position.
@@ -684,6 +713,12 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_resolved_body_slot, i64, "resolved_body_slot");
 
 cadmpeg_core::named_optional_field!(deserialize_disputed_body_slot, i64, "disputed_body_slot");
+
+cadmpeg_core::named_optional_field!(
+    deserialize_component_body,
+    DesignComponentBody,
+    "component_body"
+);
 
 #[cfg(test)]
 mod tests;

@@ -6,6 +6,88 @@
 pub(crate) mod test_archive;
 pub(crate) mod test_dump;
 
+/// A userdata 2.2 record with one copy and no transform or save context. Its
+/// record range and payload range are `range`.
+pub(crate) fn class_userdata(
+    range: std::ops::Range<usize>,
+    class_uuid: crate::wire::Uuid,
+    item_uuid: crate::wire::Uuid,
+    application_uuid: Option<crate::wire::Uuid>,
+) -> crate::objects::ClassUserdata {
+    crate::objects::ClassUserdata {
+        range: range.clone(),
+        version: (2, 2),
+        class_uuid,
+        item_uuid,
+        copy_count: 1,
+        transform_range: 0..0,
+        application_uuid,
+        save_context: None,
+        payload_range: range,
+    }
+}
+
+/// A version 2 dimension or annotation payload through its user-positioned word.
+pub(crate) fn v2_annotation_payload(
+    kind: i32,
+    plane: &[u8],
+    points: &[[f64; 2]],
+    user_text: &str,
+    default_text: &str,
+    user_positioned: bool,
+) -> Vec<u8> {
+    let mut bytes = vec![0x10];
+    bytes.extend(kind.to_le_bytes());
+    bytes.extend(plane);
+    push_counted_points(&mut bytes, points);
+    bytes.extend(test_dump::utf16_bytes(user_text));
+    bytes.extend(test_dump::utf16_bytes(default_text));
+    bytes.extend(i32::from(user_positioned).to_le_bytes());
+    bytes
+}
+
+/// The fields of a minor-five viewport through its last three doubles, with
+/// `frame` as its six screen integers.
+pub(crate) fn viewport_prefix(frame: [i32; 6]) -> Vec<u8> {
+    let mut bytes = vec![0x15];
+    for value in [1_i32, 1, 1, 2] {
+        bytes.extend(value.to_le_bytes());
+    }
+    test_dump::point(&mut bytes, [1.0, 2.0, 3.0]);
+    for vector in [
+        [0.0, 0.0, -1.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ] {
+        test_dump::point(&mut bytes, vector);
+    }
+    for value in [-2.0_f64, 2.0, -1.0, 1.0, 0.1, 100.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    for value in frame {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0x11; 16]);
+    bytes.extend([1, 0, 1, 0, 1]);
+    test_dump::point(&mut bytes, [4.0, 5.0, 6.0]);
+    bytes.push(1);
+    for value in [1.0_f64, 2.0, 3.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes
+}
+
+/// Appends the point count and each point.
+pub(crate) fn push_counted_points(bytes: &mut Vec<u8>, points: &[[f64; 2]]) {
+    bytes.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
+    for point in points {
+        bytes.extend(point[0].to_le_bytes());
+        bytes.extend(point[1].to_le_bytes());
+    }
+}
+
 /// A finite fixture scalar.
 pub(crate) fn finite(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture scalar")
@@ -395,4 +477,63 @@ pub(crate) fn presentation(
     let presentation = found.next().expect("a presentation");
     assert!(found.next().is_none(), "one presentation");
     presentation
+}
+
+/// The knots and poles of a quadratic arc that covers `[lo, hi]` in `spans`
+/// equal spans. `pole` builds the pole at an angle and also gets the cosine of
+/// the half span for the middle pole of a span.
+pub(crate) fn quadratic_arc<P>(
+    spans: u32,
+    [lo, hi]: [f64; 2],
+    mut pole: impl FnMut(f64, Option<f64>) -> P,
+) -> (Vec<f64>, Vec<P>) {
+    let half = (hi - lo) / (2.0 * f64::from(spans));
+    let mut knots = vec![lo; 3];
+    let mut poles = Vec::new();
+    for span in 0..spans {
+        let start = lo + 2.0 * half * f64::from(span);
+        poles.push(pole(start, None));
+        poles.push(pole(start + half, Some(half.cos())));
+        if span + 1 < spans {
+            knots.extend([start + 2.0 * half; 2]);
+        }
+    }
+    poles.push(pole(hi, None));
+    knots.extend([hi; 3]);
+    (knots, poles)
+}
+
+/// An object's rendering attributes with one material and, where
+/// `mapping_minor` is stated, one mapping reference with an optional channel.
+/// Each minor is the version minor of one nested chunk.
+pub(crate) fn object_rendering_with_minors(
+    outer_minor: i32,
+    material_minor: i32,
+    mapping_minor: Option<i32>,
+    channel_minor: Option<i32>,
+) -> Vec<u8> {
+    let chunk = |minor, body: &[u8]| {
+        test_dump::anonymous_chunk(crate::chunks::ArchiveVersion::V8, minor, body)
+    };
+    let mut material_body = vec![0; 32];
+    material_body.extend(0_i32.to_le_bytes());
+
+    let mut mapping_body = vec![0; 16];
+    mapping_body.extend(i32::from(channel_minor.is_some()).to_le_bytes());
+    if let Some(channel_minor) = channel_minor {
+        let mut channel_body = 7_i32.to_le_bytes().to_vec();
+        channel_body.extend([0; 16]);
+        if channel_minor >= 1 {
+            channel_body.extend((0..16).flat_map(|value| f64::from(value).to_le_bytes()));
+        }
+        mapping_body.extend(chunk(channel_minor, &channel_body));
+    }
+
+    let mut body = 1_i32.to_le_bytes().to_vec();
+    body.extend(chunk(material_minor, &material_body));
+    body.extend(i32::from(mapping_minor.is_some()).to_le_bytes());
+    if let Some(mapping_minor) = mapping_minor {
+        body.extend(chunk(mapping_minor, &mapping_body));
+    }
+    chunk(outer_minor, &body)
 }

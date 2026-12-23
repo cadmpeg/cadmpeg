@@ -413,6 +413,22 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save an older document with a user-defined pattern of two features, then a copy with a third feature in the pattern. Save a mirror of one feature, then a copy that mirrors two features, and a copy with only the mirror plane changed. Compare the group objects.
 
+### DR-4389A. Smart pattern groups
+
+**Question.** How does a smart pattern group store more than one seed, what do the two words after each occurrence name state, and which fields hold the counts, the spacing and the directions?
+
+**Known.** Section 8.3 states the occurrence entries, the seed and the result list of a group with one seed. The decoder uses them only to find the copies that the group made. The group itself stays unresolved with `feature.pattern-unread`.
+
+**Need.** A smart rectangular pattern of one cutout, then a copy with a second cutout in the pattern, a copy with one suppressed occurrence, and copies with only a count or only a spacing changed. Compare the group objects and their result groups.
+
+### DR-4389B. Parts of an owner that no navigator section names
+
+**Question.** Is a part that a `CLSID_JMPartOwner` object with the name `PROCEDURE` holds a feature?
+
+**Known.** A part with the function `JMSTSMMaterialThicknessAssocFunction` can be absent from all sections of the navigator. Its predecessor slot (§4.2) names a `Double Value Object` and not a feature, and no part names it as predecessor. The owner that holds it is not the owner of a section. The decoder charges `feature.unlisted` for the part.
+
+**Need.** A sheet-metal part with a material thickness from the gage table, then a copy with only the thickness changed. Compare the owner and the part.
+
 ### DR-3811. Empty profile-side selection with several profiles
 
 **Question.** Does a null profile-side slot always mean no profile-side selection?

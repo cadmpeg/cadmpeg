@@ -3,7 +3,7 @@
 use super::*;
 use crate::feature::{PmDcFeatureEnumFamily, PmDcKernelEntityLinkPayload};
 use crate::record_identity::{Located, RecordTypeId};
-use crate::test_support::test_fixtures::{content_at, parse};
+use crate::test_support::test_fixtures::{parse, stamped_content};
 use cadmpeg_ir::ids::IdentityKey;
 
 #[test]
@@ -134,17 +134,8 @@ fn decoded_sweeps_report_native_paths_separately_from_native_controls() {
     assert_eq!(mixed[1].code, losses[0].code);
 }
 
-fn header(version: u8) -> Vec<u8> {
-    let stamps: &[i32] = match version {
-        15..=22 => &[],
-        23 => &[-1],
-        _ => &[-1, 0],
-    };
-    content_at(2, version, stamps)
-}
-
 fn section_bytes(version: u8, map: [u32; 3]) -> Vec<u8> {
-    let mut bytes = header(version);
+    let mut bytes = stamped_content(2, version, 0);
     bytes.extend_from_slice(&0x8000_0004u32.to_le_bytes());
     bytes.push(0xa5);
     for value in [5u32, 6, 7] {
@@ -159,7 +150,7 @@ fn section_bytes(version: u8, map: [u32; 3]) -> Vec<u8> {
 }
 
 fn list_bytes(version: u8, members: &[u32]) -> Vec<u8> {
-    let mut bytes = header(version);
+    let mut bytes = stamped_content(2, version, 0);
     bytes.extend_from_slice(&0x3000_0002u32.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(members.len()).expect("count").to_le_bytes());
     if !members.is_empty() {
@@ -182,7 +173,7 @@ fn located(payload: PmDcFeaturePropertyPayload, type_id: [u8; 16]) -> PmDcFeatur
     )
 }
 
-fn edited<T: Clone>(record: &Located<T>, edit: impl FnOnce(&mut T)) -> Located<T> {
+pub(super) fn edited<T: Clone>(record: &Located<T>, edit: impl FnOnce(&mut T)) -> Located<T> {
     let mut payload = (**record).clone();
     edit(&mut payload);
     Located::new(
@@ -309,14 +300,14 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
             );
         });
     }
-    let mut excessive = header(16);
+    let mut excessive = stamped_content(2, 16, 0);
     for value in [0x3000_0002u32, u32::MAX, 0, 0] {
         excessive.extend_from_slice(&value.to_le_bytes());
     }
     parse(&excessive, |ctx, source| {
         assert!(parser(ctx, source, 16).is_err());
     });
-    let mut wrong_marker = header(16);
+    let mut wrong_marker = stamped_content(2, 16, 0);
     for value in [0x3000_0007u32, 0] {
         wrong_marker.extend_from_slice(&value.to_le_bytes());
     }
@@ -335,7 +326,7 @@ fn control_dispatch_preserves_type_and_value_without_assigning_a_mode() {
         SWEEP_SCALING_TYPE,
     ] {
         let parser = crate::feature::feature_property_parser(type_id).expect("control parser");
-        let mut bytes = header(31);
+        let mut bytes = stamped_content(2, 31, 0);
         bytes.extend_from_slice(&i16::MIN.to_le_bytes());
         bytes.extend_from_slice(&u16::MAX.to_le_bytes());
         parse(&bytes, |ctx, source| {
@@ -498,7 +489,7 @@ fn surface_loft_class_is_its_own_family_and_refuses_solid_admission() {
 }
 
 fn mapped_point_bytes(version: u8, curve: u32, endpoint: f64) -> Vec<u8> {
-    let mut bytes = header(version);
+    let mut bytes = stamped_content(2, version, 0);
     bytes.extend_from_slice(&curve.to_le_bytes());
     bytes.extend_from_slice(&endpoint.to_le_bytes());
     bytes

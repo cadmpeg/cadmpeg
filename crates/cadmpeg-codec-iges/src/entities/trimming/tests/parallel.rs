@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::ResourceDimension;
@@ -19,34 +20,34 @@ fn multi_trimmed_planar_faces_file(face_count: usize) -> Vec<u8> {
         let plane_seq = base * 2 + 1;
         let ring_seq = (base + 1) * 2 + 1;
         let onsurf_seq = (base + 2) * 2 + 1;
-        entities.push(OwnedTestEntity {
-            entity_type: 108,
-            form: 0,
-            label: format!("PL{i}"),
-            status: "00010000",
-            parameters: "108,0,0,1,0,0,0,0,0,0;".into(),
-        });
-        entities.push(OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: format!("RG{i}"),
-            status: "00010000",
-            parameters: ring.clone(),
-        });
-        entities.push(OwnedTestEntity {
-            entity_type: 142,
-            form: 0,
-            label: format!("OS{i}"),
-            status: "00010000",
-            parameters: format!("142,0,{plane_seq},0,{ring_seq},2;"),
-        });
-        entities.push(OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: format!("TR{i}"),
-            status: "00000000",
-            parameters: format!("144,{plane_seq},1,0,{onsurf_seq};"),
-        });
+        entities.push(OwnedTestEntity::new(
+            108,
+            0,
+            format!("PL{i}"),
+            "00010000",
+            "108,0,0,1,0,0,0,0,0,0;",
+        ));
+        entities.push(OwnedTestEntity::new(
+            126,
+            0,
+            format!("RG{i}"),
+            "00010000",
+            ring.clone(),
+        ));
+        entities.push(OwnedTestEntity::new(
+            142,
+            0,
+            format!("OS{i}"),
+            "00010000",
+            format!("142,0,{plane_seq},0,{ring_seq},2;"),
+        ));
+        entities.push(OwnedTestEntity::new(
+            144,
+            0,
+            format!("TR{i}"),
+            "00000000",
+            format!("144,{plane_seq},1,0,{onsurf_seq};"),
+        ));
     }
     owned_test_file(&entities)
 }
@@ -56,9 +57,7 @@ fn trimmed_parallel_staging_matches_serial_and_refuses_deterministically() {
     let face_count = 36;
     let bytes = multi_trimmed_planar_faces_file(face_count);
 
-    let full = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let full = decode(bytes.clone());
     assert_eq!(full.ir().geometry.faces.len(), face_count);
     assert!(
         full.report().losses.is_empty(),

@@ -34,8 +34,8 @@ use crate::decode::surfaces::prototypes::unique_surface_prototype_associations;
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::loss::CreoLossCode;
 use crate::scalar;
-use crate::vecmath::dot;
 use crate::vecmath::normalize;
+use crate::vecmath::{dot, points_agree_within};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -1175,15 +1175,12 @@ const EPS_SAMPLE_POINT: f64 = 1.0e-9;
 const EPS_SAMPLE_PARAMETER: f64 = 1.0e-9;
 const EPS_SAMPLE_ANGLE: f64 = 1.0e-9;
 
+fn finite_points_agree(left: [f64; 3], right: [f64; 3], tolerance: f64) -> bool {
+    left.into_iter().chain(right).all(f64::is_finite) && points_agree_within(left, right, tolerance)
+}
+
 fn points_agree(left: [f64; 3], right: [f64; 3]) -> bool {
-    let scale = left
-        .into_iter()
-        .chain(right)
-        .map(f64::abs)
-        .fold(1., f64::max);
-    left.into_iter()
-        .zip(right)
-        .all(|(a, b)| a.is_finite() && b.is_finite() && (a - b).abs() <= EPS_SAMPLE_POINT * scale)
+    finite_points_agree(left, right, EPS_SAMPLE_POINT)
 }
 
 fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
@@ -1248,7 +1245,7 @@ fn paired_points(
             };
             *output = [mapped.get().x, mapped.get().y, mapped.get().z];
         }
-        if !angular_sample_points_agree(pair[0], pair[1]) {
+        if !finite_points_agree(pair[0], pair[1], EPS_ANGULAR_SAMPLE_POINT) {
             return Ok(None);
         }
         *point = pair[0];
@@ -1257,17 +1254,6 @@ fn paired_points(
 }
 
 const EPS_ANGULAR_SAMPLE_POINT: f64 = 1.0e-5;
-
-fn angular_sample_points_agree(left: [f64; 3], right: [f64; 3]) -> bool {
-    let scale = left
-        .into_iter()
-        .chain(right)
-        .map(f64::abs)
-        .fold(1., f64::max);
-    left.into_iter().zip(right).all(|(a, b)| {
-        a.is_finite() && b.is_finite() && (a - b).abs() <= EPS_ANGULAR_SAMPLE_POINT * scale
-    })
-}
 
 fn admit_angular_chart_pair(
     ctx: &DecodeContext<'_>,

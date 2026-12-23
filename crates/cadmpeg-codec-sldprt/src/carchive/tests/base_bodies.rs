@@ -1,10 +1,16 @@
 //! Imported base bodies: the body head, the trailer, and the atom records.
 
-use super::super::reader::Reader;
+use super::super::reader::BaseBody;
 use super::super::Status;
+use super::super::Walk;
 use super::features::feature_head;
-use super::{cstring, stream, walk_with_known};
+use super::{stream, walk_with_known};
+use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::NODE_NAME;
+use crate::test_support::cstring;
+use crate::test_support::history::history;
+use crate::test_support::records::history_feature;
+use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::{BTreeMap, HashMap};
 
@@ -87,11 +93,16 @@ fn base_body_tail_bytes(trailer: bool) -> Vec<u8> {
     tail
 }
 
+/// Walks `bytes` at version 17000 with the node name and mark record classes known.
+fn walk_marked(bytes: &[u8]) -> Walk {
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
+    walk_with_known(bytes, &known, 17000)
+}
+
 #[test]
 fn base_body_head_values_survive_the_walk() {
     let bytes = base_body_stream(false);
-    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known, 17000);
+    let walk = walk_marked(&bytes);
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.base_bodies.len(), 1);
     let body = &walk.base_bodies[0];
@@ -106,8 +117,7 @@ fn base_body_head_values_survive_the_walk() {
 #[test]
 fn base_body_trailer_values_survive_the_walk() {
     let bytes = base_body_stream(true);
-    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known, 17000);
+    let walk = walk_marked(&bytes);
     assert_eq!(walk.status, Status::End);
     let body = &walk.base_bodies[0];
     assert_eq!(body.properties["BaseBodyTrailerText"], "");
@@ -118,8 +128,7 @@ fn base_body_trailer_values_survive_the_walk() {
 #[test]
 fn base_body_head_list_values_survive_the_walk() {
     let bytes = base_body_stream_with_values(false, &[17, 19]);
-    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known, 17000);
+    let walk = walk_marked(&bytes);
     assert_eq!(walk.status, Status::End);
     let body = &walk.base_bodies[0];
     assert_eq!(body.properties["BaseBodyHead_m"], "2");
@@ -159,8 +168,7 @@ fn a_base_body_can_write_64_zero_bytes_in_place_of_its_mark_record() {
 fn a_complete_body_head_survives_an_incomplete_trailer() {
     let mut bytes = base_body_stream(true);
     bytes.truncate(bytes.len() - 2);
-    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known, 17000);
+    let walk = walk_marked(&bytes);
     assert!(matches!(walk.status, Status::Stop(_)));
     assert_eq!(walk.base_bodies.len(), 1);
     let body = &walk.base_bodies[0];
@@ -173,17 +181,20 @@ fn imported_name_offset() -> usize {
     stream(0, &[]).len() + crate::layout::mfc_new_class_header::LEN + "moBaseBody_c".len()
 }
 
+/// Recovers the imported base body that `name` heads in `bytes`.
+fn recover_imported(bytes: &[u8], name: &str, version: Option<u32>) -> Option<BaseBody> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    super::super::recover_base_body(&ctx, bytes, imported_name_offset(), name, version)
+        .unwrap()
+        .body
+}
+
 #[test]
 fn a_standalone_imported_head_uses_its_named_field_classes() {
     let bytes = base_body_stream(true);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let body =
-        super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
-            .unwrap()
-            .body
-            .unwrap();
+    let body = recover_imported(&bytes, "Base", Some(17000)).unwrap();
     assert!(body.assumed);
     assert_eq!(body.name, "Base");
     assert_eq!(body.properties["BaseBodyHead_h"], "1");
@@ -194,14 +205,7 @@ fn a_standalone_imported_head_uses_its_named_field_classes() {
 #[test]
 fn a_standalone_imported_head_keeps_fields_before_an_unread_mark() {
     let bytes = base_body_stream_with_parts(false, &[], false);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let body =
-        super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
-            .unwrap()
-            .body
-            .unwrap();
+    let body = recover_imported(&bytes, "Base", Some(17000)).unwrap();
     assert!(body.assumed);
     assert_eq!(body.properties["BaseBodyHead_h"], "1");
     assert!(!body.properties.contains_key("BaseBodyTrailerWord"));
@@ -210,19 +214,7 @@ fn a_standalone_imported_head_keeps_fields_before_an_unread_mark() {
 #[test]
 fn a_standalone_imported_head_does_not_bind_another_name() {
     let bytes = base_body_stream(true);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    assert!(super::super::recover_base_body(
-        &ctx,
-        &bytes,
-        imported_name_offset(),
-        "Other",
-        Some(17000)
-    )
-    .unwrap()
-    .body
-    .is_none());
+    assert!(recover_imported(&bytes, "Other", Some(17000)).is_none());
 }
 
 fn short_base_body_stream(mark: bool) -> Vec<u8> {
@@ -254,14 +246,7 @@ fn short_base_body_stream(mark: bool) -> Vec<u8> {
 #[test]
 fn a_short_block_tail_locates_a_checked_imported_head() {
     let bytes = short_base_body_stream(true);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let body =
-        super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
-            .unwrap()
-            .body
-            .unwrap();
+    let body = recover_imported(&bytes, "Base", Some(17000)).unwrap();
     assert!(body.assumed);
     assert_eq!(body.properties["BaseBodyHead_M_0"], "17");
     assert_eq!(body.properties["BaseBodyHead_M_1"], "19");
@@ -271,14 +256,7 @@ fn a_short_block_tail_locates_a_checked_imported_head() {
 #[test]
 fn a_short_block_tail_keeps_a_head_before_an_unread_mark() {
     let bytes = short_base_body_stream(false);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let body =
-        super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", Some(17000))
-            .unwrap()
-            .body
-            .unwrap();
+    let body = recover_imported(&bytes, "Base", Some(17000)).unwrap();
     assert_eq!(body.properties["BaseBodyHead_m"], "2");
     assert!(!body.properties.contains_key("BaseBodyTrailerWord"));
 }
@@ -289,18 +267,7 @@ fn a_short_block_tail_whose_marker_opens_with_byte_one_locates_the_head() {
     let marker = imported_name_offset() + 2 + cstring("Base").len() + 19;
     for (flag, read) in [(1, true), (2, false)] {
         bytes[marker] = flag;
-        let arena = DecodeArena::new();
-        let (ctx, _root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-        let body = super::super::recover_base_body(
-            &ctx,
-            &bytes,
-            imported_name_offset(),
-            "Base",
-            Some(17000),
-        )
-        .unwrap()
-        .body;
+        let body = recover_imported(&bytes, "Base", Some(17000));
         assert_eq!(
             body.map(|body| body.properties["BaseBodyHead_M_1"].clone()),
             read.then(|| "19".to_owned()),
@@ -316,19 +283,7 @@ fn a_short_block_tail_requires_its_two_field() {
     let mut bytes = short_base_body_stream(true);
     let marker = imported_name_offset() + 2 + cstring("Base").len() + 19;
     bytes[marker + short::TWO..marker + short::TWO + 2].copy_from_slice(&3_u16.to_le_bytes());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    assert!(super::super::recover_base_body(
-        &ctx,
-        &bytes,
-        imported_name_offset(),
-        "Base",
-        Some(17000)
-    )
-    .unwrap()
-    .body
-    .is_none());
+    assert!(recover_imported(&bytes, "Base", Some(17000)).is_none());
 }
 
 #[test]
@@ -383,13 +338,7 @@ fn compact_base_body_stream(mark: bool) -> Vec<u8> {
 #[test]
 fn compact_imported_heads_retain_inline_atom_regions() {
     let bytes = compact_base_body_stream(true);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let body = super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", None)
-        .unwrap()
-        .body
-        .unwrap();
+    let body = recover_imported(&bytes, "Base", None).unwrap();
     assert!(body.assumed);
     assert!(!body.tail_unread);
     assert_eq!(body.properties["BaseBodyHead_N_Atom_Class_0"], "moAtom_c");
@@ -412,13 +361,7 @@ fn compact_imported_heads_retain_inline_atom_regions() {
 #[test]
 fn compact_imported_heads_keep_fields_before_an_unread_tail() {
     let bytes = compact_base_body_stream(false);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let body = super::super::recover_base_body(&ctx, &bytes, imported_name_offset(), "Base", None)
-        .unwrap()
-        .body
-        .unwrap();
+    let body = recover_imported(&bytes, "Base", None).unwrap();
     assert!(body.tail_unread);
     assert_eq!(body.properties["BaseBodyHead_M_0"], "17");
 }
@@ -436,17 +379,15 @@ fn a_standard_atom_keeps_its_named_header_and_data() {
     bytes.extend(cstring(""));
     let header = bytes.clone();
     bytes.extend(std::iter::repeat_n(0xa5, atom_data::LEN));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 1, Some(17000));
-    let value = super::super::rules::feature::base_body::atom(&mut reader).unwrap();
-    assert_eq!(value.get("header"), &super::super::reader::V::Bytes(header));
-    assert_eq!(
-        value.get("data"),
-        &super::super::reader::V::Bytes(vec![0xa5; atom_data::LEN])
-    );
-    assert_eq!(reader.p, bytes.len());
+    read_with_classes(&bytes, HashMap::new(), 1, Some(17000), |reader| {
+        let value = super::super::rules::feature::base_body::atom(reader).unwrap();
+        assert_eq!(value.get("header"), &super::super::reader::V::Bytes(header));
+        assert_eq!(
+            value.get("data"),
+            &super::super::reader::V::Bytes(vec![0xa5; atom_data::LEN])
+        );
+        assert_eq!(reader.p, bytes.len());
+    });
 }
 
 #[test]
@@ -455,39 +396,19 @@ fn a_compact_atom_requires_a_null_name_pointer() {
 
     let mut bytes = vec![0; atom::LEN + atom_data::LEN];
     bytes[..2].copy_from_slice(&1_u16.to_le_bytes());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 1, None);
-    reader.compact_base_body = true;
-    assert!(super::super::rules::feature::base_body::atom(&mut reader).is_err());
+    read_with_classes(&bytes, HashMap::new(), 1, None, |reader| {
+        reader.compact_base_body = true;
+        assert!(super::super::rules::feature::base_body::atom(reader).is_err());
+    });
 }
 
 fn imported_history() -> Vec<crate::records::FeatureHistory> {
-    vec![crate::records::FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![crate::records::Feature {
-            id: "base".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: None,
-            ordinal: 0,
-            name: "Base".into(),
-            kind: "Imported".into(),
-            input_class: Some("moBaseBody_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }]
+    vec![history(vec![history_feature(
+        "base",
+        "Base",
+        "Imported",
+        Some("moBaseBody_c"),
+    )])]
 }
 
 #[test]
@@ -495,7 +416,6 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
     use crate::loss::SldprtLossCode;
     use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
     use crate::resolved_features::imported;
-    use cadmpeg_core::decode::ResourceLimits;
     for limit in [1, 2] {
         let mut bytes = base_body_stream(true);
         if limit == 2 {
@@ -507,12 +427,7 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
             bytes.extend_from_slice(&[1, 0x80]);
             bytes.extend(cstring("Tail"));
         }
-        let policy = DecodePolicy {
-            limits: ResourceLimits {
-                max_recursion_depth: limit,
-                ..ResourceLimits::desktop()
-            },
-        };
+        let policy = recursion_depth_policy(limit);
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let reading = super::super::recover_base_body(
@@ -595,8 +510,7 @@ fn a_base_body_whose_block_reaches_the_stream_end_has_no_head_or_tail() {
     rest.extend_from_slice(class.as_bytes());
     rest.extend(feature_head("Base"));
     let bytes = stream(3, &rest);
-    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known, 17000);
+    let walk = walk_marked(&bytes);
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.base_bodies.len(), 1);
     let body = &walk.base_bodies[0];
@@ -608,8 +522,7 @@ fn a_base_body_whose_block_reaches_the_stream_end_has_no_head_or_tail() {
 #[test]
 fn a_base_body_whose_stream_ends_after_its_head_stops_with_an_unread_tail() {
     let bytes = base_body_stream_with_parts(false, &[], false);
-    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
-    let walk = walk_with_known(&bytes, &known, 17000);
+    let walk = walk_marked(&bytes);
     assert!(matches!(walk.status, Status::Stop(_)));
     assert_eq!(walk.base_bodies.len(), 1);
     let body = &walk.base_bodies[0];

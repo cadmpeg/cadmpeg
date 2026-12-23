@@ -163,6 +163,22 @@ pub(crate) struct BendRelief {
     pub(crate) seam_gap: NonNegativeLength,
 }
 
+/// The relief of a bend, and the radius of its transition.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BendControls {
+    pub(crate) relief: BendRelief,
+    pub(crate) transition: NonNegativeLength,
+}
+
+/// A plate that stores no attachment selection, named by the bend that joins
+/// it to the sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UnattachedPlate {
+    pub(crate) plate: FeatureId,
+    /// The attachment control that the plate and the bend share.
+    pub(crate) attachment: String,
+}
+
 /// The bend between an attached plate and the sheet it attaches to.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Bend {

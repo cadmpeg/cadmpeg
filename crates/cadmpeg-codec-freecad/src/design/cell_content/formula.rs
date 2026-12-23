@@ -441,8 +441,8 @@ fn binary(
                 Operator::Add | Operator::Subtract => {
                     quantity((left_quantity == right_quantity).then_some(left_quantity))
                 }
-                Operator::Multiply => quantity(combine(left_quantity, right_quantity, 1)),
-                Operator::Divide => quantity(combine(left_quantity, right_quantity, -1)),
+                Operator::Multiply => quantity(left_quantity.combined(right_quantity, 1)),
+                Operator::Divide => quantity(left_quantity.combined(right_quantity, -1)),
                 Operator::Remainder => quantity(
                     (left.python == Python::Object || right.python != Python::Object)
                         .then_some(left_quantity),
@@ -531,16 +531,6 @@ fn power(base: Quantity, exponent: Quantity, value: Option<f64>) -> Kind {
     value
         .and_then(|value| scaled(base, value))
         .map_or(Kind::Unknown, Kind::Quantity)
-}
-
-fn combine(left: Quantity, right: Quantity, sign: i8) -> Option<Quantity> {
-    let one = |left: i8, right: i8| left.checked_add(right.checked_mul(sign)?);
-    Some(Quantity::of(
-        one(left.length, right.length)?,
-        one(left.mass, right.mass)?,
-        one(left.angle, right.angle)?,
-        one(left.time, right.time)?,
-    ))
 }
 
 /// Each exponent of `quantity` times `factor`, where each product is an

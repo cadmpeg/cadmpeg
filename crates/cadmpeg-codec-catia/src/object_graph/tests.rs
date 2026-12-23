@@ -54,18 +54,9 @@ fn payload_field_retained_limit_refuses_json_record() {
     };
     let arena_name = "payload_fields";
     let json_len = json::to_vec(&record).expect("field JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(&record))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
     crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(&record))
-            .expect("store the native arena");
+        crate::test_support::store_record(ctx, arena_name, &record);
     });
 }
 use crate::test_support::test_object_graph::{
@@ -87,6 +78,35 @@ fn owner_ref(record: &ObjectRecord) -> Option<u32> {
     match record.roles().owner {
         Some(HeadOwner::Entity(value)) => Some(value),
         Some(HeadOwner::UnassignedLiteral(_)) | None => None,
+    }
+}
+
+/// Parses one object record per head, each with an empty payload.
+#[track_caller]
+fn parse_heads(heads: &[&[u8]]) -> super::ObjectGraph {
+    let records: Vec<_> = heads
+        .iter()
+        .map(|head| object_graph_record(head, &[0xfe]))
+        .collect();
+    parse(&object_graph_from_records(&records)).expect("retained object heads")
+}
+
+/// Parses one separator record of `kind` that holds `payload`.
+#[track_caller]
+fn parse_payload(kind: u8, payload: &[u8]) -> super::ObjectGraph {
+    let head = separator_head(0x04, kind, 1, None);
+    let records = [object_graph_record(&head, payload)];
+    parse(&object_graph_from_records(&records)).expect("retained object payload")
+}
+
+/// Asserts that no owner, class or storage role is read from any of `heads`.
+#[track_caller]
+fn assert_heads_have_no_roles(heads: &[&[u8]]) {
+    for &head in heads {
+        let graph = parse_heads(&[head]);
+        assert_eq!(owner_ref(&graph.records[0]), None, "{head:?}");
+        assert_eq!(graph.records[0].roles().class_ref, None, "{head:?}");
+        assert_eq!(graph.records[0].roles().storage_ref, None, "{head:?}");
     }
 }
 
@@ -249,13 +269,7 @@ fn object_graph_payload_reads_tagged_fixed_width_references() {
 
 #[test]
 fn empty_object_list_leaves_the_next_field_to_the_payload() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(
-            &separator_head(0x04, 0xa1, 1, None),
-            &[0x3b, 0x81, 0x32, 2, 0, 0, 0, 0xfe],
-        ),
-        object_graph_record(&separator_head(0x04, 0xa1, 2, None), &[0xfe]),
-    ]);
+    let bytes = two_records_with_first_payload(&[0x3b, 0x81, 0x32, 2, 0, 0, 0, 0xfe]);
     let native = crate::native::CatiaNative::decode(&bytes);
 
     assert!(matches!(
@@ -288,11 +302,7 @@ fn outer_object_graph_requires_a_stored_head_lead() {
 
 #[test]
 fn outer_object_graph_accepts_one_length_closed_record() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa1, 1, None),
-        &[0xfe],
-    )]);
-    let graph = parse(&bytes).expect("one-record object graph");
+    let graph = parse_payload(0xa1, &[0xfe]);
 
     assert_eq!(graph.records.len(), 1);
     assert_eq!(owner_ref(&graph.records[0]), Some(1));
@@ -393,14 +403,13 @@ fn paired_entity_table_admits_an_opaque_childless_object_record() {
 
 #[test]
 fn object_graph_payload_lists_keep_persistent_identities() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa1, 1, None),
+    let graph = parse_payload(
+        0xa1,
         &[
             0x3b, 0x83, 0x81, 0xd7, 0xc2, 0x80, 0x78, 0x56, 0x34, 0x12, 0x84, 0x80, 0x21, 0x43,
             0x65, 0x07, 0xfe,
         ],
-    )]);
-    let graph = parse(&bytes).expect("list of keyed members");
+    );
 
     assert!(matches!(
         graph.records[0].payload().fields.as_slice(),
@@ -435,11 +444,7 @@ fn object_graph_payload_lists_keep_persistent_identities() {
 
 #[test]
 fn object_graph_payload_preserves_nonterminal_fe_atoms() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa1, 1, None),
-        &[0x85, 0x81, 0xfe, 0x81, 0xfe],
-    )]);
-    let graph = parse(&bytes).expect("interior FE atom");
+    let graph = parse_payload(0xa1, &[0x85, 0x81, 0xfe, 0x81, 0xfe]);
 
     assert!(matches!(
         graph.records[0].payload().fields.as_slice(),
@@ -457,11 +462,7 @@ fn object_graph_payload_preserves_nonterminal_fe_atoms() {
 
 #[test]
 fn list_tag_without_a_member_run_is_an_atom() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa1, 1, None),
-        &[0x3b, 0x82, 0xfe, 0x85, 0xfe],
-    )]);
-    let graph = parse(&bytes).expect("list tag before an interior FE");
+    let graph = parse_payload(0xa1, &[0x3b, 0x82, 0xfe, 0x85, 0xfe]);
 
     assert!(matches!(
         graph.records[0].payload().fields.as_slice(),
@@ -511,11 +512,7 @@ fn outer_object_graph_keeps_adjacent_compact_head_references_separate() {
 
 #[test]
 fn outer_object_graph_does_not_slide_head_roles_across_null_handles() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0xa3, 0x83, 0xff, 0xff, 0xff, 0xff, 0x83],
-        &[0xfe],
-    )]);
-    let graph = parse(&bytes).expect("null-interrupted object head");
+    let graph = parse_heads(&[&[0x04, 0x01, 0xa3, 0x83, 0xff, 0xff, 0xff, 0xff, 0x83]]);
     let record = &graph.records[0];
 
     assert_eq!(owner_ref(record), Some(2));
@@ -529,11 +526,7 @@ fn outer_object_graph_does_not_slide_head_roles_across_null_handles() {
 
 #[test]
 fn outer_object_graph_does_not_promote_unassigned_head_bytes() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0xe5, 0xff, 0xff, 0xff, 0xe4],
-        &[0xfe],
-    )]);
-    let graph = parse(&bytes).expect("literal head bytes");
+    let graph = parse_heads(&[&[0x04, 0x01, 0xe5, 0xff, 0xff, 0xff, 0xe4]]);
 
     assert_eq!(owner_ref(&graph.records[0]), None);
     assert_eq!(graph.records[0].roles().class_ref, None);
@@ -552,9 +545,7 @@ fn outer_object_graph_does_not_promote_unassigned_head_bytes() {
 
 #[test]
 fn outer_object_graph_requires_the_head_separator_for_relations() {
-    let bytes =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x82, 0x83, 0x84], &[0xfe])]);
-    let graph = parse(&bytes).expect("retained malformed head");
+    let graph = parse_heads(&[&[0x04, 0x82, 0x83, 0x84]]);
 
     assert_eq!(owner_ref(&graph.records[0]), None);
     assert_eq!(graph.records[0].roles().class_ref, None);
@@ -567,12 +558,11 @@ fn outer_object_graph_requires_the_head_separator_for_relations() {
 
 #[test]
 fn outer_object_graph_reads_compact_owner_and_field_roles() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x02, 0x82], &[0xfe]),
-        object_graph_record(&[0x12, 0x82, 0x83], &[0xfe]),
-        object_graph_record(&[0x52, 0x82, 0x83, 0x84], &[0xfe]),
+    let graph = parse_heads(&[
+        &[0x02, 0x82],
+        &[0x12, 0x82, 0x83],
+        &[0x52, 0x82, 0x83, 0x84],
     ]);
-    let graph = parse(&bytes).expect("compact heads");
 
     assert_eq!(owner_ref(&graph.records[0]), Some(2));
     assert_eq!(graph.records[0].roles().class_ref, None);
@@ -586,11 +576,10 @@ fn outer_object_graph_reads_compact_owner_and_field_roles() {
 
 #[test]
 fn outer_object_graph_reads_extended_compact_owner_roles() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x12, 0x82, 0x80, 0x83, 0, 0], &[0xfe]),
-        object_graph_record(&[0x12, 0x82, 0x80, 0xe8, 0x16, 0, 0], &[0xfe]),
+    let graph = parse_heads(&[
+        &[0x12, 0x82, 0x80, 0x83, 0, 0],
+        &[0x12, 0x82, 0x80, 0xe8, 0x16, 0, 0],
     ]);
-    let graph = parse(&bytes).expect("extended compact heads");
 
     for record in &graph.records {
         assert_eq!(owner_ref(record), Some(2));
@@ -601,30 +590,19 @@ fn outer_object_graph_reads_extended_compact_owner_roles() {
 
 #[test]
 fn outer_object_graph_rejects_incomplete_extended_compact_owner_framing() {
-    for head in [
-        &[0x12, 0x82, 0x80, 0x83, 0][..],
-        &[0x12, 0x82, 0x80, 0x83, 0, 1][..],
-        &[0x12, 0x80, 0x80, 0x83, 0, 0][..],
-    ] {
-        let bytes = object_graph_from_records(&[object_graph_record(head, &[0xfe])]);
-        let graph = parse(&bytes).expect("retained compact head");
-
-        assert_eq!(owner_ref(&graph.records[0]), None);
-        assert_eq!(graph.records[0].roles().class_ref, None);
-        assert_eq!(graph.records[0].roles().storage_ref, None);
-    }
+    assert_heads_have_no_roles(&[
+        &[0x12, 0x82, 0x80, 0x83, 0],
+        &[0x12, 0x82, 0x80, 0x83, 0, 1],
+        &[0x12, 0x80, 0x80, 0x83, 0, 0],
+    ]);
 }
 
 #[test]
 fn outer_object_graph_reads_extended_class_storage_owner_roles() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(
-            &[0x16, 0x94, 0x80, 0x95, 22, 0, 0, 0x80, 0x96, 0, 0],
-            &[0xfe],
-        ),
-        object_graph_record(&[0x16, 0x94, 0x80, 0x95, 0, 0, 0x80, 17, 28, 0, 0], &[0xfe]),
+    let graph = parse_heads(&[
+        &[0x16, 0x94, 0x80, 0x95, 22, 0, 0, 0x80, 0x96, 0, 0],
+        &[0x16, 0x94, 0x80, 0x95, 0, 0, 0x80, 17, 28, 0, 0],
     ]);
-    let graph = parse(&bytes).expect("extended compact heads");
 
     for record in &graph.records {
         assert_eq!(record.roles().class_ref, Some(20));
@@ -635,11 +613,10 @@ fn outer_object_graph_reads_extended_class_storage_owner_roles() {
 
 #[test]
 fn outer_object_graph_reads_short_extended_class_storage_owner_roles() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x16, 0x94, 0x95, 0x80, 0x96, 20, 0, 0], &[0xfe]),
-        object_graph_record(&[0x16, 0x94, 0x95, 0x80, 17, 21, 0, 0], &[0xfe]),
+    let graph = parse_heads(&[
+        &[0x16, 0x94, 0x95, 0x80, 0x96, 20, 0, 0],
+        &[0x16, 0x94, 0x95, 0x80, 17, 21, 0, 0],
     ]);
-    let graph = parse(&bytes).expect("short extended compact heads");
 
     for record in &graph.records {
         assert_eq!(record.roles().class_ref, Some(20));
@@ -650,12 +627,11 @@ fn outer_object_graph_reads_short_extended_class_storage_owner_roles() {
 
 #[test]
 fn outer_object_graph_reads_reference_terminated_class_storage_owner_roles() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x16, 0x94, 0x96, 0x80, 0x97, 0, 0], &[0xfe]),
-        object_graph_record(&[0x16, 0x94, 0x80, 0x96, 23, 0, 0, 0xd2, 0x2b], &[0xfe]),
-        object_graph_record(&[0x16, 0x94, 0x80, 123, 21, 0, 0, 0xd2, 0x2b], &[0xfe]),
+    let graph = parse_heads(&[
+        &[0x16, 0x94, 0x96, 0x80, 0x97, 0, 0],
+        &[0x16, 0x94, 0x80, 0x96, 23, 0, 0, 0xd2, 0x2b],
+        &[0x16, 0x94, 0x80, 123, 21, 0, 0, 0xd2, 0x2b],
     ]);
-    let graph = parse(&bytes).expect("reference-terminated compact heads");
 
     for record in &graph.records {
         assert_eq!(record.roles().class_ref, Some(20));
@@ -677,54 +653,30 @@ fn outer_object_graph_reads_reference_terminated_class_storage_owner_roles() {
 
 #[test]
 fn outer_object_graph_rejects_partial_reference_terminated_roles() {
-    for head in [
-        &[0x16, 0x94, 0x80, 0x96, 23, 0, 0][..],
-        &[0x16, 0x94, 0x80, 0x96, 22, 0, 0, 0x97][..],
-        &[0x16, 0x94, 0x80, 0x96, 23, 0, 0, 97][..],
-        &[0x16, 0x94, 0x80, 0x80, 0x97, 0, 0][..],
-    ] {
-        let bytes = object_graph_from_records(&[object_graph_record(head, &[0xfe])]);
-        let graph = parse(&bytes).expect("retained compact head");
-
-        assert_eq!(graph.records[0].roles().class_ref, None);
-        assert_eq!(graph.records[0].roles().storage_ref, None);
-        assert_eq!(owner_ref(&graph.records[0]), None);
-    }
+    assert_heads_have_no_roles(&[
+        &[0x16, 0x94, 0x80, 0x96, 23, 0, 0],
+        &[0x16, 0x94, 0x80, 0x96, 22, 0, 0, 0x97],
+        &[0x16, 0x94, 0x80, 0x96, 23, 0, 0, 97],
+        &[0x16, 0x94, 0x80, 0x80, 0x97, 0, 0],
+    ]);
 }
 
 #[test]
 fn outer_object_graph_rejects_partial_short_extended_class_storage_owner_roles() {
-    for head in [
-        &[0x16, 0x94, 0x95, 0x80, 0x96, 20, 0][..],
-        &[0x16, 0x94, 0x95, 0x80, 0x96, 20, 0, 1][..],
-        &[0x16, 0x94, 0x80, 0x80, 0x96, 20, 0, 0][..],
-    ] {
-        let bytes = object_graph_from_records(&[object_graph_record(head, &[0xfe])]);
-        let graph = parse(&bytes).expect("retained compact head");
-
-        assert_eq!(graph.records[0].roles().class_ref, None);
-        assert_eq!(graph.records[0].roles().storage_ref, None);
-        assert_eq!(owner_ref(&graph.records[0]), None);
-    }
+    assert_heads_have_no_roles(&[
+        &[0x16, 0x94, 0x95, 0x80, 0x96, 20, 0],
+        &[0x16, 0x94, 0x95, 0x80, 0x96, 20, 0, 1],
+        &[0x16, 0x94, 0x80, 0x80, 0x96, 20, 0, 0],
+    ]);
 }
 
 #[test]
 fn outer_object_graph_reads_two_block_extended_class_storage_owner_roles() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(
-            &[0x16, 0x94, 0x80, 0x95, 23, 0, 0, 0x80, 0x96, 25, 0, 0],
-            &[0xfe],
-        ),
-        object_graph_record(
-            &[0x16, 0x94, 0x80, 95, 23, 0, 0, 0x80, 0x96, 25, 0, 0],
-            &[0xfe],
-        ),
-        object_graph_record(
-            &[0x16, 0x94, 0x80, 1, 23, 0, 0, 0x80, 0x96, 25, 0, 0],
-            &[0xfe],
-        ),
+    let graph = parse_heads(&[
+        &[0x16, 0x94, 0x80, 0x95, 23, 0, 0, 0x80, 0x96, 25, 0, 0],
+        &[0x16, 0x94, 0x80, 95, 23, 0, 0, 0x80, 0x96, 25, 0, 0],
+        &[0x16, 0x94, 0x80, 1, 23, 0, 0, 0x80, 0x96, 25, 0, 0],
     ]);
-    let graph = parse(&bytes).expect("two-block extended compact heads");
 
     assert_eq!(owner_ref(&graph.records[0]), Some(21));
     for record in &graph.records {
@@ -737,11 +689,7 @@ fn outer_object_graph_reads_two_block_extended_class_storage_owner_roles() {
 
 #[test]
 fn outer_object_graph_retains_roles_before_a_literal_short_extended_owner() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x16, 0x94, 0x80, 66, 23, 0, 0, 0x80, 0x97, 0, 0],
-        &[0xfe],
-    )]);
-    let graph = parse(&bytes).expect("literal-owner extended head");
+    let graph = parse_heads(&[&[0x16, 0x94, 0x80, 66, 23, 0, 0, 0x80, 0x97, 0, 0]]);
     let record = &graph.records[0];
 
     assert_eq!(record.roles().class_ref, Some(20));
@@ -758,43 +706,25 @@ fn outer_object_graph_retains_roles_before_a_literal_short_extended_owner() {
 
 #[test]
 fn outer_object_graph_rejects_partial_two_block_extended_roles() {
-    for head in [
-        &[0x16, 0x94, 0x80, 0x95, 23, 0, 0, 0x80, 0x96, 25, 0][..],
-        &[0x16, 0x94, 0x80, 0x95, 24, 0, 0, 0x80, 0x96, 25, 0, 0][..],
-        &[0x16, 0x94, 0x80, 0x95, 23, 0, 0, 0x80, 0x96, 26, 0, 0][..],
-    ] {
-        let bytes = object_graph_from_records(&[object_graph_record(head, &[0xfe])]);
-        let graph = parse(&bytes).expect("retained compact head");
-
-        assert_eq!(graph.records[0].roles().class_ref, None);
-        assert_eq!(graph.records[0].roles().storage_ref, None);
-        assert_eq!(owner_ref(&graph.records[0]), None);
-    }
+    assert_heads_have_no_roles(&[
+        &[0x16, 0x94, 0x80, 0x95, 23, 0, 0, 0x80, 0x96, 25, 0],
+        &[0x16, 0x94, 0x80, 0x95, 24, 0, 0, 0x80, 0x96, 25, 0, 0],
+        &[0x16, 0x94, 0x80, 0x95, 23, 0, 0, 0x80, 0x96, 26, 0, 0],
+    ]);
 }
 
 #[test]
 fn outer_object_graph_rejects_partial_extended_class_storage_owner_roles() {
-    for head in [
-        &[0x16, 0x94, 0x80, 0x95, 22, 0, 1, 0x80, 0x96, 0, 0][..],
-        &[0x16, 0x94, 0x80, 0x95, 0, 0, 0x80, 17, 29, 0, 0][..],
-        &[0x16, 0x94, 0x80, 0x80, 22, 0, 0, 0x80, 0x96, 0, 0][..],
-    ] {
-        let bytes = object_graph_from_records(&[object_graph_record(head, &[0xfe])]);
-        let graph = parse(&bytes).expect("retained compact head");
-
-        assert_eq!(graph.records[0].roles().class_ref, None);
-        assert_eq!(graph.records[0].roles().storage_ref, None);
-        assert_eq!(owner_ref(&graph.records[0]), None);
-    }
+    assert_heads_have_no_roles(&[
+        &[0x16, 0x94, 0x80, 0x95, 22, 0, 1, 0x80, 0x96, 0, 0],
+        &[0x16, 0x94, 0x80, 0x95, 0, 0, 0x80, 17, 29, 0, 0],
+        &[0x16, 0x94, 0x80, 0x80, 22, 0, 0, 0x80, 0x96, 0, 0],
+    ]);
 }
 
 #[test]
 fn outer_object_graph_reads_class_storage_owner_compact_roles() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x16, 0x92, 0xd2, 0x2b, 0xd2, 0x39],
-        &[0xfe],
-    )]);
-    let graph = parse(&bytes).expect("class-storage-owner compact head");
+    let graph = parse_heads(&[&[0x16, 0x92, 0xd2, 0x2b, 0xd2, 0x39]]);
     let record = &graph.records[0];
 
     assert_eq!(record.roles().class_ref, Some(18));
@@ -804,11 +734,7 @@ fn outer_object_graph_reads_class_storage_owner_compact_roles() {
 
 #[test]
 fn outer_object_graph_retains_class_first_roles_before_an_unassigned_slot() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x16, 0x94, 0x95, 95], &[0xfe]),
-        object_graph_record(&[0x16, 0x94, 95, 0x96], &[0xfe]),
-    ]);
-    let graph = parse(&bytes).expect("class-first compact heads");
+    let graph = parse_heads(&[&[0x16, 0x94, 0x95, 95], &[0x16, 0x94, 95, 0x96]]);
 
     assert_eq!(graph.records[0].roles().class_ref, Some(20));
     assert_eq!(graph.records[0].roles().storage_ref, Some(21));
@@ -820,27 +746,14 @@ fn outer_object_graph_retains_class_first_roles_before_an_unassigned_slot() {
 
 #[test]
 fn outer_object_graph_reads_null_lane_class_storage_owner_roles() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(
-            &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0xd2, 0x2b],
-            &[0xfe],
-        ),
-        object_graph_record(
-            &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 0x95, 0, 0],
-            &[0xfe],
-        ),
-        object_graph_record(
-            &[
-                0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 0x95, 23, 0, 0,
-            ],
-            &[0xfe],
-        ),
-        object_graph_record(
-            &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 95, 23, 0, 0],
-            &[0xfe],
-        ),
+    let graph = parse_heads(&[
+        &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0xd2, 0x2b],
+        &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 0x95, 0, 0],
+        &[
+            0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 0x95, 23, 0, 0,
+        ],
+        &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 95, 23, 0, 0],
     ]);
-    let graph = parse(&bytes).expect("null-lane compact head");
 
     for record in &graph.records {
         assert_eq!(record.roles().class_ref, Some(20));
@@ -854,11 +767,7 @@ fn outer_object_graph_reads_null_lane_class_storage_owner_roles() {
 
 #[test]
 fn outer_object_graph_reads_terminal_null_lane_roles() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x5a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0xd2, 0x2b, 0x83],
-        &[0xfe],
-    )]);
-    let graph = parse(&bytes).expect("terminal null-lane head");
+    let graph = parse_heads(&[&[0x5a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0xd2, 0x2b, 0x83]]);
     let record = &graph.records[0];
 
     assert_eq!(record.roles().class_ref, Some(20));
@@ -872,27 +781,16 @@ fn outer_object_graph_reads_terminal_null_lane_roles() {
 
 #[test]
 fn outer_object_graph_rejects_incomplete_terminal_null_lane_roles() {
-    for head in [
-        &[0x5a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0xd2, 0x2b][..],
-        &[0x5a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0xd2, 0x2b, 0x84][..],
-        &[0x5a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 0x83][..],
-    ] {
-        let bytes = object_graph_from_records(&[object_graph_record(head, &[0xfe])]);
-        let graph = parse(&bytes).expect("retained terminal null-lane head");
-
-        assert_eq!(graph.records[0].roles().class_ref, None);
-        assert_eq!(graph.records[0].roles().storage_ref, None);
-        assert_eq!(owner_ref(&graph.records[0]), None);
-    }
+    assert_heads_have_no_roles(&[
+        &[0x5a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0xd2, 0x2b],
+        &[0x5a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0xd2, 0x2b, 0x84],
+        &[0x5a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 0x83],
+    ]);
 }
 
 #[test]
 fn outer_object_graph_reads_terminal_lane_class_storage_owner_roles() {
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x56, 0x94, 0x95, 0x96, 0x83],
-        &[0xfe],
-    )]);
-    let graph = parse(&bytes).expect("terminal-lane compact head");
+    let graph = parse_heads(&[&[0x56, 0x94, 0x95, 0x96, 0x83]]);
     let record = &graph.records[0];
 
     assert_eq!(record.roles().class_ref, Some(20));
@@ -906,17 +804,10 @@ fn outer_object_graph_reads_terminal_lane_class_storage_owner_roles() {
 
 #[test]
 fn outer_object_graph_reads_extended_terminal_lane_roles() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(
-            &[0x56, 0x94, 0x80, 0x96, 22, 0, 0, 0x80, 0x97, 0, 0, 0x83],
-            &[0xfe],
-        ),
-        object_graph_record(
-            &[0x56, 0x94, 0x80, 96, 23, 0, 0, 0x80, 97, 25, 0, 0, 0x83],
-            &[0xfe],
-        ),
+    let graph = parse_heads(&[
+        &[0x56, 0x94, 0x80, 0x96, 22, 0, 0, 0x80, 0x97, 0, 0, 0x83],
+        &[0x56, 0x94, 0x80, 96, 23, 0, 0, 0x80, 97, 25, 0, 0, 0x83],
     ]);
-    let graph = parse(&bytes).expect("extended terminal-lane heads");
 
     for record in &graph.records {
         assert_eq!(record.roles().class_ref, Some(20));
@@ -928,56 +819,38 @@ fn outer_object_graph_reads_extended_terminal_lane_roles() {
 
 #[test]
 fn outer_object_graph_rejects_incomplete_terminal_lane_roles() {
-    for head in [
-        &[0x56, 0x94, 0x95, 0x96][..],
-        &[0x56, 0x94, 0x95, 0x96, 0x84][..],
-        &[0x56, 0x94, 0x95, 0x80, 0x83][..],
-        &[0x56, 0x94, 0x80, 0x96, 22, 0, 0, 0x80, 0x97, 0, 0, 0x84][..],
-    ] {
-        let bytes = object_graph_from_records(&[object_graph_record(head, &[0xfe])]);
-        let graph = parse(&bytes).expect("retained compact head");
-
-        assert_eq!(graph.records[0].roles().class_ref, None);
-        assert_eq!(graph.records[0].roles().storage_ref, None);
-        assert_eq!(owner_ref(&graph.records[0]), None);
-    }
+    assert_heads_have_no_roles(&[
+        &[0x56, 0x94, 0x95, 0x96],
+        &[0x56, 0x94, 0x95, 0x96, 0x84],
+        &[0x56, 0x94, 0x95, 0x80, 0x83],
+        &[0x56, 0x94, 0x80, 0x96, 22, 0, 0, 0x80, 0x97, 0, 0, 0x84],
+    ]);
 }
 
 #[test]
 fn outer_object_graph_rejects_incomplete_null_lane_roles() {
-    for head in [
-        &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff][..],
-        &[0x1a, 0x94, 0x80, 0, 0, 0, 0, 0xd2, 0x2b][..],
-        &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80][..],
+    assert_heads_have_no_roles(&[
+        &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff],
+        &[0x1a, 0x94, 0x80, 0, 0, 0, 0, 0xd2, 0x2b],
+        &[0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80],
         &[
             0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 0x95, 24, 0, 0,
-        ][..],
+        ],
         &[
             0x1a, 0x94, 0x80, 0xff, 0xff, 0xff, 0xff, 0x80, 0x95, 23, 0, 1,
-        ][..],
-    ] {
-        let bytes = object_graph_from_records(&[object_graph_record(head, &[0xfe])]);
-        let graph = parse(&bytes).expect("retained compact head");
-
-        assert_eq!(owner_ref(&graph.records[0]), None);
-        assert_eq!(graph.records[0].roles().class_ref, None);
-        assert_eq!(graph.records[0].roles().storage_ref, None);
-    }
+        ],
+    ]);
 }
 
 #[test]
 fn outer_object_graph_reads_extended_owner_class_storage_roles() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x52, 0x92, 0x80, 0x95, 22, 0, 0, 0x83], &[0xfe]),
-        object_graph_record(&[0x52, 0x92, 0x80, 95, 22, 0, 0, 0x83], &[0xfe]),
-        object_graph_record(&[0x52, 0x92, 0x80, 0x95, 0, 0, 0x83], &[0xfe]),
-        object_graph_record(&[0x52, 0x92, 0x80, 0x95, 0, 0, 0x80, 0x95, 0, 0], &[0xfe]),
-        object_graph_record(
-            &[0x52, 0x92, 0x80, 95, 22, 0, 0, 0x80, 95, 22, 0, 0],
-            &[0xfe],
-        ),
+    let graph = parse_heads(&[
+        &[0x52, 0x92, 0x80, 0x95, 22, 0, 0, 0x83],
+        &[0x52, 0x92, 0x80, 95, 22, 0, 0, 0x83],
+        &[0x52, 0x92, 0x80, 0x95, 0, 0, 0x83],
+        &[0x52, 0x92, 0x80, 0x95, 0, 0, 0x80, 0x95, 0, 0],
+        &[0x52, 0x92, 0x80, 95, 22, 0, 0, 0x80, 95, 22, 0, 0],
     ]);
-    let graph = parse(&bytes).expect("extended compact heads");
 
     for record in &graph.records {
         assert_eq!(owner_ref(record), Some(18));
@@ -992,19 +865,12 @@ fn outer_object_graph_reads_extended_owner_class_storage_roles() {
 
 #[test]
 fn outer_object_graph_rejects_incomplete_extended_owner_class_storage_roles() {
-    for head in [
-        &[0x52, 0x92, 0x80, 0x95, 22, 0, 0, 0x84][..],
-        &[0x52, 0x92, 0x80, 0x95, 0, 0, 0x80, 0x96, 0, 0][..],
-        &[0x52, 0x92, 0x80, 95, 22, 0, 0, 0x80, 95, 23, 0, 0][..],
-        &[0x52, 0x80, 0x80, 0x95, 22, 0, 0, 0x83][..],
-    ] {
-        let bytes = object_graph_from_records(&[object_graph_record(head, &[0xfe])]);
-        let graph = parse(&bytes).expect("retained compact head");
-
-        assert_eq!(owner_ref(&graph.records[0]), None);
-        assert_eq!(graph.records[0].roles().class_ref, None);
-        assert_eq!(graph.records[0].roles().storage_ref, None);
-    }
+    assert_heads_have_no_roles(&[
+        &[0x52, 0x92, 0x80, 0x95, 22, 0, 0, 0x84],
+        &[0x52, 0x92, 0x80, 0x95, 0, 0, 0x80, 0x96, 0, 0],
+        &[0x52, 0x92, 0x80, 95, 22, 0, 0, 0x80, 95, 23, 0, 0],
+        &[0x52, 0x80, 0x80, 0x95, 22, 0, 0, 0x83],
+    ]);
 }
 
 #[test]
@@ -1093,15 +959,17 @@ fn incomplete_object_payload_tags_do_not_consume_the_terminator() {
     }
 }
 
+/// Two separator-headed records: entity 1 holds `payload`, entity 2 is empty.
+fn two_records_with_first_payload(payload: &[u8]) -> Vec<u8> {
+    object_graph_from_records(&[
+        object_graph_record(&separator_head(0x04, 0xa1, 1, None), payload),
+        object_graph_record(&separator_head(0x04, 0xa1, 2, None), &[0xfe]),
+    ])
+}
+
 #[test]
 fn incomplete_object_lists_do_not_assert_reference_links() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(
-            &separator_head(0x04, 0xa1, 1, None),
-            &[0x3b, 0x83, 0x81, 0x83, 0xfe],
-        ),
-        object_graph_record(&separator_head(0x04, 0xa1, 2, None), &[0xfe]),
-    ]);
+    let bytes = two_records_with_first_payload(&[0x3b, 0x83, 0x81, 0x83, 0xfe]);
     let native = crate::native::CatiaNative::decode(&bytes);
 
     assert!(native.object_graphs[0].records[0].references.is_empty());
@@ -1121,13 +989,7 @@ fn incomplete_object_lists_do_not_assert_reference_links() {
 
 #[test]
 fn incomplete_object_list_tags_do_not_consume_the_payload_terminator() {
-    let bytes = object_graph_from_records(&[
-        object_graph_record(
-            &separator_head(0x04, 0xa1, 1, None),
-            &[0x3b, 0x83, 0x81, 0x83, 0x81, 0xfe],
-        ),
-        object_graph_record(&separator_head(0x04, 0xa1, 2, None), &[0xfe]),
-    ]);
+    let bytes = two_records_with_first_payload(&[0x3b, 0x83, 0x81, 0x83, 0x81, 0xfe]);
     let native = crate::native::CatiaNative::decode(&bytes);
     let record = &native.object_graphs[0].records[0];
 
@@ -1367,11 +1229,7 @@ fn outer_object_graph_resolves_paged_class_ordinals() {
 fn object_graph_payload_does_not_consume_terminator_as_fixed_width_atom_data() {
     use crate::object_graph::PayloadField;
 
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa3, 1, None),
-        &[0x8d, 0x80, 0x8f, 0x81, 0x8c, 0xfe],
-    )]);
-    let graph = parse(&bytes).expect("terminator-bounded object payload");
+    let graph = parse_payload(0xa3, &[0x8d, 0x80, 0x8f, 0x81, 0x8c, 0xfe]);
 
     assert_eq!(
         graph.records[0].payload().fields,
@@ -1401,11 +1259,7 @@ fn object_graph_payload_does_not_consume_terminator_as_fixed_width_atom_data() {
 fn object_graph_payload_does_not_consume_terminator_as_paged_atom_data() {
     use crate::object_graph::PayloadField;
 
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa3, 1, None),
-        &[0x8d, 0xd2, 0xfe],
-    )]);
-    let graph = parse(&bytes).expect("terminator-bounded paged atom");
+    let graph = parse_payload(0xa3, &[0x8d, 0xd2, 0xfe]);
 
     assert_eq!(
         graph.records[0].payload().fields,
@@ -1517,11 +1371,7 @@ fn object_graph_payload_decodes_3c_bulk_table_rows() {
 fn object_graph_payload_keeps_3c_as_literal_when_no_bulk_extent_is_possible() {
     use crate::object_graph::PayloadField;
 
-    let bytes = object_graph_from_records(&[object_graph_record(
-        &separator_head(0x04, 0xa3, 1, None),
-        &[0x3c, 0xfe],
-    )]);
-    let graph = parse(&bytes).expect("literal 3c payload");
+    let graph = parse_payload(0xa3, &[0x3c, 0xfe]);
     assert_eq!(
         graph.records[0].payload().fields,
         [

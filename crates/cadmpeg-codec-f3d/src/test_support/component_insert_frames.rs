@@ -5,6 +5,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
+use super::{indexed_header, occurrence_reference, typed_local_reference};
 use crate::records::feature::scope::DesignParameterScope;
 
 pub(crate) const ROLE: &str = "b2231f72-46dc-40fa-b8e8-10cd208d7df8";
@@ -16,27 +17,20 @@ pub(crate) const TRANSFORM: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-pub(crate) fn header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&class_tag);
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-}
-
 pub(crate) fn legacy_target(bytes: &mut Vec<u8>) {
-    bytes.push(1);
-    bytes.extend_from_slice(&159_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&0x0102_0304_0506_0708_u64.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(b"E03784ED-5E19-4E14-B9F2-3B07017018CD");
+    bytes.extend(occurrence_reference(
+        159,
+        0x0102_0304_0506_0708,
+        "E03784ED-5E19-4E14-B9F2-3B07017018CD",
+    ));
     bytes.push(0);
 }
 
-/// A compact legacy typed placement with identity flag `0`.
-pub(crate) fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
+/// A compact legacy typed placement: identity flag `0` and `matrix`, or
+/// identity flag `1` where `matrix` is `None`.
+fn compact_placement(ordinal: u32, matrix: Option<[[f64; 4]; 4]>) -> Vec<u8> {
     let mut bytes = Vec::new();
-    header(&mut bytes, *b"298", 10);
+    indexed_header(&mut bytes, *b"298", 10);
     bytes.extend_from_slice(&[0; 8]);
     bytes.push(1);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
@@ -52,8 +46,8 @@ pub(crate) fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
     }
     bytes.push(0);
     legacy_target(&mut bytes);
-    bytes.push(0);
-    for value in matrix.into_iter().flatten() {
+    bytes.push(u8::from(matrix.is_none()));
+    for value in matrix.into_iter().flatten().flatten() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&0_u32.to_le_bytes());
@@ -62,28 +56,29 @@ pub(crate) fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
     bytes
 }
 
+/// A compact legacy typed placement with identity flag `0`.
+pub(crate) fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
+    compact_placement(ordinal, Some(matrix))
+}
+
 pub(crate) const COMPONENT_INSERT_TYPE_GUID: &str = "428B5C6E-8F2C-42D7-83B7-2C09BD91F83E";
 pub(crate) const COMPANION_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 
 pub(crate) fn typed_reference(bytes: &mut Vec<u8>, target: u32, type_guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(type_guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
+    typed_local_reference(bytes, u64::from(target), type_guid);
 }
 
 /// A typed 177-byte relation, its paired header, and the scope header.
 pub(crate) fn typed_relation(carrier_type: &str, scope_type: &str, scope: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
-    header(&mut bytes, *b"351", 20);
+    indexed_header(&mut bytes, *b"351", 20);
     bytes.extend_from_slice(&[0; 10]);
     typed_reference(&mut bytes, 10, carrier_type);
     bytes.extend_from_slice(&[0, 0]);
     typed_reference(&mut bytes, 21, COMPANION_TYPE_GUID);
     bytes.push(0);
     typed_reference(&mut bytes, scope, scope_type);
-    header(&mut bytes, *b"266", 20);
+    indexed_header(&mut bytes, *b"266", 20);
     bytes
 }
 
@@ -107,35 +102,14 @@ pub(crate) struct Form {
 
 /// A compact legacy typed placement with identity flag `1`.
 pub(crate) fn identity_carrier() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    header(&mut bytes, *b"298", 10);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    legacy_target(&mut bytes);
-    bytes.extend_from_slice(&11_u32.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    for guid in [
-        "11111111-2222-3333-4444-555555555555",
-        "66666666-7777-8888-9999-aaaaaaaaaaaa",
-    ] {
-        bytes.extend(crate::bytes::lp_utf16_bytes(guid).unwrap());
-    }
-    bytes.push(0);
-    legacy_target(&mut bytes);
-    bytes.push(1);
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend(crate::bytes::lp_utf16_bytes(ROLE).unwrap());
-    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    bytes
+    compact_placement(1, None)
 }
 
 /// The placement that the 404-byte frame names: the equal transform before
 /// the occurrence-role GUID and the placement marker.
 pub(crate) fn shifted_matrix_carrier() -> Vec<u8> {
     let mut bytes = Vec::new();
-    header(&mut bytes, *b"298", 10);
+    indexed_header(&mut bytes, *b"298", 10);
     for value in TRANSFORM.into_iter().flatten() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -148,7 +122,7 @@ pub(crate) fn shifted_matrix_carrier() -> Vec<u8> {
 /// equal transform.
 pub(crate) fn generic_carrier() -> Vec<u8> {
     let mut bytes = Vec::new();
-    header(&mut bytes, *b"298", 10);
+    indexed_header(&mut bytes, *b"298", 10);
     bytes.extend(crate::bytes::lp_utf16_bytes(ROLE).unwrap());
     bytes.extend_from_slice(&[0, 0]);
     for value in TRANSFORM.into_iter().flatten() {
@@ -167,7 +141,7 @@ pub(crate) fn fixture(
 ) -> (Vec<u8>, DesignParameterScope, usize) {
     let mut bytes = carrier.to_vec();
     let relation_at = bytes.len();
-    header(&mut bytes, *b"304", 20);
+    indexed_header(&mut bytes, *b"304", 20);
     bytes.extend_from_slice(&[0; 10]);
     let (middle_prefix, scope_marker): (&[u8], usize) = if relation_length == 58 {
         (&[0, 0, 0, 0, 0, 0, 1, 0, 0], 47)
@@ -185,7 +159,7 @@ pub(crate) fn fixture(
     bytes.extend_from_slice(&30_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 6]);
     assert_eq!(bytes.len(), relation_at + relation_length);
-    header(&mut bytes, *b"260", 20);
+    indexed_header(&mut bytes, *b"260", 20);
     let mut prologue = Vec::new();
     let head: &[u8] = match form.head {
         Head::TenZero => &[0; 10],
@@ -249,7 +223,7 @@ pub(crate) fn push_scope_with(
     tail: usize,
 ) -> (DesignParameterScope, usize) {
     let scope_at = bytes.len();
-    header(bytes, class_tag, 30);
+    indexed_header(bytes, class_tag, 30);
     bytes.extend_from_slice(prologue);
     bytes.extend_from_slice(&[0; 3]);
     let reference_count_at = bytes.len();
@@ -267,7 +241,7 @@ pub(crate) fn push_scope_with(
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.resize(ordinal_at + tail, 0);
     let frame_length = bytes.len() - scope_at;
-    header(bytes, *b"260", 30);
+    indexed_header(bytes, *b"260", 30);
     let scope =
         DesignParameterScope::try_new(crate::records::feature::scope::DesignParameterScopeDraft {
             id: "f3d:Design/BulkStream.dat:design-parameter-scope#30".into(),
@@ -335,7 +309,7 @@ pub(crate) fn exact(
 /// The byte length of an indexed record header.
 pub(crate) fn header_length() -> usize {
     let mut bytes = Vec::new();
-    header(&mut bytes, *b"298", 10);
+    indexed_header(&mut bytes, *b"298", 10);
     bytes.len()
 }
 

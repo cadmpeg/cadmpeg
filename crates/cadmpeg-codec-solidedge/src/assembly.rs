@@ -27,7 +27,7 @@
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
 //! column vector, so its linear rows are the columns of `R`.
 
-mod collection;
+pub(crate) mod collection;
 mod pattern;
 mod visibility;
 
@@ -142,15 +142,6 @@ struct Stored {
     transform: Result<Transform, String>,
 }
 
-fn reals<const N: usize>(bytes: &[u8], at: usize) -> Option<[f64; N]> {
-    let mut values = [0.0; N];
-    for (index, value) in values.iter_mut().enumerate() {
-        let offset = index.checked_mul(8)?.checked_add(at)?;
-        *value = View::f64_le_at(bytes, offset).filter(|real| real.is_finite())?;
-    }
-    Some(values)
-}
-
 /// Whether `r` is orthonormal with determinant +1.
 fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
     for (i, row_i) in r.iter().enumerate() {
@@ -180,9 +171,9 @@ pub(crate) fn placement(
     unit: usize,
 ) -> Result<Transform, String> {
     let (Some(flat), Some(t), Some([unit])) = (
-        reals::<9>(bytes, rotation),
-        reals::<3>(bytes, translation),
-        reals::<1>(bytes, unit),
+        View::finite_f64s_le_at::<9>(bytes, rotation),
+        View::finite_f64s_le_at::<3>(bytes, translation),
+        View::finite_f64s_le_at::<1>(bytes, unit),
     ) else {
         return Err("the rotation or translation holds a value that is not finite".into());
     };

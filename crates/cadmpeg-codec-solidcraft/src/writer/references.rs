@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve feature lineage to `SolidCraft` face references.
 
+use cadmpeg_ir::math::array::cross;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lower::{Lineage, ProducerMeta};
+use crate::history::names::trailing_tie;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, SplitSide, TopoName};
@@ -216,13 +218,6 @@ fn scale(a: [f64; 3], k: f64) -> [f64; 3] {
 }
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 fn box_face_normal(corner: [f64; 3], size: [f64; 3], p: [f64; 3]) -> Option<[f64; 3]> {
     if corner
@@ -604,18 +599,6 @@ fn qualify_piece(parent: &str, marker: &str) -> Result<String, CodecError> {
         Some(tie) => format!("{qualified}#{tie}"),
         None => qualified,
     })
-}
-
-fn trailing_tie(name: &str) -> (&str, Option<&str>) {
-    let Some(index) = name.rfind('#') else {
-        return (name, None);
-    };
-    let digits = &name[index + 1..];
-    if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        (&name[..index], Some(digits))
-    } else {
-        (name, None)
-    }
 }
 
 fn piece_qualifiers(name: &str) -> Result<Option<(&str, Vec<&str>)>, CodecError> {

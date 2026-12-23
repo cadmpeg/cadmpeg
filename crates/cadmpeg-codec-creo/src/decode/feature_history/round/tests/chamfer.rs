@@ -2,6 +2,8 @@
 
 use crate::decode::analytic::equations::{ConeEquation, PlaneEquation};
 use crate::decode::feature_history::round::equal_distance_chamfer_setback;
+use crate::test_support::geometry_affected_ids;
+use crate::test_support::surface_row;
 use cadmpeg_ir::document::CadIr;
 
 #[test]
@@ -55,15 +57,9 @@ fn equal_distance_chamfer_setback_uses_nearest_forward_parallel_support() {
 
 fn chamfer_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 10,
-        kind: crate::surface::SurfaceKind::Cone,
-        feature_id: 914,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 10,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(10, crate::surface::SurfaceKind::Cone, 914, 10));
     scan.surfaces
         .parameters
         .push(crate::surface::SurfaceParameterRecord {
@@ -89,24 +85,15 @@ fn chamfer_scan() -> crate::container::ContainerScan<'static> {
             type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
             body_offset: 11,
         });
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 31,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 3,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 31,
-    });
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 98,
-        kind: crate::surface::SurfaceKind::Cylinder,
-        feature_id: 3,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 98,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(31, crate::surface::SurfaceKind::Plane, 3, 31));
+    scan.surfaces.rows.push(surface_row(
+        98,
+        crate::surface::SurfaceKind::Cylinder,
+        3,
+        98,
+    ));
     scan.planes
         .positional_frames
         .push(crate::surface::OutlinePlane {
@@ -118,12 +105,7 @@ fn chamfer_scan() -> crate::container::ContainerScan<'static> {
         });
     scan.features
         .affected_ids
-        .push(crate::feature::rows::FeatureAffectedIds {
-            feature_id: 914,
-            kind: crate::feature::rows::AffectedIdKind::Geometry,
-            ids: vec![31],
-            offset: 0,
-        });
+        .push(geometry_affected_ids(914, vec![31]));
     scan
 }
 
@@ -155,15 +137,9 @@ fn chamfer_requires_every_affected_support_plane_to_be_placed() {
     );
 
     scan.features.affected_ids[0].ids.push(32);
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 32,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 3,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 32,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(32, crate::surface::SurfaceKind::Plane, 3, 32));
     assert_eq!(
         super::super::chamfer_constant_distance(
             &scan,

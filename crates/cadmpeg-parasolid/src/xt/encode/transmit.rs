@@ -2580,7 +2580,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 let origin = plane.origin().get();
                 let normal = plane.frame().axis().as_raw();
                 let x_axis = plane.frame().reference().as_raw();
-                analytic_surface(out, kind::PLANE, xmt, owner, |f| {
+                analytic_record(out, kind::PLANE, xmt, owner, |f| {
                     f.vector(metres_vec(origin, sources.profile));
                     f.vector([normal.x, normal.y, normal.z]);
                     f.vector([x_axis.x, x_axis.y, x_axis.z]);
@@ -2597,7 +2597,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 let axis = cylinder.frame().axis().as_raw();
                 let x_axis = cylinder.frame().reference().as_raw();
                 let radius = metres(cylinder.radius().get(), sources.profile);
-                analytic_surface(out, kind::CYLINDER, xmt, owner, |f| {
+                analytic_record(out, kind::CYLINDER, xmt, owner, |f| {
                     f.vector(metres_vec(origin, sources.profile));
                     f.vector([axis.x, axis.y, axis.z]);
                     f.real(radius);
@@ -2614,7 +2614,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 let x_axis = cone.frame().reference().as_raw();
                 let radius = metres(cone.radius().get(), sources.profile);
                 let [sine, cosine] = super::angle::cone_half_angle_fields(cone.half_angle().get());
-                analytic_surface(out, kind::CONE, xmt, owner, |f| {
+                analytic_record(out, kind::CONE, xmt, owner, |f| {
                     f.vector(metres_vec(origin, sources.profile));
                     f.vector([axis.x, axis.y, axis.z]);
                     f.real(radius);
@@ -2641,7 +2641,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 } else {
                     Sense::Forward
                 };
-                sensed_surface(out, kind::SPHERE, xmt, owner, sense, |f| {
+                sensed_record(out, kind::SPHERE, xmt, owner, sense, |f| {
                     f.vector(metres_vec(centre, sources.profile));
                     f.real(radius);
                     f.vector([axis.x, axis.y, axis.z]);
@@ -2666,7 +2666,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 // normal pointing out of it, so the record states the
                 // magnitude.
                 let minor = metres(torus.minor_radius().get().abs(), sources.profile);
-                analytic_surface(out, kind::TORUS, xmt, owner, |f| {
+                analytic_record(out, kind::TORUS, xmt, owner, |f| {
                     f.vector(metres_vec(centre, sources.profile));
                     f.vector([axis.x, axis.y, axis.z]);
                     f.real(major);
@@ -2688,7 +2688,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 ];
                 let spine = need(&sources.indices.curves, &plan.spine, "curve")?;
                 let range = plan.range.map(|offset| metres(offset, sources.profile));
-                analytic_surface(out, kind::BLEND_SURF, xmt, owner, |f| {
+                analytic_record(out, kind::BLEND_SURF, xmt, owner, |f| {
                     f.byte(ROLLING_BALL_SUBTYPE);
                     f.ptr(supports[0])?;
                     f.ptr(supports[1])?;
@@ -2711,7 +2711,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
             }
             (SurfaceGeometry::Procedural { .. }, SurfacePlan::Swept { section, sweep }) => {
                 let section = need(&sources.indices.curves, &section, "curve")?;
-                analytic_surface(out, kind::SWEPT_SURF, xmt, owner, |f| {
+                analytic_record(out, kind::SWEPT_SURF, xmt, owner, |f| {
                     f.ptr(section)?;
                     f.vector(sweep);
                     f.real(NULL_REAL);
@@ -2729,7 +2729,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
                 let profile = need(&sources.indices.curves, &profile, "curve")?;
                 let x_axis = *axis.derived_reference().as_raw();
                 let axis = *axis.as_raw();
-                analytic_surface(out, kind::SPUN_SURF, xmt, owner, |f| {
+                analytic_record(out, kind::SPUN_SURF, xmt, owner, |f| {
                     f.ptr(profile)?;
                     f.vector(metres_vec(base, sources.profile));
                     f.vector([axis.x, axis.y, axis.z]);
@@ -2752,7 +2752,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
             ) => {
                 let support = need(&sources.indices.surfaces, &support, "surface")?;
                 let distance = metres(distance, sources.profile);
-                sensed_surface(out, kind::OFFSET_SURF, xmt, owner, sense, |f| {
+                sensed_record(out, kind::OFFSET_SURF, xmt, owner, sense, |f| {
                     f.byte(UNCHECKED_OFFSET);
                     f.byte(0);
                     f.ptr(support)?;
@@ -2990,19 +2990,19 @@ fn offset_refusal(offset: &OffsetSurfaceConstruction) -> Option<&'static str> {
     }
 }
 
-/// Write one fixed analytic surface record with its common header.
-fn analytic_surface(
+/// Write one fixed analytic curve or surface record with its common header.
+fn analytic_record(
     out: &mut Sink,
     kind: u16,
     xmt: u32,
     owner: u32,
     values: impl FnOnce(&mut Fields<'_>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
-    sensed_surface(out, kind, xmt, owner, Sense::Forward, values)
+    sensed_record(out, kind, xmt, owner, Sense::Forward, values)
 }
 
-/// Write one surface record whose common header states `sense`.
-fn sensed_surface(
+/// Write one curve or surface record whose common header states `sense`.
+fn sensed_record(
     out: &mut Sink,
     kind: u16,
     xmt: u32,
@@ -3039,7 +3039,7 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
             ) => {
                 let origin = line.origin().get();
                 let direction = *line.direction().as_raw();
-                analytic_curve(out, kind::LINE, xmt, owner, |f| {
+                analytic_record(out, kind::LINE, xmt, owner, |f| {
                     f.vector(metres_vec(origin, sources.profile));
                     f.vector([direction.x, direction.y, direction.z]);
                     Ok(())
@@ -3053,7 +3053,7 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
                 let normal = circle.frame().axis().as_raw();
                 let x_axis = circle.frame().reference().as_raw();
                 let radius = metres(circle.radius().get(), sources.profile);
-                analytic_curve(out, kind::CIRCLE, xmt, owner, |f| {
+                analytic_record(out, kind::CIRCLE, xmt, owner, |f| {
                     f.vector(metres_vec(centre, sources.profile));
                     f.vector([normal.x, normal.y, normal.z]);
                     f.vector([x_axis.x, x_axis.y, x_axis.z]);
@@ -3072,7 +3072,7 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
                 let x_axis = ellipse.frame().reference().as_raw();
                 let major = metres(ellipse.major_radius().get(), sources.profile);
                 let minor = metres(ellipse.minor_radius().get(), sources.profile);
-                analytic_curve(out, kind::ELLIPSE, xmt, owner, |f| {
+                analytic_record(out, kind::ELLIPSE, xmt, owner, |f| {
                     f.vector(metres_vec(centre, sources.profile));
                     f.vector([normal.x, normal.y, normal.z]);
                     f.vector([x_axis.x, x_axis.y, x_axis.z]);
@@ -3153,26 +3153,6 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
         }
     }
     Ok(())
-}
-
-/// Write one fixed analytic curve record with its common header.
-fn analytic_curve(
-    out: &mut Sink,
-    kind: u16,
-    xmt: u32,
-    owner: u32,
-    values: impl FnOnce(&mut Fields<'_>) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    node(out, kind, xmt, |f| {
-        f.u32(xmt);
-        f.ptr(1)?;
-        f.ptr(owner)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.byte(b'+');
-        values(f)
-    })
 }
 
 /// Write one B-spline surface with its descriptor, data, and value records.

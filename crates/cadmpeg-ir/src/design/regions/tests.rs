@@ -25,6 +25,10 @@ fn region_of(
 /// Agreement of two parameters that the same arithmetic reaches.
 const EPS_TEST_PARAMETER: f64 = 1.0e-9;
 
+fn fragments(pieces: &[Covered]) -> Vec<Option<Fragment>> {
+    pieces.iter().map(|piece| piece.fragment).collect()
+}
+
 fn assert_cuts(actual: &[f64], expected: &[f64]) {
     assert_eq!(
         actual.len(),
@@ -266,13 +270,7 @@ fn an_arc_is_cut_in_its_stored_direction() {
     let arrangement = arrange(&entities);
     assert_cuts(arrangement.cuts(0).expect("cuts"), &[PI / 4.0]);
     let pieces = arrangement.cover(0, [0.0, PI / 4.0]).expect("first piece");
-    assert_eq!(
-        pieces
-            .iter()
-            .map(|piece| piece.fragment)
-            .collect::<Vec<_>>(),
-        vec![Some(Fragment::of(0, 2))]
-    );
+    assert_eq!(fragments(&pieces), vec![Some(Fragment::of(0, 2))]);
 }
 
 #[test]
@@ -678,21 +676,12 @@ fn a_stored_end_matches_the_nearest_bound() {
     let whole = arrangement
         .cover(0, [0.0, 1.0 - 1.2e-6])
         .expect("whole line");
-    assert_eq!(
-        whole.iter().map(|piece| piece.fragment).collect::<Vec<_>>(),
-        vec![None]
-    );
+    assert_eq!(fragments(&whole), vec![None]);
     // Nearer the cut than the end, the same stored end is the cut.
     let pieces = arrangement
         .cover(0, [0.0, 1.0 - 2.5e-6])
         .expect("first piece");
-    assert_eq!(
-        pieces
-            .iter()
-            .map(|piece| piece.fragment)
-            .collect::<Vec<_>>(),
-        vec![Some(Fragment::of(0, 2))]
-    );
+    assert_eq!(fragments(&pieces), vec![Some(Fragment::of(0, 2))]);
 }
 
 #[test]
@@ -830,10 +819,7 @@ fn an_arc_across_angle_zero_is_cut_in_its_stored_direction() {
     let upper = arrangement
         .cover(1, [TAU, 7.0 * PI / 3.0])
         .expect("second piece");
-    assert_eq!(
-        upper.iter().map(|piece| piece.fragment).collect::<Vec<_>>(),
-        vec![Some(Fragment::of(1, 2))]
-    );
+    assert_eq!(fragments(&upper), vec![Some(Fragment::of(1, 2))]);
     let wedge = arrangement
         .region(
             &[
@@ -878,15 +864,9 @@ fn a_cut_at_angle_zero_is_one_cut_whether_it_is_just_above_or_just_below() {
     let arrangement = arrange(&entities);
     assert_cuts(arrangement.cuts(0).expect("cuts"), &[0.0, PI]);
     let upper = arrangement.cover(0, [0.0, PI]).expect("upper half");
-    assert_eq!(
-        upper.iter().map(|piece| piece.fragment).collect::<Vec<_>>(),
-        vec![Some(Fragment::of(0, 2))]
-    );
+    assert_eq!(fragments(&upper), vec![Some(Fragment::of(0, 2))]);
     let lower = arrangement.cover(0, [PI, TAU]).expect("lower half");
-    assert_eq!(
-        lower.iter().map(|piece| piece.fragment).collect::<Vec<_>>(),
-        vec![Some(Fragment::of(1, 2))]
-    );
+    assert_eq!(fragments(&lower), vec![Some(Fragment::of(1, 2))]);
 }
 
 #[test]

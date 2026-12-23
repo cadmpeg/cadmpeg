@@ -1509,28 +1509,23 @@ pub(crate) fn parse_outer_stream_directory(data: &[u8]) -> Option<InnerDir> {
 
 /// Parse and return the exact outer stream-directory byte range.
 pub(crate) fn outer_stream_directory_range(data: &[u8]) -> Option<Range<usize>> {
-    let (dir_offset, dir_length, dir_end) = (|| {
-        let dir_offset =
-            usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_OFFSET)?).ok()?;
-        let dir_length =
-            usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_LENGTH)?).ok()?;
-        let dir_end = dir_offset.checked_add(dir_length)?;
-        (dir_end == data.len()).then_some((dir_offset, dir_length, dir_end))
-    })()?;
+    let (dir_offset, dir_length, dir_end) = outer_directory_span(data)?;
     directory_region_has_descriptor(data, 0, dir_offset, dir_length).then_some(dir_offset..dir_end)
 }
 
 fn parse_outer_stream_directory_with_range(data: &[u8]) -> Option<(Range<usize>, InnerDir)> {
-    let (dir_offset, dir_length, dir_end) = (|| {
-        let dir_offset =
-            usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_OFFSET)?).ok()?;
-        let dir_length =
-            usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_LENGTH)?).ok()?;
-        let dir_end = dir_offset.checked_add(dir_length)?;
-        (dir_end == data.len()).then_some((dir_offset, dir_length, dir_end))
-    })()?;
+    let (dir_offset, dir_length, dir_end) = outer_directory_span(data)?;
     let directory = parse_directory_region(data, 0, dir_offset, dir_length)?;
     Some((dir_offset..dir_end, directory))
+}
+
+/// The offset, length and end of the directory that the outer header declares,
+/// when it ends the image.
+fn outer_directory_span(data: &[u8]) -> Option<(usize, usize, usize)> {
+    let dir_offset = usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_OFFSET)?).ok()?;
+    let dir_length = usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_LENGTH)?).ok()?;
+    let dir_end = dir_offset.checked_add(dir_length)?;
+    (dir_end == data.len()).then_some((dir_offset, dir_length, dir_end))
 }
 
 fn parse_directory_region(
@@ -2018,16 +2013,21 @@ fn main_data_stream(
     data: &[u8],
     dir: &InnerDir,
 ) -> Result<Option<Vec<u8>>, CodecError> {
-    let Some(main) = unique_largest_descriptor(
+    let Some(stream) = reconstruct_main_data_stream(data, dir) else {
+        return Ok(None);
+    };
+    ctx.retain_bytes(u64_from_index(stream.len()), "catia_logical_stream_bytes")?;
+    Ok(Some(stream))
+}
+
+/// The logical stream of the unique largest `MainDataStream` descriptor.
+fn reconstruct_main_data_stream(data: &[u8], dir: &InnerDir) -> Option<Vec<u8>> {
+    let main = unique_largest_descriptor(
         dir.descriptors
             .iter()
             .filter(|descriptor| descriptor.name == "MainDataStream"),
-    ) else {
-        return Ok(None);
-    };
-    let stream = reconstruct_logical_stream(data, main, dir.inner);
-    ctx.retain_bytes(u64_from_index(stream.len()), "catia_logical_stream_bytes")?;
-    Ok(Some(stream))
+    )?;
+    Some(reconstruct_logical_stream(data, main, dir.inner))
 }
 
 fn unique_largest_descriptor<'a>(

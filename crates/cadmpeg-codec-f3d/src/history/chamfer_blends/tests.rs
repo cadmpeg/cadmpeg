@@ -3,13 +3,15 @@
 use super::{bind_chamfer_groups, group_edges, transition_bevels, Bevel};
 use crate::history::fillet_blends::GroupBinding;
 use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
-    AsmHistoricalEdgeSample, AsmHistoricalEntityDelta, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalPlane, AsmHistoricalRelation, AsmHistoricalRowsDelta, AsmHistoricalTopology,
-    AsmHistoricalTopologyDelta, AsmHistoricalTransition,
+    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPlane, AsmHistoricalTopology,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::test_support::history::face_edge_transition;
+use crate::test_support::history::history_scope;
+use crate::test_support::history::single_loop_faces;
+use crate::test_support::treatments::historical_slots;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -22,43 +24,6 @@ const GROUP_ID: &str = "f3d:Design/BulkStream.dat:group#43";
 
 fn x() -> Vector3 {
     Vector3::new(1.0, 0.0, 0.0)
-}
-
-/// Faces bounded by one loop each, with one coedge per boundary edge.
-fn faces(boundaries: &[(i64, &[i64])]) -> AsmHistoricalTopology {
-    let mut topology = AsmHistoricalTopology::default();
-    for &(face, edges) in boundaries {
-        let loop_slot = 1_000 + face;
-        topology.faces.push(face);
-        topology.surfaces.push(100 + face);
-        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
-            entity: face,
-            carrier: 100 + face,
-        });
-        topology.face_loops.push(AsmHistoricalRelation {
-            owner_ref: face,
-            member_refs: vec![loop_slot],
-        });
-        let coedges = edges
-            .iter()
-            .map(|edge| 10_000 * face + edge)
-            .collect::<Vec<_>>();
-        topology.loop_coedges.push(AsmHistoricalRelation {
-            owner_ref: loop_slot,
-            member_refs: coedges.clone(),
-        });
-        for (coedge, edge) in coedges.into_iter().zip(edges) {
-            topology.coedge_topology.push(AsmHistoricalCoedge {
-                coedge,
-                owner_loop: loop_slot,
-                edge: *edge,
-                next: coedge,
-                previous: coedge,
-                radial_next: coedge,
-            });
-        }
-    }
-    topology
 }
 
 /// A straight edge through `at`, with its axis row and midpoint tangent along
@@ -96,7 +61,7 @@ fn plane(topology: &mut AsmHistoricalTopology, surface: i64, origin: Point3, nor
 /// Face 10 (plane y = 0) and face 11 (plane z = 0) meet at edge 17 along x
 /// through the origin; face 12 (plane x = 0) caps both at edges 18 and 19.
 fn input() -> AsmHistoricalTopology {
-    let mut topology = faces(&[(10, &[17, 18]), (11, &[17, 19]), (12, &[18, 19])]);
+    let mut topology = single_loop_faces(&[(10, &[17, 18]), (11, &[17, 19]), (12, &[18, 19])]);
     line_at(&mut topology, 17, Point3::new(2.0, 0.0, 0.0), x());
     line_at(
         &mut topology,
@@ -135,7 +100,8 @@ fn input() -> AsmHistoricalTopology {
 /// 11: bevel face 20 on the plane through (x, 0, first) and (x, second, 0)
 /// meets faces 10, 11, and 12.
 fn output(first: f64, second: f64) -> AsmHistoricalTopology {
-    let mut topology = faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
+    let mut topology =
+        single_loop_faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
     let normal = Vector3::new(0.0, first, second);
     plane(&mut topology, 120, Point3::new(0.0, second, 0.0), normal);
     plane(
@@ -147,29 +113,8 @@ fn output(first: f64, second: f64) -> AsmHistoricalTopology {
     topology
 }
 
-fn transition(inserted: &[i64], deleted_edges: &[i64]) -> AsmHistoricalTransition {
-    AsmHistoricalTransition {
-        geometry_unchanged: false,
-        previous_state_id: Some(1),
-        records: AsmHistoricalEntityDelta::default(),
-        topology: AsmHistoricalTopologyDelta {
-            faces: AsmHistoricalEntityDelta {
-                inserted: inserted.to_vec(),
-                ..AsmHistoricalEntityDelta::default()
-            },
-            edges: AsmHistoricalEntityDelta {
-                deleted: deleted_edges.to_vec(),
-                ..AsmHistoricalEntityDelta::default()
-            },
-            ..AsmHistoricalTopologyDelta::default()
-        },
-        record_revisions: Vec::new(),
-        rows: AsmHistoricalRowsDelta::default(),
-    }
-}
-
 fn bevels(output: &AsmHistoricalTopology, deleted: &[i64]) -> Option<Vec<Bevel>> {
-    transition_bevels(&transition(&[20], deleted), &input(), output)
+    transition_bevels(&face_edge_transition(&[20], deleted), &input(), output)
 }
 
 #[test]
@@ -224,7 +169,7 @@ fn a_bevel_across_a_curved_support_replaces_no_edge() {
         });
     assert_eq!(
         transition_bevels(
-            &transition(&[20], &[17, 18, 19]),
+            &face_edge_transition(&[20], &[17, 18, 19]),
             &topology,
             &output(0.5, 0.5)
         ),
@@ -256,18 +201,6 @@ fn bevels_assign_to_the_group_with_their_setbacks() {
         None,
         "a bevel that two groups match"
     );
-}
-
-fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(SCOPE_ID, DesignFeatureKind::Chamfer, 42);
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(2);
-            draft.previous_history_state_id = Some(1);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
 }
 
 fn group() -> DesignConstructionOperandGroup {
@@ -313,11 +246,20 @@ fn bound(
     let mut definition = chamfer(edges, spec);
     let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
     let groups = [group()];
-    let mut sets = crate::test_support::treatments::sets(&definition, &feature, &scope(), &groups);
+    let mut sets = crate::test_support::treatments::sets(
+        &definition,
+        &feature,
+        &history_scope(SCOPE_ID, DesignFeatureKind::Chamfer, 42, Some(2), Some(1)),
+        &groups,
+    );
     let binding = bind_chamfer_groups(
         &mut sets,
         1,
-        (&transition(&[20], &[17, 18, 19]), &input(), output),
+        (
+            &face_edge_transition(&[20], &[17, 18, 19]),
+            &input(),
+            output,
+        ),
     );
     crate::test_support::treatments::write(&mut definition, &feature, sets);
     let Definition::Chamfer { groups } = definition else {
@@ -326,22 +268,12 @@ fn bound(
     (binding, groups[0].edges.clone())
 }
 
-fn slots(selection: &EdgeSelection) -> Vec<String> {
-    let EdgeSelection::Historical { edges, .. } = selection else {
-        panic!("expected a historical selection, found {selection:?}");
-    };
-    edges
-        .iter()
-        .map(|edge| edge.as_str().rsplit(':').next().unwrap().to_owned())
-        .collect()
-}
-
 #[test]
 fn a_group_binds_to_the_edge_its_bevel_replaces() {
     let native = EdgeSelection::Native(GROUP_ID.into());
     let (binding, selection) = bound(native, distance(0.5), &output(0.5, 0.5));
     assert_eq!(binding, GroupBinding::Bound);
-    assert_eq!(slots(&selection), ["17"]);
+    assert_eq!(historical_slots(&selection), ["17"]);
 }
 
 #[test]

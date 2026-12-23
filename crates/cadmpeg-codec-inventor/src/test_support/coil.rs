@@ -5,20 +5,7 @@ use super::test_fixtures::{
     push_utf16,
 };
 use crate::feature::coil::CLASS_BYTES;
-
-fn list(bytes: &mut Vec<u8>, references: &[u32]) {
-    push_u16(bytes, 2);
-    push_u16(bytes, 0x3000);
-    let count = u32::try_from(references.len()).expect("synthetic list count");
-    push_u32(bytes, count);
-    if count != 0 {
-        push_u32(bytes, count);
-        push_u32(bytes, 0);
-    }
-    for reference in references {
-        push_u32(bytes, *reference);
-    }
-}
+use crate::test_support::reference_list::push_reference_list;
 
 pub(crate) fn document(first: bool, second: bool, selector: u16) -> Vec<u8> {
     let mut feature = content(0);
@@ -27,7 +14,7 @@ pub(crate) fn document(first: bool, second: bool, selector: u16) -> Vec<u8> {
     let mut references = [0; 20];
     references[..3].copy_from_slice(&[0x8000_0006, 0x8000_0007, 0x8000_0008]);
     references[3..6].copy_from_slice(&[0x8000_0002, 0x8000_0003, 0x8000_0004]);
-    list(&mut feature, &references);
+    push_reference_list(&mut feature, &references);
     push_u32(&mut feature, 0);
     let boolean = |index, value| {
         let mut bytes = content(index);
@@ -46,19 +33,19 @@ pub(crate) fn document(first: bool, second: bool, selector: u16) -> Vec<u8> {
     for value in [0, 0, 0x8000_0001, 0, 0, 1] {
         push_u32(&mut label, value);
     }
-    list(&mut label, &[]);
+    push_reference_list(&mut label, &[]);
     push_utf16(&mut label, "");
     label.extend(CLASS_BYTES);
     let mut operation = content(5);
     push_u16(&mut operation, 5);
     push_u16(&mut operation, 1);
     let mut patch = content(6);
-    list(&mut patch, &[0x8000_0009]);
+    push_reference_list(&mut patch, &[0x8000_0009]);
     let mut axis = content(7);
     for _ in 0..3 {
         push_u32(&mut axis, 0);
     }
-    list(&mut axis, &[]);
+    push_reference_list(&mut axis, &[]);
     for value in [0.0_f64, 0.0, 0.0, 0.0, 0.0, 1.0] {
         axis.extend(value.to_le_bytes());
     }
@@ -73,7 +60,7 @@ pub(crate) fn document(first: bool, second: bool, selector: u16) -> Vec<u8> {
     push_u32(&mut root, 0x40);
     root.extend_from_slice(&[0x31; 16]);
     push_utf16(&mut root, "");
-    list(&mut root, &[]);
+    push_reference_list(&mut root, &[]);
     for _ in 0..15 {
         push_u32(&mut root, 0);
     }
@@ -86,7 +73,7 @@ pub(crate) fn document(first: bool, second: bool, selector: u16) -> Vec<u8> {
     for value in [0, 0, 0x8000_000a, 0, 0, 0] {
         push_u32(&mut root_label, value);
     }
-    list(&mut root_label, &[0x8000_0001]);
+    push_reference_list(&mut root_label, &[0x8000_0001]);
     push_utf16(&mut root_label, "");
     root_label.extend_from_slice(&[0; 16]);
     primary_envelope_fixture_with_design_version(

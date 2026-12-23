@@ -16,6 +16,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -26,6 +27,7 @@ use cadmpeg_ir::CadIr;
 use crate::feature::node::Nodes;
 use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind};
 use crate::loss::InventorLossCode;
+use crate::pmdc::PmDcReference;
 use crate::sketch::spatial::{
     ConstraintKind, Inventory, LocatedArc, LocatedConstraint, LocatedCopiedCurve,
     LocatedEllipseArc, LocatedRoute, LocatedSpline, Record,
@@ -211,6 +213,47 @@ struct TransferredSketch<'r, 'm> {
     curves: HashMap<(String, u32), CurveShape>,
     pending_roles: Vec<PendingRole>,
     pending_constraints: Vec<&'m LocatedConstraint>,
+}
+
+impl TransferredSketch<'_, '_> {
+    /// Queues the start and end roles of the first two point references.
+    fn queue_end_roles(&mut self, of: &SpatialSketchEntityId, points: &[PmDcReference]) {
+        for (reference, role) in points.iter().zip([DefiningRole::Start, DefiningRole::End]) {
+            if let Some(point) = reference.record_ordinal() {
+                self.pending_roles.push(PendingRole {
+                    point: (self.token.to_owned(), point),
+                    of: of.clone(),
+                    role,
+                });
+            }
+        }
+    }
+
+    /// Records one transferred member: its id, its shape for the relations, and
+    /// its entity.
+    fn push_member(
+        &mut self,
+        key: &(String, u32),
+        id: SpatialSketchEntityId,
+        shape: CurveShape,
+        geometry: SpatialCurve,
+        native_ref: Option<Identity>,
+    ) {
+        self.entity_ids.insert(key.clone(), id.clone());
+        self.curves.insert(key.clone(), shape);
+        self.entities.push(SketchEntity {
+            id,
+            sketch: self.sketch.clone(),
+            definition: EntityDefinition::Free(geometry),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref,
+        });
+    }
 }
 
 /// Counts of the members and relations that stayed native, for the loss notes.
@@ -621,24 +664,13 @@ fn emit_point(
         return Ok(());
     };
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
-    transferred
-        .entity_ids
-        .insert(key.clone(), entity_id.clone());
-    transferred
-        .curves
-        .insert(key.clone(), CurveShape::Point(point.get()));
-    transferred.entities.push(SketchEntity {
-        id: entity_id,
-        sketch: transferred.sketch.clone(),
-        definition: EntityDefinition::Free(SpatialCurve::Point(point)),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: native_record_id(property.id()),
-    });
+    transferred.push_member(
+        key,
+        entity_id,
+        CurveShape::Point(point.get()),
+        SpatialCurve::Point(point),
+        native_record_id(property.id()),
+    );
     Ok(())
 }
 
@@ -679,48 +711,21 @@ fn emit_line(
         return Ok(());
     };
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
-    for (index, role) in [DefiningRole::Start, DefiningRole::End]
-        .into_iter()
-        .enumerate()
-    {
-        if let Some(point) = references
-            .references()
-            .get(index)
-            .and_then(|reference| reference.record_ordinal())
-        {
-            transferred.pending_roles.push(PendingRole {
-                point: (transferred.token.to_owned(), point),
-                of: entity_id.clone(),
-                role,
-            });
-        }
-    }
-    transferred
-        .entity_ids
-        .insert(key.clone(), entity_id.clone());
-    transferred.curves.insert(
-        key.clone(),
+    transferred.queue_end_roles(&entity_id, references.references());
+    transferred.push_member(
+        key,
+        entity_id,
         CurveShape::Line {
             origin: origin.get(),
             direction: Vector3::from(direction),
             length,
         },
-    );
-    transferred.entities.push(SketchEntity {
-        id: entity_id,
-        sketch: transferred.sketch.clone(),
-        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+        SpatialCurve::Bounded(BoundedCurve {
             carrier: InlineCurve::Line(LineCurve::new(origin, direction)),
             range: Some(range),
-        })),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: native_record_id(property.id()),
-    });
+        }),
+        native_record_id(property.id()),
+    );
     Ok(())
 }
 
@@ -760,23 +765,7 @@ fn emit_arc(
     let start_point = point_at(&carrier, arc.start.get());
     let end_point = point_at(&carrier, arc.end.get());
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
-    for (index, role) in [DefiningRole::Start, DefiningRole::End]
-        .into_iter()
-        .enumerate()
-    {
-        if let Some(point) = arc
-            .points
-            .references()
-            .get(index)
-            .and_then(|reference| reference.record_ordinal())
-        {
-            transferred.pending_roles.push(PendingRole {
-                point: (transferred.token.to_owned(), point),
-                of: entity_id.clone(),
-                role,
-            });
-        }
-    }
+    transferred.queue_end_roles(&entity_id, arc.points.references());
     if let Some(center_ordinal) = arc.center_point.record_ordinal() {
         transferred.pending_roles.push(PendingRole {
             point: (transferred.token.to_owned(), center_ordinal),
@@ -784,11 +773,9 @@ fn emit_arc(
             role: DefiningRole::Center,
         });
     }
-    transferred
-        .entity_ids
-        .insert(key.clone(), entity_id.clone());
-    transferred.curves.insert(
-        key.clone(),
+    transferred.push_member(
+        key,
+        entity_id,
         CurveShape::Arc {
             center,
             normal,
@@ -799,22 +786,12 @@ fn emit_arc(
             start_point,
             end_point,
         },
-    );
-    transferred.entities.push(SketchEntity {
-        id: entity_id,
-        sketch: transferred.sketch.clone(),
-        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+        SpatialCurve::Bounded(BoundedCurve {
             carrier: InlineCurve::Circle(carrier),
             range: Some(range),
-        })),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: native_record_id(arc.id()),
-    });
+        }),
+        native_record_id(arc.id()),
+    );
     Ok(())
 }
 
@@ -934,46 +911,20 @@ fn emit_spline(
         return Ok(());
     };
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
-    for (index, role) in [DefiningRole::Start, DefiningRole::End]
-        .into_iter()
-        .enumerate()
-    {
-        if let Some(point) = references
-            .get(index)
-            .and_then(|reference| reference.record_ordinal())
-        {
-            transferred.pending_roles.push(PendingRole {
-                point: (transferred.token.to_owned(), point),
-                of: entity_id.clone(),
-                role,
-            });
-        }
-    }
-    transferred
-        .entity_ids
-        .insert(key.clone(), entity_id.clone());
-    transferred.curves.insert(
-        key.clone(),
+    transferred.queue_end_roles(&entity_id, references);
+    transferred.push_member(
+        key,
+        entity_id,
         CurveShape::Nurbs {
             start_point: first_pole,
             end_point: last_pole,
         },
-    );
-    transferred.entities.push(SketchEntity {
-        id: entity_id,
-        sketch: transferred.sketch.clone(),
-        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+        SpatialCurve::Bounded(BoundedCurve {
             carrier: InlineCurve::Nurbs(carrier),
             range: Some(range),
-        })),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: native_record_id(spline.id()),
-    });
+        }),
+        native_record_id(spline.id()),
+    );
     Ok(())
 }
 
@@ -1040,47 +991,21 @@ fn emit_route(
         return Ok(());
     };
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
-    for (index, role) in [DefiningRole::Start, DefiningRole::End]
-        .into_iter()
-        .enumerate()
-    {
-        if let Some(point) = references
-            .get(index)
-            .and_then(|reference| reference.record_ordinal())
-        {
-            transferred.pending_roles.push(PendingRole {
-                point: (transferred.token.to_owned(), point),
-                of: entity_id.clone(),
-                role,
-            });
-        }
-    }
-    transferred
-        .entity_ids
-        .insert(key.clone(), entity_id.clone());
-    transferred.curves.insert(
-        key.clone(),
+    transferred.queue_end_roles(&entity_id, references);
+    transferred.push_member(
+        key,
+        entity_id,
         CurveShape::Line {
             origin: origin.get(),
             direction: Vector3::from(direction),
             length,
         },
-    );
-    transferred.entities.push(SketchEntity {
-        id: entity_id,
-        sketch: transferred.sketch.clone(),
-        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+        SpatialCurve::Bounded(BoundedCurve {
             carrier: InlineCurve::Line(LineCurve::new(origin, direction)),
             range: Some(range),
-        })),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: native_record_id(route.id()),
-    });
+        }),
+        native_record_id(route.id()),
+    );
     Ok(())
 }
 
@@ -1158,26 +1083,10 @@ fn emit_ellipse_arc(
         return Ok(());
     };
     ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
-    for (index, role) in [DefiningRole::Start, DefiningRole::End]
-        .into_iter()
-        .enumerate()
-    {
-        if let Some(point) = references
-            .get(index)
-            .and_then(|reference| reference.record_ordinal())
-        {
-            transferred.pending_roles.push(PendingRole {
-                point: (transferred.token.to_owned(), point),
-                of: entity_id.clone(),
-                role,
-            });
-        }
-    }
-    transferred
-        .entity_ids
-        .insert(key.clone(), entity_id.clone());
-    transferred.curves.insert(
-        key.clone(),
+    transferred.queue_end_roles(&entity_id, references);
+    transferred.push_member(
+        key,
+        entity_id,
         CurveShape::Ellipse {
             center,
             major_direction,
@@ -1189,22 +1098,12 @@ fn emit_ellipse_arc(
             start_point: stored_start,
             end_point: stored_end,
         },
-    );
-    transferred.entities.push(SketchEntity {
-        id: entity_id,
-        sketch: transferred.sketch.clone(),
-        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+        SpatialCurve::Bounded(BoundedCurve {
             carrier: InlineCurve::Ellipse(carrier),
             range: Some(range),
-        })),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: native_record_id(arc.id()),
-    });
+        }),
+        native_record_id(arc.id()),
+    );
     Ok(())
 }
 
