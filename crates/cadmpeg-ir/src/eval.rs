@@ -1548,7 +1548,8 @@ fn nurbs_curve_point_unsettled(
     t: FiniteReal,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     let t = t.get();
-    if let Some(point) = fast_curve_point(scratch, degree, knots, count, &pole, &weight, t) {
+    if let Some(point) = fast_curve_point::<true>(scratch, degree, knots, count, &pole, &weight, t)
+    {
         return Ok(point);
     }
     let no_value = EvaluationFailure::NoValue;
@@ -1573,7 +1574,7 @@ fn nurbs_curve_point_unsettled(
 /// The point, and the tangent through `ORDER`, of a possibly-rational
 /// B-spline as [`fast_nurbs`] forms them, with nothing paid; `None` leaves
 /// the evaluation to the exact path.
-fn fast_curve_lanes<const ORDER: usize>(
+fn fast_curve_lanes<const ORDER: usize, const RATIONAL: bool>(
     scratch: &decode::Scratch<'_, '_>,
     degree: u32,
     knots: &[f64],
@@ -1585,7 +1586,7 @@ fn fast_curve_lanes<const ORDER: usize>(
     if !fast_nurbs::enabled() {
         return None;
     }
-    fast_nurbs::curve_lanes::<ORDER>(
+    fast_nurbs::curve_lanes::<ORDER, RATIONAL>(
         usize::try_from(degree).ok()?,
         knots,
         count,
@@ -1598,7 +1599,7 @@ fn fast_curve_lanes<const ORDER: usize>(
 
 /// [`nurbs_curve_point_unsettled`] as [`fast_nurbs`] forms it, with the
 /// exact path's charges paid at once; `None` charges nothing.
-fn fast_curve_point(
+fn fast_curve_point<const RATIONAL: bool>(
     scratch: &decode::Scratch<'_, '_>,
     degree: u32,
     knots: &[f64],
@@ -1607,7 +1608,7 @@ fn fast_curve_point(
     weight: impl Fn(usize) -> Option<f64>,
     t: f64,
 ) -> Option<FinitePoint3> {
-    let lanes = fast_curve_lanes::<0>(scratch, degree, knots, count, pole, weight, t)?;
+    let lanes = fast_curve_lanes::<0, RATIONAL>(scratch, degree, knots, count, pole, weight, t)?;
     pay_at_once(scratch, lanes.point_work)?;
     Some(finite_point(lanes.point))
 }
@@ -1621,18 +1622,20 @@ struct FastCurvePointAndTangent {
 }
 
 impl FastCurvePointAndTangent {
-    fn new(
+    fn new_for_poles(
         scratch: &decode::Scratch<'_, '_>,
         degree: u32,
         knots: &[f64],
-        count: usize,
-        pole: impl Fn(usize) -> Option<FinitePoint3>,
-        weight: impl Fn(usize) -> Option<f64>,
+        poles: CurvePoles<'_>,
         t: f64,
     ) -> Self {
-        Self {
-            lanes: fast_curve_lanes::<1>(scratch, degree, knots, count, pole, weight, t),
-        }
+        let (p, w) = (|i| poles.point_at(i), |i| poles.weight_at(i));
+        let lanes = if poles.is_rational() {
+            fast_curve_lanes::<1, true>(scratch, degree, knots, poles.len(), p, w, t)
+        } else {
+            fast_curve_lanes::<1, false>(scratch, degree, knots, poles.len(), p, w, t)
+        };
+        Self { lanes }
     }
 
     fn point(&self, scratch: &decode::Scratch<'_, '_>) -> Option<FinitePoint3> {
@@ -1914,13 +1917,14 @@ fn nurbs_curve_parameter_near_point_newton(
         for _ in 0..MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS {
             let pole = |index: usize| poles.get(index).copied();
             let weight = |index: usize| weights.and_then(|weights| weights.get(index).copied());
-            let fast = FastCurvePointAndTangent::new(
+            let fast = FastCurvePointAndTangent::new_for_poles(
                 &scratch,
                 curve.degree(),
                 curve.knots(),
-                poles.len(),
-                pole,
-                weight,
+                CurvePoles::Slice {
+                    points: poles,
+                    weights,
+                },
                 parameter.get(),
             );
             let position = match fast.point(&scratch) {
@@ -3478,7 +3482,9 @@ fn curve_derivative_unsettled(
     t: f64,
     order: CurveDerivative,
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
-    let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
+    let _depth = scratch
+        .enter_leaf(!matches!(geometry, SolvedCurveGeometry::Transformed(_)))
+        .ok_or(EvaluationFailure::NoValue)?;
     let parameter = FiniteReal::new(t).ok_or(EvaluationFailure::NoValue)?;
     let t = parameter.get();
     let second = order == CurveDerivative::Second;
@@ -3663,6 +3669,15 @@ impl CurvePoles<'_> {
         }
     }
 
+    fn is_rational(self) -> bool {
+        match self {
+            Self::Slice { weights, .. } => weights.is_some(),
+            Self::Rows(rows) => {
+                matches!(rows, crate::geometry::nurbs::NurbsPoles3::Rational { .. })
+            }
+        }
+    }
+
     fn weight_at(self, index: usize) -> Option<f64> {
         match self {
             Self::Slice { weights, .. } => weights.and_then(|weights| weights.get(index).copied()),
@@ -3703,29 +3718,36 @@ fn nurbs_curve_poles_derivative_unsettled(
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
     let t = t.get();
     if order == CurveDerivative::First {
-        let fast = FastCurvePointAndTangent::new(
-            scratch,
-            degree,
-            knots,
-            poles.len(),
-            |index| poles.point_at(index),
-            |index| poles.weight_at(index),
-            t,
-        );
+        let fast = FastCurvePointAndTangent::new_for_poles(scratch, degree, knots, poles, t);
         if let Some(tangent) = fast.tangent(scratch) {
             return Ok(tangent);
         }
     } else if order == CurveDerivative::Second && fast_nurbs::enabled() {
         if let Ok(deg) = usize::try_from(degree) {
-            if let Some((second, work)) = fast_nurbs::curve_second_derivative_fast(
-                deg,
-                knots,
-                poles.len(),
-                |index| poles.point_at(index),
-                |index| poles.weight_at(index),
-                t,
-                scratch.admission.counted_work().is_some(),
-            ) {
+            let ch = scratch.admission.counted_work().is_some();
+            let (p, w) = (|i| poles.point_at(i), |i| poles.weight_at(i));
+            let result = if poles.is_rational() {
+                fast_nurbs::curve_second_derivative_fast::<true>(
+                    deg,
+                    knots,
+                    poles.len(),
+                    p,
+                    w,
+                    t,
+                    ch,
+                )
+            } else {
+                fast_nurbs::curve_second_derivative_fast::<false>(
+                    deg,
+                    knots,
+                    poles.len(),
+                    p,
+                    w,
+                    t,
+                    ch,
+                )
+            };
+            if let Some((second, work)) = result {
                 if pay_at_once(scratch, work).is_some() {
                     return Ok(finite_vector(second));
                 }
@@ -5756,7 +5778,9 @@ fn curve_point_evaluation(
         SolvedCurveGeometry::Transformed(_) => scratch.admission.independent_cost(Some(1))?,
         _ => {}
     }
-    let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
+    let _depth = scratch
+        .enter_leaf(!matches!(geometry, SolvedCurveGeometry::Transformed(_)))
+        .ok_or(EvaluationFailure::NoValue)?;
     let parameter = || FiniteReal::new(t).ok_or(EvaluationFailure::NoValue);
     match geometry {
         SolvedCurveGeometry::Line(line_curve) => {
@@ -5912,7 +5936,9 @@ fn surface_point_evaluation(
         SolvedSurfaceGeometry::Transformed(_) => scratch.admission.independent_cost(Some(1))?,
         _ => {}
     }
-    let _depth = scratch.enter().ok_or(EvaluationFailure::NoValue)?;
+    let _depth = scratch
+        .enter_leaf(!matches!(geometry, SolvedSurfaceGeometry::Transformed(_)))
+        .ok_or(EvaluationFailure::NoValue)?;
     match geometry {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             nurbs_surface_point_only(scratch, nurbs, u, v).map(|[point_x, point_y, point_z]| {
@@ -9259,7 +9285,10 @@ fn pcurve_uv_unsettled(
     parameter: FiniteReal,
     point_only: bool,
 ) -> Option<PcurveEvaluation> {
-    let _depth = scratch.enter()?;
+    let _depth = scratch.enter_leaf(!matches!(
+        geometry,
+        PcurveGeometry::Transformed(_) | PcurveGeometry::Trimmed(_) | PcurveGeometry::Offset(_)
+    ))?;
     let t = parameter.get();
     let pair = match geometry {
         PcurveGeometry::Line(line_pcurve) => {
@@ -9717,6 +9746,37 @@ fn pcurve_uv_unsettled(
                 nurbs.periodic(),
                 parameter,
             )?;
+            if fast_nurbs::enabled() {
+                let charged = scratch.admission.counted_work().is_some();
+                if point_only {
+                    if let Some(([u, v], work)) =
+                        fast_nurbs::pcurve_point_fast(nurbs, parameter.get(), charged)
+                    {
+                        if pay_at_once(scratch, work).is_some() {
+                            return Some(PcurveEvaluation::from(PcurveDifferential {
+                                point: FinitePoint2::from_coordinates(u, v),
+                                tangent: Err(EvaluationFailure::NoValue),
+                                acceleration: None,
+                            }));
+                        }
+                    }
+                } else if let Some(fast) =
+                    fast_nurbs::pcurve_differential_fast(nurbs, parameter.get(), charged)
+                {
+                    if let (Some([du, dv]), Some(())) =
+                        (fast.tangent, pay_at_once(scratch, fast.work))
+                    {
+                        let [u, v] = fast.point;
+                        return Some(PcurveEvaluation::from(PcurveDifferential {
+                            point: FinitePoint2::from_coordinates(u, v),
+                            tangent: Ok(FinitePoint2::from_coordinates(du, dv)),
+                            acceleration: fast
+                                .accel
+                                .map(|[au, av]| FinitePoint2::from_coordinates(au, av)),
+                        }));
+                    }
+                }
+            }
             let weights = match poles {
                 crate::geometry::pcurve::PcurveNurbsPoles::Polynomial { .. } => None,
                 crate::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {

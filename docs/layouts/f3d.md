@@ -8525,6 +8525,21 @@ Unstated regions:
 
 - `0..10` (10 B): Ten zero bytes follow the indexed header.
 
+## `component_aggregate_head`
+
+Spec §3.1 · layout: byte offsets · size: 21 B
+
+Start of a component aggregate, up to the content of its property block.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/component_properties.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | Its head is the indexed header, nine zero bytes |
+| 11 | 9 | `zero` | `bytes[9]` | little | spec | Its head is the indexed header, nine zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 1 | `property_block` | `u8` | little | spec | a property block, a byte that is `0` or `1` |
+
 ## `local_component_occurrence_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 209 B

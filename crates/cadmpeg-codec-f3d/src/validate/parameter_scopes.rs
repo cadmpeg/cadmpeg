@@ -1471,7 +1471,11 @@ pub(super) fn validate_parameter_scopes(
                     .scoped_face_groups(scope, &native.design_parameter_owners);
                 construction
                     .form
-                    .owners_hold(scope, &native.design_parameter_owners)
+                    .owners_hold(
+                        scope,
+                        &native.design_parameter_owners,
+                        construction.full_length,
+                    )
                     && construction
                         .form
                         .reference_count_holds(scope.reference_members().len())
