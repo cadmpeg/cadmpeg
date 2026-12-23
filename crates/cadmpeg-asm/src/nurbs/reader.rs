@@ -2,7 +2,7 @@
 //! Byte-level readers, markers, and integer/float payload primitives shared across the NURBS decoders.
 
 use crate::kernel_header::RefWidth;
-use crate::sab::{int_le_at, vec3_le_at};
+use crate::sab::int_le_at;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsPoles3, WeightedPole3};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -161,12 +161,7 @@ pub(super) const INT_WIDTHS: [RefWidth; 2] = [RefWidth::Eight, RefWidth::Four];
 
 /// Consume a `tag`-prefixed integer of `int_width` bytes at `*pos`, advancing
 /// past it.
-pub(super) fn take_tagged_int(
-    b: &[u8],
-    pos: &mut usize,
-    tag: u8,
-    int_width: RefWidth,
-) -> Option<i64> {
+pub fn take_tagged_int(b: &[u8], pos: &mut usize, tag: u8, int_width: RefWidth) -> Option<i64> {
     if *b.get(*pos)? != tag {
         return None;
     }
@@ -538,7 +533,7 @@ pub(super) fn take_native_vec3(bytes: &[u8], position: &mut usize, tag: u8) -> O
     if bytes.get(*position) != Some(&tag) {
         return None;
     }
-    let values = vec3_le_at(bytes, *position + 1)?;
+    let values = View::f64s_le_at(bytes, *position + 1)?;
     *position += 25;
     Some(values)
 }

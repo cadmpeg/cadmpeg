@@ -3,9 +3,11 @@
 //! `RecordTable` materialization (`docs/formats/asm.md` section 3.2).
 
 use crate::kernel_header::RefWidth;
+use crate::nurbs::reader::take_tagged_int;
+use crate::sab::int_le_at;
 use crate::sab::{Record, Token};
 use crate::stream_error::StreamFailure;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
@@ -53,21 +55,6 @@ pub enum BulletinBoardItem {
     },
 }
 
-/// Read a tagged little-endian signed integer of the stream's ref width (4 or
-/// 8 bytes) and advance past it.
-fn take_int(bytes: &[u8], position: &mut usize, tag: u8, width: RefWidth) -> Option<i64> {
-    if bytes.get(*position) != Some(&tag) {
-        return None;
-    }
-    let at = *position + 1;
-    let value = match width {
-        RefWidth::Four => i64::from(View::i32_le_at(bytes, at)?),
-        RefWidth::Eight => View::i64_le_at(bytes, at)?,
-    };
-    *position += 1 + width.bytes();
-    Some(value)
-}
-
 /// Walk the `BulletinBoard` chain at `position` and return the offset after
 /// it, or `None` when the chain is malformed.
 pub fn walk_bulletin_boards(
@@ -81,12 +68,12 @@ pub fn walk_bulletin_boards(
     }
     loop {
         let board_offset = position;
-        let present = take_int(bytes, &mut position, 0x04, width)?;
+        let present = take_tagged_int(bytes, &mut position, 0x04, width)?;
         if present == 0 {
             break;
         }
-        let owner_ref = take_int(bytes, &mut position, 0x0c, width)?;
-        let number = take_int(bytes, &mut position, 0x04, width)?;
+        let owner_ref = take_tagged_int(bytes, &mut position, 0x0c, width)?;
+        let number = take_tagged_int(bytes, &mut position, 0x04, width)?;
         visit(BulletinBoardItem::Board {
             offset: board_offset,
             owner_ref,
@@ -94,12 +81,12 @@ pub fn walk_bulletin_boards(
         });
         loop {
             let change_offset = position;
-            let present = take_int(bytes, &mut position, 0x04, width)?;
+            let present = take_tagged_int(bytes, &mut position, 0x04, width)?;
             if present == 0 {
                 break;
             }
-            let old = take_int(bytes, &mut position, 0x0c, width)?;
-            let new = take_int(bytes, &mut position, 0x0c, width)?;
+            let old = take_tagged_int(bytes, &mut position, 0x0c, width)?;
+            let new = take_tagged_int(bytes, &mut position, 0x0c, width)?;
             let kind = match (old >= 0, new >= 0) {
                 (false, true) => EntityChange::Insert { new },
                 (true, false) => EntityChange::Delete { old },
@@ -1289,14 +1276,14 @@ pub fn read_delta_state_header(
     let Some([state_id, version_flag, state_flag, previous, next, node_index, partner, owner_ref]) =
         (|| {
             Some([
-                take_int(bytes, &mut position, 0x04, width)?,
-                take_int(bytes, &mut position, 0x04, width)?,
-                take_int(bytes, &mut position, 0x04, width)?,
-                take_int(bytes, &mut position, 0x0c, width)?,
-                take_int(bytes, &mut position, 0x0c, width)?,
-                take_int(bytes, &mut position, 0x0c, width)?,
-                take_int(bytes, &mut position, 0x0c, width)?,
-                take_int(bytes, &mut position, 0x0c, width)?,
+                take_tagged_int(bytes, &mut position, 0x04, width)?,
+                take_tagged_int(bytes, &mut position, 0x04, width)?,
+                take_tagged_int(bytes, &mut position, 0x04, width)?,
+                take_tagged_int(bytes, &mut position, 0x0c, width)?,
+                take_tagged_int(bytes, &mut position, 0x0c, width)?,
+                take_tagged_int(bytes, &mut position, 0x0c, width)?,
+                take_tagged_int(bytes, &mut position, 0x0c, width)?,
+                take_tagged_int(bytes, &mut position, 0x0c, width)?,
             ])
         })()
     else {
@@ -1351,7 +1338,7 @@ pub fn frame_state_records(
 ) -> Result<StateRecords, CodecError> {
     let mut start = state_end + usize::from(bytes.get(state_end) == Some(&0x11));
     if bytes.get(start) == Some(&0x04)
-        && int_at(bytes, start + 1, width) == Some(0)
+        && int_le_at(bytes, start + 1, width) == Some(0)
         && bytes.get(start + 1 + width.bytes()) == Some(&0x11)
     {
         start += 2 + width.bytes();
@@ -1369,13 +1356,6 @@ pub fn frame_state_records(
             limit,
             error: format!("{error}"),
         }),
-    }
-}
-
-fn int_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<i64> {
-    match width {
-        RefWidth::Four => Some(i64::from(View::i32_le_at(bytes, offset)?)),
-        RefWidth::Eight => View::i64_le_at(bytes, offset),
     }
 }
 

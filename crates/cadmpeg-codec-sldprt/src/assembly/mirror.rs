@@ -159,14 +159,6 @@ fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     Some((units, id, after + 12))
 }
 
-fn vector(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
-    Some([
-        View::f64_le_at(bytes, at)?,
-        View::f64_le_at(bytes, at + 8)?,
-        View::f64_le_at(bytes, at + 16)?,
-    ])
-}
-
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -180,8 +172,8 @@ fn near(a: f64, b: f64, tolerance: f64) -> bool {
 /// the scale 1. The third frame column is the normal or its opposite, and the
 /// frame origin lies on the plane.
 fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
-    let point = vector(bytes, at.checked_add(stored_plane::POINT)?)?;
-    let normal = vector(bytes, at.checked_add(stored_plane::NORMAL)?)?;
+    let point = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::POINT)?)?;
+    let normal = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::NORMAL)?)?;
     if !near(dot(normal, normal), 1.0, EPS_PLANE_FRAME) {
         return None;
     }
@@ -191,19 +183,19 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     let (columns, translation, scale) = match flag {
         0 => (
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            vector(bytes, frame)?,
+            View::f64s_le_at::<3>(bytes, frame)?,
             frame + 24,
         ),
         1 => {
             let rows = [
-                vector(bytes, frame)?,
-                vector(bytes, frame + 24)?,
-                vector(bytes, frame + 48)?,
+                View::f64s_le_at::<3>(bytes, frame)?,
+                View::f64s_le_at::<3>(bytes, frame + 24)?,
+                View::f64s_le_at::<3>(bytes, frame + 48)?,
             ];
             let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
             (
                 [column(0), column(1), column(2)],
-                vector(bytes, at + stored_plane::TRANSLATION)?,
+                View::f64s_le_at::<3>(bytes, at + stored_plane::TRANSLATION)?,
                 at + stored_plane::SCALE,
             )
         }

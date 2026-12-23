@@ -2,6 +2,7 @@
 //! Apply fixed-width edits to a framed ASM SAB stream.
 
 use crate::kernel_header::RefWidth;
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -1138,7 +1139,7 @@ fn patch_helix_definition(
         .map(|normal| <[f64; 3]>::from(normal).map(|component| sign * component));
     let axis = [axis.x, axis.y, axis.z];
     let axis_is_stated_normal = stated_axis == Some(axis);
-    let stores_zero_axis = sab::vec3_le_at(bytes, axis_at) == Some([0.0; 3]);
+    let stores_zero_axis = View::f64s_le_at(bytes, axis_at) == Some([0.0; 3]);
     if !(stores_zero_axis && axis_is_stated_normal) {
         AsmEditSet::patch_vector_payload(bytes, axis_at, axis)?;
     }
@@ -2203,7 +2204,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                crate::sab::vec3_le_at(&bytes, layout.axis),
+                cadmpeg_core::decode::View::f64s_le_at(&bytes, layout.axis),
                 Some(written_axis)
             );
             assert_eq!(

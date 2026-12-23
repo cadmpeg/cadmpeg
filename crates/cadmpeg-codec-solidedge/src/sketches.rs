@@ -241,11 +241,8 @@ fn entity_id(member: u32) -> SketchEntityId {
 
 /// Three consecutive `f64` at `at`.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
-    Some(Vector3::new(
-        View::f64_le_at(bytes, at)?,
-        View::f64_le_at(bytes, at.checked_add(REAL)?)?,
-        View::f64_le_at(bytes, at.checked_add(REAL.checked_mul(2)?)?)?,
-    ))
+    let [x, y, z] = View::f64s_le_at(bytes, at)?;
+    Some(Vector3::new(x, y, z))
 }
 
 /// The frame a profile object states, in millimetres. `None` where a value is

@@ -22,19 +22,13 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
-pub(crate) fn int_le_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<i64> {
+/// The signed little-endian integer of `width` bytes at `offset`.
+#[must_use]
+pub fn int_le_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<i64> {
     match width {
         RefWidth::Four => Some(i64::from(View::i32_le_at(bytes, offset)?)),
         RefWidth::Eight => View::i64_le_at(bytes, offset),
     }
-}
-
-pub(crate) fn vec3_le_at(bytes: &[u8], offset: usize) -> Option<[f64; 3]> {
-    Some([
-        View::f64_le_at(bytes, offset)?,
-        View::f64_le_at(bytes, offset.checked_add(8)?)?,
-        View::f64_le_at(bytes, offset.checked_add(16)?)?,
-    ])
 }
 
 /// Whether an exact short identifier token begins at `at`.
@@ -1194,11 +1188,15 @@ fn lex_fast<const WIDE: bool>(
         0x10 => (Lexed::Value(Token::SubtypeClose), p),
         0x11 => (Lexed::Terminator, p),
         0x13 => (
-            Lexed::Value(Token::Position(vec3_le_at(bytes, p).ok_or_else(truncated)?)),
+            Lexed::Value(Token::Position(
+                View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
+            )),
             p + 24,
         ),
         0x14 => (
-            Lexed::Value(Token::Vector3(vec3_le_at(bytes, p).ok_or_else(truncated)?)),
+            Lexed::Value(Token::Vector3(
+                View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
+            )),
             p + 24,
         ),
         0x15 => {

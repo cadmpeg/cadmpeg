@@ -144,11 +144,7 @@ pub(crate) struct MeshBody {
 
 impl MeshAffineTransform {
     fn parse(bytes: &[u8], at: usize) -> Option<Self> {
-        let mut cells = [0.0; 16];
-        for (index, cell) in cells.iter_mut().enumerate() {
-            *cell = View::f64_le_at(bytes, at.checked_add(index.checked_mul(8)?)?)?;
-        }
-        Self::new(cells).ok()
+        Self::new(View::f64s_le_at(bytes, at)?).ok()
     }
 
     fn transform_point(self, point: FinitePoint3) -> Result<FinitePoint3, CodecError> {

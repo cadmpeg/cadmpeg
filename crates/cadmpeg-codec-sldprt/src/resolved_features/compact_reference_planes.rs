@@ -674,7 +674,7 @@ fn second_frame(
     let (form, inward) = match bytes.get(layout.flag)? {
         0 => (&layout.translation, false),
         1 => {
-            let rotation = read_matrix(bytes, layout.rotation.basis?)?;
+            let rotation = View::finite_f64s_le_at::<9>(bytes, layout.rotation.basis?)?;
             let admitted = identity_or_half_turn(rotation)
                 || (rule == SecondRotation::AlsoAboutNormal && turn_about_normal(rotation));
             if !admitted {
@@ -685,7 +685,7 @@ fn second_frame(
         _ => return None,
     };
     let bytes = bytes.get(..form.len)?;
-    let translation = read_vector(bytes, form.translation)?;
+    let translation = View::finite_f64s_le_at::<3>(bytes, form.translation)?;
     let translation_reads = if form.in_plane_translation {
         translation[2].abs() <= SECOND_TRANSLATION_NORMAL_EPS_M
     } else {
@@ -730,14 +730,16 @@ fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
     if View::u32_le_at(bytes, principal_component::SOURCE)? == 0
         || bytes.get(principal_component::RESERVED..principal_component::SELECTOR) != Some(&[0; 2])
         || bytes.get(principal_component::MATRIX_PRESENT) != Some(&1)
-        || read_vector(bytes, principal_component::TRANSLATION)? != [0.0; 3]
+        || View::finite_f64s_le_at::<3>(bytes, principal_component::TRANSLATION)? != [0.0; 3]
         || View::f64_le_at(bytes, principal_component::SCALE) != Some(1.0)
     {
         return None;
     }
     let (origin, normal, _) = principal_sketch_frame(plane);
-    let (_, stored_normal, u_axis) =
-        axes_frame(read_matrix(bytes, principal_component::BASIS)?, [0.0; 3])?;
+    let (_, stored_normal, u_axis) = axes_frame(
+        View::finite_f64s_le_at::<9>(bytes, principal_component::BASIS)?,
+        [0.0; 3],
+    )?;
     if stored_normal != normal {
         return None;
     }
@@ -905,8 +907,8 @@ fn first_frame(bytes: &[u8]) -> Option<PlaneFrame> {
         return None;
     }
     axes_frame(
-        read_matrix(bytes, component_frame::BASIS)?,
-        read_vector(bytes, component_frame::TRANSLATION)?,
+        View::finite_f64s_le_at::<9>(bytes, component_frame::BASIS)?,
+        View::finite_f64s_le_at::<3>(bytes, component_frame::TRANSLATION)?,
     )
 }
 
@@ -919,22 +921,6 @@ fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
         .all(|index| rotation[index] == 0.0)
         && diagonal.iter().all(|value| value.abs() == 1.0)
         && diagonal.iter().product::<f64>() == 1.0
-}
-
-fn read_matrix(bytes: &[u8], offset: usize) -> Option<[f64; 9]> {
-    let mut matrix = [0.0; 9];
-    for (index, value) in matrix.iter_mut().enumerate() {
-        *value = View::f64_le_at(bytes, offset + index * 8).filter(|value| value.is_finite())?;
-    }
-    Some(matrix)
-}
-
-fn read_vector(bytes: &[u8], offset: usize) -> Option<[f64; 3]> {
-    let mut vector = [0.0; 3];
-    for (index, value) in vector.iter_mut().enumerate() {
-        *value = View::f64_le_at(bytes, offset + index * 8).filter(|value| value.is_finite())?;
-    }
-    Some(vector)
 }
 
 /// The `(origin, normal, u-axis)` frame, in millimetres, of the row-major
@@ -975,7 +961,7 @@ fn offset_front_frame(bytes: &[u8]) -> Option<PlaneFrame> {
         return None;
     }
     let sentinel = bytes.get(offset_front::TRAILER_SENTINEL..offset_front::TRAILER_ZERO)?;
-    let translation = read_vector(bytes, offset_front::TRANSLATION)?;
+    let translation = View::finite_f64s_le_at::<3>(bytes, offset_front::TRANSLATION)?;
     if translation == [0.0; 3]
         || bytes.get(offset_front::TRAILER_RESERVED..offset_front::TRAILER_KIND) != Some(&[0; 3])
         || !matches!(

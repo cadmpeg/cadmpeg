@@ -9,7 +9,6 @@
 //! through the `bounds` and `allowed` parameters rather than sharing one
 //! unified policy.
 
-use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::text::is_guid_hyphenated;
 use std::ops::RangeInclusive;
 
@@ -20,14 +19,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 pub(crate) mod reference_fields;
 pub(crate) mod utf16;
 use utf16::Utf16View;
-
-/// Read a signed little-endian integer with a four- or eight-byte width.
-pub(crate) fn int_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<i64> {
-    match width {
-        RefWidth::Four => Some(i64::from(View::i32_le_at(bytes, offset)?)),
-        RefWidth::Eight => View::i64_le_at(bytes, offset),
-    }
-}
 
 /// Read a u32-length-prefixed byte slice and return it with the end offset.
 fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {

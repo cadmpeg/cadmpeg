@@ -10,6 +10,7 @@
 //! expose unique or legacy carrier sets for metadata reporting; model decode
 //! uses the typed Design body-map catalog.
 
+use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -254,20 +255,6 @@ pub(crate) enum CachedHistoryHeader {
 const HISTORY_PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";
 const DELTA_STATE_MARKER_LEN: usize = b"\x11\x0d\x0bdelta_state".len();
 
-fn take_history_int(
-    bytes: &[u8],
-    position: &mut usize,
-    tag: u8,
-    width: cadmpeg_asm::kernel_header::RefWidth,
-) -> Option<i64> {
-    if bytes.get(*position) != Some(&tag) {
-        return None;
-    }
-    let value = crate::bytes::int_at(bytes, *position + 1, width)?;
-    *position += 1 + width.bytes();
-    Some(value)
-}
-
 fn scan_history_header_index_from(
     bytes: &[u8],
     width: cadmpeg_asm::kernel_header::RefWidth,
@@ -309,10 +296,10 @@ fn scan_history_header_index_from(
     }
     let preamble = preamble_offset.and_then(|offset| {
         let mut pos = offset + HISTORY_PREAMBLE.len();
-        let size = take_history_int(bytes, &mut pos, 0x04, width)?;
-        let duplicate = take_history_int(bytes, &mut pos, 0x04, width)?;
-        let zero = take_history_int(bytes, &mut pos, 0x04, width)?;
-        let entry_count = take_history_int(bytes, &mut pos, 0x04, width)?;
+        let size = take_tagged_int(bytes, &mut pos, 0x04, width)?;
+        let duplicate = take_tagged_int(bytes, &mut pos, 0x04, width)?;
+        let zero = take_tagged_int(bytes, &mut pos, 0x04, width)?;
+        let entry_count = take_tagged_int(bytes, &mut pos, 0x04, width)?;
         (size == duplicate && zero == 0).then_some((size, entry_count))
     });
     Some(CachedHistoryHeaderIndex {

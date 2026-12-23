@@ -488,6 +488,24 @@ view_readers!(
 );
 
 impl View<'_> {
+    /// The `N` consecutive little-endian doubles at `offset`, or `None` when
+    /// one of them lies outside `bytes`.
+    #[must_use]
+    pub fn f64s_le_at<const N: usize>(bytes: &[u8], offset: usize) -> Option<[f64; N]> {
+        let mut values = [0.0; N];
+        for (index, value) in values.iter_mut().enumerate() {
+            *value = Self::f64_le_at(bytes, offset.checked_add(index.checked_mul(8)?)?)?;
+        }
+        Some(values)
+    }
+
+    /// [`Self::f64s_le_at`] where each double is finite.
+    #[must_use]
+    pub fn finite_f64s_le_at<const N: usize>(bytes: &[u8], offset: usize) -> Option<[f64; N]> {
+        Self::f64s_le_at(bytes, offset)
+            .filter(|values| values.iter().all(|value| value.is_finite()))
+    }
+
     /// Reads a three-byte little-endian integer from retained bytes.
     pub fn u24_le_at(bytes: &[u8], offset: usize) -> Option<u32> {
         let end = offset.checked_add(3)?;
