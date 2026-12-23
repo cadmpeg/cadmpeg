@@ -2562,21 +2562,18 @@ impl<'a> F3dDecodeSession<'a> {
                 "{native_visibility} hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected."
             )));
         }
-        let removed = crate::design::decode::removed_occurrences::apply_removed_occurrences(
-            &mut self.ir.model.occurrences,
-            &parents,
-            &prereqs.design_component_occurrences,
-            prereqs
-                .xref_table()
-                .map_or(&[], |table| table.references.as_slice()),
-            &crate::design::decode::removed_occurrences::decode_removed_occurrences(self.scan)?,
-            &local_components,
-        );
-        if removed != 0 {
-            self.report.losses.push(F3dLossCode::RemovedOccurrenceSuppressed.note(format!(
-                "{removed} occurrence(s) that a Remove takes out of the design are stated as suppressed; no neutral operation states the Remove."
-            )));
-        }
+        self.report
+            .losses
+            .extend(crate::design::decode::removed_occurrences::apply_removals(
+                &mut self.ir.model.occurrences,
+                &parents,
+                &prereqs.design_component_occurrences,
+                prereqs
+                    .xref_table()
+                    .map_or(&[], |table| table.references.as_slice()),
+                crate::design::decode::removed_occurrences::decode_removals(self.ctx, self.scan)?,
+                &local_components,
+            ));
         self.report.losses.extend(local.losses);
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
             &prereqs.design_parameter_scopes,

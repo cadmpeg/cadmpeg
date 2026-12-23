@@ -343,10 +343,22 @@ pub(super) fn occurrences_of_paths(
         .enumerate()
         .map(|(position, occurrence)| (occurrence.id.clone(), position))
         .collect();
+    let mut paths_of: HashMap<(&str, u32), Vec<usize>> = HashMap::new();
+    for (index, path) in paths.iter().enumerate() {
+        paths_of
+            .entry((path.stream, path.target))
+            .or_default()
+            .push(index);
+    }
     let mut named = Vec::new();
     for (position, occurrence) in occurrences.iter().enumerate() {
-        let identities = carrier_of(occurrence);
-        if identities.is_empty() {
+        let candidates = carrier_of(occurrence)
+            .into_iter()
+            .filter_map(|identity| paths_of.get(&identity))
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if candidates.is_empty() {
             continue;
         }
         let mut ancestors = Vec::new();
@@ -361,12 +373,12 @@ pub(super) fn occurrences_of_paths(
             current = &occurrences[next];
             ancestors.extend(carrier_of(current));
         }
-        for (index, path) in paths.iter().enumerate() {
-            if identities.contains(&(path.stream, path.target))
-                && path
-                    .ancestors
-                    .iter()
-                    .all(|ancestor| ancestors.contains(&(path.stream, *ancestor)))
+        for index in candidates {
+            let path = &paths[index];
+            if path
+                .ancestors
+                .iter()
+                .all(|ancestor| ancestors.contains(&(path.stream, *ancestor)))
             {
                 named.push((position, index));
             }
@@ -376,4 +388,4 @@ pub(super) fn occurrences_of_paths(
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

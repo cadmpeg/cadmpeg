@@ -34035,7 +34035,10 @@ anchor = "The relation has a 57-byte primary record"
 
 [[record]]
 name = "remove_instance_prefix"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+parsed_by = [
+    "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs",
+    "crates/cadmpeg-codec-f3d/src/design/decode/removed_occurrences.rs",
+]
 kind = "byte"
 section = "3.1"
 anchor = "The RemoveInstance prefix"

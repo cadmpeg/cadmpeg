@@ -45,7 +45,9 @@ fn zero_field(view: &mut View<'_>, count: usize) -> Option<bool> {
     Some(view.take(count)?.iter().all(|byte| *byte == 0))
 }
 
-fn owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
+/// The owner collection that the paired header at `paired` of record `index`
+/// names.
+pub(in crate::design::decode) fn owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
     (View::u32_le_at(bytes, paired + 7)? == index).then_some(())?;
     let mut view = View::over_retained(bytes);
     view.seek(paired + 11)?;

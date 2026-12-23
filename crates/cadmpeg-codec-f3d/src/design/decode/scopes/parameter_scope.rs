@@ -2298,7 +2298,8 @@ fn tail_flags_at(
 }
 
 /// The timeline state of a feature item tail that starts at `kind_end` and
-/// ends at the paired header `paired_at`, in the plain or the typed form.
+/// ends at the paired header `paired_at`, in a plain, the typed or the
+/// end-anchored form.
 pub(in crate::design::decode) fn item_tail_flags(
     bytes: &[u8],
     kind_end: usize,
@@ -2310,7 +2311,8 @@ pub(in crate::design::decode) fn item_tail_flags(
             let label = tail_label(bytes.get(..paired_at)?, kind_end)
                 .map_or(0, |(label, _)| label.encode_utf16().count());
             typed_scope_tail(bytes, kind_end, paired_at, false, label)
-        })?;
+        })
+        .or_else(|| end_anchored_scope_tail(bytes, kind_end, paired_at, false))?;
     tail_flags_at(bytes, kind_end, at)
 }
 

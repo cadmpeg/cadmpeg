@@ -389,6 +389,32 @@ fn relation_frame(
     scope_record_index: u32,
     owner_type: &str,
 ) -> ReadResult<DesignDerivedInstanceRelation> {
+    let relation = relation_members(ctx, frame)?;
+    if relation.scope_reference.target != u64::from(scope_record_index)
+        || !relation.scope_reference.matches_type(owner_type)
+    {
+        return Err(ReadError::Form);
+    }
+    Ok(relation)
+}
+
+/// The occurrence relation that `frame` holds, whichever timeline item its
+/// scope reference names.
+pub(in crate::design::decode) fn occurrence_relation(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+) -> Result<Option<DesignDerivedInstanceRelation>, CodecError> {
+    match relation_members(ctx, frame) {
+        Ok(relation) => Ok(Some(relation)),
+        Err(ReadError::Form) => Ok(None),
+        Err(ReadError::Codec(error)) => Err(error),
+    }
+}
+
+fn relation_members(
+    ctx: &DecodeContext<'_>,
+    frame: &[u8],
+) -> ReadResult<DesignDerivedInstanceRelation> {
     if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
         return Err(ReadError::Form);
     }
@@ -412,10 +438,7 @@ fn relation_frame(
         return Err(ReadError::Form);
     }
     let scope_reference = read_reference(ctx, frame, &mut at)?;
-    if at != frame.len()
-        || scope_reference.target != u64::from(scope_record_index)
-        || !scope_reference.matches_type(owner_type)
-    {
+    if at != frame.len() {
         return Err(ReadError::Form);
     }
     Ok(DesignDerivedInstanceRelation {
