@@ -111,6 +111,11 @@ fn creates_body(entry: &Listed) -> bool {
         ))
 }
 
+/// Whether an active listed feature can change a body.
+pub(crate) fn can_change_body(listed: &[Listed]) -> bool {
+    listed.iter().any(|entry| effect(entry) != BodyEffect::None)
+}
+
 fn effect(entry: &Listed) -> BodyEffect {
     if entry.suppressed == Some(true) {
         return BodyEffect::None;
@@ -141,6 +146,7 @@ fn effect(entry: &Listed) -> BodyEffect {
             // A design body can have separate regions, so a cut adds no design body.
             "JMCutoutFunction"
             | "JMRevolvedCutoutFunction"
+            | crate::features::SHEET_CUTOUT_FUNCTION
             | "JMHoleFunction"
             | "JMThinwallAssocFunctionNew"
             | "JMRoundFunction"

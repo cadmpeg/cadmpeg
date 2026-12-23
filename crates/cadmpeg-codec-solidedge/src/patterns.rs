@@ -10,7 +10,7 @@
 //! direction. Stored lengths are metres and stored angles are radians; the
 //! design states millimetres.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
@@ -32,7 +32,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::construction;
 use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::features::{feature_id, function_span, Kind, Listed, GROUP_CLASS};
 use crate::layout::{arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -51,6 +51,9 @@ const ARC_CLASS: &str = "CLSID_JArc2d";
 /// group of no seeds; the identifier stands at this offset plus 4 per seed
 /// (§8.2).
 const MIRROR_PLANE_BASE: usize = 325;
+/// Object offset of the copy-list identifier of a mirror of no seeds; the
+/// identifier stands at this offset plus 4 per seed (§8.2).
+pub(crate) const MIRROR_COPIES_BASE: usize = 106;
 /// The class of a mirror plane and of a limiting plane.
 pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
@@ -373,35 +376,122 @@ pub(crate) fn sketch_layout(
     }
 }
 
-/// The seed identifiers of a mirror group, in stored order, and the offset
-/// of the plane identifier that follows them (§8.2).
+/// The seed count of a mirror group and the bytes of its seed list (§8.2).
+fn mirror_seed_count(group: &Object<'_>) -> Result<(usize, usize), String> {
+    let count = usize::try_from(word(group, mirror_group::SEED_COUNT, "seed count")?)
+        .map_err(|_| "the seed count does not fit".to_owned())?;
+    if count == 0 {
+        return Err("the mirror has no seed".to_owned());
+    }
+    let bytes = count
+        .checked_mul(WORD)
+        .ok_or_else(|| "a seed offset overflows".to_owned())?;
+    Ok((count, bytes))
+}
+
+/// The feature copies that the mirror group `group` made of its seeds: the
+/// unlisted parts that its copy list names, one for each seed (§8.2).
+fn mirror_copies(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: &Object<'_>,
+) -> Option<BTreeSet<u32>> {
+    let (count, bytes) = mirror_seed_count(group).ok()?;
+    let id = View::u32_le_at(group.bytes, MIRROR_COPIES_BASE.checked_add(bytes)?)?;
+    let copies = cluster.object(id)?;
+    if types.class_name(copies.form, copies.flags) != Some(GROUP_CLASS)
+        || listed.iter().any(|entry| entry.object == id)
+    {
+        return None;
+    }
+    let named = copies
+        .bytes
+        .windows(WORD)
+        .filter_map(|window| View::u32_le_at(window, 0))
+        .filter(|&id| {
+            cluster
+                .object(id)
+                .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
+                && !listed.iter().any(|entry| entry.object == id)
+        })
+        .collect::<BTreeSet<_>>();
+    (named.len() == count).then_some(named)
+}
+
+/// The listed mirror before the group object `group` that made the feature
+/// copy `id`, and every copy that this mirror made (§8.2).
+fn copying_mirror(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: u32,
+    id: u32,
+) -> Option<(u32, BTreeSet<u32>)> {
+    let mut mirrors = listed
+        .iter()
+        .take_while(|entry| entry.object != group)
+        .filter(|entry| entry.kind == Kind::Group)
+        .filter_map(|entry| {
+            let mirror = cluster.object(entry.object)?;
+            if group_function_part(cluster, types, &mirror).is_some() {
+                return None;
+            }
+            let copies = mirror_copies(cluster, types, listed, &mirror)?;
+            copies.contains(&id).then_some((entry.object, copies))
+        });
+    let first = mirrors.next()?;
+    mirrors.next().is_none().then_some(first)
+}
+
+/// The seed features of a mirror group, in stored order, and the offset of
+/// the plane identifier that follows them (§8.2). The copies that an earlier
+/// mirror made stand for that mirror when all of them are seeds.
 fn mirror_seeds(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
     group: &Object<'_>,
 ) -> Result<(Vec<u32>, usize), String> {
-    let count = usize::try_from(word(group, mirror_group::SEED_COUNT, "seed count")?)
-        .map_err(|_| "the seed count does not fit".to_owned())?;
-    if count == 0 {
-        return Err("the mirror has no seed".to_owned());
-    }
+    let (count, bytes) = mirror_seed_count(group)?;
     let overflow = || "a seed offset overflows".to_owned();
-    let bytes = count.checked_mul(WORD).ok_or_else(overflow)?;
     let plane_at = MIRROR_PLANE_BASE.checked_add(bytes).ok_or_else(overflow)?;
-    let mut ids = Vec::new();
+    let mut stored = Vec::new();
     for index in 0..count {
         let at = index
             .checked_mul(WORD)
             .and_then(|offset| offset.checked_add(mirror_group::FIRST_SEED))
             .ok_or_else(overflow)?;
-        ids.push(seed_of(
-            cluster,
-            types,
-            listed,
-            group.id,
-            word(group, at, "seed")?,
-        )?);
+        stored.push(word(group, at, "seed")?);
+    }
+    let distinct = stored.iter().copied().collect::<BTreeSet<_>>();
+    let features = listed
+        .iter()
+        .map(|entry| entry.object)
+        .collect::<BTreeSet<_>>();
+    let mut ids = Vec::new();
+    let mut read = BTreeSet::new();
+    let mut stated = BTreeSet::new();
+    for id in stored.into_iter().filter(|&id| read.insert(id)) {
+        let copied = if features.contains(&id) {
+            None
+        } else {
+            copying_mirror(cluster, types, listed, group.id, id)
+        };
+        let seed = match copied {
+            Some((mirror, copies)) if copies.is_subset(&distinct) => mirror,
+            Some((mirror, copies)) => {
+                return Err(format!(
+                    "the seed {id:#x} is one of {} copies of the mirror {mirror:#x}, and the \
+                     others are not all seeds",
+                    copies.len()
+                ))
+            }
+            None => seed_of(cluster, types, listed, group.id, id)?,
+        };
+        if stated.insert(seed) {
+            ids.push(seed);
+        }
     }
     Ok((ids, plane_at))
 }

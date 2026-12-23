@@ -774,6 +774,24 @@ impl DesignExtrudePrologue {
         }
     }
 
+    /// Byte offset of the Boolean result operation.
+    pub(crate) fn operation_offset(self) -> u64 {
+        match self {
+            Self::LegacyDistance {
+                operation_offset, ..
+            }
+            | Self::ReferenceAware {
+                operation_offset, ..
+            }
+            | Self::ShiftedReferenceAware {
+                operation_offset, ..
+            }
+            | Self::LegacyShifted {
+                operation_offset, ..
+            } => operation_offset,
+        }
+    }
+
     /// Decoded extent form.
     pub(crate) fn extent(self) -> Option<DesignExtrudeExtent> {
         match self {

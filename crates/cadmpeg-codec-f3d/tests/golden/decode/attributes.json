@@ -456,19 +456,7 @@
             "source_brep": "Body1.smbh"
           }
         ],
-        "body_visibilities": [],
         "construction_recipes": [],
-        "creation_timestamps": [
-          {
-            "id": "f3d:design:creation-timestamp#20",
-            "record_index": 20,
-            "target": {
-              "kind": "body",
-              "value": "f3d:brep:entity#1"
-            },
-            "unix_microseconds": 1579392000000007.0
-          }
-        ],
         "design_body_members": [],
         "design_configurations": [],
         "design_entity_headers": [],
@@ -480,57 +468,6 @@
         "design_parameters": [],
         "design_record_headers": [],
         "design_types": [],
-        "edge_continuities": [
-          {
-            "id": "f3d:asm:edge-continuity#10",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#10",
-            "record_index": 10,
-            "sense": "forward"
-          },
-          {
-            "id": "f3d:asm:edge-continuity#11",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#11",
-            "record_index": 11,
-            "sense": "forward"
-          },
-          {
-            "id": "f3d:asm:edge-continuity#12",
-            "continuity": "unknown",
-            "edge": "f3d:brep:entity#12",
-            "record_index": 12,
-            "sense": "forward"
-          }
-        ],
-        "edge_ownerships": [
-          {
-            "id": "f3d:asm:edge-ownership#10",
-            "edge": "f3d:brep:entity#10",
-            "record_index": 10
-          },
-          {
-            "id": "f3d:asm:edge-ownership#11",
-            "edge": "f3d:brep:entity#11",
-            "record_index": 11
-          },
-          {
-            "id": "f3d:asm:edge-ownership#12",
-            "edge": "f3d:brep:entity#12",
-            "record_index": 12
-          }
-        ],
-        "face_sidedness": [
-          {
-            "id": "f3d:asm:face-sidedness#4",
-            "face": "f3d:brep:entity#4",
-            "native_sense": "forward",
-            "normalized_sense": "forward",
-            "record_index": 4
-          }
-        ],
-        "lost_edge_references": [],
-        "mesh_surface_sentinels": [],
         "persistent_design_links": [
           {
             "id": "f3d:design:persistent-design-link#19:0",
@@ -555,41 +492,11 @@
             }
           }
         ],
-        "persistent_references": [],
         "persistent_subentity_tags": [],
         "sketch_curve_identities": [],
-        "sketch_curve_links": [],
         "sketch_points": [],
         "sketch_relations": [],
-        "sketch_texts": [],
-        "tolerant_coedge_parameters": [],
-        "tolerant_edge_tails": [],
-        "tolerant_vertex_tails": [],
-        "transform_hints": [],
-        "vertex_ownerships": [
-          {
-            "id": "f3d:asm:vertex-ownership#13",
-            "endpoint_index": 0,
-            "owning_edge": "f3d:brep:entity#10",
-            "record_index": 13,
-            "vertex": "f3d:brep:entity#13"
-          },
-          {
-            "id": "f3d:asm:vertex-ownership#14",
-            "endpoint_index": 1,
-            "owning_edge": "f3d:brep:entity#10",
-            "record_index": 14,
-            "vertex": "f3d:brep:entity#14"
-          },
-          {
-            "id": "f3d:asm:vertex-ownership#15",
-            "endpoint_index": 0,
-            "owning_edge": "f3d:brep:entity#12",
-            "record_index": 15,
-            "vertex": "f3d:brep:entity#15"
-          }
-        ],
-        "wire_topologies": []
+        "sketch_texts": []
       }
     }
   },

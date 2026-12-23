@@ -1166,6 +1166,30 @@ sha256 = "f5b4e003ab022946c1bb83894d3413cbc2cee38dc7e77161b15043304140e1db"
 notes = "CC0 Fusion API save. Surface Revolve of one open sketch line on the XZ plane about the Z origin axis, Symmetric, 90 deg."
 
 [[file]]
+filename = "f3d/contour_flange_negative.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "d1109a95c68e8c965bfe1656f4b8c0e0fa0fc115d51a0356f395ba1d93096859"
+notes = "CC0 Fusion API save. 10 mm box at x = 50 mm, and a Contour Flange of two lines in a sketch on the bottom face of the box, with the sketch normal (0, 0, -1): distance -25 mm, flange from z = 0 to 25 mm."
+
+[[file]]
+filename = "f3d/contour_flange_two_sides.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "2880a6a4e03371ef889a30be6611fd863aaf81c85e2304e93aea774a63ab0b3c"
+notes = "CC0 Fusion API save. 10 mm box at x = 50 mm, and a Contour Flange of two lines in a sketch on the bottom face of the box, with the sketch normal (0, 0, -1): distances 25 mm and 10 mm, flange from z = -25 to 10 mm."
+
+[[file]]
 filename = "f3d/copy_paste_one_body.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1838,6 +1862,30 @@ acquisition_date = "2026-11-21"
 license = "CC0-1.0"
 sha256 = "0c6405aa32a364540084b89ae6d05eb3021a95d78a644ab1c337f5cbd67931d6"
 notes = "CC0 Fusion API save. A Sketch and a cut Extrude in a suppressed timeline group."
+
+[[file]]
+filename = "f3d/extrude_face_low_neg.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "b5306473b9a9021653f24458911eddc58399823053ce8d5728c5700710fc0731"
+notes = "CC0 Fusion API save. A 20 x 20 x 10 mm box, split at z 5 into two touching bodies, then a one-sided New Body Extrude of the face at z 5 of the lower body (outward normal +Z), distance expression '-( 3 mm )' (NegativeExtentDirection). The new body spans z 2 to z 5, 1200 mm³."
+
+[[file]]
+filename = "f3d/extrude_face_up_neg.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "b00331209bcd7dc6f3138af62ae588b10496ba8004aae3dd476caf55376f4281"
+notes = "CC0 Fusion API save. A 20 x 20 x 10 mm box, split at z 5 into two touching bodies, then a one-sided New Body Extrude of the face at z 5 of the upper body (outward normal -Z), distance expression '-( 3 mm )' (NegativeExtentDirection). The new body spans z 5 to z 8, 1200 mm³."
 
 [[file]]
 filename = "f3d/extrude_offset_start_plus5.f3d"
@@ -4280,6 +4328,18 @@ acquisition_date = "2026-12-13"
 license = "CC0-1.0"
 sha256 = "a5aea78c4ed763f32082793b155940405c89d6787061ce9f4b61727c3d0e184a"
 notes = "Variable fillet on a revolution. Made by us with Alibre Design 28.1 automation; CC0-1.0. Repository GUID, key and local times scrubbed for the native part; STEP export time normalized to UTC for its twin."
+
+[[file]]
+filename = "f3d/fillet_three_edges_at_corner.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "5d47119cadbaf5e0869166631799eeed78c4665e7ad8d45678c825452312dd0b"
+notes = "CC0 Fusion API save. 2 mm constant-radius Fillet, rolling-ball corner, on the three edges of a 40 x 30 x 10 mm box that meet at (40, 0, 10)."
 
 [[file]]
 filename = "f3d/shell_closed.f3d"
