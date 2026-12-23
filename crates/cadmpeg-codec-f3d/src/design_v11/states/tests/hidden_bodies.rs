@@ -4,7 +4,7 @@
 
 use cadmpeg_ir::design::evaluation::StateContent;
 
-use super::super::{evaluation_id, unheld};
+use super::super::{evaluation_id, omitted, unheld, unresolved_consumers};
 use super::*;
 
 #[test]
@@ -240,6 +240,190 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
     );
 }
 
+/// The Design stream of the body map of [`consumed_pair`].
+const PAIR_STREAM: &str = "f3d:Design/BulkStream.dat";
+
+/// The scope records `consumers` select the body of a history-only pair, and
+/// the timeline holds the records 10 and 11. A body without a known owner is
+/// in no state.
+#[test]
+fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_loss() {
+    const REMOVAL: u64 = 40;
+    let mut design = design(&["a", "b"], "b", vec![body("1", None)]);
+    for (stream, _) in design.scope.items.values_mut() {
+        PAIR_STREAM.clone_into(stream);
+    }
+    let evaluation = |bodies: Vec<Body>| Evaluation {
+        id: evaluation_id(STREAM, 10).expect("an evaluation id"),
+        scope: design.scope.definition.clone(),
+        configuration: None,
+        of: after("a"),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Current(design.scope.at.clone()),
+            delta: StateDelta {
+                records: Topology {
+                    bodies,
+                    ..Topology::default()
+                },
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    };
+    let stating = [evaluation(vec![body("hidden", None)])];
+    let silent = [evaluation(Vec::new())];
+    for (consumers, owned, evaluations, placed, unlisted_scope, charged) in [
+        (&[REMOVAL][..], true, &stating, Some(None), true, true),
+        (&[REMOVAL][..], true, &silent, Some(None), true, false),
+        (&[REMOVAL][..], false, &silent, None, true, false),
+        (
+            &[11, REMOVAL][..],
+            true,
+            &stating,
+            Some(Some(1)),
+            true,
+            false,
+        ),
+        (&[11][..], true, &stating, Some(Some(1)), false, false),
+        (&[][..], true, &stating, Some(None), false, false),
+    ] {
+        let consumed = consumed_pair(&design, consumers, owned);
+        assert_eq!(consumed.placed.get(&7).copied(), placed, "{consumers:?}");
+        assert_eq!(consumed.unlisted_scope, unlisted_scope, "{consumers:?}");
+        let mut head = read(2, Topology::default(), Vec::new());
+        head.read.head_consumed = BTreeMap::from([(7, body("hidden", None).id)]);
+        let owner = owned.then_some(&design.scope.definition);
+        let omissions = omitted(
+            &design.scope.definition,
+            "BREP.x",
+            &consumed,
+            &head.read,
+            owner,
+        );
+        assert_eq!(omissions.is_empty(), owned, "{omissions:#?}");
+        let losses = unresolved_consumers(
+            &design.scope.definition,
+            "BREP.x",
+            &consumed,
+            &head.read,
+            evaluations,
+        );
+        assert_eq!(losses.len(), usize::from(charged), "{consumers:?}");
+        for loss in losses {
+            assert_eq!(
+                loss.code,
+                F3dLossCode::HistoryStateBodyConsumerUnresolved.kind()
+            );
+            assert_eq!(
+                loss.message,
+                format!(
+                    "scope {}: the states after its timeline items keep the bodies f3d:brep:entity#hidden whose removal has no one known timeline item: the head of BREP.x holds them, and the consuming scopes record 40 of f3d:Design/BulkStream.dat select them.",
+                    design.scope.definition
+                )
+            );
+        }
+    }
+    let scopes = BTreeSet::from([
+        (PAIR_STREAM.to_owned(), REMOVAL),
+        (PAIR_STREAM.to_owned(), 41),
+    ]);
+    let consumed = Consumed {
+        placed: BTreeMap::from([(7, None), (8, None)]),
+        scopes: BTreeMap::from([(7, scopes.clone()), (8, scopes)]),
+        ..Consumed::default()
+    };
+    let mut head = read(2, Topology::default(), Vec::new());
+    head.read.head_consumed =
+        BTreeMap::from([(7, body("hidden", None).id), (8, body("other", None).id)]);
+    let losses = unresolved_consumers(
+        &design.scope.definition,
+        "BREP.x",
+        &consumed,
+        &head.read,
+        &[evaluation(vec![body("hidden", None), body("other", None)])],
+    );
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        loss.message,
+        format!(
+            "scope {}: the states after its timeline items keep the bodies f3d:brep:entity#hidden, f3d:brep:entity#other whose removal has no one known timeline item: the head of BREP.x holds them, and the consuming scopes record 40 of f3d:Design/BulkStream.dat, record 41 of f3d:Design/BulkStream.dat select them.",
+            design.scope.definition
+        )
+    );
+}
+
+/// The consumed bodies of the one history of `design`, whose body map has one
+/// history-only pair of key 7 that `consumers` select. The current bodies of
+/// the history have one owner where `owned`.
+fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
+    let mut wire = cadmpeg_core::json!({
+        "id": format!("{PAIR_STREAM}:design-body-binding#100"),
+        "stream": PAIR_STREAM.strip_prefix("f3d:").expect("an F3D stream"),
+        "pair_count": 1,
+        "pair_ordinal": 0,
+        "asm_body_key": 7,
+        "asm_body_key_offset": 100,
+        "entity_suffix": 50,
+        "entity_suffix_offset": 108,
+        "blob_name": "BREP.x",
+        "blob_name_offset": 132,
+        "history_only": true,
+    });
+    if !consumers.is_empty() {
+        wire["consumers"] = cadmpeg_core::json!(consumers);
+    }
+    let bindings = [cadmpeg_core::serde_erase::json::from_value::<
+        crate::records::bodies::DesignBodyBinding,
+    >(wire)
+    .expect("a wire-valid history-only pair")];
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .expect("the current state");
+    let histories = histories(&[Stored {
+        name: "BREP.x",
+        states: &[1, 2],
+    }]);
+    let fidelity = no_fidelity();
+    let tails = Tails::new();
+    let pairs = std::collections::HashMap::new();
+    let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+    );
+    let mut losses = Vec::new();
+    let mut head_consumed = BTreeMap::new();
+    crate::test_support::with_decode_context(|ctx| {
+        let reader = Reader {
+            workers: 1,
+            projected_ends: 0,
+            ctx,
+            ir: &design.ir,
+            fidelity: &fidelity,
+            scope: &design.scope,
+            tails: &tails,
+            pairs: &pairs,
+            bindings: &bindings,
+            body_states: &BTreeSet::new(),
+            shared_ids: &shared_ids,
+            digests: crate::design_v11::states::DigestCache::default(),
+            losses: &mut losses,
+            head_consumed: &mut head_consumed,
+        };
+        reader
+            .consumed(
+                &histories,
+                &[owned.then(|| design.scope.definition.clone())],
+                &current,
+            )
+            .into_iter()
+            .next()
+            .expect("one history")
+    })
+}
+
 #[test]
 fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its_unnamed_bodies() {
     let design = design(&["a", "b", "c", "d"], "d", vec![body("1", None)]);
@@ -327,6 +511,7 @@ fn head_reads(
     design: &Design,
     stored: &Stored,
     held: BTreeSet<BodyId>,
+    consumed: Consumed,
 ) -> Vec<Result<Walk, String>> {
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -341,7 +526,9 @@ fn head_reads(
     let pairs = std::collections::HashMap::new();
     let mut losses = Vec::new();
     let mut head_consumed = BTreeMap::new();
-    let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+    let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+    );
     let reader = Reader {
         workers: 4,
         projected_ends: 0,
@@ -364,7 +551,7 @@ fn head_reads(
             &histories,
             &[held],
             &heads,
-            &[Consumed::default()],
+            &[consumed],
             &[vec![head.clone()], vec![head]],
             &current,
         )
@@ -378,7 +565,12 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
         name: "BREP.x",
         states: &[1],
     };
-    let reads = head_reads(&design, &stored, design.scope.bodies.clone());
+    let reads = head_reads(
+        &design,
+        &stored,
+        design.scope.bodies.clone(),
+        Consumed::default(),
+    );
     let [owned] = reads.as_slice() else {
         panic!("one read");
     };
@@ -386,7 +578,7 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
         owned.as_ref().err().map(String::as_str),
         Some("the blob has no ASM header")
     );
-    let reads = head_reads(&design, &stored, BTreeSet::new());
+    let reads = head_reads(&design, &stored, BTreeSet::new(), Consumed::default());
     let [unowned] = reads.as_slice() else {
         panic!("one read");
     };
@@ -394,6 +586,32 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
         unowned.as_ref().err().map(String::as_str),
         Some("its states are not read")
     );
+}
+
+/// The head is read for the hidden bodies that no body-map pair names, also
+/// where a timeline item owns the scope that selects the consumed body.
+#[test]
+fn a_history_with_a_body_that_an_unlisted_scope_selects_is_read() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let stored = Stored {
+        name: "BREP.x",
+        states: &[1],
+    };
+    for (unlisted_scope, reason) in [
+        (false, "its states are not read"),
+        (true, "the blob has no ASM header"),
+    ] {
+        let consumed = Consumed {
+            placed: BTreeMap::from([(7, Some(0))]),
+            unlisted_scope,
+            ..Consumed::default()
+        };
+        let reads = head_reads(&design, &stored, BTreeSet::new(), consumed);
+        let [read] = reads.as_slice() else {
+            panic!("one read");
+        };
+        assert_eq!(read.as_ref().err().map(String::as_str), Some(reason));
+    }
 }
 
 #[test]
@@ -533,7 +751,9 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
         policy.limits.max_retained_bytes = limit;
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let before = ctx.retained_allowance();
-            let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+            let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let reader = Reader {
                 workers,
                 projected_ends: 0,
@@ -610,7 +830,9 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     let run = |workers| {
         let policy = DecodePolicy::desktop();
         crate::test_support::with_decode_policy(&policy, |ctx| {
-            let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+            let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let reader = Reader {
                 workers,
                 projected_ends: 0,
@@ -709,7 +931,9 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let mut losses = Vec::new();
             let mut head_consumed = BTreeMap::new();
-            let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+            let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let reader = Reader {
                 workers,
                 projected_ends: 0,

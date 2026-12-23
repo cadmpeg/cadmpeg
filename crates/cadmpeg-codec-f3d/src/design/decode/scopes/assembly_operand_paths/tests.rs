@@ -642,6 +642,97 @@ fn as_built_reads_one_typed_path_before_a_wrapper_with_an_index_gap() {
 }
 
 #[test]
+fn assemble_reads_one_path_record_before_a_wrapper_that_skips_an_index() {
+    use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+
+    const KEYS: [&str; 4] = [
+        GUID,
+        "66666666-6666-6666-6666-666666666666",
+        "77777777-7777-7777-7777-777777777777",
+        "88888888-8888-8888-8888-888888888888",
+    ];
+    let scope = DesignParameterScope::empty("generated:scope", DesignFeatureKind::Assemble, 10);
+    // The envelope with its wrapper at `wrapper`, the wrapper's path count and
+    // the path record that it names.
+    let envelope = |locator_version: u32, keys: usize, wrapper: u32, count: u32, named: u32| {
+        let template = versioned_rigid_group_envelope(locator_version, false, true);
+        let stride = if locator_version == 2 { 51 } else { 11 };
+        let wrapper_length = super::path_wrapper::PATH_REFERENCE + stride;
+        let locator_length = template.len() - 11 - wrapper_length - path_bytes().len();
+        let mut bytes = template[..locator_length].to_vec();
+        let wrapper_reference = locator_length - 6 - stride;
+        bytes[wrapper_reference + 1..wrapper_reference + 5].copy_from_slice(&wrapper.to_le_bytes());
+        bytes.extend_from_slice(&identity_qualified_path_bytes(*b"304", true));
+        let mut further = Vec::new();
+        for key in &KEYS[1..keys] {
+            push_guid(&mut further, key);
+        }
+        let first_key_end = locator_length + path_bytes().len();
+        bytes.splice(first_key_end..first_key_end, further);
+        bytes[locator_length + 21..locator_length + 25]
+            .copy_from_slice(&u32::try_from(keys).unwrap().to_le_bytes());
+        let wrapper_at = bytes.len();
+        bytes.extend_from_slice(&template[locator_length + path_bytes().len()..]);
+        for (at, value) in [
+            (wrapper_at + 7, wrapper),
+            (wrapper_at + super::path_wrapper::CONSTANT_ONE_WORD, count),
+            (wrapper_at + super::path_wrapper::PATH_REFERENCE + 1, named),
+            (wrapper_at + wrapper_length + 7, wrapper + 1),
+        ] {
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    };
+    let types = |scope_version: u32, locator_version: u32, wrapper: u64| {
+        std::collections::HashMap::from([
+            (10, ("8DFDD543-F823-43AA-BDAF-C638E023F0A0", scope_version)),
+            (64, (super::WIDE_PATH_LOCATOR_TYPE_GUID, locator_version)),
+            (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
+            (wrapper, ("FF415D89-A1DB-44AC-B824-E9A772B86ED4", 1)),
+        ])
+    };
+    let read = |bytes: &[u8], types: &super::StreamTypes<'_>| {
+        exact_assembly_operand_path_envelope(bytes, &scope, types, 64, 1, 0, |_| Ok(())).unwrap()
+    };
+    for version in [2, 3] {
+        let registered = types(3, version, 67);
+        for keys in 2..=4 {
+            let path = read(&envelope(version, keys, 67, 1, 65), &registered).unwrap();
+            assert_eq!(path.link().wrapper_record_index, 67);
+            assert!(path
+                .occurrence_guids()
+                .iter()
+                .map(|key| key.value.as_str())
+                .eq(KEYS[..keys].iter().copied()));
+        }
+        // One key.
+        assert!(read(&envelope(version, 1, 67, 1, 65), &registered).is_none());
+        assert!(read(&envelope(version, 1, 66, 1, 65), &types(3, version, 66)).is_some());
+        // Another path count, and another path record.
+        assert!(read(&envelope(version, 3, 67, 2, 65), &registered).is_none());
+        assert!(read(&envelope(version, 3, 67, 1, 66), &registered).is_none());
+        // Two skipped indexes.
+        assert!(read(&envelope(version, 3, 68, 1, 65), &types(3, version, 68)).is_none());
+        // A registered record at the skipped index.
+        let mut occupied = registered.clone();
+        occupied.insert(66, ("11111111-1111-1111-1111-111111111111", 0));
+        assert!(read(&envelope(version, 3, 67, 1, 65), &occupied).is_none());
+        // Another wrapper type.
+        let mut untyped = registered.clone();
+        untyped.remove(&67);
+        assert!(read(&envelope(version, 3, 67, 1, 65), &untyped).is_none());
+        // Later scope versions.
+        for scope_version in [4, 5] {
+            assert!(read(
+                &envelope(version, 3, 67, 1, 65),
+                &types(scope_version, version, 67)
+            )
+            .is_none());
+        }
+    }
+}
+
+#[test]
 fn rigid_group_locator_version_selects_its_exact_frame_and_reference_width() {
     use crate::design::decode::scopes::assembly_operand_frames::exact_as_built_operand_frame;
     let mut scope = DesignParameterScope::empty("generated:scope", DesignFeatureKind::AsBuilt, 10);

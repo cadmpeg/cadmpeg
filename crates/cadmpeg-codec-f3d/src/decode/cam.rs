@@ -5,12 +5,14 @@ use crate::records::cam::CamToolDocument;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::CadIr;
 
 use crate::container::ContainerScan;
 
 pub(super) fn capture(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan<'_>,
     ir: &mut CadIr,
 ) -> Result<(), CodecError> {
@@ -30,7 +32,7 @@ pub(super) fn capture(
     }
     if !documents.is_empty() {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .own_mut(token)
             .set_arena(ctx, "cam_tool_documents", &documents)?;
     }
     Ok(())

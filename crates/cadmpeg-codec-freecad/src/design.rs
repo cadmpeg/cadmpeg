@@ -1604,6 +1604,28 @@ struct SketchTransfer {
     externals: BTreeMap<SketchEntityId, StoredExternal>,
 }
 
+/// Whether a live sketch geometry record is construction geometry. A
+/// `Construction` element states it; a record written without one (`FreeCAD`
+/// 0.21) states it only in the `GeometryMode` bit set of its
+/// `SketchGeometryExtension`, written most significant bit first, where
+/// construction is the second bit from the end.
+fn is_construction_geometry(node: roxmltree::Node<'_, '_>) -> bool {
+    let mut stated = node
+        .descendants()
+        .filter(|child| child.has_tag_name("Construction"))
+        .peekable();
+    if stated.peek().is_some() {
+        return stated.any(|child| child.attribute("value").is_some_and(|value| value != "0"));
+    }
+    node.descendants().any(|child| {
+        child.has_tag_name("GeoExtension")
+            && child.attribute("type") == Some("Sketcher::SketchGeometryExtension")
+            && child
+                .attribute("geometryModeFlags")
+                .is_some_and(|flags| flags.chars().rev().nth(1) == Some('1'))
+    })
+}
+
 fn sketch_carrier<'a, 'input>(
     node: roxmltree::Node<'a, 'input>,
 ) -> Option<roxmltree::Node<'a, 'input>> {
@@ -1947,10 +1969,7 @@ fn parse_sketch(
                 ))
                 .map_err(CodecError::malformed)?,
                 curve,
-                node.descendants().any(|child| {
-                    child.has_tag_name("Construction")
-                        && child.attribute("value").is_some_and(|value| value != "0")
-                }),
+                is_construction_geometry(node),
                 Some(geometry.id.clone()),
             ));
         }

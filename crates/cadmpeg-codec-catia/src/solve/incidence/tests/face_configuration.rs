@@ -7,7 +7,8 @@ use super::{
     IncidenceSearchState, MeshBoundaryEdgeCandidate, MeshFaceBoundaryAssignment,
     MeshFaceBoundaryDomain, RefCell, WorkBudget, MAX_MESH_CONSTRAINT_OPERATIONS,
 };
-use crate::solve::incidence::prepare_face_configuration_domains;
+use crate::solve::incidence::{prepare_face_configuration_domains, FaceFactorGraph};
+use crate::solve::mesh_quotient::MeshFaceEndpointConfigurations;
 
 #[test]
 fn incidence_face_configuration_support_retains_shared_edge_correlations() {
@@ -75,6 +76,47 @@ fn incidence_face_configuration_support_propagates_across_a_factor_chain() {
             .expect("prune face configuration support")
     );
     assert_eq!(optional[0], vec![vec![(0, [0, 1])]]);
+}
+
+/// Three faces share one edge, and face 0 loses a configuration while the arc
+/// from face 2 to face 0 is still queued.
+fn domains_with_a_repeated_arc() -> Vec<MeshFaceEndpointConfigurations> {
+    vec![
+        vec![vec![(0, [0, 1])], vec![(0, [0, 2])]],
+        vec![vec![(0, [0, 1])]],
+        vec![vec![(0, [0, 1])]],
+    ]
+}
+
+#[test]
+fn incidence_face_configuration_support_evaluates_a_waiting_arc_once() {
+    catia_test_context!(ctx);
+    let mut domains = domains_with_a_repeated_arc();
+    // The arc that shrinks face 0 costs 5 units and each other arc 3.
+    let budget = WorkBudget::new(5 + 5 * 3);
+    assert!(
+        prune_face_configuration_support(&ctx, &mut domains, &budget)
+            .expect("prune face configuration support")
+    );
+    assert_eq!(domains[0], vec![vec![(0, [0, 1])]]);
+    assert!(!budget.exhausted());
+}
+
+#[test]
+fn face_factor_propagation_evaluates_a_waiting_arc_once() {
+    catia_test_context!(ctx);
+    let graph = FaceFactorGraph::compile(
+        &ctx,
+        &domains_with_a_repeated_arc(),
+        &WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS),
+    )
+    .expect("compile the face factor graph")
+    .expect("the graph is within its budget");
+    let mut active = graph.full_state(&ctx).expect("full configuration state");
+    // The arc that shrinks face 0 costs 2 units and each other arc 1.
+    let budget = WorkBudget::new(2 + 5);
+    assert_eq!(graph.propagate_all(&mut active, &budget), Some(true));
+    assert_eq!(active[0], vec![1]);
 }
 
 #[test]

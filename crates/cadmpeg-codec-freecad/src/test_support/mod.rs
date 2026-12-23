@@ -73,8 +73,43 @@ pub(crate) fn validate_native(
 ) -> Vec<cadmpeg_ir::report::check::Finding> {
     let bytes = json::to_vec(ir).expect("test document serializes");
     with_service_context(&bytes, |ctx| {
-        crate::validate_native(ctx, ir).expect("validate the native records")
+        crate::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
+            ir,
+        )
+        .expect("validate the native records")
     })
+}
+
+/// Decodes the whole model of `bytes` for a caller that reads no native
+/// namespace.
+pub(crate) fn decode_without_native(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    use cadmpeg_core::decode::{DecodeDemand, NativeDemand};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    crate::FcstdCodec
+        .decode(
+            &mut std::io::Cursor::new(bytes),
+            &DecodeOptions {
+                demand: DecodeDemand::everything().with_native(NativeDemand::None),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode without the native namespaces")
+}
+
+/// The identities of the stored property records of `ir`.
+pub(crate) fn stored_properties(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> std::collections::BTreeSet<String> {
+    ir.native
+        .namespace_any("fcstd")
+        .expect("fcstd namespace")
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("property records")
+        .into_iter()
+        .map(|property| property.id)
+        .collect()
 }
 
 /// The exact-shape payloads of a decoded document, parsed from its retained
@@ -82,7 +117,7 @@ pub(crate) fn validate_native(
 pub(crate) fn shape_payloads(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<crate::brep::ShapePayloadRecord> {
-    let native = ir.native.namespace("fcstd").expect("fcstd namespace");
+    let native = ir.native.namespace_any("fcstd").expect("fcstd namespace");
     let properties = native
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("property records");
@@ -98,7 +133,7 @@ pub(crate) fn shape_payloads(
 pub(crate) fn carrier_census(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<crate::brep::CarrierCensusRecord> {
-    let native = ir.native.namespace("fcstd").expect("fcstd namespace");
+    let native = ir.native.namespace_any("fcstd").expect("fcstd namespace");
     let properties = native
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("property records");

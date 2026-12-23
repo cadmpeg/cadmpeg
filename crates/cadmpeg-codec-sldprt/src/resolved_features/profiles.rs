@@ -62,7 +62,7 @@ use super::transforms::{
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
-use super::SKETCH_POINT_TOLERANCE;
+use super::{is_class_token, SKETCH_POINT_TOLERANCE};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
@@ -124,6 +124,12 @@ impl NodePositions {
 /// Bit 15 of a class tag, set over the class's map index.
 const CLASS_TAG_BIT: u16 = 0x8000;
 
+/// The word that opens a long class tag, before a u32.
+const LONG_TAG_WORD: u16 = 0x7fff;
+
+/// The bit of that u32 that a class tag sets beside its class's map index.
+const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
+
 /// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
@@ -133,11 +139,27 @@ pub(crate) struct ExactProfiles {
     pub(crate) texts: HashMap<String, Vec<crate::carchive::reader::WalkedText>>,
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
+    end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    /// The lists of the edge references of each lane, by the place of their
+    /// marker.
+    edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
+    /// The `moFromEndSpec_c` objects that start at a face, by lane id.
+    starts: HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
+    /// The length dimensions that the stream of each lane and its `Config-N` stream measure.
+    measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
+    /// The classes that only a long class tag states, by map index.
+    long_tags: HashMap<String, HashMap<u32, String>>,
     /// Where the walk of each lane stopped; a lane whose walk reached the
     /// end of its stream has no entry.
     stops: HashMap<String, crate::carchive::WalkStop>,
+    /// The sweeps that the walk of each lane read.
+    sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
+    /// Where the walk of each lane read a component in an assembly context.
+    contexts: HashMap<String, Vec<usize>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The modeled threads that the walk of each lane read.
+    threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     /// The suppression flag fields the walk of each lane read.
     pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
@@ -181,6 +203,163 @@ impl ExactProfiles {
         self.plane_face_refs
             .insert(lane.to_owned(), plane_face_refs);
         self.known_tags.insert(lane.to_owned(), known_tags);
+    }
+
+    /// Keep the length dimensions that the streams of the lane `lane` measure.
+    pub(crate) fn insert_measured_lengths(
+        &mut self,
+        lane: &str,
+        lengths: Vec<super::setbacks::MeasuredLength>,
+    ) {
+        self.measured_lengths.insert(lane.to_owned(), lengths);
+    }
+
+    /// The length dimensions that the streams of the lane `lane` measure.
+    pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
+        self.measured_lengths.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    /// Keep the lists of the edge references that the walk of the lane `lane`
+    /// read, each with the place of its marker.
+    pub(crate) fn insert_edge_refs(&mut self, lane: &str, refs: Vec<(usize, Vec<Vec<u32>>)>) {
+        let refs = refs.into_iter();
+        let by_marker = refs.map(|(marker, lists)| (u64_from_index(marker), lists));
+        self.edge_refs.insert(lane.to_owned(), by_marker.collect());
+    }
+
+    /// The lists of the edge reference of the lane `lane` whose marker stands
+    /// at `marker`.
+    pub(crate) fn edge_ref(&self, lane: &str, marker: u64) -> Option<&Vec<Vec<u32>>> {
+        self.edge_refs.get(lane)?.get(&marker)
+    }
+
+    /// Keep the `moEndSpec_c` objects the walk of the lane `lane` read, in stream order.
+    pub(crate) fn insert_end_specs(
+        &mut self,
+        lane: &str,
+        specs: Vec<crate::carchive::reader::WalkedEndSpec>,
+    ) {
+        self.end_specs.insert(lane.to_owned(), specs);
+    }
+
+    /// The `moEndSpec_c` objects that the walk of each lane read, by lane id.
+    pub(crate) fn end_specs(
+        &self,
+    ) -> &HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>> {
+        &self.end_specs
+    }
+
+    /// Keep the `moFromEndSpec_c` objects that start at a face in the lane `lane`.
+    pub(crate) fn insert_starts(
+        &mut self,
+        lane: &str,
+        starts: Vec<crate::carchive::reader::WalkedStart>,
+    ) {
+        self.starts.insert(lane.to_owned(), starts);
+    }
+
+    /// The `moFromEndSpec_c` objects that start at a face, by lane id.
+    pub(crate) fn starts(&self) -> &HashMap<String, Vec<crate::carchive::reader::WalkedStart>> {
+        &self.starts
+    }
+
+    /// Keep the classes that only a long class tag states in the lane `lane`.
+    pub(crate) fn insert_long_tags(&mut self, lane: &str, long_tags: HashMap<u32, String>) {
+        self.long_tags.insert(lane.to_owned(), long_tags);
+    }
+
+    /// The class that the walk of the lane `lane` gives the class tag that ends at `end` of
+    /// `payload`: a u16 with bit 15 set, or u16 `0x7fff` and a u32 with bit 31 set.
+    pub(crate) fn class_of_tag_before(
+        &self,
+        lane: &str,
+        payload: &[u8],
+        end: usize,
+    ) -> Option<&str> {
+        let long = end
+            .checked_sub(6)
+            .filter(|&at| View::u16_le_at(payload, at) == Some(LONG_TAG_WORD))
+            .and_then(|at| View::u32_le_at(payload, at + 2))
+            .filter(|index| index & LONG_CLASS_TAG_BIT != 0)
+            .and_then(|index| {
+                self.long_tags
+                    .get(lane)?
+                    .get(&(index & !LONG_CLASS_TAG_BIT))
+            });
+        if let Some(class) = long {
+            return Some(class);
+        }
+        let token = View::u16_le_at(payload, end.checked_sub(2)?)?;
+        let index = is_class_token(token).then_some(token & !CLASS_TAG_BIT)?;
+        self.known_tags.get(lane)?.get(&index).map(String::as_str)
+    }
+
+    /// Keep the sweeps the walk of the lane `lane` read.
+    pub(crate) fn insert_sweeps(
+        &mut self,
+        lane: &str,
+        sweeps: Vec<crate::carchive::reader::WalkedSweep>,
+    ) {
+        self.sweeps.insert(lane.to_owned(), sweeps);
+    }
+
+    /// The one sweep named `name` that the walk of the lane `lane` read.
+    pub(crate) fn sweep(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSweep> {
+        let mut sweeps = self
+            .sweeps
+            .get(lane)?
+            .iter()
+            .filter(|sweep| sweep.name == name);
+        sweeps.next().filter(|_| sweeps.next().is_none())
+    }
+
+    /// Keep the modeled threads the walk of the lane `lane` read.
+    pub(crate) fn insert_threads(
+        &mut self,
+        lane: &str,
+        threads: Vec<crate::carchive::reader::WalkedThread>,
+    ) {
+        self.threads.insert(lane.to_owned(), threads);
+    }
+
+    /// The one modeled thread named `name` that the walk of the lane `lane` read.
+    pub(crate) fn thread(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedThread> {
+        let threads = self.threads.get(lane)?;
+        let mut threads = threads.iter().filter(|thread| thread.name == name);
+        threads.next().filter(|_| threads.next().is_none())
+    }
+
+    /// Keep where the walk of the lane `lane` read components in an assembly
+    /// context.
+    pub(crate) fn insert_contexts(&mut self, lane: &str, contexts: Vec<usize>) {
+        self.contexts.insert(lane.to_owned(), contexts);
+    }
+
+    /// The `FACE_ID_2001` list of the one face that the face references of the
+    /// lane `lane` in `span` name: a face of this part, so a span that holds a
+    /// component in an assembly context gives none.
+    pub(crate) fn sole_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
+        let contexts = self.contexts.get(lane).map_or(&[][..], Vec::as_slice);
+        if contexts.iter().any(|at| span.contains(at)) {
+            return None;
+        }
+        let mut lists = self
+            .face_refs(lane)
+            .iter()
+            .filter(|face| span.contains(&face.start))
+            .map(|face| face.hops.first()?.list());
+        let first = lists.next()??;
+        lists
+            .all(|list| list.as_ref() == Some(&first))
+            .then_some(first)
     }
 
     /// Keep the hole wizard body scopes the walk of the lane `lane` read.
@@ -1840,7 +2019,7 @@ fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> 
 
 /// Places in the sketch `sketch` each text of `lane` the archive walk read
 /// (`walked`) whose tag lies in `span` and that no pass placed, its anchor
-/// at its position by `project`.
+/// at its position and its outline by `project`.
 fn place_walked_texts(
     walked: &[crate::carchive::reader::WalkedText],
     lane: &FeatureInputLane,
@@ -1878,6 +2057,7 @@ fn place_walked_texts(
             content: text.content.clone(),
             format,
             anchor,
+            outline: super::text_outline::curves(text, walked, project),
         });
     }
 }
@@ -3738,15 +3918,21 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 // move to this one, anchored in its frame.
                 for text in texts.iter_mut().filter(|text| text.sketch == *bound_sketch) {
                     let walked = lanes.iter().find_map(|other| {
-                        self::walked_texts(cached_context, other)
-                            .iter()
-                            .find(|walked| {
-                                walked_text_id(other, walked.at).as_ref() == Some(&text.id)
-                            })
+                        let texts = self::walked_texts(cached_context, other);
+                        let walked = texts.iter().find(|walked| {
+                            walked_text_id(other, walked.at).as_ref() == Some(&text.id)
+                        })?;
+                        Some((walked, texts))
                     });
                     text.sketch = sketch_id.clone();
-                    text.anchor = walked.filter(|walked| !walked.on_path).and_then(|walked| {
-                        project_coordinates([walked.position[0], walked.position[1]])
+                    text.anchor =
+                        walked
+                            .filter(|(walked, _)| !walked.on_path)
+                            .and_then(|(walked, _)| {
+                                project_coordinates([walked.position[0], walked.position[1]])
+                            });
+                    text.outline = walked.and_then(|(walked, texts)| {
+                        super::text_outline::curves(walked, texts, &project_coordinates)
                     });
                 }
             }
@@ -5997,7 +6183,9 @@ mod detached_legacy_sketch_tests {
     #[test]
     fn a_walked_text_is_placed_in_the_marker_sketch_whose_object_holds_it() {
         use super::{project_marker_backed_sketches_with_cache, ExactProfiles};
-        use crate::carchive::reader::{TextSize, WalkedCharFormat, WalkedText};
+        use crate::carchive::reader::{
+            GlyphOutline, TextSize, WalkedCharFormat, WalkedCharacter, WalkedText,
+        };
         use crate::design_read::sketches::SketchTextSize;
 
         let mut native_feature = feature();
@@ -6036,11 +6224,34 @@ mod detached_legacy_sketch_tests {
             references: Vec::new(),
             sketch_entities: Vec::new(),
         };
+        // A closed triangle of lines, which one character owns.
+        let triangle = std::sync::Arc::new(GlyphOutline {
+            loop_segment_counts: vec![3],
+            segment_kinds: vec![1; 3],
+            segment_point_counts: vec![2; 3],
+            points: [
+                [0.0, 0.0],
+                [0.001, 0.0],
+                [0.001, 0.0],
+                [0.0, 0.001],
+                [0.0, 0.001],
+                [0.0, 0.0],
+            ]
+            .map(|[x, y]| [x, y, 0.0])
+            .to_vec(),
+        });
         let walked = |at, size, on_path| WalkedText {
+            outline: std::sync::Arc::clone(&triangle),
+            characters: vec![WalkedCharacter {
+                position: [0.0; 3],
+                loops: 1,
+                normal: [0.0, 1.0, 0.0],
+            }],
             at,
             content: "Label A".to_owned(),
             position: [0.01, -0.02, 0.0],
             format: Some(WalkedCharFormat {
+                outline: std::sync::Arc::default(),
                 at: 0,
                 font: "Font A".to_owned(),
                 size,
@@ -6110,6 +6321,10 @@ mod detached_legacy_sketch_tests {
         assert!((height.get() - 4.0).abs() < 1e-9);
         assert_eq!(on_path.id.as_str(), id(30));
         assert_eq!(on_path.anchor, None);
+        // Only the text on a path places the outline that all of them store.
+        assert_eq!(placed.outline, None);
+        assert_eq!(on_path.outline.as_ref().map(Vec::len), Some(1));
+        assert_eq!(unread.outline, None);
         assert!(matches!(on_path.format, Some((_, SketchTextSize::Unread))));
         assert_eq!(unread.id.as_str(), id(40));
         assert!(matches!(unread.format, Some((_, SketchTextSize::Unread))));

@@ -3,7 +3,7 @@
 //! faces whose coedges carry no pcurve, and the patch pcurves of the NURBS
 //! edges of such faces on a cylinder or a cone of circular section.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -14,10 +14,11 @@ use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{CoedgeId, EdgeId, PcurveId};
+use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId, VertexId};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense};
+use cadmpeg_ir::topology::{Coedge, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 
 use super::super::exact::projected::{Projection, Support};
@@ -40,6 +41,20 @@ const HULL_WIDENING: f64 = 2.0;
 /// Most widenings of the angular interval of one patch.
 // resource-cap: MAX_HULL_WIDENINGS = N
 const MAX_HULL_WIDENINGS: usize = 4;
+
+/// The position of the vertex `id`.
+fn position(index: &ModelIndex<'_>, id: &VertexId) -> Option<Point3> {
+    index
+        .vertex_position(id.as_str())
+        .map(|(position, _)| *position)
+}
+
+/// Whether the loop `id` is a ring with no stated vertex use.
+fn is_bare_ring(index: &ModelIndex<'_>, id: &LoopId) -> bool {
+    index.loops(id.as_str(), StandardIndex).is_some_and(|loop_| {
+        matches!(&loop_.boundary, LoopBoundary::Ring(ring) if ring.vertex_uses().is_empty())
+    })
+}
 
 /// The frame of a cylinder or a cone in which a point gives its parameters:
 /// `p = origin + r(v) (cos u · x + ratio · sin u · y) + v · z`, with
@@ -331,23 +346,9 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
     let mut apexes = Vec::new();
     {
         let geometry = &ir.geometry;
-        let surfaces = geometry
-            .surfaces
-            .iter()
-            .map(|surface| (surface.id.as_str(), surface))
-            .collect::<HashMap<_, _>>();
-        let loops = geometry
-            .loops
-            .iter()
-            .map(|loop_| (loop_.id.as_str(), loop_))
-            .collect::<HashMap<_, _>>();
-        let coedges = geometry
-            .coedges
-            .iter()
-            .map(|coedge| (coedge.id.as_str(), coedge))
-            .collect::<HashMap<_, _>>();
+        let index = ModelIndex::new_model_only(ir);
         for face in &geometry.faces {
-            let Some(surface) = surfaces.get(face.surface.as_str()) else {
+            let Some(surface) = index.surfaces(face.surface.as_str(), StandardIndex) else {
                 continue;
             };
             let Some(form) = Revolved::of(&surface.geometry) else {
@@ -357,11 +358,11 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
                 .loops
                 .stated()
                 .map(|id| {
-                    loops.get(id.as_str()).map(|loop_| {
+                    index.loops(id.as_str(), StandardIndex).map(|loop_| {
                         loop_
                             .coedges()
                             .iter()
-                            .map(|id| coedges.get(id.as_str()).copied())
+                            .map(|id| index.coedges(id.as_str(), StandardIndex))
                             .collect::<Option<Vec<_>>>()
                     })
                 })
@@ -378,7 +379,7 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
                 continue;
             }
             if let Some((chain, band)) =
-                band::seam(ctx, ir, face, &surface.geometry, &form, &face_loops)?
+                band::seam(ctx, &index, face, &surface.geometry, &form, &face_loops)?
             {
                 bands.push(band);
                 computed.extend(chain.into_iter().filter_map(|trace| match trace {
@@ -388,7 +389,7 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
                 continue;
             }
             if let Some((chain, apex)) =
-                apex::trim(ctx, ir, face, &surface.geometry, &form, &face_loops)?
+                apex::trim(ctx, &index, face, &surface.geometry, &form, &face_loops)?
             {
                 apexes.push(apex);
                 computed.extend(chain.into_iter().filter_map(|trace| match trace {
@@ -401,17 +402,18 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
             let mut middles = Vec::new();
             let mut untraced = None;
             for loop_coedges in &face_loops {
-                let mut chain = match loop_lines(ctx, ir, &surface.geometry, &form, loop_coedges)? {
-                    Ok(chain) => chain,
-                    Err(Untraced::Uncovered) => {
-                        untraced = Some(Untraced::Uncovered);
-                        break;
-                    }
-                    Err(refused) => {
-                        untraced.get_or_insert(refused);
-                        continue;
-                    }
-                };
+                let mut chain =
+                    match loop_lines(ctx, &index, &surface.geometry, &form, loop_coedges)? {
+                        Ok(chain) => chain,
+                        Err(Untraced::Uncovered) => {
+                            untraced = Some(Untraced::Uncovered);
+                            break;
+                        }
+                        Err(refused) => {
+                            untraced.get_or_insert(refused);
+                            continue;
+                        }
+                    };
                 let (low, high) = chain
                     .iter()
                     .flat_map(Trace::ends)
@@ -454,7 +456,7 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
                                 let id = super::derived_id(coedge.as_str(), "pcurve", "analytic")
                                     .and_then(|id| PcurveId::try_from(id).ok())
                                     .ok_or(Untraced::Uncovered)?;
-                                if geometry.pcurves.iter().any(|pcurve| pcurve.id == id) {
+                                if index.pcurves(id.as_str(), StandardIndex).is_some() {
                                     return Err(Untraced::Refused(format!(
                                         "edge {}: the identity {} of its patch pcurve is taken",
                                         edge.as_str(),
@@ -489,13 +491,26 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
     projected
         .apexes
         .extend(apexes.into_iter().map(|apex| apex.add_to(ir)));
+    let mut pcurves = ir
+        .geometry
+        .pcurves
+        .iter()
+        .map(|pcurve| pcurve.id.clone())
+        .collect::<HashSet<_>>();
+    let coedges = ir
+        .geometry
+        .coedges
+        .iter()
+        .enumerate()
+        .map(|(position, coedge)| (coedge.id.clone(), position))
+        .collect::<HashMap<_, _>>();
     for line in computed {
         let Some(id) = super::derived_id(line.coedge.as_str(), "pcurve", "analytic")
             .and_then(|id| PcurveId::try_from(id).ok())
         else {
             continue;
         };
-        if ir.geometry.pcurves.iter().any(|pcurve| pcurve.id == id) {
+        if pcurves.contains(&id) {
             continue;
         }
         let (start, end) = (line.at(line.from), line.at(line.to));
@@ -515,19 +530,16 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
             Sense::Forward => None,
             Sense::Reversed => DirectedParameterRange::new([line.to, line.from]).ok(),
         };
-        let Some(coedge) = ir
-            .geometry
-            .coedges
-            .iter_mut()
-            .find(|coedge| coedge.id == line.coedge)
-        else {
+        let Some(&position) = coedges.get(&line.coedge) else {
             continue;
         };
+        let coedge = &mut ir.geometry.coedges[position];
         coedge.pcurves.push(PcurveUse {
             pcurve: id.clone(),
             isoparametric: Some(true),
             parameter_range,
         });
+        pcurves.insert(id.clone());
         ir.geometry.pcurves.push(Pcurve {
             id,
             geometry: PcurveGeometry::Nurbs { nurbs },
@@ -547,7 +559,7 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
 /// and one is refused, the loop is refused with the first refusal.
 fn loop_lines(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &ModelIndex<'_>,
     surface: &SurfaceGeometry,
     form: &Revolved,
     coedges: &[&Coedge],
@@ -555,7 +567,7 @@ fn loop_lines(
     let mut traced = Vec::with_capacity(coedges.len());
     let mut refusal = None;
     for coedge in coedges {
-        match coedge_trace(ctx, ir, surface, form, coedge)? {
+        match coedge_trace(ctx, index, surface, form, coedge)? {
             Ok(trace) => traced.push(trace),
             Err(Untraced::Uncovered) => return Ok(Err(Untraced::Uncovered)),
             Err(Untraced::Refused(reason)) => {
@@ -566,7 +578,7 @@ fn loop_lines(
     if let Some(reason) = refusal {
         return Ok(Err(Untraced::Refused(reason)));
     }
-    Ok(chained(ir, form, traced).ok_or(Untraced::Uncovered))
+    Ok(chained(index.ir(), form, traced).ok_or(Untraced::Uncovered))
 }
 
 /// The document's linear tolerance, at least the degenerate write bound: the
@@ -611,17 +623,17 @@ fn chained(ir: &CadIr, form: &Revolved, traced: Vec<Trace>) -> Option<Vec<Trace>
 /// is refused.
 fn coedge_trace(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &ModelIndex<'_>,
     surface: &SurfaceGeometry,
     form: &Revolved,
     coedge: &Coedge,
 ) -> Result<Result<Trace, Untraced>, ResourceLimit> {
-    let Some(edge) = ir.geometry.edges.iter().find(|edge| edge.id == coedge.edge) else {
+    let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
         return Ok(Err(Untraced::Uncovered));
     };
     let Some(curve) = edge
         .curve()
-        .and_then(|id| ir.geometry.curves.iter().find(|curve| curve.id == *id))
+        .and_then(|id| index.curves(id.as_str(), StandardIndex))
     else {
         return Ok(Err(Untraced::Uncovered));
     };
@@ -671,7 +683,7 @@ fn coedge_trace(
             if from.partial_cmp(&to) != Some(std::cmp::Ordering::Less) {
                 return Ok(Err(Untraced::Uncovered));
             }
-            let tolerance = super::super::stated_write_tolerance(edge.tolerance, ir);
+            let tolerance = super::super::stated_write_tolerance(edge.tolerance, index.ir());
             return Ok(form
                 .support()
                 .and_then(|support| {
@@ -699,7 +711,7 @@ fn coedge_trace(
         start,
         rate,
     };
-    let tolerance = super::super::stated_write_tolerance(edge.tolerance, ir);
+    let tolerance = super::super::stated_write_tolerance(edge.tolerance, index.ir());
     for fraction in SAMPLES {
         let parameter = from + (to - from) * fraction;
         let uv = line.at(parameter);

@@ -212,7 +212,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
     }
     let ir = part_with_history(keywords.as_bytes(), &classes);
     let mut native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -633,6 +633,7 @@ fn a_text_in_the_sketch_leaves_the_named_line_read() {
                 content: "A".to_owned(),
                 format: None,
                 anchor,
+                outline: None,
             });
         let revolve = read(&part, "Revolve1");
         assert_eq!(

@@ -259,3 +259,20 @@ fn a_plain_dummy_query_states_a_built_in_operation_face() {
         "query=sketchEntityQuery(id+\"Fa_1.wireOp\",EntityType.VERTEX,\"p\");"
     )));
 }
+
+#[test]
+fn a_make_id_sketch_query_preserves_the_named_feature_and_entity() {
+    let value = query::resolved(&plain(
+        "query=sketchEntityQuery(makeId(\"source-sketch\"),EntityType.EDGE,\"construction-line\");",
+    ))
+    .unwrap();
+    assert_eq!(
+        value,
+        json!({"queryType":"SKETCH_ENTITY","entityType":"EDGE","historyType":"CREATION",
+        "operationId":["source-sketch"],"sketchEntityId":"construction-line"})
+    );
+    assert!(query::resolved(&plain(
+        "query=sketchEntityQuery(makeId(1),EntityType.EDGE,\"construction-line\");"
+    ))
+    .is_err());
+}

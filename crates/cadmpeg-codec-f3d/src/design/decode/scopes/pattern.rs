@@ -274,6 +274,9 @@ fn exact_rectangular_pattern_direction(
     )
 }
 
+/// Length of a plain local reference with its zero tail.
+const PLAIN_REFERENCE_LEN: usize = 11;
+
 fn exact_pattern_direction_frame(
     bytes: &[u8],
     start: usize,
@@ -291,9 +294,12 @@ fn exact_pattern_direction_frame(
     use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_extent;
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
+    use crate::layout::rectangular_pattern_typed_compact_spacing_direction_record as typed_compact;
 
     let entity_kind = View::u32_le_at(bytes, start + frame::ENTITY_KIND)?;
     let length = paired_at.checked_sub(start)?;
+    let typed = length == typed_compact::LEN;
+    let length = if typed { compact::LEN } else { length };
     let shift = match (length, entity_kind) {
         (frame::LEN, 8) => 0,
         (circular::LEN, circular::CONTROL_VALUE) if circular_axis => 0,
@@ -314,25 +320,38 @@ fn exact_pattern_direction_frame(
     let linked_unflagged = length == linked_extent::LEN;
     let linked_record = length == linked::LEN || linked_unflagged;
     let extent_form = length == compact_extent::LEN || linked_record;
+    // The typed spelling widens each reference before a field.
+    let widened = |plain: usize| {
+        let references = [
+            compact::SELECTION_REFERENCE,
+            compact::AUXILIARY_REFERENCE,
+            compact::INDEX_PLUS_TWO_REFERENCE,
+            compact::INDEX_PLUS_ONE_REFERENCE,
+            compact::SCOPE_REFERENCE,
+        ];
+        let before = references.iter().filter(|at| **at < plain).count();
+        let widening = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN;
+        start + plain + if typed { before * widening } else { 0 }
+    };
+    let reference = |at| crate::bytes::local_reference_target(bytes, at, typed);
     let at = |offset| {
-        start
-            + if circular_links && offset >= frame::AUXILIARY_COUNT {
-                offset + (linked_circular::AUXILIARY_COUNT - frame::AUXILIARY_COUNT)
-            } else if circular_links && offset >= frame::NEGATIVE_ONES {
-                offset + (linked_circular::NEGATIVE_ONES - frame::NEGATIVE_ONES)
-            } else if linked_unflagged && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
-                offset - (frame::INDEX_PLUS_ONE_REFERENCE - linked_extent::INDEX_PLUS_ONE_REFERENCE)
-            } else if linked_record && offset >= frame::AUXILIARY_COUNT {
-                offset - (frame::AUXILIARY_COUNT - linked::AUXILIARY_COUNT)
-            } else if extent_form && offset >= frame::SELECTION_COUNT {
-                offset - (frame::SELECTION_COUNT - compact_extent::SELECTION_COUNT)
-            } else if compact_spacing && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
-                offset - (frame::INDEX_PLUS_ONE_REFERENCE - compact::INDEX_PLUS_ONE_REFERENCE)
-            } else if compact_spacing && offset >= frame::SELECTION_COUNT {
-                offset - (frame::SELECTION_COUNT - compact::SELECTION_COUNT)
-            } else {
-                offset + shift
-            }
+        widened(if circular_links && offset >= frame::AUXILIARY_COUNT {
+            offset + (linked_circular::AUXILIARY_COUNT - frame::AUXILIARY_COUNT)
+        } else if circular_links && offset >= frame::NEGATIVE_ONES {
+            offset + (linked_circular::NEGATIVE_ONES - frame::NEGATIVE_ONES)
+        } else if linked_unflagged && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
+            offset - (frame::INDEX_PLUS_ONE_REFERENCE - linked_extent::INDEX_PLUS_ONE_REFERENCE)
+        } else if linked_record && offset >= frame::AUXILIARY_COUNT {
+            offset - (frame::AUXILIARY_COUNT - linked::AUXILIARY_COUNT)
+        } else if extent_form && offset >= frame::SELECTION_COUNT {
+            offset - (frame::SELECTION_COUNT - compact_extent::SELECTION_COUNT)
+        } else if compact_spacing && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
+            offset - (frame::INDEX_PLUS_ONE_REFERENCE - compact::INDEX_PLUS_ONE_REFERENCE)
+        } else if compact_spacing && offset >= frame::SELECTION_COUNT {
+            offset - (frame::SELECTION_COUNT - compact::SELECTION_COUNT)
+        } else {
+            offset + shift
+        })
     };
     let header = start + frame::INDEXED_HEADER;
     let (class_tag, after_tag) =
@@ -351,8 +370,7 @@ fn exact_pattern_direction_frame(
                 View::f64_le_at(bytes, at(frame::NEGATIVE_ONES) + lane * 8) != Some(-1.0)
             }))
         || View::u32_le_at(bytes, at(frame::SELECTION_COUNT)) != Some(1)
-        || marked_record_reference(bytes, at(frame::SELECTION_REFERENCE))
-            != Some(selection_record_index)
+        || reference(at(frame::SELECTION_REFERENCE)) != Some(selection_record_index)
         || if linked_record || circular_links {
             if circular_links {
                 [
@@ -368,7 +386,7 @@ fn exact_pattern_direction_frame(
             bytes.get(at(frame::ZERO_RUN_2)..at(frame::AUXILIARY_COUNT)) != Some(&[0; 2])
         }
         || View::u32_le_at(bytes, at(frame::AUXILIARY_COUNT)) != Some(1)
-        || marked_record_reference(bytes, at(frame::AUXILIARY_REFERENCE)).is_none()
+        || reference(at(frame::AUXILIARY_REFERENCE)).is_none()
         || View::u64_le_at(bytes, at(frame::ROLE)) != Some(0x0000_0004_0000_0000)
         || bytes.get(at(frame::ZERO_RUN_AFTER_ROLE)..at(frame::OPAQUE_INDEX)) != Some(&[0; 10])
     {
@@ -378,23 +396,21 @@ fn exact_pattern_direction_frame(
     if opaque_index == 0
         || !View::f64_le_at(bytes, at(frame::OPAQUE_SCALAR))?.is_finite()
         || View::u32_le_at(bytes, at(frame::OPAQUE_INDEX_REPEAT)) != Some(opaque_index)
-        || marked_record_reference(bytes, at(frame::INDEX_PLUS_TWO_REFERENCE))
-            != record_index.checked_add(2)
+        || reference(at(frame::INDEX_PLUS_TWO_REFERENCE)) != record_index.checked_add(2)
         || (!(compact_spacing || linked_unflagged)
             && bytes.get(at(frame::SEPARATOR_FLAG)) != Some(&1))
         || bytes.get(
             if compact_spacing {
-                start + compact::SEPARATOR_ZERO_RUN
+                widened(compact::SEPARATOR_ZERO_RUN)
             } else if linked_unflagged {
                 start + linked_extent::SEPARATOR_ZERO_RUN
             } else {
                 at(frame::SEPARATOR_ZERO_RUN)
             }..at(frame::INDEX_PLUS_ONE_REFERENCE),
         ) != Some(&[0; 2])
-        || marked_record_reference(bytes, at(frame::INDEX_PLUS_ONE_REFERENCE))
-            != record_index.checked_add(1)
+        || reference(at(frame::INDEX_PLUS_ONE_REFERENCE)) != record_index.checked_add(1)
         || bytes.get(at(frame::SCOPE_SEPARATOR)) != Some(&0)
-        || marked_record_reference(bytes, at(frame::SCOPE_REFERENCE)) != Some(scope_record_index)
+        || reference(at(frame::SCOPE_REFERENCE)) != Some(scope_record_index)
     {
         return None;
     }
@@ -420,9 +436,6 @@ fn exact_pattern_direction_frame(
     };
     direction.direction().is_some().then_some(direction)
 }
-
-/// Length of a plain local reference with its zero tail.
-const PLAIN_REFERENCE_LEN: usize = 11;
 
 /// Spelling of a rectangular-pattern payload.
 #[derive(Clone, Copy)]
@@ -1323,6 +1336,12 @@ fn select_circular_pattern_axis(candidates: &[CircularPatternAxisCandidate]) -> 
     }
 }
 
+/// Longest wrapper or seed-member list admitted in an earlier circular-pattern axis record.
+const LEGACY_AXIS_LIST_LIMIT: u32 = 64;
+/// Bytes from the tail of an earlier circular-pattern axis record to its paired header,
+/// without the separator flag.
+const LEGACY_AXIS_TAIL_LEN: usize = 52;
+
 fn exact_legacy_circular_pattern_axis(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -1344,65 +1363,67 @@ fn exact_legacy_circular_pattern_axis(
         {
             return None;
         }
-        let (
-            identity_offsets,
-            selection_at,
-            second_count_at,
-            second_identity_at,
-            scope_at,
-            tail_at,
-        ) = match (
-            paired_at.checked_sub(start),
-            View::u32_le_at(bytes, start + 21),
-        ) {
-            (Some(129 | 130), Some(1)) => (
-                [Some(start + 26), Some(start + 56)],
-                start + 40,
-                start + 51,
-                start + 55,
-                start + 66,
-                start + 77,
-            ),
-            (Some(118), Some(0)) => (
-                [Some(start + 45), None],
-                start + 29,
-                start + 40,
-                start + 44,
-                start + 55,
-                start + 66,
-            ),
+        // The earlier axis record stores a list of marked wrapper references,
+        // then a list of seed-member entries (a marked seed-member reference
+        // and a list of marked wrapper references), then the marked scope
+        // reference. Each list starts with its u32 length.
+        let marked_at = |at: usize| -> Option<u32> {
+            let index = marked_record_reference(bytes, at)?;
+            (bytes.get(at + 5..at + 11) == Some(&[0; 6])).then_some(index)
+        };
+        let mut at = start + 21;
+        let mut identity_offsets = Vec::new();
+        let leading_wrappers = View::u32_le_at(bytes, at)?;
+        if leading_wrappers > LEGACY_AXIS_LIST_LIMIT {
+            return None;
+        }
+        at += 4;
+        for _ in 0..leading_wrappers {
+            marked_at(at)?;
+            identity_offsets.push(at + 1);
+            at += 11;
+        }
+        let selection_count = View::u32_le_at(bytes, at)?;
+        if selection_count == 0 || selection_count > LEGACY_AXIS_LIST_LIMIT {
+            return None;
+        }
+        at += 4;
+        let mut selection_record_index = None;
+        for _ in 0..selection_count {
+            let selection = marked_at(at)?;
+            if !scope
+                .reference_members()
+                .values()
+                .any(|value| value == &selection)
+            {
+                return None;
+            }
+            selection_record_index.get_or_insert(selection);
+            at += 11;
+            let wrapper_count = View::u32_le_at(bytes, at)?;
+            if wrapper_count == 0 || wrapper_count > LEGACY_AXIS_LIST_LIMIT {
+                return None;
+            }
+            at += 4;
+            for _ in 0..wrapper_count {
+                marked_at(at)?;
+                identity_offsets.push(at + 1);
+                at += 11;
+            }
+        }
+        let selection_record_index = selection_record_index?;
+        if marked_at(at) != Some(scope.record_index) {
+            return None;
+        }
+        let tail_at = at + 11;
+        // A record with a leading wrapper list may store `u8 1` and two zero
+        // bytes between the references to the axis-record indexes plus two and
+        // plus one, where the other forms store two zero bytes.
+        let separator_flag_at = match paired_at.checked_sub(tail_at)? {
+            LEGACY_AXIS_TAIL_LEN => None,
+            len if len == LEGACY_AXIS_TAIL_LEN + 1 && leading_wrappers > 0 => Some(tail_at + 27),
             _ => return None,
         };
-        let first_identity_at = identity_offsets
-            .first()
-            .copied()
-            .flatten()?
-            .checked_sub(1)?;
-        if (identity_offsets[1].is_some()
-            && (marked_record_reference(bytes, first_identity_at).is_none()
-                || bytes.get(first_identity_at + 5..first_identity_at + 11) != Some(&[0; 6])
-                || View::u32_le_at(bytes, start + 36) != Some(1)))
-            || View::u32_le_at(bytes, second_count_at) != Some(1)
-            || marked_record_reference(bytes, second_identity_at).is_none()
-            || bytes.get(second_identity_at + 5..second_identity_at + 11) != Some(&[0; 6])
-            || marked_record_reference(bytes, scope_at) != Some(scope.record_index)
-            || bytes.get(scope_at + 5..scope_at + 11) != Some(&[0; 6])
-        {
-            return None;
-        }
-        let selection_record_index = marked_record_reference(bytes, selection_at)?;
-        if !scope
-            .reference_members()
-            .values()
-            .any(|value| value == &selection_record_index)
-            || bytes.get(selection_at + 5..selection_at + 11) != Some(&[0; 6])
-        {
-            return None;
-        }
-        // The 130-byte two-wrapper form stores `u8 1` and two zero bytes
-        // between the references to the axis-record indexes plus two and plus
-        // one, where the other forms store two zero bytes.
-        let separator_flag_at = (paired_at.checked_sub(start) == Some(130)).then_some(tail_at + 27);
         let shift = usize::from(separator_flag_at.is_some());
         let separator_holds = match separator_flag_at {
             Some(flag_at) => {
@@ -1435,35 +1456,21 @@ fn exact_legacy_circular_pattern_axis(
         {
             return None;
         }
-        let mut wrappers = [None, None];
-        for (slot, offset) in wrappers
-            .iter_mut()
-            .zip(identity_offsets.into_iter().flatten())
-        {
+        let mut persistent_identity = None;
+        let mut retained_wrappers = Vec::new();
+        for offset in identity_offsets {
             let record_index = View::u32_le_at(bytes, offset)?;
             let (identity, identity_offset) =
                 exact_pattern_identity_wrapper(bytes, records, record_index)?;
-            *slot = Some((
-                identity,
-                patterns::DesignPatternAxisWrapper {
-                    record_index,
-                    identity_offset,
-                },
-            ));
+            if *persistent_identity.get_or_insert(identity) != identity {
+                return None;
+            }
+            retained_wrappers.push(patterns::DesignPatternAxisWrapper {
+                record_index,
+                identity_offset,
+            });
         }
-        let persistent_identity = wrappers.first()?.as_ref()?.0;
-        if wrappers
-            .iter()
-            .flatten()
-            .any(|(identity, _)| *identity != persistent_identity)
-        {
-            return None;
-        }
-
-        let mut retained_wrappers = Vec::new();
-        for (_, wrapper) in wrappers.into_iter().flatten() {
-            retained_wrappers.push(wrapper);
-        }
+        let persistent_identity = persistent_identity?;
         Some(Ok((
             DesignCircularPatternAxis::HistoricalEdge {
                 wrappers: retained_wrappers.try_into().ok()?,

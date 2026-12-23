@@ -730,3 +730,204 @@ fn a_three_member_offset_work_plane_proves_its_origin_or_parent_work_plane() {
         }
     }
 }
+
+#[test]
+fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mismatches() {
+    use crate::design::decode::placement_construction::work_planes::bind;
+    use crate::design_v11::parameters::OwnerPlace;
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneSketchProfileInput};
+    use crate::records::placement_construction::PlacementReference;
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+    };
+    use cadmpeg_ir::design::construction::FrameValue;
+    use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    const ALONG: u32 = 408;
+    const PROFILE: u32 = 410;
+    const SKETCH_SCOPE: u32 = 200;
+    const SKETCH_ENTITY: u64 = 196;
+    const DISTANCE: f64 = 5.0;
+
+    let local = |record: u32| {
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&u64::from(record).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        PlacementReference::new(0, bytes).unwrap()
+    };
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+
+    for (label, normal, origin_z, wrong_type, expect_resolved) in [
+        ("match", [0.0, 0.0, 1.0], 1.0, false, true),
+        ("wrong distance", [0.0, 0.0, 1.0], 2.0, false, false),
+        ("perpendicular normal", [1.0, 0.0, 0.0], 1.0, false, false),
+        ("wrong type", [0.0, 0.0, 1.0], 1.0, true, false),
+    ] {
+        let mut placement = crate::test_support::work_plane::placements().remove(0);
+        placement.fields.ref_type.value = 2;
+        placement.fields.values.count.value = 1;
+        placement.fields.values.members = vec![local(ALONG)];
+        placement.fields.extra_offset = None;
+        let (u, v, n) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        placement.fields.matrix.as_mut().unwrap().value = [
+            [u[0], v[0], n[0], 0.0],
+            [u[1], v[1], n[1], 0.0],
+            [u[2], v[2], n[2], origin_z + DISTANCE / 10.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap();
+        let members = vec![u64::from(ALONG), u64::from(PROFILE), placement.record_index];
+        let mut wp_scope = crate::test_support::work_plane::scope_referencing(&members);
+        assert!(bind(
+            std::slice::from_mut(&mut wp_scope),
+            std::slice::from_ref(&placement)
+        )
+        .is_empty());
+        wp_scope.work_plane_frame_mut().unwrap().input_selections =
+            Some(vec![DesignWorkPlaneInput::SketchProfile(
+                DesignWorkPlaneSketchProfileInput {
+                    record_index: PROFILE,
+                    sketch_record_index: SKETCH_SCOPE,
+                    sketch_record_offset: 32,
+                },
+            )]);
+        let sketch_scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#200",
+            DesignFeatureKind::Sketch,
+            SKETCH_SCOPE,
+        );
+        let sketch_feature_id = crate::record_ids::neutral_feature_id(&sketch_scope);
+        let list = (
+            crate::ids::native_stream(&wp_scope.id).unwrap().to_owned(),
+            wp_scope.record_index,
+        );
+        let mut document = Document::new([wp_scope, sketch_scope]);
+        document
+            .records
+            .design_placement_constructions
+            .push(placement);
+        let guid = if wrong_type {
+            "5A1BF548-241F-46FD-9FB5-E4B05126EB9D"
+        } else {
+            crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID
+        };
+        document.records.design_types.push(
+            SegmentType::try_new(
+                "f3d:Design/MetaStream.dat:design-type#0".to_string(),
+                SegmentTypeData {
+                    byte_offset: 0,
+                    type_guid: guid.to_owned().try_into().unwrap(),
+                    type_guid_offset: 0,
+                    base_type_guid: BaseTypeGuid::Absent,
+                    version: 0,
+                    version_offset: 0,
+                    module: "Fusion".into(),
+                    entities: crate::records::identity::ReferenceRun::unlocated(vec![u64::from(
+                        PROFILE,
+                    )]),
+                },
+            )
+            .unwrap(),
+        );
+        let sp = DesignSketchPlacement {
+            id: "f3d:Design/BulkStream.dat:design-sketch-placement#196".to_owned(),
+            scope_record_index: Some(SKETCH_SCOPE),
+            entity_id: format!("Sketch_{SKETCH_ENTITY}").try_into().unwrap(),
+            display_name: None,
+            visibility: None,
+            class_tag: "400".to_owned().try_into().unwrap(),
+            record_index: u32::try_from(SKETCH_ENTITY).unwrap(),
+            paired_class_tag: "400".to_owned().try_into().unwrap(),
+            frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+        };
+        let sketch_id = crate::record_ids::neutral_sketch_id(&sp);
+        document.records.design_sketch_placements.push(sp);
+        let sk_frame = FrameValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 10.0)).unwrap(),
+            x_axis: UnitVector3::normalized(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+            y_axis: UnitVector3::normalized(Vector3::new(-1.0, 0.0, 0.0)).unwrap(),
+            z_axis: UnitVector3::normalized(Vector3::new(normal[0], normal[1], normal[2])).unwrap(),
+        };
+        document.sketches.records.push(Sketch {
+            id: sketch_id.clone(),
+            owner: sketch_feature_id,
+            name: None,
+            plane: SketchPlane::Placed(Box::new(cadmpeg_ir::design::construction::Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(sk_frame),
+                resolved_in: BTreeMap::default(),
+            })),
+            origin: None,
+            solve: SketchSolve {
+                state: None,
+                status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            },
+            loops: Vec::new(),
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        });
+        document = document.parameter(
+            "AlongDistance",
+            length.clone(),
+            ParameterValue::Number(FiniteReal::new(DISTANCE).unwrap()),
+        );
+        let native = format!("f3d:Design/BulkStream.dat:design-parameter#{ALONG}");
+        document.parameters[0].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
+        document.places.insert(
+            native,
+            OwnerPlace {
+                list,
+                ordinal: 0,
+                owner_index: ALONG,
+                evaluated: FiniteReal::new(DISTANCE).unwrap(),
+            },
+        );
+        let stated = document.stated();
+        let FeatureOperation::Datum(datum) = stated.operation else {
+            panic!("{label}: expected datum")
+        };
+        let DatumElement::Plane(plane) = datum.element else {
+            panic!("{label}: expected plane")
+        };
+        let Some(InputReference::Picks(selection)) = &plane.inputs[0].reference else {
+            panic!("{label}: expected picks")
+        };
+        let Picks::Named(members) = &selection.picks else {
+            panic!("{label}: expected named picks")
+        };
+        let inferred = stated
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::WorkPlaneOffsetParentInferred.kind());
+        if expect_resolved {
+            assert_eq!(
+                members.as_slice()[0].target,
+                PickTarget::SketchFrame {
+                    sketch: sketch_id,
+                    entity: PrincipalEntity::XyPlane,
+                },
+                "{label}"
+            );
+            assert!(!inferred, "{label}: {:?}", stated.losses);
+        } else {
+            assert_eq!(
+                members.as_slice()[0].target,
+                PickTarget::Native { within: None },
+                "{label}"
+            );
+            assert!(inferred, "{label}: {:?}", stated.losses);
+        }
+    }
+}

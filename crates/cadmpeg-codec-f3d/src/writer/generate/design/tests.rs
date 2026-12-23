@@ -1647,12 +1647,14 @@ fn a_base_feature_design_checks_a_body_visibility_before_it_rekeys_the_bodies() 
                 entity_suffix: 42,
                 browser_node_entity: 43,
                 visible: true,
+                display: None,
             },
         )
         .unwrap()];
     let mut bytes = Cursor::new(Vec::new());
     super::super::attempt(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &ir,
         &super::super::AttemptForm {
             write_design: false,

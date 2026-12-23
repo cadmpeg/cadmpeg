@@ -67,7 +67,12 @@ fn construction_identity_valid_group_has_no_finding() {
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let native = native(true);
-        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         let groups = super::super::construction_operands::validate_construction_operand_identities(
             &ctx,
@@ -136,7 +141,12 @@ fn transform_native() -> crate::native::F3dNative {
 fn transform_findings(native: &crate::native::F3dNative, valid: bool) {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         let groups = super::super::construction_operands::validate_construction_operand_identities(
             &ctx,

@@ -335,15 +335,16 @@ pub(super) fn valid_assembly_operand_path_link(
         && link.locator_record_index.checked_add(1) == Some(path.record_index)
         // A variable-reference or wide locator's path can continue over
         // further records before its wrapper.
-        && if variable_reference || wide || compact_as_built {
+        && if design::decode::scopes::assembly_v3::registered(scope, stream_types) {
+            typed_path_record_count(path, stream_types)
+                .and_then(|count| link.locator_record_index.checked_add(1)?.checked_add(count))
+                == Some(link.wrapper_record_index)
+                || design::assembly::path_has_wrapper_gap(scope, path, stream_types)
+        } else if variable_reference || wide || compact_as_built {
             link.locator_record_index
                 .checked_add(2)
                 .zip(link.locator_record_index.checked_add(65))
                 .is_some_and(|(first, last)| (first..=last).contains(&link.wrapper_record_index))
-        } else if design::decode::scopes::assembly_v3::registered(scope, stream_types) {
-            typed_path_record_count(path, stream_types)
-                .and_then(|count| link.locator_record_index.checked_add(1)?.checked_add(count))
-                == Some(link.wrapper_record_index)
         } else {
             link.locator_record_index.checked_add(2) == Some(link.wrapper_record_index)
         }
@@ -815,10 +816,9 @@ pub(super) fn valid_component_pattern_occurrences(
         })
 }
 
-/// A joint motion's activation bytes belong to a record of one to three
-/// word-`3` freedom entries and sit where its layout places them: the lock
-/// byte inside the first entry, and the suppression and light-bulb bytes in
-/// one suffix after the last entry.
+/// A joint motion's activation bytes sit where its layout places them: the
+/// lock byte before the first freedom code, and the suppression and light-bulb
+/// bytes after the last entry. A motion without freedoms stores no lock.
 pub(super) fn joint_activation_offsets_hold(
     motion: &records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
@@ -826,28 +826,57 @@ pub(super) fn joint_activation_offsets_hold(
     let Some(activation) = motion.activation else {
         return true;
     };
-    if motion.entry_words.iter().any(|entry| entry.word != 3) || motion.freedoms.len() > 3 {
-        return false;
-    }
-    let (Some(first), Some(last)) = (motion.freedoms.first(), motion.freedoms.last()) else {
-        return false;
-    };
     let lock_to_code = u64_from_index(entry::CODE - entry::LOCKED);
     let suppressed_to_light_bulb = u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED);
     let code_to_entry_end = u64_from_index(entry::LEN - entry::CODE);
-    activation.locked.offset.checked_add(lock_to_code) == Some(first.offset)
+    let entries_hold = match (
+        activation.locked,
+        motion.freedoms.first(),
+        motion.freedoms.last(),
+    ) {
+        (None, None, None) => true,
+        // The expression of a driven entry stands between the lock byte and
+        // the code.
+        (Some(locked), Some(first), Some(last)) => {
+            locked
+                .offset
+                .checked_add(lock_to_code)
+                .is_some_and(|code| code <= first.offset)
+                && last
+                    .offset
+                    .checked_add(code_to_entry_end)
+                    .is_some_and(|entries_end| entries_end <= activation.suppressed.offset)
+        }
+        _ => false,
+    };
+    entries_hold
+        && motion.freedoms.len() <= 3
         && activation
             .suppressed
             .offset
             .checked_add(suppressed_to_light_bulb)
             == Some(activation.light_bulb.offset)
-        && last
-            .offset
-            .checked_add(code_to_entry_end)
-            .is_some_and(|entries_end| entries_end <= activation.suppressed.offset)
 }
 
-/// Validate the activation offsets of each joint motion.
+/// A joint motion holds one entry word, and one lane, for each freedom, or
+/// none. Each further instance is another motion record, holds its entry words
+/// by the same rule, and differs in them from the motion.
+pub(super) fn joint_freedom_columns_hold(
+    motion: &records::feature::joint_motion::DesignJointMotion,
+) -> bool {
+    let one_per_freedom = |length: usize| length == 0 || length == motion.freedoms.len();
+    let mut records = std::collections::HashSet::from([motion.motion_record_index]);
+    one_per_freedom(motion.entry_words.len())
+        && one_per_freedom(motion.lanes.len())
+        && motion.instances.iter().all(|instance| {
+            records.insert(instance.motion_record_index)
+                && one_per_freedom(instance.entry_words.len())
+                && instance.entry_words != motion.entry_words
+        })
+}
+
+/// Validate the freedom columns and the activation offsets of each joint
+/// motion.
 pub(super) fn validate_joint_activations(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     for motion in &ctx.native.design_joint_motions {
         if !joint_activation_offsets_hold(motion) {
@@ -855,6 +884,14 @@ pub(super) fn validate_joint_activations(ctx: &Ctx<'_, '_>, findings: &mut Vec<F
                 findings,
                 Check::NativeLinks,
                 "joint motion activation bytes lie outside its motion record layout",
+                Some(motion.id.clone()),
+            );
+        }
+        if !joint_freedom_columns_hold(motion) {
+            push_constant_finding(
+                findings,
+                Check::NativeLinks,
+                "joint motion columns do not hold one value for each freedom",
                 Some(motion.id.clone()),
             );
         }

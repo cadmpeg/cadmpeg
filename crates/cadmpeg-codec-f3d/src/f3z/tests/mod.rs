@@ -31,7 +31,12 @@ fn bounded_member_history_window_matches_serial_order_and_refusals() {
         let (ctx, root) =
             DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("root bytes");
         let scan = crate::container::scan(&ctx, root).expect("scan f3z");
-        let session = super::F3zSession::open_scanned(&ctx, scan.fork()).expect("open session");
+        let session = super::F3zSession::open_scanned(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            scan.fork(),
+        )
+        .expect("open session");
         let mut members = session.decode_reachable_members();
         match super::compose_with_workers(&ctx, &session, &mut members, workers) {
             Ok(decoded) => Ok((
@@ -58,7 +63,11 @@ fn bounded_member_history_window_matches_serial_order_and_refusals() {
     let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("root bytes");
     let scan = crate::container::scan(&ctx, root).expect("scan f3z");
     let before = ctx.retained_bytes_available();
-    drop(super::decode(&ctx, &scan));
+    drop(super::decode(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &scan,
+    ));
     let spent = before - ctx.retained_bytes_available();
     let tight = spent / 2;
     assert_eq!(run(4, tight), run(1, tight));

@@ -6384,6 +6384,7 @@ mod pcurve_chart_tests {
             let mut output = vec![0x93, 0x2a];
             let generated = crate::writer::generate::write_new(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 &target,
                 cadmpeg_ir::codec::write::MissingStateForm::GeometryTrue,
                 &mut output,

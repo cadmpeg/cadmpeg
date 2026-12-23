@@ -246,6 +246,10 @@ impl Slots {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = i64> + '_ {
+        self.0.iter().copied()
+    }
 }
 
 /// Result of compacting one state step inside a parallel segment worker.
@@ -676,7 +680,7 @@ impl StateReader {
                     sink.restore(prior);
                 }
                 match decoded {
-                    Ok(records) => {
+                    Ok(mut records) => {
                         match (&records, projection) {
                             (Err(reason), false) => {
                                 stopped = Some(format!("a later state is not read ({reason})"));
@@ -685,6 +689,13 @@ impl StateReader {
                             (Ok(_), _) => {}
                         }
                         if let Some(changed) = delta_changed.take() {
+                            if let (Ok(rec), Some(patch)) =
+                                (&mut records, decoder.patch.borrow().as_ref())
+                            {
+                                if let Some(dirty) = rec.dirty.as_mut() {
+                                    patch.extend_revised(&changed, dirty);
+                                }
+                            }
                             sink.state_with_delta(want, records, &changed, versions, active_count);
                         } else {
                             sink.state(want, records);
@@ -732,10 +743,17 @@ impl StateReader {
             needs_revs: bool,
             rev_len: usize,
         }
+        struct PlannedWarmup {
+            versions: SlotVersions,
+            want: Want,
+            seq: u64,
+            undo_to_first: Vec<usize>,
+        }
         struct PlannedSegment {
             start_versions: SlotVersions,
             first_seq: u64,
             items: Vec<PlannedItem>,
+            warmup: Option<PlannedWarmup>,
         }
         enum PostStop {
             RevExhausted {
@@ -764,6 +782,7 @@ impl StateReader {
             subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
             archive: &'a crate::history_records::archive::HistoricalRecordArchive,
             tolerances: &'a Tolerances,
+            frozen_carriers: Option<std::sync::Arc<cadmpeg_asm::brep::carriers::FrozenCarriers>>,
         }
         impl DecoderFactory<'_> {
             fn make<'b>(
@@ -772,11 +791,18 @@ impl StateReader {
                 seq: u64,
                 unit_workers: usize,
             ) -> StateDecoder<'b> {
+                let carriers = match &self.frozen_carriers {
+                    Some(frozen) => cadmpeg_asm::brep::carriers::StreamCarriers::with_frozen(
+                        self.subtypes,
+                        std::sync::Arc::clone(frozen),
+                    ),
+                    None => cadmpeg_asm::brep::carriers::StreamCarriers::new(self.subtypes),
+                };
                 StateDecoder {
                     blob: self.blob,
                     prefix: self.prefix,
                     header: self.header,
-                    carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(self.subtypes),
+                    carriers,
                     archive: self.archive,
                     tolerances: self.tolerances,
                     budget,
@@ -798,17 +824,18 @@ impl StateReader {
             archived_ids,
             subtypes,
         } = input;
-        let factory = DecoderFactory {
+        let mut factory = DecoderFactory {
             blob: decoder.blob,
             prefix: held.prefix,
             header: decoder.header,
             subtypes,
             archive: decoder.archive,
             tolerances: &self.tolerances,
+            frozen_carriers: None,
         };
 
         let head_unit_workers = (workers / 2).max(1);
-        let head_decoder = factory.make(&self.work, 0, head_unit_workers);
+        let mut head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
         let seg_min = 16;
         let seg_size = wanted.len().div_ceil(wave_width).max(seg_min);
@@ -916,8 +943,8 @@ impl StateReader {
                 head = Some(Err("the state revision work bound is reached".to_owned()));
             }
         }
-
         let Some(Ok((head_id, found))) = head else {
+            drop(head_decoder);
             if head.is_some() {
                 while !sink.done() {
                     let Some(index) = walker.next_step() else {
@@ -948,10 +975,24 @@ impl StateReader {
             };
         };
 
+        if sink.done() {
+            drop(head_decoder);
+        } else {
+            let frozen_carriers = std::mem::replace(
+                &mut head_decoder.carriers,
+                cadmpeg_asm::brep::carriers::StreamCarriers::new(subtypes),
+            )
+            .into_frozen();
+            drop(head_decoder);
+            factory.frozen_carriers = Some(std::sync::Arc::new(frozen_carriers));
+        }
+
         let mut pending_undos = Vec::new();
         let mut current_start_versions = None::<SlotVersions>;
         let mut current_items: Vec<PlannedItem> = Vec::new();
         let mut current_first_seq = 0_u64;
+        let mut current_warmup: Option<PlannedWarmup> = None;
+        let mut last_item_end: Option<(SlotVersions, Want, u64)> = None;
         let mut post_stop: Vec<PostStop> = Vec::new();
         let mut stop_emitting = false;
         let mut walker_exhausted = false;
@@ -965,7 +1006,8 @@ impl StateReader {
          -> Result<(), CodecError> {
             let serial_decoder = factory.make(&self.work, seg.first_seq, head_unit_workers);
             let mut versions = seg.start_versions.clone();
-            for item in &seg.items {
+            let mut fallback_prior: Option<StateRecords> = None;
+            for (item_idx, item) in seg.items.iter().enumerate() {
                 if sink.done() {
                     break;
                 }
@@ -986,7 +1028,46 @@ impl StateReader {
                     sink.state(&item.want, Err(reason.clone()));
                     continue;
                 }
-                *serial_decoder.prior.borrow_mut() = sink.release(&item.want);
+                let mut released = sink.release(&item.want);
+                if released.is_none() && item_idx == 0 {
+                    if let Some(warmup) = &seg.warmup {
+                        struct FallbackWarmupDone;
+                        let arena = DecodeArena::new();
+                        let saved_seq = serial_decoder.sequence.get();
+                        serial_decoder.sequence.set(warmup.seq);
+                        // Fallback warmup rolls back its transaction after capturing prior state.
+                        if matches!(
+                            ctx.try_transaction(
+                                &arena,
+                                |attempt| -> Result<(), FallbackWarmupDone> {
+                                    if let Ok(Ok(rec)) = serial_decoder.state(
+                                        attempt,
+                                        &warmup.versions,
+                                        held,
+                                        &found,
+                                        &warmup.want.consumed,
+                                        false,
+                                    ) {
+                                        fallback_prior = Some(rec);
+                                    }
+                                    Err(FallbackWarmupDone)
+                                },
+                            ),
+                            Err(cadmpeg_core::decode::Rollback::Unfit)
+                        ) {
+                            fallback_prior = None;
+                        }
+                        *serial_decoder.table.borrow_mut() = table::RecordTable::default();
+                        *serial_decoder.patch.borrow_mut() = None;
+                        serial_decoder.carriers.clear();
+                        serial_decoder.sequence.set(saved_seq);
+                        if let Some(rec) = fallback_prior.take() {
+                            sink.restore(rec);
+                        }
+                        released = sink.release(&item.want);
+                    }
+                }
+                *serial_decoder.prior.borrow_mut() = released;
                 let decoded = task(ctx, "its record table", |attempt| {
                     serial_decoder.state(
                         attempt,
@@ -1000,7 +1081,7 @@ impl StateReader {
                 if let Some(prior) = serial_decoder.prior.take() {
                     sink.restore(prior);
                 }
-                let records = decoded?;
+                let mut records = decoded?;
                 if item.projection {
                     if let Err(reason) = &records {
                         *unread = Some(reason.clone());
@@ -1008,14 +1089,18 @@ impl StateReader {
                 } else if let Err(reason) = &records {
                     *commit_stopped = Some(format!("a later state is not read ({reason})"));
                 }
-                sink.state(&item.want, records);
+                sink.state(
+                    &item.want,
+                    std::mem::replace(&mut records, Err(String::new())),
+                );
             }
             Ok(())
         };
 
         let run_segment = |local_ctx: &DecodeContext<'_>,
                            seg: &PlannedSegment,
-                           compactor: Option<&dyn StepCompactor>|
+                           compactor: Option<&dyn StepCompactor>,
+                           drop_last_records: bool|
          -> Option<SegmentOutput> {
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
@@ -1023,8 +1108,60 @@ impl StateReader {
             let mut outcomes: Vec<SegmentItemOutcome> = Vec::with_capacity(seg.items.len());
             let mut seg_stopped: Option<String> = None;
             let mut prev_state: Option<StateRecords> = None;
+            let mut warmed = false;
             let mut changed_slots = Vec::<i64>::new();
             let mut before_revs = Vec::<(i64, Option<i64>)>::new();
+            if let Some(warmup) = &seg.warmup {
+                if let Some(first) = seg.items.first() {
+                    if !first.projection
+                        && compactor.is_some_and(|c| c.can_compact(&warmup.want, &first.want))
+                    {
+                        struct WarmupDone;
+                        let arena = DecodeArena::new();
+                        let mut warmup_state = None;
+                        let mut warmup_refused = false;
+                        local_decoder.sequence.set(warmup.seq);
+                        let tx = local_ctx.try_transaction(
+                            &arena,
+                            |attempt| -> Result<(), WarmupDone> {
+                                match local_decoder.state(
+                                    attempt,
+                                    &warmup.versions,
+                                    held,
+                                    &found,
+                                    &warmup.want.consumed,
+                                    false,
+                                ) {
+                                    Ok(Ok(rec)) => {
+                                        warmup_state = Some(rec);
+                                        Err(WarmupDone)
+                                    }
+                                    Ok(Err(_)) => Err(WarmupDone),
+                                    Err(_) => {
+                                        warmup_refused = true;
+                                        Err(WarmupDone)
+                                    }
+                                }
+                            },
+                        );
+                        if warmup_refused
+                            || matches!(tx, Err(cadmpeg_core::decode::Rollback::Unfit))
+                        {
+                            return None;
+                        }
+                        if let Some(rec) = warmup_state {
+                            versions = warmup.versions.clone();
+                            prev_state = Some(rec);
+                            warmed = true;
+                        } else {
+                            *local_decoder.table.borrow_mut() = table::RecordTable::default();
+                            *local_decoder.patch.borrow_mut() = None;
+                            local_decoder.carriers.clear();
+                        }
+                        local_decoder.sequence.set(seg.first_seq);
+                    }
+                }
+            }
             for i in 0..seg.items.len() {
                 let item = &seg.items[i];
                 if let Some(reason) = &seg_stopped {
@@ -1032,15 +1169,32 @@ impl StateReader {
                     outcomes.push(SegmentItemOutcome::Full(Err(reason.clone()), None));
                     continue;
                 }
-                let can_compact_curr = i > 0
-                    && !seg.items[i - 1].projection
-                    && !item.projection
-                    && prev_state.is_some()
-                    && compactor.is_some_and(|c| c.can_compact(&seg.items[i - 1].want, &item.want));
+                let prev_want = if i > 0 { Some(&seg.items[i - 1]) } else { None };
+                let can_compact_curr = if let Some(prev) = prev_want {
+                    !prev.projection
+                        && !item.projection
+                        && prev_state.is_some()
+                        && compactor.is_some_and(|c| c.can_compact(&prev.want, &item.want))
+                } else if warmed {
+                    !item.projection
+                        && prev_state.is_some()
+                        && seg.warmup.as_ref().is_some_and(|w| {
+                            compactor.is_some_and(|c| c.can_compact(&w.want, &item.want))
+                        })
+                } else {
+                    false
+                };
+                let undo_indices: &[usize] = if i == 0 && warmed {
+                    seg.warmup
+                        .as_ref()
+                        .map_or(&[], |w| w.undo_to_first.as_slice())
+                } else {
+                    &item.undo_indices
+                };
                 let mut changed = Slots::default();
-                if can_compact_curr && !item.undo_indices.is_empty() {
+                if can_compact_curr && !undo_indices.is_empty() {
                     changed_slots.clear();
-                    for &later in &item.undo_indices {
+                    for &later in undo_indices {
                         for change in &states[later].changes {
                             if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
                                 changed_slots.push(slot);
@@ -1052,7 +1206,7 @@ impl StateReader {
                     before_revs.clear();
                     before_revs
                         .extend(changed_slots.iter().map(|&slot| (slot, versions.get(slot))));
-                    for &later in &item.undo_indices {
+                    for &later in undo_indices {
                         versions.apply_undo(&states[later]);
                         local_decoder.table.borrow_mut().undo(&states[later]);
                     }
@@ -1064,7 +1218,7 @@ impl StateReader {
                         }
                     }
                 } else {
-                    for &later in &item.undo_indices {
+                    for &later in undo_indices {
                         versions.apply_undo(&states[later]);
                         local_decoder.table.borrow_mut().undo(&states[later]);
                     }
@@ -1099,6 +1253,14 @@ impl StateReader {
                     Ok(Ok(mut records)) => {
                         if can_compact_curr {
                             if let Some(compactor) = compactor {
+                                if let (Some(patch), Some(dirty)) = (
+                                    local_decoder.patch.borrow().as_ref(),
+                                    records.dirty.as_mut(),
+                                ) {
+                                    if dirty.prior == prev_seq {
+                                        patch.extend_revised(&changed, dirty);
+                                    }
+                                }
                                 let step_revs = StepRevisions::Delta {
                                     changed: &changed,
                                     after: &versions,
@@ -1122,7 +1284,9 @@ impl StateReader {
                                         if i + 1 < seg.items.len() {
                                             prev_state = Some(prior_for_patch(&records));
                                         }
-                                        step.records = Some(Box::new(records));
+                                        if !(i + 1 == seg.items.len() && drop_last_records) {
+                                            step.records = Some(Box::new(records));
+                                        }
                                     }
                                 }
                                 outcomes.push(SegmentItemOutcome::Compact(step, step_revs_out));
@@ -1258,11 +1422,20 @@ impl StateReader {
                     let undo_indices = if current_items.is_empty() {
                         current_start_versions = Some(versions.clone());
                         current_first_seq = next_seq;
+                        current_warmup = last_item_end.take().and_then(|(w_ver, w_want, w_seq)| {
+                            (!projection).then(|| PlannedWarmup {
+                                versions: w_ver,
+                                want: w_want,
+                                seq: w_seq,
+                                undo_to_first: std::mem::take(&mut pending_undos),
+                            })
+                        });
                         pending_undos.clear();
                         Vec::new()
                     } else {
                         std::mem::take(&mut pending_undos)
                     };
+                    let item_seq = next_seq;
                     next_seq += 1;
                     current_items.push(PlannedItem {
                         undo_indices,
@@ -1275,10 +1448,13 @@ impl StateReader {
                     item_needs_revs = false;
                     if current_items.len() >= seg_size {
                         if let Some(start_versions) = current_start_versions.take() {
+                            last_item_end =
+                                (!projection).then(|| (versions.clone(), want.clone(), item_seq));
                             wave_segments.push(PlannedSegment {
                                 start_versions,
                                 first_seq: current_first_seq,
                                 items: std::mem::take(&mut current_items),
+                                warmup: current_warmup.take(),
                             });
                         }
                     }
@@ -1290,6 +1466,7 @@ impl StateReader {
                         start_versions,
                         first_seq: current_first_seq,
                         items: std::mem::take(&mut current_items),
+                        warmup: current_warmup.take(),
                     });
                 }
             }
@@ -1301,8 +1478,24 @@ impl StateReader {
                 .flat_map(|seg| seg.items.iter().map(|item| &item.want))
                 .collect();
             let compactor = sink.step_compactor(&wave_wants);
-            let forks = ctx.fork_each(wave_width, &wave_segments, |local, seg| {
-                run_segment(local, seg, compactor.as_deref())
+            let seg_tasks: Vec<(usize, &PlannedSegment, bool)> = wave_segments
+                .iter()
+                .enumerate()
+                .map(|(s, seg)| {
+                    let drop_last = s + 1 < wave_segments.len()
+                        && wave_segments[s + 1].warmup.as_ref().is_some_and(|w| {
+                            wave_segments[s + 1].items.first().is_some_and(|first| {
+                                !first.projection
+                                    && compactor
+                                        .as_deref()
+                                        .is_some_and(|c| c.can_compact(&w.want, &first.want))
+                            })
+                        });
+                    (s, seg, drop_last)
+                })
+                .collect();
+            let forks = ctx.fork_each(wave_width, &seg_tasks, |local, &(_, seg, drop_last)| {
+                run_segment(local, seg, compactor.as_deref(), drop_last)
             });
             drop(compactor);
             let forks_len = forks.len();
@@ -1385,6 +1578,7 @@ impl StateReader {
                             start_versions,
                             first_seq: current_first_seq,
                             items: std::mem::take(&mut current_items),
+                            warmup: current_warmup.take(),
                         };
                         run_serial_segment(&rem, sink, &mut commit_stopped, &mut unread)?;
                     }

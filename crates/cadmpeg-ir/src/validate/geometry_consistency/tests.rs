@@ -490,6 +490,44 @@ fn procedural_support_endpoints_honor_the_per_side_parameter_mapping() {
     assert!(findings[0].message.contains("support side 0"));
 }
 
+/// A worker may start a check on the stack of a pass that a decided run has
+/// superseded; the check still compares procedural curves.
+#[test]
+fn a_check_started_under_a_decided_run_keeps_its_procedural_findings() {
+    use crate::validate::topology::nested::{check_with_schedule, NestRules};
+    use crate::validate::{superseded, Running};
+
+    let ir = mapped_surface_curve([3.0, 2.0]);
+    let serial = cadmpeg_core::parallelism::Schedule {
+        workers: 1,
+        ..cadmpeg_core::parallelism::Schedule::default()
+    };
+    let check = || {
+        let nested = check_with_schedule(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            crate::native::view::NativeView::new(&ir, None),
+            ir.geometry.clone(),
+            None,
+            NestRules::All { caches: true },
+            Some(serial),
+        )
+        .expect("the nested check fits the service policy");
+        let whole = validate_neutral(&ir).expect("the validation fits its policy");
+        [nested, whole.findings]
+    };
+    let alone = check();
+    for findings in &alone {
+        assert!(findings
+            .iter()
+            .any(|finding| finding.message.contains("support side 0")));
+    }
+    let decided = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let _outer = Running::enter(Some((decided, 1)));
+    assert!(superseded());
+    assert_eq!(check(), alone);
+    assert!(superseded());
+}
+
 #[test]
 fn surface_offset_support_constrains_the_embedded_base_curve() {
     let mut findings = Vec::new();

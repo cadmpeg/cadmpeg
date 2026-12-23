@@ -69,7 +69,7 @@ fn cadir_encoder_drops_a_record_past_the_document_bound() {
     };
     let within = crate::bounds::MAX_DOCUMENT_DEPTH - 5;
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records(
             "deep",
             vec![record(WITHIN, within), record(PAST, within + 1)],
@@ -107,7 +107,7 @@ fn cadir_encoder_drops_a_record_past_the_document_bound() {
     let written = CadIr::from_json(std::str::from_utf8(&encoded).unwrap()).unwrap();
     let kept = written
         .native
-        .namespace("test")
+        .namespace_any("test")
         .unwrap()
         .arenas()
         .get("deep")
@@ -310,6 +310,7 @@ impl EncoderBackend for NeutralEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -361,6 +362,7 @@ impl EncoderBackend for LoweringEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -450,6 +452,7 @@ impl EncoderBackend for CatalogEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
@@ -741,6 +744,7 @@ impl EncoderBackend for CoverageEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -1124,6 +1128,7 @@ impl EncoderBackend for F3dCoverageEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -1228,14 +1233,14 @@ fn carried_errors_follow_native_format_and_complete_coverage() {
         .expect("valid native record")]
     };
     ir.native
-        .namespace_mut(crate::codec_id!("f3d"))
+        .namespace_any_mut(crate::codec_id!("f3d"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("asm_histories"),
             record(f3d_id),
         );
     ir.native
-        .namespace_mut(crate::codec_id!("nx"))
+        .namespace_any_mut(crate::codec_id!("nx"))
         .arenas_mut()
         .insert(cadmpeg_core::nonblank_literal!("records"), record(nx_id));
     ir.finalize();
@@ -1318,7 +1323,7 @@ fn cadir_encoder_writes_the_empty_document_when_every_record_is_dropped() {
     )
     .unwrap();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records("deep", vec![record])
         .unwrap();
 
@@ -1353,6 +1358,7 @@ impl EncoderBackend for LossyEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -1523,6 +1529,7 @@ impl EncoderBackend for LimitsEncoder {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -1562,6 +1569,7 @@ impl EncoderBackend for NestingEncoder {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -1613,6 +1621,7 @@ impl EncoderBackend for ReusingEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -1694,6 +1703,7 @@ impl EncoderBackend for ReusingCatalogEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         _: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
@@ -1772,6 +1782,7 @@ impl EncoderBackend for ScratchFailureEncoder {
     fn plan_resolved(
         &self,
         _: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         _: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {

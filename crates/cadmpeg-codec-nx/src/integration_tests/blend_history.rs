@@ -146,7 +146,7 @@ fn historical_blends_share_a_body_without_inheriting_its_carriers() {
             other => panic!("blend sets: {other:?}"),
         }
     }
-    let native = ir.native.namespace("nx").unwrap();
+    let native = ir.native.namespace_any("nx").unwrap();
     let arenas = native.arenas();
     assert!(arenas
         .get("feature_body_write_group_partition_uses")

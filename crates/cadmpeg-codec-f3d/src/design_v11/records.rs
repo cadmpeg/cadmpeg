@@ -35,14 +35,16 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::timeline_group::DesignTimelineGroup;
 use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
+use crate::records::inline_mesh::DesignInlineMesh;
 use crate::records::mesh::DesignMeshFeature;
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::recipes::DesignComponentNamingSpace;
+use crate::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{
     SketchCurveIdentity, SketchDerivation, SketchPoint, SketchSurface, SketchText,
 };
+use crate::records::sketch_links::PersistentDesignLink;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
@@ -283,8 +285,8 @@ impl BodySlotIndex {
         if histories.is_empty() {
             return out;
         }
-        let (tail_scopes, tail_keys) = match tail_nodes {
-            Some([]) => (None, None),
+        let (tail_scopes, tail_keys, tail_creators) = match tail_nodes {
+            Some([]) => (None, None, None),
             Some(tails) => {
                 let tail_keys: FastSet<(&str, u64)> = tails
                     .iter()
@@ -305,16 +307,63 @@ impl BodySlotIndex {
                         matched.insert((stream, group.scope_record_index));
                     }
                 }
-                (Some(matched), Some(tail_keys))
+                let creators: FastSet<(&str, u32)> = tails
+                    .iter()
+                    .filter_map(|tail| {
+                        let stream = native_stream(&tail.tail_id)?;
+                        Some(
+                            tail.nodes
+                                .iter()
+                                .map(move |node| (stream, node.creating_scope_record_index)),
+                        )
+                    })
+                    .flatten()
+                    .collect();
+                (Some(matched), Some(tail_keys), Some(creators))
             }
-            None => (None, None),
+            None => (None, None, None),
         };
+        let scope_states: FastMap<(&str, u32), i64> = scopes
+            .iter()
+            .filter_map(|scope| {
+                Some((
+                    (native_stream(&scope.id)?, scope.record_index),
+                    scope.history_state_id()?,
+                ))
+            })
+            .collect();
+        let mut creator_state_ids: FastSet<i64> = FastSet::default();
+        if let Some(creators) = &tail_creators {
+            for &key in creators {
+                if let Some(&cs) = scope_states.get(&key) {
+                    creator_state_ids.insert(cs);
+                }
+            }
+        }
         for scope in scopes {
             let Some(state_id) = scope.history_state_id() else {
                 continue;
             };
             let scope_stream = native_stream(&scope.id);
             let has_combine_nodes = scope.combine_operation().is_some_and(|combine| {
+                if let Some(stream) = scope_stream {
+                    if let Some(node) = combine.target_body_node {
+                        if let Some(&cs) =
+                            scope_states.get(&(stream, node.creating_scope_record_index))
+                        {
+                            creator_state_ids.insert(cs);
+                        }
+                    }
+                    for tool in combine.tools.iter() {
+                        if let Some(node) = tool.body_node {
+                            if let Some(&cs) =
+                                scope_states.get(&(stream, node.creating_scope_record_index))
+                            {
+                                creator_state_ids.insert(cs);
+                            }
+                        }
+                    }
+                }
                 combine.target_body_node.is_some()
                     || combine.tools.iter().any(|tool| tool.body_node.is_some())
                     || scope_stream
@@ -351,6 +400,21 @@ impl BodySlotIndex {
                     indexed_history.states[prev_idx].bodies = history
                         .topology(&history.states()[prev_idx])
                         .map(|topology| topology.bodies.clone());
+                }
+            }
+        }
+        if !creator_state_ids.is_empty() {
+            for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
+                for &state_id in &creator_state_ids {
+                    let Some(state_idx) = indexed_history.unique_state(state_id) else {
+                        continue;
+                    };
+                    if indexed_history.states[state_idx].bodies.is_none() {
+                        let history = &histories[h_idx];
+                        indexed_history.states[state_idx].bodies = history
+                            .topology(&history.states()[state_idx])
+                            .map(|topology| topology.bodies.clone());
+                    }
                 }
             }
         }
@@ -397,6 +461,9 @@ macro_rules! declare_records {
             /// The native ids of the ASM history states that hold a body.
             /// The records of a merged archive name those of the root document.
             pub(crate) body_states: BTreeSet<String>,
+            /// The component-path carriers of the document. A merged archive
+            /// states none.
+            pub(crate) component_paths: Vec<crate::records::component_path::DesignComponentPath>,
         }
 
         impl Records {
@@ -438,6 +505,7 @@ macro_rules! declare_records {
                         .iter()
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
                     body_states,
+                    component_paths: Vec::new(),
                     histories,
                     body_slots: BodySlotIndex::default(),
                 };
@@ -466,6 +534,7 @@ macro_rules! declare_records {
                         .flat_map(AsmHistory::body_states)
                         .map(str::to_owned)
                         .collect(),
+                    component_paths: native.design_component_paths,
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),
                 }
@@ -475,6 +544,8 @@ macro_rules! declare_records {
 }
 
 declare_records! {
+    construction_recipes: ConstructionRecipe, |record| &record.id;
+    persistent_design_links: PersistentDesignLink, |record| &record.id;
     design_feature_timelines: DesignFeatureTimeline, |record| record.id();
     design_new_components: DesignNewComponent, |record| &record.id;
     design_timeline_groups: DesignTimelineGroup, |record| &record.id;
@@ -511,6 +582,7 @@ declare_records! {
     design_canvas_images: DesignCanvasImage, |record| &record.id;
     design_decal_images: DesignDecalImage, |record| &record.id;
     design_mesh_features: DesignMeshFeature, |record| &record.id;
+    design_inline_meshes: DesignInlineMesh, |record| &record.id;
     design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
     design_component_naming_spaces: DesignComponentNamingSpace, |record| &record.id;
     xref_references: XrefReference, |record| &record.id;

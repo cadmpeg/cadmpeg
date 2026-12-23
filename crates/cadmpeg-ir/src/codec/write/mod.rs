@@ -16,6 +16,7 @@ use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::hash::Rendering;
 use crate::ids::ProductDefinitionId;
+use crate::native::NativeToken;
 use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
@@ -172,6 +173,7 @@ pub trait EncoderBackend {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: <Self::Target as TargetDomain>::Resolved<'_>,
     ) -> Result<ExportBody, CodecError>;
@@ -326,7 +328,7 @@ fn plan_output<E: EncoderBackend>(
         .resolve(input.ir, input.target, E::FORMAT)
         .map_err(EncodeError::from_backend)?;
     let body = encoder
-        .plan_resolved(ctx, input, target.clone())
+        .plan_resolved(ctx, NativeToken::new(E::FORMAT), input, target.clone())
         .map_err(EncodeError::from_backend)?;
     Ok(finish_plan_output::<E>(input, &target, body))
 }
@@ -493,11 +495,7 @@ fn finish_plan_output<E: EncoderBackend>(
         &coverage,
         E::FORMAT.as_str(),
     ));
-    let same_format = input
-        .ir
-        .source
-        .as_ref()
-        .is_some_and(|source| source.format() == E::FORMAT.as_str());
+    let same_format = input.is_same_format_source(E::FORMAT);
     if same_format && matches!(write_path, WritePath::Synthesized { .. }) {
         losses.extend(loss::dropped_source_loss(input.fidelity));
     }
@@ -1305,6 +1303,15 @@ impl<'a> EncodeInput<'a> {
         }
     }
 
+    /// Whether the document's source states `format`.
+    #[must_use]
+    pub fn is_same_format_source(&self, format: FormatId) -> bool {
+        self.ir
+            .source
+            .as_ref()
+            .is_some_and(|source| source.format() == format.as_str())
+    }
+
     /// Selects the target of the export.
     #[must_use]
     pub const fn with_target(mut self, target: TargetRequest<'a>) -> Self {
@@ -1627,6 +1634,63 @@ impl ExportBody {
             coverage,
             native,
         )
+    }
+
+    /// Replaces `bytes` with the SHA-256 digest of a payload written directly
+    /// to the caller's spool.
+    #[must_use]
+    pub fn with_spooled(mut self, digest: Sha256Digest) -> Self {
+        self.bytes.clear();
+        self.spooled = Some(digest);
+        self
+    }
+}
+
+/// Streams an encoder payload to a caller's [`Spool`] while computing its
+/// SHA-256 digest concurrently via [`cadmpeg_core::digest_stream::Sha256Stream`].
+pub struct SpoolSink<'a> {
+    spool: &'a dyn Spool,
+    sha: cadmpeg_core::digest_stream::Sha256Stream,
+}
+
+impl<'a> SpoolSink<'a> {
+    /// Starts a fresh spooled payload, discarding any earlier bytes.
+    #[must_use]
+    pub fn new(spool: &'a dyn Spool) -> Self {
+        spool.restart();
+        Self {
+            spool,
+            sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
+        }
+    }
+
+    /// Appends an immutable chunk without copying into the spool or hash
+    /// worker queues.
+    pub fn write_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.sha.update_shared(std::sync::Arc::clone(&chunk));
+        self.spool.append_shared(chunk);
+    }
+
+    /// Finalizes the background SHA-256 worker and returns the digest.
+    #[must_use]
+    pub fn finish(self) -> Sha256Digest {
+        use sha2::Digest as _;
+        Sha256Digest::from_bytes(self.sha.finalize().finalize().into())
+    }
+}
+
+impl Write for SpoolSink<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.sha.update(buf);
+        self.spool.append(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -2006,9 +2070,13 @@ fn plan_cadir_core<'a>(
         .filter(|fidelity| !fidelity.cadir_stubs.is_empty())
         .map(|fidelity| {
             let mut ir = input.ir.clone();
-            for id in &fidelity.cadir_stubs {
-                ir.native.remove_records("cadir", "unknowns", id);
-            }
+            ir.native.remove_ids(
+                &crate::give_up::Arena::Native {
+                    codec: "cadir".into(),
+                    arena: "unknowns".into(),
+                },
+                &fidelity.cadir_stubs,
+            );
             ir
         });
     let mut modified_after_clean = false;
@@ -2186,6 +2254,7 @@ impl EncoderBackend for CadirEncoder {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -2579,6 +2648,61 @@ fn error_findings(report: &ValidationReport) -> Vec<&Finding> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod spool_sink_tests {
+    use super::SpoolSink;
+    use crate::hash::digest::Sha256Digest;
+    use cadmpeg_core::decode::Spool;
+    use std::io::Write as _;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    #[derive(Debug, Default)]
+    struct MemorySpool(Mutex<Vec<u8>>);
+
+    impl Spool for MemorySpool {
+        fn restart(&self) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+        }
+
+        fn append(&self, bytes: &[u8]) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(bytes);
+        }
+
+        fn append_shared(&self, chunk: Arc<Vec<u8>>) {
+            self.append(&chunk);
+        }
+    }
+
+    #[test]
+    fn spool_sink_matches_contiguous_sha256_and_bytes() {
+        let spool = MemorySpool::default();
+        let mut sink = SpoolSink::new(&spool);
+        let mut expected = Vec::new();
+        let head = b"HEADER\n";
+        sink.write_all(head).unwrap_or(());
+        expected.extend_from_slice(head);
+        let chunk_a = vec![b'A'; 5 << 20];
+        let chunk_b = vec![b'B'; 4 << 20];
+        expected.extend_from_slice(&chunk_a);
+        expected.extend_from_slice(&chunk_b);
+        sink.write_shared(Arc::new(chunk_a));
+        sink.write_shared(Arc::new(chunk_b));
+        let tail = b"END\n";
+        sink.write_all(tail).unwrap_or(());
+        expected.extend_from_slice(tail);
+        let digest = sink.finish();
+        let actual = spool.0.into_inner().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(actual, expected);
+        assert_eq!(digest, Sha256Digest::digest(&expected));
+    }
+}
 
 #[cfg(test)]
 mod test_support;

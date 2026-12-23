@@ -493,7 +493,7 @@ fn decode_retains_typed_nx_numeric_expression() {
     let expressions = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::ParameterFormula>("expressions")
         .expect("required invariant");
@@ -527,7 +527,7 @@ fn decode_retains_typed_nx_numeric_expression() {
     let declarations = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::ExpressionDeclaration>("expression_declarations")
         .expect("required invariant");
@@ -575,7 +575,7 @@ fn decode_retains_typed_nx_numeric_expression() {
     let object_records = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::ObjectRecord>("object_records")
         .expect("required invariant");
@@ -583,7 +583,7 @@ fn decode_retains_typed_nx_numeric_expression() {
     let headers = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::StoreHeader>("store_headers")
         .expect("required invariant");
@@ -620,7 +620,7 @@ fn decode_retains_typed_nx_numeric_expression() {
     let strings = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::StringValue>("string_values")
         .expect("required invariant");
@@ -631,7 +631,7 @@ fn decode_retains_typed_nx_numeric_expression() {
     let references = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::ObjectReference>("object_references")
         .expect("required invariant");
@@ -653,7 +653,7 @@ fn decode_retains_typed_nx_numeric_expression() {
     let handles = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::PersistentHandle>("persistent_handles")
         .expect("required invariant");
@@ -750,7 +750,7 @@ fn decode_retains_length_framed_nx_class_definition() {
     let classes = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::ClassDefinition>("class_definitions")
         .expect("required invariant");
@@ -770,7 +770,7 @@ fn decode_retains_length_framed_nx_field_definitions() {
     let fields = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::FieldDefinition>("field_definitions")
         .expect("required invariant");
@@ -792,7 +792,7 @@ fn decode_retains_length_framed_nx_field_definitions() {
     let classes = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::ClassDefinition>("class_definitions")
         .expect("required invariant");
@@ -882,7 +882,7 @@ fn decode_retains_nx_arrangement_configurations() {
     let configurations = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX namespace")
         .arena_as::<super::Configuration>("configurations")
         .expect("required invariant");
@@ -917,7 +917,7 @@ fn decode_retains_nx_arrangement_configurations() {
     let uses = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::ConfigurationAttributeUse>("configuration_attribute_uses")
         .expect("required invariant");
@@ -927,7 +927,7 @@ fn decode_retains_nx_arrangement_configurations() {
     let attributes = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::PartAttribute>("part_attributes")
         .expect("required invariant");
@@ -952,7 +952,7 @@ fn nx_neutral_active_configuration_requires_the_exact_attribute_join() {
         let native = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("required invariant")
             .arena_as::<super::Configuration>("configurations")
             .expect("required invariant");

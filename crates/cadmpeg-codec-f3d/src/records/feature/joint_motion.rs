@@ -2,17 +2,20 @@
 //! The motion of an assembly joint: its freedoms and its limits.
 
 use crate::records::identity::Located;
+use cadmpeg_core::text::NonBlankString;
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_limits, DesignJointLimitLanes, "limits");
 cadmpeg_core::named_optional_field!(deserialize_entry_maximum, f64, "maximum");
 cadmpeg_core::named_optional_field!(deserialize_entry_value, f64, "value");
+cadmpeg_core::named_optional_field!(deserialize_expression, NonBlankString, "expression");
 cadmpeg_core::named_optional_field!(deserialize_rest, DesignJointRest, "rest");
 cadmpeg_core::named_optional_field!(deserialize_activation, DesignJointActivation, "activation");
+cadmpeg_core::named_optional_field!(deserialize_locked, Located<bool>, "locked");
 
 /// The freedoms and limits of one assembly joint, read from its motion record
 /// and its joint record, or from the freedom lanes of a joint record that has
-/// no motion record. A joint without freedoms has no motion here: it is rigid.
+/// no motion record. A motion without freedoms is that of a rigid joint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointMotion {
     /// Globally unique deterministic identifier for this native motion.
@@ -82,8 +85,14 @@ pub(crate) struct DesignJointInstance {
 /// light-bulb bytes of its motion record's suffix.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointActivation {
-    /// The joint is locked, at the lock byte of the first freedom entry.
-    pub(crate) locked: Located<bool>,
+    /// Whether the joint is locked, at the lock byte of the first freedom
+    /// entry. A rigid joint stores no entry.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_locked"
+    )]
+    pub(crate) locked: Option<Located<bool>>,
     /// The joint is suppressed.
     pub(crate) suppressed: Located<bool>,
     /// The joint's light bulb is on.
@@ -137,8 +146,11 @@ pub(crate) struct DesignJointRest {
     pub(crate) value: f64,
 }
 
+/// The word of a freedom entry that its expression drives to a value.
+const DRIVEN_WORD: u32 = 2;
+
 /// The u32 word before a freedom entry's code, with the f64 values around it.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointFreedomWord {
     /// The u32 word: `3` in an entry that is not driven.
     pub(crate) word: u32,
@@ -158,4 +170,19 @@ pub(crate) struct DesignJointFreedomWord {
         deserialize_with = "deserialize_entry_value"
     )]
     pub(crate) value: Option<f64>,
+    /// The expression that drives the freedom.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_expression"
+    )]
+    pub(crate) expression: Option<NonBlankString>,
+}
+
+impl DesignJointFreedomWord {
+    /// The value that an expression drives the freedom to, in the freedom's
+    /// internal unit.
+    pub(crate) fn driven_value(&self) -> Option<f64> {
+        self.value.filter(|_| self.word == DRIVEN_WORD)
+    }
 }

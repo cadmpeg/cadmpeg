@@ -107,6 +107,21 @@ pub(crate) fn nurbs_surface_point(
 ///
 /// # Errors
 ///
+fn surface_inverse_key(
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    point: cadmpeg_ir::math::Point3,
+    seed: Option<cadmpeg_ir::math::Point2>,
+) -> Option<super::replay_solves::CompactInputKey> {
+    let mut key = super::replay_solves::CompactInputKey::default();
+    key.add([point.x.to_bits(), point.y.to_bits(), point.z.to_bits()].into_iter())?;
+    match seed {
+        Some(seed) => key.add([1, seed.u.to_bits(), seed.v.to_bits()].into_iter())?,
+        None => key.add([0].into_iter())?,
+    }
+    key.nurbs_surface(surface)?;
+    Some(key)
+}
+
 /// Propagates the evaluator's resource refusal.
 pub fn nurbs_surface_parameter_near_point(
     ctx: &DecodeContext<'_>,
@@ -114,24 +129,20 @@ pub fn nurbs_surface_parameter_near_point(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
-    let key = || {
-        super::inverse_cache::key(&(
-            [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()],
-            seed.map(|p| [p.u.to_bits(), p.v.to_bits()]),
-            surface,
-        ))
-    };
-    super::inverse_cache::surface(key, || {
-        Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
-            ctx, surface, point, seed,
-        )?)
-    })
+    super::inverse_cache::surface(
+        || surface_inverse_key(surface, point, seed),
+        || {
+            Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
+                ctx, surface, point, seed,
+            )?)
+        },
+    )
 }
 
 /// The parameters [`nurbs_surface_parameter_near_point`] gives for `point`
 /// and the point [`nurbs_surface_point`] gives there. Where the decode on
-/// this thread holds no inverse cache, one search gives both, at the charges
-/// of the two queries.
+/// this thread holds an inverse cache, both are cached together without
+/// discarding the evaluated point.
 ///
 /// # Errors
 ///
@@ -142,18 +153,16 @@ pub(crate) fn nurbs_surface_parameter_and_point_near_point(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<(cadmpeg_ir::units::FinitePoint2, FinitePoint3)>, CodecError> {
-    if !super::inverse_cache::active() {
-        return Ok(
-            cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-                ctx, surface, point, seed,
-            )?,
-        );
-    }
-    let Some(parameters) = nurbs_surface_parameter_near_point(ctx, surface, point, seed)? else {
-        return Ok(None);
-    };
-    let at = parameters.get();
-    Ok(nurbs_surface_point(ctx, surface, at.u, at.v)?.map(|found| (parameters, found)))
+    super::inverse_cache::surface_and_point(
+        || surface_inverse_key(surface, point, seed),
+        || {
+            Ok(
+                cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                    ctx, surface, point, seed,
+                )?,
+            )
+        },
+    )
 }
 
 /// The point and first partials of one B-spline surface at `(u, v)`.
@@ -188,12 +197,13 @@ const LOCAL_FOOT_OFF_SURFACE_RATIO_SQ: f64 = 1.0e-8;
 /// projection returns to first-order Gauss-Newton steps, mm.
 const LOCAL_FOOT_SETTLED_MOVE_MM: f64 = 1.0e-4;
 
-fn local_nurbs_surface_foot(
+pub(super) fn local_nurbs_surface_foot(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     point: cadmpeg_ir::math::Point3,
     seed: cadmpeg_ir::math::Point2,
     span_hint: &mut Option<[usize; 2]>,
+    start_with_hessian: bool,
 ) -> Result<
     Option<(
         cadmpeg_ir::math::Point3,
@@ -281,9 +291,12 @@ fn local_nurbs_surface_foot(
     let mut uv = project_uv(seed.u, seed.v);
     let mut prev_dist_sq = f64::INFINITY;
     let mut prev_grad_sq = f64::INFINITY;
-    let mut use_second = false;
+    let mut use_second = start_with_hessian;
     let mut force_second = false;
     let mut prev_move_norm = f64::INFINITY;
+    let mut prev_uv: Option<(f64, f64)> = None;
+    let mut prev_step = (0.0_f64, 0.0_f64);
+    let mut backtracks = 0_u8;
     for iter in 0..MAX_LOCAL_FOOT_STEPS {
         let near_settled = prev_move_norm < LOCAL_FOOT_SETTLED_MOVE_MM;
         let want_second = use_second && (!near_settled || force_second);
@@ -309,19 +322,26 @@ fn local_nurbs_surface_foot(
                 None,
             )
         };
-        let mut normal = du.cross(dv);
-        let mut length = normal.norm();
-        if !(length > 0.0 && length.is_finite()) {
-            return Ok(None);
-        }
         let mut r = p.vector_from(point);
         let mut dist_sq = r.dot(r);
         let mut gu = du.dot(r);
         let mut gv = dv.dot(r);
         let mut grad_sq = gu * gu + gv * gv;
         if iter > 0 && dist_sq > prev_dist_sq * 1.01 + 1.0e-18 && grad_sq > prev_grad_sq * 16.0 {
+            if let Some(base_uv) = prev_uv {
+                if backtracks < 2 {
+                    backtracks += 1;
+                    let factor = if backtracks == 1 { 0.5 } else { 0.25 };
+                    uv = project_uv(
+                        base_uv.0 + prev_step.0 * factor,
+                        base_uv.1 + prev_step.1 * factor,
+                    );
+                    continue;
+                }
+            }
             return Ok(None);
         }
+        backtracks = 0;
         let mut juu = du.dot(du);
         let mut juv = du.dot(dv);
         let mut jvv = dv.dot(dv);
@@ -337,11 +357,6 @@ fn local_nurbs_surface_foot(
                 du = jdu;
                 dv = jdv;
                 second = jsecond;
-                normal = du.cross(dv);
-                length = normal.norm();
-                if !(length > 0.0 && length.is_finite()) {
-                    return Ok(None);
-                }
                 r = p.vector_from(point);
                 dist_sq = r.dot(r);
                 gu = du.dot(r);
@@ -418,6 +433,11 @@ fn local_nurbs_surface_foot(
         let move_norm = (move_x * move_x + move_y * move_y + move_z * move_z).sqrt();
         let next = project_uv(uv.0 + step_u, uv.1 + step_v);
         if move_norm <= LOCAL_FOOT_STEP_TOLERANCE_MM || (next.0 == uv.0 && next.1 == uv.1) {
+            let normal = du.cross(dv);
+            let length = normal.norm();
+            if !(length > 0.0 && length.is_finite()) {
+                return Ok(None);
+            }
             return Ok(Some((
                 p,
                 cadmpeg_ir::math::Vector3::new(
@@ -429,34 +449,11 @@ fn local_nurbs_surface_foot(
             )));
         }
         prev_move_norm = move_norm;
+        prev_uv = Some(uv);
+        prev_step = (step_u, step_v);
         uv = next;
     }
     Ok(None)
-}
-
-/// The point of a B-spline surface carrier nearest `point`, the unit normal
-/// there, and the surface parameters `(u, v)`, seeded from `seed` when
-/// supplied, or `None` when the surface is not a solved B-spline or the
-/// inversion has no finite normal.
-///
-/// # Errors
-///
-/// Propagates the evaluator's resource refusal.
-pub(crate) fn nurbs_surface_foot_seeded(
-    ctx: &DecodeContext<'_>,
-    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-    point: cadmpeg_ir::math::Point3,
-    seed: Option<cadmpeg_ir::math::Point2>,
-) -> Result<
-    Option<(
-        cadmpeg_ir::math::Point3,
-        cadmpeg_ir::math::Vector3,
-        cadmpeg_ir::math::Point2,
-    )>,
-    CodecError,
-> {
-    let mut span_hint = None;
-    nurbs_surface_foot_seeded_hinted(ctx, surface, point, seed, &mut span_hint)
 }
 
 /// [`nurbs_surface_foot_seeded`] reusing and updating a caller-supplied
@@ -471,6 +468,30 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
     span_hint: &mut Option<[usize; 2]>,
+) -> Result<
+    Option<(
+        cadmpeg_ir::math::Point3,
+        cadmpeg_ir::math::Vector3,
+        cadmpeg_ir::math::Point2,
+    )>,
+    CodecError,
+> {
+    nurbs_surface_foot_seeded_hinted_mode(ctx, surface, point, seed, span_hint, false)
+}
+
+/// [`nurbs_surface_foot_seeded_hinted`] selecting whether to start with
+/// second-order Hessian steps (for off-surface ball centers).
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+    point: cadmpeg_ir::math::Point3,
+    seed: Option<cadmpeg_ir::math::Point2>,
+    span_hint: &mut Option<[usize; 2]>,
+    start_with_hessian: bool,
 ) -> Result<
     Option<(
         cadmpeg_ir::math::Point3,
@@ -511,7 +532,9 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted(
         }))
     };
     if let Some(seed) = seed {
-        if let Some(found) = local_nurbs_surface_foot(ctx, nurbs, point, seed, span_hint)? {
+        if let Some(found) =
+            local_nurbs_surface_foot(ctx, nurbs, point, seed, span_hint, start_with_hessian)?
+        {
             return Ok(Some(found));
         }
         if let Some(uv) =

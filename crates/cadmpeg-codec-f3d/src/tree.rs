@@ -16,6 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, NestedOverride, Occurrence, ProductDefinition, Storage,
 };
@@ -38,13 +39,14 @@ pub(crate) fn file_root_id() -> ProductDefinitionId {
 
 pub(crate) fn state_root_definition(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::new();
     if ctx.container_only() {
         return Ok(losses);
     }
-    let design = match ir.native.namespace("f3d") {
+    let design = match ir.native.own(token) {
         Some(namespace) => namespace
             .arena_iter_as_for_decode::<crate::records::xref::XrefDesign>(ctx, "xref_designs")
             .next()
@@ -336,7 +338,7 @@ fn instance_scope(id: &str) -> Option<&str> {
 
 /// Whether `occurrence` is the identity occurrence the component projection
 /// gives a Design stream's root component.
-fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
+pub(crate) fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
     let Some((_, key)) = occurrence.id.as_str().split_once('#') else {
         return false;
     };
@@ -401,6 +403,7 @@ struct OwnLosses {
 /// expanded occurrence names its occurrence afterwards.
 pub(crate) fn own_once(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     joints: &mut Vec<ScopeJoint>,
     scopes: &mut [crate::records::feature::scope::DesignParameterScope],
@@ -811,7 +814,7 @@ pub(crate) fn own_once(
 
     if !joints.is_empty() {
         let mut native_keys = BTreeMap::new();
-        if let Some(namespace) = ir.native.namespace("f3d") {
+        if let Some(namespace) = ir.native.own(token) {
             for carrier in namespace.arena_iter_as_for_decode::<DesignComponentOccurrence>(
                 ctx,
                 "design_component_occurrences",
@@ -934,18 +937,37 @@ pub(crate) fn own_once(
     let mut old = std::mem::take(&mut ir.model);
     old.product_definitions.clear();
     old.occurrences.clear();
+    // The path of a binding names one instance, so a shared occurrence in it
+    // loses nothing.
+    let mut placed_bindings = Vec::new();
+    for (position, binding) in std::mem::take(&mut old.appearance_bindings)
+        .into_iter()
+        .enumerate()
+    {
+        if binding.target.path.is_some() {
+            placed_bindings.push((position, binding));
+        } else {
+            old.appearance_bindings.push(binding);
+        }
+    }
     ir.model.extend_rewritten(old, &mut rewrite)?;
+    let shared_references = rewrite.count;
+    for (position, binding) in placed_bindings {
+        let binding = rewrite.rewrite(binding)?;
+        ir.model.appearance_bindings.insert(position, binding);
+    }
+    rewrite.count = shared_references;
     *joints = std::mem::take(joints)
         .into_iter()
         .map(|joint| rewrite.rewrite(joint))
         .collect::<Result<_, _>>()?;
     losses.shared_references = rewrite.count;
-    rename_bound(ctx, ir, &identity_map)?;
+    rename_bound(ctx, token, ir, &identity_map)?;
     ir.model.product_definitions = product_definitions;
     ir.model.occurrences = stated;
 
-    if !scope_placements.is_empty() && ir.native.namespace("f3d").is_some() {
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    if !scope_placements.is_empty() && ir.native.own(token).is_some() {
+        let namespace = ir.native.own_mut(token);
         if let Some((_, arena)) = namespace
             .arenas_mut()
             .iter_mut()
@@ -1337,7 +1359,15 @@ pub(crate) fn stated(
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    own_once(&ctx, &mut ir, &mut Vec::new(), &mut [], &BTreeMap::new()).expect("own once");
+    own_once(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &mut Vec::new(),
+        &mut [],
+        &BTreeMap::new(),
+    )
+    .expect("own once");
     ir.model
 }
 
@@ -1404,10 +1434,11 @@ pub(crate) fn owned_by(
 /// occurrence names that occurrence.
 pub(crate) fn rename_bound<S: std::hash::BuildHasher>(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     renamed: &std::collections::HashMap<String, String, S>,
 ) -> Result<(), CodecError> {
-    let Some(native) = ir.native.namespace("f3d") else {
+    let Some(native) = ir.native.own(token) else {
         return Ok(());
     };
     let mut rows: Vec<DisplayPose> = native.arena_as_for_decode(ctx, "display_poses")?;
@@ -1423,7 +1454,7 @@ pub(crate) fn rename_bound<S: std::hash::BuildHasher>(
     }
     if changed {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .own_mut(token)
             .set_arena(ctx, "display_poses", &rows)?;
     }
     Ok(())

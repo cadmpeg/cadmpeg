@@ -144,6 +144,10 @@ pub(crate) const VISIBGEOM_VERTEX: IdentityNamespace =
 
 pub(crate) const NOVISGEOM_SURFACE: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "novisgeom", "surface");
+pub(crate) const NOVISGEOM_CURVE: IdentityNamespace =
+    cadmpeg_ir::identity_namespace!("creo", "novisgeom", "curve");
+pub(crate) const NOVISGEOM_EDGE: IdentityNamespace =
+    cadmpeg_ir::identity_namespace!("creo", "novisgeom", "edge");
 pub(crate) const ACTDATUM_SURFACE: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "actdatums", "surface");
 

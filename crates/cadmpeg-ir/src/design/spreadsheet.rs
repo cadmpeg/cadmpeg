@@ -100,6 +100,8 @@ impl Serialize for Spreadsheet {
     }
 }
 
+/// One sheet and its ordered cell and layout state. The feature whose
+/// operation names the sheet owns it.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "Spreadsheet"))]
@@ -344,7 +346,9 @@ pub struct SpreadsheetDimension {
 #[cfg_attr(feature = "schema", schemars(rename = "SpreadsheetDimension"))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SpreadsheetDimensionWire {
+    /// Row number of a height, or column letters of a width.
     name: String,
+    /// Display size in source UI pixels.
     pixels: u32,
 }
 

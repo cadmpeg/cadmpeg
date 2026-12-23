@@ -107,7 +107,7 @@ fn a_colour_definition_is_written_with_its_source_colour_number() {
         .expect("decode");
     let numbers = |ir: &CadIr| {
         ir.native
-            .namespace("iges")
+            .namespace_any("iges")
             .and_then(|namespace| namespace.arenas().get("colors"))
             .into_iter()
             .flatten()
