@@ -565,7 +565,7 @@ Parsed by:
 Unstated regions:
 
 - `0..92` (92 B): §8.2 states no field before the seed count.
-- `100..329` (229 B): §8.2 states the copy list identifier at 106 + 4·c and the mirror plane identifier at 325 + 4·c, after the seed list, and no other field.
+- `100..329` (229 B): Offsets after the seed list move with the seed count c. §8.2 states the copy list identifier at 106 + 4·c and the mirror plane identifier at 325 + 4·c. §8.3 states the function name length at 232 + 4·c.
 
 ## `reference_plane`
 
@@ -872,6 +872,22 @@ Parsed by:
 | 20 | 4 | `body_id` | `u32` | little | spec | \| 20 \| `u32` body identifier \| |
 | 24 | 4 | `ordinal` | `u32` | little | spec | \| 24 \| `u32` entry ordinal \| |
 | 28 | 4 | `name_count` | `u32` | little | spec | \| 28 \| `u32` feature name count `n` \| |
+
+## `parts_lite_older_body_entry`
+
+Spec §12.2 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/parts_lite.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `magic` | `bytes[4]` | little | spec | \| 0 \| ASCII `QQQQ`, older entry \| · value `"QQQQ"` |
+| 4 | 4 | `marker_word` | `u32` | little | spec | \| 4 \| `u32` `4` \| · value `4` |
+| 8 | 4 | `flags` | `u32` | little | spec | \| 8 \| `u32` flag word of the older entry \| |
+| 12 | 4 | `kind` | `u32` | little | spec | \| 12 \| `u32` older entry kind: `1` design body, `2` construction body \| |
+| 16 | 4 | `body_id` | `u32` | little | spec | \| 16 \| `u32` body identifier of the older entry \| |
+| 20 | 4 | `name_count` | `u32` | little | spec | \| 20 \| `u32` older feature name count `n` \| |
 
 ## `parts_lite_body_name`
 
@@ -2849,6 +2865,24 @@ Unstated regions:
 
 - `0..40` (40 B): Offsets start after the counted function name.
 
+## `section_view_owner`
+
+Spec §4.1 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `name_length` | `u32` | little | spec | \| 12 \| `u32` `19`, the byte count of the name with its zero byte \| · value `19` |
+| 16 | 18 | `name` | `bytes[18]` | little | spec | \| 16 \| ASCII `SECTIONVIEWMANAGER` and one zero byte \| · value `"SECTIONVIEWMANAGER"` |
+| 44 | 4 | `entry_count` | `u32` | little | spec | \| 44 \| `u32` count `N` of section views \| |
+
+Unstated regions:
+
+- `0..12` (12 B): Object frame and flag word.
+- `34..44` (10 B): The zero byte of the name, then bytes that §4.1 does not state.
+
 ## `part_owner_rollback`
 
 Spec §4.3 · layout: byte offsets · size: 72 B
@@ -2994,4 +3028,4 @@ Parsed by:
 
 | Area | Spec | Reason |
 | ---- | ---- | ------ |
-| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar. After the final state word the tail is absent, one word, or an opaque 32-byte block. |
+| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, 115 before the optional solver name, and 8 before the section count); their object offsets are variable. Each counted section has four words and its pairs. The first three entries in build order are base planes, a fixed count in this variable grammar. After the final state word the tail is absent, one word, or an opaque 32-byte block. |

@@ -1380,3 +1380,25 @@ fn legacy_dimension_prefixes_supply_revolve_angles() {
         assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
     }
 }
+
+#[test]
+fn a_sheet_metal_cutout_reads_as_a_cutout_by_assumption() {
+    let assumed = |result: &DecodeResult| {
+        codes(result)
+            .iter()
+            .filter(|code| *code == "feature.sheet-cutout-assumed")
+            .count()
+    };
+    for (kind, side, depth) in [
+        (13.0, 2.0, Slot::Dim(0.004)),
+        (14.0, 1.0, Slot::Empty),
+        (16.0, 2.0, Slot::Empty),
+    ] {
+        let sheet = extrusion("JMSheetMetalCutoutFunction", kind, side, depth);
+        let cut = extrusion(CUTOUT, kind, side, depth);
+        assert!(is_cut(extrude_of(&sheet)));
+        assert_eq!(extrude_of(&sheet), extrude_of(&cut));
+        assert_eq!((assumed(&sheet), assumed(&cut)), (1, 0));
+        assert!(design_errors(&sheet).is_empty());
+    }
+}
