@@ -368,6 +368,7 @@ pub(super) fn project(
     let mut unprojected = Vec::new();
     let mut assumed = Vec::new();
     let mut unframed = Vec::new();
+    let mut rigid_joints = Vec::new();
     let mut rigid_pairs = Vec::new();
     let mut rigid_groups = Vec::new();
     let mut native_ranges = Vec::new();
@@ -480,6 +481,7 @@ pub(super) fn project(
             assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         match source.rigid {
+            Some(RigidAsBuilt::JointAssumed) => rigid_joints.push(feature.id.to_string()),
             Some(RigidAsBuilt::PairAssumed) => rigid_pairs.push(feature.id.to_string()),
             Some(RigidAsBuilt::GroupAgainstCode) => rigid_groups.push(feature.id.to_string()),
             Some(RigidAsBuilt::Joint | RigidAsBuilt::Group) | None => {}
@@ -498,6 +500,13 @@ pub(super) fn project(
             "{} Fusion joint feature(s) have a connector without a frame value: {}",
             unframed.len(),
             unframed.join(", ")
+        )));
+    }
+    if !rigid_joints.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidJointAssumed.note(format!(
+            "{} Fusion feature(s) of two members are stated as rigid as-built joints: the kind code 0 of their version-3 joint record is read as in a version-4 record: {}",
+            rigid_joints.len(),
+            rigid_joints.join(", ")
         )));
     }
     if !rigid_pairs.is_empty() {

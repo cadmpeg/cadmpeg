@@ -36,6 +36,7 @@ pub(crate) fn controls<'a>(
         Operation::Thicken { .. } | Operation::OffsetFaces { .. } => &[2, 3, 4, 7, 10, 16, 17],
         Operation::Trim { .. }
         | Operation::TrimAtPlane { .. }
+        | Operation::TrimAtSketch { .. }
         | Operation::SplitBody { .. }
         | Operation::SplitFace { .. } => &[6],
         Operation::Stitch { .. } => &super::stitch::CONTROL_SLOTS,

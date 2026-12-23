@@ -25,6 +25,8 @@ const EDGE_CLASS: &str = "513";
 /// The kind of the face records of an extrusion, a cut, and a hole. The face
 /// records of a revolution state 5, those of a fillet 7, and those of a loft 9.
 pub(crate) const EXTRUSION_KIND: u32 = 3;
+/// The kind of the face records of a revolution.
+pub(crate) const REVOLUTION_KIND: u32 = 5;
 /// The kind of a piece record.
 const PIECE_KIND: &str = "1";
 

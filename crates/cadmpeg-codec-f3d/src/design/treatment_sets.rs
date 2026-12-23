@@ -159,21 +159,24 @@ fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {
 }
 
 fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
-    match set.law {
+    match &set.law {
         DesignFilletSetLaw::Constant {
             radius_owner_record_index,
-        } => Law::Radius(Scalar::Owner(radius_owner_record_index)),
+        } => Law::Radius(Scalar::Owner(*radius_owner_record_index)),
         DesignFilletSetLaw::Chordal {
             chord_length_owner_record_index,
-        } => Law::Chord(Scalar::Owner(chord_length_owner_record_index)),
+        } => Law::Chord(Scalar::Owner(*chord_length_owner_record_index)),
         DesignFilletSetLaw::Asymmetric {
             offset_one_owner_record_index,
             offset_two_owner_record_index,
             reversed,
         } => Law::Offsets {
-            stored: [offset_one_owner_record_index, offset_two_owner_record_index]
-                .map(Scalar::Owner),
-            reversed,
+            stored: [
+                *offset_one_owner_record_index,
+                *offset_two_owner_record_index,
+            ]
+            .map(Scalar::Owner),
+            reversed: *reversed,
         },
         DesignFilletSetLaw::Variable {
             start_radius_owner_record_index,
@@ -181,11 +184,12 @@ fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
             middle,
         } => Law::Variable {
             ends: [
-                start_radius_owner_record_index,
-                end_radius_owner_record_index,
+                *start_radius_owner_record_index,
+                *end_radius_owner_record_index,
             ]
             .map(Scalar::Owner),
             middle: middle
+                .iter()
                 .map(|station| {
                     [
                         station.radius_owner_record_index,
@@ -193,7 +197,7 @@ fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
                     ]
                     .map(Scalar::Owner)
                 })
-                .to_vec(),
+                .collect(),
         },
     }
 }

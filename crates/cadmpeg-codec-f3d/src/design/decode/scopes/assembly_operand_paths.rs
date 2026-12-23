@@ -5,7 +5,9 @@ use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::bytes::lp_ascii_filtered_view;
-use crate::design::assembly::{typed_as_built_path_wrapper_gap, RigidGroupLocatorLayout};
+use crate::design::assembly::{
+    path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
+};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::layout::assembly_operand_path_locator_reference_run as path_locator_run;
@@ -576,8 +578,8 @@ fn exact_assembly_operand_path_envelope(
             let next = next_indexed_record_offset(bytes, record_at.checked_add(1)?)?;
             path_spans.push((record_index, record_at, next));
             if record_index == path_record_index
-                && (compact_as_built || rigid_as_built)
-                && typed_as_built_path_wrapper_gap(
+                && typed_path_wrapper_gap(
+                    scope,
                     locator_record_index,
                     path_record_index,
                     wrapper_record_index,
@@ -687,7 +689,7 @@ fn exact_assembly_operand_path_envelope(
             Err(error) => return Some(Err(error)),
         };
         if (variable_reference && path.class_tag().as_str() != "330")
-            || (skipped_index && !path.two_keys_in_one_typed_record())
+            || (skipped_index && !path_keys_allow_wrapper_gap(scope, &path))
         {
             return None;
         }

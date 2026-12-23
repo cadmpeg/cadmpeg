@@ -81,6 +81,8 @@ pub(crate) enum FreecadLossCode {
     FeatureNativeKindRetained,
     /// A decoded operation operand cannot be stated in the design layer.
     FeatureOperandNotTransferred,
+    /// A `Draft` array does not state its copies as occurrences of its base.
+    FeatureArrayCopiesUnstated,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// The design has no state that identifies a feature's stored output bodies.
@@ -262,6 +264,7 @@ impl FreecadLossCode {
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
+            Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
@@ -372,6 +375,7 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
+            | Self::FeatureArrayCopiesUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
@@ -444,6 +448,7 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
+            | Self::FeatureArrayCopiesUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchConicNormalAssumed
@@ -567,6 +572,7 @@ mod tests {
                 "feature.cyclic-history",
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
+                "feature.array-copies-unstated",
                 "feature.native-value-omitted",
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",

@@ -24,7 +24,7 @@ Primary indexed-header prefixes use header-relative offsets.
 Shared record notes:
 Records `design_decal_scope_prefix`, `design_decal_scope_extended_prefix`, `design_decal_scope_typed_prefix`, `design_decal_scope_typed_extended_prefix`: Offsets are relative to the Decal scope's primary indexed header. The remaining scope payload follows this fixed prefix.
 Records `chamfer_set_equal`, `chamfer_set_equal_face_group`, `chamfer_set_two_distances`, `chamfer_set_distance_angle`, `chamfer_set_compact_equal`: Offsets are relative to the primary header of the set record; the frame ends at its paired indexed header.
-Records `fillet_set_constant`, `fillet_set_chordal`, `fillet_set_compact_constant`, `fillet_set_asymmetric`, `fillet_set_variable`: Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
+Records `fillet_set_current_flags`, `fillet_set_compact_constant`, `fillet_set_asymmetric`: Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
 Records `design_draft_scope_class318_shifted`, `design_draft_scope_class372`, `design_draft_scope_class448`: Offsets are relative to the primary Draft indexed header. The paired indexed header begins at offset 340.
 Records `paramesh_flagged_mesh_body_join_prefix`, `paramesh_mesh_body_join_prefix`: Offsets are relative to the mesh-body primary indexed header. Presentation fields occupy the unstated spans, and the primary record can continue after this fixed prefix.
 Records `paramesh_mesh_collection_prefix`, `paramesh_flagged_mesh_collection_prefix`: Offsets are relative to the mesh-collection indexed header. The nested CommonData record starts at the end of this prefix.
@@ -3032,204 +3032,76 @@ source = "spec"
 anchor = "a prologue byte at offset 20"
 
 [[record]]
-name = "fillet_set_constant"
+name = "fillet_set_current_flags"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs"
 kind = "byte"
 section = "3.1"
-anchor = "`+29: edge-group reference`"
-size = 97
+anchor = "The current set form stores ten zero bytes at offsets 11 through 20"
+size = 28
+note = "Offsets are relative to the set record indexed header. Nullable references and counted runs of variable length follow."
 
 [[record.field]]
 name = "indexed_header"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "A fillet set is one indexed record"
+anchor = "Offsets are relative to the set's indexed header"
 
 [[record.field]]
-name = "zero_run_12_at_11"
+name = "zero_run_10"
 offset = 11
-type = "bytes[12]"
+type = "bytes[10]"
 source = "spec"
-anchor = "Every byte that the form does not name is zero"
+anchor = "The current set form stores ten zero bytes at offsets 11 through 20"
 
 [[record.field]]
-name = "form_marker"
+name = "two_offsets"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "`+21` two offsets"
+
+[[record.field]]
+name = "chordal"
+offset = 22
+type = "u8"
+source = "spec"
+anchor = "`+22` chord length"
+
+[[record.field]]
+name = "constant"
 offset = 23
 type = "u8"
 source = "spec"
-anchor = "`+23: u8 1`"
-value = 1
+anchor = "`+23` constant radius"
 
 [[record.field]]
-name = "zero_run_1_at_24"
+name = "offset_reversal"
 offset = 24
-type = "bytes[1]"
+type = "u8"
 source = "spec"
-anchor = "Every byte that the form does not name is zero"
+anchor = "`+24` offset reversal"
 
 [[record.field]]
 name = "curvature_continuity"
 offset = 25
 type = "u8"
 source = "spec"
-anchor = "`+25: u8 curvature continuity`"
+anchor = "`+25` curvature continuity"
 
 [[record.field]]
 name = "tangent_chain"
 offset = 26
 type = "u8"
 source = "spec"
-anchor = "`+26: u8 tangent chain`"
+anchor = "`+26` tangent chain"
 
 [[record.field]]
-name = "zero_run_2_at_27"
+name = "zero_byte"
 offset = 27
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "edge_group_reference"
-offset = 29
-type = "bytes[11]"
-source = "spec"
-anchor = "`+29: edge-group reference`"
-
-[[record.field]]
-name = "zero_run_23_at_40"
-offset = 40
-type = "bytes[23]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "radius_owner_reference"
-offset = 63
-type = "bytes[11]"
-source = "spec"
-anchor = "`+63: Radius owner reference`"
-
-[[record.field]]
-name = "zero_run_4_at_74"
-offset = 74
-type = "bytes[4]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "set_ordinal"
-offset = 78
-type = "u32"
-source = "spec"
-anchor = "`+78: u32 set ordinal`"
-
-[[record.field]]
-name = "tangency_weight_owner_reference"
-offset = 82
-type = "bytes[11]"
-source = "spec"
-anchor = "`+82: TangencyWeight owner reference`"
-
-[[record.field]]
-name = "zero_run_4_at_93"
-offset = 93
-type = "bytes[4]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record]]
-name = "fillet_set_chordal"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs"
-kind = "byte"
-section = "3.1"
-anchor = "`+28: ChordLen owner reference`"
-size = 97
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "A fillet set is one indexed record"
-
-[[record.field]]
-name = "zero_run_11_at_11"
-offset = 11
-type = "bytes[11]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "form_marker"
-offset = 22
 type = "u8"
 source = "spec"
-anchor = "`+22: u8 1`; `+26: u8 flag`"
-value = 1
-
-[[record.field]]
-name = "zero_run_3_at_23"
-offset = 23
-type = "bytes[3]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "flag"
-offset = 26
-type = "u8"
-source = "spec"
-anchor = "`+26: u8 flag`"
-
-[[record.field]]
-name = "zero_run_1_at_27"
-offset = 27
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "chord_length_owner_reference"
-offset = 28
-type = "bytes[11]"
-source = "spec"
-anchor = "`+28: ChordLen owner reference`"
-
-[[record.field]]
-name = "edge_group_reference"
-offset = 39
-type = "bytes[11]"
-source = "spec"
-anchor = "`+39: edge-group reference`"
-
-[[record.field]]
-name = "zero_run_28_at_50"
-offset = 50
-type = "bytes[28]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "set_ordinal"
-offset = 78
-type = "u32"
-source = "spec"
-anchor = "`+78: u32 set ordinal`"
-
-[[record.field]]
-name = "tangency_weight_owner_reference"
-offset = 82
-type = "bytes[11]"
-source = "spec"
-anchor = "`+82: TangencyWeight owner reference`"
-
-[[record.field]]
-name = "zero_run_4_at_93"
-offset = 93
-type = "bytes[4]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
+anchor = "a zero byte at offset 27"
 
 [[record]]
 name = "fillet_set_compact_constant"
@@ -3499,237 +3371,6 @@ type = "u32"
 source = "spec"
 anchor = "`+93: u32 3`"
 value = 3
-
-[[record]]
-name = "fillet_set_weighted_offsets"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs"
-kind = "byte"
-section = "3.1"
-anchor = "`+41: EdgeOffset1 owner reference`"
-size = 107
-note = "Offsets are relative to the set record indexed header; the frame ends at the next indexed header."
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "A fillet set is one indexed record"
-
-[[record.field]]
-name = "zero_run_10_at_11"
-offset = 11
-type = "bytes[10]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "form_marker"
-offset = 21
-type = "u8"
-source = "spec"
-anchor = "`+21: u8 1`"
-value = 1
-
-[[record.field]]
-name = "distance_reversal"
-offset = 22
-type = "u8"
-source = "spec"
-anchor = "`+22: u8 distance reversal`"
-
-[[record.field]]
-name = "zero_run_3_at_23"
-offset = 23
-type = "bytes[3]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "flag"
-offset = 26
-type = "u8"
-source = "spec"
-anchor = "`+26: u8 flag`"
-
-[[record.field]]
-name = "zero_run_2_at_27"
-offset = 27
-type = "bytes[2]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "edge_group_reference"
-offset = 29
-type = "bytes[11]"
-source = "spec"
-anchor = "`+29: edge-group reference`"
-
-[[record.field]]
-name = "zero_run_1_at_40"
-offset = 40
-type = "bytes[1]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "offset_one_owner_reference"
-offset = 41
-type = "bytes[11]"
-source = "spec"
-anchor = "`+41: EdgeOffset1 owner reference`"
-
-[[record.field]]
-name = "offset_two_owner_reference"
-offset = 52
-type = "bytes[11]"
-source = "spec"
-anchor = "`+52: EdgeOffset2 owner reference`"
-
-[[record.field]]
-name = "zero_run_29_at_63"
-offset = 63
-type = "bytes[29]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "tangency_weight_owner_reference"
-offset = 92
-type = "bytes[11]"
-source = "spec"
-anchor = "`+92: TangencyWeight owner reference`"
-
-[[record.field]]
-name = "zero_run_4_at_103"
-offset = 103
-type = "bytes[4]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record]]
-name = "fillet_set_variable"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs"
-kind = "byte"
-section = "3.1"
-anchor = "`+81: StartRadius owner reference`"
-size = 153
-note = "Offsets are relative to the set record indexed header; the frame ends at the next indexed header."
-
-[[record.field]]
-name = "indexed_header"
-offset = 0
-type = "bytes[11]"
-source = "spec"
-anchor = "A fillet set is one indexed record"
-
-[[record.field]]
-name = "zero_run_18_at_11"
-offset = 11
-type = "bytes[18]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "edge_group_reference"
-offset = 29
-type = "bytes[11]"
-source = "spec"
-anchor = "`+29: edge-group reference`"
-
-[[record.field]]
-name = "zero_run_7_at_40"
-offset = 40
-type = "bytes[7]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "midpoint_parameter_count"
-offset = 47
-type = "u32"
-source = "spec"
-anchor = "`+47: u32 2`"
-value = 2
-
-[[record.field]]
-name = "midpoint_parameter_one_owner_reference"
-offset = 51
-type = "bytes[11]"
-source = "spec"
-anchor = "`+51: first MidParams owner reference`"
-
-[[record.field]]
-name = "midpoint_parameter_two_owner_reference"
-offset = 62
-type = "bytes[11]"
-source = "spec"
-anchor = "`+62: second MidParams owner reference`"
-
-[[record.field]]
-name = "zero_run_4_at_73"
-offset = 73
-type = "bytes[4]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "radius_count"
-offset = 77
-type = "u32"
-source = "spec"
-anchor = "`+77: u32 4`"
-value = 4
-
-[[record.field]]
-name = "start_radius_owner_reference"
-offset = 81
-type = "bytes[11]"
-source = "spec"
-anchor = "`+81: StartRadius owner reference`"
-
-[[record.field]]
-name = "end_radius_owner_reference"
-offset = 92
-type = "bytes[11]"
-source = "spec"
-anchor = "`+92: EndRadius owner reference`"
-
-[[record.field]]
-name = "middle_radius_one_owner_reference"
-offset = 103
-type = "bytes[11]"
-source = "spec"
-anchor = "`+103: first MidRadius owner reference`"
-
-[[record.field]]
-name = "middle_radius_two_owner_reference"
-offset = 114
-type = "bytes[11]"
-source = "spec"
-anchor = "`+114: second MidRadius owner reference`"
-
-[[record.field]]
-name = "zero_run_13_at_125"
-offset = 125
-type = "bytes[13]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
-
-[[record.field]]
-name = "tangency_weight_owner_reference"
-offset = 138
-type = "bytes[11]"
-source = "spec"
-anchor = "`+138: TangencyWeight owner reference`"
-
-[[record.field]]
-name = "zero_run_4_at_149"
-offset = 149
-type = "bytes[4]"
-source = "spec"
-anchor = "Every byte that the form does not name is zero"
 
 [[record]]
 name = "thicken_scope_prologue"
@@ -30625,668 +30266,6 @@ type = "bytes[5]"
 source = "spec"
 anchor = "marker"
 
-# --- Planar sketch-curve tail layout --------------------------------------
-
-[[record]]
-name = "sketch_curve_tail_1_reference"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
-kind = "byte"
-section = "3.1"
-anchor = "Immediately after the 96-byte analytic payload, a planar sketch-curve record stores"
-size = 25
-note = "N = 1. Offsets are relative to the end of the 96-byte analytic payload."
-
-[[record.field]]
-name = "reference_marker"
-offset = 0
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "reference_record_index"
-offset = 1
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "reference_zero_trailer"
-offset = 5
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "zero_pad"
-offset = 11
-type = "bytes[5]"
-source = "spec"
-anchor = "`P = 5` when `N = 1`"
-
-[[record.field]]
-name = "opaque"
-offset = 16
-type = "bytes[3]"
-source = "spec"
-anchor = "three opaque bytes"
-
-[[record.field]]
-name = "tail_marker"
-offset = 19
-type = "u8"
-source = "spec"
-anchor = "u8 tail marker"
-
-[[record.field]]
-name = "flag_guard"
-offset = 20
-type = "u32"
-source = "spec"
-anchor = "u32 `1`"
-
-[[record.field]]
-name = "construction_flag"
-offset = 24
-type = "u8"
-source = "spec"
-anchor = "u8 construction flag"
-
-[[record]]
-name = "sketch_curve_tail_2_references"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
-kind = "byte"
-section = "3.1"
-anchor = "Immediately after the 96-byte analytic payload, a planar sketch-curve record stores"
-size = 34
-note = "N = 2. Offsets are relative to the end of the 96-byte analytic payload."
-
-[[record.field]]
-name = "first_reference_marker"
-offset = 0
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "first_reference_record_index"
-offset = 1
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "first_reference_zero_trailer"
-offset = 5
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "second_reference_marker"
-offset = 11
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "second_reference_record_index"
-offset = 12
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "second_reference_zero_trailer"
-offset = 16
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "zero_pad"
-offset = 22
-type = "bytes[3]"
-source = "spec"
-anchor = "`P = 3` when `N` is `2` or `3`"
-
-[[record.field]]
-name = "opaque"
-offset = 25
-type = "bytes[3]"
-source = "spec"
-anchor = "three opaque bytes"
-
-[[record.field]]
-name = "tail_marker"
-offset = 28
-type = "u8"
-source = "spec"
-anchor = "u8 tail marker"
-
-[[record.field]]
-name = "flag_guard"
-offset = 29
-type = "u32"
-source = "spec"
-anchor = "u32 `1`"
-
-[[record.field]]
-name = "construction_flag"
-offset = 33
-type = "u8"
-source = "spec"
-anchor = "u8 construction flag"
-
-[[record]]
-name = "sketch_curve_tail_3_references"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
-kind = "byte"
-section = "3.1"
-anchor = "Immediately after the 96-byte analytic payload, a planar sketch-curve record stores"
-size = 45
-note = "N = 3. Offsets are relative to the end of the 96-byte analytic payload."
-
-[[record.field]]
-name = "first_reference_marker"
-offset = 0
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "first_reference_record_index"
-offset = 1
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "first_reference_zero_trailer"
-offset = 5
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "second_reference_marker"
-offset = 11
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "second_reference_record_index"
-offset = 12
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "second_reference_zero_trailer"
-offset = 16
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "third_reference_marker"
-offset = 22
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "third_reference_record_index"
-offset = 23
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "third_reference_zero_trailer"
-offset = 27
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "zero_pad"
-offset = 33
-type = "bytes[3]"
-source = "spec"
-anchor = "`P = 3` when `N` is `2` or `3`"
-
-[[record.field]]
-name = "opaque"
-offset = 36
-type = "bytes[3]"
-source = "spec"
-anchor = "three opaque bytes"
-
-[[record.field]]
-name = "tail_marker"
-offset = 39
-type = "u8"
-source = "spec"
-anchor = "u8 tail marker"
-
-[[record.field]]
-name = "flag_guard"
-offset = 40
-type = "u32"
-source = "spec"
-anchor = "u32 `1`"
-
-[[record.field]]
-name = "construction_flag"
-offset = 44
-type = "u8"
-source = "spec"
-anchor = "u8 construction flag"
-
-[[record]]
-name = "sketch_curve_control_frame_tail"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
-kind = "byte"
-section = "3.1"
-anchor = "is the tail of a spline control-frame line, which is construction geometry"
-size = 115
-note = "Two inline-typed sketch-point references. Offsets are relative to the end of the analytic payload of the line or arc record."
-
-[[record.field]]
-name = "first_reference_marker"
-offset = 0
-type = "u8"
-value = 1
-source = "spec"
-anchor = "51-byte inline-typed references"
-
-[[record.field]]
-name = "first_reference_record_index"
-offset = 1
-type = "u64"
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "the u64 point record index"
-
-[[record.field]]
-name = "first_reference_guid_length"
-offset = 9
-type = "u32"
-value = 36
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "u32 `36`"
-
-[[record.field]]
-name = "first_reference_type_guid"
-offset = 13
-type = "bytes[36]"
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "the sketch-point type GUID"
-
-[[record.field]]
-name = "first_reference_zero_trailer"
-offset = 49
-type = "bytes[2]"
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "and two zero bytes"
-
-[[record.field]]
-name = "second_reference_marker"
-offset = 51
-type = "u8"
-value = 1
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "51-byte inline-typed references"
-
-[[record.field]]
-name = "second_reference_record_index"
-offset = 52
-type = "u64"
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "the u64 point record index"
-
-[[record.field]]
-name = "second_reference_guid_length"
-offset = 60
-type = "u32"
-value = 36
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "u32 `36`"
-
-[[record.field]]
-name = "second_reference_type_guid"
-offset = 64
-type = "bytes[36]"
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "the sketch-point type GUID"
-
-[[record.field]]
-name = "second_reference_zero_trailer"
-offset = 100
-type = "bytes[2]"
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "and two zero bytes"
-
-[[record.field]]
-name = "pad"
-offset = 102
-type = "bytes[3]"
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "pad bytes `1 0 0`"
-
-[[record.field]]
-name = "opaque"
-offset = 105
-type = "bytes[3]"
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "three zero opaque bytes"
-
-[[record.field]]
-name = "tail_marker"
-offset = 108
-type = "u8"
-value = 0
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "a zero tail marker"
-
-[[record.field]]
-name = "lane"
-offset = 109
-type = "u32"
-value = 0
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "a zero u32"
-
-[[record.field]]
-name = "flag"
-offset = 113
-type = "u8"
-value = 0
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "a zero byte, and byte `1`"
-
-[[record.field]]
-name = "trailer"
-offset = 114
-type = "u8"
-value = 1
-source = "derived"
-note = "Sum of the widths the cited paragraph states for the fields before it."
-anchor = "a zero byte, and byte `1`"
-
-[[record]]
-name = "sketch_curve_short_tail_1_reference"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
-kind = "byte"
-section = "3.1"
-anchor = "A planar sketch-curve record can store two opaque bytes in place of the three"
-size = 24
-note = "N = 1, two opaque bytes. Offsets are relative to the end of the 96-byte analytic payload. The decoder reads `tail_byte` as the tail marker (DR-890) and a `lane` of 1 as construction geometry (DR-898)."
-
-[[record.field]]
-name = "reference_marker"
-offset = 0
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "reference_record_index"
-offset = 1
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "reference_zero_trailer"
-offset = 5
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "zero_pad"
-offset = 11
-type = "bytes[5]"
-source = "spec"
-anchor = "`P = 5` when `N = 1`"
-
-[[record.field]]
-name = "opaque"
-offset = 16
-type = "bytes[2]"
-source = "spec"
-anchor = "two opaque bytes in place of the three"
-
-[[record.field]]
-name = "tail_byte"
-offset = 18
-type = "u8"
-source = "spec"
-anchor = "one byte follows the two opaque bytes"
-
-[[record.field]]
-name = "lane"
-offset = 19
-type = "u32"
-source = "spec"
-anchor = "u32 lane that is `0` or `1`"
-
-[[record.field]]
-name = "trailing_one"
-offset = 23
-type = "u8"
-source = "spec"
-anchor = "a byte that is `1`"
-
-[[record]]
-name = "sketch_curve_short_tail_2_references"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
-kind = "byte"
-section = "3.1"
-anchor = "A planar sketch-curve record can store two opaque bytes in place of the three"
-size = 33
-note = "N = 2, two opaque bytes. Offsets are relative to the end of the 96-byte analytic payload. The decoder reads `tail_byte` as the tail marker (DR-890) and a `lane` of 1 as construction geometry (DR-898)."
-
-[[record.field]]
-name = "first_reference_marker"
-offset = 0
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "first_reference_record_index"
-offset = 1
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "first_reference_zero_trailer"
-offset = 5
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "second_reference_marker"
-offset = 11
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "second_reference_record_index"
-offset = 12
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "second_reference_zero_trailer"
-offset = 16
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "zero_pad"
-offset = 22
-type = "bytes[3]"
-source = "spec"
-anchor = "`P = 3` when `N` is `2` or `3`"
-
-[[record.field]]
-name = "opaque"
-offset = 25
-type = "bytes[2]"
-source = "spec"
-anchor = "two opaque bytes in place of the three"
-
-[[record.field]]
-name = "tail_byte"
-offset = 27
-type = "u8"
-source = "spec"
-anchor = "one byte follows the two opaque bytes"
-
-[[record.field]]
-name = "lane"
-offset = 28
-type = "u32"
-source = "spec"
-anchor = "u32 lane that is `0` or `1`"
-
-[[record.field]]
-name = "trailing_one"
-offset = 32
-type = "u8"
-source = "spec"
-anchor = "a byte that is `1`"
-
-[[record]]
-name = "sketch_curve_short_tail_3_references"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
-kind = "byte"
-section = "3.1"
-anchor = "A planar sketch-curve record can store two opaque bytes in place of the three"
-size = 44
-note = "N = 3, two opaque bytes. Offsets are relative to the end of the 96-byte analytic payload. The decoder reads `tail_byte` as the tail marker (DR-890) and a `lane` of 1 as construction geometry (DR-898)."
-
-[[record.field]]
-name = "first_reference_marker"
-offset = 0
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "first_reference_record_index"
-offset = 1
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "first_reference_zero_trailer"
-offset = 5
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "second_reference_marker"
-offset = 11
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "second_reference_record_index"
-offset = 12
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "second_reference_zero_trailer"
-offset = 16
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "third_reference_marker"
-offset = 22
-type = "u8"
-source = "spec"
-anchor = "`0x01`"
-
-[[record.field]]
-name = "third_reference_record_index"
-offset = 23
-type = "u32"
-source = "spec"
-anchor = "u32 `record_index`"
-
-[[record.field]]
-name = "third_reference_zero_trailer"
-offset = 27
-type = "bytes[6]"
-source = "spec"
-anchor = "six zero bytes"
-
-[[record.field]]
-name = "zero_pad"
-offset = 33
-type = "bytes[3]"
-source = "spec"
-anchor = "`P = 3` when `N` is `2` or `3`"
-
-[[record.field]]
-name = "opaque"
-offset = 36
-type = "bytes[2]"
-source = "spec"
-anchor = "two opaque bytes in place of the three"
-
-[[record.field]]
-name = "tail_byte"
-offset = 38
-type = "u8"
-source = "spec"
-anchor = "one byte follows the two opaque bytes"
-
-[[record.field]]
-name = "lane"
-offset = 39
-type = "u32"
-source = "spec"
-anchor = "u32 lane that is `0` or `1`"
-
-[[record.field]]
-name = "trailing_one"
-offset = 43
-type = "u8"
-source = "spec"
-anchor = "a byte that is `1`"
-
 # --- Stable-type sheet-metal source-region carrier ------------------------
 
 [[record]]
@@ -38702,6 +37681,178 @@ endianness = "little"
 section = "3.1"
 anchor = "A single untyped membership can store one zero u32"
 note = "A u32 body count, a zero u32 after the body list, and an eleven-byte untyped owner reference enclose the body list."
+
+[[record]]
+name = "body_container_owner"
+kind = "byte"
+section = "3.1"
+anchor = "A paired or single untyped membership can name a Body-container owner record"
+size = 126
+note = "A Body-container owner record that a Body container names."
+parsed_by = "crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs"
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the indexed header"
+
+[[record.field]]
+name = "zero_a"
+offset = 11
+type = "bytes[8]"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "eight zero bytes"
+
+[[record.field]]
+name = "control"
+offset = 19
+type = "bytes[5]"
+source = "spec"
+anchor = "five control bytes"
+
+[[record.field]]
+name = "tracking"
+offset = 24
+type = "bytes[11]"
+source = "spec"
+anchor = "a tracking reference"
+
+[[record.field]]
+name = "zero_b"
+offset = 35
+type = "bytes[8]"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "eight zero bytes"
+
+[[record.field]]
+name = "ordinal"
+offset = 43
+type = "u32"
+source = "spec"
+anchor = "the u32 owner ordinal"
+
+[[record.field]]
+name = "body_container"
+offset = 47
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the Body container"
+
+[[record.field]]
+name = "second_tracking"
+offset = 58
+type = "bytes[11]"
+source = "spec"
+anchor = "a second tracking reference"
+
+[[record.field]]
+name = "sketch_collection"
+offset = 69
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the sketch collection"
+
+[[record.field]]
+name = "construction_collection"
+offset = 80
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the construction collection"
+
+[[record.field]]
+name = "zero_c"
+offset = 91
+type = "u32"
+value = 0
+source = "spec"
+anchor = "u32 `0`"
+
+[[record.field]]
+name = "paired_header"
+offset = 95
+type = "bytes[11]"
+source = "spec"
+anchor = "a paired header"
+
+[[record.field]]
+name = "zero_d"
+offset = 106
+type = "bytes[9]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "nine zero bytes"
+
+[[record.field]]
+name = "roster"
+offset = 115
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the owner roster"
+
+[[record]]
+name = "body_container_owner_roster_head"
+kind = "byte"
+section = "3.1"
+anchor = "A paired or single untyped membership can name a Body-container owner record"
+size = 50
+note = "The owner references and the component-definition reference follow."
+parsed_by = "crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs"
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the indexed header"
+
+[[record.field]]
+name = "zero_a"
+offset = 11
+type = "bytes[10]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "ten zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 21
+type = "u8"
+value = 1
+source = "spec"
+anchor = "a flag byte `1`"
+
+[[record.field]]
+name = "last_ordinal"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "the u32 highest owner ordinal"
+
+[[record.field]]
+name = "paired_header"
+offset = 26
+type = "bytes[11]"
+source = "spec"
+anchor = "a paired header"
+
+[[record.field]]
+name = "zero_c"
+offset = 37
+type = "bytes[9]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "nine zero bytes"
+
+[[record.field]]
+name = "owner_count"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "the u32 owner count"
 
 [[record]]
 name = "operation_table_header"
@@ -53486,201 +52637,266 @@ source = "spec"
 anchor = "and the 96-byte analytic payload"
 
 [[record]]
-name = "sketch_item_curve_tail_one_point"
+name = "sketch_curve_members_v7"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
 kind = "byte"
-section = "Records of a Sketch item"
-anchor = "the tail is 44 bytes after one point reference"
-size = 44
-note = "The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the one point reference (`p = 5`). The sketch container reference follows."
+section = "3.1"
+anchor = "| Member | Version `7` | Version `8` | Version `9` |"
+size = 8
+note = "Base-type version 7. Offsets are relative to the end of the point-reference slots. A u32 count and that many references follow, then sketch_curve_members_end."
 
 [[record.field]]
-name = "pad"
+name = "construction"
 offset = 0
-type = "bytes[5]"
+type = "u8"
 source = "spec"
-anchor = "The curve tail stores `p` pad bytes, with `p = 5` after one point reference and `p = 3` after two or three"
+anchor = "| construction |"
+
+[[record.field]]
+name = "flag_z"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "| `Z` |"
+
+[[record.field]]
+name = "zero_a"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "| zero, first |"
+value = 0
+
+[[record.field]]
+name = "fixed"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "| fixed |"
 
 [[record.field]]
 name = "curve_flag_a"
-offset = 5
+offset = 4
 type = "u8"
 source = "spec"
-anchor = "the curve flag `A`"
+anchor = "| `A` |"
 
 [[record.field]]
 name = "reference_flag_b"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "| `B` |"
+
+[[record.field]]
+name = "zero_b"
 offset = 6
 type = "u8"
 source = "spec"
-anchor = "`B` is `1` for projected geometry"
+anchor = "| zero, second |"
+value = 0
 
 [[record.field]]
-name = "zero_pair"
+name = "flag_i"
 offset = 7
-type = "bytes[2]"
-source = "spec"
-anchor = "two zero bytes, the u32 construction flag, `u8 1`, four zero bytes"
-value = [0, 0]
-
-[[record.field]]
-name = "construction_flag"
-offset = 9
-type = "u32"
-source = "spec"
-anchor = "the construction flag is `1` for construction geometry"
-
-[[record.field]]
-name = "marker"
-offset = 13
 type = "u8"
 source = "spec"
-anchor = "two zero bytes, the u32 construction flag, `u8 1`, four zero bytes"
-value = 1
-
-[[record.field]]
-name = "zero_run_4"
-offset = 14
-type = "bytes[4]"
-source = "spec"
-anchor = "two zero bytes, the u32 construction flag, `u8 1`, four zero bytes"
-value = [0, 0, 0, 0]
-
-[[record.field]]
-name = "projected_marker"
-offset = 18
-type = "u8"
-source = "spec"
-anchor = "a u8 `1` that projected geometry can store as `0`"
-
-[[record.field]]
-name = "run_12"
-offset = 19
-type = "bytes[12]"
-source = "spec"
-anchor = "twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes"
-
-[[record.field]]
-name = "scale_a"
-offset = 31
-type = "f32"
-source = "spec"
-anchor = "twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes"
-value = 1.0
-
-[[record.field]]
-name = "scale_b"
-offset = 35
-type = "f32"
-source = "spec"
-anchor = "twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes"
-value = 1.0
-
-[[record.field]]
-name = "zero_run_5"
-offset = 39
-type = "bytes[5]"
-source = "spec"
-anchor = "twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes"
-value = [0, 0, 0, 0, 0]
+anchor = "| `I` |"
 
 [[record]]
-name = "sketch_item_curve_tail_points"
+name = "sketch_curve_members_v8"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
 kind = "byte"
-section = "Records of a Sketch item"
-anchor = "and 42 bytes after two or three"
-size = 42
-note = "The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`), or to offset 19 of a conic's nested sketch-curve sequence (sketch_conic_curve_members_head). The sketch container reference follows."
+section = "3.1"
+anchor = "| Member | Version `7` | Version `8` | Version `9` |"
+size = 11
+note = "Base-type version 8. Offsets are relative to the end of the point-reference slots. A u32 count and that many references follow, then sketch_curve_members_end."
 
 [[record.field]]
-name = "pad"
+name = "flag_g"
 offset = 0
-type = "bytes[3]"
+type = "u8"
 source = "spec"
-anchor = "The curve tail stores `p` pad bytes, with `p = 5` after one point reference and `p = 3` after two or three"
+anchor = "| `G` |"
+
+[[record.field]]
+name = "zero_a"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "| zero, first |"
+value = 0
+
+[[record.field]]
+name = "fixed"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "| fixed |"
 
 [[record.field]]
 name = "curve_flag_a"
 offset = 3
 type = "u8"
 source = "spec"
-anchor = "the curve flag `A`"
+anchor = "| `A` |"
 
 [[record.field]]
 name = "reference_flag_b"
 offset = 4
 type = "u8"
 source = "spec"
-anchor = "`B` is `1` for projected geometry"
+anchor = "| `B` |"
+
+[[record.field]]
+name = "zero_b"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "| zero, second |"
+value = 0
+
+[[record.field]]
+name = "construction"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "| construction |"
+
+[[record.field]]
+name = "flag_i"
+offset = 10
+type = "u8"
+source = "spec"
+anchor = "| `I` |"
+
+[[record]]
+name = "sketch_curve_members_v9"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "| Member | Version `7` | Version `8` | Version `9` |"
+size = 12
+note = "Base-type version 9. Offsets are relative to the end of the point-reference slots, or to offset 19 of the nested sequence of a conic (sketch_conic_curve_members_head). A u32 count and that many references follow, then sketch_curve_members_end."
+
+[[record.field]]
+name = "flag_g"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "| `G` |"
+
+[[record.field]]
+name = "zero_a"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "| zero, first |"
+value = 0
+
+[[record.field]]
+name = "fixed"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "| fixed |"
+
+[[record.field]]
+name = "curve_flag_a"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "| `A` |"
+
+[[record.field]]
+name = "reference_flag_b"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "| `B` |"
 
 [[record.field]]
 name = "zero_pair"
 offset = 5
 type = "bytes[2]"
 source = "spec"
-anchor = "two zero bytes, the u32 construction flag, `u8 1`, four zero bytes"
+anchor = "| zero, second |"
 value = [0, 0]
 
 [[record.field]]
-name = "construction_flag"
+name = "construction"
 offset = 7
 type = "u32"
 source = "spec"
-anchor = "the construction flag is `1` for construction geometry"
+anchor = "| construction |"
 
 [[record.field]]
-name = "marker"
+name = "flag_i"
 offset = 11
 type = "u8"
 source = "spec"
-anchor = "two zero bytes, the u32 construction flag, `u8 1`, four zero bytes"
-value = 1
+anchor = "| `I` |"
 
-[[record.field]]
-name = "zero_run_4"
-offset = 12
-type = "bytes[4]"
-source = "spec"
-anchor = "two zero bytes, the u32 construction flag, `u8 1`, four zero bytes"
-value = [0, 0, 0, 0]
+[[record]]
+name = "sketch_curve_members_end"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte"
+size = 22
+note = "Offsets are relative to the end of the counted reference list of the base members."
 
 [[record.field]]
 name = "projected_marker"
-offset = 16
+offset = 0
 type = "u8"
 source = "spec"
-anchor = "a u8 `1` that projected geometry can store as `0`"
+anchor = "a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte"
 
 [[record.field]]
-name = "run_12"
-offset = 17
-type = "bytes[12]"
+name = "red"
+offset = 1
+type = "f32"
 source = "spec"
-anchor = "twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes"
+anchor = "a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte"
+
+[[record.field]]
+name = "green"
+offset = 5
+type = "f32"
+source = "spec"
+anchor = "a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte"
+
+[[record.field]]
+name = "blue"
+offset = 9
+type = "f32"
+source = "spec"
+anchor = "a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte"
 
 [[record.field]]
 name = "scale_a"
-offset = 29
+offset = 13
 type = "f32"
 source = "spec"
-anchor = "twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes"
+anchor = "a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte"
 value = 1.0
 
 [[record.field]]
 name = "scale_b"
-offset = 33
+offset = 17
 type = "f32"
 source = "spec"
-anchor = "twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes"
+anchor = "a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte"
 value = 1.0
 
 [[record.field]]
-name = "zero_run_5"
-offset = 37
-type = "bytes[5]"
+name = "zero"
+offset = 21
+type = "u8"
 source = "spec"
-anchor = "twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes"
-value = [0, 0, 0, 0, 0]
+anchor = "a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte"
+value = 0
 
 [[record]]
 name = "sketch_conic_curve_members_head"
@@ -53689,7 +52905,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The frame ends with a nested class-member sequence of the base type"
 size = 19
-note = "Offsets are relative to the nested header at the conic frame's member end. The curve tail (sketch_item_curve_tail_points) follows at offset 19."
+note = "Offsets are relative to the nested header at the conic frame's member end. The base members (sketch_curve_members_v9 for base-type version 9) follow at offset 19."
 
 [[record.field]]
 name = "class_tag_length"

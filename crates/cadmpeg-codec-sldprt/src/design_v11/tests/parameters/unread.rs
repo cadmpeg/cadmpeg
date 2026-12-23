@@ -217,3 +217,86 @@ fn a_bare_display_is_no_cache() {
     assert_eq!(expression_json(d1)["value"]["tokens"][0]["value"], "25");
     assert_no_design_findings(&ir);
 }
+
+/// A dimension without a value takes the reading of the one that it shows
+/// again, through the records between them, where both have one text.
+#[test]
+fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
+    use crate::design_v11::parameters::{Decoded, Entries, Readings};
+    use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
+    use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
+    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
+
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Base" Type="Custom" id="7"><Dimension Name="D1">28</Dimension><Dimension Name="D2">5</Dimension><Dimension Name="D3">"D1" * 2</Dimension></Feature><Feature Name="Middle" Type="Custom" id="8"/><Feature Name="Last" Type="Custom" id="9"><Dimension Name="D1">28</Dimension><Dimension Name="D2">6</Dimension><Dimension Name="D3">"D1" * 2</Dimension></Feature></Keywords>"#,
+        &[],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let histories = &native.feature_histories;
+    let decoded = Decoded {
+        parameters: std::collections::HashMap::default(),
+        classes: std::collections::HashMap::default(),
+        stated: std::collections::HashMap::default(),
+        named: std::collections::HashMap::default(),
+        numbered: std::collections::HashSet::new(),
+    };
+    let unit = Some(UnitSymbol::Mm);
+    let mut readings = Readings::new(decoded, unit, None, std::collections::HashMap::default());
+    let timeline = crate::design_v11::tree::timeline(histories).unwrap();
+    let mut entries = Entries::new(histories, histories, &timeline).unwrap();
+    let record = |name: &str| {
+        let mut records = histories[0].features.iter();
+        records
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .as_str()
+    };
+    let owned = |entries: &Entries<'_>, record: &str, name: &str| {
+        let feature = &timeline.features_by_record[record];
+        entries.owned(feature, name).unwrap().clone()
+    };
+    for name in ["D1", "D2"] {
+        let parameter = owned(&entries, record("Base"), name);
+        let length = ValueKind::Quantity(Quantity::LENGTH);
+        readings.bound.insert(parameter, length);
+    }
+    let value = |entries: &Entries<'_>, name: &str| {
+        let id = owned(entries, record("Last"), name);
+        let scope = &ir.design.scopes[0].definition;
+        let (parameters, _, _) = entries.parameters(scope, &readings);
+        let parameter = parameters.into_iter().find(|parameter| parameter.id == id);
+        parameter.unwrap().value
+    };
+    assert_eq!(value(&entries, "D1"), None);
+    entries.shown = [
+        (record("Last"), vec![record("Middle")]),
+        (record("Middle"), vec![record("Base")]),
+    ]
+    .into();
+    assert!(
+        matches!(value(&entries, "D1"), Some(ParameterValue::Number(value)) if value.get() == 28.0)
+    );
+    assert_eq!(value(&entries, "D2"), None);
+
+    // An expression keeps the parameter of its own feature.
+    let (parameters, _, _) = entries.parameters(&ir.design.scopes[0].definition, &readings);
+    let [d1, d3] = ["D1", "D3"].map(|name| owned(&entries, record("Last"), name));
+    let expression = parameters.iter().find(|parameter| parameter.id == d3);
+    let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
+        &expression.unwrap().definition
+    else {
+        panic!("a source expression")
+    };
+    let named = tokens.iter().filter_map(|token| match token {
+        ExpressionToken::Reference(reference) => Some(format!("{reference:?}")),
+        ExpressionToken::Text(_) => None,
+    });
+    let named = named.collect::<Vec<_>>();
+    assert!(matches!(&named[..], [reference] if reference.contains(d1.as_str())));
+}

@@ -82,6 +82,7 @@ pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
         }
         XtProjectIssue::FaceSenseUnstated { .. } => SldprtLossCode::TopologyFaceSenseInvalid,
         XtProjectIssue::BodyWithheld { .. } => SldprtLossCode::TopologyOwnershipWithheld,
+        XtProjectIssue::FacesNotEmitted { .. } => SldprtLossCode::TopologyFacesNotEmitted,
         XtProjectIssue::BodyFieldsUnprojected { .. }
         | XtProjectIssue::BodyChildPartsAssumed { .. } => SldprtLossCode::TopologyNotTransferred,
     };
