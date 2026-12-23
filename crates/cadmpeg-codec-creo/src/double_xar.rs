@@ -312,7 +312,7 @@ pub(crate) fn tables(
 ) -> Result<Vec<DoubleXarTable>, CodecError> {
     let heap = match section {
         "Model_L05P" | "Model_L05_PX" => Heap::Model,
-        "UnitSystemDef_L03" => Heap::Units,
+        "UnitSystemDef_L03" | "ND:0:UnitSystemDef_L03:1" => Heap::Units,
         _ => return Ok(Vec::new()),
     };
     let Some((offset, declared, mut view)) = counted_array(data, TABLE) else {
@@ -464,6 +464,14 @@ mod tests {
             }
             assert!(decode("Unowned", &bytes).is_empty());
         }
+        let bytes = framed(
+            10,
+            &[
+                0x07, 0x18, 0x0f, 0x18, 0x2f, 0x8f, 0x40, 0x18, 0x0f, 0x2d, 0x71, 0x12, 0x66, 0x66,
+                0x66, 0x66, 0x66, 0x0f, 0x18,
+            ],
+        );
+        assert_eq!(decode("ND:0:UnitSystemDef_L03:1", &bytes).len(), 1);
     }
 
     #[test]

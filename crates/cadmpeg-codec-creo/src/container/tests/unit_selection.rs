@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::{binary_principal_unit, BinaryUnitSelection};
+use super::super::{binary_principal_unit, unit_system_from_length_scale_mm, BinaryUnitSelection};
 
 #[test]
 fn binary_units_admit_agreed_pair() {
@@ -112,4 +112,27 @@ fn binary_units_do_not_infer_unknown_selectors_or_truncated_references() {
             BinaryUnitSelection::Unsupported
         );
     }
+}
+
+#[test]
+fn unit_heap_known_scales_select_their_unit_systems() {
+    use crate::legacy::PrincipalUnitSystem;
+    use cadmpeg_ir::scalar::PositiveReal;
+    let scale = |mm| PositiveReal::new(mm).expect("positive scale");
+    assert_eq!(
+        unit_system_from_length_scale_mm(scale(1.0)),
+        PrincipalUnitSystem::MillimeterNewtonSecond
+    );
+    assert_eq!(
+        unit_system_from_length_scale_mm(scale(10.0)),
+        PrincipalUnitSystem::CentimeterGramSecond
+    );
+    assert_eq!(
+        unit_system_from_length_scale_mm(scale(25.4)),
+        PrincipalUnitSystem::InchPoundMassSecond
+    );
+    assert!(matches!(
+        unit_system_from_length_scale_mm(scale(1000.0)),
+        PrincipalUnitSystem::LegacyLengthScale(_)
+    ));
 }

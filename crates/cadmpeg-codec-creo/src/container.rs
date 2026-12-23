@@ -102,6 +102,7 @@ const VISIBGEOM: &str = "VisibGeom";
 /// systems, so this selector, rather than another unit-name string, is
 /// authoritative.
 const PRINCIPAL_UNIT_ID: &[u8] = b"_principal_sys_units_id\0";
+const EPS_UNIT_SCALE_AGREEMENT: f64 = 1.0e-12;
 
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1490,6 +1491,21 @@ enum BinaryUnitSelection {
     Selected(legacy::PrincipalUnitSystem),
     Unsupported,
     Conflicting,
+}
+
+fn unit_system_from_length_scale_mm(
+    scale: cadmpeg_ir::scalar::PositiveReal,
+) -> legacy::PrincipalUnitSystem {
+    let millimetres = scale.get();
+    if (millimetres - 1.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::MillimeterNewtonSecond
+    } else if (millimetres - 10.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::CentimeterGramSecond
+    } else if (millimetres - 25.4).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::InchPoundMassSecond
+    } else {
+        legacy::PrincipalUnitSystem::LegacyLengthScale(scale)
+    }
 }
 
 fn binary_principal_unit(data: &[u8]) -> BinaryUnitSelection {
@@ -3008,12 +3024,20 @@ pub(crate) fn scan_bytes<'a>(
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
     let census = geom_census(sections)?;
+    let unit_heap_scale = primitives
+        .double_xar_tables
+        .iter()
+        .find(|table| table.section_name.contains("UnitSystemDef_L03"))
+        .and_then(|table| table.entries.first())
+        .and_then(crate::double_xar::DoubleXarSlot::value)
+        .map(|metres| metres * 1000.0)
+        .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
+        .and_then(cadmpeg_ir::scalar::PositiveReal::new);
     let principal_unit = match binary_principal_unit(&data) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
-        BinaryUnitSelection::Absent => {
-            legacy_ascii.and_then(|framing| framing.persistence.principal_unit_system())
-        }
-        BinaryUnitSelection::Unsupported | BinaryUnitSelection::Conflicting => None,
+        _ => legacy_ascii
+            .and_then(|framing| framing.persistence.principal_unit_system())
+            .or_else(|| unit_heap_scale.map(unit_system_from_length_scale_mm)),
     };
     let family_table = family_table(&data, sections);
     let legacy_family_table =
