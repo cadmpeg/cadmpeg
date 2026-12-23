@@ -140,6 +140,8 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    /// The `moFromEndSpec_c` objects that start at a face, by lane id.
+    starts: HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
     /// The length dimensions that the stream of each lane and its `Config-N` stream measure.
     measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
@@ -226,6 +228,20 @@ impl ExactProfiles {
         &self,
     ) -> &HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>> {
         &self.end_specs
+    }
+
+    /// Keep the `moFromEndSpec_c` objects that start at a face in the lane `lane`.
+    pub(crate) fn insert_starts(
+        &mut self,
+        lane: &str,
+        starts: Vec<crate::carchive::reader::WalkedStart>,
+    ) {
+        self.starts.insert(lane.to_owned(), starts);
+    }
+
+    /// The `moFromEndSpec_c` objects that start at a face, by lane id.
+    pub(crate) fn starts(&self) -> &HashMap<String, Vec<crate::carchive::reader::WalkedStart>> {
+        &self.starts
     }
 
     /// Keep the classes that only a long class tag states in the lane `lane`.
