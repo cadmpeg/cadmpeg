@@ -68,7 +68,7 @@ fn paste(input: Option<Topology>) -> Resolved {
         feature(paste_id.as_str(), Some(&scope.id), operation),
     ];
     let (mut ir, definition) = base_ir(features, input.map(|input| (&creator_id, input)));
-    let records = Records {
+    let mut records = Records {
         design_parameter_scopes: vec![creator, scope],
         design_body_recipe_operands: vec![body_recipe(41, 0, Some(9))],
         design_body_bindings: vec![
@@ -77,6 +77,7 @@ fn paste(input: Option<Topology>) -> Resolved {
         ],
         ..Records::default()
     };
+    records.design_body_bindings[1].asm_body_key = 10;
     let mut marks = Vec::new();
     let mut losses = vec![F3dLossCode::FeatureDesignOperandNative.note(format!(
         "feature {paste_id}: the design operation states all or part of source in the terms of the source alone."

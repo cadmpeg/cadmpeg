@@ -5116,7 +5116,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-**Note.** The decoder reads the body of the pair in every stored input state and reports `feature.body-design-link-assumed`.
+**Note.** The decoder reads the body of the pair in every stored input state and reports `feature.body-design-link-assumed`. A source whose body another suffix of the Design stream also names keeps its native operand.
 
 ### DR-1266. Flag bytes of a timeline group
 

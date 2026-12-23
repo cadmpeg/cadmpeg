@@ -261,6 +261,35 @@ fn a_paste_source_names_the_one_body_of_its_suffix() {
 }
 
 #[test]
+fn a_paste_source_does_not_name_a_body_that_another_suffix_names() {
+    let first = || pair(DESIGN, 0, 7, "f3d:brep:entity#1");
+    let none = HeadConsumed::new();
+    let other = |stream| vec![first(), pair(stream, 1, 9, "f3d:brep:entity#1")];
+    assert!(copied_from(DESIGN, other(DESIGN), &none).is_empty());
+    // The other suffix belongs to another Design stream.
+    assert_eq!(
+        copied_from(DESIGN, other("f3d:Other/BulkStream.dat"), &none),
+        named(&[(7, "f3d:brep:entity#1")])
+    );
+    // The history-only pair of the other suffix stores the same body key.
+    let mut consumed = pair(DESIGN, 0, 9, "f3d:brep:entity#1");
+    consumed.history_only = true;
+    consumed.body = None;
+    assert!(copied_from(DESIGN, vec![first(), consumed], &none).is_empty());
+    // The Extrude and Revolve join keeps the body.
+    let records = Records {
+        design_body_bindings: other(DESIGN),
+        ..Records::default()
+    };
+    assert_eq!(
+        collect(&records, &[tail(&[7])], &none).values().next(),
+        Some(&Some(StoredBody::Held(
+            BodyId::mint("f3d:brep:entity#1").unwrap()
+        )))
+    );
+}
+
+#[test]
 fn a_paste_source_can_be_a_body_that_a_later_item_consumes() {
     let consumed = || {
         let mut row = pair(DESIGN, 0, 7, "f3d:brep:entity#1");
