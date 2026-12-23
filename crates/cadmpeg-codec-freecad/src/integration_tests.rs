@@ -10,6 +10,7 @@ mod authored_history;
 mod authored_operations;
 mod body_ownership;
 mod brep_counts;
+mod component_copies;
 mod design_v11;
 mod distance_joints;
 mod free_vertex_incidence;

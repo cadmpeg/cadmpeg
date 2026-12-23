@@ -52,6 +52,12 @@ fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
 }
 
 pub(super) fn assumption(source: &Source<'_>) -> Option<super::Assumption> {
+    if source.kind() == Some("sheetMetalHem") && source.peek_tag("hemAlignment") == Some("OUTER") {
+        return Some((
+            crate::loss::OnshapeLossCode::HemPlacementAssumed,
+            "the file does not state how hemAlignment OUTER places the fold; it is read as starting at the selected edge",
+        ));
+    }
     let keys: &[&str] = match source.kind() {
         Some("sheetMetalFlange") => &["isPartialFlange"],
         Some("sheetMetalCornerBreak") if source.peek_tag("blendType") == Some("FILLET") => {

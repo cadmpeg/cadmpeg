@@ -21,6 +21,7 @@ use crate::records::feature::assembly::DesignAssemblyOperandFrame;
 use crate::records::feature::assembly::DesignAssemblyOperandQualifier;
 use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -140,6 +141,61 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
                     assembly.id,
                 )));
             }
+        }
+    }
+}
+
+/// Give the frame of its identity carrier to each origin that has no frame,
+/// unless a joint scope that names the origin stores another matrix. A
+/// discarded identity frame has a loss.
+pub(super) fn fill_identity_joint_origins(
+    bytes: &[u8],
+    scopes: &mut [DesignParameterScope],
+    mut identity_origins: HashMap<u64, scope::DesignJointOriginTransform>,
+    losses: &mut Vec<LossNote>,
+) {
+    if identity_origins.is_empty() {
+        return;
+    }
+    let mut other_matrix = HashSet::new();
+    for scope in scopes.iter() {
+        let alignment = scope.assembly_alignment();
+        let frames = alignment
+            .and_then(assembly::DesignAssemblyAlignment::operand_frames)
+            .into_iter()
+            .flatten()
+            .map(|frame| (frame.reference_record_index, frame.transform));
+        let members = alignment
+            .into_iter()
+            .flat_map(|alignment| &alignment.additional_members)
+            .map(|member| (member.frame.reference_record_index, member.frame.transform));
+        let envelope = exact_single_joint_origin_frame(bytes, scope)
+            .map(|(joint_origin, frame)| (joint_origin, frame.transform));
+        other_matrix.extend(
+            frames
+                .chain(members)
+                .chain(envelope)
+                .filter(|(_, transform)| *transform != SketchPlacementMatrix::IDENTITY)
+                .map(|(joint_origin, _)| joint_origin),
+        );
+    }
+    for scope in scopes
+        .iter_mut()
+        .filter(|scope| scope.kind() == scope::DesignFeatureKind::JointOrigin)
+    {
+        let Some(identity) = identity_origins.remove(&scope.byte_offset()) else {
+            continue;
+        };
+        if !other_matrix.contains(&scope.record_index) {
+            if let scope::DesignScopePayloadMut::JointOrigin(slot @ None) = scope.payload_mut() {
+                *slot = Some(identity);
+            }
+        }
+        if scope.joint_origin_transform() != Some(SketchPlacementMatrix::IDENTITY) {
+            losses.push(F3dLossCode::AssemblyJointOriginIdentityMarkerDiscarded.note(format!(
+                "The placement carrier of {} stores the identity marker, and another record stores a different matrix for the origin. The identity frame of the carrier is omitted.",
+                scope.id,
+            )));
         }
     }
 }

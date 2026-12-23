@@ -523,10 +523,10 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
 }
 
 /// The messages of `xref.placement-pose-unstated`.
-fn unstated_poses(archive: Vec<u8>) -> Vec<String> {
+fn unstated_poses(document: Vec<u8>) -> Vec<String> {
     let decoded = crate::F3dCodec
         .decode(
-            &mut std::io::Cursor::new(archive),
+            &mut std::io::Cursor::new(document),
             &DecodeOptions::default(),
         )
         .unwrap();
@@ -571,8 +571,8 @@ fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame()
             "top.f3d",
             &[("top.f3d", &top), ("root.f3d", &root), ("part.f3d", &part)],
         );
-        for (archive, member) in [(archive, false), (below, true)] {
-            let messages = unstated_poses(archive)
+        for (document, member) in [(root, false), (archive, false), (below, true)] {
+            let messages = unstated_poses(document)
                 .into_iter()
                 .filter(|message| message.contains("part.f3d"))
                 .collect::<Vec<_>>();

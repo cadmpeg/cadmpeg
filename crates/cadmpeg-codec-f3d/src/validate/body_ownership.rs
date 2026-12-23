@@ -7,6 +7,8 @@ use crate::records::entity_header::SegmentTypeData;
 
 pub(super) struct OwnerTypes<'a> {
     registered: BTreeMap<(&'a str, u64), Option<&'a SegmentTypeData>>,
+    /// The records between a Body container and its component definition.
+    joined: BTreeMap<(&'a str, u64), Option<&'a SegmentTypeData>>,
 }
 
 impl<'a> OwnerTypes<'a> {
@@ -39,7 +41,23 @@ impl<'a> OwnerTypes<'a> {
                     .or_insert(Some(data));
             }
         }
-        Ok(Self { registered })
+        let mut joined: BTreeMap<(&str, u64), Option<&SegmentTypeData>> = BTreeMap::new();
+        for data in native
+            .design_types
+            .iter()
+            .filter(|data| crate::design::decode::component_bodies::roster_type(data))
+        {
+            let Some(segment) = crate::ids::design_segment(data.id()) else {
+                continue;
+            };
+            for entity in data.entities.values() {
+                joined
+                    .entry((segment, *entity))
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(data));
+            }
+        }
+        Ok(Self { registered, joined })
     }
 
     pub(super) fn matches(&self, binding: &DesignBodyBinding) -> bool {
@@ -52,7 +70,13 @@ impl<'a> OwnerTypes<'a> {
         let Some(segment) = crate::ids::design_segment(binding.id()) else {
             return false;
         };
-        let lookup = |entity| self.registered.get(&(segment, entity)).copied().flatten();
+        let lookup = |entity| {
+            self.registered
+                .get(&(segment, entity))
+                .or_else(|| self.joined.get(&(segment, entity)))
+                .copied()
+                .flatten()
+        };
         crate::design::decode::component_bodies::valid_owner(owner, binding.entity_suffix, lookup)
     }
 }

@@ -152,21 +152,20 @@ pub(super) fn occurrence_body(spec: &OccurrenceSpec) -> Vec<u8> {
     body
 }
 
-/// Bytes before the count of the visibility table (§9.12).
-const VISIBILITY_HEADER_LEN: usize = 104;
-/// The first word of a hidden-occurrence record (§9.12).
-const HIDDEN_RECORD_WORD: u32 = 0x4000_0002;
-
-/// The `IOT/Default` stream that states `hidden` as the hidden occurrences.
+/// The `IOT/Default` stream of form 2 that states `hidden` as the hidden
+/// occurrences (§9.12). The root node has seven property records.
 pub(crate) fn visibility_stream(hidden: &[u32]) -> Vec<u8> {
-    let mut bytes = vec![0_u8; VISIBILITY_HEADER_LEN];
-    bytes.extend_from_slice(&u32::try_from(hidden.len()).unwrap().to_le_bytes());
-    for id in hidden {
-        bytes.extend_from_slice(&HIDDEN_RECORD_WORD.to_le_bytes());
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&id.to_le_bytes());
-    }
-    bytes
+    let members: Vec<_> = hidden.iter().map(|id| vec![0x4000_0002, 0, *id]).collect();
+    let mut words = vec![2, 0x9000_0000, 0, 0, 7];
+    words.extend([0x24, 4, 1].repeat(7));
+    words.push(u32::try_from(members.len()).unwrap());
+    words.extend(members.concat());
+    words_bytes(&words)
+}
+
+/// The little-endian bytes of `words`.
+pub(crate) fn words_bytes(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
 /// A document whose references collection lists `listed` and that holds the
@@ -552,6 +551,16 @@ fn pick_object(id: u32) -> Object {
     }
 }
 
+/// The bitmap of a references collection of `count` entries that store no name:
+/// the bit of each entry is set.
+fn unnamed_bits(count: usize) -> Vec<u8> {
+    let mut bits = vec![0_u8; count.div_ceil(8)];
+    for index in 0..count {
+        bits[index / 8] |= 1 << (index % 8);
+    }
+    bits
+}
+
 /// The bytes after the frame of the relation list object: the form byte `3` at
 /// offset 15, `n` at offset 16,
 /// `ceil(n / 8)` bitmap bytes, then an entry of an identifier and a byte for
@@ -681,12 +690,83 @@ fn assembly_streams_with_classes(
     table: Option<Vec<u8>>,
     classes: &[&str],
 ) -> Vec<(String, Vec<u8>)> {
-    let mut collection = vec![0_u8; 12];
-    put_words(&mut collection, 16, &[u32::try_from(listed.len()).unwrap()]);
-    collection.resize(12 + listed.len().div_ceil(8), 0);
+    let mut collection = collection_head(3, listed.len());
+    collection.extend(unnamed_bits(listed.len()));
     for id in listed {
         collection.extend_from_slice(&id.to_le_bytes());
     }
+    assembly_streams_with_collection(
+        collection,
+        occurrences,
+        sites,
+        structure,
+        extra,
+        table,
+        classes,
+    )
+}
+
+/// The bytes of a references collection from the end of the frame through the
+/// count: the form byte at object offset 15 and `count` at object offset 16.
+fn collection_head(form: u8, count: usize) -> Vec<u8> {
+    let mut body = vec![0_u8; 12];
+    body[15 - 8] = form;
+    put_words(&mut body, 16, &[u32::try_from(count).unwrap()]);
+    body
+}
+
+/// As [`assembly_document`], with a references collection of `form` whose
+/// entries store the names `listed` gives (§9.1).
+pub(crate) fn assembly_document_with_names(
+    form: u8,
+    listed: &[(u32, Option<&[u8]>)],
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+) -> Vec<u8> {
+    let mut collection = collection_head(form, listed.len());
+    let mut entries = Vec::new();
+    let mut bits = unnamed_bits(listed.len());
+    for (index, (id, name)) in listed.iter().enumerate() {
+        let text = name.map(|name| [name, &[0]].concat()).unwrap_or_default();
+        if form == 1 {
+            entries.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+            entries.extend_from_slice(&text);
+            entries.extend_from_slice(&id.to_le_bytes());
+        } else {
+            if name.is_some() {
+                bits[index / 8] &= !(1 << (index % 8));
+            }
+            entries.extend_from_slice(&id.to_le_bytes());
+            if name.is_some() {
+                entries.push(u8::try_from(text.len() * 4).unwrap());
+            }
+            entries.extend_from_slice(&text);
+        }
+    }
+    if form != 1 {
+        collection.extend(bits);
+    }
+    collection.extend(entries);
+    document_of(&assembly_streams_with_collection(
+        collection,
+        occurrences,
+        sites,
+        None,
+        Vec::new(),
+        None,
+        &ASSEMBLY_CLASSES,
+    ))
+}
+
+fn assembly_streams_with_collection(
+    collection: Vec<u8>,
+    occurrences: &[OccurrenceSpec],
+    sites: &[SiteSpec<'_>],
+    structure: Option<Vec<u8>>,
+    extra: Vec<Object>,
+    table: Option<Vec<u8>>,
+    classes: &[&str],
+) -> Vec<(String, Vec<u8>)> {
     let mut objects = vec![Object {
         id: COLLECTION,
         form: COLLECTION_FORM,
@@ -983,9 +1063,8 @@ pub(crate) fn assembly_pattern_document_named(
         .iter()
         .map(|occurrence| occurrence.id)
         .collect();
-    let mut collection = vec![0_u8; 12];
-    put_words(&mut collection, 16, &[u32::try_from(listed.len()).unwrap()]);
-    collection.resize(12 + listed.len().div_ceil(8), 0);
+    let mut collection = collection_head(3, listed.len());
+    collection.extend(unnamed_bits(listed.len()));
     for id in &listed {
         collection.extend_from_slice(&id.to_le_bytes());
     }
