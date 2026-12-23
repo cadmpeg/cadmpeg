@@ -796,6 +796,11 @@ impl DesignNamedScopeReferences {
         )
     }
 
+    /// Whether the tail stores the middle reference and no other of these.
+    fn only_middle(&self) -> bool {
+        self.associated.is_empty() && self.middle.is_some() && self.closing.is_none()
+    }
+
     /// Bytes the associated references and a present middle reference add
     /// before the preceding history-state identity.
     fn bytes_before_previous_history_state_id(&self) -> Option<usize> {
@@ -841,7 +846,9 @@ impl DesignNamedScopeReferences {
                 }
                 cursor = cursor.checked_add(following)?;
             }
-            (cursor == paired_at).then_some(())
+            // A tail that omits the byte before its flags is one byte shorter.
+            let short = self.only_middle() && cursor.checked_sub(1) == Some(paired_at);
+            (cursor == paired_at || short).then_some(())
         })()
         .is_some()
     }
@@ -3914,25 +3921,27 @@ impl DesignParameterScope {
                         )
                     })
                     .and_then(|relative| relative.checked_add(label_bytes))
-                } else {
+                } else if let Some(references) = named_tail {
                     let plain_78 = named_scope_tail::LEN
                         .checked_add(label_bytes)
                         .and_then(|base| base.checked_add(extra_bytes));
-                    let plain_77 =
-                        (extra_bytes == 0).then_some(named_scope_tail::LEN - 1 + label_bytes);
+                    let plain_77 = plain_78
+                        .filter(|_| references.only_middle())
+                        .and_then(|length| length.checked_sub(1));
                     (plain_78 == Some(tail) || plain_77 == Some(tail))
-                        .then(|| {
-                            named_tail.map_or(
-                                Some(0),
-                                DesignNamedScopeReferences::bytes_before_previous_history_state_id,
-                            )
-                        })
+                        .then(|| references.bytes_before_previous_history_state_id())
                         .flatten()
                         .and_then(|extra| {
                             named_scope_tail::PREVIOUS_HISTORY_STATE_ID
                                 .checked_add(label_bytes)?
                                 .checked_add(extra)
                         })
+                } else {
+                    tail.checked_sub(label_bytes)
+                        .and_then(
+                            crate::records::feature::scope_layout::labeled_tail_previous_history_offset,
+                        )
+                        .and_then(|relative| relative.checked_add(label_bytes))
                 }
             });
             let expected_offset = labeled_previous_history.and_then(|relative| {
