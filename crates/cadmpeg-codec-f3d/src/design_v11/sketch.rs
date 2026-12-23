@@ -474,9 +474,11 @@ struct Derived {
 /// The mode of `derivation`: a flag-0 record copies its source, and the kind
 /// word of a flag-1 record names its operation (§6.1).
 fn derivation_mode(derivation: &SketchDerivation) -> DerivationMode {
+    if derivation.projects_onto_sketch_plane() {
+        return DerivationMode::Project;
+    }
     match (derivation.projected, derivation.kind) {
         (false, _) => DerivationMode::Include,
-        (true, 1 | 3) => DerivationMode::Project,
         (true, 2) => DerivationMode::Intersect,
         (true, 4) => DerivationMode::Native(cadmpeg_core::nonblank_literal!("f3d:project_body")),
         (true, kind) => DerivationMode::Native(
@@ -525,12 +527,6 @@ impl Incidence {
                                     .sibling_candidates
                                     .first()
                                     .map(|candidate| candidate.member_record_index)
-                            })
-                            .or_else(|| {
-                                derivation
-                                    .assumed_source
-                                    .as_ref()
-                                    .map(|assumed| assumed.source.member_record_index)
                             })
                             .or_else(|| {
                                 derivation

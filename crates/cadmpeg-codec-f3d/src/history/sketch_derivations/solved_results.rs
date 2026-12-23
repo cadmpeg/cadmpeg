@@ -117,7 +117,8 @@ pub(super) enum ResultPick {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fit {
     No,
-    /// The compared points agree, and a direction differs or is unknown.
+    /// The compared points agree, and a direction differs or is unknown, or
+    /// an edge is not read.
     Unsettled,
     Yes,
 }
@@ -210,7 +211,10 @@ impl SolvedResults {
             .collect::<Vec<_>>();
         let mut faces_of = BTreeMap::<i64, Vec<i64>>::new();
         for face in named.iter().flatten().copied().collect::<BTreeSet<_>>() {
-            for edge in boundaries.get(&face).into_iter().flatten() {
+            let Some(edges) = boundaries.get(&face) else {
+                return Ok(ResultPick::Open);
+            };
+            for edge in edges {
                 spend(budget)?;
                 faces_of.entry(*edge).or_default().push(face);
             }
@@ -314,10 +318,13 @@ impl SolvedResults {
         budget: &WorkBudget,
     ) -> Result<Fit, BudgetExhausted> {
         spend(budget)?;
+        let Some(edges) = boundaries.get(&face) else {
+            return Ok(Fit::Unsettled);
+        };
         let mut matched = HashSet::new();
         let mut unread = false;
         let mut settled = true;
-        for edge in boundaries.get(&face).into_iter().flatten() {
+        for edge in edges {
             spend(budget)?;
             let Some(edge) = self.project(traces, *edge) else {
                 unread = true;
@@ -337,9 +344,7 @@ impl SolvedResults {
             settled &= fits.iter().all(|(_, fit)| *fit == Fit::Yes);
             matched.extend(fits.into_iter().map(|(index, _)| index));
         }
-        Ok(if matched.is_empty() {
-            Fit::No
-        } else if unread {
+        Ok(if unread {
             Fit::Unsettled
         } else if matched.len() != self.curves.len() {
             Fit::No
@@ -448,7 +453,7 @@ impl ResultCurve {
         };
         let around = |center: Point2| {
             edge.tangent.is_some_and(|tangent| {
-                1.0 - length(tangent) <= EPS_RESULT_DIRECTION * EPS_RESULT_DIRECTION
+                1.0 - dot(tangent, tangent) <= EPS_RESULT_DIRECTION * EPS_RESULT_DIRECTION
                     && direction(center, middle)
                         .is_some_and(|radial| dot(radial, tangent).abs() <= EPS_RESULT_DIRECTION)
             })
@@ -875,7 +880,22 @@ mod tests {
         let named = [vec![BOTTOM]];
         assert_eq!(face_of(&topology, &square(), &named, &[BOTTOM]), Open);
         topology.edge_samples = Vec::new().into();
-        assert_eq!(face_of(&topology, &square(), &named, &[BOTTOM]), NoMatch);
+        assert_eq!(face_of(&topology, &square(), &named, &[BOTTOM]), Open);
+    }
+
+    #[test]
+    fn a_second_live_face_with_no_read_edge_leaves_the_source_open() {
+        let mut topology = prism();
+        topology.edge_samples = topology
+            .edge_samples
+            .iter()
+            .filter(|sample| !(104..108).contains(&sample.edge))
+            .cloned()
+            .collect::<Vec<_>>()
+            .into();
+        let pick = |live: &[i64]| face_of(&topology, &square(), &[vec![BOTTOM]], live);
+        assert_eq!(pick(&[BOTTOM]), One(BOTTOM));
+        assert_eq!(pick(&[BOTTOM, TOP]), Open);
     }
 
     #[test]
@@ -913,10 +933,25 @@ mod tests {
     }
 
     #[test]
-    fn a_face_with_no_boundary_is_not_a_source() {
-        let live = [BOTTOM, 99];
-        assert_eq!(face(&square(), &[vec![BOTTOM, 99]], &live), One(BOTTOM));
-        assert_eq!(face(&square(), &[vec![99]], &live), NoMatch);
+    fn a_face_whose_boundary_is_not_read_leaves_the_source_open() {
+        assert_eq!(face(&square(), &[vec![BOTTOM]], &[BOTTOM, 99]), Open);
+        assert_eq!(face(&square(), &[vec![99]], &[99]), Open);
+        let result = [line([0.0, 0.0], [10.0, 0.0])];
+        assert_eq!(edge(&result, &[vec![BOTTOM, 99], vec![FRONT]]), Open);
+    }
+
+    #[test]
+    fn a_face_with_no_edge_is_not_a_source() {
+        let mut faces = boundaries();
+        faces.insert(99, HashSet::new());
+        let found = SolvedResults::new(&ground(), &square()).unwrap().face(
+            &[vec![BOTTOM, 99]],
+            &[BOTTOM, 99],
+            &faces,
+            &EdgeTraces::new(&prism()),
+            &budget(),
+        );
+        assert_eq!(found, One(BOTTOM));
     }
 
     #[test]
@@ -955,6 +990,8 @@ mod tests {
         assert_eq!(pick([5.0, 1.0, 0.0], along), NoMatch);
         assert_eq!(pick([12.0, 0.0, 0.0], along), NoMatch);
         assert_eq!(pick([-2.0, 0.0, 0.0], along), NoMatch);
+        assert_eq!(pick([5.0, 0.0, 0.0], Some([1.0, 8.0e-4, 0.0])), One(100));
+        assert_eq!(pick([5.0, 0.0, 0.0], Some([1.0, 1.2e-3, 0.0])), Open);
         assert_eq!(pick([5.0, 0.0, 0.0], Some([1.0, 1.0, 0.0])), Open);
         assert_eq!(pick([5.0, 0.0, 0.0], Some([0.0, 0.0, 1.0])), Open);
         assert_eq!(pick([5.0, 0.0, 0.0], None), Open);
@@ -987,6 +1024,12 @@ mod tests {
         // An open edge, and an edge whose compared points are one point.
         assert_eq!(pick([east, west, [0.0, 3.0, 1.0]], along), NoMatch);
         assert_eq!(pick([east, [3.0, 0.0, 9.0], east], along), NoMatch);
+        // A tangent that leaves the sketch plane, then the normal of the
+        // radius, by a sine on each side of the limit.
+        assert_eq!(pick([east, west, east], [0.0, -1.0, 8.0e-4]), One(100));
+        assert_eq!(pick([east, west, east], [0.0, -1.0, 1.2e-3]), Open);
+        assert_eq!(pick([east, west, east], [8.0e-4, -1.0, 0.0]), One(100));
+        assert_eq!(pick([east, west, east], [1.2e-3, -1.0, 0.0]), Open);
         // A circle in a plane that is tilted about the line of the points.
         assert_eq!(pick([east, west, east], [0.0, -0.5, 0.75_f64.sqrt()]), Open);
         assert_eq!(pick([east, west, east], [1.0, -1.0, 0.0]), Open);

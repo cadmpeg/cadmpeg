@@ -117,9 +117,6 @@ pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) linear_tolerance: f64,
 }
 
-/// The kind words that project the source onto the sketch plane.
-const PROJECTION_KINDS: [u32; 2] = [1, 3];
-
 /// Resolve every sketch derivation whose source selection group is a complete
 /// `2CA5A1CD` record carrying one supported member:
 /// - a `5662F619` recipe member that uniquely names a live face, edge, or
@@ -163,11 +160,12 @@ pub(crate) fn resolve_sketch_derivation_sources(
         member_index: u32,
         primary: Option<(usize, usize)>,
         siblings: Vec<(usize, usize)>,
+        /// Whether each history gives one entering state.
+        states_known: bool,
         compact_occurrence_records: Option<Vec<u32>>,
         kind: JobKind<'r>,
         results: Option<SolvedResults>,
     }
-    type EvalOutcome = Result<Option<Finding<SourceHit>>, CodecError>;
     fn eval_job<'a>(
         local_ctx: &DecodeContext<'_>,
         (history_index, history): (usize, &AsmHistory),
@@ -457,7 +455,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 .position(|candidate| std::ptr::eq(candidate, state))?;
             Some((history_index, state_index))
         });
-        let siblings = if inputs.histories.len() > 1 {
+        let (siblings, siblings_known) = if inputs.histories.len() > 1 {
             preceding_sibling_history_state_indices(
                 history_scopes_by_stream.get(stream).map(Vec::as_slice),
                 sketch_ordinal,
@@ -467,8 +465,9 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 inputs.histories,
             )
         } else {
-            Vec::new()
+            (Vec::new(), true)
         };
+        let states_known = primary.is_some() && siblings_known;
 
         if member_guid.eq_ignore_ascii_case(BODY_SELECTION_GUID) {
             let stream_nodes = body_nodes_cache.entry(stream).or_insert_with(|| {
@@ -516,11 +515,14 @@ pub(crate) fn resolve_sketch_derivation_sources(
             } else {
                 None
             };
+            let compact_occurrence_records =
+                compact_occurrence_records.map(|locators| locators.occurrences);
             jobs.push(PreparedJob {
                 derivation_index,
                 member_index,
                 primary,
                 siblings,
+                states_known,
                 compact_occurrence_records,
                 kind: JobKind::Body {
                     creator_bound,
@@ -556,7 +558,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             continue;
         };
         let results = results.of(stream, derivation)?;
-        let compact_occurrence_records = if siblings.len() >= 2 || results.is_some() {
+        let locators = if siblings.len() >= 2 || results.is_some() {
             compact_aux_occurrence_records(
                 AuxLocatorContext {
                     scan,
@@ -572,16 +574,14 @@ pub(crate) fn resolve_sketch_derivation_sources(
         } else {
             None
         };
-        let placed = compact_occurrence_records
-            .as_ref()
-            .is_some_and(|occurrences| {
-                occurrences.is_empty() == group.frame.auxiliary_records.is_empty()
-            });
+        let results = placed_results(results, locators.as_ref());
+        let compact_occurrence_records = locators.map(|locators| locators.occurrences);
         jobs.push(PreparedJob {
             derivation_index,
             member_index,
             primary,
             siblings,
+            states_known,
             compact_occurrence_records,
             kind: JobKind::Recipe {
                 bytes,
@@ -593,7 +593,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 member_end: member_limit,
                 first_kind: first_recipe.kind,
             },
-            results: results.filter(|_| placed),
+            results,
         });
     }
 
@@ -653,11 +653,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             .enumerate()
             .filter(|(job_idx, job)| {
                 first_primary_error.is_none_or(|err_idx| *job_idx < err_idx)
-                    && match &primary_outcomes[*job_idx] {
-                        None | Some(Ok(None)) => true,
-                        Some(Ok(Some(finding))) => !matches!(finding, Finding::Stated(_)),
-                        Some(Err(_)) => false,
-                    }
+                    && reads_siblings(primary_outcomes[*job_idx].as_ref())
                     && !job.siblings.is_empty()
             })
             .flat_map(|(job_idx, job)| {
@@ -707,14 +703,15 @@ pub(crate) fn resolve_sketch_derivation_sources(
     }
 
     for (job_idx, (job, primary_outcome)) in jobs.iter().zip(primary_outcomes).enumerate() {
-        let mut findings = Vec::new();
-        findings.extend(primary_outcome.transpose()?.flatten());
+        let mut read = Vec::new();
+        read.extend(primary_outcome.transpose()?);
         if let Some(mut candidates) = sibling_outcomes.remove(&job_idx) {
             candidates.sort_unstable_by_key(|(sib_rank, _)| *sib_rank);
             for (_, outcome) in candidates {
-                findings.extend(outcome?);
+                read.push(outcome?);
             }
         }
+        let states = job.states_known.then_some(1 + job.siblings.len());
         let source = |hit: SourceHit| SketchDerivationResolvedSource {
             member_record_index: job.member_index,
             state_id: hit.state_id,
@@ -724,7 +721,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             slot: hit.slot,
         };
         let derivation = &mut derivations[job.derivation_index];
-        match choose_source(findings) {
+        match choose_source(state_findings(read, states)) {
             SourceChoice::Stated(hit) => derivation.resolved_source = Some(source(hit)),
             SourceChoice::Candidates(hits) => {
                 if let Some(occurrence_records) = job.compact_occurrence_records.clone() {
@@ -742,6 +739,28 @@ pub(crate) fn resolve_sketch_derivation_sources(
         }
     }
     Ok(())
+}
+
+type EvalOutcome = Result<Option<Finding<SourceHit>>, CodecError>;
+
+/// Whether the other histories count after the primary state gave `outcome`.
+fn reads_siblings(outcome: Option<&EvalOutcome>) -> bool {
+    !matches!(outcome, Some(Ok(Some(Finding::Stated(_))) | Err(_)))
+}
+
+/// The findings of the entering states of one derivation. `read` holds one
+/// item for each state that was read, and `states` is the number of entering
+/// states, `None` where a history gives no single one. A state that was not
+/// read leaves the comparison open.
+fn state_findings(
+    read: Vec<Option<Finding<SourceHit>>>,
+    states: Option<usize>,
+) -> Vec<Finding<SourceHit>> {
+    let unread = states != Some(read.len());
+    read.into_iter()
+        .flatten()
+        .chain(unread.then_some(Finding::Open))
+        .collect()
 }
 
 /// What one model state gives for a source selection.
@@ -852,7 +871,7 @@ impl<'a> ResultRecords<'a> {
         stream: &str,
         derivation: &SketchDerivation,
     ) -> Result<Option<SolvedResults>, CodecError> {
-        if !derivation.projected || !PROJECTION_KINDS.contains(&derivation.kind) {
+        if !derivation.projects_onto_sketch_plane() {
             return Ok(None);
         }
         let Some(placement) = self
@@ -1424,7 +1443,8 @@ fn history_scopes_by_stream<'a>(
 
 /// For each distinct ASM history other than `primary_history_index`, collect the
 /// `(history_index, state_index)` of the latest history-bearing feature state
-/// strictly preceding `sketch_ordinal` in the same stream.
+/// strictly preceding `sketch_ordinal` in the same stream. The flag is false
+/// where one of these histories does not hold that state exactly once.
 fn preceding_sibling_history_state_indices(
     stream_entries: Option<&[HistoryScopeEntry<'_>]>,
     sketch_ordinal: u64,
@@ -1432,10 +1452,11 @@ fn preceding_sibling_history_state_indices(
     scope_histories: &HashMap<String, String>,
     histories_by_id: &HashMap<&str, usize>,
     histories: &[AsmHistory],
-) -> Vec<(usize, usize)> {
+) -> (Vec<(usize, usize)>, bool) {
     let Some(entries) = stream_entries else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
+    let mut known = true;
     let end = entries.partition_point(|entry| entry.ordinal < sketch_ordinal);
     let mut seen_histories = HashSet::new();
     if let Some(primary) = primary_history_index {
@@ -1460,15 +1481,12 @@ fn preceding_sibling_history_state_indices(
             .iter()
             .enumerate()
             .filter(|(_, state)| state.state_id == entry.state_id);
-        let Some((state_index, _)) = matches.next() else {
-            continue;
-        };
-        if matches.next().is_some() {
-            continue;
+        match (matches.next(), matches.next()) {
+            (Some((state_index, _)), None) => out.push((history_index, state_index)),
+            _ => known = false,
         }
-        out.push((history_index, state_index));
     }
-    out
+    (out, known)
 }
 
 #[derive(Clone, Copy)]
@@ -1480,7 +1498,24 @@ struct AuxLocatorContext<'a> {
     expected_scope_record_index: u32,
 }
 
-/// Return `Some(occurrence_records)` when every auxiliary record attached to a
+/// The occurrences that the compact locators of a source selection name.
+#[derive(Debug, PartialEq, Eq)]
+struct OccurrenceLocators {
+    occurrences: Vec<u32>,
+    /// Whether each locator names one occurrence.
+    complete: bool,
+}
+
+/// The solved results that can select a source: those of a selection whose
+/// locators each name one occurrence.
+fn placed_results(
+    results: Option<SolvedResults>,
+    locators: Option<&OccurrenceLocators>,
+) -> Option<SolvedResults> {
+    results.filter(|_| locators.is_some_and(|locators| locators.complete))
+}
+
+/// Return the occurrence records when every auxiliary record attached to a
 /// `2CA5A1CD` sketch derivation group is absent or parses as a compact
 /// (non-transform) `2E3AC990` v3 occurrence-path locator targeting
 /// `ctx.expected_scope_record_index`.
@@ -1498,9 +1533,12 @@ fn compact_aux_occurrence_records<'a>(
     auxiliary_records: &[crate::records::identity::Located<u32>],
     offsets_cache: &mut HashMap<&'a str, Option<Arc<IndexedRecordOffsets>>>,
     meta_types_cache: &mut HashMap<&'a str, Option<Vec<(String, u32)>>>,
-) -> Option<Vec<u32>> {
+) -> Option<OccurrenceLocators> {
     if auxiliary_records.is_empty() {
-        return Some(Vec::new());
+        return Some(OccurrenceLocators {
+            occurrences: Vec::new(),
+            complete: true,
+        });
     }
     let offsets = offsets_cache
         .entry(ctx.stream)
@@ -1518,7 +1556,8 @@ fn compact_aux_occurrence_records<'a>(
             )
         })
         .as_deref()?;
-    let mut occurrence_records = Vec::new();
+    let mut occurrences = Vec::new();
+    let mut complete = true;
     for record in auxiliary_records {
         let entity_ref = is_compact_derivation_locator(
             ctx.bytes,
@@ -1527,26 +1566,34 @@ fn compact_aux_occurrence_records<'a>(
             ctx.expected_scope_record_index,
             record.value,
         )?;
-        if let Some((start, end, version)) = unique_typed_frame_any_version(
+        let path = match unique_typed_frame_any_version(
             offsets,
             meta_types,
             ctx.bytes.len(),
             entity_ref,
             crate::xref::operation_pose::TYPE_GUID,
         ) {
-            if let Some(path) = crate::xref::operation_pose::path_record_indices_for_version(
-                version,
-                ctx.bytes.get(start..end)?,
-            ) {
-                if let [single] = path.as_slice() {
-                    if !occurrence_records.contains(single) {
-                        occurrence_records.push(*single);
-                    }
+            Some((start, end, version)) => {
+                crate::xref::operation_pose::path_record_indices_for_version(
+                    version,
+                    ctx.bytes.get(start..end)?,
+                )
+            }
+            None => None,
+        };
+        match path.as_deref() {
+            Some([single]) => {
+                if !occurrences.contains(single) {
+                    occurrences.push(*single);
                 }
             }
+            _ => complete = false,
         }
     }
-    Some(occurrence_records)
+    Some(OccurrenceLocators {
+        occurrences,
+        complete,
+    })
 }
 
 fn unique_typed_frame_any_version(
@@ -1675,6 +1722,7 @@ fn resolve_recipe_member<'a>(
         first_kind,
         recipes,
     } = member;
+    caches.search_exhausted = false;
     match first_kind {
         ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace => {
             let Some(result) = parse_face_operand(
@@ -1705,8 +1753,10 @@ fn resolve_recipe_member<'a>(
                 ))));
             }
             Ok(results.and_then(|results| {
+                let pick = face_from_results(results, &operand.recipe_references, topology, caches);
                 picked(
-                    face_from_results(results, &operand.recipe_references, topology, caches),
+                    pick,
+                    caches.search_exhausted,
                     SketchDerivationEntityKind::Face,
                 )
             }))
@@ -1739,8 +1789,10 @@ fn resolve_recipe_member<'a>(
                 ))));
             }
             Ok(results.and_then(|results| {
+                let pick = edge_from_results(results, &parsed.recipe_references, topology, caches);
                 picked(
-                    edge_from_results(results, &parsed.recipe_references, topology, caches),
+                    pick,
+                    caches.search_exhausted,
                     SketchDerivationEntityKind::Edge,
                 )
             }))
@@ -1789,12 +1841,15 @@ fn resolve_recipe_member<'a>(
     }
 }
 
-/// What the solved results give in one model state.
+/// What the solved results give in one model state. They settle nothing where
+/// the search for the entity that the recipe names is `exhausted`.
 fn picked(
     pick: ResultPick,
+    exhausted: bool,
     kind: SketchDerivationEntityKind,
 ) -> Option<Finding<(SketchDerivationEntityKind, i64)>> {
     match pick {
+        _ if exhausted => Some(Finding::Open),
         ResultPick::NoMatch => None,
         ResultPick::One(slot) => Some(Finding::Assumed((kind, slot))),
         ResultPick::Open => Some(Finding::Open),
@@ -1812,6 +1867,9 @@ pub(crate) struct SketchDerivationCaches<'a> {
     topology_queries: TopologyQueryCache<'a>,
     edge_traces: SnapshotCache<'a, AsmHistoricalTopology, EdgeTraces>,
     result_comparisons: WorkBudget,
+    /// Whether the search for the entity that a recipe names stopped at its
+    /// work limit.
+    search_exhausted: bool,
     live_faces: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     live_edges: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     live_vertices: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
@@ -1825,6 +1883,7 @@ impl Default for SketchDerivationCaches<'_> {
             topology_queries: TopologyQueryCache::default(),
             edge_traces: SnapshotCache::default(),
             result_comparisons: WorkBudget::new(MAX_RESULT_COMPARISONS),
+            search_exhausted: false,
             live_faces: None,
             live_edges: None,
             live_vertices: None,
@@ -1967,14 +2026,20 @@ pub(crate) fn resolve_face_source<'a>(
                 .resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
             {
                 Ok(resolved) => face = resolved,
-                Err(BudgetExhausted) => return Ok(None),
+                Err(BudgetExhausted) => {
+                    caches.search_exhausted = true;
+                    return Ok(None);
+                }
             }
         }
         if face.is_none() && operand.recipe_kind == ConstructionRecipeKind::BoundedFace {
             match index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
             {
                 Ok(resolved) => face = resolved,
-                Err(BudgetExhausted) => return Ok(None),
+                Err(BudgetExhausted) => {
+                    caches.search_exhausted = true;
+                    return Ok(None);
+                }
             }
         }
         if face.is_none() {
@@ -2048,11 +2113,10 @@ pub(crate) fn resolve_edge_source<'a>(
         .topology_queries
         .vertices
         .get(topology, VertexBoundaryIndex::new);
-    if let Ok(Some(structure)) = edge_recipe_structure_within(
-        ctx,
-        &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK),
-        recipe_program,
-    ) {
+    let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
+    let structure = edge_recipe_structure_within(ctx, &budget, recipe_program);
+    caches.search_exhausted |= budget.exhausted();
+    if let Ok(Some(structure)) = structure {
         let lanes = reference_lanes(references);
         if let Some(edge) = primary_reference_common_edge(&structure, |ordinal| {
             let lane = lanes.get(ordinal)?;
@@ -2472,6 +2536,14 @@ mod tests {
     /// another sketch, record 33 two lines, record 40 a point, and record 41 a
     /// point of another sketch.
     fn gives_results(derivation: &SketchDerivation, placements: &[DesignSketchPlacement]) -> bool {
+        solved(derivation, placements, &BTreeSet::new()).is_some()
+    }
+
+    fn solved(
+        derivation: &SketchDerivation,
+        placements: &[DesignSketchPlacement],
+        foot_origin: &BTreeSet<String>,
+    ) -> Option<SolvedResults> {
         let curves = [
             sketch_line(30, 5.0e-7),
             sketch_line(31, 4.0),
@@ -2485,7 +2557,6 @@ mod tests {
                 ..sketch_line(33, 0.0)
             },
         ];
-        let foot_origin = BTreeSet::new();
         let scope_histories = HashMap::new();
         let mut records = ResultRecords::new(&SourceResolutionInputs {
             scopes: &[],
@@ -2497,12 +2568,12 @@ mod tests {
             sketch_points: &[],
             sketch_curves: &curves,
             placements,
-            foot_origin: &foot_origin,
+            foot_origin,
             linear_tolerance: 1.0e-6,
         });
         records.points.insert((STREAM, 40), Some(42));
         records.points.insert((STREAM, 41), Some(43));
-        records.of(STREAM, derivation).unwrap().is_some()
+        records.of(STREAM, derivation).unwrap()
     }
 
     #[test]
@@ -2549,6 +2620,77 @@ mod tests {
             ..sketch_placement()
         };
         assert!(!gives_results(&derivation, &[sketch_placement(), second]));
+    }
+
+    #[test]
+    fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
+        use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+        let matrix = [
+            [1.0, 0.0, 0.0, 7.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let form = DesignSketchFrameForm::ScopeLegacy305(matrix.try_into().unwrap());
+        let placement = DesignSketchPlacement {
+            frame: DesignSketchFrame::new(0, form).unwrap(),
+            ..sketch_placement()
+        };
+        let foot = BTreeSet::from([placement.id.clone()]);
+        let placements = [placement];
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let topology = placed_box_corner();
+        let pick = |foot_origin: &BTreeSet<String>| {
+            let derivation = sketch_derivation(true, 1, &[Some(30)]);
+            let results = solved(&derivation, &placements, foot_origin).unwrap();
+            let mut caches = SketchDerivationCaches::default();
+            let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
+            resolve_edge_source(&ctx, &mut faces, &[], &topology, &mut caches).unwrap();
+            edge_from_results(&results, &faces, &topology, &mut caches)
+        };
+        assert_eq!(pick(&foot), ResultPick::One(100));
+        assert_eq!(pick(&BTreeSet::new()), ResultPick::NoMatch);
+    }
+
+    #[test]
+    fn a_state_that_is_not_read_leaves_an_assumed_source_open() {
+        let read = || vec![Some(Finding::Assumed(hit(10))), None];
+        assert_eq!(
+            choose_source(state_findings(read(), Some(2))),
+            SourceChoice::Assumed(hit(10))
+        );
+        for states in [Some(3), None] {
+            assert_eq!(
+                choose_source(state_findings(read(), states)),
+                SourceChoice::Native
+            );
+            assert_eq!(
+                choose_source(state_findings(vec![Some(Finding::Stated(hit(20)))], states)),
+                SourceChoice::Stated(hit(20))
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_stated_source_of_the_primary_state_ends_the_search() {
+        assert!(reads_siblings(None));
+        assert!(reads_siblings(Some(&Ok(None))));
+        assert!(reads_siblings(Some(&Ok(Some(Finding::Open)))));
+        assert!(reads_siblings(Some(&Ok(Some(Finding::Assumed(hit(10)))))));
+        assert!(!reads_siblings(Some(&Ok(Some(Finding::Stated(hit(10)))))));
+    }
+
+    #[test]
+    fn a_recipe_search_past_its_limit_leaves_the_source_open() {
+        let kind = SketchDerivationEntityKind::Face;
+        for pick in [ResultPick::One(10), ResultPick::NoMatch, ResultPick::Open] {
+            assert_eq!(picked(pick, true, kind), Some(Finding::Open));
+        }
+        assert_eq!(
+            picked(ResultPick::One(10), false, kind),
+            Some(Finding::Assumed((kind, 10)))
+        );
+        assert_eq!(picked(ResultPick::NoMatch, false, kind), None);
     }
 
     #[test]
@@ -2885,7 +3027,7 @@ mod tests {
                 state_id: 30,
             },
         ];
-        let siblings = preceding_sibling_history_state_indices(
+        let (siblings, known) = preceding_sibling_history_state_indices(
             Some(&entries),
             5,
             Some(0),
@@ -2905,6 +3047,25 @@ mod tests {
             })
             .collect();
         assert_eq!(summary, vec![("h_b", 20)]);
+        assert!(known);
+
+        // History h_b does not hold the state of this scope.
+        let absent = [HistoryScopeEntry {
+            ordinal: 3,
+            scope_id: "s3",
+            state_id: 99,
+        }];
+        assert_eq!(
+            preceding_sibling_history_state_indices(
+                Some(&absent),
+                5,
+                Some(0),
+                &scope_histories,
+                &histories_by_id,
+                &histories,
+            ),
+            (Vec::new(), false)
+        );
     }
 
     #[test]
@@ -2983,7 +3144,7 @@ mod tests {
         ];
         // When primary is absent, both preceding sibling histories are returned
         // (most recent first), so uniqueness check rejects ambiguous hits.
-        let siblings = preceding_sibling_history_state_indices(
+        let (siblings, _) = preceding_sibling_history_state_indices(
             Some(&entries),
             3,
             None,
@@ -3741,6 +3902,88 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// The locators of a selection whose one locator record has `len` bytes
+    /// and names an operation table with the occurrence path `path`.
+    fn locators(len: usize, path: Option<&[u32]>, auxiliary: &[u32]) -> Option<OccurrenceLocators> {
+        let types = vec![
+            (LOCATOR_TYPE_GUID.to_owned(), 3),
+            (crate::xref::operation_pose::TYPE_GUID.to_owned(), 4),
+        ];
+        let mut bytes = Vec::new();
+        write_header(&mut bytes, "256", 500);
+        bytes.extend_from_slice(&[0; 10]);
+        bytes.push(1);
+        bytes.extend_from_slice(&999_u64.to_le_bytes());
+        bytes.resize(len - 28, 0);
+        write_local_ref(&mut bytes, 200);
+        write_local_ref(&mut bytes, 777);
+        bytes.extend_from_slice(&[0; 6]);
+        assert_eq!(bytes.len(), len);
+        if let Some(path) = path {
+            let count = u32::try_from(path.len()).unwrap().to_le_bytes();
+            write_header(&mut bytes, "257", 999);
+            // The high half of the record index, an empty name, the zero run,
+            // and no dependency.
+            bytes.extend_from_slice(&[0; 18]);
+            bytes.extend_from_slice(&count);
+            for occurrence in path {
+                write_local_ref(&mut bytes, *occurrence);
+            }
+            bytes.push(2);
+            bytes.extend_from_slice(&count);
+            bytes.resize(bytes.len() + 4 * path.len(), 0);
+            write_local_ref(&mut bytes, 700);
+        }
+        let auxiliary = auxiliary
+            .iter()
+            .map(|record| crate::records::identity::Located {
+                value: *record,
+                offset: 0,
+            })
+            .collect::<Vec<_>>();
+        let index = Arc::new(IndexedRecordOffsets::build(&bytes));
+        crate::test_support::zip_fixture::with_scan(
+            include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d"),
+            |scan| {
+                compact_aux_occurrence_records(
+                    AuxLocatorContext {
+                        scan,
+                        entry_name: "",
+                        bytes: &bytes,
+                        stream: STREAM,
+                        expected_scope_record_index: 200,
+                    },
+                    &auxiliary,
+                    &mut HashMap::from([(STREAM, Some(index))]),
+                    &mut HashMap::from([(STREAM, Some(types))]),
+                )
+            },
+        )
+    }
+
+    #[test]
+    fn solved_results_need_one_occurrence_from_each_locator() {
+        let found = |occurrences: &[u32], complete| {
+            Some(OccurrenceLocators {
+                occurrences: occurrences.to_vec(),
+                complete,
+            })
+        };
+        for (len, path, auxiliary, expected, placed) in [
+            (62, None, &[][..], found(&[], true), true),
+            (62, Some(&[300][..]), &[500], found(&[300], true), true),
+            (62, Some(&[300, 301]), &[500], found(&[], false), false),
+            (62, None, &[500], found(&[], false), false),
+            // A locator with a transform.
+            (190, Some(&[300]), &[500], None, false),
+        ] {
+            let read = locators(len, path, auxiliary);
+            assert_eq!(read, expected, "{len} {path:?}");
+            let results = placed_results(Some(ground_results(&[ALONG_X])), read.as_ref());
+            assert_eq!(results.is_some(), placed, "{len} {path:?}");
+        }
     }
 
     #[test]

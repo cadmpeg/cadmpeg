@@ -6,7 +6,7 @@ use std::io::Cursor;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, Planar, SketchEntity};
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{Pick, Picks};
+use cadmpeg_ir::design::selection::{Picked, Picks};
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult, Exactness};
 
 use super::configuration_wire::replaced;
@@ -28,7 +28,7 @@ fn decode(bytes: &[u8]) -> DecodeResult {
 }
 
 /// The one pick of the source of a derived curve.
-fn pick(entity: &SketchEntity<Planar>) -> Option<&Pick> {
+fn pick(entity: &SketchEntity<Planar>) -> Option<&Picked> {
     let EntityDefinition::Defined { form, .. } = &entity.definition else {
         return None;
     };
@@ -88,13 +88,19 @@ fn assumed(decoded: &DecodeResult) -> usize {
     losses.iter().filter(|loss| loss.code == code).count()
 }
 
-/// The one position of `needle` after `start`.
+/// A length that holds the recipe member and ends before the next recipe.
+const MEMBER_SPAN: usize = 1024;
+
+/// The one position of `needle` in the recipe member at `start`.
 fn position(bytes: &[u8], start: usize, needle: &[u8]) -> usize {
-    start
-        + bytes[start..]
-            .windows(needle.len())
-            .position(|window| window == needle)
-            .unwrap()
+    let mut found = bytes[start..start + MEMBER_SPAN]
+        .windows(needle.len())
+        .enumerate()
+        .filter(|(_, window)| *window == needle)
+        .map(|(offset, _)| start + offset);
+    let position = found.next().unwrap();
+    assert_eq!(found.next(), None);
+    position
 }
 
 #[test]

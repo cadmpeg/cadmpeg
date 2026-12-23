@@ -1667,7 +1667,7 @@ impl<'a> OperandSlots<'a> {
                         (
                             native_stream(&derivation.id)?,
                             derivation.sketch_reference,
-                            assumed.source.member_record_index,
+                            derivation.source_reference,
                         ),
                         AssumedDerivationSlot {
                             derivation: &derivation.id,

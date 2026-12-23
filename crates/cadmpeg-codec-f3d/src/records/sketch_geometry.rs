@@ -1763,6 +1763,13 @@ pub(crate) struct SketchDerivation {
     pub(crate) assumed_source: Option<SketchDerivationAssumedSource>,
 }
 
+impl SketchDerivation {
+    /// Whether the record projects its source onto the sketch plane.
+    pub(crate) fn projects_onto_sketch_plane(&self) -> bool {
+        self.projected && matches!(self.kind, 1 | 3)
+    }
+}
+
 /// One persistent tensor-product surface owned by a spatial Fusion sketch.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(try_from = "SketchSurfaceWire")]
