@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    affine, assert_structure_given_up, codes, ctx, named_block, owned, prototype, reference,
-    synthetic_scan, tree, tree_with, unresolved, IDENTITY,
+    affine, assert_structure_given_up, codes, ctx, named_block, owned, project_of, projection_of,
+    prototype, reference, synthetic_scan, tree, tree_with, unresolved, IDENTITY,
 };
 use crate::assembly::project;
 use crate::loss::SldprtLossCode;
@@ -270,9 +270,7 @@ fn a_document_without_a_component_tree_states_the_exact_structure_loss() {
         Vec::new(),
     );
     let stream = crate::assembly::TREE_SECTION;
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = projection_of(&scan);
     assert_structure_given_up(
         &projection,
         "The assembly document has no readable `swXmlContents/COMPINSTANCETREE` section. No \
@@ -327,9 +325,7 @@ fn wrapped_section_names_are_the_tree_a_mate_list_and_an_embedded_document() {
         ],
         Vec::new(),
     );
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = projection_of(&scan);
     assert_eq!(projection.occurrences().len(), 5);
     let codes = codes(&projection);
     for code in [
@@ -352,9 +348,7 @@ fn a_document_with_different_trees_states_the_exact_structure_loss() {
         ],
         Vec::new(),
     );
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = projection_of(&scan);
     assert_structure_given_up(
         &projection,
         "The document holds different `swXmlContents/COMPINSTANCETREE` sections. No occurrence \
@@ -370,8 +364,7 @@ fn a_document_with_different_trees_states_the_exact_structure_loss() {
 #[test]
 fn a_repeated_model_identity_states_the_exact_structure_loss() {
     let models = r#"<swModel id="8" swFileRef="9"/>"#;
-    let projection =
-        project(&ctx(), &tree_with(&reference("4", "8", IDENTITY), models)).expect("project");
+    let projection = project_of(&reference("4", "8", IDENTITY), models);
     assert_structure_given_up(
         &projection,
         "The component tree repeats the `swModel` id `8`. No occurrence is transferred.",

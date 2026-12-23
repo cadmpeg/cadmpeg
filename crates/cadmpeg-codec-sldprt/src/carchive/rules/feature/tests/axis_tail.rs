@@ -4,8 +4,22 @@ use super::super::axis::axistail;
 use super::super::M12345;
 use crate::carchive::reader::{Reader, V};
 use crate::test_support::carchive::axis_tail;
+use crate::test_support::carchive::read_with;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
+
+/// Asserts that `axistail` at `start` of `bytes` reads `values` and stops at `end`.
+#[track_caller]
+pub(super) fn assert_axis_tail(bytes: &[u8], start: usize, values: [f64; 7], end: usize) {
+    read_with(bytes, None, |reader| {
+        reader.p = start;
+        assert_eq!(
+            axistail(reader).unwrap(),
+            V::List(values.map(V::from).to_vec())
+        );
+        assert_eq!(reader.p, end);
+    });
+}
 
 #[test]
 fn a_version_15000_axis_tail_holds_seven_f64_after_twenty_zero_bytes() {
@@ -41,15 +55,7 @@ fn an_axis_tail_ends_at_the_next_object_after_its_handle_block() {
     let end = bytes.len();
     bytes.extend(super::LIST);
     bytes.extend([0; 2]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, start, HashMap::new(), 0, None);
-    assert_eq!(
-        axistail(&mut reader).unwrap(),
-        V::List(values.map(V::from).to_vec())
-    );
-    assert_eq!(reader.p, end);
+    assert_axis_tail(&bytes, start, values, end);
 }
 
 #[test]
@@ -87,15 +93,7 @@ fn a_two_handle_axis_block_can_hold_eight_zero_bytes_after_its_version() {
     bytes.push(0);
     let end = bytes.len();
     bytes.extend([0xaa; 4]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    assert_eq!(
-        axistail(&mut reader).unwrap(),
-        V::List(values.map(V::from).to_vec())
-    );
-    assert_eq!(reader.p, end);
+    assert_axis_tail(&bytes, 0, values, end);
 }
 
 #[test]

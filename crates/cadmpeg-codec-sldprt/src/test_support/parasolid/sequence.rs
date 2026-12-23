@@ -240,6 +240,15 @@ pub(crate) fn topology_sequence_with_face(face: Option<(&[u8], &[F])>) -> (Vec<u
     (out, body_offset)
 }
 
+/// The fields of the node of `kind` with the attribute `attr`.
+pub(crate) fn node_fields(nodes: &mut [(u16, u16, Vec<F>)], kind: u16, attr: u16) -> &mut Vec<F> {
+    &mut nodes
+        .iter_mut()
+        .find(|node| (node.0, node.1) == (kind, attr))
+        .unwrap()
+        .2
+}
+
 /// The nodes of one body, region, and shell that hold FACE 5, which names
 /// no loop, on surface 20 of node `kind`: a plane (50), a sphere (53), or a
 /// torus (54).

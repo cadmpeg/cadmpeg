@@ -15,6 +15,7 @@ use crate::test_support::carchive::{
     sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
 };
 use crate::test_support::container::{make_block, outer_header, scan};
+use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
@@ -505,7 +506,7 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
         config_object_stream_declaring, macro_feature_depth_stream,
     };
     use crate::test_support::container::{make_block, outer_header};
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 
     let mut bytes = outer_header();
     bytes.extend(make_block(
@@ -519,12 +520,7 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
         &macro_feature_depth_stream(),
     ));
     let scan = scan(&bytes);
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 2,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(2);
     let arena = DecodeArena::new();
     let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let mut annotations = Annotations::default();
@@ -539,14 +535,9 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
 
 #[test]
 fn an_unconfirmed_map_keeps_a_walk_that_stopped_at_the_nesting_limit() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext};
     let bytes = crate::test_support::carchive::macro_feature_depth_stream();
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 1,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(1);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let known = std::collections::BTreeMap::from([

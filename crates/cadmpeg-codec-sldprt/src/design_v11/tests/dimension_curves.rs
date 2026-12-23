@@ -183,6 +183,12 @@ fn entry(key: &str, text: &str) -> String {
     format!("{} ({text})", entity(key).as_str())
 }
 
+/// Asserts that the circle note lists `key` with `text`.
+#[track_caller]
+fn assert_entry(message: &str, key: &str, text: &str) {
+    assert!(message.contains(&entry(key, text)), "{message}");
+}
+
 fn note(typed: &super::super::typed::Typed<'_>) -> String {
     let note = typed
         .dimension_circles
@@ -245,16 +251,14 @@ fn a_dimension_circle_centered_on_a_stored_circle_is_left_out_for_it() {
     assert!(!in_design(&ir, "built"));
     assert_eq!(dimensioned(&ir), entity("hole").as_str());
     let message = note(&typed);
-    assert!(
-        message.contains(&entry(
-            "built",
-            &format!(
-                "its center lies on {}, of its radius; left out; the dimension {DIAMETER} \
+    assert_entry(
+        &message,
+        "built",
+        &format!(
+            "its center lies on {}, of its radius; left out; the dimension {DIAMETER} \
                  names that curve",
-                entity("hole").as_str()
-            )
-        )),
-        "{message}"
+            entity("hole").as_str()
+        ),
     );
     assert_no_design_findings(&ir);
 }
@@ -294,12 +298,10 @@ fn a_dimension_circle_at_an_arc_end_names_the_arc_and_one_off_the_arc_stays() {
     assert_eq!(construction(&ir, "built"), Some(true));
     assert_eq!(dimensioned(&ir), entity("built").as_str());
     let message = note(&typed);
-    assert!(
-        message.contains(&entry(
-            "built",
-            "no face of the solid lies on it; construction"
-        )),
-        "{message}"
+    assert_entry(
+        &message,
+        "built",
+        "no face of the solid lies on it; construction",
     );
     assert_no_design_findings(&ir);
 }
@@ -398,12 +400,10 @@ fn a_dimension_circle_repeating_a_witnessed_one_is_construction() {
     assert_eq!(dimensioned(&ir), entity("built").as_str());
     assert_eq!(construction(&ir, "again"), Some(true));
     let message = note(&typed);
-    assert!(
-        message.contains(&entry(
-            "again",
-            &format!("it repeats {}; construction", entity("built").as_str())
-        )),
-        "{message}"
+    assert_entry(
+        &message,
+        "again",
+        &format!("it repeats {}; construction", entity("built").as_str()),
     );
     assert!(
         !message.contains(&format!("{} (", entity("built").as_str())),
@@ -422,16 +422,14 @@ fn a_dimension_circle_another_relation_names_stays_construction() {
     assert_eq!(construction(&ir, "built"), Some(true));
     assert_eq!(dimensioned(&ir), entity("built").as_str());
     let message = note(&typed);
-    assert!(
-        message.contains(&entry(
-            "built",
-            &format!(
-                "it repeats {}; construction; the relation {NATIVE} names it and does not move \
+    assert_entry(
+        &message,
+        "built",
+        &format!(
+            "it repeats {}; construction; the relation {NATIVE} names it and does not move \
                  to that curve",
-                entity("hole").as_str()
-            )
-        )),
-        "{message}"
+            entity("hole").as_str()
+        ),
     );
 }
 
@@ -468,16 +466,14 @@ fn a_native_distance_keeps_a_circle_centered_on_a_stored_curve() {
     assert_eq!(dimensioned(&ir), entity("built").as_str());
     assert!(relation_names(&ir, NATIVE_DISTANCE, "built"));
     let message = note(&typed);
-    assert!(
-        message.contains(&entry(
-            "built",
-            &format!(
-                "its center lies on {}, of its radius; construction; the relation \
+    assert_entry(
+        &message,
+        "built",
+        &format!(
+            "its center lies on {}, of its radius; construction; the relation \
                  {NATIVE_DISTANCE} names it and does not move to that curve",
-                entity("hole").as_str()
-            )
-        )),
-        "{message}"
+            entity("hole").as_str()
+        ),
     );
     assert_no_design_findings(&ir);
 }
@@ -540,16 +536,14 @@ fn a_dimension_circle_repeating_two_arcs_names_the_first() {
     assert!(!in_design(&ir, "built"));
     assert_eq!(dimensioned(&ir), entity("arc").as_str());
     let message = note(&typed);
-    assert!(
-        message.contains(&entry(
-            "built",
-            &format!(
-                "it repeats {}, the first of 2 such curves on one carrier; left out; the \
+    assert_entry(
+        &message,
+        "built",
+        &format!(
+            "it repeats {}, the first of 2 such curves on one carrier; left out; the \
                  dimension {DIAMETER} names that curve",
-                entity("arc").as_str()
-            )
-        )),
-        "{message}"
+            entity("arc").as_str()
+        ),
     );
 }
 

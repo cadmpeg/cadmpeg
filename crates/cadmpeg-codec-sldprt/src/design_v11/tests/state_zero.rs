@@ -63,12 +63,7 @@ pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::Length;
 
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let histories = &native.feature_histories;
     let mut nodes = crate::design_read::nodes::read(
         histories,
@@ -280,12 +275,7 @@ fn project_read_with_loss(
     read: &DesignRead,
     outside: &HashSet<SketchEntityId>,
 ) -> (Extrude, super::super::typed::Typed<'static>) {
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(ir);
     let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
     let definition = ir.design.scopes[0].definition.clone();
     let entries = super::super::parameters::Entries::new(

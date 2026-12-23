@@ -30,6 +30,7 @@ mod sketch_parabola;
 mod sweep_path_section;
 mod swift_nominal;
 
+use crate::test_support::cstring;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use cadmpeg_core::container::ContainerRole;
@@ -854,18 +855,6 @@ fn face_table_bytes() -> Vec<u8> {
     out
 }
 
-fn framed_reference(text: &str) -> Vec<u8> {
-    let units = text.encode_utf16().collect::<Vec<_>>();
-    let mut payload = vec![
-        0xff,
-        0xfe,
-        0xff,
-        u8::try_from(units.len()).expect("reference fits in one frame"),
-    ];
-    payload.extend(units.into_iter().flat_map(u16::to_le_bytes));
-    payload
-}
-
 fn reused_tag_block(tag: u16, triangles: u32, strips: u32) -> Vec<u8> {
     let mut block = Vec::new();
     block.extend(tag.to_le_bytes());
@@ -908,7 +897,7 @@ fn loss_codes(result: &EditableDecodeResult) -> Vec<&str> {
 
 #[test]
 fn reused_tag_conflict_withholds_the_persistent_join() {
-    let reference = framed_reference("moPlaneSurfIdRep_c,7,3,");
+    let reference = cstring("moPlaneSurfIdRep_c,7,3,");
     let baseline = decode(two_face_display_source(&[], &reference));
     let single = decode(two_face_display_source(
         &reused_tag_block(0x8001, 1, 1),

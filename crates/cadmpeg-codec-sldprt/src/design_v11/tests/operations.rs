@@ -315,12 +315,7 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
         br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
         &[("moHelix_c", "Coil", 9)],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let record = native.feature_histories[0]
         .features
         .iter()
@@ -378,12 +373,7 @@ fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
         br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
         &[("moHelix_c", "Coil", 9)],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let record = native.feature_histories[0]
         .features
         .iter()
@@ -475,12 +465,7 @@ fn a_fitted_conical_helix_states_its_taper_along_the_advance() {
             .as_bytes(),
             &[("moHelix_c", "Coil", 9)],
         );
-        let native = crate::test_support::native::load_under(
-            ir.native.namespace_any("sldprt").unwrap(),
-            cadmpeg_core::decode::ResourceLimits::default(),
-            ir.tolerances.linear,
-        )
-        .unwrap();
+        let native = crate::test_support::native::sldprt_native(&ir);
         let record = native.feature_histories[0]
             .features
             .iter()
@@ -630,12 +615,7 @@ fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
         br#"<Keywords Name="Part"><Feature Name="Draft1" id="9"/></Keywords>"#,
         &[("moDraft_c", "Draft1", 9)],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let record = &native.feature_histories[0].features[0];
     let path = |local_id| {
         vec![FeatureInputComponentPathEntry {
@@ -700,12 +680,7 @@ fn surface_cut_uses_the_target_and_tool_in_stored_order() {
         br#"<Keywords Name="Part"><Feature Name="Target" id="10"/><Feature Name="Tool" id="20"/><Feature Name="Cut" id="30"/></Keywords>"#,
         &[("moExtrusion_c", "Target", 10), ("moExtrusion_c", "Tool", 20), ("moSurfCut_c", "Cut", 30)],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let record = |name: &str| {
         native.feature_histories[0]
             .features
@@ -789,12 +764,7 @@ fn split_line_keeps_targets_from_distinct_producers() {
         br#"<Keywords Name="Part"><Feature Name="First" id="10"/><Feature Name="Second" id="20"/><Feature Name="Split" id="30"/></Keywords>"#,
         &[("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20), ("moPLine_c", "Split", 30)],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let record = |name: &str| {
         native.feature_histories[0]
             .features
@@ -866,12 +836,7 @@ fn native_surface_paths_order_their_named_producers_before_the_consumer() {
         br#"<Keywords Name="Part"><Feature Name="Plane" id="30"/><Feature Name="First" id="10"/><Feature Name="Second" id="20"/></Keywords>"#,
         &[("moPlanarSurface_c", "Plane", 30), ("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20)],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let record = |name: &str| {
         native.feature_histories[0]
             .features
@@ -991,12 +956,7 @@ fn a_sweep_of_a_generated_circle_joins_the_bodies_before_it() {
         br#"<Keywords Name="Part"><Extrusion Name="Boss1" Type="BossExtrude" id="8"/><Feature Name="Sweep1" id="9"/></Keywords>"#,
         &[("moExtrusion_c", "Boss1", 8), ("moSweep_c", "Sweep1", 9)],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut records = native.feature_histories[0].features.iter();
     let record = records.find(|record| record.name == "Sweep1").unwrap();
     for (radius, joined) in [(Some(4.0), false), (Some(4.0), true), (None, false)] {
@@ -1049,12 +1009,7 @@ fn the_bodies_of_a_combine_are_named_natively() {
         br#"<Keywords Name="Part"><Feature Name="Combine1" id="9"/></Keywords>"#,
         &[("moCombineBodies_c", "Combine1", 9)],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     let record = native.feature_histories[0].features[0].id.clone();
     let stored = CombineSelection {
@@ -1083,12 +1038,7 @@ fn combine_body_paths_keep_their_producers_and_local_identifiers() {
         br#"<Keywords Name="Part"><Feature Name="Target" id="42"/><Feature Name="Tool" id="43"/><Feature Name="Combine1" id="44"/></Keywords>"#,
         &[("moICE_c", "Target", 42), ("moICE_c", "Tool", 43), ("moCombineBodies_c", "Combine1", 44)],
     );
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let mut payload = vec![0; 200];
     for (marker, source, local) in [(12usize, 42u32, 6u32), (112, 43, 7)] {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
@@ -1172,12 +1122,7 @@ fn a_thin_class_or_kind_states_no_form_of_its_result() {
             r#"<Keywords Name="Part"><{tag} Name="Thin1" Type="{kind}" id="9"/></Keywords>"#
         );
         let ir = part_with_history(history.as_bytes(), &[(class, "Thin1", 9)]);
-        let native = crate::test_support::native::load_under(
-            ir.native.namespace_any("sldprt").unwrap(),
-            cadmpeg_core::decode::ResourceLimits::default(),
-            ir.tolerances.linear,
-        )
-        .unwrap();
+        let native = crate::test_support::native::sldprt_native(&ir);
         let (timeline, _, typed) = typed_timeline(&ir, &native);
         let feature = timeline_feature(&timeline, "Thin1");
         let output = match &feature.definition.operation {
@@ -1292,12 +1237,7 @@ fn a_rib_takes_the_one_sketch_it_owns() {
         ],
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let objects = objects(&native.feature_histories, &native.feature_input_lanes);
     let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
     let Operation::Sketch(sketch) = &timeline_feature(&timeline, "Sketch1").definition.operation
@@ -1426,12 +1366,7 @@ fn a_lane_sweep_path_does_not_claim_the_entire_sketch() {
         &[("moProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7), ("moSweep_c", "Sweep1", 9)],
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let history = &native.feature_histories[0];
     let source = history
         .features
@@ -1492,12 +1427,7 @@ fn a_configuration_sketch_without_its_lane_link_is_named() {
     read.sketches[0].configuration = Some("Config-unknown".into());
     read.sketches[0].native_ref = None;
     let sketch = read.sketches[0].id.clone();
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let objects = objects(&native.feature_histories, &native.feature_input_lanes);
     let (_, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
     let notes = typed.sketch_notes.notes();
@@ -1542,12 +1472,7 @@ fn loft_of(
         ],
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let record = |name: &str| {
         native.feature_histories[0]
             .features
@@ -1835,12 +1760,7 @@ fn scaled_about(
         r#"<Keywords Name="Part"><Feature Name="Edge1" id="9"{factors}{center}/></Keywords>"#
     );
     let ir = part_with_history(history.as_bytes(), &[("moScale_c", "Edge1", 9)]);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let (timeline, _entries, typed) = typed_timeline(&ir, &native);
     let feature = timeline_feature(&timeline, "Edge1");
     let Operation::TransformBodies(transform) = &feature.definition.operation else {
@@ -1967,12 +1887,7 @@ fn a_revolve_after_a_body_extrude_keeps_its_combine_unread() {
         br#"<Keywords Name="Part"><Extrusion Name="Boss" Type="BossExtrude" id="9"/><Revolve Name="Turn" Type="Revolve" id="10"/></Keywords>"#,
         &[("moExtrusion_c", "Boss", 9), ("moRevolution_c", "Turn", 10)],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let (timeline, _, typed) = typed_timeline(&ir, &native);
     let Operation::Extrude(extrude) = &timeline_feature(&timeline, "Boss").definition.operation
     else {

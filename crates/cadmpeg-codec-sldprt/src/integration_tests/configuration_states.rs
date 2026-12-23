@@ -53,12 +53,7 @@ fn ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a str> {
 fn configuration_read(
     ir: &cadmpeg_ir::CadIr,
 ) -> Vec<crate::design_read::configurations::Configuration> {
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(ir);
     let mut configurations =
         crate::design_read::configurations::read(&native.feature_histories).unwrap();
     let active = ir.design.scopes[0].active_configuration.as_ref().unwrap();

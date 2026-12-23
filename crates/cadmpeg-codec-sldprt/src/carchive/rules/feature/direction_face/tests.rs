@@ -2,8 +2,8 @@
 
 use super::face_plane_end;
 use crate::carchive::rules::feature::M12345;
-use crate::test_support::carchive::{declaration, put_f64s, put_u32, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::{declaration, put_f64s, put_u32};
 
 /// The face plane with frame flag `flag` and scale `scale`, then values and a named feature;
 /// returns the bytes and the offset of the named feature.
@@ -34,10 +34,9 @@ fn face_plane(flag: u8, scale: f64) -> (Vec<u8>, usize) {
 }
 
 fn end_of(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    face_plane_end(&reader_over(&ctx, bytes)).expect("search")
+    read_with(bytes, None, |reader| {
+        face_plane_end(reader).expect("search")
+    })
 }
 
 #[test]

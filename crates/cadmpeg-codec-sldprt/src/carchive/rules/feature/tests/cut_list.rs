@@ -6,6 +6,9 @@ use crate::carchive::rules::feature::{
     at_cut_list_tail, cut_item_lead, cut_item_lead_words, cut_item_properties, cut_list_sort_head,
     cut_list_tail_of_count, cutlistsort, solidfolder, CutItemLead,
 };
+use crate::test_support::carchive::read_whole;
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 
 /// A cut-list sort-options body of `words` u16 after its u32 `1`, then a declared `suObList`.
 fn sort_options(words: &[u16]) -> Vec<u8> {
@@ -18,12 +21,10 @@ fn sort_options(words: &[u16]) -> Vec<u8> {
 }
 
 fn read_sort_options(bytes: &[u8]) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    cutlistsort(&mut reader)?;
-    Ok(reader.p)
+    read_with(bytes, None, |reader| {
+        cutlistsort(reader)?;
+        Ok(reader.p)
+    })
 }
 
 #[test]
@@ -51,11 +52,7 @@ fn item_lead(zeros: usize, words: &[u32], after: usize) -> Vec<u8> {
 }
 
 fn item_lead_is_read(bytes: &[u8]) -> Result<bool, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    cut_item_lead(&reader, bytes.len())
+    read_with(bytes, None, |reader| cut_item_lead(reader, bytes.len()))
 }
 
 #[test]
@@ -79,11 +76,9 @@ fn a_cut_list_item_lead_holds_a_count_identifiers_three_words_and_u32_one() {
 }
 
 fn lead_words(bytes: &[u8]) -> bool {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    cut_item_lead_words(&reader, bytes.len())
+    read_with(bytes, None, |reader| {
+        cut_item_lead_words(reader, bytes.len())
+    })
 }
 
 #[test]
@@ -167,12 +162,10 @@ fn cut_item_with_properties(properties: u32) -> Vec<u8> {
 fn read_item_properties(bytes: &[u8]) -> (Result<CutItemLead, Stop>, usize) {
     let mut padded = bytes.to_vec();
     padded.extend([0; 64]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&padded, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &padded, 0, HashMap::new(), 0, None);
-    let result = cut_item_properties(&mut reader);
-    (result, reader.p)
+    read_with(&padded, None, |reader| {
+        let result = cut_item_properties(reader);
+        (result, reader.p)
+    })
 }
 
 /// A cut-list item whose lead is u32 `1` and `zeros` zero bytes alone, then `properties`
@@ -312,15 +305,13 @@ fn a_cut_list_tail_of_another_word_than_two_or_three_needs_no_object_after_it() 
 /// Reads a cut-list folder of a file of `version`: its read result, the offset it ended at and the
 /// layout assumptions it charged.
 fn read_cut_list_folder(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize, Vec<String>) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(version));
-    let result = cutlist(&mut reader).map(|_| ());
-    let end = reader.p;
-    let assumptions = reader.layout_assumptions.clone();
-    (result, end, assumptions)
+    read_with_classes(bytes, known, 2, Some(version), |reader| {
+        let result = cutlist(reader).map(|_| ());
+        let end = reader.p;
+        let assumptions = reader.layout_assumptions.clone();
+        (result, end, assumptions)
+    })
 }
 
 #[test]
@@ -376,13 +367,8 @@ fn a_solid_body_folder_reads_its_cut_list_sort_head_and_sort_options() {
         let mut bytes = solid_body_folder_feature();
         bytes.extend(sort_head(word, [0; 6], SORT_OPTIONS));
         bytes.extend([0; 10]);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-        let folder = solidfolder(&mut reader).expect("folder");
+        let folder = read_whole(&bytes, |reader| solidfolder(reader).expect("folder"));
         assert_eq!(folder.get("sort_word").as_int(), Some(i64::from(word)));
-        assert_eq!(reader.p, bytes.len());
     }
 }
 

@@ -1,43 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{codes, ctx, named_block, synthetic_scan, tree};
+use super::{codes, named_block, projection_of, synthetic_scan, tree};
+use crate::assembly::AssemblyProjection;
+use crate::container::Block;
 use crate::loss::SldprtLossCode;
+use crate::test_support::cstring;
+use cadmpeg_ir::report::loss::LossNote;
 
 /// A one-mate list: a coincident mate between the instances `Sub-1` and
 /// `Sub-2` of an assembly with another name.
 fn mate_list() -> Vec<u8> {
-    let framed = |text: &str| {
-        let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")];
-        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        bytes
-    };
     let mut bytes = vec![0xc8, 0, 0, 0, 1, 0, 0xff, 0xff, 1, 0, 16, 0];
     bytes.extend(b"moMateCoincident");
     bytes.extend([0x06, 0x80]);
-    bytes.extend(framed("Coincident1"));
+    bytes.extend(cstring("Coincident1"));
     let mut tail = [0; 163];
     tail[7] = 0x40;
     tail[8] = 30;
     bytes.extend(tail);
     bytes.extend([1, 0, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
-    bytes.extend(framed("Sub-1@Earlier"));
-    bytes.extend(framed("Sub-2@Earlier"));
+    bytes.extend(cstring("Sub-1@Earlier"));
+    bytes.extend(cstring("Sub-2@Earlier"));
     bytes
+}
+
+/// The projection of the assembly document that holds the component tree and `blocks`.
+fn tree_and<const N: usize>(blocks: [Block; N]) -> AssemblyProjection {
+    let tree = named_block(crate::assembly::TREE_SECTION, tree().into_bytes());
+    projection_of(&synthetic_scan(
+        std::iter::once(tree).chain(blocks).collect(),
+        Vec::new(),
+    ))
+}
+
+/// The losses of `losses` that have the code `code`.
+fn losses_of(losses: &[LossNote], code: SldprtLossCode) -> Vec<&LossNote> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .collect()
 }
 
 #[test]
 fn mate_records_are_native_records_that_name_root_occurrences() {
-    let scan = synthetic_scan(
-        vec![
-            named_block(crate::assembly::TREE_SECTION, tree().into_bytes()),
-            named_block("Contents/Config-0-MatesList", mate_list()),
-            named_block("Contents/Config-0-MatesList__ZLB", mate_list()),
-        ],
-        Vec::new(),
-    );
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = tree_and([
+        named_block("Contents/Config-0-MatesList", mate_list()),
+        named_block("Contents/Config-0-MatesList__ZLB", mate_list()),
+    ]);
     let [mate] = projection.mates() else {
         panic!("one mate record");
     };
@@ -64,16 +73,7 @@ fn mate_records_are_native_records_that_name_root_occurrences() {
 
 #[test]
 fn the_mates_of_a_list_that_is_not_walked_are_joint_features_that_name_their_components() {
-    let scan = synthetic_scan(
-        vec![
-            named_block(crate::assembly::TREE_SECTION, tree().into_bytes()),
-            named_block("Contents/Config-0-MatesList", mate_list()),
-        ],
-        Vec::new(),
-    );
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = tree_and([named_block("Contents/Config-0-MatesList", mate_list())]);
     let [joint] = projection.joints() else {
         panic!("one joint feature");
     };
@@ -104,16 +104,7 @@ fn a_read_dimension_flip_names_its_assumption() {
     let class = b"moMateDistanceDim_c";
     list.splice(10..28, [19, 0].into_iter().chain(*class));
     list.extend([1, 0, 1, 0, 3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
-    let scan = synthetic_scan(
-        vec![
-            named_block(crate::assembly::TREE_SECTION, tree().into_bytes()),
-            named_block("Contents/Config-0-MatesList", list),
-        ],
-        Vec::new(),
-    );
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = tree_and([named_block("Contents/Config-0-MatesList", list)]);
     assert_eq!(projection.mates()[0].dimension_flip, Some(false));
     assert!(codes(&projection).contains(
         &SldprtLossCode::AssemblyMateFlipAssumed
@@ -124,20 +115,11 @@ fn a_read_dimension_flip_names_its_assumption() {
 }
 
 /// The losses of a one-mate list whose mate record has class `class`.
-fn mate_class_losses(class: &str) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+fn mate_class_losses(class: &str) -> Vec<LossNote> {
     let mut list = mate_list();
     let length = u8::try_from(class.len()).expect("short class name");
     list.splice(10..28, [length, 0].into_iter().chain(class.bytes()));
-    let scan = synthetic_scan(
-        vec![
-            named_block(crate::assembly::TREE_SECTION, tree().into_bytes()),
-            named_block("Contents/Config-0-MatesList", list),
-        ],
-        Vec::new(),
-    );
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = tree_and([named_block("Contents/Config-0-MatesList", list)]);
     assert_eq!(projection.joints().len(), 1, "{class}");
     projection.losses().to_vec()
 }
@@ -149,11 +131,7 @@ fn a_limit_mate_charges_its_unread_bounds() {
         ("moMateLimitPlanarAngleDim_c", "angle limits"),
     ] {
         let losses = mate_class_losses(class);
-        let [loss] = losses
-            .iter()
-            .filter(|loss| loss.code == SldprtLossCode::AssemblyMateLimitsUnread.kind())
-            .collect::<Vec<_>>()[..]
-        else {
+        let [loss] = losses_of(&losses, SldprtLossCode::AssemblyMateLimitsUnread)[..] else {
             panic!("one limits loss for {class}");
         };
         assert!(
@@ -170,11 +148,7 @@ fn a_limit_mate_charges_its_unread_bounds() {
 #[test]
 fn a_width_mate_charges_its_assumed_reading() {
     let losses = mate_class_losses("moMateWidth");
-    let [loss] = losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::AssemblyMateReadingAssumed.kind())
-        .collect::<Vec<_>>()[..]
-    else {
+    let [loss] = losses_of(&losses, SldprtLossCode::AssemblyMateReadingAssumed)[..] else {
         panic!("one reading loss");
     };
     assert!(
@@ -190,11 +164,7 @@ fn a_width_mate_charges_its_assumed_reading() {
 #[test]
 fn a_gear_mate_charges_its_unread_ratio() {
     let losses = mate_class_losses("moMateGearDim_c");
-    let [loss] = losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::AssemblyMateValueUnread.kind())
-        .collect::<Vec<_>>()[..]
-    else {
+    let [loss] = losses_of(&losses, SldprtLossCode::AssemblyMateValueUnread)[..] else {
         panic!("one value loss");
     };
     assert!(
@@ -211,17 +181,10 @@ fn a_gear_mate_charges_its_unread_ratio() {
 fn a_further_differing_mate_list_of_one_configuration_is_reported() {
     let mut other = mate_list();
     other.push(0);
-    let scan = synthetic_scan(
-        vec![
-            named_block(crate::assembly::TREE_SECTION, tree().into_bytes()),
-            named_block("Contents/Config-0-MatesList", mate_list()),
-            named_block("Contents/Config-0-MatesList__ZLB", other),
-        ],
-        Vec::new(),
-    );
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = tree_and([
+        named_block("Contents/Config-0-MatesList", mate_list()),
+        named_block("Contents/Config-0-MatesList__ZLB", other),
+    ]);
     assert_eq!(projection.mates().len(), 1);
     assert!(codes(&projection).contains(
         &SldprtLossCode::AssemblyMateUnread
@@ -233,20 +196,13 @@ fn a_further_differing_mate_list_of_one_configuration_is_reported() {
 
 #[test]
 fn embedded_documents_and_mate_lists_are_reported_as_not_transferred() {
-    let scan = synthetic_scan(
-        vec![
-            named_block(crate::assembly::TREE_SECTION, tree().into_bytes()),
-            named_block("ImportedComp/Pin.SLDPRT", vec![0]),
-            named_block(
-                "Contents/Config-0-MatesList",
-                b"\0\0\0\0\0\0moMateCoincident".to_vec(),
-            ),
-        ],
-        Vec::new(),
-    );
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = tree_and([
+        named_block("ImportedComp/Pin.SLDPRT", vec![0]),
+        named_block(
+            "Contents/Config-0-MatesList",
+            b"\0\0\0\0\0\0moMateCoincident".to_vec(),
+        ),
+    ]);
     assert_eq!(projection.occurrences().len(), 5);
     let codes = codes(&projection);
     for code in [
@@ -259,16 +215,7 @@ fn embedded_documents_and_mate_lists_are_reported_as_not_transferred() {
 
 #[test]
 fn a_mate_list_without_a_mate_class_makes_an_assembly_without_a_mates_loss() {
-    let scan = synthetic_scan(
-        vec![
-            named_block(crate::assembly::TREE_SECTION, tree().into_bytes()),
-            named_block("contents\\config-0-mateslist", vec![0; 6]),
-        ],
-        Vec::new(),
-    );
-    let projection = crate::assembly::read(&ctx(), &scan)
-        .expect("read")
-        .expect("an assembly document");
+    let projection = tree_and([named_block("contents\\config-0-mateslist", vec![0; 6])]);
     assert!(!codes(&projection).contains(
         &SldprtLossCode::AssemblyMatesNotTransferred
             .kind()

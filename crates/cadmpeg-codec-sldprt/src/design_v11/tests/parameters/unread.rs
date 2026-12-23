@@ -11,12 +11,7 @@ fn an_added_ambiguous_cell_uses_its_proven_class_value() {
         br#"<Keywords><Feature Name="Pattern" Type="LPattern" id="7"/></Keywords>"#,
         &[],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut enriched = native.feature_histories.clone();
     enriched[0].features[0]
         .parameters
@@ -65,12 +60,7 @@ fn every_unread_added_parameter_is_named_in_a_loss() {
         br#"<Keywords><Feature Name="Pattern" Type="LPattern" id="7"/></Keywords>"#,
         &[],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut enriched = native.feature_histories.clone();
     for i in 0..19 {
         enriched[0].features[0].parameters.insert(
@@ -104,12 +94,7 @@ fn every_raw_valued_untyped_parameter_is_named_in_a_loss() {
         br#"<Keywords><Feature Name="Pattern" Type="LPattern" id="7"/></Keywords>"#,
         &[],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut enriched = native.feature_histories.clone();
     for i in 0..19 {
         enriched[0].features[0].parameters.insert(
@@ -157,12 +142,7 @@ fn every_untyped_dimension_is_named_in_a_loss() {
     }
     let xml = format!("<Keywords><Feature Name=\"Odd\" Type=\"CustomOperation\" id=\"7\">{dimensions}</Feature></Keywords>");
     let ir = part_with_history(xml.as_bytes(), &[]);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let decoded = Decoded {
         parameters: std::collections::HashMap::default(),
         classes: std::collections::HashMap::default(),

@@ -1,18 +1,13 @@
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
-
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::super::{core, linpatt};
 use crate::carchive::reader::{Reader, Res};
 use crate::test_support::sketch_records::linear_sketch_pattern;
 
 fn with_reader<T>(bytes: &[u8], version: u32, f: impl FnOnce(&mut Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, "sgLineHandle".into())]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 10, Some(version));
-    f(&mut reader)
+    read_with_classes(bytes, known, 10, Some(version), |reader| f(reader))
 }
 
 fn read_group(reader: &mut Reader<'_>) -> Res<usize> {

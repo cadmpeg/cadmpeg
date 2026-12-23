@@ -3,14 +3,18 @@
 
 use super::super::reader::{Reader, Stop};
 use super::super::Status;
-use super::{cstring, known, put_cstring, stream, walk_with, walk_with_known};
+use super::{known, stream, walk_with, walk_with_known};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{
     config_object_stream, inline_declaration, integer_parameter_body, name_body,
     named_feature_object, put_f64s, put_u32, reader_over, real_parameter_body,
     resolved_features_stream, toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT,
     NODE_NAME,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+use crate::test_support::recursion_depth_policy;
+use crate::test_support::{cstring, put_cstring};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -103,12 +107,7 @@ fn the_context_depth_limit_stops_nesting() {
     let mut object = vec![0x01, 0x80];
     object.extend(name_body());
     let bytes = stream(2, &object);
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 0,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(0);
     let walk = walk_with(&bytes, &policy);
     assert!(matches!(walk.status, Status::Stop(Stop::DepthLimit)));
 }
@@ -143,14 +142,12 @@ fn walk_version_prefers_the_declaration_then_the_offset_without_a_default() {
 #[test]
 fn short_reads_stop_at_the_end_and_slices_clip() {
     let bytes = [1_u8, 2, 3];
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    assert_eq!(reader.u32(), Err(Stop::End(0)));
-    assert!(matches!(reader.cstring(), Err(Stop::Bad(_))));
-    assert_eq!(reader.slice(1, 9), &bytes[1..]);
-    assert_eq!(reader.byte(3), Err(Stop::End(3)));
+    read_with(&bytes, None, |reader| {
+        assert_eq!(reader.u32(), Err(Stop::End(0)));
+        assert!(matches!(reader.cstring(), Err(Stop::Bad(_))));
+        assert_eq!(reader.slice(1, 9), &bytes[1..]);
+        assert_eq!(reader.byte(3), Err(Stop::End(3)));
+    });
 }
 
 #[test]
@@ -182,17 +179,15 @@ fn a_pointer_that_fills_no_object_names_the_pointer_position() {
         vec![0x05, 0x00],
         vec![0x00, 0x00],
     ] {
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-        assert!(
-            matches!(
-                reader.obj(None),
-                Err(Stop::Bad(ref message)) if message.ends_with("at +0")
-            ),
-            "{bytes:?}"
-        );
+        read_with(&bytes, None, |reader| {
+            assert!(
+                matches!(
+                    reader.obj(None),
+                    Err(Stop::Bad(ref message)) if message.ends_with("at +0")
+                ),
+                "{bytes:?}"
+            );
+        });
     }
 }
 
@@ -362,14 +357,12 @@ fn a_declared_blob_size_above_the_expansion_allowance_is_refused() {
             .to_le_bytes(),
     );
     bytes.extend_from_slice(&compressed);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    assert!(matches!(
-        super::super::rules::sketch::blob(&mut reader),
-        Err(Stop::Refused(_))
-    ));
+    read_with(&bytes, None, |reader| {
+        assert!(matches!(
+            super::super::rules::sketch::blob(reader),
+            Err(Stop::Refused(_))
+        ));
+    });
 }
 
 #[test]
@@ -382,37 +375,35 @@ fn a_restored_snapshot_rolls_back_the_map_counter_and_records() {
     );
     object.extend_from_slice(NODE_NAME.as_bytes());
     object.extend(name_body());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&object, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &object, 0, HashMap::new(), 0, None);
-    let snapshot = reader.snapshot();
-    assert!(reader.ptr(None).expect("inline declaration").is_obj());
-    assert_ne!(reader.counter, 0);
-    assert!(
-        reader.ends.is_empty(),
-        "only a profile-family object records its end"
-    );
-    reader
-        .open
-        .push((std::sync::Arc::from("moProfileFeature_c"), 0));
-    reader.ends.insert(0, reader.p);
-    reader
-        .profile_bodies
-        .push(super::super::reader::ProfileBody {
-            stream: 4,
-            owner: 0,
-        });
-    reader.restore(snapshot);
-    assert!(reader.open.is_empty());
-    assert!(reader.ends.is_empty());
-    assert!(reader.profile_bodies.is_empty());
-    assert_eq!(reader.counter, 0);
-    assert_eq!(reader.p, 0);
-    assert_eq!(reader.known.len(), 0);
-    assert_eq!(reader.objs.len(), 0);
-    assert_eq!(reader.parameters.len(), 0);
-    assert_eq!(reader.trace.len(), 0);
+    read_with(&object, None, |reader| {
+        let snapshot = reader.snapshot();
+        assert!(reader.ptr(None).expect("inline declaration").is_obj());
+        assert_ne!(reader.counter, 0);
+        assert!(
+            reader.ends.is_empty(),
+            "only a profile-family object records its end"
+        );
+        reader
+            .open
+            .push((std::sync::Arc::from("moProfileFeature_c"), 0));
+        reader.ends.insert(0, reader.p);
+        reader
+            .profile_bodies
+            .push(super::super::reader::ProfileBody {
+                stream: 4,
+                owner: 0,
+            });
+        reader.restore(snapshot);
+        assert!(reader.open.is_empty());
+        assert!(reader.ends.is_empty());
+        assert!(reader.profile_bodies.is_empty());
+        assert_eq!(reader.counter, 0);
+        assert_eq!(reader.p, 0);
+        assert_eq!(reader.known.len(), 0);
+        assert_eq!(reader.objs.len(), 0);
+        assert_eq!(reader.parameters.len(), 0);
+        assert_eq!(reader.trace.len(), 0);
+    });
 }
 
 #[test]
@@ -440,18 +431,16 @@ fn the_identity_rules_read_their_bodies() {
 
 #[test]
 fn the_sketch_handle_rule_reads_its_slot() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut body = Vec::new();
     body.extend_from_slice(&3_u16.to_le_bytes());
     body.extend_from_slice(&u32::MAX.to_le_bytes());
     body.extend_from_slice(&0_u32.to_le_bytes());
-    let mut reader = reader_over(&ctx, &body);
-    assert_eq!(
-        super::super::rules::sketch::handle(&mut reader),
-        Ok(super::super::reader::V::Int(3))
-    );
+    read_with(&body, None, |reader| {
+        assert_eq!(
+            super::super::rules::sketch::handle(reader),
+            Ok(super::super::reader::V::Int(3))
+        );
+    });
 }
 
 /// Runs the rule that dispatch selects for `class` over `body`, and returns the result and the
@@ -460,13 +449,11 @@ fn run_class_rule(
     class: &str,
     body: &[u8],
 ) -> (super::super::reader::Res<super::super::reader::V>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let rule = super::super::rules::rule(class).expect("the class has a rule");
-    let mut reader = reader_over(&ctx, body);
-    let result = rule(&mut reader);
-    (result, reader.p)
+    read_with(body, None, |reader| {
+        let result = rule(reader);
+        (result, reader.p)
+    })
 }
 
 /// A handle body: the u16 slot, the second word and the u32.
@@ -658,12 +645,10 @@ fn the_reference_rule_reads_an_empty_hop_list() {
     body.extend_from_slice(&MARKER);
     body.extend_from_slice(&0_u16.to_le_bytes());
     body.extend_from_slice(&[0; 8]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &body);
-    let value = super::super::rules::refs::ref_(&mut reader).expect("empty reference");
-    assert_eq!(value.get("cnt").as_int(), Some(0));
+    read_with(&body, None, |reader| {
+        let value = super::super::rules::refs::ref_(reader).expect("empty reference");
+        assert_eq!(value.get("cnt").as_int(), Some(0));
+    });
 }
 
 #[test]
@@ -698,12 +683,10 @@ fn region_bytes(count: &[u8]) -> Vec<u8> {
 }
 
 fn region_end(bytes: &[u8], version: Option<u32>) -> usize {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
-    super::super::rules::sketch::region(&mut reader).expect("region");
-    reader.p
+    read_with(bytes, version, |reader| {
+        super::super::rules::sketch::region(reader).expect("region");
+        reader.p
+    })
 }
 
 #[test]
@@ -728,11 +711,7 @@ fn a_region_below_11000_without_the_marker_keeps_two_u32() {
 }
 
 fn with_reader<T>(bytes: &[u8], f: impl FnOnce(&mut Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(10000));
-    f(&mut reader)
+    read_with(bytes, Some(10000), f)
 }
 
 #[test]
@@ -849,12 +828,10 @@ const FF_FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
 /// Whether `support` reads the face support at the start of `bytes` in a file of `version`, and
 /// where it stops.
 fn read_support(bytes: &[u8], version: Option<u32>) -> (bool, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
-    let read = super::super::rules::sketch::support(&mut reader, 1).is_ok();
-    (read, reader.p)
+    read_with(bytes, version, |reader| {
+        let read = super::super::rules::sketch::support(reader, 1).is_ok();
+        (read, reader.p)
+    })
 }
 
 #[test]
@@ -900,9 +877,6 @@ fn a_face_support_block_with_four_lead_zero_bytes_from_10000_or_another_frame_is
 
 #[test]
 fn a_handle_block_with_twelve_zero_bytes_after_its_version_ends_before_the_next_word() {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut bytes = vec![0; 4];
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&[0, 0]);
@@ -913,9 +887,10 @@ fn a_handle_block_with_twelve_zero_bytes_after_its_version_ends_before_the_next_
     put_u32(&mut bytes, 10_000);
     bytes.extend_from_slice(&[0; 12]);
     put_u32(&mut bytes, 1);
-    let mut reader = reader_over(&ctx, &bytes);
-    super::super::rules::sketch::cseh_tail(&mut reader, false).expect("short handle block");
-    assert_eq!(reader.p, start + 48);
+    read_with(&bytes, None, |reader| {
+        super::super::rules::sketch::cseh_tail(reader, false).expect("short handle block");
+        assert_eq!(reader.p, start + 48);
+    });
 }
 
 /// An old-form context component holding a `moNodeName_c` object in place.
@@ -926,13 +901,11 @@ fn old_context_component(word: u16) -> Vec<u8> {
 }
 
 fn read_context_component(bytes: &[u8], version: u32) -> (bool, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, std::sync::Arc::<str>::from(NODE_NAME))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(version));
-    let read = super::super::rules::ctx::contextcomp(&mut reader).is_ok();
-    (read, reader.p)
+    read_with_classes(bytes, known, 2, Some(version), |reader| {
+        let read = super::super::rules::ctx::contextcomp(reader).is_ok();
+        (read, reader.p)
+    })
 }
 
 #[test]
@@ -1694,12 +1667,7 @@ fn a_walk_that_tests_a_candidate_opening_count_reads_no_such_class() {
 #[test]
 fn an_archive_depth_stop_leaves_the_context_available() {
     let bytes = stream(2, &[0x01, 0x80]);
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 0,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(0);
     let arena = DecodeArena::new();
     let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let walk = super::super::walk_configuration(&ctx, &known(), &bytes, None, &[])
@@ -1714,12 +1682,7 @@ fn an_archive_depth_stop_leaves_the_context_available() {
 #[test]
 fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
     let bytes = crate::test_support::carchive::macro_feature_depth_stream();
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 2,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(2);
     let arena = DecodeArena::new();
     let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let classes = BTreeMap::from([
@@ -1748,15 +1711,10 @@ fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
 
 #[test]
 fn class_map_recovery_propagates_a_depth_stop() {
-    use cadmpeg_core::decode::{ResourceDimension, ResourceLimits};
+    use cadmpeg_core::decode::ResourceDimension;
     let config = inline_declaration("moPart_c");
     let resolved = stream(2, &[]);
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 0,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(0);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&config, &arena, &policy).unwrap();
     let result = super::super::configuration_map(&ctx, &config, &resolved, Some(17000));
@@ -1769,16 +1727,11 @@ fn class_map_recovery_propagates_a_depth_stop() {
 
 #[test]
 fn mate_prefix_recovery_propagates_a_depth_stop() {
-    use cadmpeg_core::decode::{ResourceDimension, ResourceLimits};
+    use cadmpeg_core::decode::ResourceDimension;
     let mut object = vec![1, 0x80];
     object.extend(name_body());
     let resolved = stream(2, &object);
-    let policy = DecodePolicy {
-        limits: ResourceLimits {
-            max_recursion_depth: 0,
-            ..ResourceLimits::desktop()
-        },
-    };
+    let policy = recursion_depth_policy(0);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&resolved, &arena, &policy).unwrap();
     let result = super::super::walk_mates(&ctx, &known(), &resolved, &[], Some(17000));

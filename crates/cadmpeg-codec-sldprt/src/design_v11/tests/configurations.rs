@@ -122,12 +122,7 @@ fn configurations_whose_active_one_does_not_resolve_are_named_in_a_note() {
     else {
         panic!("one note: {losses:#?}");
     };
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     for configuration in native
         .feature_histories
         .iter()
@@ -249,12 +244,7 @@ fn a_configuration_storing_the_active_configurations_values_states_no_override()
     let active = 0.012_345_666_666_666_7;
     let ir = with_configured_radius("12.34567mm", &[active, 0.05, active]);
     let radius = parameter_named(&ir, "D1");
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     assert!(native
         .feature_input_lanes
         .iter()
@@ -520,28 +510,16 @@ fn disjoint_lane_names_share_the_combined_parameter_identities() {
     );
 }
 
-/// A part whose configurations `Default` and `Long`, of which `active` is the
-/// active one, each end the extrude `Boss` in their own lane as `codes` state:
-/// `0` at its depth, `1` through all.
-fn with_configured_end(
+/// A part with the Keywords `keywords` whose configurations 0 and 1 hold the resolved features
+/// `lanes`, of which `active` is the active one.
+fn with_configured_lanes(
     active: &str,
-    codes: [u8; 2],
+    keywords: &[u8],
+    lanes: [Vec<u8>; 2],
 ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords Name="Bracket">
-            <Configuration Name="Default" SourceIndex="0"/>
-            <Configuration Name="Long" SourceIndex="1"/>
-            <Extrusion Name="Boss" Type="BossExtrude" id="7">
-                <Dimension Name="Depth">10mm</Dimension>
-            </Extrusion>
-        </Keywords>"#,
-    ));
-    for (lane, code) in codes.into_iter().enumerate() {
-        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 7)]);
-        payload.extend_from_slice(&end_spec(code));
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
+    for (lane, mut payload) in lanes.into_iter().enumerate() {
         payload.resize(payload.len() + 200, 0);
         source.extend(make_block(
             0x45,
@@ -551,6 +529,31 @@ fn with_configured_end(
     }
     source.extend(active_configuration(active));
     decoded(&source)
+}
+
+/// A part whose configurations `Default` and `Long`, of which `active` is the
+/// active one, each end the extrude `Boss` in their own lane as `codes` state:
+/// `0` at its depth, `1` through all.
+fn with_configured_end(
+    active: &str,
+    codes: [u8; 2],
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let lanes = codes.map(|code| {
+        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 7)]);
+        payload.extend_from_slice(&end_spec(code));
+        payload
+    });
+    with_configured_lanes(
+        active,
+        br#"<Keywords Name="Bracket">
+            <Configuration Name="Default" SourceIndex="0"/>
+            <Configuration Name="Long" SourceIndex="1"/>
+            <Extrusion Name="Boss" Type="BossExtrude" id="7">
+                <Dimension Name="Depth">10mm</Dimension>
+            </Extrusion>
+        </Keywords>"#,
+        lanes,
+    )
 }
 
 /// The end spec of an extrude in one direction, which ends as `code` states.
@@ -677,10 +680,16 @@ fn with_configured_form(
     active: &str,
     codes: [u32; 2],
 ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let lanes = codes.map(|code| {
+        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 6)]);
+        payload.extend_from_slice(&code.to_le_bytes());
+        payload.extend_from_slice(&[0; 4]);
+        payload.extend(resolved_feature_classes_with_ids(&[("moICE_c", "Cut", 7)]));
+        payload.extend_from_slice(&end_spec(0));
+        payload
+    });
+    with_configured_lanes(
+        active,
         br#"<Keywords Name="Bracket">
             <Configuration Name="Default" SourceIndex="0"/>
             <Configuration Name="Long" SourceIndex="1"/>
@@ -689,22 +698,8 @@ fn with_configured_form(
                 <Dimension Name="Depth">10mm</Dimension>
             </Extrusion>
         </Keywords>"#,
-    ));
-    for (lane, code) in codes.into_iter().enumerate() {
-        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 6)]);
-        payload.extend_from_slice(&code.to_le_bytes());
-        payload.extend_from_slice(&[0; 4]);
-        payload.extend(resolved_feature_classes_with_ids(&[("moICE_c", "Cut", 7)]));
-        payload.extend_from_slice(&end_spec(0));
-        payload.resize(payload.len() + 200, 0);
-        source.extend(make_block(
-            0x45,
-            &format!("Contents/Config-{lane}-ResolvedFeatures"),
-            &payload,
-        ));
-    }
-    source.extend(active_configuration(active));
-    decoded(&source)
+        lanes,
+    )
 }
 
 /// The operation of an `moICE_c` extrude whose active lane writes form code

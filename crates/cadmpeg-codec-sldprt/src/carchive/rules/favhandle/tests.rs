@@ -2,6 +2,8 @@
 
 use super::favhandle;
 use crate::carchive::reader::{Reader, Stop};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{
     favourite_handle_end_in, favourite_handle_head, flange_display, read_object,
     with_display_reader,
@@ -13,16 +15,7 @@ use std::collections::HashMap;
 /// set), `tail` zero bytes after its last `CString`, then `next`.
 fn bit7_handle(tail: usize, next: &[u8]) -> (Vec<u8>, usize) {
     const EMPTY: [u8; 4] = [0xff, 0xfe, 0xff, 0];
-    let mut bytes = vec![0; 206];
-    for _ in 0..4 {
-        bytes.extend(EMPTY);
-    }
-    bytes.extend([0; 92]);
-    bytes.extend(EMPTY);
-    bytes.extend(EMPTY);
-    bytes.extend([0; 12]);
-    bytes.extend(EMPTY);
-    bytes.extend([0; 40]);
+    let mut bytes = favourite_handle_head(40);
     bytes.extend(EMPTY);
     bytes.extend(0x0038_0096u32.to_le_bytes());
     bytes.extend([0; 50 + 52]);
@@ -36,12 +29,10 @@ fn bit7_handle(tail: usize, next: &[u8]) -> (Vec<u8>, usize) {
 
 /// The reader position after `favhandle` reads `bytes` at `version`.
 fn favhandle_end(bytes: &[u8], version: Option<u32>) -> usize {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
-    favhandle(&mut reader).expect("the handle reads");
-    reader.p
+    read_with(bytes, version, |reader| {
+        favhandle(reader).expect("the handle reads");
+        reader.p
+    })
 }
 
 #[test]
@@ -69,21 +60,10 @@ fn a_swversion_13000_bit_7_tail_is_14_bytes_before_an_object_at_14() {
     assert_eq!(favhandle_end(&bytes, Some(13000)), end);
 }
 
-/// A `moFavoriteHandle_c` body up to its tail: 206 bytes, four empty `CString` values, 92 bytes, two empty
-/// values, 12 bytes, an empty value, 40 bytes, `last` as the last value when it is `Some`, and a class
-/// declaration.
+/// A `moFavoriteHandle_c` body up to its tail: the head with a 40-byte block, `last` as the last
+/// value when it is `Some`, and a class declaration.
 fn favourite_handle(last: Option<&[u8]>) -> Vec<u8> {
-    let empty = [0xff, 0xfe, 0xff, 0x00];
-    let mut bytes = vec![0; 206];
-    for _ in 0..4 {
-        bytes.extend(empty);
-    }
-    bytes.extend([0; 92]);
-    bytes.extend(empty);
-    bytes.extend(empty);
-    bytes.extend([0; 12]);
-    bytes.extend(empty);
-    bytes.extend([0; 40]);
+    let mut bytes = favourite_handle_head(40);
     if let Some(last) = last {
         bytes.extend(last);
     }
@@ -188,21 +168,10 @@ fn a_favourite_handle_in_a_sketch_from_10000_keeps_its_40_byte_block() {
     }
 }
 
-/// The body of a favourite handle up to its flag word: 206 bytes, four empty `CString`s, 92 bytes, two empty
-/// `CString`s, 12 bytes, an empty `CString`, 40 bytes and an empty `CString`; then `flag`.
+/// The head of a favourite handle with a 40-byte block, an empty `CString` and `flag`.
 fn favourite_handle_with_flag(flag: u32) -> Vec<u8> {
-    let empty = [0xff, 0xfe, 0xff, 0x00];
-    let mut bytes = vec![0_u8; 206];
-    for _ in 0..4 {
-        bytes.extend(empty);
-    }
-    bytes.extend([0; 92]);
-    bytes.extend(empty);
-    bytes.extend(empty);
-    bytes.extend([0; 12]);
-    bytes.extend(empty);
-    bytes.extend([0; 40]);
-    bytes.extend(empty);
+    let mut bytes = favourite_handle_head(40);
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
     bytes.extend(flag.to_le_bytes());
     bytes
 }
@@ -533,17 +502,7 @@ fn the_forty_byte_tail_needs_swversion_9000_36_zero_bytes_and_an_object_in_the_s
 /// A favourite handle with empty strings and a flag word with bit 7 set, led by `lead` zero bytes.
 fn flagged_handle(lead: usize) -> Vec<u8> {
     let empty = [0xff, 0xfe, 0xff, 0x00];
-    let mut bytes = vec![0; 206];
-    for _ in 0..4 {
-        bytes.extend(empty);
-    }
-    bytes.extend([0; 92]);
-    for _ in 0..2 {
-        bytes.extend(empty);
-    }
-    bytes.extend([0; 12]);
-    bytes.extend(empty);
-    bytes.extend([0; 40]);
+    let mut bytes = favourite_handle_head(40);
     bytes.extend(empty);
     bytes.extend(vec![0; lead]);
     bytes.extend(0x0038_0086_u32.to_le_bytes());
@@ -557,14 +516,11 @@ fn flagged_handle(lead: usize) -> Vec<u8> {
 fn a_flag_word_with_bit_seven_ends_after_its_string_with_and_without_the_zero_lead() {
     for (version, lead) in [(19000, 0), (20000, 0), (20000, 4)] {
         let bytes = flagged_handle(lead);
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 2, Some(version));
+        read_with_classes(&bytes, HashMap::new(), 2, Some(version), |reader| {
+            favhandle(reader).unwrap();
 
-        favhandle(&mut reader).unwrap();
-
-        assert_eq!(reader.p, bytes.len(), "version {version}, lead {lead}");
+            assert_eq!(reader.p, bytes.len(), "version {version}, lead {lead}");
+        });
     }
 }
 

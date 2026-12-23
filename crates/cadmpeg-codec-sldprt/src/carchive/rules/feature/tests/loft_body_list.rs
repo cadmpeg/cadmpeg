@@ -1,6 +1,7 @@
 //! A loft's body head that lists bodies after its u32 `1`.
 
 use crate::carchive::rules::feature::loft::{body_list_head_at, head_bodies, BODY_LIST_HEAD_ZEROS};
+use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{inline_declaration, put_u32, reader_over};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -29,15 +30,13 @@ fn head() -> Vec<u8> {
 #[test]
 fn a_body_list_head_reads_its_bodies_and_the_selector_between_them() {
     let bytes = head();
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    assert!(body_list_head_at(&reader, 0));
-    reader.p = BODY_LIST_HEAD_ZEROS + 4;
-    let bodies = head_bodies(&mut reader).expect("bodies");
-    assert_eq!(bodies.as_list().map(<[_]>::len), Some(2));
-    assert_eq!(reader.p, bytes.len());
+    read_with(&bytes, None, |reader| {
+        assert!(body_list_head_at(reader, 0));
+        reader.p = BODY_LIST_HEAD_ZEROS + 4;
+        let bodies = head_bodies(reader).expect("bodies");
+        assert_eq!(bodies.as_list().map(<[_]>::len), Some(2));
+        assert_eq!(reader.p, bytes.len());
+    });
 }
 
 #[test]
