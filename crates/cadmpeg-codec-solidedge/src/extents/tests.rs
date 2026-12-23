@@ -1506,6 +1506,30 @@ fn a_curve_in_an_open_chain_follows_its_stored_travel() {
 }
 
 #[test]
+fn an_elliptical_arc_sets_the_walk_by_its_stored_travel() {
+    // The arc starts at (10, 0) mm, where the line ends.
+    let arc = [0.01, 0.01, 0.0, -0.01, 0.5, 0.0, FRAC_PI_2];
+    for (direction, side) in [(1, "right"), (0, "left")] {
+        let members = [
+            Member2d::EllipticalArc(arc, direction),
+            Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+        ];
+        let result = open_cut(200, &members, Slot::Double(1.0));
+        assert_eq!(open_side_of(&result).as_deref(), Some(side));
+    }
+}
+
+#[test]
+fn an_elliptical_arc_bounds_the_profile_side_of_the_axis() {
+    // Both ends of the arc lie on the axis, and the arc bulges to one side.
+    for (axis, sign) in [(-0.01, -1.0), (0.01, 1.0)] {
+        let arc = Member2d::EllipticalArc([0.0, 0.0, 0.0, axis, 0.5, 0.0, PI], 1);
+        let result = revolution_of(&[arc], 2.0, Slot::Double(FRAC_PI_2), [0.0; 3]);
+        assert!((sweep(revolve_of(&result)) - sign * FRAC_PI_2).abs() <= EPS_VALUE);
+    }
+}
+
+#[test]
 fn several_open_chains_of_one_cutout_profile_select_the_stored_side() {
     let chains = [
         Member2d::Line([0., 0., 0.01, 0.]),

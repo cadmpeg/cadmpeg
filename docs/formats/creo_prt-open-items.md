@@ -1099,8 +1099,14 @@ angle value differs only in the `dim_type` `21` dimension. A partial angle also
 leaves the internal-centerline axis path unresolved when the section holds no
 unique `u=0` line, and the full-turn carrier axis rule does not apply to it.
 
+A one-sided partial angle transfers its magnitude with an unread axis. The end
+cap of the generated solid fixes the rotation sense geometrically; no rule
+reads that sense yet.
+
 **Need.** Identify the direction state and the side-value and reference
-owners before constructing a partial angular interval. Missing values do not
+owners before constructing a directed partial angular interval. Save one
+270-degree revolve, flip its direction, and save it again; compare the two
+feature rows. Missing values do not
 imply zero, a partial turn, or a full turn. Preserve the complete raw choice
 vectors.
 

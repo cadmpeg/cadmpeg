@@ -651,6 +651,27 @@ which the arc runs from the start angle to the end angle: `1` from the local
 x axis towards the local y axis, `0` in the opposite sense. Any other value is
 read as `1` with `sketch.arc-direction-assumed`.
 
+A member of class `Elliptical Arc Object` is an arc of an ellipse, in an
+object of 71 bytes. Lengths are in the profile frame:
+
+| Offset | Field |
+| ---: | --- |
+| 10 | two `f64`: centre x and y |
+| 26 | two `f64`: x and y of the axis vector |
+| 42 | `f64` ratio of the other radius to the length of the axis vector |
+| 50 | `u8` direction, with the values of an arc |
+| 51 | `f64` start angle |
+| 59 | `f64` end angle |
+
+The length of the axis vector is one radius. An angle `t` gives the point
+centre + cos `t` · `a` + ratio · sin `t` · `b`, where `a` is the axis vector
+and `b` is `a` turned by 90 degrees from the local x axis towards the local y
+axis. The end angle agrees with this rule. The decoder reads the start angle
+with the same rule and charges `sketch.elliptical-arc-assumed` (DR-3807). When
+the ratio is more than `1`, the sketch states the other radius as the major
+one and turns both angles by 90 degrees. A zero axis vector or a ratio that is
+not positive makes the member unread with `sketch.unread`.
+
 A member of class `CLSID_JBspCurve2d` is a spline curve.
 The `u32` at object offset 18 is the pole count `n`.
 The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame.
@@ -946,9 +967,9 @@ rules give the side of an open profile:
   viewer. Value `2` selects the right.
 - The selected side is the material that a cutout removes and that a protrusion
   adds.
-- The same walk applies to lines, arcs and clamped splines. An arc travels from
-  its stored start angle to its stored end angle in its stored direction. A
-  clamped spline travels from its first pole to its last pole.
+- The same walk applies to lines, arcs, elliptical arcs and clamped splines. An
+  arc travels from its stored start angle to its stored end angle in its stored
+  direction. A clamped spline travels from its first pole to its last pole.
 
 The decoder states `solidedge:open-profile-side` as native text `left` or
 `right` relative to the first curve of the chain in the sketch, in the
@@ -1467,6 +1488,14 @@ object stores:
 | 106 | `u32` identifier of the `CLSID_JMPart` object with function `JMFastPatternFunction` |
 | 337 | `u32` identifier of the seed feature |
 
+An older group form stores both identifiers later. The decoder uses it when
+offset 107, and not offset 106, names the pattern part (§4.2):
+
+| Offset | Field |
+| ---: | --- |
+| 107 | `u32` identifier of the pattern part |
+| 339 | `u32` identifier of the seed feature |
+
 The profile of the `JMFastPatternFunction` object (§5.3) has one
 `CLSID_JPattern2d` member.
 
@@ -1481,6 +1510,13 @@ occurrence of the GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in it. With
 | `E` + 30 | `u32` second count |
 | `E` + 34 | `f64` first spacing, or the angle between instances |
 | `E` + 42 | `f64` second spacing |
+
+An older object of class `Rectangular Pattern Object` can store each of these
+fields 8 bytes earlier: the kind at `E` + 6, the counts at `E` + 18 and
+`E` + 22, and the spacings at `E` + 26 and `E` + 34. The decoder uses this form
+only when the word at `E` + 14 is not a pattern kind and the word at `E` + 6 is
+`2`. This class name does not state the kind: a circular pattern uses it too.
+The rectangular kind of the earlier form is not read. `feature.legacy-operands-assumed` applies.
 
 The `CLSID_JPattern2d` object references its sketch geometry by
 `u32` triples of `0x10`, `0x80000000` and an object identifier. A
@@ -3368,8 +3404,8 @@ direction of the first curve of the sketch. The value is the sheet thickness at
 offset 96.
 
 The decoder assumes that the member list of the profile (§5.1) gives the
-direction of a walk along the open chain of lines and arcs, and that value `1`
-is the left of the walk, with the profile normal towards the viewer, and value
+direction of a walk along the open chain of lines, arcs and elliptical arcs,
+and that value `1` is the left of the walk, with the profile normal towards the viewer, and value
 `2` the right (DR-4247). It assumes that the projection side does not change the
 thickness side. The start of the walk is read in this way:
 
@@ -3385,7 +3421,7 @@ read and the value is the thickness of the sheet-metal rule (§15.1). Without a
 rule, the value stays unstated with `sheet-metal.contour-flange-unread`.
 
 A closed or branched profile, separate chains, an unread member or a curve that
-is not a line or an arc leaves the side unstated with
+is not a line, an arc or an elliptical arc leaves the side unstated with
 `sheet-metal.contour-flange-unread`.
 
 The stored scalar fields also remain native options. Neutral
