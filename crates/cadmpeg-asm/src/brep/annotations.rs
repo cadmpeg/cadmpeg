@@ -336,31 +336,8 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
     Ok(())
 }
 
-pub(super) fn charge_annotation_records_dense(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    out: &mut AsmBrep,
-    records: &[impl AsRef<Record>],
-    inputs: &AnnotationDenseInputs<'_>,
-    id_cache: &mut IdCache,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let Some(count) = annotation_count_dense(
-        records,
-        inputs.view,
-        inputs.reach,
-        inputs.carriers,
-        inputs.format,
-    ) else {
-        emit_annotation_records_dense::<false>(ctx, out, records, inputs, id_cache)?;
-        out.annotation_records.clear();
-        return Ok(());
-    };
-    let bytes = cadmpeg_core::decode::u64_from_index(inputs.stream.len());
-    for _ in 0..count {
-        ctx.retain_bytes(bytes, "ASM annotation stream")?;
-    }
-    Ok(())
-}
-
+/// Keeps, in the order that [`emit_annotation_records_dense`] builds them,
+/// only the annotation records whose id names an unknown record of `out`.
 pub(super) fn emit_unknown_annotation_records_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
@@ -370,31 +347,18 @@ pub(super) fn emit_unknown_annotation_records_dense(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let AnnotationDenseInputs {
         view,
-        reach,
         carriers,
         stream,
         format,
         ..
     } = *inputs;
-    // Duplicate indices historically select the last record here.
-    let duplicates = view.has_duplicates.then(|| {
-        records
-            .iter()
-            .enumerate()
-            .map(|(pos, raw)| (view.indices[pos], raw.as_ref()))
-            .collect::<FastMap<_, _>>()
-    });
-    let lookup = |idx| match &duplicates {
-        Some(map) => map.get(&idx).copied(),
-        None => view.pos_of(idx).map(|pos| records[pos].as_ref()),
+    let lookup = |idx| view.pos_of(idx).map(|pos| records[pos].as_ref());
+    let sources = if view.has_duplicates {
+        None
+    } else {
+        unknown_sources(out, lookup, carriers, format)
     };
-    let sourced =
-        if let Some(count) = annotation_count_dense(records, view, reach, carriers, format) {
-            unknown_sources(out, lookup, carriers, format).map(|sources| (count, sources))
-        } else {
-            None
-        };
-    let Some((count, sources)) = sourced else {
+    let Some(sources) = sources else {
         let built = out.annotation_records.len();
         emit_annotation_records_dense::<false>(ctx, out, records, inputs, id_cache)?;
         let unknowns = out
@@ -409,16 +373,15 @@ pub(super) fn emit_unknown_annotation_records_dense(
         });
         return Ok(());
     };
-    let bytes = cadmpeg_core::decode::u64_from_index(stream.len());
-    for _ in 0..count {
-        ctx.retain_bytes(bytes, "ASM annotation stream")?;
-    }
     for (pos, raw) in records.iter().enumerate() {
-        let index = view.indices[pos];
-        if !sources.contains(&index) {
+        if !sources.contains(&view.indices[pos]) {
             continue;
         }
         let record = raw.as_ref();
+        ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(stream.len()),
+            "ASM annotation stream",
+        )?;
         out.annotation_records.push(AnnotationRecord {
             id: unknown_record_id(record, format)?.into(),
             stream: stream.to_owned(),
@@ -428,63 +391,6 @@ pub(super) fn emit_unknown_annotation_records_dense(
         });
     }
     Ok(())
-}
-
-fn annotation_count_dense(
-    records: &[impl AsRef<Record>],
-    view: &RecordTableView,
-    reach: &ReachableBits,
-    carriers: &Carriers,
-    format: IdFormat,
-) -> Option<usize> {
-    const ANN_MASK: u32 = R_EMITTED_ENTITY
-        | R_EMITTED_ATTR
-        | R_EMITTED_UNKNOWN
-        | R_EMITTED_PROC_SURF
-        | R_EMITTED_PROC_CURVE;
-    if view.has_duplicates {
-        return None;
-    }
-    let mut valid_kinds = 0_u32;
-    let mut other_heads: FastMap<&str, bool> = FastMap::default();
-    let mut count = 0_usize;
-    for (pos, raw) in records.iter().enumerate() {
-        let kind = view.kinds[pos];
-        if let Some(bit) = kind_bit(kind) {
-            if (valid_kinds & bit) == 0 {
-                if unknown_record_id(raw.as_ref(), format).is_err() {
-                    return None;
-                }
-                valid_kinds |= bit;
-            }
-        } else {
-            let record = raw.as_ref();
-            if !*other_heads
-                .entry(record.head())
-                .or_insert_with(|| unknown_record_id(record, format).is_ok())
-            {
-                return None;
-            }
-        }
-        count += u32_to_usize((reach.bits(pos) & ANN_MASK).count_ones());
-    }
-    let synthetic =
-        carriers.procedural_support_sources.len() + carriers.procedural_curve_child_sources.len();
-    if carriers
-        .procedural_support_sources
-        .iter()
-        .map(|(index, _)| index)
-        .chain(
-            carriers
-                .procedural_curve_child_sources
-                .iter()
-                .map(|(index, _)| index),
-        )
-        .any(|index| view.pos_of(*index).is_none())
-    {
-        return None;
-    }
-    Some(count + synthetic)
 }
 
 /// Emit annotation records mapping every emitted entity, attribute, unknown,
@@ -746,86 +652,6 @@ pub(super) fn emit_annotation_records<const DERIVED_ONLY: bool>(
     Ok(())
 }
 
-/// Charges what [`emit_annotation_records`] charges, in as many charges,
-/// and keeps no annotation record.
-#[cfg(test)]
-pub(super) fn charge_annotation_records(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    out: &mut AsmBrep,
-    records: &[impl AsRef<Record>],
-    by_index: &FastMap<i64, &Record>,
-    carriers: &Carriers,
-    stream: &str,
-    format: IdFormat,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let Some(count) = annotation_count(out, records, by_index, carriers, format) else {
-        emit_annotation_records::<false>(ctx, out, records, by_index, carriers, stream, format)?;
-        out.annotation_records.clear();
-        return Ok(());
-    };
-    let bytes = cadmpeg_core::decode::u64_from_index(stream.len());
-    for _ in 0..count {
-        ctx.retain_bytes(bytes, "ASM annotation stream")?;
-    }
-    Ok(())
-}
-
-/// Charges what [`emit_annotation_records`] charges, in as many charges, and
-/// keeps, in the order it builds them, only its annotation records whose id
-/// names an unknown record of `out`.
-#[cfg(test)]
-pub(super) fn emit_unknown_annotation_records(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    out: &mut AsmBrep,
-    records: &[impl AsRef<Record>],
-    by_index: &FastMap<i64, &Record>,
-    carriers: &Carriers,
-    stream: &str,
-    format: IdFormat,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let sourced = annotation_count(out, records, by_index, carriers, format).zip(unknown_sources(
-        out,
-        |idx| by_index.get(&idx).copied(),
-        carriers,
-        format,
-    ));
-    let Some((count, sources)) = sourced else {
-        let built = out.annotation_records.len();
-        emit_annotation_records::<false>(ctx, out, records, by_index, carriers, stream, format)?;
-        let unknowns = out
-            .unknowns
-            .iter()
-            .map(|unknown| unknown.id().as_str())
-            .collect::<FastSet<_>>();
-        let mut position = 0;
-        out.annotation_records.retain(|annotation| {
-            position += 1;
-            position <= built || unknowns.contains(annotation.id.as_str())
-        });
-        return Ok(());
-    };
-    let bytes = cadmpeg_core::decode::u64_from_index(stream.len());
-    for _ in 0..count {
-        ctx.retain_bytes(bytes, "ASM annotation stream")?;
-    }
-    for record in records.iter().map(AsRef::as_ref) {
-        let Ok(index) = i64::try_from(record.index) else {
-            continue;
-        };
-        if !sources.contains(&index) {
-            continue;
-        }
-        out.annotation_records.push(AnnotationRecord {
-            id: unknown_record_id(record, format)?.into(),
-            stream: stream.to_owned(),
-            offset: cadmpeg_core::decode::u64_from_index(record.offset),
-            tag: AnnotationTag::Record(record.name.clone()),
-            derived_fields: Vec::new(),
-        });
-    }
-    Ok(())
-}
-
 /// The indices of the records whose unknown-record id names an unknown record
 /// of `out`. `None` where an unknown record's id could equal the id of
 /// another annotation that [`emit_annotation_records`] builds, or where the
@@ -885,116 +711,6 @@ fn unknown_sources<'a>(
         sources.insert(index);
     }
     Some(sources)
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum CountKind {
-    Entity,
-    Attribute,
-    Unknown,
-    Procedural(AnnotationKind),
-}
-
-/// The number of records [`emit_annotation_records`] builds, read from the
-/// ids `out` holds. `None` where that decode can fail before it builds them
-/// all: a record head that is no identity component, a synthetic entity
-/// whose source record is missing, or two records with one index.
-#[cfg(test)]
-fn annotation_count(
-    out: &AsmBrep,
-    records: &[impl AsRef<Record>],
-    by_index: &FastMap<i64, &Record>,
-    carriers: &Carriers,
-    format: IdFormat,
-) -> Option<usize> {
-    if by_index.len() != records.len() {
-        return None;
-    }
-    let mut heads = FastMap::default();
-    for record in records.iter().map(AsRef::as_ref) {
-        if !*heads
-            .entry(record.head())
-            .or_insert_with(|| unknown_record_id(record, format).is_ok())
-        {
-            return None;
-        }
-    }
-    let synthetic =
-        carriers.procedural_support_sources.len() + carriers.procedural_curve_child_sources.len();
-    if carriers
-        .procedural_support_sources
-        .iter()
-        .map(|(index, _)| index)
-        .chain(
-            carriers
-                .procedural_curve_child_sources
-                .iter()
-                .map(|(index, _)| index),
-        )
-        .any(|index| !by_index.contains_key(index))
-    {
-        return None;
-    }
-    let prefixes = IdPrefixes::new(format)?;
-    let mut annotated = FastSet::default();
-    for entity_id in out
-        .bodies
-        .iter()
-        .map(|entity| entity.id.as_str())
-        .chain(out.regions.iter().map(|entity| entity.id.as_str()))
-        .chain(out.shells.iter().map(|entity| entity.id.as_str()))
-        .chain(out.faces.iter().map(|entity| entity.id.as_str()))
-        .chain(out.loops.iter().map(|entity| entity.id.as_str()))
-        .chain(out.coedges.iter().map(|entity| entity.id.as_str()))
-        .chain(out.edges.iter().map(|entity| entity.id.as_str()))
-        .chain(out.vertices.iter().map(|entity| entity.id.as_str()))
-        .chain(out.points.iter().map(|entity| entity.id.as_str()))
-        .chain(out.surfaces.iter().map(|entity| entity.id.as_str()))
-        .chain(out.curves.iter().map(|entity| entity.id.as_str()))
-        .chain(out.pcurves.iter().map(|entity| entity.id.as_str()))
-    {
-        if let Some(index) = prefixes.entity.index(entity_id) {
-            annotated.insert((CountKind::Entity, index));
-        }
-    }
-    for attribute_id in out.attributes.iter().map(|entry| entry.id.as_str()) {
-        if let Some(index) = prefixes.attribute.index(attribute_id) {
-            annotated.insert((CountKind::Attribute, index));
-        }
-    }
-    for unknown in &out.unknowns {
-        let Some((kind, index)) = prefixes.unknown(unknown.id().as_str()) else {
-            continue;
-        };
-        let head = by_index
-            .get(&index)
-            .map(|record| unknown_kind(record.head()));
-        if head == Some(kind) {
-            annotated.insert((CountKind::Unknown, index));
-        }
-    }
-    for procedural_id in out
-        .procedural_surfaces
-        .iter()
-        .map(|(_, entity)| entity.id.as_str())
-        .chain(
-            out.procedural_curves
-                .iter()
-                .map(|(_, entity)| entity.id.as_str()),
-        )
-    {
-        if let Some((kind, index)) = prefixes.procedural(procedural_id) {
-            annotated.insert((CountKind::Procedural(kind), index));
-        }
-    }
-    Some(
-        annotated
-            .iter()
-            .filter(|(_, index)| by_index.contains_key(index))
-            .count()
-            + synthetic,
-    )
 }
 
 /// The id kinds that [`emit_annotation_records`] mints for each record.
