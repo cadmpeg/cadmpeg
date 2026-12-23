@@ -4,12 +4,19 @@
 
 use cadmpeg_core::body_count::BodyEffect;
 use cadmpeg_ir::design::options::Targets;
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{effects_after_first, targets_of};
 use crate::features::{feature_id, Listed};
 use crate::loss::SolidEdgeLossCode;
+
+/// Whether `targets` names no body that the decoder read.
+fn unread(targets: &Targets) -> bool {
+    matches!(targets, Targets::Selected(selection)
+        if matches!(selection.picks, Picks::Unread) && selection.native.is_none())
+}
 
 /// State the one design body as the target of each active Boolean feature and
 /// hole that has no target yet. The caller has proved one design body in the
@@ -33,7 +40,7 @@ pub(crate) fn project(listed: &[Listed], ir: &mut CadIr, losses: &mut Vec<LossNo
             .iter_mut()
             .find(|feature| feature.id == feature_id(entry.object))
             .and_then(|feature| targets_of(&mut feature.definition.operation))
-            .filter(|targets| targets.is_none());
+            .filter(|targets| targets.as_ref().is_none_or(unread));
         if let Some(targets) = targets {
             *targets = Some(Targets::All);
             assumed += 1;
