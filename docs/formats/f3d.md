@@ -2641,7 +2641,17 @@ A suppressed edge-treatment scope resolves its recipes against the unique termin
 
 #### Captured component positions
 
-A Position scope has type GUID `8EE00B00-76BB-49AB-8C25-E837FEC5BDA5`, version 4 or 6. Its stored kind can be `Position` or `Posición`. The inline prefix starts with the eleven-byte indexed header in version 6, followed by eighteen zero bytes at offset 11 and a u32 row count at offset 29. Ordered rows start at offset 33. The count includes every row in source order; repeated targets remain separate rows. An empty row sequence has count zero.
+A Position scope has type GUID `8EE00B00-76BB-49AB-8C25-E837FEC5BDA5`, version 4, 5, or 6. Its stored kind can be `Position` or `Posición`. Its ordered-reference count can be zero. The prefix has these parts in this order:
+
+1. The eleven-byte indexed header, nine zero bytes, and a flag byte, `0` or `1`.
+2. A u32 zero, when the flag byte is `1` or the version is 6.
+3. A u32 joint count and the joints.
+4. A u32 row count and the rows. The count includes every row in source order; repeated targets remain separate rows. An empty row sequence has count zero.
+5. The Position suffix.
+
+A version-4 joint stores two references, a u32 that is 0 or 2, a u32 freedom count, and the freedoms. A version-5 joint stores the freedom count, the freedoms, the two references, and the u32. A freedom stores a u32 2, an f64, an optional reference, a u32 that is 2 when the reference is present and 1 when it is not, a u32 code, an f64, and byte 1. The references of a joint or a row can store an inline type GUID, and the first reference of a joint can name a record of a different document.
+
+The inline prefix starts with the eleven-byte indexed header in version 6. When the scope has no joints, eighteen zero bytes follow at offset 11, the u32 row count is at offset 29, and the rows start at offset 33.
 
 Each Position row starts with byte zero at offset 0, a marked same-segment reference at offset 1, and a matrix marker at offset 12. The reference stores marker 1, a u64 record index at offset 2, and a zero u16 at offset 10. The record index fits u32. Matrix marker 0 is followed by sixteen row-major finite f64 coefficients at offset 13; that row spans 141 bytes. Matrix marker 1 omits the coefficients; that row spans 13 bytes.
 
