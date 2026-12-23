@@ -2014,7 +2014,7 @@ parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs"
 [[record.gap]]
 offset = 0
 size = 57
-note = "The common Draft operation prefix precedes the auxiliary scalars."
+note = "The common Draft operation prefix precedes the auxiliary scalars. In a later form, u32 one precedes the fixed-edge marker, which is then at offset 78."
 
 [[record.field]]
 name = "first_scalar"

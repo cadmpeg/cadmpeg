@@ -217,6 +217,15 @@ Built through the Fusion API in Fusion `2704.1.53` for body selections of a remo
 | `Mirror1` across `YZ` origin plane | 2 | `1987.43363` | 16 |
 | `RemoveBody` of original body | 1 | `993.716815` | 8 |
 
+### Parting-line drafts
+
+Built through the Fusion API in Fusion `2706.1.17`. The face `x = 40 mm` of a `40 × 30 × 10 mm` block holds a Sketch line from `(40, 0, 4)` to `(40, 30, 6) mm`. A Draft of this face takes the line as its parting line and the bottom face as its plane.
+
+| File | Parting line and angles | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `draft_fixed_parting_line.f3d` | Fixed, `5°` on one side and `8°` on the other | `11913.35` | 7 |
+| `draft_moving_parting_line.f3d` | Moving, `5°` above the line | `12065.62` | 7 |
+
 ### Shells
 
 Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `Shell` (DR-3805). A `40 × 30 × 20 mm` box (`24000 mm³`, 6 faces) is shelled with a `2 mm` inside wall. Every fixture yields `1 body`.

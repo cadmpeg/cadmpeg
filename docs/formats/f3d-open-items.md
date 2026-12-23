@@ -4865,13 +4865,13 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 ### DR-812. Draft parting controls
 
-**Question.** How do anchor kinds `2` and `3`, their mode word, the auxiliary scalars, and the boundary flag define fixed and moving parting-line Drafts?
+**Question.** On which side of a fixed parting line does each angle of a Draft act, which mode does a moving parting line store, and what do the auxiliary scalars, the boundary flag, and the u32 one before the fixed-edge marker of the later form control?
 
-**Known.** These prefixes name the angle owners, drafted-face group, pull group, tool group, and an optional fixed-edge group. The public Draft tool reference defines fixed and moving parting lines, fixed-line side modes, moving-line angle directions, and fixed edges. Both stored angle lanes can be equal while the mode word differs. The file-backed legacy layout has anchor kind `2`, mode `1`, a zero second angle, and an absent fixed-edge reference. The reading for other parting controls follows the group roles and target types. Synthetic cases exercise mode `2`, including kind `3` with a nonzero second angle and a present fixed-edge reference.
+**Known.** `f3d.md` §3.1 "Draft anchor kinds `2` and `3` have a parting prefix" gives the prefix, the two kinds, the direction of a moving parting line, and the modes of a fixed one. The prefix names the angle owners, drafted-face group, pull group, tool group, and an optional fixed-edge group. The file-backed legacy layout has anchor kind `2`, mode `1`, a zero second angle, and an absent fixed-edge reference. A fixed parting line of mode `1` drafts one side of the line and keeps the other.
 
-**Need.** Controlled changes of each parting-line option with independently identified signed angles, tool curves, and fixed edges.
+**Need.** A Draft about a fixed parting line with two unequal angles whose sides are identified by the angles of the resulting faces, a Draft about a moving parting line with fixed edges, and controlled changes of the auxiliary scalars and the boundary flag.
 
-**Note.** The decoder reads both explicit parting-control anchor kinds (`2` and `3`) and the legacy two-anchor-group layout as parting-line Drafts and reports `feature.draft-parting-controls-partial`. It transfers the first angle, drafted-face selection, native tool selection, and resolved pull. The native construction retains both angles, all control values, and the fixed-edge reference.
+**Note.** The decoder reads both explicit parting-control anchor kinds (`2` and `3`) and the legacy two-anchor-group layout as parting-line Drafts and reports `feature.draft-parting-controls-partial`. It transfers the drafted-face selection, native tool selection, and resolved pull. For a fixed parting line it transfers the angle or angles of the mode, and for a moving one the first angle. The native construction retains both angles, all control values, and the fixed-edge reference.
 
 ### DR-811. Partial Draft anchor construction
 
