@@ -33,13 +33,16 @@ pub(super) fn state(
     };
     let settled = settles_target_words(prologue, source.scope.has_typed_references());
     let mut assumed = Vec::new();
-    for (side, limit, word) in [("first", end, words.first), ("second", start, words.second)] {
+    for (side, limit, word, known) in [
+        ("first", end, words.first, &[NEAREST, FARTHEST][..]),
+        ("second", start, words.second, &[NEAREST][..]),
+    ] {
         let (Limit::ToGeometry { target, far, .. }, Some(word)) = (&mut **limit, word) else {
             continue;
         };
         let farthest = word == FARTHEST;
         *far = Some(Dimension::Literal(farthest));
-        let stated = settled && matches!(word, NEAREST | FARTHEST);
+        let stated = settled && known.contains(&word);
         if !stated && !is_one_plane(target) {
             let place = if farthest { "farthest" } else { "nearest" };
             assumed.push(format!(

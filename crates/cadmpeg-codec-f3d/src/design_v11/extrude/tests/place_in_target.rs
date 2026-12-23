@@ -42,12 +42,15 @@ fn the_target_word_selects_the_nearest_or_the_farthest_place() {
 
 #[test]
 fn each_side_has_its_own_place() {
-    let targets = [end(1, 120, 121), end(2, 130, 131)];
-    let document = document(to(DesignExtrudeExtent::TwoSidedToFaces)).groups(targets);
-    let stated = worded(document, Some(1), Some(2));
-    let (start, end) = limits(&stated);
-    assert_eq!((far(start), far(end)), (Some(true), Some(false)));
-    assert!(!charged(&stated, ASSUMED));
+    for (first, second, assumed) in [(1, 1, false), (2, 1, false), (1, 2, true)] {
+        let targets = [end(1, 120, 121), end(2, 130, 131)];
+        let document = document(to(DesignExtrudeExtent::TwoSidedToFaces)).groups(targets);
+        let stated = worded(document, Some(first), Some(second));
+        let (start, end) = limits(&stated);
+        assert_eq!(far(start), Some(second == 2));
+        assert_eq!(far(end), Some(first == 2));
+        assert_eq!(charged(&stated, ASSUMED), assumed, "{first} {second}");
+    }
 }
 
 #[test]
