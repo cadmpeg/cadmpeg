@@ -33,7 +33,7 @@ pub(crate) fn bind_body_operands(
     naming_spaces: &[DesignComponentNamingSpace],
     histories: &[AsmHistory],
 ) -> Result<Vec<(usize, LossNote)>, cadmpeg_core::CodecError> {
-    let mut losses = inferred_history_losses(operands, scopes, histories);
+    let mut losses = inferred_history_losses(operands, recipes, scopes, histories);
     losses.extend(bind_body_recipe_operand_history_candidates(
         operands,
         recipes,

@@ -147,7 +147,7 @@ fn held_scopes(
             prefix,
             features,
             &[],
-            &HashMap::default(),
+            (&HashMap::default(), &HashMap::default()),
             &mut projected,
             &mut Vec::new(),
         )

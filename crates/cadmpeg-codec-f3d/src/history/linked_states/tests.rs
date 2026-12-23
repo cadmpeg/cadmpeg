@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{inferred_history_losses, operand_brep_history_state_pair};
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{
+    AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
+};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::identity::RecordedValue;
+use crate::records::recipes::{
+    ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
+    ConstructionRecipeSelector,
+};
 use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
@@ -31,13 +38,28 @@ fn state(history: &str, state_id: i64, previous_state_id: Option<i64>) -> State 
 
 /// A history of the BREP blob `source` that stores the state pair `2 -> 9`.
 fn history(source: &str) -> AsmHistory {
+    linked_history(source, &[])
+}
+
+/// The history of `source` whose states store the body links `links`.
+fn linked_history(source: &str, links: &[AsmHistoricalBodyDesignLink]) -> AsmHistory {
     let id = format!("f3d:asset/Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
     crate::test_support::history::history(
         id.clone(),
         0,
         None,
         false,
-        vec![state(&id, 9, Some(2)), state(&id, 2, None)],
+        [(9, Some(2)), (2, None)]
+            .map(|(state_id, previous)| {
+                let mut state = state(&id, state_id, previous);
+                state.1 = Some(AsmHistoricalTopology {
+                    bodies: links.iter().map(|link| link.body).collect(),
+                    body_design_links: links.to_vec().into(),
+                    ..AsmHistoricalTopology::default()
+                });
+                state
+            })
+            .into(),
     )
 }
 
@@ -87,6 +109,17 @@ fn operand(faces: &[&str]) -> DesignBodyRecipeOperand {
     .unwrap()
 }
 
+/// The scope that owns the state pair `2 -> 9`.
+fn scope() -> DesignParameterScope {
+    history_scope(
+        &format!("{STREAM}:design-parameter-scope#100"),
+        DesignFeatureKind::ReverseNormal,
+        100,
+        Some(9),
+        Some(2),
+    )
+}
+
 #[test]
 fn a_shared_state_pair_binds_to_the_history_whose_brep_holds_the_operand_faces() {
     let histories = [history("first"), history("second")];
@@ -116,15 +149,9 @@ fn a_shared_state_pair_binds_to_the_history_whose_brep_holds_the_operand_faces()
 #[test]
 fn an_operand_charges_the_inferred_history_only_when_several_histories_hold_its_pair() {
     let operands = [operand(&["f3d:brep/second.smbh/brep:entity#1"])];
-    let scopes = [history_scope(
-        &format!("{STREAM}:design-parameter-scope#100"),
-        DesignFeatureKind::ReverseNormal,
-        100,
-        Some(9),
-        Some(2),
-    )];
+    let scopes = [scope()];
     let shared = [history("first"), history("second")];
-    let losses = inferred_history_losses(&operands, &scopes, &shared);
+    let losses = inferred_history_losses(&operands, &[], &scopes, &shared);
     let [(0, loss)] = losses.as_slice() else {
         panic!("expected one loss, got {losses:?}");
     };
@@ -133,7 +160,51 @@ fn an_operand_charges_the_inferred_history_only_when_several_histories_hold_its_
         F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind()
     );
     assert!(loss.message.contains(&shared[1].id), "{}", loss.message);
-    assert!(inferred_history_losses(&operands, &scopes, &shared[1..]).is_empty());
+    assert!(inferred_history_losses(&operands, &[], &scopes, &shared[1..]).is_empty());
     let unmatched = [operand(&["f3d:brep/third.smbh/brep:entity#1"])];
-    assert!(inferred_history_losses(&unmatched, &scopes, &shared).is_empty());
+    assert!(inferred_history_losses(&unmatched, &[], &scopes, &shared).is_empty());
+}
+
+#[test]
+fn a_body_link_in_the_history_of_the_candidate_faces_proves_that_history() {
+    let operands = [operand(&["f3d:brep/second.smbh/brep:entity#1"])];
+    let scopes = [scope()];
+    let recipe = ConstructionRecipe {
+        id: format!("{STREAM}:construction-recipe#1"),
+        byte_offset: 0,
+        kind: ConstructionRecipeKind::Body,
+        design: Some(ConstructionRecipeDesign {
+            id: RecordedValue {
+                value: "2036".into(),
+                offset: 0,
+            },
+            selector: Some(ConstructionRecipeSelector {
+                value: 8,
+                byte_offset: 0,
+            }),
+        }),
+        recipe_index: 0,
+        record_index: None,
+    };
+    let link = |length_assumed| {
+        vec![AsmHistoricalBodyDesignLink {
+            body: 7,
+            design_id: "2036".into(),
+            design_reference: 8,
+            length_assumed,
+        }]
+    };
+    let charged = |first: &[_], second: &[_]| {
+        let histories = [
+            linked_history("first", first),
+            linked_history("second", second),
+        ];
+        let recipes = std::slice::from_ref(&recipe);
+        !inferred_history_losses(&operands, recipes, &scopes, &histories).is_empty()
+    };
+    assert!(!charged(&[], &link(false)));
+    // The link names a body of the other history, or of both of them.
+    assert!(charged(&link(false), &[]));
+    assert!(charged(&link(false), &link(false)));
+    assert!(charged(&[], &link(true)));
 }

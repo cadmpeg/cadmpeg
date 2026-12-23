@@ -22,6 +22,7 @@ fn assert_member_history_binds(blob: &'static str, history: &str) {
         previous: Some(3),
         flags: None,
         history: Some(history),
+        linked: &[],
     };
     assert_eq!(bind(&histories, &tail, 5), bound(1, 5, Some(3)));
 }

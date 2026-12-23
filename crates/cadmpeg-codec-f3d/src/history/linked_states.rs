@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History lookup for the linked scopes of one timeline item.
 
+use super::body_recipe_operands::{recipes_by_id, LastBodyLinks};
 use crate::history_records::{AsmDeltaState, AsmHistory};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::recipes::ConstructionRecipe;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -46,12 +48,16 @@ pub(super) fn operand_brep_history_state_pair<'a>(
 }
 
 /// One loss for each body-recipe operand whose history the BREP of its
-/// candidate faces selects, with the position of the operand.
+/// candidate faces selects, with the position of the operand. An operand whose
+/// recipe names the last link of one body in that same history has no loss.
 pub(crate) fn inferred_history_losses(
     operands: &[DesignBodyRecipeOperand],
+    recipes: &[ConstructionRecipe],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
 ) -> Vec<(usize, LossNote)> {
+    let recipes = recipes_by_id(recipes);
+    let links = std::cell::OnceCell::new();
     operands
         .iter()
         .enumerate()
@@ -60,7 +66,15 @@ pub(crate) fn inferred_history_losses(
                 super::body_recipe_operands::body_recipe_operand_history_pair(
                     operand, scopes, histories,
                 )?;
-            inferred.then(|| {
+            let linked = || {
+                links
+                    .get_or_init(|| LastBodyLinks::new(histories))
+                    .select(operand, &recipes)
+                    .is_some_and(|link| {
+                        !link.length_assumed && histories[link.history].id == history.id
+                    })
+            };
+            (inferred && !linked()).then(|| {
                 let loss = F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
                     "body-recipe operand {}: its state pair {} -> {} occurs in several histories; it reads {}, whose BREP holds every candidate face of the operand.",
                     operand.id, previous.state_id, state.state_id, history.id
