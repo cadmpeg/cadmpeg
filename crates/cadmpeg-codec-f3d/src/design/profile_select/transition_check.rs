@@ -58,6 +58,9 @@ struct Stored {
     /// hole ring of which the Sketch holds no curve, and that is around no
     /// other selected region.
     hole_lost: Vec<HashSet<SketchEntityId>>,
+    /// The held curves of the exterior rings of the first regions: whether a
+    /// ring runs in the direction of the curve, and whether one runs against it.
+    sides: HashMap<SketchEntityId, [bool; 2]>,
     /// The regions whose rings close with their stored pieces.
     closed: Vec<SketchProfileRegion>,
     /// Whether `closed` is the whole profile.
@@ -126,6 +129,11 @@ struct StoredRegion<Id> {
 }
 
 impl Stored {
+    /// Take the direction in which an exterior ring holds `curve`.
+    fn take_side(&mut self, curve: &SketchEntityId, reversed: bool) {
+        self.sides.entry(curve.clone()).or_default()[usize::from(reversed)] = true;
+    }
+
     /// Take the hole rings of the selected `regions`. A region that shares a
     /// curve with a hole ring of another region lies inside that hole. It is
     /// the whole hole unless its exterior ring holds another curve.
@@ -235,6 +243,7 @@ fn of_operand(
         exteriors: Vec::new(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
+        sides: HashMap::new(),
         closed: Vec::new(),
         complete: whole,
         absent: !whole,
@@ -251,20 +260,30 @@ fn of_operand(
             .map(|ring| (true, *ring))
             .chain(selected.atomic.iter().flatten().map(|ring| (false, *ring)))
         {
-            let (held, whole) = current_curves(
-                ring.members.iter().map(|member| {
-                    super::sketch_profile_member_entity(
+            let named = ring
+                .members
+                .iter()
+                .map(|member| {
+                    let curve = super::sketch_profile_member_entity(
                         stream,
                         owner,
                         member,
                         sketch,
                         selection.curve_identities,
                         resolution.entities,
-                    )
-                }),
-                sketch,
-                resolution,
-            );
+                    );
+                    (curve, member.incidence_flag)
+                })
+                .collect::<Vec<_>>();
+            let (held, whole) =
+                current_curves(named.iter().map(|(curve, _)| *curve), sketch, resolution);
+            if first && !ring.hole {
+                for (curve, reversed) in &named {
+                    if let Some(curve) = curve.filter(|curve| held.contains(*curve)) {
+                        stored.take_side(curve, *reversed);
+                    }
+                }
+            }
             stored.absent |= !whole;
             stored.named.extend(held.iter().cloned());
             if !ring.hole {
@@ -361,6 +380,7 @@ fn of_group(
             .collect(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
+        sides: HashMap::new(),
         closed,
         complete: true,
         absent: false,
@@ -396,6 +416,7 @@ fn of_open_group(
         exteriors: Vec::new(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
+        sides: HashMap::new(),
         closed: Vec::new(),
         complete: false,
         absent: false,
@@ -453,6 +474,9 @@ fn of_open_group(
                         if let ([direction @ (0 | 1), piece, pieces], [curve]) =
                             (entry.entry_fields, curves.as_slice())
                         {
+                            if first && stored_loop.outer {
+                                stored.take_side(curve, direction == 1);
+                            }
                             ring.push((
                                 SketchEntityUse {
                                     entity: curve.clone(),
@@ -541,6 +565,7 @@ fn compare(
     regions.extend(lacking);
     if !holds_outline(&regions, &stored, sketch, resolution)
         || !(stored.absent || adds_no_outline(&regions, &stored, sketch, resolution))
+        || lies_on_other_sides(&regions, &stored, sketch, resolution)?
     {
         return Ok(Checked::Refused);
     }
@@ -826,6 +851,42 @@ fn adds_no_outline(
             .into_iter()
             .all(|curve| lies_on(curve, stored.named.iter(), resolution))
     })
+}
+
+/// Whether `regions` have a held exterior curve around them, and each one has
+/// the area on the side that its stored ring leaves out. The area is left of an
+/// exterior ring. A boundary that cannot be evaluated shows no side.
+fn lies_on_other_sides(
+    regions: &[SketchProfileRegion],
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let mut other = false;
+    for region in regions {
+        let Some((boundary, polygons)) =
+            boundary_rings(region, sketch, resolution).zip(polygons(region, sketch, resolution)?)
+        else {
+            continue;
+        };
+        for (position, (ring, polygon)) in boundary.iter().zip(&polygons).enumerate() {
+            let Some(area) = polygon_area_twice(polygon) else {
+                continue;
+            };
+            let left = (area.get() > 0.0) == (position == 0);
+            for use_ in ring {
+                let Some(sides) = stored.sides.get(&use_.entity) else {
+                    continue;
+                };
+                let reversed = use_.reversed == left;
+                if sides[usize::from(reversed)] {
+                    return Ok(false);
+                }
+                other = true;
+            }
+        }
+    }
+    Ok(other)
 }
 
 /// The curves around `region`.

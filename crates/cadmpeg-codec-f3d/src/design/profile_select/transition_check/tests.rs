@@ -63,6 +63,7 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
             .collect(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
+        sides: HashMap::new(),
         closed: closed.iter().copied().map(disc).collect(),
         complete,
         absent: false,
@@ -327,6 +328,43 @@ fn regions_that_contradict_open_rings_are_refused() {
         check(&loops(&[1, 2]), replaced),
         Checked::Assumed(_)
     ));
+}
+
+/// The area is left of a stored exterior ring. Each circle runs
+/// counterclockwise, so a reversed one has the area outside its disc.
+#[test]
+fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
+    const FORWARD: [bool; 2] = [true, false];
+    const REVERSED: [bool; 2] = [false, true];
+    for (sides, assumed) in [
+        (vec![(1, FORWARD), (2, FORWARD)], true),
+        (vec![(1, REVERSED), (2, FORWARD)], true),
+        (vec![(1, REVERSED), (2, REVERSED)], false),
+        (vec![(1, REVERSED)], false),
+        (vec![(1, [true, true])], true),
+        (vec![(3, REVERSED)], true),
+    ] {
+        let rings = Stored {
+            sides: sides
+                .iter()
+                .map(|(index, sides)| (circle(*index), *sides))
+                .collect(),
+            ..stored(&[1, 2], &[1, 2], &[], false)
+        };
+        let checked = check(&loops(&[1, 2]), rings);
+        assert_eq!(matches!(checked, Checked::Assumed(_)), assumed, "{sides:?}");
+        assert_eq!(matches!(checked, Checked::Refused), !assumed, "{sides:?}");
+    }
+    // The hole of a region is outside its circle.
+    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![region(3, &[0])]).unwrap();
+    for (sides, assumed) in [(REVERSED, true), (FORWARD, false)] {
+        let rings = Stored {
+            sides: HashMap::from([(circle(0), sides)]),
+            ..stored(&[3, 0], &[3, 0], &[], false)
+        };
+        let checked = check(&shown, rings);
+        assert_eq!(matches!(checked, Checked::Assumed(_)), assumed, "{sides:?}");
+    }
 }
 
 /// Every case of a loop inside a shown region.
