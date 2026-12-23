@@ -761,159 +761,293 @@ fn a_corner_cannot_use_another_plates_attachment_collection() {
     assert!(decode(&source, &plate, &properties).is_none());
 }
 
-/// The fixture properties with the slots of a separate Corner Seam, and the
-/// seam loss codes of its projection.
-fn project_seam(seam: (i16, u16), shape: u16, edges: &[u32]) -> (Operation, Vec<String>) {
-    use crate::design::ParameterValue;
-    use crate::feature::node::{Node, NodeKind};
-    use crate::feature::operation::operands::GeneratedEdge;
+/// The inputs of a separate Corner Seam that vary between the tests.
+struct Seam {
+    form: (i16, u16),
+    relief: (i16, u16),
+    edges: Vec<u32>,
+    slots: Vec<u32>,
+    producer: u64,
+}
 
-    let (_, _, mut properties) = fixture();
-    for (number, (type_value, value)) in [(15, seam), (16, (304, shape))] {
-        properties.push(property(
-            number,
-            &Kind::SheetMetal {
-                definition: SheetMetalProperty::Enumeration { type_value, value },
-            },
-        ));
-    }
-    let mut slots = [0; 20];
+/// A seam of two edges of a preceding feature with a gap of 2.5 mm and a
+/// relief size of 4.5 mm.
+fn seam(form: (i16, u16), relief: (i16, u16)) -> Seam {
+    let mut slots = vec![0; 20];
     for (slot, value) in [(0, 15), (3, 20), (5, 7), (12, 21), (13, 16)] {
         slots[slot] = value;
     }
-    let source = feature(80, &slots);
-    let parameters = [20, 21].map(|index| {
-        crate::feature::fillet::tests::parameter(
-            index - 1,
-            ParameterValue::Length(Length::new(2.5).expect("length")),
-        )
-    });
-    let index = ProjectionIndex {
-        properties: properties
-            .iter()
-            .map(|property| {
-                (
-                    ("fixture", property.identity.record_ordinal),
-                    Some(property),
+    Seam {
+        form,
+        relief,
+        edges: vec![31, 32],
+        slots,
+        producer: 1,
+    }
+}
+
+impl Seam {
+    /// The seam reading of the projection, and its losses.
+    fn project(self) -> (Option<SeamRead>, Vec<LossNote>) {
+        use crate::design::ParameterValue;
+        use crate::feature::node::NodeKind;
+        use crate::feature::operation::operands::GeneratedEdge;
+
+        let (_, _, mut properties) = fixture();
+        let item = properties
+            .iter_mut()
+            .find(|property| property.identity.record_ordinal == 7)
+            .expect("synthetic edge item");
+        *item = property(
+            8,
+            &Kind::EdgeItem {
+                index_references: crate::pmdc::PmDcU32List::new(
+                    2,
+                    Some(crate::pmdc::PmDcListMetadata::U32([3, 0])),
+                    self.edges.clone(),
                 )
-            })
-            .collect(),
-        parameters: parameters
-            .iter()
-            .map(|(raw, _)| (("fixture", raw.identity.record_ordinal), Some(raw)))
-            .collect(),
-        parameter_values: parameters
-            .iter()
-            .map(|(_, value)| (value.native_ref.as_str(), value.value().expect("value")))
-            .collect(),
-        edge_names: edges
-            .iter()
-            .map(|&selector| {
-                let edge = GeneratedEdge {
-                    feature: crate::feature::history_feature_id(&source.identity).expect("id"),
-                    local_id: cadmpeg_core::text::NonBlankString::new(format!("edge-{selector}"))
+                .expect("synthetic seam operands"),
+                index_reference_value: -1,
+                value: 0,
+            },
+        );
+        for (number, (type_value, value)) in [(15, self.form), (16, self.relief)] {
+            properties.push(property(
+                number,
+                &Kind::SheetMetal {
+                    definition: SheetMetalProperty::Enumeration { type_value, value },
+                },
+            ));
+        }
+        let source = feature(80, &self.slots);
+        let producer = feature(60, &[]);
+        let parameters = [(20, 2.5), (21, 4.5), (22, 0.0)].map(|(index, value)| {
+            crate::feature::fillet::tests::parameter(
+                index - 1,
+                ParameterValue::Length(Length::new(value).expect("length")),
+            )
+        });
+        let index = ProjectionIndex {
+            properties: properties
+                .iter()
+                .map(|property| {
+                    (
+                        ("fixture", property.identity.record_ordinal),
+                        Some(property),
+                    )
+                })
+                .collect(),
+            parameters: parameters
+                .iter()
+                .map(|(raw, _)| (("fixture", raw.identity.record_ordinal), Some(raw)))
+                .collect(),
+            parameter_values: parameters
+                .iter()
+                .map(|(_, value)| (value.native_ref.as_str(), value.value().expect("value")))
+                .collect(),
+            edge_names: [31, 32, 33]
+                .map(|selector: u32| {
+                    let edge = GeneratedEdge {
+                        feature: crate::feature::history_feature_id(&producer.identity)
+                            .expect("id"),
+                        local_id: cadmpeg_core::text::NonBlankString::new(format!(
+                            "edge-{selector}"
+                        ))
                         .expect("name"),
-                };
-                (("fixture".to_owned(), selector), Some(edge))
-            })
-            .collect(),
-        ..ProjectionIndex::default()
-    };
-    let mut node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
-    node.kind = NodeKind::Feature("SheetMetalCornerSeam".to_owned());
-    let mut items = vec![HistoryItem {
-        record: source.identity.record_ordinal,
-        node,
-        label: None,
-        result: None,
-        neutral: false,
-    }];
-    let inventory = FeatureInventory {
-        features: vec![source.clone()],
-        ..FeatureInventory::default()
-    };
-    let mut operations = Operations::new();
-    let mut losses = Vec::new();
-    project(
-        &mut items,
-        &mut operations,
-        &index,
-        &inventory,
-        &mut losses,
-        &mut BTreeMap::new(),
-    )
-    .expect("projection");
-    let operation = operations.values().next().expect("seam").clone();
-    let codes = losses
+                    };
+                    (("fixture".to_owned(), selector), Some(edge))
+                })
+                .into_iter()
+                .collect(),
+            ..ProjectionIndex::default()
+        };
+        let item = |source: &PmDcFeature, ordinal, neutral| {
+            let mut node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
+            node.kind = NodeKind::Feature("SheetMetalCornerSeam".to_owned());
+            node.ordinal = ordinal;
+            HistoryItem {
+                record: source.identity.record_ordinal,
+                node,
+                label: None,
+                result: None,
+                neutral,
+            }
+        };
+        let mut items = vec![
+            item(&producer, self.producer, true),
+            item(&source, 2, false),
+        ];
+        let inventory = FeatureInventory {
+            features: vec![source.clone()],
+            ..FeatureInventory::default()
+        };
+        let mut operations = Operations::new();
+        let mut losses = Vec::new();
+        project(
+            &mut items,
+            &mut operations,
+            &index,
+            &inventory,
+            &mut losses,
+            &mut BTreeMap::new(),
+        )
+        .expect("projection");
+        let Some(Operation::CornerSeam { seam, .. }) = operations.remove(&source.id()) else {
+            panic!("corner seam")
+        };
+        (seam.map(|seam| *seam), losses)
+    }
+}
+
+fn codes(losses: &[LossNote]) -> Vec<String> {
+    losses
         .iter()
         .map(|loss| loss.code.local_code().to_string())
-        .collect();
-    (operation, codes)
+        .collect()
+}
+
+fn seam_gap() -> Option<Dimension<NonNegativeLength>> {
+    NonNegativeLength::new(2.5).map(Dimension::Literal)
+}
+
+fn relief_size() -> Option<Dimension<PositiveLength>> {
+    PositiveLength::new(4.5).map(Dimension::Literal)
 }
 
 #[test]
-fn a_seam_of_two_edges_reads_its_form_gap_and_relief() {
-    use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
-    let (operation, codes) = project_seam((8, 6), 101, &[31, 32]);
-    let Operation::CornerSeam {
-        seam: Some(seam), ..
-    } = operation
-    else {
-        panic!("typed seam")
-    };
-    assert!(matches!(
-        seam.form,
-        CornerSeamForm::Overlap {
-            gap: Some(_),
-            over: None
+fn a_seam_of_two_edges_reads_its_form_and_gap() {
+    for (value, form, charged) in [
+        (0, CornerSeamForm::Butt { gap: seam_gap() }, true),
+        (3, CornerSeamForm::Butt { gap: seam_gap() }, false),
+        (
+            6,
+            CornerSeamForm::Overlap {
+                gap: seam_gap(),
+                over: None,
+            },
+            true,
+        ),
+    ] {
+        let overlap = matches!(form, CornerSeamForm::Overlap { .. });
+        let (read, losses) = seam((8, value), (304, 101)).project();
+        assert_eq!(read.expect("typed seam").form, form);
+        let mut expected = Vec::new();
+        if charged {
+            expected.push("feature.corner-seam-gap-measure-assumed");
         }
-    ));
-    assert!(matches!(
-        seam.relief,
-        Some(CornerRelief::Square { width: Some(_) })
-    ));
-    assert_eq!(
-        codes,
-        [
-            "feature.corner-seam-gap-measure-assumed",
-            "feature.corner-seam-pairing-assumed",
-            "feature.corner-seam-controls-assumed"
-        ]
-    );
-
-    let (operation, codes) = project_seam((8, 3), 102, &[31, 32]);
-    let Operation::CornerSeam {
-        seam: Some(seam), ..
-    } = operation
-    else {
-        panic!("typed seam")
-    };
-    assert!(matches!(seam.form, CornerSeamForm::Butt { gap: Some(_) }));
-    assert_eq!(seam.relief, None);
-    assert_eq!(
-        codes,
-        [
+        expected.extend([
             "feature.corner-seam-pairing-assumed",
             "feature.corner-seam-controls-assumed",
-            "feature.corner-seam-controls-assumed"
-        ]
-    );
+        ]);
+        assert_eq!(codes(&losses), expected);
+        let controls = &losses.last().expect("controls loss").message;
+        assert_eq!(controls.contains("the overlapping wall"), overlap);
+    }
 }
 
 #[test]
-fn a_seam_without_two_edges_or_a_seam_value_stays_native() {
-    for (seam, edges) in [((8, 3), &[31][..]), ((8, 9), &[31, 32][..])] {
-        let (operation, codes) = project_seam(seam, 100, edges);
-        assert!(matches!(
-            operation,
-            Operation::CornerSeam { seam: None, .. }
-        ));
+fn a_seam_reads_each_relief_shape_that_the_design_states() {
+    for type_value in [304, 501] {
+        for (value, relief) in [
+            (
+                100,
+                CornerRelief::Round {
+                    diameter: relief_size(),
+                },
+            ),
+            (
+                101,
+                CornerRelief::Square {
+                    width: relief_size(),
+                },
+            ),
+            (102, CornerRelief::Tear),
+            (103, CornerRelief::TrimToBend),
+        ] {
+            let (read, losses) = seam((8, 3), (type_value, value)).project();
+            assert_eq!(read.expect("typed seam").relief, Some(relief));
+            assert!(!losses
+                .iter()
+                .any(|loss| loss.message.contains("relief shape")));
+        }
+    }
+}
+
+#[test]
+fn a_seam_names_a_relief_shape_that_the_design_cannot_state() {
+    let (read, losses) = seam((8, 3), (304, 4)).project();
+    assert_eq!(read.expect("typed seam").relief, None);
+    let controls = losses.last().expect("controls loss");
+    assert_eq!(
+        controls.code.local_code(),
+        "feature.corner-seam-controls-assumed"
+    );
+    assert!(controls.message.contains("the relief shape 304:4"));
+}
+
+#[test]
+fn a_seam_with_a_missing_extra_or_contradicting_operand_stays_native() {
+    let base = || seam((8, 3), (304, 100));
+    let slot = |slot: usize, value| {
+        let mut seam = base();
+        seam.slots[slot] = value;
+        seam
+    };
+    let edges = |edges: &[u32]| Seam {
+        edges: edges.to_vec(),
+        ..base()
+    };
+    let mut long = base();
+    long.slots.push(0);
+    let mut short = base();
+    short.slots.pop();
+    for (seam, reason) in [
+        (long, "property count is not 20"),
+        (short, "property count is not 20"),
+        (slot(3, 0), "gap is not a stored"),
+        (slot(12, 0), "relief size is not a stored"),
+        (slot(12, 22), "relief size is not a stored"),
+        (slot(13, 0), "relief shape is not a relief enumeration"),
+        (slot(5, 0), "edges are unresolved"),
+        (seam((8, 9), (304, 100)), "seam enumeration has no"),
+        (seam((8, 3), (9, 100)), "relief shape is not a relief"),
+        (edges(&[31]), "exactly two edges"),
+        (edges(&[31, 32, 33]), "exactly two edges"),
+        (edges(&[31, 31]), "edges are unresolved"),
+        (edges(&[31, 40]), "edges are unresolved"),
+        (
+            Seam {
+                producer: 2,
+                ..base()
+            },
+            "not from a preceding feature",
+        ),
+    ] {
+        let (read, losses) = seam.project();
+        assert_eq!(read, None, "{reason}");
         assert_eq!(
-            codes,
+            codes(&losses),
             [
                 "feature.corner-seam-native",
                 "feature.corner-seam-controls-assumed"
-            ]
+            ],
+            "{reason}"
         );
+        assert!(losses[0].message.contains(reason), "{}", losses[0].message);
     }
+}
+
+#[test]
+fn a_native_face_edge_seam_does_not_charge_the_gap_reading() {
+    let mut native = seam((8, 0), (304, 100));
+    native.edges.truncate(1);
+    let (read, losses) = native.project();
+    assert_eq!(read, None);
+    assert_eq!(
+        codes(&losses),
+        [
+            "feature.corner-seam-native",
+            "feature.corner-seam-controls-assumed"
+        ]
+    );
 }

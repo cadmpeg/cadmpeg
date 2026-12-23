@@ -401,6 +401,7 @@ pub(crate) enum Operation {
         edges: EdgeRead,
         seam: Option<Box<operands::SeamRead>>,
     },
+    /// A corner of a bend that changes no body.
     Corner {
         bend: FeatureId,
     },

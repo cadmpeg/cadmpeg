@@ -99,6 +99,12 @@ pub(super) fn project(
                 super::AXES_REFUSED
             )));
         }
+        if unstated_seam(recorded, &operation) {
+            losses.push(InventorLossCode::FeatureCornerSeamNative.note(format!(
+                "Feature {} retains its corner seam as a native sheet-metal operation: its two edges have no design selection.",
+                node.id
+            )));
+        }
         let mut definition = FeatureDefinition {
             operation,
             assembly: None,
@@ -408,6 +414,14 @@ fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) ->
             .is_some();
     }
     withheld
+}
+
+/// Whether a seam reading has a native design operation.
+fn unstated_seam(recorded: &Operation, operation: &FeatureOperation) -> bool {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    matches!(recorded, Operation::CornerSeam { seam: Some(_), .. })
+        && !matches!(operation, FeatureOperation::SheetMetal(sheet)
+            if matches!(sheet.kind, SheetMetalKind::CornerSeam { .. }))
 }
 
 /// Replace the literal seam gap and relief size by their parameters.

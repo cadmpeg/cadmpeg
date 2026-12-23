@@ -1560,7 +1560,7 @@ The feature label names the external source document when its text, or the text 
 
 ### 13.5 Attached plates and bend properties
 
-A Corner Seam feature has a 20-slot property list. Its native sheet-metal form retains the source kind and the selected edges. The Corner Seam slots are:
+A Corner Seam feature has a 20-slot property list. The Corner Seam slots are:
 
 | Slot | Operand |
 | ---: | --- |
@@ -1577,9 +1577,19 @@ A Corner Seam feature has a 20-slot property list. Its native sheet-metal form r
 
 The slot-0 enumeration combines seam option and gap measurement. Its readings are no overlap with maximum gap, no overlap with face/edge distance, and overlap. Slot 1 reverses the overlap side. Slot 18 stores the overlap ratio as a scalar parameter. Slot 13 selects round, square, tear, trim to bend, linear weld, or arc weld relief. Slot 12 stores the relief size independently of the selected shape.
 
-Seam values `(8, 0)` and `(8, 3)` read as a butt seam with the slot-3 gap. Seam value `(8, 6)` reads as an overlap seam with that gap; the overlapping member stays unstated. Relief values 100 and 101 read as a round and a square relief of the slot-12 size. Another relief value leaves the relief unstated with `feature.corner-seam-controls-assumed`. An overlap, and the face/edge measure `(8, 0)`, charge `feature.corner-seam-gap-measure-assumed`. When slot 5 resolves to two edges, the reader takes them as the two walls of one corner, states the seam as `CornerSeam`, and charges `feature.corner-seam-pairing-assumed`. Another edge count, unresolved edges, or another seam value keeps the native sheet-metal kind.
+The reader states the seam as `CornerSeam` when all of these conditions hold:
 
-The native sheet-metal options retain seam option, overlap side and ratio, gap and gap measurement, relief shape and size, and the selected edges. Length and ratio operands retain their parameter bindings. The auxiliary length and the remaining Boolean controls retain their source slot roles.
+- The property list has 20 slots.
+- Slot 5 resolves to exactly two distinct generated edges of features that precede the seam in the history. One edge item can list both selectors, or two edge items can list one each.
+- Slot 0 is `(8, 0)`, `(8, 3)`, or `(8, 6)`.
+- Slot 3 is a stored nonnegative length.
+- Slot 13 is a relief enumeration of type 304 or 501. For values 100 and 101, slot 12 is a stored positive length.
+
+Otherwise the seam keeps its native sheet-metal kind, and `feature.corner-seam-native` names a condition that fails.
+
+Seam values `(8, 0)` and `(8, 3)` read as a butt seam with the slot-3 gap. Seam value `(8, 6)` reads as an overlap seam with that gap. Relief value 100 reads as a round relief with the slot-12 diameter, 101 as a square relief with the slot-12 width, 102 as a tear, and 103 as trim to bend. The reader takes the two edges as the two walls of one corner and charges `feature.corner-seam-pairing-assumed`. An overlap, and a stated seam with the face/edge measure `(8, 0)`, charge `feature.corner-seam-gap-measure-assumed`. Every Corner Seam charges `feature.corner-seam-controls-assumed`. That loss also names the overlapping wall of an overlap seam and each other relief value, which the seam leaves unstated.
+
+The options of the sheet-metal operation retain the seam option, overlap side and ratio, gap and gap measurement, relief shape and size, and the selected edges. Length and ratio operands retain their parameter bindings. The auxiliary length and the remaining Boolean controls retain their source slot roles.
 
 The flange corner control below configures a child corner. A separate Corner Seam stores its controls in its own property slots.
 

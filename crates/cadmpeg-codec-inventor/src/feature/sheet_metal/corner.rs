@@ -208,42 +208,80 @@ fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
         .is_some_and(|plate_result| operands::same(pair.0, *plate_result))
 }
 
-/// The seam form and relief of a separate Corner Seam. `None` for a slot-0
-/// value that is not a seam reading.
-fn seam_read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<SeamRead> {
+/// The property count of a separate Corner Seam.
+const SEAM_SLOTS: usize = 20;
+
+/// The seam form and relief of a separate Corner Seam, or why the record has
+/// no seam reading.
+fn seam_read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Result<SeamRead, &'static str> {
     let token = source.identity.segment_token.as_str();
-    let slot = |slot: usize| source.properties.references().get(slot).copied();
-    let form = |at| {
-        slot(at)
-            .and_then(|reference| resolve_property(token, reference.index(), index))
-            .and_then(enumeration)
-    };
-    let length =
-        |at| slot(at).and_then(|reference| length_reference(token, reference.index(), index));
-    let overlap = match form(0)? {
-        (8, 0 | 3) => false,
-        (8, 6) => true,
-        _ => return None,
+    let slots = source.properties.references();
+    if slots.len() != SEAM_SLOTS {
+        return Err("its property count is not 20");
+    }
+    let form = |at: usize| enumeration(resolve_property(token, slots.get(at)?.index(), index)?);
+    let length = |at: usize| length_reference(token, slots.get(at)?.index(), index);
+    let overlap = match form(0) {
+        Some((8, 0 | 3)) => false,
+        Some((8, 6)) => true,
+        _ => return Err("its seam enumeration has no seam reading"),
     };
     let gap = length(3)
         .and_then(|value| NonNegativeLength::try_from(value).ok())
-        .map(Dimension::Literal);
-    let size = length(12)
-        .and_then(|value| PositiveLength::try_from(value).ok())
-        .map(Dimension::Literal);
-    let relief = match form(13) {
-        Some((_, 100)) => Some(CornerRelief::Round { diameter: size }),
-        Some((_, 101)) => Some(CornerRelief::Square { width: size }),
-        _ => None,
+        .map(Dimension::Literal)
+        .ok_or("its gap is not a stored nonnegative length")?;
+    let size = || {
+        length(12)
+            .and_then(|value| PositiveLength::try_from(value).ok())
+            .map(Dimension::Literal)
+            .ok_or("its relief size is not a stored positive length")
     };
-    Some(SeamRead {
+    let relief = match form(13) {
+        Some((304 | 501, 100)) => Some(CornerRelief::Round {
+            diameter: Some(size()?),
+        }),
+        Some((304 | 501, 101)) => Some(CornerRelief::Square {
+            width: Some(size()?),
+        }),
+        Some((304 | 501, 102)) => Some(CornerRelief::Tear),
+        Some((304 | 501, 103)) => Some(CornerRelief::TrimToBend),
+        Some((304 | 501, _)) => None,
+        _ => return Err("its relief shape is not a relief enumeration"),
+    };
+    Ok(SeamRead {
         form: if overlap {
-            CornerSeamForm::Overlap { gap, over: None }
+            CornerSeamForm::Overlap {
+                gap: Some(gap),
+                over: None,
+            }
         } else {
-            CornerSeamForm::Butt { gap }
+            CornerSeamForm::Butt { gap: Some(gap) }
         },
         relief,
     })
+}
+
+/// Whether `edges` names two edges of features that precede the seam in the
+/// history.
+fn seam_edges(
+    edges: &EdgeRead,
+    seam: u64,
+    ordinals: &BTreeMap<cadmpeg_ir::design::ids::FeatureId, u64>,
+) -> Result<(), &'static str> {
+    let EdgeRead::Generated { edges, .. } = edges else {
+        return Err("its selected edges are unresolved");
+    };
+    if edges.len() != 2 {
+        return Err("it does not select exactly two edges");
+    }
+    if edges.iter().any(|edge| {
+        ordinals
+            .get(&edge.feature)
+            .is_none_or(|ordinal| *ordinal >= seam)
+    }) {
+        return Err("a selected edge is not from a preceding feature");
+    }
+    Ok(())
 }
 
 /// Project unchanged corners and retain effectful corner controls.
@@ -433,6 +471,10 @@ pub(in crate::feature) fn project(
             )));
         }
     }
+    let ordinals: BTreeMap<_, _> = projected
+        .iter()
+        .map(|item| (item.node.id.clone(), item.node.ordinal))
+        .collect();
     for item in projected.iter_mut().filter(|item| !item.neutral) {
         if !matches!(&item.node.kind, crate::feature::node::NodeKind::Feature(kind)
             if kind == "SheetMetalCornerSeam")
@@ -452,57 +494,71 @@ pub(in crate::feature) fn project(
                 index,
             )
         };
-        match property(0).and_then(enumeration) {
-            Some((8, 6)) => losses.push(
+        let form = property(0).and_then(enumeration);
+        if form == Some((8, 6)) {
+            losses.push(
                 InventorLossCode::FeatureCornerSeamGapMeasureAssumed.note(format!(
                     "Feature {} uses maximum-gap measurement for the overlap seam reading.",
                     item.node.id
                 )),
-            ),
-            Some((8, 0)) => losses.push(
-                InventorLossCode::FeatureCornerSeamGapMeasureAssumed.note(format!(
-                    "Feature {} states a face/edge gap distance, which the reading takes as the distance between the seam end faces.",
-                    item.node.id
-                )),
-            ),
-            _ => {}
+            );
         }
         let edges = property(5).map_or_else(
             || EdgeRead::Native(item.node.record.clone()),
             |property| crate::feature::edge_selection::resolve(property, index),
         );
         let seam = source
-            .filter(|_| attachment_count(&edges) == Some(2))
-            .and_then(|source| seam_read(source, index));
-        if let Some(seam) = &seam {
-            losses.push(InventorLossCode::FeatureCornerSeamPairingAssumed.note(format!(
-                "Feature {} selects two edges, which the reading takes as the two walls of one corner.",
-                item.node.id
-            )));
-            if seam.relief.is_none() {
-                losses.push(InventorLossCode::FeatureCornerSeamControlsAssumed.note(format!(
-                    "Feature {} has a relief shape that is not round or square; the relief is not stated.",
+            .ok_or("its source record is absent")
+            .and_then(|source| {
+                seam_edges(&edges, item.node.ordinal, &ordinals)?;
+                seam_read(source, index)
+            });
+        let mut unstated = Vec::new();
+        match &seam {
+            Ok(seam) => {
+                if form == Some((8, 0)) {
+                    losses.push(
+                        InventorLossCode::FeatureCornerSeamGapMeasureAssumed.note(format!(
+                            "Feature {} states a face/edge gap distance, which the reading takes as the distance between the seam end faces.",
+                            item.node.id
+                        )),
+                    );
+                }
+                losses.push(InventorLossCode::FeatureCornerSeamPairingAssumed.note(format!(
+                    "Feature {} selects two edges, which the reading takes as the two walls of one corner.",
                     item.node.id
                 )));
+                if matches!(seam.form, CornerSeamForm::Overlap { .. }) {
+                    unstated.push("the overlapping wall".to_owned());
+                }
+                if let (None, Some((type_value, value))) =
+                    (&seam.relief, property(13).and_then(enumeration))
+                {
+                    unstated.push(format!("the relief shape {type_value}:{value}"));
+                }
             }
-        } else {
-            losses.push(InventorLossCode::FeatureCornerSeamNative.note(format!(
-                "Feature {} retains its corner seam as a native sheet-metal operation.",
+            Err(reason) => losses.push(InventorLossCode::FeatureCornerSeamNative.note(format!(
+                "Feature {} retains its corner seam as a native sheet-metal operation: {reason}.",
                 item.node.id
-            )));
+            ))),
         }
         operations.insert(
             item.node.record.clone(),
             Operation::CornerSeam {
                 edges,
-                seam: seam.map(Box::new),
+                seam: seam.ok().map(Box::new),
             },
         );
         item.neutral = true;
         added += 1;
+        let unstated = if unstated.is_empty() {
+            String::new()
+        } else {
+            format!(" It does not state {}.", unstated.join(" and "))
+        };
         losses.push(
             InventorLossCode::FeatureCornerSeamControlsAssumed.note(format!(
-                "Feature {} retains unresolved corner controls in its source record.",
+                "Feature {} retains unresolved corner controls in its source record.{unstated}",
                 item.node.id
             )),
         );
