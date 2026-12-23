@@ -104,7 +104,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-4237A. Body appearance and default face colour in body-presentation records of the other type versions
 
-**Question.** In a body-presentation record of a type version other than `15`, `16`, `18`, and `19`, does the last visual token name the appearance that the body shows? In a type version other than `18` and `19`, does the colour `(0, 0, 0, 1)` of a face entry state no colour? When the physical-material library id follows the last visual token, which member states whether the appearance is that of the material or set on the body?
+**Question.** In a body-presentation record of a type version other than `15`, `16`, `18`, and `19`, does the last visual token name the appearance that the body shows? In the same other type versions, does the colour `(0, 0, 0, 1)` of a face entry state no colour? When the physical-material library id follows the last visual token, which member states whether the appearance is that of the material or set on the body?
 
 **Known.** `f3d.md` §3.1 "The named-owner form uses" gives the pair and its meaning, and `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the face entry. The decoder reads the other versions in the same way and charges `material.body-presentation-version-assumed`. An appearance of the physical-material library that is set on a body can have the library preset of the material and another colour, so the preset does not separate the two cases. The decoder binds the appearance to the body in both cases.
 
@@ -117,6 +117,21 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `f3d.md` §3.1 "The named-owner form uses" gives the members. The library id can be a GUID or a path. The decoder binds no appearance from such a token. A solved body that then states no appearance charges `material.body-appearance-unread`.
 
 **Need.** A save of a body with an appearance of a user library, a save of a body with a material of a user library, and a save of a body that takes its appearance from such a material, each with the appearance and its source as Fusion shows them.
+
+### DR-4320. Face entries with an inline type GUID, a shader family without a colour, or another library
+
+**Question.** Which appearance and which colour does Fusion show on a face whose entry has one of these forms?
+
+1. An inline-typed reference in a record of type version `15`, `16`, or `17`, and a stored colour other than `(0, 0, 0, 1)`.
+2. An inline-typed reference and the colour `(0, 0, 0, 1)`, in a record of type version `17`, or in one of type version `15` with a shader-family name.
+3. A plain reference, selector-name form `0`, and a shader-family name.
+4. A library id other than the appearance library id `BA5EE55E-9982-449B-9D66-9F036540E140`, or a selector name that its form does not have.
+5. A face GUID with entries that differ in the visual token or in the stored colour, in the records of several bodies that share the GUID or in one record.
+6. A face GUID with an entry in the record of another body, and none in that of its own body.
+
+**Known.** `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the entry. In form 1, Fusion shows an appearance of its own on each face that carries the GUID of an entry, and the stored colour is the base colour of the appearance that the visual token names. Fusion gives one name and one colour to the different appearances with selector `PrismOpaque` in such a design, also where it shows them on bodies. The decoder reads forms 1 to 3 as the other entries and charges `material.body-presentation-version-assumed`. In these forms, an entry whose colour differs from the base colour of its appearance is not read. The decoder does not read form 4, nor an inline-typed reference in a record of another type version, nor an entry with another member that `f3d.md` §3.2 does not give. A face with an entry that is not read charges `material.face-appearance-unread`, also when it takes the appearance of another entry. In form 5, the decoder takes the appearance and the colour from the entry in the record of the body that holds the face. When that record has no entry, several that name different appearances, or one that stores the default colour and a visual token that selects no decoded appearance (DR-4246A) while another entry has a colour or a decoded appearance, the decoder takes the entries of all records that have a plain reference, the selector name of their form, and a visual token of at most 256 code units, or all entries when none is of this form. It binds the appearance that these entries agree on, and states the colour that they agree on. In form 6, it reads the entry of the other body. An entry that stores the default colour takes the stored colour of another entry with the same visual token when the appearance has no base colour. Visual tokens that differ in letter case alone differ in form 5 when their selections differ (DR-4246A). Forms 5 and 6 charge `material.face-appearance-ambiguous`.
+
+**Need.** The display colour of the faces of a design of form 1, seen in the viewport. The appearance and its colour, as Fusion shows them, for painted faces with an entry of form 2, form 3, and each library and selector of form 4. A design with a painted body and a copy of it, with another appearance on one painted face of the copy, and the appearance of that face on both bodies. The same design with the paint of one face removed from the copy.
 
 ### DR-4246. Occurrence-appearance records of other forms, and bodies whose own appearance is not certain
 
@@ -437,6 +452,18 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 **Conflict.** None.
 
 **Note.** The decoder reports `feature.timeline-owner-competing` or `feature.timeline-owner-unpaired` for the respective cases.
+
+### DR-4490. Timeline item of a consuming scope without one owner
+
+**Question.** Which timeline item consumes a body when each consuming scope that selects the body is no timeline item and no one known timeline item owns it?
+
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the consuming scopes. It gives an unlisted `RemoveBody` scope to the one item whose primary record names the scope by a same-segment reference. The rule selects no item where no such record, or more than one, names the scope. A body that a timeline item also consumes leaves the states at that item.
+
+**Need.** A save with an unlisted consuming scope that no item or several items name, with the bodies that Fusion lists after each timeline item.
+
+**Conflict.** None.
+
+**Note.** The decoder keeps the bodies whose owner is known in each state of their history that stores their records, and reports `history.state-body-consumer-unresolved` with the bodies and the scopes. Where no evaluated state holds a body, or the owner of the body is not known, the decoder reports `history.state-body-omitted`. For a body that a timeline item also consumes, the decoder reports no loss for the scope without an owner.
 
 ### DR-260. Placement of a pasted copy
 

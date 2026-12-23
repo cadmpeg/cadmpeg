@@ -53,7 +53,7 @@ const ARC_CLASS: &str = "CLSID_JArc2d";
 const MIRROR_PLANE_BASE: usize = 325;
 /// Object offset of the copy-list identifier of a mirror of no seeds; the
 /// identifier stands at this offset plus 4 per seed (§8.2).
-const MIRROR_COPIES_BASE: usize = 106;
+pub(crate) const MIRROR_COPIES_BASE: usize = 106;
 /// The class of a mirror plane and of a limiting plane.
 pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 

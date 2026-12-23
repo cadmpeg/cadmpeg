@@ -2200,6 +2200,24 @@ pub(crate) mod feature_predecessor {
     pub(crate) const PREVIOUS: usize = 40;
 }
 
+/// Byte offsets for the `section_view_owner` record.
+///
+/// Spec §4.1. Record length 48 B.
+pub(crate) mod section_view_owner {
+    /// Record length in bytes. Spec §4.1.
+    pub(crate) const LEN: usize = 48;
+    /// Offset of `name_length` (`u32`, little-endian). Spec §4.1.
+    pub(crate) const NAME_LENGTH: usize = 12;
+    /// Stated value of `name_length` (`u32`). Spec §4.1.
+    pub(crate) const NAME_LENGTH_VALUE: u32 = 0x0000_0013;
+    /// Offset of `name` (`bytes[18]`). Spec §4.1.
+    pub(crate) const NAME: usize = 16;
+    /// Stated value of `name` (`bytes[18]`). Spec §4.1.
+    pub(crate) const NAME_VALUE: [u8; 18] = *b"SECTIONVIEWMANAGER";
+    /// Offset of `entry_count` (`u32`, little-endian). Spec §4.1.
+    pub(crate) const ENTRY_COUNT: usize = 44;
+}
+
 /// Byte offsets for the `part_owner_rollback` record.
 ///
 /// Spec §4.3. Record length 72 B.
@@ -2260,6 +2278,8 @@ pub(crate) mod part_owner_bodies {
 pub(crate) mod part_owner_body_entry {
     /// Record length in bytes. Spec §12.3.
     pub(crate) const LEN: usize = 16;
+    /// Offset of `feature_object` (`u32`, little-endian). Spec §12.3.
+    pub(crate) const FEATURE_OBJECT: usize = 0;
 }
 
 /// Byte offsets for the `part_owner_body_count` record.
@@ -2308,4 +2328,70 @@ pub(crate) mod part_owner_body_tail {
     pub(crate) const FEATURE: usize = 9;
     /// Offset of `feature_count` (`u32`, little-endian). Spec §12.3.
     pub(crate) const FEATURE_COUNT: usize = 13;
+}
+
+/// Byte offsets for the `part_owner_older_body_start` record.
+///
+/// Spec §12.3. Record length 410 B.
+pub(crate) mod part_owner_older_body_start {
+    /// Record length in bytes. Spec §12.3.
+    pub(crate) const LEN: usize = 410;
+    /// Offset of `prefix` (`bytes[11]`). Spec §12.3.
+    pub(crate) const PREFIX: usize = 399;
+    /// Stated value of `prefix` (`bytes[11]`). Spec §12.3.
+    pub(crate) const PREFIX_VALUE: [u8; 11] = [
+        0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+}
+
+/// Byte offsets for the `part_owner_older_body_record` record.
+///
+/// Spec §12.3. Record length 17 B.
+pub(crate) mod part_owner_older_body_record {
+    /// Record length in bytes. Spec §12.3.
+    pub(crate) const LEN: usize = 17;
+    /// Offset of `zero` (`u8`). Spec §12.3.
+    pub(crate) const ZERO: usize = 1;
+    /// Stated value of `zero` (`u8`). Spec §12.3.
+    pub(crate) const ZERO_VALUE: u8 = 0;
+    /// Offset of `kind` (`u8`). Spec §12.3.
+    pub(crate) const KIND: usize = 2;
+    /// Offset of `marker` (`u8`). Spec §12.3.
+    pub(crate) const MARKER: usize = 3;
+    /// Offset of `creator` (`u32`, little-endian). Spec §12.3.
+    pub(crate) const CREATOR: usize = 4;
+    /// Offset of `one` (`u8`). Spec §12.3.
+    pub(crate) const ONE: usize = 12;
+    /// Stated value of `one` (`u8`). Spec §12.3.
+    pub(crate) const ONE_VALUE: u8 = 1;
+    /// Offset of `creator_repeat` (`u32`, little-endian). Spec §12.3.
+    pub(crate) const CREATOR_REPEAT: usize = 13;
+}
+
+/// Byte offsets for the `part_owner_older_body_ones` record.
+///
+/// Spec §12.3. Record length 8 B.
+pub(crate) mod part_owner_older_body_ones {
+    /// Record length in bytes. Spec §12.3.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `one` (`u32`, little-endian). Spec §12.3.
+    pub(crate) const ONE: usize = 0;
+    /// Stated value of `one` (`u32`). Spec §12.3.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `one_repeat` (`u32`, little-endian). Spec §12.3.
+    pub(crate) const ONE_REPEAT: usize = 4;
+    /// Stated value of `one_repeat` (`u32`). Spec §12.3.
+    pub(crate) const ONE_REPEAT_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `part_owner_function_end` record.
+///
+/// Spec §12.3. Record length 68 B.
+pub(crate) mod part_owner_function_end {
+    /// Record length in bytes. Spec §12.3.
+    pub(crate) const LEN: usize = 68;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §12.3.
+    pub(crate) const REFERENCE_COUNT: usize = 0;
+    /// Stated value of `reference_count` (`u32`). Spec §12.3.
+    pub(crate) const REFERENCE_COUNT_VALUE: u32 = 0x0000_0002;
 }

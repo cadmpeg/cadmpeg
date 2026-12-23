@@ -139,6 +139,8 @@ fn lanes_agree_on_a_vertex_by_its_reference_or_by_their_stored_positions() {
         Some(Termination::ToVertex {
             reference: format!("sldprt:feature-input:point-ref:{lane}:30"),
             point,
+            entity: None,
+            foreign: None,
         })
     };
     let point = Some([0.01, 0.01, 0.022]);
