@@ -341,3 +341,79 @@ fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
         }
     }
 }
+
+/// The wall type and the thickness of a thin revolve state its wall. The
+/// second wall length stays a native option, which the loss names with or
+/// without a wall.
+#[test]
+fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
+    use crate::design_v11::native_values;
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Thin1" id="9"><Dimension Name="D1">360deg</Dimension><Dimension Name="D3">2mm</Dimension><Dimension Name="D4">3mm</Dimension></Feature></Keywords>"#,
+        &[("moRevolutionThin_c", "Thin1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Thin1");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    for wall in [Some(0), Some(1), Some(2), Some(3), None] {
+        let mut exact = ExactProfiles::default();
+        exact.insert_thin_walls(&lane.id, wall.map(|wall| (at, wall)).into_iter().collect());
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (mut timeline, entries, _) = typed_timeline_with(&ir, &native, None, objects);
+        let mut losses = Vec::new();
+        native_values::project(
+            &mut timeline.features,
+            &ir.design.parameters,
+            &native.feature_histories,
+            &native.feature_histories,
+            &entries,
+            &native_values::Stated {
+                instances: std::collections::HashSet::new(),
+                complete_instances: std::collections::HashSet::new(),
+                rules: &[],
+            },
+            &mut losses,
+        );
+        let feature = timeline_feature(&timeline, "Thin1");
+        let Operation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("expected revolve")
+        };
+        let form = match &revolve.output.body {
+            Some(BodyForm::Thin(wall)) => Some(&wall.thickness),
+            _ => None,
+        };
+        // The profile is unread, so an open profile gives the side.
+        match (wall, form) {
+            (
+                Some(0 | 1),
+                Some(Thickness::OneSide {
+                    value: Some(_),
+                    side,
+                }),
+            ) => {
+                assert!(matches!(side, Some(WallSide::Native(_))));
+            }
+            (Some(2), Some(Thickness::Symmetric(_))) | (Some(3) | None, None) => {}
+            (wall, form) => panic!("{wall:?}: {form:?}"),
+        }
+        let retained = SldprtLossCode::FeatureThinRevolveRetained.kind();
+        let mut notes = losses.iter().filter(|note| note.code == retained);
+        let note = notes.next().expect("the retained values");
+        assert_eq!(
+            note.message.contains("second wall length D4"),
+            form.is_some()
+        );
+        assert!(notes.next().is_none());
+    }
+}

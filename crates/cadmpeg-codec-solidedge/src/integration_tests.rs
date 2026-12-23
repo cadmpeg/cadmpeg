@@ -7,6 +7,7 @@ mod reference_planes;
 mod standalone_profiles;
 
 mod edges;
+mod embedded_documents;
 
 mod body_targets;
 mod family_assemblies;
@@ -1183,7 +1184,7 @@ fn full_decode_without_cluster_reports_unread_units() {
 
 #[test]
 fn unknown_body_roles_keep_design_geometry_and_name_the_assumption() {
-    for number in [5, 87, 106] {
+    for number in [5, 87, 94, 106] {
         let result = decode_partition(test_support::role_partition(
             "MONIKER/BODY_ID_ATTRIB",
             &format!("SE 7.0.0.1 Type{number}"),

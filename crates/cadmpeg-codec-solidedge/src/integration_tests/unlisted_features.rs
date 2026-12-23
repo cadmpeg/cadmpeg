@@ -175,6 +175,108 @@ fn a_group_of_another_form_states_no_result_group() {
     }
 }
 
+/// A list of form 3 of the objects `entries`, each with its name.
+fn named_list(entries: &[(u32, &str)]) -> Vec<u8> {
+    let mut list = vec![3];
+    list.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+    list.resize(list.len() + entries.len().div_ceil(8), 0);
+    for (id, name) in entries {
+        list.extend_from_slice(&id.to_le_bytes());
+        list.push(u8::try_from(4 * (name.len() + 1)).unwrap());
+        list.extend_from_slice(name.as_bytes());
+        list.push(0);
+    }
+    list
+}
+
+/// A document whose listed smart pattern group 20 patterns the listed cutout
+/// 10. The part `100 + k` of the result group `200 + k` follows the object
+/// `previous[k]`. The listed hole 11 follows the last part.
+fn smart_pattern(function: &[u8], previous: &[u32]) -> Vec<u8> {
+    let object = |id, form, body| Object {
+        id,
+        form,
+        flags: 0,
+        body,
+    };
+    let counted = |body: &mut Vec<u8>, name: &[u8]| {
+        body.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+        body.extend_from_slice(name);
+    };
+    let names: Vec<String> = (0..=previous.len()).map(|k| format!("OccR{k}C0")).collect();
+    let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
+    objects.push(object(10, 1, chained("JMCutoutFunction", 0)));
+    // The frame takes the first 8 bytes of each object.
+    let mut group = vec![0; 48];
+    group[32..36].copy_from_slice(&u32::try_from(names.len()).unwrap().to_le_bytes());
+    for name in &names {
+        counted(&mut group, format!("{name}\0").as_bytes());
+        group.extend_from_slice(&[0; 8]);
+    }
+    group.extend_from_slice(&10_u32.to_le_bytes());
+    group.extend_from_slice(&1_u32.to_le_bytes());
+    let results: Vec<(u32, &str)> = (200..)
+        .zip(names.iter().skip(1).map(String::as_str))
+        .collect();
+    group.extend_from_slice(&named_list(&results));
+    group.extend_from_slice(&[0; 40]);
+    counted(&mut group, function);
+    objects.push(object(20, 2, group));
+    for (part, &before) in (100_u32..).zip(previous) {
+        objects.push(object(part, 1, chained("JMCutoutFunction", before)));
+        let mut result = vec![0; 48];
+        counted(&mut result, b"Result 1\0");
+        result.extend_from_slice(&1_u32.to_le_bytes());
+        result.extend_from_slice(&named_list(&[(part, "")]));
+        objects.push(object(part + 100, 2, result));
+    }
+    let last = 99 + u32::try_from(previous.len()).unwrap();
+    objects.push(object(11, 1, chained("JMHoleFunction", last)));
+    objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10, 20, 11])));
+    objects.sort_by_key(|object| object.id);
+    let (cluster, map) = cluster_and_map(&objects);
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "CLSID_JMGroup",
+        "FeatureNavigatorObject",
+    ];
+    document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ])
+}
+
+const SMART: &[u8] = b"JMSmartPatternFunction\0";
+
+#[test]
+fn the_copies_of_a_smart_pattern_are_not_omitted_features() {
+    // Eleven copies have names of two lengths and two bitmap bytes.
+    let eleven: Vec<u32> = std::iter::once(10).chain(100..110).collect();
+    for previous in [&[10][..], &[10, 100], &[101, 10], &eleven[..]] {
+        let result = decode(smart_pattern(SMART, previous));
+        assert_eq!(result.ir().design.features.len(), 3);
+        assert!(
+            messages(&result, "feature.unlisted").is_empty(),
+            "{previous:?}"
+        );
+    }
+}
+
+#[test]
+fn a_smart_pattern_with_a_part_outside_its_chain_states_no_copies() {
+    let result = decode(smart_pattern(SMART, &[10, 99]));
+    let found = messages(&result, "feature.unlisted");
+    assert_eq!(found.len(), 1);
+    assert!(found[0].contains("(2 CLSID_JMGroup, 2 JMCutoutFunction)"));
+
+    let result = decode(smart_pattern(b"JMOtherPatternFunction\0", &[10]));
+    let found = messages(&result, "feature.unlisted");
+    assert_eq!(found.len(), 1);
+    assert!(found[0].contains("(1 CLSID_JMGroup, 1 JMCutoutFunction)"));
+}
+
 /// A document with one listed feature and a part owner of the name `name` that
 /// holds the parts `held`, which have no function name.
 fn named_owner(name: &[u8], held: &[u32]) -> Vec<u8> {

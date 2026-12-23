@@ -165,6 +165,8 @@ const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
 const ROLE_DESIGN: u32 = 86;
 /// The role number of a construction body.
 const ROLE_CONSTRUCTION: u32 = 96;
+/// The role number of a copy of an occurrence body.
+const ROLE_OCCURRENCE_COPY: u32 = 94;
 
 /// The number of a role string, `SE <build> Type<number>`.
 fn role_number(text: &[u8]) -> Option<u32> {
@@ -687,13 +689,15 @@ struct FaceRead {
 /// The document of one partition, and the `res_linear` (metres) that each of
 /// its bodies stores. `displays` maps a body identifier to its body entry
 /// (§12.2); a body whose identifier it does not name has no stated display
-/// state or name.
+/// state or name. `embedded` says whether an assembly embeds the document that
+/// holds the partition (§9.17).
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     records: &PrimaryRecords<'_>,
     stream: u32,
     origin: &Origin,
     displays: &BTreeMap<u32, crate::parts_lite::Entry>,
+    embedded: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<(CadIr, BTreeMap<BodyId, Option<f64>>), CodecError> {
     let mut nodes = BTreeMap::new();
@@ -755,13 +759,18 @@ pub(crate) fn project(
             )));
         }
         let role = stated.map(|(number, _)| number);
-        if let Some(number) =
-            role.filter(|number| *number != ROLE_DESIGN && *number != ROLE_CONSTRUCTION)
-        {
-            losses.push(
-                SolidEdgeLossCode::BodyRoleAssumed
-                    .note(format!("body role {number} is read as design geometry")),
-            );
+        let stated_use = |number: &u32| {
+            matches!(*number, ROLE_DESIGN | ROLE_CONSTRUCTION)
+                || (embedded && *number == ROLE_OCCURRENCE_COPY)
+        };
+        if let Some(number) = role.filter(|number| !stated_use(number)) {
+            losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(
+                if number == ROLE_OCCURRENCE_COPY {
+                    format!("body role {number} is read as a copy of an occurrence body")
+                } else {
+                    format!("body role {number} is read as design geometry")
+                },
+            ));
         }
         if role == Some(ROLE_CONSTRUCTION) {
             losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(

@@ -816,6 +816,8 @@ pub(crate) enum SldprtLossCode {
     DesignSheetConvertUnread,
     /// A sheet-metal feature states its source kind, as no stored file settles its operands.
     DesignSheetKindNative,
+    /// A break corner retains native operands because its corners, size or shape are unproven.
+    DesignSheetBreakCornerUnproven,
     /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
@@ -1491,6 +1493,7 @@ impl SldprtLossCode {
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignSheetKindNative => "design.sheet-kind-native",
+            Self::DesignSheetBreakCornerUnproven => "design.sheet-break-corner-unproven",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1969,6 +1972,7 @@ impl SldprtLossCode {
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetKindNative
+            | Self::DesignSheetBreakCornerUnproven
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -2098,6 +2102,7 @@ impl SldprtLossCode {
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetKindNative
+            | Self::DesignSheetBreakCornerUnproven
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -2822,6 +2827,7 @@ mod tests {
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.sheet-kind-native",
+                "design.sheet-break-corner-unproven",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",

@@ -79,6 +79,7 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         entities: Vec::new(),
         contexts: Vec::new(),
         threads: Vec::new(),
+        thin_walls: Vec::new(),
         starts: Vec::new(),
         plane_face_refs: std::collections::HashMap::new(),
         known_tags: std::collections::HashMap::new(),

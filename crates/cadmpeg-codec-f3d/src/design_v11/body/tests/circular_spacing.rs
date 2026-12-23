@@ -129,22 +129,36 @@ fn a_full_turn_with_an_axis_separator_and_suppressed_instances_keeps_the_assumpt
     assert!(stated.lost("a suppressed instance"));
 }
 
-/// `circular_suppressed_symmetric.f3d`: a symmetric run keeps the
-/// equal-spacing assumption (DR-1030) and its omitted per-side count and angle.
+/// `circular_suppressed_symmetric.f3d`: a symmetric partial turn has equal
+/// steps, and its per-side count and angle stay omitted.
 #[test]
-fn a_symmetric_run_with_a_read_payload_keeps_the_equal_spacing_assumption() {
-    let stated = stated_with_one_seed(circular_with(
-        5,
-        std::f64::consts::FRAC_PI_2,
-        Some((true, vec![2, 5])),
-        false,
-    ));
-    assert!(noted_with(
-        &stated,
-        F3dLossCode::FeatureCircularPatternControlsAssumed,
-        "equal spacing (DR-1030)"
-    ));
-    assert!(stated.lost("the count and angle on each side of the angular run"));
+fn a_symmetric_partial_turn_with_a_read_payload_has_equal_spacing() {
+    for (count, keys) in [(5, vec![2, 5]), (4, Vec::new())] {
+        let stated = stated_with_one_seed(circular_with(
+            count,
+            std::f64::consts::FRAC_PI_2,
+            Some((true, keys)),
+            false,
+        ));
+        assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
+        assert!(stated.lost("the count and angle on each side of the angular run"));
+    }
+}
+
+#[test]
+fn a_symmetric_full_turn_or_an_axis_separator_keeps_the_equal_spacing_assumption() {
+    for (angle, separator) in [
+        (std::f64::consts::TAU, false),
+        (std::f64::consts::FRAC_PI_2, true),
+    ] {
+        let stated =
+            stated_with_one_seed(circular_with(5, angle, Some((true, Vec::new())), separator));
+        assert!(noted_with(
+            &stated,
+            F3dLossCode::FeatureCircularPatternControlsAssumed,
+            "equal spacing"
+        ));
+    }
 }
 
 /// A one-sided run that is not a full turn keeps the equal-spacing

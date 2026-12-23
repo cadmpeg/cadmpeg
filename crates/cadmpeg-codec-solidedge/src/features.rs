@@ -23,6 +23,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::construction_features::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
@@ -140,7 +141,8 @@ struct Entries {
 pub(crate) struct SectionList {
     last: u32,
     objects: Vec<u32>,
-    /// The section objects that are not items of the feature list.
+    /// The section objects that are not items of the feature list. In a
+    /// predecessor chain, the objects that a listed mirror group stands for.
     apart: Vec<u32>,
     /// The number of entries of the flat-pattern section.
     flat: usize,
@@ -216,7 +218,10 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
             return Navigator::Features {
                 last,
                 listed,
-                sections: SectionList::default(),
+                sections: SectionList {
+                    apart: groups.replaced(cluster, types),
+                    ..SectionList::default()
+                },
                 opaque_tail: false,
             };
         }
@@ -1260,7 +1265,25 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
         return;
     };
     let bodies = root.bodies.clone();
+    let embedded = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| matches!(definition.storage, Storage::Embedded))
+        .flat_map(|definition| &definition.bodies);
+    let unproduced: Vec<_> = root
+        .instance_bodies
+        .iter()
+        .flat_map(|instance| &instance.bodies)
+        .chain(embedded)
+        .cloned()
+        .collect();
     for scope in &mut ir.design.scopes {
+        // No listed feature of the assembly produces the body of an embedded
+        // document.
+        if scope.definition == root.id {
+            scope.unproduced.extend(unproduced.iter().cloned());
+        }
         for current in &mut scope.current {
             current.bodies.clone_from(&bodies);
         }

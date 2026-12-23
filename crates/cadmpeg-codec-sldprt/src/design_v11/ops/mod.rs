@@ -27,6 +27,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::break_corner;
 use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
 use super::typed::listed;
@@ -566,6 +567,42 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         }
     }
     out
+}
+
+/// What the records of the break corners of `features` state.
+pub(super) fn break_corners(
+    features: &[Feature],
+    context: &Context<'_>,
+    out: &mut Out,
+) -> break_corner::Stated {
+    let mut stated = break_corner::Stated::default();
+    let geometry_hole_profiles = std::collections::HashMap::new();
+    for feature in features {
+        let Some(record) = context
+            .read
+            .record(feature)
+            .filter(|record| record.input_class.as_deref() == Some(break_corner::CLASS))
+        else {
+            continue;
+        };
+        let reader = Reader {
+            feature,
+            record,
+            context,
+            geometry_hole_profiles: &geometry_hole_profiles,
+            body: true,
+            out,
+        };
+        match dressup::break_corner(reader) {
+            Ok(operation) => {
+                stated.operations.insert(feature.id.clone(), operation);
+            }
+            Err(reason) => {
+                stated.missing.insert(feature.id.clone(), reason);
+            }
+        }
+    }
+    stated
 }
 
 /// Preserve the ordering of features named in an untyped operation's native paths.

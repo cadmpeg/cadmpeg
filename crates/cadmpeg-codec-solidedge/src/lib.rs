@@ -22,6 +22,7 @@ mod dialect;
 mod dimension;
 mod drawing;
 mod dressup;
+mod embedded;
 mod extents;
 mod family;
 mod features;

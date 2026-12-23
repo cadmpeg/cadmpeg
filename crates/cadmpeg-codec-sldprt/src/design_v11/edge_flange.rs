@@ -211,7 +211,7 @@ fn quantity_of(
 }
 
 /// The length in millimetres that the design parameter `id` states.
-fn length_of(parameters: &[DesignParameter], id: &ParameterId) -> Option<f64> {
+pub(super) fn length_of(parameters: &[DesignParameter], id: &ParameterId) -> Option<f64> {
     quantity_of(parameters, id, Quantity::LENGTH)
 }
 
