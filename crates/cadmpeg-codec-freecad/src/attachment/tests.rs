@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attachment-frame transfer unit tests.
 
-use crate::test_support::test_archive::{archive, assert_valid_document};
+use crate::test_support::test_archive::{
+    archive, assert_malformed_document, assert_valid_document,
+};
 use crate::FcstdCodec;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -135,15 +137,7 @@ fn rejects_ambiguous_attachment_carriers() {
 <ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
 </Document>"#
         );
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(&document);
     }
 }
 
@@ -160,15 +154,7 @@ fn rejects_noncanonical_map_mode_value_grammar() {
 <ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
 </Document>"#
         );
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(&document);
     }
 }
 

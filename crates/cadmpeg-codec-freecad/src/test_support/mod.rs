@@ -14,6 +14,45 @@ pub(crate) fn of_object(feature: &cadmpeg_ir::design::feature::Feature, name: &s
         .is_some_and(|object| object.as_str() == crate::native::native_id("object", name))
 }
 
+/// The records of the native `FreeCAD` arena `arena`.
+#[track_caller]
+pub(crate) fn native_arena<T: serde::de::DeserializeOwned>(
+    ir: &cadmpeg_ir::CadIr,
+    arena: &str,
+) -> Vec<T> {
+    ir.native
+        .namespace_any("fcstd")
+        .expect("namespace")
+        .arena_as::<T>(arena)
+        .expect("typed arena")
+}
+
+/// An `App::PropertyLinkList` property `name` that links `objects` in order.
+pub(crate) fn link_list_property(name: &str, objects: &[&str]) -> String {
+    let links = objects
+        .iter()
+        .map(|object| format!(r#"<Link value="{object}"/>"#))
+        .collect::<Vec<_>>()
+        .concat();
+    format!(
+        r#"<Property name="{name}" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>"#,
+        objects.len()
+    )
+}
+
+/// The design feature of the object named `name`.
+#[track_caller]
+pub(crate) fn feature_of<'ir>(
+    ir: &'ir cadmpeg_ir::CadIr,
+    name: &str,
+) -> &'ir cadmpeg_ir::design::feature::Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| of_object(feature, name))
+        .unwrap_or_else(|| panic!("no feature of object {name}"))
+}
+
 /// Decodes `bytes` once per process and shares the immutable result across
 /// read-only fixture checks inside this test binary.
 pub(crate) fn cached_full_decode(
@@ -87,13 +126,8 @@ pub(crate) fn validate_native(
 pub(crate) fn shape_payloads(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<crate::brep::ShapePayloadRecord> {
-    let native = ir.native.namespace_any("fcstd").expect("fcstd namespace");
-    let properties = native
-        .arena_as::<crate::native::PropertyRecord>("properties")
-        .expect("property records");
-    let entries = native
-        .arena_as::<crate::native::EntryRecord>("entries")
-        .expect("entry records");
+    let properties = native_arena::<crate::native::PropertyRecord>(ir, "properties");
+    let entries = native_arena::<crate::native::EntryRecord>(ir, "entries");
     with_service_context(&[], |ctx| {
         crate::brep::parse_payloads(ctx, &properties, &entries).expect("parse shape payloads")
     })
@@ -103,13 +137,8 @@ pub(crate) fn shape_payloads(
 pub(crate) fn carrier_census(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<crate::brep::CarrierCensusRecord> {
-    let native = ir.native.namespace_any("fcstd").expect("fcstd namespace");
-    let properties = native
-        .arena_as::<crate::native::PropertyRecord>("properties")
-        .expect("property records");
-    let entries = native
-        .arena_as::<crate::native::EntryRecord>("entries")
-        .expect("entry records");
+    let properties = native_arena::<crate::native::PropertyRecord>(ir, "properties");
+    let entries = native_arena::<crate::native::EntryRecord>(ir, "entries");
     with_service_context(&[], |ctx| {
         crate::brep::parsed_carrier_census(ctx, &properties, &entries)
             .expect("parse shape payloads")
@@ -161,13 +190,9 @@ pub(crate) fn non_component_losses(
 pub(crate) fn non_placement_losses(
     report: &cadmpeg_ir::report::decode::DecodeReport,
 ) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| {
-            loss.code.local_code() != "feature.primitive-placement-unresolved"
-                && loss.code.local_code() != "design.component-unstated"
-        })
+    non_component_losses(report)
+        .into_iter()
+        .filter(|loss| loss.code.local_code() != "feature.primitive-placement-unresolved")
         .collect()
 }
 

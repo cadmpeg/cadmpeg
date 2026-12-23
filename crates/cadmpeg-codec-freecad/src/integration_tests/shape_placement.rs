@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! World placement of shape payloads in containers and link uses.
 
+use crate::test_support::link_list_property;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::io::Cursor;
@@ -247,17 +248,6 @@ fn shape_features_apply_their_placement_once() {
     }
 }
 
-fn group(name: &str, members: &[&str]) -> String {
-    let mut links = String::new();
-    for member in members {
-        write!(links, r#"<Link value="{member}"/>"#).unwrap();
-    }
-    format!(
-        r#"<Property name="{name}" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>"#,
-        members.len()
-    )
-}
-
 #[test]
 fn shape_feature_placement_is_its_shape_root_location() {
     let stored = Frame {
@@ -273,7 +263,10 @@ fn shape_feature_placement_is_its_shape_root_location() {
             (
                 "Outer",
                 "App::Part",
-                vec![group("Group", &["Member"]), stored.property("Placement")],
+                vec![
+                    link_list_property("Group", &["Member"]),
+                    stored.property("Placement"),
+                ],
             ),
             (
                 "Member",
@@ -305,7 +298,7 @@ fn link_group_element_keeps_its_own_placement() {
                 "Group",
                 "App::LinkGroup",
                 vec![
-                    group("ElementList", &["Member"]),
+                    link_list_property("ElementList", &["Member"]),
                     origin.property("Placement"),
                 ],
             ),
@@ -335,7 +328,7 @@ fn listed_link_prototype_is_shown_only_through_its_links() {
     };
     let ir = decode(
         &[
-            ("Body", "PartDesign::Body", vec![group("Group", &["Feature"])]),
+            ("Body", "PartDesign::Body", vec![link_list_property("Group", &["Feature"])]),
             (
                 "Feature",
                 "Part::Feature",
@@ -378,7 +371,7 @@ fn python_group_member_link_prototype_keeps_its_own_use() {
             (
                 "Holder",
                 "App::DocumentObjectGroupPython",
-                vec![group("Group", &["Feature"])],
+                vec![link_list_property("Group", &["Feature"])],
             ),
             (
                 "Feature",
@@ -482,18 +475,21 @@ fn an_unreadable_part_placement_keeps_the_assembly() {
             (
                 "Assembly",
                 "App::Part",
-                vec![group("Group", &["First", "Second"])],
+                vec![link_list_property("Group", &["First", "Second"])],
             ),
             (
                 "First",
                 "App::Part",
-                vec![group("Group", &["FirstShape"]), unreadable.to_owned()],
+                vec![
+                    link_list_property("Group", &["FirstShape"]),
+                    unreadable.to_owned(),
+                ],
             ),
             (
                 "Second",
                 "App::Part",
                 vec![
-                    group("Group", &["SecondShape"]),
+                    link_list_property("Group", &["SecondShape"]),
                     second.property("Placement"),
                 ],
             ),

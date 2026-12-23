@@ -2,7 +2,10 @@
 //! Design construction transfer unit tests.
 
 use crate::test_support::assert_native_feature_losses as assert_losses;
-use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
+use crate::test_support::feature_of;
+use crate::test_support::test_archive::{
+    archive, archive_entries, assert_valid_document, decode_document,
+};
 use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -1499,20 +1502,9 @@ fn rejects_noncanonical_subshape_binder_context_carrier() {
   <Property name="Context" type="App::PropertyXLink"><XLink name="Context" sub="Face1"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("noncanonical binder context");
+    let result = decode_document(document).expect("noncanonical binder context");
     for name in ["SubBind", "SubBindSelector"] {
-        let feature = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap();
+        let feature = feature_of(result.ir(), name);
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::SubShapeBinder")
         );

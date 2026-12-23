@@ -2,6 +2,7 @@
 //! The expectations are what `corpus/freecad_fcstd/author_cam_fixture.py`
 //! sets and the documents it saves store.
 
+use crate::test_support::link_list_property;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodeDepth;
@@ -1140,18 +1141,6 @@ fn link(name: &str, target: &str) -> String {
     )
 }
 
-fn group(members: &[&str]) -> String {
-    let links = members
-        .iter()
-        .map(|member| format!(r#"<Link value="{member}"/>"#))
-        .collect::<Vec<_>>()
-        .concat();
-    format!(
-        r#"<Property name="Group" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>"#,
-        members.len()
-    )
-}
-
 const SOLID: (&str, &str, &str) = (
     "Part::Box",
     "Box",
@@ -1207,7 +1196,7 @@ fn an_operation_is_in_one_setup() {
     let job =
         |operations: &str| proxy("Path.Main.Job", "ObjectJob") + &link("Operations", operations);
     let (one, two) = (job("OperationsOne"), job("OperationsTwo"));
-    let list = group(&["Slot"]);
+    let list = link_list_property("Group", &["Slot"]);
     let slot = proxy("Path.Op.Slot", "ObjectSlot");
     let read = Read::new(
         "",
@@ -1232,7 +1221,7 @@ fn an_operation_is_in_one_setup() {
 #[test]
 fn modifiers_that_take_each_other_lose_one_input() {
     let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
-    let list = group(&["First"]);
+    let list = link_list_property("Group", &["First"]);
     let dressup =
         |base: &str| proxy("Path.Dressup.Gui.RampEntry", "ObjectDressup") + &link("Base", base);
     let (first, second) = (dressup("Second"), dressup("First"));
@@ -1270,7 +1259,7 @@ fn nesting_past_the_limit_is_refused_by_the_object() {
             .to_owned()
     };
     let group_bodies: Vec<String> = (0..groups.len())
-        .map(|index| group(&[&nested(&groups, index, "Slot")]))
+        .map(|index| link_list_property("Group", &[&nested(&groups, index, "Slot")]))
         .collect();
     let dressup_bodies: Vec<String> = (0..dressups.len())
         .map(|index| {
@@ -1279,7 +1268,7 @@ fn nesting_past_the_limit_is_refused_by_the_object() {
         })
         .collect();
     let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
-    let list = group(&["Group0", "Dressup0"]);
+    let list = link_list_property("Group", &["Group0", "Dressup0"]);
     let slot = proxy("Path.Op.Slot", "ObjectSlot");
     let mut objects = vec![
         SOLID,
@@ -1314,7 +1303,7 @@ fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
     let job = proxy("Path.Main.Job", "ObjectJob")
         + &link("Operations", "Operations")
         + &link("Stock", "Stock");
-    let list = group(&["Deburr", "Tags", "Profile"]);
+    let list = link_list_property("Group", &["Deburr", "Tags", "Profile"]);
     let stock = proxy("Path.Main.Stock", "StockCreateBox")
         + &length("Length", "0")
         + &length("Width", "2")

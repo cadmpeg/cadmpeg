@@ -388,7 +388,9 @@ fn placement(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::test_support::test_archive::{archive, assert_valid_document};
+    use crate::test_support::test_archive::{
+        archive, assert_malformed_document, assert_valid_document,
+    };
     use crate::FcstdCodec;
     use cadmpeg_core::serde_erase::json;
 
@@ -609,15 +611,7 @@ pub(crate) mod tests {
 <ObjectData Count="2"><Object name="Base"><Properties Count="0"/></Object><Object name="Joint"><Properties Count="1">{property}</Properties></Object></ObjectData>
 </Document>"#
             );
-            assert!(matches!(
-                FcstdCodec.decode(
-                    &mut Cursor::new(archive(&document)),
-                    &DecodeOptions::default(),
-                ),
-                Err(cadmpeg_ir::DecodeFailure::Codec(
-                    cadmpeg_core::CodecError::Malformed(_)
-                ))
-            ));
+            assert_malformed_document(&document);
         }
     }
 
@@ -638,15 +632,7 @@ pub(crate) mod tests {
 {properties}
 </Properties></Object></ObjectData></Document>"#
             );
-            assert!(matches!(
-                FcstdCodec.decode(
-                    &mut Cursor::new(archive(&document)),
-                    &DecodeOptions::default(),
-                ),
-                Err(cadmpeg_ir::DecodeFailure::Codec(
-                    cadmpeg_core::CodecError::Malformed(_)
-                ))
-            ));
+            assert_malformed_document(&document);
         }
     }
 
@@ -673,15 +659,7 @@ pub(crate) mod tests {
 <ObjectData Count="1"><Object name="Joint"><Properties Count="3">{properties}</Properties></Object></ObjectData>
 </Document>"#
             );
-            assert!(matches!(
-                FcstdCodec.decode(
-                    &mut Cursor::new(archive(&document)),
-                    &DecodeOptions::default(),
-                ),
-                Err(cadmpeg_ir::DecodeFailure::Codec(
-                    cadmpeg_core::CodecError::Malformed(_)
-                ))
-            ));
+            assert_malformed_document(&document);
         }
     }
 
@@ -703,15 +681,7 @@ pub(crate) mod tests {
 {property}
 </Properties></Object></ObjectData></Document>"#
             );
-            assert!(matches!(
-                FcstdCodec.decode(
-                    &mut Cursor::new(archive(&document)),
-                    &DecodeOptions::default(),
-                ),
-                Err(cadmpeg_ir::DecodeFailure::Codec(
-                    cadmpeg_core::CodecError::Malformed(_)
-                ))
-            ));
+            assert_malformed_document(&document);
         }
     }
 
@@ -744,15 +714,7 @@ pub(crate) mod tests {
 </Properties></Object></ObjectData></Document>"#,
         ];
         for document in documents {
-            assert!(matches!(
-                FcstdCodec.decode(
-                    &mut Cursor::new(archive(document)),
-                    &DecodeOptions::default(),
-                ),
-                Err(cadmpeg_ir::DecodeFailure::Codec(
-                    cadmpeg_core::CodecError::Malformed(_)
-                ))
-            ));
+            assert_malformed_document(document);
         }
     }
 

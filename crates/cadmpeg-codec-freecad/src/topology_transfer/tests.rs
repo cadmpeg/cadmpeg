@@ -11,7 +11,9 @@ use crate::brep::{
     surface_parameter_affine, TextCurve, TextCurve2d, TextEdgeRepresentation, TextLocation,
     TextOrientation, TextShapeKind, TextShapeUse, TextSurface, TextTShape, TextTShapeGeometry,
 };
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
+use crate::test_support::test_archive::{
+    archive_entries, assert_valid_document, decode_entries, decode_shape,
+};
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
@@ -1176,10 +1178,6 @@ So 1001000 +2 0 *
 
 #[test]
 pub(crate) fn keeps_a_seam_face_whose_two_pcurves_coincide_with_a_loss() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 2
@@ -1204,10 +1202,7 @@ Sh 1001000 +5 0 +4 0 *
 So 1001000 +3 0 *
 Co 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("zero-area seam face");
+    let result = decode_shape(brep).expect("zero-area seam face");
     assert_eq!(result.ir().geometry.faces.len(), 2);
     assert_eq!(result.ir().geometry.coedges.len(), 2);
     let code = crate::loss::FreecadLossCode::TopologyZeroAreaSeamFace
@@ -1275,10 +1270,6 @@ Co 1001000 +2 0 *
 
 #[test]
 fn preserves_a_free_edge_as_a_wire_body() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -1293,10 +1284,7 @@ Ve 0.001 0 0 0 0 0 1001000 *
 Ve 0.001 1 0 0 0 0 1001000 *
 Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("free edge");
+    let result = decode_shape(brep).expect("free edge");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
@@ -1309,10 +1297,6 @@ Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
 
 #[test]
 fn states_a_wireless_planar_face_partial() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -1326,10 +1310,7 @@ TShapes 2
 Fa 0 0.001 1 0 1001000 *
 Sh 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("wireless planar face");
+    let result = decode_shape(brep).expect("wireless planar face");
     let faces = &result.ir().geometry.faces;
     assert_eq!(faces.len(), 1);
     assert!(matches!(
@@ -1352,10 +1333,6 @@ Sh 1001000 +2 0 *
 
 #[test]
 fn names_the_wire_of_a_planar_face_that_bounds_nothing() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     // The face's one wire holds its edge as an internal use.
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
@@ -1375,10 +1352,7 @@ Wi 1001000 i4 0 *
 Fa 0 0.001 1 0 1001000 +3 0 *
 Sh 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("planar face with an internal wire");
+    let result = decode_shape(brep).expect("planar face with an internal wire");
     let faces = &result.ir().geometry.faces;
     assert_eq!(faces.len(), 1);
     assert!(matches!(
@@ -1408,10 +1382,6 @@ Sh 1001000 +2 0 *
 
 #[test]
 fn accepts_equivalent_repeated_exact_curve_records() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -1427,10 +1397,7 @@ Ve 0.001 0 0 0 0 0 1001000 *
 Ve 0.001 1 0 0 0 0 1001000 *
 Ed 0.001 1 1 0 1 1 0 0 1 1 2 0 0 1 0 1001000 +3 0 -2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("equivalent repeated exact curve");
+    let result = decode_shape(brep).expect("equivalent repeated exact curve");
     assert_eq!(result.ir().geometry.edges.len(), 1);
     assert_eq!(result.ir().geometry.curves.len(), 2);
     assert!(result.ir().geometry.edges[0]
@@ -1717,10 +1684,6 @@ fn refuses_a_pcurve_weight_lane_shorter_than_its_pole_lane() {
 
 #[test]
 fn refuses_a_placed_vertex_position_that_overflows_to_non_finite() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     // The location and both vertex points are finite; their sum is not.
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 1
@@ -1737,10 +1700,7 @@ Ve 0.001 1.7e308 0 0 0 0 1001000 *
 Ve 0.001 1.7e308 0 0 0 0 1001000 *
 Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 1 -2 1 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let error = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect_err("placed vertex position");
+    let error = decode_shape(brep).expect_err("placed vertex position");
 
     assert!(
         matches!(
@@ -1864,13 +1824,11 @@ So 1001000 +3 0 *
 Co 1001000 +2 1 +2 3 *
 +1 0 *"
     );
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Shape.brp", brep.as_bytes()),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("shell topology");
+    ])
+    .expect("shell topology");
     result.ir().geometry.bodies[0].kind
 }
 
@@ -1892,10 +1850,6 @@ fn a_shell_whose_edges_are_each_used_as_often_forward_as_reversed_is_closed() {
 
 #[test]
 fn a_solid_with_a_non_shell_child_is_a_general_body() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 3
 1 1 0 0 10 0 1 0 0 0 0 1 0
@@ -1922,10 +1876,7 @@ Fa 0 0.001 1 0 1001000 +4 0 *
 Sh 1001000 +3 2 *
 So 1001000 +2 0 +6 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("solid with an edge child");
+    let result = decode_shape(brep).expect("solid with an edge child");
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::General

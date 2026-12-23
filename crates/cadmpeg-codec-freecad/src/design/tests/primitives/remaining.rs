@@ -119,20 +119,9 @@ fn rejects_nested_and_duplicate_design_scalar_and_vector_roots() {
   <Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("native fallback for misframed design values");
+    let result = decode_document(document).expect("native fallback for misframed design values");
     for name in ["Box", "Revolution"] {
-        let feature = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap();
+        let feature = feature_of(result.ir(), name);
         assert!(matches!(
             feature.definition.operation,
             cadmpeg_ir::design::feature::FeatureOperation::Native { .. }
@@ -180,19 +169,8 @@ fn distinguishes_absent_and_malformed_partdesign_revolution_type() {
 <Object name="Revolution"><Properties Count="{property_count}"><Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property><Property name="Base" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property><Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="1" valueZ="0"/></Property>{type_property}<Property name="Angle" type="App::PropertyAngle"><Float value="90"/></Property><Property name="Angle2" type="App::PropertyAngle"><Float value="30"/></Property></Properties></Object>
 </ObjectData></Document>"#
         );
-        let result = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            )
-            .expect("PartDesign revolution selector");
-        let feature = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, "Revolution"))
-            .unwrap();
+        let result = decode_document(&document).expect("PartDesign revolution selector");
+        let feature = feature_of(result.ir(), "Revolution");
         if expected_native {
             assert!(
                 matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Revolution")

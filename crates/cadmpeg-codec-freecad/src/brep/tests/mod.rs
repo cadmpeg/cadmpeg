@@ -500,74 +500,60 @@ fn binds_only_the_direct_shape_entry_as_typed_payload() {
     assert!(matches!(payloads[0].payload, ShapePayload::Empty));
 }
 
-#[test]
-fn ignores_nested_shape_part_carriers() {
-    let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:Nested"),
+/// A persisted geometry property `name` of object `Shape`.
+fn shape_property(name: &str, type_name: &str, side_entries: &[&str], xml: &str) -> PropertyRecord {
+    PropertyRecord {
+        id: crate::native::native_id("property", format!("Shape:{name}")),
         owner: crate::native::native_id("object", "Shape"),
-        name: "Nested".into(),
-        type_name: "Part::PropertyPartShape".into(),
+        name: name.into(),
+        type_name: type_name.into(),
         family: crate::native::PropertyFamily::Geometry,
         status: None,
         body: crate::native::PropertyBody::Persisted {
             values: Vec::new(),
             links: Vec::new(),
-            side_entries: vec!["nested.brp".into()],
+            side_entries: side_entries.iter().map(|&entry| entry.into()).collect(),
             dynamic: None,
         },
         order: 0,
-        xml: crate::native::RetainedXml::from_text(
-            r#"<Property><Wrapper><Part file="nested.brp"/></Wrapper></Property>"#.into(),
-            0,
-        )
-        .unwrap(),
-    };
+        xml: crate::native::RetainedXml::from_text(xml.into(), 0).unwrap(),
+    }
+}
+
+#[test]
+fn ignores_nested_shape_part_carriers() {
+    let property = shape_property(
+        "Nested",
+        "Part::PropertyPartShape",
+        &["nested.brp"],
+        r#"<Property><Wrapper><Part file="nested.brp"/></Wrapper></Property>"#,
+    );
     let payloads = test_parse_payloads(&[property], &[]).expect("nested carrier is ignored");
     assert!(payloads.is_empty());
 }
 
 #[test]
 fn rejects_duplicate_direct_shape_part_carriers() {
-    let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:Duplicate"),
-        owner: crate::native::native_id("object", "Shape"),
-        name: "Duplicate".into(),
-        type_name: "Part::PropertyPartShape".into(),
-        family: crate::native::PropertyFamily::Geometry,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values: Vec::new(),
-            links: Vec::new(),
-            side_entries: vec!["first.brp".into(), "second.brp".into()],
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text(
-            r#"<Property><Part file="first.brp"/><Part file="second.brp"/></Property>"#.into(),
-            0,
-        )
-        .unwrap(),
-    };
+    let property = shape_property(
+        "Duplicate",
+        "Part::PropertyPartShape",
+        &["first.brp", "second.brp"],
+        r#"<Property><Part file="first.brp"/><Part file="second.brp"/></Property>"#,
+    );
     assert!(test_parse_payloads(&[property], &[]).is_err());
 }
 
 #[test]
 fn retains_transient_shape_without_a_carrier() {
     let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:PreviewShape"),
-        owner: crate::native::native_id("object", "Shape"),
-        name: "PreviewShape".into(),
-        type_name: "Part::PropertyPartShape".into(),
-        family: crate::native::PropertyFamily::Geometry,
         status: Some(152),
         body: crate::native::PropertyBody::Transient,
-        order: 0,
-        xml: crate::native::RetainedXml::from_text(
-            r#"<_Property name="PreviewShape" type="Part::PropertyPartShape" status="152"/>"#
-                .into(),
-            0,
+        ..shape_property(
+            "PreviewShape",
+            "Part::PropertyPartShape",
+            &[],
+            r#"<_Property name="PreviewShape" type="Part::PropertyPartShape" status="152"/>"#,
         )
-        .unwrap(),
     };
     let payloads = test_parse_payloads(&[property], &[]).expect("transient shape is retained");
     assert!(payloads.is_empty());
@@ -576,20 +562,13 @@ fn retains_transient_shape_without_a_carrier() {
 #[test]
 fn ignores_non_shape_runtime_names_when_framing_payloads() {
     let property = PropertyRecord {
-        id: crate::native::native_id("property", "Shape:Custom"),
-        owner: crate::native::native_id("object", "Shape"),
-        name: "Custom".into(),
-        type_name: "Custom::PropertyPartShape".into(),
         family: crate::native::PropertyFamily::Unknown,
-        status: None,
-        body: crate::native::PropertyBody::Persisted {
-            values: Vec::new(),
-            links: Vec::new(),
-            side_entries: vec!["custom.brp".into()],
-            dynamic: None,
-        },
-        order: 0,
-        xml: crate::native::RetainedXml::from_text("<Property/>".into(), 0).unwrap(),
+        ..shape_property(
+            "Custom",
+            "Custom::PropertyPartShape",
+            &["custom.brp"],
+            "<Property/>",
+        )
     };
 
     let payloads = test_parse_payloads(&[property], &[]).expect("unknown type is retained");

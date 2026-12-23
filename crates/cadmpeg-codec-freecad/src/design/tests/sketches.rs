@@ -2,7 +2,7 @@
 //! Design sketches transfer unit tests.
 
 use crate::design::sketch_curve::SketchCurve;
-use crate::test_support::test_archive::{archive, assert_valid_document};
+use crate::test_support::test_archive::{archive, assert_valid_document, decode_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -809,12 +809,7 @@ fn unmatched_external_cache_retains_geometry_without_inventing_a_live_dependency
 <Geometry type="Part::GeomCircle" id="1" ref="Source.Edge2"><Circle CenterX="0" CenterY="0" Radius="1"/></Geometry>
 </GeometryList></Property>
 </Properties></Object><Object name="Source"><Properties Count="0"/></Object></ObjectData></Document>"#;
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("unmatched optional cache");
+    let decoded = decode_document(document).expect("unmatched optional cache");
     let cached = decoded
         .ir()
         .design
@@ -859,12 +854,7 @@ fn rejects_nested_and_duplicate_sketch_value_roots() {
 <Property name="{property_name}" type="{type_name}">{value}</Property>
 </Properties></Object></ObjectData></Document>"#
             );
-            let error = FcstdCodec
-                .decode(
-                    &mut Cursor::new(archive(&document)),
-                    &DecodeOptions::default(),
-                )
-                .expect_err("misframed sketch value root");
+            let error = decode_document(&document).expect_err("misframed sketch value root");
             assert!(matches!(
                 error,
                 cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(_))
@@ -1778,12 +1768,7 @@ fn unreadable_external_cache_does_not_abort_live_sketch_geometry() {
 <Geometry type="Part::GeomCircle" ref="Source.Edge1" flags="invalid"><Circle CenterX="0" CenterY="0" Radius="1"/></Geometry>
 </GeometryList></Property>
 </Properties></Object><Object name="Source"><Properties Count="0"/></Object></ObjectData></Document>"#;
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("optional cache isolated");
+    let decoded = decode_document(document).expect("optional cache isolated");
     assert_eq!(decoded.ir().design.sketch_entities.len(), 2);
     assert!(decoded
         .ir()

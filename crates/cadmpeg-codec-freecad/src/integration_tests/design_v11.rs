@@ -186,9 +186,8 @@ fn python_body_member_resolves_tip_and_unresolved_tip_keeps_body() {
     }
 }
 
-#[test]
-fn python_member_state_holds_carriers_shared_with_body() {
-    const BREP: &str = "CASCADE Topology V1, (c) Matra-Datavision
+/// Two located faces that share edges between bodies.
+const LOCATED_BREP: &str = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 2
 1
 1 0 0 10
@@ -233,6 +232,21 @@ Sh 1001000 +5 0 +4 0 +3 0 *
 So 1001000 +2 0 *
 +1 1 *";
 
+/// Asserts that no resolved state record refers to a record its state omits.
+#[track_caller]
+fn assert_state_records_close(ir: &cadmpeg_ir::CadIr) {
+    let findings = cadmpeg_ir::validate_neutral(ir).unwrap().findings;
+    assert!(
+        !findings
+            .iter()
+            .any(|finding| finding.rule.as_str()
+                == "design.record-resolved-state-references-state-does"),
+        "{findings:#?}"
+    );
+}
+
+#[test]
+fn python_member_state_holds_carriers_shared_with_body() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
 <Object type="PartDesign::Body" name="Body"/>
@@ -258,8 +272,8 @@ So 1001000 +2 0 *
 </ObjectData></Document>"#;
     let bytes = archive_entries(&[
         ("Document.xml", document),
-        ("Body.Shape.brp", BREP.as_bytes()),
-        ("A.Shape.brp", BREP.as_bytes()),
+        ("Body.Shape.brp", LOCATED_BREP.as_bytes()),
+        ("A.Shape.brp", LOCATED_BREP.as_bytes()),
     ]);
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -295,63 +309,11 @@ So 1001000 +2 0 *
             .iter()
             .any(|surface| surface.id == face.surface)
     }));
-    let findings = cadmpeg_ir::validate_neutral(ir).unwrap().findings;
-    assert!(
-        !findings
-            .iter()
-            .any(|finding| finding.rule.as_str()
-                == "design.record-resolved-state-references-state-does"),
-        "{findings:#?}"
-    );
+    assert_state_records_close(ir);
 }
 
 #[test]
 fn group_member_state_holds_carriers_shared_with_body() {
-    const BREP: &str = "CASCADE Topology V1, (c) Matra-Datavision
-Locations 2
-1
-1 0 0 10
-0 1 0 20
-0 0 1 30
-2 1 1 1 -1 0
-Curve2ds 5
-1 0 0 1 0
-1 0 2 1 0
-1 0 0 0 1
-1 6.283185307179586 0 0 1
-1 3.141592653589793 0.5 0 1
-Curves 4
-2 0 0 0 0 0 1 1 0 0 0 1 0 1
-2 0 0 2 0 0 1 1 0 0 0 1 0 1
-1 1 0 0 0 0 1
-1 -1 0 0.5 0 0 1
-Polygon3D 0
-PolygonOnTriangulations 0
-Surfaces 3
-1 0 0 0 0 0 -1 1 0 0 0 -1 0
-1 0 0 2 0 0 1 1 0 0 0 1 0
-2 0 0 0 0 0 1 1 0 0 0 1 0 1
-Triangulations 0
-TShapes 17
-Ve 0.0000001 1 0 0 0 0 1001000 *
-Ve 0.0000001 1 0 2 0 0 1001000 *
-Ve 0.0000001 -1 0 0.5 0 0 1001000 *
-Ve 0.0000001 -1 0 1.5 0 0 1001000 *
-Ed 0.0000001 1 1 0 1 1 0 0 6.283185307179586 2 1 3 0 0 6.283185307179586 0 1001000 +17 0 -17 0 *
-Ed 0.0000001 1 1 0 1 2 0 0 6.283185307179586 2 2 3 0 0 6.283185307179586 0 1001000 +16 0 -16 0 *
-Ed 0.0000001 1 1 0 1 3 0 0 2 3 3 4 C0 3 0 0 2 0 1001000 +17 0 -16 0 *
-Ed 0.0000001 1 1 0 1 4 0 0 1 2 5 3 0 0 1 0 1001000 +15 0 -14 0 *
-Wi 1001000 -13 0 *
-Wi 1001000 +12 0 *
-Wi 1001000 +13 0 +11 0 -12 0 -11 0 *
-Wi 1001000 i10 0 *
-Fa 0 0.0000001 1 0 1001000 +9 0 *
-Fa 0 0.0000001 2 0 1001000 +8 0 *
-Fa 0 0.0000001 3 0 1001000 +7 0 +6 2 *
-Sh 1001000 +5 0 +4 0 +3 0 *
-So 1001000 +2 0 *
-+1 1 *";
-
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
 <Object type="PartDesign::Body" name="Body"/>
@@ -366,8 +328,8 @@ So 1001000 +2 0 *
 </ObjectData></Document>"#;
     let bytes = archive_entries(&[
         ("Document.xml", document),
-        ("Body.Shape.brp", BREP.as_bytes()),
-        ("FlatPattern.Shape.brp", BREP.as_bytes()),
+        ("Body.Shape.brp", LOCATED_BREP.as_bytes()),
+        ("FlatPattern.Shape.brp", LOCATED_BREP.as_bytes()),
     ]);
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -408,12 +370,5 @@ So 1001000 +2 0 *
                 .iter()
                 .any(|surface| surface.id == face.surface)
     }));
-    let findings = cadmpeg_ir::validate_neutral(ir).unwrap().findings;
-    assert!(
-        !findings
-            .iter()
-            .any(|finding| finding.rule.as_str()
-                == "design.record-resolved-state-references-state-does"),
-        "{findings:#?}"
-    );
+    assert_state_records_close(ir);
 }
