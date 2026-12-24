@@ -30,7 +30,7 @@ use cadmpeg_ir::design::names::CodecName;
 
 use crate::extents::{
     axis_at, double_slot, is, measure_slot, named, optional_double_slot, output, profile_of,
-    profile_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M,
+    real_at, slot, Profile, KIND_FINITE, MM_PER_M,
 };
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::helix_options;
@@ -151,6 +151,7 @@ fn helix(
     object: &Object<'_>,
     end: usize,
     profile: &Profile,
+    section: cadmpeg_ir::design::selection::OrderedSelection,
 ) -> Result<(FeatureOperation, TaperSide), String> {
     let kind = double_slot(
         cluster,
@@ -323,7 +324,7 @@ fn helix(
         }
     };
     let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-        section: HelicalSection::Profile(profile_selection(&profile.id)?),
+        section: HelicalSection::Profile(section),
         helix: Helix {
             placement: Construction::<kinds::Frame> {
                 resolved: Some(placement),
@@ -459,14 +460,32 @@ pub(crate) fn project(
                 )));
             }
         }
-        let sketch = ir
-            .design
-            .sketches
-            .iter()
-            .find(|sketch| sketch.owner == id)
-            .map(|sketch| sketch.id.clone());
+        let stored_profile = slot(&object, end, helix_options::PROFILE).ok();
+        let sketch = stored_profile
+            .and_then(|profile| crate::sketches::stated_sketch(ir, &id, profile, "helix").ok())
+            .or_else(|| {
+                ir.design
+                    .sketches
+                    .iter()
+                    .find(|sketch| sketch.owner == id)
+                    .map(|sketch| sketch.id.clone())
+            });
         let read = match sketch.and_then(|sketch| profile_of(ir, &sketch)) {
-            Some(profile) => helix(cluster, types, &object, end, &profile),
+            Some(profile) => {
+                let section = match stored_profile {
+                    Some(profile_id) => crate::sketches::profiles_selection(
+                        ir,
+                        cluster,
+                        types,
+                        &id,
+                        &[profile_id],
+                        false,
+                        "helix",
+                    ),
+                    None => crate::extents::profile_selection(&profile.id),
+                };
+                section.and_then(|section| helix(cluster, types, &object, end, &profile, section))
+            }
             None => Err("the profile is not a stated sketch".to_owned()),
         };
         match read {

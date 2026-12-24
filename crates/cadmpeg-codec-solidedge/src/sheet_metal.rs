@@ -27,8 +27,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 use crate::extents::{
-    double_slot, is, profile_of, profile_selection, MM_PER_M, SIDE_AFTER_NAME, SIDE_AGAINST,
-    SIDE_ALONG,
+    double_slot, is, profile_of, MM_PER_M, SIDE_AFTER_NAME, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{base_tab_slots, variable_record as record, variable_table_header as header};
@@ -386,8 +385,9 @@ fn wall(
         .and_then(|at| View::u32_le_at(object.bytes, at))
         .ok_or_else(|| "the profile slot does not read".to_owned())?;
     let sketch = crate::sketches::stated_sketch(ir, id, profile, "base tab")?;
-    let profile =
-        profile_of(ir, &sketch).ok_or_else(|| "the profile is not a stated sketch".to_owned())?;
+    profile_of(ir, &sketch).ok_or_else(|| "the profile is not a stated sketch".to_owned())?;
+    let selection =
+        crate::sketches::profiles_selection(ir, cluster, types, id, &[profile], false, "base tab")?;
     let thickness = double_slot(
         cluster,
         types,
@@ -408,7 +408,7 @@ fn wall(
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind: SheetMetalKind::Wall {
-            profile: profile_selection(&profile.id)?,
+            profile: selection,
             thickness: Some(thickness),
             side: Some(side),
             rule: ir

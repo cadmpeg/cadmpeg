@@ -187,9 +187,60 @@ fn open_chain(
     types: &TypeTable,
     profiles: &[u32],
 ) -> Result<Option<OpenSide>, String> {
+    let mut order = Vec::new();
+    let mut grouped = BTreeMap::<cadmpeg_ir::design::ids::SketchId, Vec<u32>>::new();
+    let mut ungrouped = Vec::new();
+    for &profile in profiles {
+        if let Some(sketch) = crate::sketches::sketch_of_profile(ir, profile) {
+            let entry = grouped.entry(sketch.id.clone()).or_insert_with(|| {
+                order.push(sketch.id.clone());
+                Vec::new()
+            });
+            if !entry.contains(&profile) {
+                entry.push(profile);
+            }
+        } else {
+            ungrouped.push(profile);
+        }
+    }
     let mut result = None;
-    for profile in profiles {
-        let Ok((curves, unread)) = crate::sketches::profile_side_curves(cluster, types, *profile)
+    for sketch in order {
+        let mut curves = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut unread = false;
+        let mut clockwise = BTreeSet::new();
+        let mut pairs = Vec::new();
+        for profile in &grouped[&sketch] {
+            let Ok((profile_curves, profile_unread)) =
+                crate::sketches::profile_side_curves(cluster, types, *profile)
+            else {
+                continue;
+            };
+            unread |= profile_unread;
+            for (key, curve) in profile_curves {
+                if !seen.insert(key) {
+                    continue;
+                }
+                if matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
+                    && crate::sketches::clockwise_member(cluster, types, key)
+                {
+                    clockwise.insert(key);
+                }
+                pairs.push((*profile, key));
+                curves.push((key, curve));
+            }
+        }
+        let written = crate::sketches::written_in_sketch(ir, &sketch, &pairs);
+        if let Some(mut side) = chain_side(&curves, unread, &clockwise, &written)? {
+            side.assumed.separate = result.is_some();
+            result = Some(
+                side.join(result)
+                    .ok_or("open profiles select different sides")?,
+            );
+        }
+    }
+    for profile in ungrouped {
+        let Ok((curves, unread)) = crate::sketches::profile_side_curves(cluster, types, profile)
         else {
             continue;
         };
@@ -202,7 +253,7 @@ fn open_chain(
             .map(|(key, _)| *key)
             .collect();
         let keys = curves.iter().map(|(key, _)| *key);
-        let written = crate::sketches::written_members(ir, *profile, keys);
+        let written = crate::sketches::written_members(ir, profile, keys);
         if let Some(mut side) = chain_side(&curves, unread, &clockwise, &written)? {
             side.assumed.separate = result.is_some();
             result = Some(

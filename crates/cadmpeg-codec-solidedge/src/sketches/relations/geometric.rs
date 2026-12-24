@@ -148,7 +148,7 @@ fn project_orientation(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch orientation constraint")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, object.id),
+        constraint_id(rctx.source_profile, object.id),
         rctx.sketch.sketch.clone(),
         relation,
     ));
@@ -211,7 +211,7 @@ fn project_pair(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch pair constraint")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, object.id),
+        constraint_id(rctx.source_profile, object.id),
         rctx.sketch.sketch.clone(),
         relation,
     ));
@@ -240,7 +240,7 @@ fn project_fix(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch fix constraint")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, object.id),
+        constraint_id(rctx.source_profile, object.id),
         rctx.sketch.sketch.clone(),
         SketchRelation::Fixed {
             of: Operand::Entity(id.clone()),
@@ -471,7 +471,7 @@ fn project_symmetric(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch symmetric constraint")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, object.id),
+        constraint_id(rctx.source_profile, object.id),
         rctx.sketch.sketch.clone(),
         SketchRelation::Symmetric {
             a: Operand::Entity(id_a.clone()),
@@ -613,7 +613,7 @@ fn project_fillet(
         rctx.ctx
             .charge_entities(1, "project Solid Edge sketch fillet tangent constraint")?;
         rctx.out.constraints.push(make_constraint(
-            constraint_id_indexed(rctx.sketch.profile, object.id, idx),
+            constraint_id_indexed(rctx.source_profile, object.id, idx),
             rctx.sketch.sketch.clone(),
             SketchRelation::Tangent {
                 a: Operand::Entity(id1),
@@ -754,7 +754,7 @@ fn project_offset(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch offset constraint")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, object.id),
+        constraint_id(rctx.source_profile, object.id),
         rctx.sketch.sketch.clone(),
         SketchRelation::Offset(SketchOffset {
             pairs,

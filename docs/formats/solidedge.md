@@ -421,9 +421,9 @@ Older type declarations use `PartObject`, `GrouFeatureObject`,
 `CLSID_JDim`, `CLSID_JMHolePropData`, `CLSID_JMTopologyProxy` and
 `CLSID_JMConstruction` layouts under
 `feature.legacy-operands-assumed`.
-`Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
+`ProfileSet Object`, `Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
 `Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
-`Rectangular Pattern Object` use `CLSID_JProfile`, `CLSID_JProfile2d`,
+`Rectangular Pattern Object` use `CLSID_JProfileSet`, `CLSID_JProfile`, `CLSID_JProfile2d`,
 `CLSID_JLine2d`, `CLSID_JCircle2d`, `CLSID_JArc2d`,
 `CLSID_JHole2d`, `CLSID_JMRefAxis` and `CLSID_JPattern2d` layouts under
 that assumption. The decoder charges the code when an object of one of
@@ -623,6 +623,50 @@ A profile is a group of cluster-0 objects with consecutive identifiers: a
 the `CLSID_JProfile2d` object `S` + 2. A profile can be consumed by a feature or listed directly in the navigator. All lengths are metres and all angles are radians.
 In some documents the `CLSID_JProfile2d` object has another identifier; the
 identifier at offset 127 of the `CLSID_JProfile` object names it.
+
+A `CLSID_JProfileSet` object groups one or more `CLSID_JProfile` objects that
+share a sketch frame. It stores two counted lists of profile identifiers
+followed by the trailing marker of a `CLSID_JProfile2d` object:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u8` `1` |
+| 9 | the class identifier `{44F66D50-4DD1-11CE-BF4E-08003601C72A}` |
+| 25 | `u32` entry count `a` of the first profile list |
+| 29 | `a` `u32` `CLSID_JProfile` identifiers |
+
+A second counted list follows immediately after the first list: a `u32` entry
+count `b` and `b` `u32` `CLSID_JProfile` identifiers. An optional `u32` `0`,
+then `u32` `1` and the 16-byte class identifier
+`40 11 7d ba 44 76 1b 10 ac 07 08 00 36 01 b1 4e`, end the lists. A
+`CLSID_JProfile` belongs to at most one profile set with no duplicate entries.
+`CLSID_JPatternProfile` objects belong to no profile set.
+
+All profiles of a multi-profile `CLSID_JProfileSet` store the same origin,
+plane normal and local x axis. When a profile set lists multiple readable
+profiles whose stored frames are equal, the decoder emits one sketch for the
+profile set holding all curves and relations of its member profiles in stored
+order (first list, then second list). Its identifier is that of the first
+standalone navigator profile in the set, or otherwise the profile claimed
+earliest in feature order. Its native options `solidedge:profile-set-object`
+and `solidedge:profile-set-profiles` record the profile set identifier and the
+member profile identifiers in stored order. When a feature attaches its own
+plane or source-profile option to member profile `k` (counted from 1 in group
+order, for `k` from 2), the option name carries the suffix `-k`. When readable
+profiles of a set have different frames, the decoder emits one sketch per
+profile. An absent or unreadable profile in a set charges `sketch.unread`, and
+the remaining readable profiles stay stated. When a feature consumes every
+profile contributing matching entities to the sketch, it selects the whole
+sketch; when it consumes only a subset of those profiles (such as holes that
+share one profile set), it selects only the entities of the profiles it names.
+Duplicate curve or relation member identifiers within one profile set are
+stated once in the merged sketch. Each constraint keeps the source profile
+identifier of the profile member list that held it. When a merged profile set
+contains no standalone navigator profile and either more than one feature uses
+profiles from the set or a non-empty profile in the set is unclaimed, the
+profile set object owns the sketch as a `Sketch` feature placed before the
+first feature that uses it. When a hole selects point entities instead of a
+whole sketch, `centers` is omitted.
 
 A navigator entry of class `CLSID_JProfile` names the profile directly. When its header stores profile kind `0`, marker `1`, and a non-zero curve count, the decoder reads it as a standalone sketch without `sketch.standalone-assumed`. Otherwise the decoder reads it as a standalone sketch with `sketch.standalone-assumed`. The profile owns the sketch once. A feature that uses the profile names this sketch and does not state a second one. A member list of another class leaves the operation unresolved. A curve member that does not read charges `sketch.unread`, and the sketch states its other curves. The stored frame supplies placement. `sketch.relations-unread` counts the constraints, dimensions and other members that are not transferred. Trailing profile fields are not read.
 
@@ -842,24 +886,13 @@ does not read and keeps the others with the extent offsets of the full run (§6)
 unresolved.
 
 The profiles of a run are assumed to bound one set of regions, with
-`feature.profile-combination-assumed` (DR-1283). Their loops nest alternately:
-a profile that lies completely inside another profile bounds holes in it.
-Chains of several profiles that close only together bound one region and count
-as one profile here. In these two cases the decoder states one sketch. It has
-the identifier and the frame of the first profile and holds the curves of all
-profiles in that frame. Its native option `solidedge:combined-profiles` lists
-the profile identifiers in stored order. A native option of profile `k` of the
-run, for `k` from 2, has `-k` after its name.
-
-The decoder states one sketch for each profile in all other cases:
-
-- No profile lies inside another profile, and each profile closes alone.
-- A profile is partly inside another profile: one of its loops is inside a
-  loop of the other profile, and one is not.
-- The profiles have different planes or opposite normals.
-- Loops cross or touch, or a chain stays open after all profiles are joined.
-- A profile holds a spline or a curve that does not read, or the profile is a
-  standalone sketch (§5.1).
+`feature.profile-combination-assumed` (DR-1283). When the profiles belong to
+one `CLSID_JProfileSet` with equal frames (§5.1), one sketch holds all of
+their curves and relations. When they belong to separate sketches (such as
+pattern profiles, or a profile set whose frames differ), the feature selects
+each sketch in stored order. When a feature names only some profiles of a
+multi-profile sketch, it selects only the non-construction curve entities of
+the profiles it names.
 
 A feature with function `JMLoftedProtrusionFunction` stores the identifiers
 of its section profiles in loft order. The first is the `u32` 72 bytes after
@@ -1160,11 +1193,15 @@ and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
 (`0x00`), vertical (`0x04`) or aligned (`0x01`) distance.
 
 Each unread profile member is counted by class and reason in
-`sketch.relations-unread`. A member whose operand is not a stated curve of the
-same sketch, or whose selector, axis mode or reference direction is outside the
-settled values, stays unread. A member whose layout and operands parse but
-whose stored value or geometry disagrees with the saved sketch state is
-reported by class and reason in `sketch.relation-disagrees`.
+`sketch.relations-unread`. Because all profiles of a `CLSID_JProfileSet` with
+equal frames share one sketch (§5.1), relations between sibling profiles of
+one set project as ordinary constraints in that sketch. A member whose operand
+is not a stated curve of the same sketch (including topology proxy operands
+and relations across separate sketches), or whose selector, axis mode or
+reference direction is outside the settled values, stays unread. A member
+whose layout and operands parse but whose stored value or geometry disagrees
+with the saved sketch state is reported by class and reason in
+`sketch.relation-disagrees`.
 
 ## 6. Feature extents
 
@@ -1255,7 +1292,7 @@ feature.
 
 A profile is open when a curve end does not meet another curve end. Points,
 full circles and closed loops that touch do not make a profile open. Profiles
-that the decoder states as one sketch (§5.3) are closed. These
+of one sketch that close a loop together are closed. These
 rules give the side of an open profile:
 
 - The chain member that comes first in the member list (§5.1) sets the chain

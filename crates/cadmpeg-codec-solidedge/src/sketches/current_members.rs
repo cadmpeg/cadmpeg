@@ -17,7 +17,7 @@ pub(crate) const EPS_ENDPOINT: f64 = 1e-6;
 pub(super) const REFERENCE_LINE_MEMBER: u32 = 0xFFFF_FFFE;
 /// Trailer following the third member list: `u32` `1` and the 16-byte class
 /// identifier (§5.1).
-const TRAILING_LIST_MARKER: [u8; 20] = [
+pub(super) const TRAILING_LIST_MARKER: [u8; 20] = [
     0x01, 0x00, 0x00, 0x00, 0x40, 0x11, 0x7d, 0xba, 0x44, 0x76, 0x1b, 0x10, 0xac, 0x07, 0x08, 0x00,
     0x36, 0x01, 0xb1, 0x4e,
 ];

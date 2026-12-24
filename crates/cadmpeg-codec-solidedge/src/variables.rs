@@ -39,7 +39,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{self, Cluster, TypeTable};
-use crate::sketches::{constraint_id, sketch_profile_id};
+use crate::sketches::{constraint_id, sketch_profile_ids};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
@@ -1301,12 +1301,18 @@ fn link_sketch_dimensions(
     if links.is_empty() {
         return;
     }
-    let scope_sketches: BTreeMap<_, u32> = ir
+    let scope_sketches: BTreeMap<_, BTreeSet<u32>> = ir
         .design
         .sketches
         .iter()
         .filter(|sketch| scope_features.contains(&sketch.owner))
-        .filter_map(|sketch| sketch_profile_id(&sketch.id).map(|oid| (sketch.id.clone(), oid)))
+        .map(|sketch| {
+            (
+                sketch.id.clone(),
+                sketch_profile_ids(sketch).into_iter().collect(),
+            )
+        })
+        .filter(|(_, profiles): &(_, BTreeSet<u32>)| !profiles.is_empty())
         .collect();
     if scope_sketches.is_empty() {
         return;
@@ -1315,7 +1321,7 @@ fn link_sketch_dimensions(
         if constraint.name.is_some() {
             continue;
         }
-        let Some(&profile) = scope_sketches.get(&constraint.sketch) else {
+        let Some(profiles) = scope_sketches.get(&constraint.sketch) else {
             continue;
         };
         let Some((_, key)) = constraint.id.as_str().rsplit_once('#') else {
@@ -1328,7 +1334,7 @@ fn link_sketch_dimensions(
         else {
             continue;
         };
-        if id_profile != profile || constraint.id != constraint_id(profile, member) {
+        if !profiles.contains(&id_profile) || constraint.id != constraint_id(id_profile, member) {
             continue;
         }
         let Some((param_id, qty, param_val)) = links.get(&member) else {

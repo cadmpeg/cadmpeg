@@ -23,7 +23,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 use super::millimetres;
 use super::option_key;
 use super::positive;
-use crate::extents::{double_slot, is, measure_slot, profile_of, profile_selection};
+use crate::extents::{double_slot, is, measure_slot};
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -78,17 +78,21 @@ pub(crate) fn project(
     for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
         let id = feature_id(entry);
-        let sketch = end
+        let profile = match end
             .checked_add(contour_slots::PROFILE)
             .and_then(|at| View::u32_le_at(object.bytes, at))
-            .and_then(|profile| {
-                crate::sketches::stated_sketch(ir, &id, profile, "contour flange").ok()
-            });
-        let profile = match sketch
-            .and_then(|sketch| profile_of(ir, &sketch))
             .ok_or_else(|| "the profile is not a stated sketch".to_owned())
-            .and_then(|profile| profile_selection(&profile.id))
-        {
+            .and_then(|profile| {
+                crate::sketches::profiles_selection(
+                    ir,
+                    cluster,
+                    types,
+                    &id,
+                    &[profile],
+                    false,
+                    "contour flange",
+                )
+            }) {
             Ok(profile) => Some(profile),
             Err(reason) => {
                 losses.push(

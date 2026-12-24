@@ -56,6 +56,7 @@ pub(super) struct RelationCtx<'a, 'c> {
     pub(super) cluster: &'a Cluster<'c>,
     pub(super) types: &'a TypeTable,
     pub(super) sketch: &'a SketchContext,
+    pub(super) source_profile: u32,
     pub(super) keypoints: &'a mut Keypoints,
     pub(super) out: &'a mut ProjectedRelations,
 }
@@ -83,8 +84,9 @@ pub(super) struct SketchContext {
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
     /// Arc and elliptical-arc members whose stored direction byte is clockwise.
     pub(super) cw_arcs: BTreeSet<u32>,
-    /// Non-curve profile members that are candidates for constraint decoding.
-    pub(super) members: Vec<u32>,
+    /// Non-curve profile members `(source_profile, member_id)` that are
+    /// candidates for constraint decoding.
+    pub(super) members: Vec<(u32, u32)>,
     /// Non-curve identifiers from the trailing third member list that stay unread.
     pub(super) extra_unread: Vec<u32>,
 }
@@ -394,7 +396,7 @@ pub(super) fn project(
             add_count(&mut out.unread, class, "unmatched trailing-list entry")?;
         }
         let mut keypoints = Keypoints::new(sketch.profile, sketch.sketch.clone());
-        for &member_id in &sketch.members {
+        for &(source_profile, member_id) in &sketch.members {
             let Some(object) = cluster.object(member_id) else {
                 add_count(&mut out.unread, "unknown", "member object absent")?;
                 continue;
@@ -408,6 +410,7 @@ pub(super) fn project(
                 cluster,
                 types,
                 sketch,
+                source_profile,
                 keypoints: &mut keypoints,
                 out: &mut out,
             };
@@ -498,7 +501,7 @@ fn project_keypoint(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch keypoint constraint")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, object.id),
+        constraint_id(rctx.source_profile, object.id),
         rctx.sketch.sketch.clone(),
         SketchRelation::Coincident {
             a: Operand::Entity(a),
@@ -539,7 +542,7 @@ fn project_point_on(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch point-on constraint")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, object.id),
+        constraint_id(rctx.source_profile, object.id),
         rctx.sketch.sketch.clone(),
         SketchRelation::Coincident {
             a: Operand::Entity(a),
@@ -602,7 +605,7 @@ fn project_align(
     rctx.ctx
         .charge_entities(1, "project Solid Edge sketch alignment constraint")?;
     rctx.out.constraints.push(make_constraint(
-        constraint_id(rctx.sketch.profile, object.id),
+        constraint_id(rctx.source_profile, object.id),
         rctx.sketch.sketch.clone(),
         relation,
     ));
@@ -643,7 +646,7 @@ fn project_intersect(
         rctx.ctx
             .charge_entities(1, "project Solid Edge sketch intersection constraint")?;
         rctx.out.constraints.push(make_constraint(
-            constraint_id_indexed(rctx.sketch.profile, object.id, index),
+            constraint_id_indexed(rctx.source_profile, object.id, index),
             rctx.sketch.sketch.clone(),
             SketchRelation::Coincident {
                 a: Operand::Entity(point.clone()),

@@ -16,13 +16,13 @@ use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionFor
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{double_slot, is, output, profile_selection, slot};
+use crate::extents::{double_slot, is, output, slot};
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::loft_guides::loft_guides;
-use crate::sketches::{loft_section_words, stated_sketch, LOFT_FUNCTION, LOFT_SECTION_STRIDE};
+use crate::sketches::{loft_section_words, profiles_selection, LOFT_FUNCTION, LOFT_SECTION_STRIDE};
 
 /// The fewest sections a loft has.
 const MIN_SECTIONS: usize = 2;
@@ -89,9 +89,10 @@ fn loft(
     let mut sections = Vec::new();
     for word in loft_section_words(cluster, types, object, end) {
         let profile = word.map_err(|()| "the feature block holds no section slot".to_owned())?;
-        let sketch = stated_sketch(ir, owner, profile, "section")?;
+        let selection =
+            profiles_selection(ir, cluster, types, owner, &[profile], false, "section")?;
         sections.push(Section {
-            form: SectionForm::Profile(profile_selection(&sketch)?),
+            form: SectionForm::Profile(selection),
             flip: None,
             seam: None,
             condition: None,
@@ -109,9 +110,9 @@ fn loft(
     let stored = loft_guides(cluster, types, object, end, sections.len());
     for word in stored.words {
         let profile = word.map_err(|()| "the guide list does not read".to_owned())?;
-        let sketch = stated_sketch(ir, owner, profile, "guide")?;
+        let selection = profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")?;
         guides.push(Guide {
-            path: profile_selection(&sketch)?,
+            path: selection,
             tangency: None,
             influence: None,
         });

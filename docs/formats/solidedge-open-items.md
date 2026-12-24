@@ -353,7 +353,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** How does a protrusion or cutout combine consecutive profiles and the loops within each profile?
 
-**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The feature prefix, 20-byte profile entry metadata, and trailing words carry no combination selector field. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. It assumes that a profile completely inside another profile bounds holes in it and that chains can close across profiles, and states these profiles as one sketch (§5.3). CADIR v11 states all other profiles as distinct sketch picks in one extrusion operation. Nested closed circular and rectangular profiles produce holes matching the solid volumes and face counts. The decoder does not decide the nesting of a profile with a spline, of profiles that cross or touch, of a profile that is partly inside another, or of profiles on different planes. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
+**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The feature prefix, 20-byte profile entry metadata, and trailing words carry no combination selector field. Profiles of a multi-profile `CLSID_JProfileSet` share one frame and are emitted as one sketch (§5.1). The decoder reads a multi-profile run as one combined region set and charges `feature.profile-combination-assumed`. When the run spans separate sketches (such as pattern profiles or differing frames), CADIR v11 states each sketch as a pick in one extrusion operation. When a feature names only some profiles of a multi-profile sketch, it selects only the entities of those profiles. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
 
 **Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Save two nested profiles, two profiles whose chains close only together, and two profiles that cross. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
 
@@ -700,11 +700,11 @@ relations carry `0x02 93 42 02`, `0x02 93 43 02`, `0x04 93 41 06`,
 headers; `CLSID_JOffsetCns2d` pairs proxy sources with projected or offset
 sketch curves. The neutral IR `Operand::Model` carries no endpoint or keypoint
 selector, and edge monikers carry no structured `TopoName`, so proxy operands
-in sketch relations stay unread. In multi-profile extrusion and cutout
-features whose sibling profiles share one plane frame, `CLSID_JKeyPoint2d` and
-related constraints stored in one profile's `CLSID_JProfile2d` can name curves
-owned by sibling profiles; because each profile is projected independently
-before profiles are combined, those constraints stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
+in sketch relations stay unread. Relations with a null (`0`) operand,
+conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral IR
+`SketchOffset` carries one signed distance along each source's left normal),
+and shorter legacy `CLSID_JHoriz2d` / `CLSID_JVert2d` records (18 bytes) also
+stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
 and 40.
 
