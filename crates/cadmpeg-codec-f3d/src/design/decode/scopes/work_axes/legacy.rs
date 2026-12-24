@@ -13,7 +13,7 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_axes::{
     AxisEndpoint, AxisEndpointReading, DesignWorkAxisCandidate, DesignWorkAxisSource,
 };
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+use crate::records::feature::work_geometry::{PointDirectionVersion, POINT_DIRECTION_TYPE_GUID};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::GivenUpPart;
@@ -41,7 +41,8 @@ pub(super) fn decode(
             .entities
             .get(&u64::from(index))
             .is_some_and(|(guid, version)| {
-                guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) && matches!(version, 1 | 4)
+                guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID)
+                    && PointDirectionVersion::new(*version).is_some()
             })
     };
     let modern_version = |index: u32, start| {

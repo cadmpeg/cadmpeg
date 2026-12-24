@@ -425,8 +425,14 @@ does not follow a fifth state word.
 The initial partition mark is the unique mark with null `preceding`.
 `first_following` names the first successor; `next_sibling` and `prev_sibling`
 link the following marks with the same predecessor. A sibling is not a second
-child. The main line follows the initial mark to the partition's current mark.
-These relations define the partition's PMARK graph.
+child. In a consistent graph, a mark named by `first_following` has
+`preceding` equal to its parent and null `prev_sibling`, `next_sibling` and
+`prev_sibling` are mutual inverses between marks with the same `preceding`,
+and following `first_following` then `next_sibling` visits every mark with
+that `preceding` once. The main line follows the initial mark to the
+partition's current mark. A mark whose `first_following`, `next_sibling`, and
+`prev_sibling` are all null has no following or sibling mark in a consistent
+graph. These relations define the partition's PMARK graph.
 
 **Delta assignment.** The leading section and the first map section hold the
 delta of the current mark. Each PMARK section and the map section after it
@@ -897,6 +903,8 @@ primary small index and a `bytes[3]` pointer is the Deltas `[hi][lo][01]` cell.
 
 A **body-shape SHELL** requires the invariant fields `next_shell` and `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. The `attributes` field is the null reference or names the attribute list of the SHELL, and takes no part in the ownership. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
 
+In a SHELL with wire or free-vertex members, field `+16` (`edge`) heads the shell's wireframe-edge chain and field `+18` (`vertex`) heads its free-vertex chain, each linked through `next`. When the vertex that `SHELL.vertex` names has `owner` equal to the shell, its `next` chain can continue through the enclosing body's vertex list into vertices owned by another shell or by the body. Only vertices in that chain whose `owner` equals the shell transfer as free vertices of that shell.
+
 Within one physical graph view, each fixed-record `(type, XMT)` identity is
 unique. When a byte scan finds several complete records with the same identity,
 the one record among them that ends at a record boundary transfers. When several
@@ -1084,7 +1092,7 @@ Every analytic normal or axis and its x-axis are finite unit vectors with an abs
 
 Each extended reference in the five-reference common header shifts the analytic payload and record end by two bytes. The shifts accumulate across the header. Analytic scanner candidates use this same complete fixed-record frame as graph-owned carriers; a candidate is not admitted from a payload field shift alone. Bytes before that shifted end remain owned by the record and cannot open another analytic carrier.
 
-Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive. ELLIPSE has `major >= minor`. CONE reference radius is nonnegative. Each of `sin_half` and `cos_half` is in the open interval (0, 1), and `|sin_half² + cos_half² − 1| ≤ 1e-9`. The half-angle is `atan2(sin_half, cos_half)`. SPHERE has a unit axis. TORUS minor radii are positive, the minor radius can equal or exceed the major radius, and the major radius is nonzero. A TORUS major radius can be negative; that sign selects the opposite parameter handedness. The surface is the torus at the magnitude of the major radius, and the stored parameters `(u, v)` map to it by `(u + π, π − v)`. The face sense is relative to the resulting normal. A negative major radius therefore reverses the neutral face sense and the parameter handedness. A LINE direction is a unit vector.
+Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive. ELLIPSE has `major >= minor`. CONE reference radius is nonnegative. Each of `sin_half` and `cos_half` is in the open interval (0, 1), and `|sin_half² + cos_half² − 1| ≤ 1e-9`. The half-angle is `atan2(sin_half, cos_half)`. SPHERE has a unit axis. TORUS minor radii are positive, the minor radius can equal or exceed the major radius, and the major radius is nonzero. A TORUS major radius can be negative; that sign selects the opposite parameter handedness. The surface is the torus at the magnitude of the major radius, and the stored parameters `(u, v)` map to it by `(u + π, π − v)`. The face sense is relative to the normal `∂P/∂u × ∂P/∂v` of the stored parameters, which is opposite the normal of the torus at the magnitude of the major radius. A CADIR torus with a reversed parameter frame states the stored normal, so a negative major radius does not change the face sense against it. A LINE direction is a unit vector.
 
 **Self-intersecting TORUS.** A TORUS whose minor radius is at least its major radius is self-intersecting. Let `d` be the distance of a point from the axis and `h` its signed distance along the axis. The point set is the outer sheet `(d − R)² + h² = r²` and the inner sheet `(d + R)² + h² = r²`, for the major radius `R` and the minor radius `r`. The parameterization covers both sheets: where `R + r·cos v` is negative, `u` names the point at `u + π` on the inner sheet. A point of the surface lies on one sheet, except on the axis, where the sheets meet. A circle coaxial with the torus lies on one sheet, and its constant-minor-angle pcurve states that sheet's latitude and its half-turn phase.
 

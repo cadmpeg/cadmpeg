@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::codec_id;
@@ -471,114 +472,12 @@ impl<'a> WalkDepths<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct CycleNode {
-    order: Option<usize>,
-    low: usize,
-    on_stack: bool,
-}
-
-fn lower_cycle_link(nodes: &mut [CycleNode], node: usize, low: usize) {
-    if let Some(state) = nodes.get_mut(node) {
-        state.low = state.low.min(low);
-    }
-}
-
-/// Features on a reference cycle, a self-reference included, found by an
-/// iterative Tarjan walk over child references.
+/// Features on a reference cycle, a self-reference included.
 fn cyclic_features<'a>(entities: &BTreeMap<&'a str, &'a Entity>) -> BTreeSet<&'a str> {
-    let keys = entities.keys().copied().collect::<Vec<_>>();
-    let positions = keys
-        .iter()
-        .enumerate()
-        .map(|(position, key)| (*key, position))
-        .collect::<BTreeMap<_, _>>();
     let children = entities
-        .values()
-        .map(|feature| {
-            child_feature_ids(feature)
-                .filter_map(|child| positions.get(child).copied())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let no_children: &[usize] = &[];
-    let mut nodes = vec![CycleNode::default(); keys.len()];
-    let mut discovered = 0_usize;
-    let mut stack = Vec::new();
-    let mut cyclic = BTreeSet::new();
-    for root in 0..keys.len() {
-        if nodes.get(root).is_none_or(|node| node.order.is_some()) {
-            continue;
-        }
-        let mut frames = Vec::new();
-        let mut next = Some(root);
-        loop {
-            if let Some(node) = next.take() {
-                let Some(state) = nodes.get_mut(node) else {
-                    break;
-                };
-                *state = CycleNode {
-                    order: Some(discovered),
-                    low: discovered,
-                    on_stack: true,
-                };
-                let Some(after) = discovered.checked_add(1) else {
-                    break;
-                };
-                discovered = after;
-                stack.push(node);
-                let edges = children.get(node).map_or(no_children, Vec::as_slice);
-                frames.push((node, edges.iter()));
-            }
-            let Some((node, edges)) = frames.last_mut() else {
-                break;
-            };
-            let node = *node;
-            if let Some(child) = edges.next().copied() {
-                match nodes.get(child).copied() {
-                    Some(CycleNode { order: None, .. }) => next = Some(child),
-                    Some(CycleNode {
-                        order: Some(order),
-                        on_stack: true,
-                        ..
-                    }) => lower_cycle_link(&mut nodes, node, order),
-                    _ => {}
-                }
-                continue;
-            }
-            frames.pop();
-            let Some(state) = nodes.get(node).copied() else {
-                break;
-            };
-            if let Some((parent, _)) = frames.last() {
-                lower_cycle_link(&mut nodes, *parent, state.low);
-            }
-            if state.order != Some(state.low) {
-                continue;
-            }
-            let mut members = Vec::new();
-            while let Some(member) = stack.pop() {
-                if let Some(member_state) = nodes.get_mut(member) {
-                    member_state.on_stack = false;
-                }
-                members.push(member);
-                if member == node {
-                    break;
-                }
-            }
-            let self_reference = children
-                .get(node)
-                .is_some_and(|edges| edges.contains(&node));
-            if members.len() > 1 || self_reference {
-                cyclic.extend(
-                    members
-                        .into_iter()
-                        .filter_map(|member| keys.get(member).copied()),
-                );
-            }
-        }
-    }
-    cyclic
+        .iter()
+        .map(|(&id, &feature)| (id, child_feature_ids(feature)));
+    keyed_cycles(children).members().collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

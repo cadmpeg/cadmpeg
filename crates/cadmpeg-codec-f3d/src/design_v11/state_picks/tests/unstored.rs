@@ -270,7 +270,7 @@ fn a_blend_whose_entering_state_is_not_stored_states_no_resolved_edges() {
         "{fixture:?}"
     );
     let mut marks = vec![Mark {
-        feature: id("fillet"),
+        owner: MarkOwner::Feature(id("fillet")),
         field: "value.sets.0.edges.picks.value.resolved.0.resolved".to_owned(),
         exactness: Exactness::Inferred,
     }];

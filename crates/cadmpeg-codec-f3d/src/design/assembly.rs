@@ -1273,7 +1273,12 @@ pub(crate) fn project_assembly_joints_with_paths(
     let (linked, unbound_links) = motion_link::project(scopes, motions, paths, &mut joints);
     if unbound_links != 0 {
         losses.push(F3dLossCode::AssemblyJointUnprojected.note(format!(
-            "{unbound_links} MotionLink scope(s) retain their source relation because both revolute joints could not be bound."
+            "{unbound_links} MotionLink scope(s) retain their source relation because their two joints could not be bound, or because both joints translate and no coupling states the ratio of two translations."
+        )));
+    }
+    if linked != 0 {
+        losses.push(F3dLossCode::AssemblyMotionLinkDirectionAssumed.note(format!(
+            "{linked} MotionLink scope(s) are assumed to move both joints in the positive sense of their own motions, or in opposite senses where the link is reversed (open item DR-4590)."
         )));
     }
     assumed_active += linked;
@@ -1329,14 +1334,16 @@ fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)
         .flatten()
 }
 
-/// The activation bytes of the motion record of an `Assemble` scope's joint.
+/// The activation bytes of the motion record of the joint of an `Assemble`
+/// scope or of a compact `As-built` scope.
 pub(crate) fn assemble_joint_activation(
     scope: &DesignParameterScope,
     motion: Option<&crate::records::feature::joint_motion::DesignJointMotion>,
 ) -> Option<crate::records::feature::joint_motion::DesignJointActivation> {
-    motion
-        .and_then(|motion| motion.activation)
-        .filter(|_| scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble)
+    motion.and_then(|motion| motion.activation).filter(|_| {
+        scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
+            || compact_placement_as_built_scope(scope)
+    })
 }
 
 /// The decoded motion of an `Assemble` scope's joint: the one motion of
@@ -2030,14 +2037,16 @@ fn project_joint_origin_operand(
         scope_record_index,
         &crate::records::feature::scope::DesignFeatureKind::JointOrigin,
     )?;
-    crate::design::datum::Frame::from(target_scope.joint_origin_transform()?)
-        .coordinate_system()?;
-    Some(Operand::root(
-        crate::record_ids::neutral_feature_id(target_scope)
-            .as_str()
-            .to_owned(),
-        Vec::new(),
-    ))
+    let frame = crate::design::datum::Frame::from(target_scope.joint_origin_transform()?);
+    frame.origin()?;
+    frame.is_right_handed().then(|| {
+        Operand::root(
+            crate::record_ids::neutral_feature_id(target_scope)
+                .as_str()
+                .to_owned(),
+            Vec::new(),
+        )
+    })
 }
 
 fn unique_scope<'a>(
@@ -3282,6 +3291,7 @@ mod tests {
             JointForm::Cylindrical { .. } => "cylindrical",
             JointForm::Ball => "ball",
             JointForm::Gears { .. } => "gears",
+            JointForm::RackPinion { .. } => "rack and pinion",
         };
 
         let rigid = project(&[]);

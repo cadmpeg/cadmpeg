@@ -11,8 +11,7 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 
 use super::compact_reference_planes::CompactReferencePlaneIndex;
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame};
-use super::holes::{feature_object_byte_ranges, principal_profile_frame};
-use super::scalars::FeatureObjectNames;
+use super::holes::{principal_profile_frame, profile_interval, profile_objects};
 
 /// The native record of the reference plane each sketch feature's profile
 /// names, by the sketch's native record. A sketch whose lanes name two
@@ -24,13 +23,13 @@ pub(crate) fn sketch_supports<'a>(
 ) -> HashMap<&'a str, &'a str> {
     let mut candidates = HashMap::<&str, Option<&str>>::new();
     for lane in lanes {
-        let ranges = feature_object_byte_ranges(histories, lane);
+        let objects = profile_objects(histories, lane);
         let index = CompactReferencePlaneIndex::new(&lane.native_payload);
         let plane_frames = lane_sketch_plane_frames(nodes, histories, lane);
-        let names = FeatureObjectNames::new(&lane.names);
         let mut by_object = HashMap::<u32, Option<&str>>::new();
         for feature in histories.iter().flat_map(|history| &history.features) {
-            let Some(object) = names
+            let Some(object) = objects
+                .names()
                 .of(feature)
                 .and_then(|name| name.object_id)
                 .and_then(crate::records::ObjectId::value)
@@ -47,7 +46,7 @@ pub(crate) fn sketch_supports<'a>(
             .flat_map(|history| &history.features)
             .filter(|feature| classify(feature) == Some(FeatureClass::Sketch))
         {
-            let Some(&(context, start, end)) = ranges.get(sketch.id.as_str()) else {
+            let Some([context, start, end]) = profile_interval(&objects, sketch) else {
                 continue;
             };
             let plane = match principal_profile_frame(&plane_frames, &index, context, start, end) {

@@ -11,8 +11,8 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::construction::{
-    AnyConstruction, ConstructionInput, CurveValue, FrameValue, InputReference, PostStep, Relation,
-    ScalarDimension, Subject,
+    AnyConstruction, ConstructionInput, ConstructionView, CurveValue, FrameValue, InputReference,
+    Kind, PostStep, Relation, ScalarDimension, Subject,
 };
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
@@ -33,7 +33,6 @@ use super::frames::values_frame;
 use super::index::DesignIndex;
 use super::names::derived_kinds;
 use super::records::MemberKey;
-use super::walk::{ConstructionView, Kind};
 use super::{Held, Holder};
 
 /// Checks every construction of the design.

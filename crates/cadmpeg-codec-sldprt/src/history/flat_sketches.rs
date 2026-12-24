@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bend-lines and bounding-box sketch features of a flat pattern.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::records::{Feature, FeatureHistory};
 
@@ -45,16 +45,8 @@ pub(crate) fn pairs(
     history: &FeatureHistory,
     flat_owner: impl Fn(&Feature) -> bool,
 ) -> Vec<(&Feature, &Feature)> {
-    let mut by_source = HashMap::<u32, Vec<&Feature>>::new();
-    for record in &history.features {
-        if let Some(source) = record.source_value() {
-            by_source.entry(source).or_default().push(record);
-        }
-    }
-    let alone = |source: u32| match by_source.get(&source).map(Vec::as_slice) {
-        Some([record]) => Some(*record),
-        _ => None,
-    };
+    let by_source = history.features_by_source();
+    let alone = |source: u32| by_source.get(&source).copied().flatten();
     let mut found = Vec::new();
     for flat in history
         .features
