@@ -15,8 +15,7 @@ fn owner(body_count: usize) -> TimelineBodyOwner {
         paired: true,
         pastes: true,
         keeps_sources: false,
-        after_key: None,
-        moves: None,
+        tail: None,
     }
 }
 
