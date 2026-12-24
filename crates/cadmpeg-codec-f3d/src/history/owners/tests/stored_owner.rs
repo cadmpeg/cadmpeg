@@ -40,15 +40,24 @@ fn continued(kind: &DesignFeatureKind) -> Document {
     document
 }
 
+/// The stored owner of a kind without a settled owner is charged where the
+/// position agrees with it and another component creates the body history.
 #[test]
 fn a_stated_owner_outranks_the_component_of_the_body_history() {
-    for kind in [DesignFeatureKind::Extrude, DesignFeatureKind::Fillet] {
+    let assumed = F3dLossCode::ScopeOwnerKindAssumed.kind();
+    for (kind, codes) in [
+        (DesignFeatureKind::Extrude, vec![]),
+        (DesignFeatureKind::Fillet, vec![]),
+        (DesignFeatureKind::Web, vec![assumed]),
+    ] {
         let mut document = continued(&kind);
         assert_eq!(document.owner(40), Some(0), "{kind:?}");
         let id = document.scope(40).id.clone();
         document.components.insert(id, StoredOwner::Component(30));
         assert_eq!(document.owner(40), Some(1), "{kind:?}");
         assert_eq!(document.owner(50), Some(0), "{kind:?}");
+        let losses = document.read().1;
+        assert_eq!(crate::test_support::loss_codes(&losses), codes, "{kind:?}");
     }
 }
 
@@ -87,6 +96,39 @@ fn a_body_removal_belongs_to_the_component_that_its_scope_names() {
     assert_eq!(feature.owner.as_ref(), Some(&document.definitions[0].id));
     assert!(feature.outputs.is_empty());
     assert!(losses.is_empty(), "{losses:?}");
+}
+
+/// The nodes of the bodies that a `Combine` creates name its results in another
+/// component. A node of several bodies names none.
+#[test]
+fn a_created_body_that_the_scope_names_is_not_charged() {
+    let mismatch = F3dLossCode::ScopeOutputOwnerMismatch.kind();
+    let created = body("created");
+    let other = body("other");
+    for (rows, codes) in [
+        (vec![(541, &created)], vec![]),
+        (vec![(546, &created)], vec![mismatch.clone()]),
+        (vec![(541, &created), (541, &other)], vec![mismatch.clone()]),
+        (vec![], vec![mismatch]),
+    ] {
+        let mut document = Document::new([(20, DesignFeatureKind::Combine)]);
+        let DesignScopePayloadMut::Combine(slot) = document.scope(20).payload_mut() else {
+            panic!("a Combine scope")
+        };
+        let mut operation = combine_of(200);
+        operation.created_body_nodes = vec![541];
+        slot.operation = Some(operation);
+        document.native.body_visibilities = rows
+            .iter()
+            .map(|(node, body)| visibility(body, "Design/BulkStream.dat", *node, true))
+            .collect();
+        document.definitions[1].bodies.push(created.clone());
+        document.scope(20).output_bodies.push(created.clone());
+        let id = document.scope(20).id.clone();
+        document.components.insert(id, StoredOwner::Component(10));
+        let losses = document.read().1;
+        assert_eq!(crate::test_support::loss_codes(&losses), codes, "{rows:?}");
+    }
 }
 
 /// The target node of a `Combine` names its result body in another component.
