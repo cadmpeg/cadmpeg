@@ -86,6 +86,26 @@ pub(crate) fn api_reference_extension(targets: &[(&str, &str, &str)]) -> Vec<u8>
     out
 }
 
+/// A reference run of the source documents of derives, each with its role, URN
+/// key, path and Design asset GUID: first prefix value `4`, and the five
+/// properties of an unclassified direct reference.
+pub(crate) fn api_derived_reference_extension(targets: &[(&str, &str, &str, &str)]) -> Vec<u8> {
+    let mut out = vec![0, 0, 0, 0, 1];
+    out.extend_from_slice(&u32::try_from(targets.len()).unwrap().to_le_bytes());
+    for (role, key, path, asset) in targets {
+        let (lineage, version) = reference_urns(key);
+        let pairs = [
+            ("LineageId", lineage.as_str()),
+            ("LineageUrn", lineage.as_str()),
+            ("toDocDisplayName", *path),
+            ("URL", version.as_str()),
+            ("linkedAssetGUID", *asset),
+        ];
+        push_reference(&mut out, role, path, [4, 4, 1, 0, 5], &pairs);
+    }
+    out
+}
+
 /// A reference run whose references are indirect links: first prefix value
 /// `1`, no `linkedAssetGUID`, and the two link flags. `classified` adds the
 /// seventh property, `linkClassification`.
