@@ -28,6 +28,7 @@ use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::ids::{LoopId, SurfaceId, VertexId};
 use crate::index::{ModelIndex, StandardIndex};
+use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::topology::{Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, Sense};
 
@@ -443,7 +444,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
                 let determinant = cosine.u * sine.v - sine.u * cosine.v;
                 let cos = (offset[0] * sine.v - sine.u * offset[1]) / determinant;
                 let sin = (cosine.u * offset[1] - offset[0] * cosine.v) / determinant;
-                sin.atan2(cos)
+                sin.portable_atan2(cos)
             }),
         };
         Ok(parameter.filter(|parameter| parameter.is_finite()))
