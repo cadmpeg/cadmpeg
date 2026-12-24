@@ -3,13 +3,15 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
+use cadmpeg_asm::brep::annotations::annotate;
+use cadmpeg_asm::brep::loss::{retain_records, AsmLoss, RetainedKind};
+use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::KernelHeader;
-use cadmpeg_asm::{acis_header, sab};
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_asm::sab;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
+use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -179,17 +181,23 @@ pub(crate) fn decode_kernel_stream(
     kernel: &KernelStream,
 ) -> Result<(AsmBrep, sab::ExtendedBaseRemoval), CodecError> {
     let header = &kernel.header;
-    let (records, removed) = acis_header::frame_records(ctx, bytes, kernel.records_at, header)?;
+    let solved = sab::frame_solved(ctx, bytes, kernel.records_at, header)
+        .and_then(|solved| Ok(solved.refuse_trailing(bytes, header.width)?))
+        .map_err(|failure| {
+            failure.into_codec_error(ctx, |error| {
+                CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
+            })
+        })?;
     let brep = decode_with_header(
         ctx,
-        &records,
+        &solved.records,
         bytes,
         Some(&header.metadata),
         SAB_STREAM,
         cadmpeg_asm::asm_format!("alibre"),
         DecodePurpose::Model,
     )?;
-    Ok((brep, removed))
+    Ok((brep, solved.removed))
 }
 
 /// The one note of a stream whose extended entity base stores an integer other
@@ -271,31 +279,7 @@ fn from_kernel(
             None => losses.push(unresolved_tolerance("angular", value)),
         }
     }
-    for record in &brep.unknowns {
-        if let Some(note) = unknown_record_loss(record.id().as_str()) {
-            losses.push(note);
-        }
-    }
-    let (
-        _,
-        AsmTransferRemainder {
-            unknowns,
-            stats,
-            annotation_records,
-            unbounded_faces,
-            withheld: _,
-            undecoded_procedural_curve_edges: _,
-            approximated_procedural_curve_edges: _,
-        },
-    ) = transfer_into_ir(ctx, &mut ir, token, brep)?;
-    for face in &unbounded_faces {
-        losses.push(AlibreLossCode::TopologyFaceBoundaryUnstated.note(format!(
-            "face record {} states no loop on a {}, which no face covers whole: face {} is stated partial",
-            face.record_index,
-            face.surface_kind,
-            face.face.as_str()
-        )));
-    }
+    let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
     let geometry_transferred = !(ir.geometry.surfaces.is_empty()
         && ir.geometry.points.is_empty()
         && ir.geometry.faces.is_empty());
@@ -305,57 +289,12 @@ fn from_kernel(
                 .note("the stream framed but its records decoded no surfaces, points, or faces"),
         );
     }
-    if stats.unknown_surface_faces() > 0 {
-        losses.push(
-            AlibreLossCode::GeometryProceduralSurfaceUntyped.note(format!(
-                "{} face(s) rest on procedural surface constructions without a decoded carrier",
-                stats.unknown_surface_faces()
-            )),
-        );
-    }
-    if let Some(count) = stats
-        .other_record_kinds
-        .get("cached-procedural-surface-untyped")
-    {
-        losses.push(
-            AlibreLossCode::GeometryProceduralSurfaceUntyped.note(format!(
-            "{count} surface construction(s) are untyped; solved caches and source records retained"
-        )),
-        );
-    }
-    if let Some(count) = stats
-        .other_record_kinds
-        .get("procedural-surface-fields-unprojected")
-    {
-        losses.push(
-            AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected.note(format!(
-                "{count} blend construction(s) decode without their native fields: the revision-0 integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans"
-            )),
-        );
-    }
-    if stats.undecoded_pcurve_refs() > 0 {
-        let kinds = stats
-            .undecoded_pcurve_kinds
-            .iter()
-            .map(|(kind, count)| format!("{kind}={count}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        losses.push(AlibreLossCode::GeometryPcurveUndecoded.note(format!(
-            "{} coedge(s) name a pcurve record with no decodable 2D carrier; those coedges carry no pcurve. Source kinds: {kinds}",
-            stats.undecoded_pcurve_refs()
-        )));
-    }
-    if stats.helix_axes_assumed > 0 {
-        losses.push(AlibreLossCode::GeometryHelixAxisAssumed.note(format!(
-            "{} helix curve record(s) store the zero vector as the axis; stored center, major, minor and pitch vectors, apex factor and interval retained; axis stated as the unit vector of the stored major x minor",
-            stats.helix_axes_assumed
-        )));
-    }
+    losses.extend(remainder.losses().iter().filter_map(kernel_loss));
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-    coverage.record(crate::coverage::UNKNOWN_RECORDS, unknowns.len());
+    coverage.record(crate::coverage::UNKNOWN_RECORDS, remainder.unknowns.len());
     coverage.record(
         crate::coverage::UNKNOWN_SURFACE_FACES,
-        stats.unknown_surface_faces(),
+        remainder.stats.unknown_surface_faces(),
     );
     let mut body = {
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -367,32 +306,18 @@ fn from_kernel(
         body
     };
     let mut annotations = AnnotationBuilder::new();
-    let mut streams = BTreeMap::new();
-    for record in annotation_records {
-        let stream = streams.entry(record.stream).or_insert_with_key(|name| {
-            StreamHandle::new(cadmpeg_ir::stream_name!("alibre:").with_suffix(name))
-        });
-        annotations.note(&record.id, stream, record.offset, Some(record.tag.as_str()));
-        for field in record.derived_fields {
-            annotations
-                .derived(&record.id, field)
-                .map_err(CodecError::from)?;
-        }
-    }
-    let untyped = unknowns
-        .iter()
-        .filter(|record| {
-            let id = record.id().as_str();
-            !id.contains(":brep:tvertex#") && !id.contains(":brep:tedge#")
-        })
-        .map(|record| record.id().clone())
-        .collect::<Vec<_>>();
+    annotate(&mut annotations, &remainder.annotation_records, |stream| {
+        cadmpeg_ir::stream_name!("alibre:").with_suffix(stream)
+    })?;
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::with_annotations(annotations.build(), digest);
-    source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, unknowns, ctx)?;
-    for id in untyped {
-        source_fidelity.mark_untyped(id.as_str(), [ArenaClass::Model])?;
-    }
+    retain_records(
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        FORMAT,
+        remainder.unknowns,
+    )?;
     let root = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
         cadmpeg_ir::identity_key!("root"),
@@ -428,25 +353,39 @@ fn from_kernel(
     })
 }
 
-/// The loss a retained source record states, by the class of the record the
-/// shared decoder could not project.
-fn unknown_record_loss(id: &str) -> Option<LossNote> {
-    let (code, message) = if id.contains(":brep:tvertex#") {
-        (AlibreLossCode::VertexToleranceUnresolved,
-            "evaluated vertex tolerance is not positive and finite; tolerance left unset; source record retained")
-    } else if id.contains(":brep:tedge#") {
-        (AlibreLossCode::EdgeToleranceUnresolved,
-            "edge tolerance is not positive and finite; tolerance left unset; source record retained")
-    } else if id.contains(":brep:shell#") {
-        (AlibreLossCode::TopologyShellUnprojected,
-            "shell has no admissible members or owner; shell omitted from region references; source record retained")
-    } else if id.contains(":brep:untyped-record#") {
-        (AlibreLossCode::SourceRecordNameUnresolved,
-            "record name has no leading component; identity uses its record-table index; source record retained")
-    } else {
-        return None;
+/// The loss that the report states for `loss`, if the format has a code for
+/// it.
+fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+    let code = match loss {
+        AsmLoss::RecordRetained(kind) => match kind {
+            RetainedKind::Vertex => AlibreLossCode::VertexToleranceUnresolved,
+            RetainedKind::Edge => AlibreLossCode::EdgeToleranceUnresolved,
+            RetainedKind::Shell => AlibreLossCode::TopologyShellUnprojected,
+            RetainedKind::Unnamed => AlibreLossCode::SourceRecordNameUnresolved,
+            // The loss of a carrier names the faces, edges, or coedges that
+            // rest on it.
+            RetainedKind::Carrier => return None,
+        },
+        AsmLoss::FaceBoundaryUnstated(_) => AlibreLossCode::TopologyFaceBoundaryUnstated,
+        AsmLoss::SurfaceUndecoded { .. }
+        | AsmLoss::SurfaceDelegatedToMesh { .. }
+        | AsmLoss::SurfaceCacheUntyped { .. } => AlibreLossCode::GeometryProceduralSurfaceUntyped,
+        AsmLoss::SurfaceFieldsUnprojected { .. } => {
+            AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected
+        }
+        AsmLoss::CurveUndecoded { .. } => AlibreLossCode::GeometryProceduralCurveUndecoded,
+        AsmLoss::CurveApproximated(_) => AlibreLossCode::GeometryProceduralCurveApproximated,
+        AsmLoss::PcurveUndecoded { .. } => AlibreLossCode::GeometryPcurveUndecoded,
+        AsmLoss::UseCurveIntervalInvalid { .. } => AlibreLossCode::GeometryUseCurveIntervalInvalid,
+        AsmLoss::HelixAxisAssumed { .. } => AlibreLossCode::GeometryHelixAxisAssumed,
+        // The solved surface of each blend and the interval of each coedge are
+        // in the document. No code of this format counts unread record kinds.
+        AsmLoss::BlendSupportPartial { .. }
+        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
+        | AsmLoss::RecordsUnread { .. } => return None,
     };
-    Some(code.note(message))
+    Some(code.note(loss.to_string()))
 }
 
 fn unresolved_tolerance(name: &str, value: f64) -> LossNote {
@@ -458,8 +397,8 @@ fn unresolved_tolerance(name: &str, value: f64) -> LossNote {
 #[cfg(test)]
 mod tests {
     use super::{
-        classify, decode_kernel_stream, from_kernel, kernel_stream, unknown_record_loss,
-        AlibreContainer, DecodeContext, Sha256Digest, SAB_STREAM,
+        classify, decode_kernel_stream, from_kernel, kernel_loss, kernel_stream, AlibreContainer,
+        AsmBrep, AsmLoss, DecodeContext, LossNote, RetainedKind, Sha256Digest, SAB_STREAM,
     };
     use crate::loss::AlibreLossCode;
 
@@ -467,35 +406,31 @@ mod tests {
     /// code, and any other record states no loss.
     #[test]
     fn retained_records_map_to_their_loss_codes() {
-        for (id, code) in [
+        for (kind, code) in [
             (
-                "alibre:brep:tvertex#4",
+                RetainedKind::Vertex,
                 AlibreLossCode::VertexToleranceUnresolved,
             ),
+            (RetainedKind::Edge, AlibreLossCode::EdgeToleranceUnresolved),
             (
-                "alibre:brep:tedge#7",
-                AlibreLossCode::EdgeToleranceUnresolved,
-            ),
-            (
-                "alibre:brep:shell#3",
+                RetainedKind::Shell,
                 AlibreLossCode::TopologyShellUnprojected,
             ),
             (
-                "alibre:brep:untyped-record#12",
+                RetainedKind::Unnamed,
                 AlibreLossCode::SourceRecordNameUnresolved,
             ),
         ] {
-            let note = unknown_record_loss(id).expect(id);
-            assert_eq!(note.code, code.kind(), "{id}");
-            assert_eq!(note.severity, code.note("").severity, "{id}");
+            let note = kernel_loss(&AsmLoss::RecordRetained(kind)).expect("code");
+            assert_eq!(note.code, code.kind(), "{kind:?}");
+            assert_eq!(note.severity, code.note("").severity, "{kind:?}");
         }
-        assert!(unknown_record_loss("alibre:brep:lump#2").is_none());
+        assert!(kernel_loss(&AsmLoss::RecordRetained(RetainedKind::Carrier)).is_none());
     }
 
-    /// The decode charges one note for the helix axes the shared decoder
-    /// states, and none when it states none.
-    #[test]
-    fn assumed_helix_axes_are_charged() {
+    /// The losses of the box fixture, whose decoded kernel graph `change`
+    /// edits.
+    fn box_losses(change: impl FnOnce(&mut AsmBrep)) -> Vec<LossNote> {
         use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
         let bytes: &[u8] = include_bytes!("../../../corpus/alibre/box.AD_PRT");
         let arena = DecodeArena::new();
@@ -504,25 +439,74 @@ mod tests {
         let container = AlibreContainer::open(&ctx, root).unwrap();
         let sab = container.stream(&ctx, SAB_STREAM).unwrap();
         let kernel = kernel_stream(sab.window()).unwrap();
+        let (mut brep, _) = decode_kernel_stream(&ctx, sab.window(), &kernel).unwrap();
+        change(&mut brep);
+        from_kernel(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::AlibreCodec),
+            classify(Some(&kernel)),
+            (&kernel, brep),
+            Vec::new(),
+            Sha256Digest::digest(bytes),
+            None,
+        )
+        .unwrap()
+        .body
+        .losses
+    }
+
+    /// The decode charges one note for the helix axes the shared decoder
+    /// states, and none when it states none.
+    #[test]
+    fn assumed_helix_axes_are_charged() {
         for (assumed, reported) in [(0, false), (3, true)] {
-            let (mut brep, _) = decode_kernel_stream(&ctx, sab.window(), &kernel).unwrap();
-            brep.stats.helix_axes_assumed = assumed;
-            let decoded = from_kernel(
-                &ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::AlibreCodec),
-                classify(Some(&kernel)),
-                (&kernel, brep),
-                Vec::new(),
-                Sha256Digest::digest(bytes),
-                None,
-            )
-            .unwrap();
             assert_eq!(
-                decoded.body.losses.iter().any(|loss| loss.code
-                    == AlibreLossCode::GeometryHelixAxisAssumed.kind()
-                    && loss.message.starts_with("3 helix curve record(s) ")),
+                box_losses(|brep| brep.stats.helix_axes_assumed = assumed)
+                    .iter()
+                    .any(
+                        |loss| loss.code == AlibreLossCode::GeometryHelixAxisAssumed.kind()
+                            && loss.message.starts_with("3 helix curve record(s) ")
+                    ),
                 reported
             );
+        }
+    }
+
+    #[test]
+    fn curves_that_the_document_lacks_are_charged() {
+        let losses = box_losses(|brep| {
+            brep.approximated_procedural_curve_edges.push(
+                cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
+                    edge: cadmpeg_ir::ids::EdgeId::try_from("alibre:brep:edge#7").unwrap(),
+                    record_index: 7,
+                    max_residual: 2.5e-4,
+                },
+            );
+            let stats = &mut brep.stats;
+            stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
+            stats.procedural_curve_kinds.insert("intcurve".into(), 2);
+            stats
+                .other_record_kinds
+                .insert("tcoedge-use-curve-invalid-interval".into(), 5);
+        });
+        for (code, start) in [
+            (
+                AlibreLossCode::GeometryProceduralCurveUndecoded,
+                "2 edge(s) ",
+            ),
+            (
+                AlibreLossCode::GeometryProceduralCurveApproximated,
+                "1 cacheless procedural intcurve edge(s) ",
+            ),
+            (AlibreLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
+            (
+                AlibreLossCode::GeometryUseCurveIntervalInvalid,
+                "5 tolerant-coedge use curve(s) ",
+            ),
+        ] {
+            assert!(losses
+                .iter()
+                .any(|loss| loss.code == code.kind() && loss.message.starts_with(start)));
         }
     }
 }

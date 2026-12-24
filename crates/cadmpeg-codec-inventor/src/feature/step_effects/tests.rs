@@ -96,6 +96,22 @@ fn attribute_only_step_classes_attributes_only() {
 }
 
 #[test]
+fn a_changed_attribute_value_classes_attributes_only() {
+    let name = "NMx_Generated_Brep_tag-NMx_Brep_tag-NamingMatching-attrib";
+    let (before, mut after) = (attrib(name), attrib(name));
+    after.tokens = [&before.tokens[..], &[Token::Long(39)]].concat().into();
+    let steps = vec![update(90, Some(&before), Some(&after))];
+    assert_eq!(
+        decide_record_level(&steps, &keys(&[1])),
+        Some(StepEffect::AttributesOnly)
+    );
+    assert_eq!(
+        decide_record_level(&[update(90, Some(&before), None)], &keys(&[1])),
+        None
+    );
+}
+
+#[test]
 fn step_touching_geometry_is_not_attribute_only() {
     let tag = attrib("NMx_Generated_Brep_tag-NMx_Brep_tag-NamingMatching-attrib");
     let plane_before = record(0, "plane", vec![Token::Ref(-1), Token::Long(0)]);

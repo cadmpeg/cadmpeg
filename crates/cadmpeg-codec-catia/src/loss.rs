@@ -149,7 +149,8 @@ pub(crate) enum CatiaLossCode {
     GeometryPlaneParametersInvalid,
     /// Analytic surface records had a non-finite or out-of-range payload.
     GeometryAnalyticPayloadInvalid,
-    /// A record stated a parameter range that is non-finite or not increasing.
+    /// A record stated a parameter range that is non-finite, not increasing, or
+    /// outside the knots of its curve.
     GeometryParameterRangeInvalid,
     /// Equivalent support charts produce non-finite pcurve coordinates.
     GeometryPcurveRechartNonFinite,
@@ -357,9 +358,6 @@ pub(crate) enum CatiaLossCode {
     /// A legacy value whose role or type does not establish a physical
     /// quantity transfers as its stored real number without a unit.
     HistoryLegacyInlineQuantityUnread,
-    /// Parameters that hold an input parameter the decoder resolved as text,
-    /// or omit it, and state no dependency on that parameter.
-    DesignParameterReferenceAsText,
     /// Unread feature trees and omitted tree placements.
     DesignTreeRecordsUnstated,
     /// A stated container has an unread member list.
@@ -913,7 +911,6 @@ impl CatiaLossCode {
             Self::HistoryObjectListOpenerAssumed => "history.object-list-opener-assumed",
             Self::HistoryLegacyNamesUnresolved => "history.legacy-names-unresolved",
             Self::HistoryLegacyInlineQuantityUnread => "history.legacy-inline-quantity-unread",
-            Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignTreeRecordsUnstated => "design.tree-records-unstated",
             Self::DesignMemberListUnread => "design.member-list-unread",
             Self::DesignBooleanToolUnread => "design.boolean-tool-unread",
@@ -1211,7 +1208,6 @@ impl CatiaLossCode {
             | Self::AssemblyConnectorGeometryUnread
             | Self::AssemblyConnectorSenseAssumed
             | Self::AssemblyApplicationDataNotTransferred => LossTaxonomy::FeatureHistoryRetained,
-            Self::DesignParameterReferenceAsText => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignTreeRecordsUnstated
             | Self::DesignMemberListUnread
             | Self::DesignBooleanToolUnread
@@ -1409,7 +1405,6 @@ mod tests {
                 "history.object-list-opener-assumed",
                 "history.legacy-names-unresolved",
                 "history.legacy-inline-quantity-unread",
-                "design.parameter-reference-as-text",
                 "design.tree-records-unstated",
                 "design.member-list-unread",
                 "design.boolean-tool-unread",

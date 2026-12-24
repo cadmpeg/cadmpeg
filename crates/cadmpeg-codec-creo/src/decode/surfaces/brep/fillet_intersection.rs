@@ -8,9 +8,9 @@ use cadmpeg_ir::geometry::{
 };
 
 use crate::curve::TwoChartPcurveSamples;
+use crate::decode::analytic::stored_samples::{chart_point, paired_points, EPS_STORED_SAMPLE};
 use crate::vecmath::{dot, points_agree_within};
 
-const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_PARAMETER: f64 = 1.0e-10;
 const EPS_RESIDUAL: f64 = 1.0e-9;
 const EPS_CONE_RATIO: f64 = 1.0e-9;
@@ -120,23 +120,6 @@ impl ParameterAxis {
     }
 }
 
-fn evaluate(
-    ctx: &DecodeContext<'_>,
-    surface: &SurfaceGeometry,
-    u: f64,
-    v: f64,
-) -> Result<Option<[f64; 3]>, CodecError> {
-    let Some(point) =
-        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
-        )?)?
-    else {
-        return Ok(None);
-    };
-    let point = point.get();
-    Ok(Some([point.x, point.y, point.z]))
-}
-
 struct Sample {
     u: f64,
     v: f64,
@@ -215,7 +198,7 @@ fn solve_variable(
     };
     let evaluate_residual = |variable: f64| -> Result<Option<([f64; 3], f64)>, CodecError> {
         let (u, v) = coordinate(variable);
-        let Some(point) = evaluate(ctx, surface, u, v)? else {
+        let Some(point) = chart_point(ctx, surface, [u, v])? else {
             return Ok(None);
         };
         let Some(residual) = equation.residual(point) else {
@@ -447,14 +430,13 @@ fn carrier_with_domain(
     let mut samples = Vec::with_capacity(record.samples.len());
     for sample in &record.samples {
         let [u, v] = sample[domain_index];
-        let [au, av] = sample[residual_index];
-        if ![u, v, au, av].into_iter().all(f64::is_finite) {
+        let residual = sample[residual_index];
+        if ![u, v].into_iter().chain(residual).all(f64::is_finite) {
             return Ok(None);
         }
-        let Some(nurbs_point) = evaluate(ctx, domain_surface, u, v)? else {
-            return Ok(None);
-        };
-        let Some(analytic_point) = evaluate(ctx, residual_surface, au, av)? else {
+        let Some([nurbs_point, analytic_point]) =
+            paired_points(ctx, [domain_surface, residual_surface], [[u, v], residual])?
+        else {
             return Ok(None);
         };
         if !points_agree_within(nurbs_point, analytic_point, EPS_STORED_SAMPLE) {
@@ -529,7 +511,7 @@ fn carrier_with_domain(
         };
         let residual = |x: f64| -> Option<f64> {
             let (u, v) = coordinate(x);
-            let point = evaluate(ctx, domain_surface, u, v).ok()??;
+            let point = chart_point(ctx, domain_surface, [u, v]).ok()??;
             equation.residual(point)
         };
         let (Some(minus), Some(plus)) = (residual(variable - h), residual(variable + h)) else {

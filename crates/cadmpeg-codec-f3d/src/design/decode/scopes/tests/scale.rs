@@ -5,7 +5,6 @@ use cadmpeg_core::decode::u64_from_index;
 use crate::design::decode::scopes::direct_face::exact_scale_operation;
 use crate::design::test_support::append_point_data;
 use crate::records::feature::scope::DesignParameterScope;
-use std::collections::HashMap;
 
 const EPS_SCALE_VALUE: f64 = 1.0e-12;
 
@@ -29,7 +28,7 @@ fn legacy_scale_resolves_explicit_point_data_center() {
             &bytes,
             &records,
             &scope,
-            &HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
             &[],
             &[],
             &mut Vec::new(),
@@ -60,7 +59,7 @@ fn modern_localized_scale_resolves_explicit_point_data_center() {
         &bytes,
         &records,
         &scope,
-        &HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
         &[],
         &[],
         &mut Vec::new(),
@@ -174,7 +173,7 @@ fn matrix_scale_decodes_uniform_and_axis_factors_with_center() {
                 &bytes,
                 &records,
                 &scope,
-                &HashMap::new(),
+                &crate::design::decode::meta::StreamTypes::default(),
                 &[],
                 &[],
                 &mut losses,
@@ -216,7 +215,7 @@ fn matrix_scale_rejects_invalid_transform_and_guid() {
             &bytes,
             &records,
             &scope,
-            &HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
             &[],
             &[],
             &mut Vec::new()
@@ -232,7 +231,7 @@ fn matrix_scale_rejects_invalid_transform_and_guid() {
         &bytes,
         &records,
         &scope,
-        &HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
         &[],
         &[],
         &mut Vec::new()
@@ -245,7 +244,7 @@ fn matrix_scale_rejects_invalid_transform_and_guid() {
         &bytes,
         &records,
         &scope,
-        &HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
         &[],
         &[],
         &mut Vec::new()
@@ -263,7 +262,7 @@ fn matrix_scale_names_nonzero_prologue_word_assumption() {
         &bytes,
         &records,
         &scope,
-        &HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
         &[],
         &[],
         &mut losses
@@ -343,7 +342,7 @@ fn modern_scale_accepts_thirty_body_members() {
         &bytes,
         &records,
         &scope,
-        &HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
         &[],
         &[],
         &mut Vec::new(),

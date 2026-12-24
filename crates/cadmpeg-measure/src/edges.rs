@@ -78,9 +78,9 @@ fn missing(reason: UnavailableReason, entity: &str, message: &str) -> MeasureFai
 }
 
 /// Measure one edge placed by `body`.
-pub(crate) fn measure_edge<'ir>(
+pub(crate) fn measure_edge<'a, 'ir>(
     eval: &Eval<'_, '_>,
-    owners: &Owners<'ir>,
+    owners: &'a Owners<'a, 'ir>,
     edge: &'ir Edge,
     body: &Outcome<Placement>,
     work: Work,
@@ -256,9 +256,9 @@ struct Trace {
 /// Trace an edge with no 3D curve through the pcurve uses of its first
 /// coedge that has any, mapped through that coedge's face surface. `None`
 /// when no coedge of the edge has a pcurve.
-fn pcurve_trace(
+fn pcurve_trace<'a>(
     eval: &Eval<'_, '_>,
-    owners: &Owners<'_>,
+    owners: &'a Owners<'a, '_>,
     edge: &Edge,
     ends: &PcurveEnds,
 ) -> Measure<Option<Trace>> {
@@ -458,7 +458,7 @@ impl EdgeGeometry<'_> {
     /// The edge row.
     pub(crate) fn row(
         &self,
-        owners: &Owners<'_>,
+        owners: &Owners<'_, '_>,
         fidelity: Option<&SourceFidelity>,
     ) -> EdgeMeasures {
         let id = self.edge.id.as_str();

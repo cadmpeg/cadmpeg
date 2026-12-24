@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::knot_lane::A8KnotLane;
+use crate::families::object_frames::{is_child_run, object_stream_frames, ObjectFrame};
 use crate::math::distance;
 use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array, u32_le_24};
 #[cfg(test)]
@@ -31,7 +32,6 @@ const COLLAPSED_STATION_CHORD_MM: f64 = 0.01;
 
 /// The parts a refused carrier record is given up as (`catia.md`, Partial
 /// decode).
-const A5_NURBS_CURVE_PART: &str = "a5-nurbs-curve";
 const A5_NURBS_SURFACE_PART: &str = "a5-nurbs-surface";
 const A8_NURBS_SURFACE_PART: &str = "a8-nurbs-surface";
 
@@ -55,150 +55,20 @@ impl FreeformSurface {
     }
 }
 
-#[derive(Clone, Copy)]
-struct A8Frame {
-    pos: usize,
-    payload: usize,
-    end: usize,
-    object_id: u32,
-}
-
-#[derive(Clone, Copy)]
-struct ObjectStreamFrame {
-    payload: usize,
-    end: usize,
-    family: u8,
-    class: u8,
-    object_id: u32,
-}
-
-fn a8_frames(data: &[u8], class: u8) -> impl Iterator<Item = A8Frame> + '_ {
-    let mut pos = 0usize;
-    std::iter::from_fn(move || loop {
-        pos += memchr::memchr(0xa8, data.get(pos..)?)?;
-        if pos.checked_add(11).is_none_or(|end| end > data.len()) {
-            return None;
-        }
-        if !object_frame_flag(data[pos + 1]) {
-            pos += 1;
-            continue;
-        }
-        let Some(length) =
-            View::u32_le_at(data, pos + 3).and_then(|value| usize::try_from(value).ok())
-        else {
-            pos += 1;
-            continue;
-        };
-        let Some(end) = pos
-            .checked_add(11)
-            .and_then(|payload| payload.checked_add(length))
-            .filter(|end| *end <= data.len())
-        else {
-            pos += 1;
-            continue;
-        };
-        let Some(object_id) = View::u32_le_at(data, pos + 7) else {
-            pos += 1;
-            continue;
-        };
-        let frame = A8Frame {
-            pos,
-            payload: pos + 11,
-            end,
-            object_id,
-        };
-        pos = end;
-        if data[frame.pos + 2] == class {
-            return Some(frame);
-        }
-    })
-}
-
-fn object_frame_flag(flag: u8) -> bool {
-    matches!(flag, 0x03 | 0x13 | 0x83 | 0x93)
-}
-
-/// Next object-frame start at or after `pos` whose second byte is a frame
-/// flag and whose eight-byte header fits before `limit`.
-pub(in crate::families) fn next_flagged_object_start(
-    data: &[u8],
-    pos: usize,
-    limit: usize,
-) -> Option<usize> {
-    let flag_at = pos.checked_add(1)?;
-    let end = limit.min(data.len());
-    if flag_at >= end {
-        return None;
-    }
-    let relative = memchr::memchr3(0x03, 0x13, 0x83, &data[flag_at..end])?;
-    let start = flag_at.checked_add(relative)?.checked_sub(1)?;
-    start
-        .checked_add(8)
-        .is_some_and(|header_end| header_end <= limit)
-        .then_some(start)
-}
-
-fn object_stream_frame(data: &[u8], pos: usize) -> Option<ObjectStreamFrame> {
-    let (end, family, class, object_id) = crate::families::b5::graph::object_frame(data, pos)?;
-    let payload = match *data.get(pos)? {
-        0xa8 => pos.checked_add(11)?,
-        crate::families::b5::graph::WORD_LEAD => pos.checked_add(10)?,
-        _ => pos.checked_add(8)?,
-    };
-    Some(ObjectStreamFrame {
-        payload,
-        end,
-        family,
-        class,
-        object_id,
-    })
-}
-
-fn closed_a8_child_run(data: &[u8], start: usize, end: usize) -> bool {
-    let mut at = start;
-    while at < end {
-        let Some(frame) = object_stream_frame(data, at) else {
-            return false;
-        };
-        if frame.family != 0xb5 || frame.end > end {
-            return false;
-        }
-        at = frame.end;
-    }
-    at == end
-}
-
 /// Return the start of a length-closed B5 child run owned by an A8 frame.
 ///
 /// Common-form surface frames may place their child run after the complete
 /// inline pole representation and its optional surface tail. A marker
 /// shaped byte sequence elsewhere in a surface payload is payload data and is
 /// not a child run.
-pub(in crate::families) fn a8_nested_b5_run_start(
-    data: &[u8],
-    frame_start: usize,
-    frame_end: usize,
-) -> Option<usize> {
-    let payload_start = frame_start.checked_add(11)?;
-    if frame_end > data.len() || payload_start > frame_end {
-        return None;
-    }
-    if payload_start < frame_end && closed_a8_child_run(data, payload_start, frame_end) {
+pub(in crate::families) fn a8_child_run_start(data: &[u8], frame: &ObjectFrame) -> Option<usize> {
+    let payload_start = frame.payload_start();
+    if payload_start < frame.end && is_child_run(data, payload_start, frame.end) {
         return Some(payload_start);
     }
-    let frame = object_stream_frame(data, frame_start)?;
-    if frame.family != 0xa8 || frame.class != 0x34 || frame.end != frame_end {
-        return None;
-    }
-    let layout = scan_a8_surface_layout(
-        data,
-        A8Frame {
-            pos: frame_start,
-            payload: payload_start,
-            end: frame_end,
-            object_id: frame.object_id,
-        },
-    )?;
+    let layout = (frame.class == 0x34)
+        .then(|| scan_a8_surface_layout(data, frame))
+        .flatten()?;
     let poles = crate::nurbs_surface_control_count(
         usize::try_from(layout.u.poles).ok()?,
         usize::try_from(layout.v.poles).ok()?,
@@ -213,8 +83,8 @@ pub(in crate::families) fn a8_nested_b5_run_start(
         .pole_start
         .checked_add(pole_bytes)?
         .checked_add(weight_bytes)?;
-    let child_start = a8_surface_suffix_start(data, suffix_start, frame_end)?;
-    (child_start < frame_end).then_some(child_start)
+    let child_start = a8_surface_suffix_start(data, suffix_start, frame.end)?;
+    (child_start < frame.end).then_some(child_start)
 }
 
 /// The rules that the owner of a surface tail adds to the common tail grammar.
@@ -406,7 +276,7 @@ fn a8_inline_surface_tail(data: &[u8], at: usize, end: usize) -> Option<usize> {
             continue;
         };
         if surface_tail(data, at, tail_end, TailOwner::Object).is_some()
-            && closed_a8_child_run(data, tail_end, end)
+            && is_child_run(data, tail_end, end)
         {
             return Some(tail_end);
         }
@@ -415,59 +285,10 @@ fn a8_inline_surface_tail(data: &[u8], at: usize, end: usize) -> Option<usize> {
 }
 
 fn a8_surface_suffix_start(data: &[u8], at: usize, end: usize) -> Option<usize> {
-    if closed_a8_child_run(data, at, end) {
+    if is_child_run(data, at, end) {
         return Some(at);
     }
     a8_inline_surface_tail(data, at, end)
-}
-
-fn object_stream_frames(data: &[u8]) -> impl Iterator<Item = ObjectStreamFrame> + '_ {
-    let mut pos = 0usize;
-    let mut joined = false;
-    let mut child_end = None::<usize>;
-    let mut resume = 0usize;
-    std::iter::from_fn(move || loop {
-        let limit = child_end.unwrap_or(data.len());
-        let direct = joined
-            .then_some(pos)
-            .filter(|&at| object_stream_frame(data, at).is_some_and(|frame| frame.end <= limit));
-        let next = if let Some(at) = direct {
-            at
-        } else if let Some(flagged) = next_flagged_object_start(data, pos, limit) {
-            flagged
-        } else {
-            if child_end.take().is_some() {
-                pos = resume;
-                joined = true;
-                continue;
-            }
-            return None;
-        };
-        pos = next;
-        let Some(frame) = object_stream_frame(data, pos).filter(|frame| frame.end <= limit) else {
-            joined = false;
-            pos += 1;
-            continue;
-        };
-        match frame.family {
-            0xa8 if child_end.is_none() => {
-                child_end = Some(frame.end);
-                resume = frame.end;
-                pos = frame.payload;
-                joined = true;
-                return Some(frame);
-            }
-            0xb5 => {
-                pos = frame.end;
-                joined = true;
-                return Some(frame);
-            }
-            _ => {
-                joined = false;
-                pos += 1;
-            }
-        }
-    })
 }
 
 /// Parameter lattice decoded from an `a8 <flag> 34` surface record independently
@@ -845,146 +666,6 @@ impl GuideLimits {
         let [_u, v, guides] = [pair()?, pair()?, pair()?];
         (v[0] < v[1] && guides[0] < guides[1]).then_some(Self { v, guides })
     }
-}
-
-/// One non-rational degree-5 NURBS curve stored in an `a5 13 16` frame.
-#[derive(Debug, Clone, PartialEq)]
-pub(in crate::families) struct A5NurbsCurve {
-    /// Record byte offset.
-    pub(in crate::families) pos: usize,
-    /// Width-coded record token.
-    pub(in crate::families) header_token: u32,
-    /// Exact neutral curve.
-    pub(in crate::families) geometry: NurbsCurve,
-}
-
-/// Decode length-closed `a5/a6/a7 13 16` non-rational NURBS curves.
-#[cfg(test)]
-fn a5_nurbs_curves(data: &[u8]) -> Vec<A5NurbsCurve> {
-    let records = consolidated_records(data);
-    a5_nurbs_curves_from_records(data, &records, &mut crate::nurbs::LaneRefusals::new())
-}
-
-pub(in crate::families) fn a5_nurbs_curves_from_records(
-    data: &[u8],
-    records: &[ConsolidatedRecord],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Vec<A5NurbsCurve> {
-    let mut curves = Vec::new();
-
-    for frame in family_frames_from_records(records, ConsolidatedFamily::A, 0x16) {
-        if let Some(curve) = parse_a5_nurbs_curve(data, frame, refusal) {
-            curves.push(curve);
-        }
-    }
-    curves
-}
-
-fn parse_a5_nurbs_curve(
-    data: &[u8],
-    frame: ConsolidatedFrame,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<A5NurbsCurve> {
-    data.get(frame.payload..frame.end)?;
-
-    let (degree, knot_count, control_count, knot_start, control_start) = (|| {
-        let mut at = frame.payload;
-        let degree = compact_int(data, &mut at)?;
-        let knot_count = usize::try_from(compact_int(data, &mut at)?).ok()?;
-        if degree != 5 || knot_count < 2 || data.get(at) != Some(&0x0c) {
-            return None;
-        }
-        at += 1;
-        let control_count = 6usize.checked_add(knot_count.checked_sub(2)?.checked_mul(3)?)?;
-        let known_bytes = knot_count
-            .checked_mul(8)?
-            .checked_add(control_count.checked_mul(24)?)?
-            .checked_add(36)?;
-        if at.checked_add(known_bytes)? > frame.end {
-            return None;
-        }
-        let knot_start = at;
-        let mut previous_knot = None;
-        for _ in 0..knot_count {
-            let knot = f64_le(data, at)?.get();
-            if previous_knot.is_some_and(|previous| knot <= previous) {
-                return None;
-            }
-            previous_knot = Some(knot);
-            at += 8;
-        }
-        if data.get(at) != Some(&0x01) {
-            return None;
-        }
-        at += 1;
-        let control_start = at;
-        for _ in 0..control_count {
-            f64_point(data, at)?;
-            at += 24;
-        }
-        if compact_int(data, &mut at)? != 1 || compact_int(data, &mut at)? != 2 {
-            return None;
-        }
-        let range_origin = f64_le(data, at)?.get();
-        let repeated_end = f64_le(data, at + 8)?.get();
-        let scale = f64_le(data, at + 16)?.get();
-        let offset = f64_le(data, at + 24)?.get();
-        at += 32;
-        if range_origin.to_bits() != 0.0f64.to_bits()
-            || repeated_end.to_bits() != previous_knot?.to_bits()
-            || scale.to_bits() != 1.0f64.to_bits()
-            || offset.to_bits() != 0.0f64.to_bits()
-            || data.get(at..frame.end) != Some(&[0x00, 0x07])
-        {
-            return None;
-        }
-        Some((degree, knot_count, control_count, knot_start, control_start))
-    })()?;
-    let mut distinct_knots = Vec::new();
-
-    for index in 0..knot_count {
-        let at = knot_start.checked_add(index * 8)?;
-        let knot = f64_le(data, at)?;
-        distinct_knots.push(knot.get());
-    }
-    let mut control_points = Vec::new();
-
-    for index in 0..control_count {
-        let at = control_start.checked_add(index * 24)?;
-        let point = f64_point(data, at)?;
-        control_points.push(point);
-    }
-    let mut knots = Vec::new();
-
-    for (index, knot) in distinct_knots.into_iter().enumerate() {
-        let multiplicity = if index == 0 || index + 1 == knot_count {
-            6
-        } else {
-            3
-        };
-        knots.extend(std::iter::repeat_with(|| knot).take(multiplicity));
-    }
-    crate::nurbs::give_up_refused(
-        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-            degree,
-            knots,
-            control_points,
-            None,
-            false,
-        ),
-        refusal,
-        format_args!("a5 NURBS curve record at byte {}", frame.pos),
-        crate::nurbs::SourceFrame {
-            kind: A5_NURBS_CURVE_PART,
-            offset: frame.pos,
-            bytes: data.get(frame.pos..frame.end)?,
-        },
-    )
-    .map(|geometry| A5NurbsCurve {
-        pos: frame.pos,
-        header_token: frame.header_token,
-        geometry,
-    })
 }
 
 /// Decode `a5/a6/a7 03 39` guide-curve and unit-direction jets.
@@ -1391,22 +1072,22 @@ pub(in crate::families) fn rolling_ball_jet_derivative(
     }
 }
 
-/// Decode framed `a8 <flag> 32` common-form rolling-ball jet records.
-pub(in crate::families) fn a8_freeform_curves(data: &[u8]) -> Vec<A8FreeformCurve> {
-    let mut curves = Vec::new();
-    for frame in a8_frames(data, 0x32) {
-        if let Some(curve) = parse_a8_curve(data, frame) {
-            curves.push(curve);
-        }
-    }
-    curves
+/// Decode the `a8 <flag> 32` common-form rolling-ball jet records of `frames`.
+pub(in crate::families) fn a8_freeform_curves(
+    data: &[u8],
+    frames: impl IntoIterator<Item = ObjectFrame>,
+) -> Vec<A8FreeformCurve> {
+    frames
+        .into_iter()
+        .filter(|frame| frame.family == 0xa8 && frame.class == 0x32)
+        .filter_map(|frame| parse_a8_curve(data, &frame))
+        .collect()
 }
 
-fn parse_a8_curve(data: &[u8], frame: A8Frame) -> Option<A8FreeformCurve> {
-    data.get(frame.payload..frame.end)?;
-    let compact = A8JetLanes::read(data, &frame, false);
+fn parse_a8_curve(data: &[u8], frame: &ObjectFrame) -> Option<A8FreeformCurve> {
+    let compact = A8JetLanes::read(data, frame, false);
     let wide = compact.is_none();
-    let lanes = compact.or_else(|| A8JetLanes::read(data, &frame, true))?;
+    let lanes = compact.or_else(|| A8JetLanes::read(data, frame, true))?;
     let count = lanes.knots.len();
     let block_bytes = count * 80;
     let mut sites = Vec::new();
@@ -1429,7 +1110,7 @@ fn parse_a8_curve(data: &[u8], frame: A8Frame) -> Option<A8FreeformCurve> {
         });
     }
     Some(A8FreeformCurve {
-        pos: frame.pos,
+        pos: frame.start,
         object_id: frame.object_id,
         sites,
         chord_angles,
@@ -1447,7 +1128,7 @@ struct A8JetLanes {
 impl A8JetLanes {
     /// Read the lanes of a record whose integers are compact, or `u32le` when
     /// `wide`.
-    fn read(data: &[u8], frame: &A8Frame, wide: bool) -> Option<Self> {
+    fn read(data: &[u8], frame: &ObjectFrame, wide: bool) -> Option<Self> {
         let integer = |at: &mut usize| {
             if !wide {
                 return compact_int(data, at);
@@ -1456,7 +1137,7 @@ impl A8JetLanes {
             *at = at.checked_add(4)?;
             Some(value)
         };
-        let mut at = frame.payload.checked_add(1)?;
+        let mut at = frame.payload_start().checked_add(1)?;
         let count = usize::try_from(integer(&mut at)?).ok()?;
         let degree = integer(&mut at)?;
         if wide {
@@ -2123,45 +1804,22 @@ pub(in crate::families) fn rolling_ball_site(
     })
 }
 
-/// Decode framed `a8 <flag> 20` UV jet records.
-#[cfg(test)]
-fn a8_pcurves(data: &[u8]) -> Vec<A8Pcurve> {
-    let mut pcurves = Vec::new();
-    for frame in
-        object_stream_frames(data).filter(|frame| frame.class == 0x20 && frame.family == 0xa8)
-    {
-        if let Some(pcurve) =
-            parse_object_stream_pcurve(data, frame.payload, frame.end, frame.object_id)
-        {
-            pcurves.push(pcurve);
-        }
-    }
-    pcurves
-}
-
-/// Decode framed `a8 <flag> 20` and `b5 <flag> 20` object-stream UV jet records.
-pub(in crate::families) fn object_stream_pcurves(data: &[u8]) -> Vec<A8Pcurve> {
-    let mut pcurves = Vec::new();
-    for frame in object_stream_frames(data).filter(|frame| frame.class == 0x20) {
-        if let Some(pcurve) =
-            parse_object_stream_pcurve(data, frame.payload, frame.end, frame.object_id)
-        {
-            pcurves.push(pcurve);
-        }
-    }
-    pcurves
-}
-
-fn parse_object_stream_pcurve(
+/// Decode the `a8 <flag> 20` and `b5 <flag> 20` UV jet records of `frames`.
+pub(in crate::families) fn object_stream_pcurves(
     data: &[u8],
-    payload: usize,
-    end: usize,
-    object_id: u32,
-) -> Option<A8Pcurve> {
-    data.get(payload..end)?;
+    frames: impl IntoIterator<Item = ObjectFrame>,
+) -> Vec<A8Pcurve> {
+    frames
+        .into_iter()
+        .filter(|frame| frame.class == 0x20)
+        .filter_map(|frame| parse_object_stream_pcurve(data, &frame))
+        .collect()
+}
 
+fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcurve> {
+    let end = frame.end;
     let parsed = (|| {
-        let mut at = payload + 1;
+        let mut at = frame.payload_start() + 1;
         let support_id = object_stream_reference(data, &mut at)?;
         let degree = compact_int(data, &mut at)?;
         at += 2;
@@ -2267,7 +1925,7 @@ fn parse_object_stream_pcurve(
         });
     }
     Some(A8Pcurve {
-        object_id,
+        object_id: frame.object_id,
         support_id,
         #[cfg(test)]
         mode,
@@ -2295,8 +1953,8 @@ fn a8_surfaces_located(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurface>, CodecError> {
     let mut surfaces = Vec::new();
-    for frame in a8_frames(data, 0x34) {
-        let Some(parsed) = parse_a8_surface_header(data, frame) else {
+    for frame in object_stream_frames(data) {
+        let Some(parsed) = parse_a8_surface_header(data, &frame) else {
             continue;
         };
         if let Some(surface) =
@@ -2361,33 +2019,27 @@ pub(in crate::families) fn a8_surfaces_in_sources(
 /// records whose pole representation is not inline.
 #[cfg(test)]
 fn a8_surface_headers(data: &[u8]) -> impl Iterator<Item = A8SurfaceHeader> + '_ {
-    a8_frames(data, 0x34).filter_map(move |frame| {
-        a8_surface_header_from_object_frame(data, frame.pos, frame.end, frame.object_id)
-    })
+    object_stream_frames(data).filter_map(move |frame| a8_surface_header(data, &frame))
 }
 
-/// Decode one selected `a8 <flag> 34` frame's parameter lattice.
-pub(in crate::families) fn a8_surface_header_from_object_frame(
+/// The parameter lattice of an `a8 <flag> 34` frame.
+pub(in crate::families) fn a8_surface_header(
     data: &[u8],
-    start: usize,
-    end: usize,
-    object_id: u32,
+    frame: &ObjectFrame,
 ) -> Option<A8SurfaceHeader> {
-    parse_selected_a8_surface_header(data, start, end, object_id).map(|parsed| parsed.header)
+    parse_a8_surface_header(data, frame).map(|parsed| parsed.header)
 }
 
-/// Decode one selected `a8 <flag> 34` frame and its complete pole grid.
+/// Decode an `a8 <flag> 34` frame and its complete pole grid.
 ///
 /// A frame whose lanes the IR refuses gives no surface. The face that refers
 /// to the frame takes an unknown surface, so the refusal is a note.
-pub(in crate::families) fn a8_surface_from_object_frame(
+pub(in crate::families) fn a8_surface(
     data: &[u8],
-    start: usize,
-    end: usize,
-    object_id: u32,
+    frame: &ObjectFrame,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FreeformSurface>, CodecError> {
-    let Some(parsed) = parse_selected_a8_surface_header(data, start, end, object_id) else {
+    let Some(parsed) = parse_a8_surface_header(data, frame) else {
         return Ok(None);
     };
     a8_surface_from_parsed(data, parsed, refusal, A8Refusal::Note)
@@ -2691,31 +2343,6 @@ struct ParsedA8SurfaceHeader {
     end: usize,
 }
 
-fn parse_selected_a8_surface_header(
-    data: &[u8],
-    start: usize,
-    end: usize,
-    object_id: u32,
-) -> Option<ParsedA8SurfaceHeader> {
-    let frame = object_stream_frame(data, start)?;
-    if !(frame.family == 0xa8
-        && frame.class == 0x34
-        && frame.end == end
-        && frame.object_id == object_id)
-    {
-        return None;
-    }
-    parse_a8_surface_header(
-        data,
-        A8Frame {
-            pos: start,
-            payload: frame.payload,
-            end,
-            object_id,
-        },
-    )
-}
-
 #[derive(Clone, Copy)]
 struct A8LaneLayout {
     distinct_start: usize,
@@ -2771,8 +2398,8 @@ fn scan_a8_lane(
     })
 }
 
-fn scan_a8_surface_layout(data: &[u8], frame: A8Frame) -> Option<A8SurfaceLayout> {
-    let A8Frame { payload, end, .. } = frame;
+fn scan_a8_surface_layout(data: &[u8], frame: &ObjectFrame) -> Option<A8SurfaceLayout> {
+    let (payload, end) = (frame.payload_start(), frame.end);
     if end.checked_sub(payload)? < 20 {
         return None;
     }
@@ -2829,15 +2456,15 @@ fn materialize_a8_lane(data: &[u8], layout: A8LaneLayout) -> Option<A8KnotLane> 
     A8KnotLane::try_new(distinct, multiplicities)
 }
 
-fn parse_a8_surface_header(data: &[u8], frame: A8Frame) -> Option<ParsedA8SurfaceHeader> {
-    data.get(frame.payload..frame.end)?;
-
-    let layout = scan_a8_surface_layout(data, frame)?;
+fn parse_a8_surface_header(data: &[u8], frame: &ObjectFrame) -> Option<ParsedA8SurfaceHeader> {
+    let layout = (frame.family == 0xa8 && frame.class == 0x34)
+        .then(|| scan_a8_surface_layout(data, frame))
+        .flatten()?;
     let u_knots = materialize_a8_lane(data, layout.u)?;
     let v_knots = materialize_a8_lane(data, layout.v)?;
     Some(ParsedA8SurfaceHeader {
         header: A8SurfaceHeader {
-            pos: frame.pos,
+            pos: frame.start,
             object_id: frame.object_id,
             u_degree: layout.u_degree,
             v_degree: layout.v_degree,

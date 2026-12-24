@@ -147,7 +147,7 @@ pub(crate) fn project<'a>(
         });
     }
     Ok(ScopeProjection {
-        label: definition_label(ir, scope),
+        label: definition_name(ir, scope),
         parameters,
         features,
     })
@@ -300,22 +300,19 @@ fn first_by_id<'a, I: Eq + std::hash::Hash, T>(
     index
 }
 
-/// The definition's label, or its source name when it has no label.
+/// The definition's label, or its source name when it has no label. A blank
+/// one counts as absent.
 pub(crate) fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
     let definition = ir
         .model
         .product_definitions
         .iter()
         .find(|definition| &definition.id == id)?;
-    definition
-        .label
-        .clone()
-        .or_else(|| definition.source_name.clone())
-}
-
-/// [`definition_name`], unless it is blank.
-pub(crate) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
-    definition_name(ir, id).filter(|name| !name.trim().is_empty())
+    [&definition.label, &definition.source_name]
+        .into_iter()
+        .flatten()
+        .find(|name| !name.trim().is_empty())
+        .cloned()
 }
 
 /// The parameter names that select `record`: its name, and its owner-
@@ -337,17 +334,11 @@ pub(crate) fn value_in_unit(value: &ParameterValue, unit: Option<&Unit>) -> Opti
     let ParameterValue::Number(number) = value else {
         return None;
     };
-    let factor = unit.map_or(Some(1.0), unit_factor)?;
-    Some(number.get() / factor)
-}
-
-fn unit_factor(unit: &Unit) -> Option<f64> {
-    let mut factor = 1.0_f64;
-    for term in &unit.0 {
-        let (scale, _) = term.symbol.canonical();
-        factor *= scale.powi(i32::from(term.power.get()));
-    }
-    (factor.is_finite() && factor != 0.0).then_some(factor)
+    let Some(unit) = unit else {
+        return Some(number.get());
+    };
+    let (factor, _) = unit.canonical()?;
+    (factor.is_finite() && factor != 0.0).then(|| number.get() / factor)
 }
 
 /// `value` rounded to [`SIGNIFICANT_DIGITS`] significant digits.
@@ -846,9 +837,11 @@ pub(crate) fn select_evaluation<'a>(
 mod tests {
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::ids::ParameterId;
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
     use cadmpeg_ir::CadIr;
 
-    use super::{number_text, substitute};
+    use super::{definition_name, number_text, substitute};
 
     #[test]
     fn substitute_keeps_a_quoted_reference() {
@@ -873,5 +866,26 @@ mod tests {
         assert_eq!(number_text(1.0e-7), "0.0000001");
         assert_eq!(number_text(123_456_789.123_456), "123456789.123");
         assert_eq!(number_text(-0.0), "0");
+    }
+
+    #[test]
+    fn a_blank_definition_label_is_no_name() {
+        let id = ProductDefinitionId::try_from("test:query:definition#part".to_owned()).unwrap();
+        let named = |label: Option<&str>, source_name: Option<&str>| {
+            let mut definition = ProductDefinition::new(id.clone(), Storage::Embedded);
+            definition.label = label.map(str::to_owned);
+            definition.source_name = source_name.map(str::to_owned);
+            let mut ir = CadIr::empty();
+            ir.model.product_definitions.push(definition);
+            definition_name(&ir, &id)
+        };
+        assert_eq!(
+            named(Some("Bracket"), Some("p1")).as_deref(),
+            Some("Bracket")
+        );
+        assert_eq!(named(None, Some("p1")).as_deref(), Some("p1"));
+        assert_eq!(named(Some(" "), Some("p1")).as_deref(), Some("p1"));
+        assert_eq!(named(Some(""), None), None);
+        assert_eq!(named(None, Some(" ")), None);
     }
 }

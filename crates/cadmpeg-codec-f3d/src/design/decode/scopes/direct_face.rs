@@ -145,7 +145,6 @@ pub(super) fn exact_direct_face_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    losses: &mut Vec<LossNote>,
 ) -> Option<DesignDirectFaceOperation> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     match design_feature_family(&scope.kind())? {
@@ -160,7 +159,7 @@ pub(super) fn exact_direct_face_operation(
                 },
             ))
         }
-        DesignFeatureFamily::Shell => exact_shell_wall_slots(bytes, records, scope, losses),
+        DesignFeatureFamily::Shell => exact_shell_wall_slots(bytes, records, scope),
         _ => None,
     }
 }
@@ -981,7 +980,7 @@ fn matrix_scale(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<(DesignScaleOperation, u32)> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Scale) {
         return None;
@@ -1137,7 +1136,7 @@ fn counted_group_scale(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignScaleOperation> {
     scope.label.as_ref()?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
@@ -1388,7 +1387,7 @@ fn unstated_scale_scope(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     record: &ScaleRecord,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Vec<&'static str> {
     let owner_count = match record.owners {
         ScaleOwners::Uniform => 1,
@@ -1455,7 +1454,7 @@ fn owner_scale(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -1552,7 +1551,7 @@ pub(super) fn exact_scale_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,

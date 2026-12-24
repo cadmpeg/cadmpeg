@@ -682,6 +682,73 @@ fn surface_untrim_loop_groups_retain_exact_edge_recipe_members() {
     });
 }
 
+#[test]
+fn the_two_clause_tail_is_read_for_surface_patch_and_surface_extend() {
+    use crate::test_support::two_clause_edge_recipe::decoded;
+
+    for kind in [
+        DesignFeatureKind::SurfacePatch,
+        DesignFeatureKind::SurfaceExtend,
+    ] {
+        let operand = decoded(kind.clone()).operand;
+        let structure = operand
+            .surface_patch_recipe_structure
+            .unwrap_or_else(|| panic!("{kind:?} tail"));
+        let [first, second] = &structure.clauses;
+        assert_eq!(first.face_reference_ordinals, [1]);
+        assert_eq!(first.edge_reference_ordinals, [2, 0]);
+        assert_eq!(second.face_reference_ordinals, [1]);
+        assert_eq!(second.edge_reference_ordinals, [0, 3]);
+    }
+    for kind in [DesignFeatureKind::SurfaceOffset, DesignFeatureKind::Fillet] {
+        let operand = decoded(kind.clone()).operand;
+        assert!(operand.surface_patch_recipe_structure.is_none(), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_surface_extend_tail_follows_the_clause_count_and_its_delimiter() {
+    use crate::design::decode::operands::edge_operands::two_clause_recipe_structure;
+    use crate::test_support::two_clause_edge_recipe::{decoded, PROGRAM};
+
+    let references = decoded(DesignFeatureKind::SurfaceExtend)
+        .operand
+        .recipe_references;
+    for (kind, read) in [
+        (DesignFeatureKind::SurfacePatch, true),
+        (DesignFeatureKind::SurfaceExtend, false),
+    ] {
+        let tail = |program: &[i32]| two_clause_recipe_structure(&kind, program, &references);
+        assert!(tail(&PROGRAM).is_some(), "{kind:?}");
+        for (word, value) in [(5, 1), (6, 1)] {
+            let mut program = PROGRAM;
+            program[word] = value;
+            assert_eq!(tail(&program).is_some(), read, "{kind:?} {word}");
+        }
+    }
+}
+
+#[test]
+fn a_face_count_past_the_recipe_words_reads_no_tail() {
+    use crate::design::decode::operands::recipe_structure::{
+        clause_face_count, surface_patch_recipe_structure,
+    };
+    use crate::test_support::two_clause_edge_recipe::PROGRAM;
+
+    for (word, count) in [
+        (-1, None),
+        (0, None),
+        (3, Some(3)),
+        (4, None),
+        (i32::MAX, None),
+    ] {
+        assert_eq!(clause_face_count(word, 7), count, "{word}");
+    }
+    let mut program = PROGRAM;
+    program[7] = 24;
+    assert!(surface_patch_recipe_structure(&program, 4).is_none());
+}
+
 /// The edge operands and the reported assumptions of one terminal group member
 /// whose records have the indices `before_recipe`, with the records
 /// `after_recipe` after its recipe. The record 500 is a Position scope without

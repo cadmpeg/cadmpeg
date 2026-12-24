@@ -80,6 +80,7 @@ use super::work_geometry::{
     ScopePlacementFrame,
 };
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
 use crate::design::decode::canvas::typed_canvas_reference;
@@ -259,7 +260,7 @@ struct StreamScopeContext<'a> {
     bytes: &'a [u8],
     stream: &'a str,
     records: &'a IndexedRecordOffsets,
-    stream_types: &'a HashMap<u64, (&'a str, u32)>,
+    stream_types: &'a crate::design::decode::meta::StreamTypes<'a>,
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
     operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
@@ -964,7 +965,7 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction = exact_direct_face_operation(bytes, records, &scope, losses);
+            let construction = exact_direct_face_operation(bytes, records, &scope);
             let scope_offset = scope.byte_offset();
             match (scope.payload_mut(), construction) {
                 (
@@ -1361,6 +1362,12 @@ fn decode_header_chunk(
                         })
                     },
                 )?;
+                losses.extend(super::assembly_v3::fixed_layout_losses(
+                    bytes,
+                    &scope,
+                    alignment,
+                    stream_types,
+                ));
             }
             if let Some(alignment) = construction
                 .as_mut()
@@ -2140,86 +2147,15 @@ fn strip_scope_variant_provenance(
     Ok(())
 }
 
-/// Skip the payload prologue at `at`: a leading-block presence byte, a property
-/// presence byte, and the property block that byte gates. The leading-block
-/// byte belongs to classes that write one, so this reader only steps over it.
+/// Skip the payload prologue at `at`: a leading-block presence byte and the
+/// property block. The leading-block byte belongs to classes that write one,
+/// so this reader only steps over it.
 pub(in crate::design::decode) fn payload_prologue(
     bytes: &[u8],
     at: usize,
     end: usize,
 ) -> Option<usize> {
-    read_payload_prologue(bytes, at, end).map(|prologue| prologue.end)
-}
-
-pub(super) struct PayloadPrologue {
-    pub(super) end: usize,
-    pub(super) property_count: u32,
-    pub(super) saved_hole_depth:
-        Option<crate::records::identity::Located<cadmpeg_ir::scalar::FiniteReal>>,
-}
-
-pub(super) fn read_payload_prologue(
-    bytes: &[u8],
-    at: usize,
-    end: usize,
-) -> Option<PayloadPrologue> {
-    fn graphic_ascii_at(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-        let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-        if !(1..=64).contains(&length) {
-            return None;
-        }
-        let start = at.checked_add(4)?;
-        let end = start.checked_add(length)?;
-        let raw = bytes.get(start..end)?;
-        raw.iter().all(u8::is_ascii_graphic).then_some((raw, end))
-    }
-    let bytes = bytes.get(..end)?;
-    let mut cursor = at.checked_add(1)?;
-    let present = *bytes.get(cursor)?;
-    cursor = cursor.checked_add(1)?;
-    let count = match present {
-        0 => 0,
-        1 => {
-            let count = View::u32_le_at(bytes, cursor)?;
-            cursor = cursor.checked_add(4)?;
-            count
-        }
-        _ => return None,
-    };
-    if count > 16 {
-        return None;
-    }
-    let mut saved_hole_depth = None;
-    for _ in 0..count {
-        let (key, after_key) = graphic_ascii_at(bytes, cursor)?;
-        let (type_name, after_type) = graphic_ascii_at(bytes, after_key)?;
-        match type_name {
-            b"IntrinsicMetaTypeuint64" => {
-                View::u64_le_at(bytes, after_type)?;
-            }
-            b"IntrinsicMetaTypedouble" if key == b"SavedHoleDepthInNonDistanceExtentsCase" => {
-                let value =
-                    cadmpeg_ir::scalar::FiniteReal::try_from(View::f64_le_at(bytes, after_type)?)
-                        .ok()?;
-                if saved_hole_depth
-                    .replace(crate::records::identity::Located {
-                        value,
-                        offset: u64::try_from(after_type).ok()?,
-                    })
-                    .is_some()
-                {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-        cursor = after_type.checked_add(8)?;
-    }
-    (cursor <= end).then_some(PayloadPrologue {
-        end: cursor,
-        property_count: count,
-        saved_hole_depth,
-    })
+    Some(PropertyBlock::read(bytes.get(..end)?, at.checked_add(1)?)?.end())
 }
 
 /// Every indexed-record header that can open a parameter scope: a scope is

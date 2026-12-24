@@ -74,7 +74,7 @@ fn decode_reads_all_pattern_forms() {
         panic!("ring")
     };
     assert!(
-        matches!(&ring.layout, PatternLayout::Circular(layout) if matches!(&layout.angular.spacing, Spacing::Fit { count: Some(Dimension::Parameter(_)) }))
+        matches!(&ring.layout, PatternLayout::Circular(layout) if matches!(&layout.angular.spacing, Spacing::Span { count: Some(Dimension::Parameter(_)), span: Some(Dimension::Parameter(_)) }))
     );
     assert!(
         matches!(&feature(ir, "Reflect").definition.operation, FeatureOperation::Pattern(pattern) if matches!(pattern.layout, PatternLayout::Mirror(_)))

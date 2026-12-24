@@ -154,6 +154,7 @@ fn write_seekable(
     for span in &physical_ledger {
         if let ArchiveSpanRole::CompressedPayload(name) = &span.role {
             if name != "Document.xml"
+                && !name.ends_with('/')
                 && !entry_names.contains(name.as_str())
                 && omitted_members.insert(name.clone())
             {

@@ -2,7 +2,7 @@
 //! Drafts in the v11 design layer (§6.4).
 
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, InputRole, PlaneValue, PostStep, Relation, Subject,
+    kinds, Construction, ConstructionInput, InputRole, PlaneValue, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -11,7 +11,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::SlopeAngle;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{expanded, input, Source};
 use crate::loss::F3dLossCode;
@@ -97,23 +97,26 @@ pub(super) fn draft(
     }
     let (pull, neutral, parting) = match anchor {
         Anchor::Neutral(group) => {
-            let neutral = plane(group, "the neutral plane", source);
+            let mut neutral = plane(group, "the neutral plane", source);
+            if neutral.resolved.is_none() && flags.is_some() {
+                neutral.resolved = group.and_then(|g| source.read.face_plane(source.scope, g));
+                if neutral.resolved.is_some() {
+                    source.mark("value.neutral.resolved", Exactness::Derived);
+                    source.mark("value.pull.resolved", Exactness::Derived);
+                }
+            }
             if group.is_some() && (neutral.resolved.is_none() || stored.is_none()) {
                 source.assume(
                     F3dLossCode::DraftNeutralAnchorAssumed,
                     "the one anchor group is read as the neutral plane, and its plane or the operation frame is not read",
                 );
             }
-            let mut pull = direction(&neutral);
-            turn(&mut pull, flipped);
-            (pull, Some(neutral), None)
+            (direction(&neutral, flipped), Some(neutral), None)
         }
         Anchor::Parting { pull, tool } => {
             let plane = plane(pull, "the pull direction", source);
-            let mut pull = direction(&plane);
-            turn(&mut pull, flipped);
             let tool: SetSelection = source.members(tool, "the parting tool");
-            (pull, None, Some(tool))
+            (direction(&plane, flipped), None, Some(tool))
         }
     };
     FeatureOperation::Draft(Box::new(Draft {
@@ -181,7 +184,7 @@ fn plane_of(group: &DesignConstructionOperandGroup, source: &Source<'_>) -> Opti
 }
 
 /// The plane that the one member of `group` selects.
-fn plane(
+pub(super) fn plane(
     group: Option<&DesignConstructionOperandGroup>,
     operand: &'static str,
     source: &mut Source<'_>,
@@ -198,8 +201,8 @@ fn plane(
 }
 
 /// The normal of `plane`.
-fn direction(plane: &Construction<kinds::Plane>) -> Construction<kinds::Direction> {
-    Construction::new(
+fn direction(plane: &Construction<kinds::Plane>, flipped: bool) -> Construction<kinds::Direction> {
+    let normal = Construction::<kinds::Direction>::new(
         plane
             .inputs
             .iter()
@@ -213,13 +216,11 @@ fn direction(plane: &Construction<kinds::Plane>) -> Construction<kinds::Directio
             })
             .collect(),
         plane.resolved.as_ref().map(|plane| plane.normal),
-    )
-}
-
-fn turn(pull: &mut Construction<kinds::Direction>, flipped: bool) {
+    );
     if flipped {
-        pull.after = vec![PostStep::Flip(Dimension::Literal(true))];
-        pull.resolved = pull.resolved.map(UnitVector3::negated);
+        normal.flipped(Dimension::Literal(true))
+    } else {
+        normal
     }
 }
 

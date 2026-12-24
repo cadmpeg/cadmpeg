@@ -543,3 +543,21 @@ fn identities_read_together_share_one_text_and_compare_by_value_otherwise() {
     assert_eq!(separate[0].cmp(&shared[1]), std::cmp::Ordering::Equal);
     assert!(separate[1] < shared[2]);
 }
+
+#[test]
+fn compose_admitted_i64_matches_compose_across_bounds_and_long_prefix() {
+    let short_ns = super::IdentityNamespace::new("f3d", "brep", "entity").unwrap();
+    let short_prefix = super::AdmittedPrefix::from_namespace(&short_ns);
+    assert_eq!(short_prefix.as_str(), "f3d:brep:entity#");
+    let long_scope = "s".repeat(140);
+    let long_ns = super::IdentityNamespace::new("f3d", long_scope, "entity").unwrap();
+    let long_prefix = super::AdmittedPrefix::from_namespace(&long_ns);
+    for (ns, prefix) in [(&short_ns, &short_prefix), (&long_ns, &long_prefix)] {
+        for value in [0_i64, 1, 42, -7, i64::MAX, i64::MIN] {
+            let fast = super::Identity::compose_admitted_i64(prefix, value);
+            let want = super::Identity::compose(ns, value);
+            assert!(super::is_valid_identity(fast.as_str()));
+            assert_eq!(fast, want);
+        }
+    }
+}

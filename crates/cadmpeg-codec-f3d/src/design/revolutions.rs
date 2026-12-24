@@ -2,18 +2,23 @@
 //! The revolutions of a design, as their records state them.
 
 use crate::design::profiles::PlanarProfileRef;
-use crate::design::sketches::{Sketch, SketchEntity};
+use crate::design::sketches::SketchEntity;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::Surface;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::design::feature_project::revolve::{face_axis, record_axis, runs_against, AxisSources};
+use crate::design::feature_project::revolve::{
+    face_axis, leans_against, record_axis, runs_against, AxisSources,
+};
+use crate::design::profile_select::named_curves::named_curves;
+use crate::design::profile_select::SketchProfileResolution;
 use crate::ids::native_stream;
 use crate::records::feature::path_features::DesignRevolveConstruction;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use crate::records::feature::swept_selection::DesignAxisSense;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
@@ -28,6 +33,8 @@ pub(crate) struct Revolution<'a> {
     /// Whether a resolver filled the profile under an assumption.
     pub(crate) inferred: bool,
     pub(crate) axis: Option<AxisValue>,
+    /// What the direction of the axis is assumed from.
+    pub(crate) axis_sense: Option<DesignAxisSense>,
     /// Whether the axis runs against the turn, as the plane and the boundary
     /// of a planar face profile show.
     pub(crate) face_against: Option<bool>,
@@ -66,6 +73,7 @@ pub(crate) fn read<'a>(
             profile: None,
             inferred: false,
             axis: sole(DesignOperandRole::ROLE_0X21).and_then(|group| axis(scope, group, sources)),
+            axis_sense: None,
             face_against: None,
         })
     };
@@ -118,13 +126,14 @@ pub(crate) fn bind_face_profiles(
 }
 
 /// Direct each axis along the turn. A full turn from the profile has no
-/// direction. Where the profile shows none, no axis is stated.
+/// direction. Where the profile shows no side of the axis, the direction is
+/// assumed.
 pub(crate) fn orient(
     revolutions: &mut [Revolution<'_>],
-    sketches: &[Sketch],
-    entities: &[SketchEntity],
-    tolerances: (f64, f64),
+    groups: &[DesignConstructionOperandGroup],
+    resolution: &SketchProfileResolution<'_>,
 ) {
+    let tolerances = (resolution.linear_tolerance, resolution.angular_tolerance);
     for revolution in revolutions {
         let stored = revolution.stored;
         if stored.turns_full() {
@@ -141,26 +150,69 @@ pub(crate) fn orient(
                 runs_against(
                     axis.origin.get(),
                     *axis.direction.as_raw(),
-                    sketches.iter().find(|held| held.id == *sketch)?,
+                    resolution.sketches.iter().find(|held| held.id == *sketch)?,
                     profile,
-                    entities,
+                    resolution.sketch_entities,
                     stored.reversed,
                     tolerances,
                 )
             })
             .or(revolution.face_against);
-        revolution.axis = against.and_then(|against| {
-            Some(AxisValue {
-                direction: if against {
-                    let [x, y, z] = <[f64; 3]>::from(*axis.direction.negated().as_raw());
-                    // Adding zero turns a negative zero into a plain zero.
-                    UnitVector3::new(Vector3::new(x + 0.0, y + 0.0, z + 0.0))?
-                } else {
-                    axis.direction
-                },
-                ..axis
-            })
+        let against = against.unwrap_or_else(|| {
+            let line = (axis.origin.get(), *axis.direction.as_raw());
+            let (against, sense) = assumed_sense(revolution, line, groups, resolution);
+            revolution.axis_sense = Some(sense);
+            against
         });
+        let direction = if against {
+            let [x, y, z] = <[f64; 3]>::from(*axis.direction.negated().as_raw());
+            // Adding zero turns a negative zero into a plain zero.
+            UnitVector3::new(Vector3::new(x + 0.0, y + 0.0, z + 0.0))
+        } else {
+            Some(axis.direction)
+        };
+        revolution.axis = direction.map(|direction| AxisValue { direction, ..axis });
+    }
+}
+
+/// Whether `line` most likely runs against the turn of `revolution`, whose
+/// profile shows no side of it, and what this follows.
+fn assumed_sense(
+    revolution: &Revolution<'_>,
+    line: (Point3, Vector3),
+    groups: &[DesignConstructionOperandGroup],
+    resolution: &SketchProfileResolution<'_>,
+) -> (bool, DesignAxisSense) {
+    let group = groups.iter().find(|group| group.id == revolution.group);
+    let named = group.and_then(|group| named_curves(group, resolution));
+    let held = revolution
+        .profile
+        .as_ref()
+        .and_then(PlanarProfileRef::sketch);
+    let held = held.or(named.as_ref().map(|(sketch, _)| sketch));
+    let sketch = held.and_then(|id| resolution.sketches.iter().find(|sketch| sketch.id == *id));
+    let Some(sketch) = sketch else {
+        return (false, DesignAxisSense::SelectedLine);
+    };
+    let leans = |admits: &dyn Fn(&SketchEntity) -> bool| {
+        let curves = resolution
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id && admits(entity));
+        let tolerances = (resolution.linear_tolerance, resolution.angular_tolerance);
+        leans_against(line, sketch, curves, revolution.stored.reversed, tolerances)
+    };
+    let names = |entity: &SketchEntity| {
+        named
+            .as_ref()
+            .is_some_and(|(_, curves)| curves.contains(entity.id()))
+    };
+    if let Some(against) = leans(&names) {
+        (against, DesignAxisSense::NamedCurves)
+    } else if let Some(against) = leans(&|entity| !entity.construction) {
+        (against, DesignAxisSense::SketchCurves)
+    } else {
+        (false, DesignAxisSense::SelectedLine)
     }
 }
 
