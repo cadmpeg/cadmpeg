@@ -2335,11 +2335,10 @@ pub(super) fn arrangement_region_matching_curve_program(
 
 /// The regions that counted member rings select in the arrangement of the
 /// non-construction lines, circles, circular arcs, and nonperiodic NURBS of
-/// `sketch`. Each ring names its curves and whether the
-/// boundary traverses each against the curve's direction. A ring that
-/// matches the outer ring of a face selects that face, and a ring that
-/// matches the outer walk of an island of a selected face is a hole ring of
-/// that face's region. `None` when the rings are empty, the arrangement is
+/// `sketch`. Each ring names its curves and whether the boundary traverses
+/// each against the curve's direction. A ring that matches the outer ring of
+/// a face selects that face, and a ring that matches the outer walk of an
+/// island of a selected face is a hole ring of that face's region. `None` when the rings are empty, the arrangement is
 /// undefined, a ring matches no walk or several walks, two rings match one
 /// face or one hole ring, a hole ring belongs to a face that no ring
 /// selects, a selected face has an island that no ring names or `None`
@@ -3347,10 +3346,11 @@ enum ArrangementMode {
 /// The bounded faces of the arrangement of the non-construction lines,
 /// circles, circular arcs, and nonperiodic NURBS of `sketch` when
 /// `all_curves` holds or no profile loop of the sketch consists of such
-/// curves, and otherwise of the profile loops that do. The nodes are the end points
-/// of these curves and the intersection points of every two non-construction
-/// lines, circular arcs, or circles that are not collinear line segments. A
-/// node splits a line, circular arc, or circle that passes through it.
+/// curves, and otherwise of the profile loops that do. The nodes are the end
+/// points of these curves and the intersection points of every two
+/// non-construction lines, circular arcs, or circles that are not collinear
+/// line segments. A node splits a line, circular arc, or circle that passes
+/// through it.
 /// `None` when the arrangement is undefined, which includes two edges that
 /// meet away from their common nodes.
 fn curve_arrangement_faces(
@@ -8601,9 +8601,9 @@ fn order_outgoing_half_edges(
     *half_edges = order.into_iter().map(|index| half_edges[index]).collect();
 }
 
-/// Half-edge walk over one branched component of lines and arcs. The local `outgoing` map
-/// is the only adjacency this walk needs: it is built here from `edge_nodes`,
-/// so every half-edge reaches its twin by construction.
+/// Half-edge walk over one branched component of lines and arcs. The local
+/// `outgoing` map is the only adjacency this walk needs: it is built here from
+/// `edge_nodes`, so every half-edge reaches its twin by construction.
 fn branched_line_profiles(
     component: &[usize],
     edges: &[(&crate::design::sketches::SketchEntity, [Point2; 2])],
