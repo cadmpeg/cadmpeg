@@ -50,6 +50,7 @@ pub mod analytic;
 pub mod nurbs;
 pub mod pcurve;
 pub mod placement;
+pub mod revolved;
 pub mod sampled;
 pub mod scaling;
 
