@@ -21,8 +21,7 @@ fn select(candidates: &[&[i64]]) -> Option<Vec<i64>> {
         .map(|(record_index, edges)| member(record_index, edges))
         .collect::<Vec<_>>();
     let operands = operands.iter().collect::<Vec<_>>();
-    crate::test_support::with_decode_context(|ctx| clause_edge_group_assignment(&operands, ctx))
-        .unwrap()
+    clause_edge_group_assignment(&operands)
 }
 
 #[test]

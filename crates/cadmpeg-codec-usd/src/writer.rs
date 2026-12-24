@@ -51,7 +51,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::products::{
+    InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshProperty, Meshed, Tessellation, TessellationMesh,
@@ -1444,38 +1446,27 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         occurrence: &'a Occurrence,
         ancestors: &[&'a Occurrence],
     ) -> (std::borrow::Cow<'a, Occurrence>, bool, Vec<&'a Occurrence>) {
-        let mut effective = std::borrow::Cow::Borrowed(occurrence);
         let mut path = ancestors.to_vec();
         path.push(occurrence);
-        let mut expand = !occurrence.overrides.is_empty();
-        for (at, ancestor) in ancestors.iter().enumerate().rev() {
-            for nested in &ancestor.overrides {
-                let ids = nested
-                    .path
-                    .0
-                    .iter()
-                    .map(|step| match (&step.occurrence, &step.configuration) {
-                        (StepRef::Occurrence(id), None) => Some(id),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>();
-                let Some(ids) = ids else { continue };
-                let below = &path[at + 1..];
-                if ids.len() > below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
-                    expand = true;
-                }
-                if ids.len() == below.len() && ids.iter().zip(below).all(|(a, b)| *a == &b.id) {
-                    if nested.transform.is_some() {
-                        effective.to_mut().transform = nested.transform;
-                    }
-                    if nested.suppressed.is_some() {
-                        effective.to_mut().suppressed = nested.suppressed;
-                    }
-                    if nested.visible.is_some() {
-                        effective.to_mut().visible = nested.visible;
-                    }
-                }
-            }
+        // An override of an instance below this one gives it its own copy of
+        // the definition.
+        let expand = !occurrence.overrides.is_empty()
+            || ancestors.iter().enumerate().any(|(at, ancestor)| {
+                ancestor.overrides.iter().any(|nested| {
+                    let instance = path[at + 1..].iter().map(|step| &step.id);
+                    nested
+                        .path
+                        .past(instance)
+                        .is_some_and(|below| !below.is_empty())
+                })
+            });
+        let state = InstanceState::of(&path);
+        let mut effective = std::borrow::Cow::Borrowed(occurrence);
+        if state != InstanceState::from(occurrence) {
+            let effective = effective.to_mut();
+            effective.transform = state.transform;
+            effective.suppressed = state.suppressed;
+            effective.visible = state.visible;
         }
         (effective, expand, path)
     }

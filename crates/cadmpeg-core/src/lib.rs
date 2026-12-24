@@ -29,6 +29,7 @@ pub mod io;
 #[doc(hidden)]
 pub mod iter_wire;
 mod json_macro;
+pub mod matching;
 pub mod nonempty;
 pub mod parallelism;
 pub mod printable;

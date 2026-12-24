@@ -748,6 +748,31 @@ pub struct DefinitionRef {
 #[serde(transparent)]
 pub struct OccurrencePath(pub Vec<PathStep>);
 
+impl OccurrencePath {
+    /// The steps below the instance that `occurrences` reaches, outermost
+    /// first, where this path leads through that instance: none where it
+    /// names the instance itself. The configuration of a step is not read.
+    pub fn past<'a>(
+        &self,
+        occurrences: impl IntoIterator<Item = &'a OccurrenceId>,
+    ) -> Option<&[PathStep]> {
+        let mut steps = self.0.iter();
+        for occurrence in occurrences {
+            match &steps.next()?.occurrence {
+                StepRef::Occurrence(step) if step == occurrence => {}
+                _ => return None,
+            }
+        }
+        Some(steps.as_slice())
+    }
+
+    /// Whether this path names the instance that `occurrences` reaches,
+    /// outermost first.
+    pub fn names<'a>(&self, occurrences: impl IntoIterator<Item = &'a OccurrenceId>) -> bool {
+        self.past(occurrences).is_some_and(<[PathStep]>::is_empty)
+    }
+}
+
 /// The path through occurrences of this document, outermost first, each read
 /// in the configuration it uses.
 impl FromIterator<OccurrenceId> for OccurrencePath {
