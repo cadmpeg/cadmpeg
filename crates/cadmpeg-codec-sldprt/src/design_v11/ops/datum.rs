@@ -35,6 +35,7 @@ use crate::resolved_features::datums::{
     same_plane, AxesFrame, Axis, Offset, OffsetReference, Plane, PlaneFace, PlaneFaceIdentity,
     PlaneFrame,
 };
+use crate::resolved_features::terminations::WalkedFace;
 
 /// A datum's id and its name where it has one.
 type Named = (FeatureId, Option<String>);
@@ -155,7 +156,11 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
                         .map(|list| support(&reader, list, placed.as_ref(), distance));
                     let face = list
                         .filter(|_| support != Some(Support::Contradicted))
-                        .and_then(|list| reader.named_face(&list));
+                        .and_then(|list| reader.named_face(&list))
+                        .or_else(|| {
+                            let WalkedFace { list, foreign } = read.plane_foreign_face(record)?;
+                            reader.foreign(&list, foreign.as_ref()?)
+                        });
                     if let Some(picks) = super::picks::named(std::iter::once(face)) {
                         if support == Some(Support::Absent) {
                             let datum = (reader.feature.id.clone(), reader.feature.name.clone());
