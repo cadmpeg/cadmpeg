@@ -55,7 +55,7 @@ fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubenti
         token: token.into(),
         token_integer: 0,
         discriminator: 0,
-        design_references: vec![reference],
+        design_references: vec![reference].into(),
         ordinal: 0,
     }
 }
