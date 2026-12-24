@@ -157,9 +157,10 @@ pub(super) fn with_item_owners<'a, 'b>(
 /// is a Thread with no timeline item, where that Thread is the one that names
 /// a Hole of the timeline and every Thread of its stream is decoded, belongs
 /// to that Hole and takes no position. A placement parameter of a joint origin
-/// that has a `Host::Joint` belongs to that joint, takes no position, and is
-/// charged. Where the design does not state the feature of that joint or the
-/// scope of the document, the owner of the parameter is unresolved.
+/// that has a `Host::Joint` belongs to that joint and takes no position, and is
+/// charged unless one operation created the two. Where the design does not
+/// state the feature of that joint or the scope of the document, the owner of
+/// the parameter is unresolved.
 pub(crate) fn project(
     stated: &[Parameter],
     places: &HashMap<String, OwnerPlace>,
@@ -181,7 +182,7 @@ pub(crate) fn project(
                 return None;
             };
             let prefix = document_prefix(stream);
-            let assumed = matches!(parameter.host, Some(Host::Joint(_)));
+            let of_joint_origin = matches!(parameter.host, Some(Host::Joint { .. }));
             let owner = match &parameter.owner {
                 Owner::Document => None,
                 Owner::Feature(owner) if features.contains(owner.as_str()) => Some(owner),
@@ -192,7 +193,7 @@ pub(crate) fn project(
                 {
                     Some(host) => Some(host.feature()),
                     None => {
-                        if assumed {
+                        if of_joint_origin {
                             &mut unresolved
                         } else {
                             &mut outside
@@ -209,7 +210,7 @@ pub(crate) fn project(
             let scope = match scopes.get(prefix) {
                 Some(scope) if owner.is_some() || !hosted.contains(prefix) => scope,
                 Some(_) | None => {
-                    if assumed {
+                    if of_joint_origin {
                         &mut unresolved
                     } else {
                         &mut unscoped
@@ -264,13 +265,20 @@ pub(crate) fn project(
     let joint_origins = scoped
         .iter()
         .filter(|(parameter, ..)| {
-            moved(parameter) && matches!(parameter.host, Some(Host::Joint(_)))
+            moved(parameter)
+                && matches!(
+                    parameter.host,
+                    Some(Host::Joint {
+                        created_together: false,
+                        ..
+                    })
+                )
         })
         .map(|(parameter, ..)| parameter.id.as_str())
         .collect::<Vec<_>>();
     if !joint_origins.is_empty() {
         losses.push(F3dLossCode::ParameterJointOriginOwnerAssumed.note(format!(
-            "{} model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin; a joint scope with no decoded operand frame and no datum envelope is not compared: {}",
+            "{} model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin, where the creation times do not show that one operation created both; a joint scope with no decoded operand frame and no datum envelope is not compared: {}",
             joint_origins.len(),
             joint_origins.join(" ")
         )));

@@ -125,7 +125,7 @@ impl Stream {
             .collect()
     }
 
-    /// The component of each joint scope, where the one scope is a `kind`.
+    /// The component of each scope, where the one scope is a `kind`.
     fn components(&self, kind: DesignFeatureKind) -> Vec<Option<u32>> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
@@ -139,7 +139,7 @@ impl Stream {
             SCOPE,
         )];
         crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-            joint_components(scan, &scopes, &self.types())
+            scope_components(scan, &scopes, &self.types())
         })
         .unwrap()
         .into_values()
@@ -148,8 +148,14 @@ impl Stream {
 }
 
 #[test]
-fn a_joint_belongs_to_the_component_whose_context_names_its_owner_collection() {
-    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+fn a_scope_belongs_to_the_component_whose_context_names_its_owner_collection() {
+    for kind in [
+        DesignFeatureKind::Assemble,
+        DesignFeatureKind::AsBuilt,
+        DesignFeatureKind::Extrude,
+        DesignFeatureKind::BaseFeature,
+        DesignFeatureKind::JointOrigin,
+    ] {
         for typed in [false, true] {
             for owner in [PART, LAST] {
                 let stream = Stream {
@@ -165,11 +171,10 @@ fn a_joint_belongs_to_the_component_whose_context_names_its_owner_collection() {
             }
         }
     }
-    assert!(STORED.components(DesignFeatureKind::Extrude).is_empty());
 }
 
 #[test]
-fn a_joint_without_one_owner_collection_of_a_component_has_no_component() {
+fn a_scope_without_one_owner_collection_of_a_component_has_no_component() {
     let cases = [
         ("the reference names no collection", {
             let named = PART.component;
