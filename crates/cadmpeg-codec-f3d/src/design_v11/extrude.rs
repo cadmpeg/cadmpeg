@@ -4,7 +4,7 @@
 mod at_target;
 mod chain;
 mod other_component;
-mod profile_place;
+pub(super) mod profile_place;
 
 use cadmpeg_ir::design::construction::{
     kinds, Construction, InputRole, PlaneValue, Relation, ScalarDimension, Subject,

@@ -148,6 +148,10 @@ Built through the Fusion API in Fusion `2706.1.17`. In `extrude_to_moved_compone
 
 Built through the Fusion API in Fusion `2706.1.17`. Component `B` holds a `10 mm` box, and an Extrude in `B` cuts a rectangle of a Sketch of the root component `5 mm` deep. In `extrude_root_sketch_nested_moved.f3d`, `B` stands in component `S`, which is turned `90°` about `Z` and moves after the cut. The pocket spans `x = 2..6 mm` and `y = 1..4 mm` in `B`. In `extrude_root_sketch_pasted_moved.f3d`, `B` is pasted into component `A` after the cut, and `A` then turns and moves. The pocket spans `x = 2..6 mm` and `y = 2..6 mm` in `B`.
 
+### Revolve of a root Sketch in a component that moves
+
+Built through the Fusion API in Fusion `2706.1.17`. In `revolve_root_sketch_moved.f3d`, component `B` holds a `10 mm` box at `x = 50 mm`. A Revolve in `B` cuts a `4 × 4 mm` rectangle of a Sketch of the root component in a full turn about the side `y = 2 mm` of the rectangle. `B` then moves to `x = 60 mm`. The cut spans `x = 2..6 mm`, `y = 0..6 mm` and `z = 0..4 mm` in `B`, which keeps `919.123 mm³`.
+
 ### Extrude of a redefined Sketch
 
 Built through the Fusion API in Fusion `2706.1.17`. In `extrude_sketch_redefined.f3d`, an Extrude makes a `10 mm` rod from a radius-`5 mm` circle on the `XY` plane. The Sketch is then redefined onto a construction plane with normal `−Z`, without a new pick of the profile. The rod spans `z = −10..0 mm` and has `785.398 mm³`.

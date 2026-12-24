@@ -14,7 +14,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::Exactness;
 
 use super::body::{input, output, Source};
-use super::extrude::{body_form, plane, profile, targets};
+use super::extrude::{body_form, plane, profile, profile_place, targets};
 use super::read::Read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
@@ -26,7 +26,7 @@ pub(super) fn revolve(
     stored: &DesignRevolveConstruction,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    let profile = profile(source);
+    let mut profile = profile(source);
     let axis = source.group(DesignOperandRole::ROLE_0X21);
     let mut line = input(
         source.members(axis, "the axis selection"),
@@ -50,6 +50,8 @@ pub(super) fn revolve(
             }
         }
     }
+    let mut native_options = NativeOptions::new();
+    profile_place::state_revolve(&mut profile, &mut line, &mut native_options, source);
     let span = span(stored, source);
     let body = body_form(stored.solid);
     let targets = targets(stored.operation, source);
@@ -60,7 +62,7 @@ pub(super) fn revolve(
         span: Some(span),
         fit: None,
         output: output(stored.operation, body, targets),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }

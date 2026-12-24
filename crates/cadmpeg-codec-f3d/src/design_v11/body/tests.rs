@@ -38,6 +38,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 mod circular_spacing;
 mod named_delete_face;
+mod operand_places;
 mod pipe;
 mod shell;
 mod split_compact_selection;

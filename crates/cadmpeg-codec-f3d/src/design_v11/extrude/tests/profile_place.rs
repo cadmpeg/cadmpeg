@@ -16,12 +16,12 @@ const PLACEMENT: &str = "f3d:ProfilePlacement";
 const HOLDER: &str = "the component that holds the profile selection";
 const STORED: &str = "the placement of the component of the profile at the pick";
 
-fn component(name: &str) -> ProductDefinitionId {
+pub(in crate::design_v11) fn component(name: &str) -> ProductDefinitionId {
     ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap()
 }
 
 /// The component at the end of `keys`, `z` centimetres above the root.
-fn place(keys: &[&str], z: f64) -> DesignOccurrencePlace {
+pub(in crate::design_v11) fn place(keys: &[&str], z: f64) -> DesignOccurrencePlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
     rows[2][3] = z;
     DesignOccurrencePlace {
@@ -33,7 +33,7 @@ fn place(keys: &[&str], z: f64) -> DesignOccurrencePlace {
     }
 }
 
-fn path(keys: &[&str]) -> OccurrencePath {
+pub(in crate::design_v11) fn path(keys: &[&str]) -> OccurrencePath {
     OccurrencePath(
         keys.iter()
             .map(|key| PathStep {
@@ -59,7 +59,7 @@ fn of_root_sketch(z: f64) -> Document {
     document
 }
 
-fn raised(z: f64) -> Option<Transform> {
+pub(in crate::design_v11) fn raised(z: f64) -> Option<Transform> {
     Transform::affine([
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],

@@ -1796,7 +1796,7 @@ mod cut_taper;
 mod opaque_walls;
 mod other_component;
 mod plane_targets;
-mod profile_place;
+pub(in crate::design_v11) mod profile_place;
 mod side_controls;
 mod symmetric_measure;
 mod target_words;
