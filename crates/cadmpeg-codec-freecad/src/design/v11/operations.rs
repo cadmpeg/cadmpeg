@@ -154,7 +154,7 @@ pub(super) fn index(parameters: &[DesignParameter]) -> Parameters<'_> {
     }
     result
 }
-fn dimension<T>(
+pub(super) fn dimension<T>(
     feature: &FeatureId,
     parameters: &Parameters<'_>,
     name: &str,

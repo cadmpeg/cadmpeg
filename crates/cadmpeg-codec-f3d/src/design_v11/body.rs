@@ -651,6 +651,22 @@ pub(super) fn project(
                         tessellation.operands.len()
                     )));
                 }
+            } else if let Some(positions) = &scope.captured_positions {
+                let stated = super::captured_positions::state(ctx, scope, positions);
+                if stated.options.is_none() || losses.len() == charged {
+                    losses.push(
+                        F3dLossCode::FeatureNativeValueOmitted
+                            .note(format!("feature {}: {}.", feature.id, stated.omitted)),
+                    );
+                }
+                if let FeatureOperation::Native { native_options, .. }
+                | FeatureOperation::Unresolved { native_options, .. } =
+                    &mut feature.definition.operation
+                {
+                    for (key, option) in stated.options.into_iter().flatten() {
+                        native_options.entry(key).or_insert(option);
+                    }
+                }
             } else if losses.len() == charged && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",

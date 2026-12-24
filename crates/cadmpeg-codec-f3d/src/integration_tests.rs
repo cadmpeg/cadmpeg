@@ -24,6 +24,7 @@ mod design_v11;
 mod document_identity;
 mod emboss_operands;
 mod encode_sets;
+mod external_derive;
 mod external_placement;
 mod extrude_through_all;
 mod f30_placements;

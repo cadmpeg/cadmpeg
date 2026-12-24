@@ -8,7 +8,8 @@
 //! outside every Body is one feature, a member of the scope's root unordered
 //! `Group` (§5.2), whose own result is its current state (§5.3), and each
 //! `App::Link` and each `Draft` array is a `Place` or `PlaceSet` feature in
-//! that `Group` (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
+//! that `Group`, or a `ComponentPattern` where the numbers of the array give
+//! its copies (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
 //! whose cells are its parameters (§5.12). A document with no design object,
 //! no link, and no parameter has no scope (§5.1).
 
@@ -54,6 +55,7 @@ use crate::product::{ProductNodes, UnresolvedLink};
 mod bindings;
 mod build_order;
 mod component_mirror;
+mod component_pattern;
 mod joints;
 mod native_values;
 pub(crate) mod omissions;
@@ -217,8 +219,15 @@ pub(crate) fn project(
     }
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut minted = joints.parameters;
+    minted.extend(component_pattern::parameters(
+        &assembly.nodes.patterns,
+        objects,
+        &source,
+        losses,
+    )?);
     let parameters = parameters::project(
-        [&document.read.parameters, &joints.parameters],
+        [&document.read.parameters, &minted],
         &definition,
         &body_containers,
         &features,
@@ -226,11 +235,14 @@ pub(crate) fn project(
         properties,
         losses,
     );
-    let unheld = bindings::unheld(
-        [&document.read.parameters, &joints.parameters],
-        objects,
-        properties,
+    component_pattern::project(
+        ir,
+        &assembly.nodes.patterns,
+        &mut features,
+        &operations::index(&parameters),
+        losses,
     );
+    let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
     let design_scope = |current| DesignScope {
         definition,
         roots,

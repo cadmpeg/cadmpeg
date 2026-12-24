@@ -4554,15 +4554,25 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-550. Captured component-position semantics and frame
 
-**Question.** Do Position version-six row matrices represent captured occurrence poses in each occurrence's assembly context? Does marker 1 select identity? How do nested contexts and occurrence identity lists affect the frame?
+**Question.** Do Position row matrices represent captured occurrence poses in each occurrence's assembly context? Does marker 1 select identity? How do nested contexts and occurrence identity lists affect the frame?
 
-**Known.** `f3d.md` §3.1 "A Position scope has type GUID" defines the counted rows, matrix omission marker, suffix, and typed locator backlinks. [Capture Position](https://help.autodesk.com/view/fusion360/ENU/?contextId=ASM-CAPTURE-POSITION) captures the positions of moved or rotated components. [Snapshots](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Snapshots.htm) creates snapshots when transforms are pending. [Occurrence.transform2](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Occurrence_transform2.htm) gives orientation and position in the occurrence's assembly context. The design states no operation for a Position scope and reports `feature.native-value-omitted`. The native records keep the selectors and the matrices. Final assembly placement remains the stored placement.
+**Known.** `f3d.md` §3.1 "A Position scope has type GUID" defines the counted rows, matrix omission marker, suffix, and typed locator backlinks. [Capture Position](https://help.autodesk.com/view/fusion360/ENU/?contextId=ASM-CAPTURE-POSITION) captures the positions of moved or rotated components. [Snapshots](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Snapshots.htm) creates snapshots when transforms are pending. [Occurrence.transform2](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_Occurrence_transform2.htm) gives orientation and position in the occurrence's assembly context. The design states a Position that the timeline lists as a native operation and reports `feature.native-value-omitted`. The native operation states the record number and the matrix of each row, and the native records keep the locator paths. Final assembly placement remains the stored placement.
 
 **Need.** Controlled saves with one translated occurrence, one rotated occurrence, two independent poses, nested occurrences, a repeated selector, and a return to identity. Compare the row matrices with API snapshots and `transform2` values at each timeline state. Vary an occurrence identity list independently.
 
 **Conflict.** None.
 
 **Note.** Native rows retain the source coefficients and selector references. Neutral rows retain source order, repeated selectors, and unresolved occurrences.
+
+### DR-4471. Assumed frame parts, joint list and flags of a captured Position
+
+**Question.** Are the prefix, the joints, the rows, the suffix and the operand-path locators of versions 4 and 5 laid out as the decoder reads them? Does a set flag byte of a Position prefix always add a u32 zero? Does a set flag byte of a row change the row? Does an inline type GUID in a row reference of version 6 only move the rest of the row? Can one scope have row references with and without an inline type GUID? Can a reference of a joint or of a freedom name a record of a different segment or of a different document, and can it store an inline type GUID? Which u32 before the rows is the joint count of version 6, and which field order does a version-6 joint have? Does version 1 of the operation base type always end the suffix with one zero byte? Which record has the version-4 row at offset 99 without a joint list before it? What do the flag byte of the prefix, the flag byte of a row, and the values of a listed joint state? Do the records after a Position scope without ordered references belong to the parameter companion before that scope? Can an annotated dimension frame follow a parameter and such a scope? Can such a scope lie between the records of an edge selection? Which place has such a scope in a stream without a timeline? Can such a scope store a history state? Which envelope is live when a record has envelopes with and without ordered references?
+
+**Known.** The decoder takes one reading for each of these frame parts, which `f3d.md` §3.1 "A Position scope has type GUID" gives. It keeps the reading only when the parts that it reads end at the reference count, and reports `feature.position-frame-assumed`. For version 6 it takes the second of the two u32 before the rows as the joint count, and the joint order of version 5. For a version-4 scope of 319 bytes before its reference count whose prefix it does not read, it keeps the row at offset 99 and leaves the prefix unread. The decoder does not end the payload of a parameter companion at a Position scope with an empty ordered-reference table: the payload continues to the next record that ends a payload. It reports `parameter.companion-payload-assumed` for each stream with such a payload. It passes the scope in the same way when it looks for an annotated dimension frame after a parameter, and reports `dimension.frame-interval-assumed`, and when it searches for the edge recipe of the last member of a construction group, and reports `feature.edge-operand-interval-assumed`. In a stream without a timeline it gives such a scope no place and reports `feature.position-order-assumed`. It does not read an empty table in a scope that stores a history state; the record reports `feature.position-envelope-unparsed`. Of envelopes of one record it keeps those with ordered references and reports `feature.scope-envelope-superseded`. A scope that has row references with and without an inline type GUID stays unread and reports `feature.position-envelope-unparsed`. The files under `corpus/` have only version-6 records with both flag bytes 0, an empty ordered-reference table, without joints, and with references without an inline type GUID. The native records keep each value of a prefix that is read. The design operation states the record index and the matrix of each row, not the flags or the joints, and reports `feature.native-value-omitted`.
+
+**Need.** Captures without joints in scopes of class versions 4 and 5, with the row matrices and the paths of the row locators compared with the occurrence poses and paths that Fusion states. A version-6 capture whose references store an inline type GUID. A capture with a set row flag in version 6. Controlled captures after one driven joint of each motion type, with the joint value set to a known number, in scopes of class versions 4, 5, and 6. A capture with a set prefix flag in each version. A capture in a segment whose operation base type has version 1. A version-4 record of 319 bytes before its reference count whose prefix is not a joint list with its rows. Compare the freedom code and the last f64 with the motion type and the driven value. Capture once with a joint limit set and once with a locked joint. Compare the flag bytes of a capture that the user makes with one that a joint edit makes. A sketch dimension that Fusion writes after a capture, with the parameter that it governs. A capture that Fusion writes between the records of an edge selection.
+
+**Conflict.** None.
 
 ### DR-490. Operand containers of unqualified Assemble connectors
 
@@ -5165,19 +5175,19 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 **Conflict.** None.
 
-**Note.** The F3Z reader follows the derive to the source member and does not pair elements. The link states no source selection of bodies.
+**Note.** The F3Z reader follows the derive to the source member. In a single document the reader follows it to the document of the derived reference with the same Design asset GUID; where several documents have this GUID, the derive keeps no source. The link names the source bodies and sketches of the record. It does not pair them with results.
 
 ### DR-1181. Derive update state
 
 **Question.** Where does a deriving document that was saved before its source changed record that it is out of date?
 
-**Known.** An archive packs the source member at the version the deriving document derived from, and its design description and Redirections table state that version for both members. The record bytes of a derive saved before and after an update differ only in record indices, name digits and document keys.
+**Known.** An archive packs the source member at the version the deriving document derived from, and its design description and Redirections table state that version for both members. The derived reference in the `Manifest.dat` of a single document can name a later version of the source than the version that the stored result bodies come from. The record bytes of a derive saved before and after an update differ only in record indices, name digits and document keys.
 
 **Need.** A save of a deriving document made while its source has a newer version, exported in an archive that packs the newer source version.
 
 **Conflict.** None.
 
-**Note.** The reader reports no link state for a derive.
+**Note.** The reader reports no link state for a derive. For a single document it gives the external source document the version that the derived reference names, and charges `feature.derive-source-version-assumed`.
 
 ### DR-1252. Body-map pair of a pasted copy
 
