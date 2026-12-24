@@ -555,7 +555,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 11 B
 
-This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6. DR-144 gives the first and the fourth flag.
+This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6. DR-144 gives the first flag.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs`
@@ -568,14 +568,14 @@ Parsed by:
 | 6 | 1 | `driven` | `u8` | little | spec | The wide expression trailer is eleven bytes |
 | 7 | 1 | `reserved_7` | `u8` | little | spec | The wide expression trailer is eleven bytes · value `0` |
 | 8 | 1 | `favorite` | `u8` | little | spec | The wide expression trailer is eleven bytes |
-| 9 | 1 | `fourth_flag` | `u8` | little | spec | The wide expression trailer is eleven bytes |
+| 9 | 1 | `detached_flag` | `u8` | little | spec | The wide expression trailer is eleven bytes |
 | 10 | 1 | `document` | `u8` | little | spec | The wide expression trailer is eleven bytes |
 
 ## `design_parameter_discriminated_expression_trailer`
 
 Spec §3.1 · layout: byte offsets · size: 9 B
 
-This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. DR-144 gives the four flag bytes before the document flag.
+This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. The fourth flag byte is the detached flag. DR-144 gives the three flag bytes before it.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs`
@@ -583,14 +583,14 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `zero_run_4` | `bytes[4]` | little | spec | The nine-byte trailer is four zero bytes and five flag bytes |
-| 4 | 4 | `flags` | `bytes[4]` | little | spec | DR-144 gives the other four flag bytes |
+| 4 | 4 | `flags` | `bytes[4]` | little | spec | DR-144 gives the other three flag bytes |
 | 8 | 1 | `document` | `u8` | little | spec | The last flag byte is `1` exactly for a document parameter |
 
 ## `design_parameter_discriminated_text_expression_trailer`
 
 Spec §3.1 · layout: byte offsets · size: 10 B
 
-This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. DR-144 gives the four flag bytes before the document flag.
+This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. The fourth flag byte is the detached flag. DR-144 gives the three flag bytes before it.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs`
@@ -599,7 +599,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `text` | `u8` | little | spec | The text flag is `1` exactly for a text parameter |
 | 1 | 4 | `zero_run_4` | `bytes[4]` | little | spec | The ten-byte trailer is the text flag, four zero bytes, and five flag bytes |
-| 5 | 4 | `flags` | `bytes[4]` | little | spec | DR-144 gives the other four flag bytes |
+| 5 | 4 | `flags` | `bytes[4]` | little | spec | DR-144 gives the other three flag bytes |
 | 9 | 1 | `document` | `u8` | little | spec | The last flag byte is `1` exactly for a document parameter |
 
 ## `design_parameter_compact_owned_expression_trailer`
@@ -616,7 +616,7 @@ Parsed by:
 | 0 | 1 | `opaque_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
 | 1 | 1 | `driven` | `u8` | little | spec | The compact owned expression trailer is five bytes |
 | 2 | 1 | `third_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
-| 3 | 1 | `fourth_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
+| 3 | 1 | `detached_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
 | 4 | 1 | `zero` | `u8` | little | spec | The compact owned expression trailer is five bytes |
 
 ## `design_parameter_owner_prefix`

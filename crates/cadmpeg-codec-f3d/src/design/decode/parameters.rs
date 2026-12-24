@@ -630,7 +630,7 @@ fn wide_expression_trailer_flags(bytes: &[u8]) -> Option<WideTrailerFlags> {
         text: trailer_flag(bytes, wide_trailer::TEXT)?,
         notes: TrailerFlagNotes {
             uninterpreted: trailer_flag(bytes, wide_trailer::FIRST_FLAG)?,
-            detached: trailer_flag(bytes, wide_trailer::FOURTH_FLAG)?,
+            detached: trailer_flag(bytes, wide_trailer::DETACHED_FLAG)?,
             assumed_driven: false,
         },
         document: trailer_flag(bytes, wide_trailer::DOCUMENT)?,
@@ -648,7 +648,7 @@ fn compact_owned_trailer_flags(trailer: &[u8]) -> Option<(bool, TrailerFlagNotes
         trailer_flag(trailer, compact_trailer::DRIVEN)?,
         TrailerFlagNotes {
             uninterpreted: opaque || third,
-            detached: trailer_flag(trailer, compact_trailer::FOURTH_FLAG)?,
+            detached: trailer_flag(trailer, compact_trailer::DETACHED_FLAG)?,
             assumed_driven: false,
         },
     ))

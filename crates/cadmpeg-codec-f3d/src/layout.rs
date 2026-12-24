@@ -583,7 +583,7 @@ pub(crate) mod design_parameter_tail {
 /// Spec §3.1. Record length 11 B.
 ///
 /// ```text
-/// This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6. DR-144 gives the first and the fourth flag.
+/// This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6. DR-144 gives the first flag.
 /// ```
 pub(crate) mod design_parameter_wide_expression_trailer {
     /// Record length in bytes. Spec §3.1.
@@ -602,8 +602,8 @@ pub(crate) mod design_parameter_wide_expression_trailer {
     pub(crate) const RESERVED_7_VALUE: u8 = 0;
     /// Offset of `favorite` (`u8`). Spec §3.1.
     pub(crate) const FAVORITE: usize = 8;
-    /// Offset of `fourth_flag` (`u8`). Spec §3.1.
-    pub(crate) const FOURTH_FLAG: usize = 9;
+    /// Offset of `detached_flag` (`u8`). Spec §3.1.
+    pub(crate) const DETACHED_FLAG: usize = 9;
     /// Offset of `document` (`u8`). Spec §3.1.
     pub(crate) const DOCUMENT: usize = 10;
 }
@@ -613,7 +613,7 @@ pub(crate) mod design_parameter_wide_expression_trailer {
 /// Spec §3.1. Record length 9 B.
 ///
 /// ```text
-/// This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. DR-144 gives the four flag bytes before the document flag.
+/// This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. The fourth flag byte is the detached flag. DR-144 gives the three flag bytes before it.
 /// ```
 pub(crate) mod design_parameter_discriminated_expression_trailer {
     /// Record length in bytes. Spec §3.1.
@@ -631,7 +631,7 @@ pub(crate) mod design_parameter_discriminated_expression_trailer {
 /// Spec §3.1. Record length 10 B.
 ///
 /// ```text
-/// This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. DR-144 gives the four flag bytes before the document flag.
+/// This trailer is relative to the end of the variable LP-UTF16 expression of a discriminated parameter. The fourth flag byte is the detached flag. DR-144 gives the three flag bytes before it.
 /// ```
 pub(crate) mod design_parameter_discriminated_text_expression_trailer {
     /// Record length in bytes. Spec §3.1.
@@ -662,8 +662,8 @@ pub(crate) mod design_parameter_compact_owned_expression_trailer {
     pub(crate) const DRIVEN: usize = 1;
     /// Offset of `third_flag` (`u8`). Spec §3.1.
     pub(crate) const THIRD_FLAG: usize = 2;
-    /// Offset of `fourth_flag` (`u8`). Spec §3.1.
-    pub(crate) const FOURTH_FLAG: usize = 3;
+    /// Offset of `detached_flag` (`u8`). Spec §3.1.
+    pub(crate) const DETACHED_FLAG: usize = 3;
     /// Offset of `zero` (`u8`). Spec §3.1.
     pub(crate) const ZERO: usize = 4;
 }
