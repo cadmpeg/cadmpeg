@@ -51,7 +51,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use self::admissions::{pcurve_admission_note, PcurveAdmission};
 use super::claims::Claims;
-use super::geometry::surface_periodic_domains;
+use super::geometry::{directed_curve_range, surface_periodic_domains};
 use super::groups::NonemptyGroup;
 use super::index::CarrierIndex;
 use super::StageOutcome;
@@ -4596,20 +4596,13 @@ fn select_associated_pcurve(
     if !endpoint.max_residual.is_finite() || !bound.is_finite() || endpoint.max_residual > bound {
         return Err(PcurveSelectionFailure::Endpoint);
     }
-    if !pcurve_locus_witness(
-        index,
-        exchange,
-        edge,
-        &surface_id,
-        geometry,
-        PcurveWitness {
-            endpoint,
-            curve_start,
-            curve_end,
-            bound,
-        },
-        ctx,
-    )? {
+    let witness = PcurveWitness {
+        endpoint,
+        curve_start,
+        curve_end,
+        bound,
+    };
+    if !pcurve_locus_witness(index, exchange, edge, &surface_id, geometry, witness, ctx)? {
         return Err(PcurveSelectionFailure::Locus);
     }
     let stated = match geometry.trim_range(ctx)? {
@@ -4618,7 +4611,7 @@ fn select_associated_pcurve(
             .parameter_domain(ctx)?
             .map(|domain| (domain.endpoints(), bound)),
     };
-    let parameter_range = match stated {
+    let whole_is_the_edge = match stated {
         Some((range, allowance)) => pcurve_declared_endpoint_fit_directed(
             ctx,
             index,
@@ -4628,15 +4621,131 @@ fn select_associated_pcurve(
             curve_start,
             curve_end,
         )?
-        .filter(|miss| miss.is_finite() && *miss > allowance)
-        .map(|_| [endpoint.start_parameter, endpoint.end_parameter])
-        .filter(|[start, end]| start != end),
-        None => None,
+        .is_none_or(|miss| !miss.is_finite() || miss <= allowance),
+        None => true,
+    };
+    let parameter_range = if whole_is_the_edge {
+        None
+    } else {
+        let seeds = cached_pcurve_selection_seeds(
+            index,
+            &surface_id,
+            &pcurve.id,
+            geometry,
+            &surface.geometry,
+            seed_cache,
+            ctx,
+        )?;
+        let middle = edge_middle(ctx, index, exchange, edge, witness)?;
+        pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle, &seeds)?
     };
     Ok(SelectedPcurve {
         id: candidate,
         parameter_range,
     })
+}
+
+/// The point halfway along the edge by the parameter of its curve.
+fn edge_middle(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    exchange: &Exchange,
+    edge: &EdgeDef,
+    witness: PcurveWitness,
+) -> Result<Option<Point3>, CodecError> {
+    let Some(curve) = edge
+        .curve()
+        .and_then(|curve| curve_carrier_record(curve, exchange))
+    else {
+        return Ok(None);
+    };
+    let curve = CurveId::from(ids::data(kind!("curve"), curve));
+    let (start, end) = edge.vertices();
+    let Some([first, last]) = directed_curve_range(
+        ctx,
+        index,
+        &curve,
+        [witness.curve_start, witness.curve_end],
+        [witness.bound; 2],
+        start == end,
+    )?
+    else {
+        return Ok(None);
+    };
+    let middle = finite_or_refusal(model_curve_point_by_id(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+        index,
+        &curve,
+        first.midpoint(last),
+    ))?;
+    Ok(middle.map(FinitePoint3::get))
+}
+
+/// The interval of the pcurve that the edge runs over, from vertex to vertex.
+/// Both ends of a pcurve that closes over its domain carry one point, so an end
+/// of the edge there can stand for either; the interval is the one that passes
+/// `middle`, a point inside the edge. `None` where no interval does, as for an
+/// edge that runs across the closing point.
+fn pcurve_interval_of_edge(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    geometry: &PcurveGeometry,
+    witness: PcurveWitness,
+    middle: Option<Point3>,
+    seeds: &[f64],
+) -> Result<Option<[f64; 2]>, CodecError> {
+    let PcurveWitness {
+        endpoint,
+        curve_start,
+        curve_end,
+        bound,
+    } = witness;
+    let [start, end] = [endpoint.start_parameter, endpoint.end_parameter];
+    let meet = |first: f64, second: f64| -> Result<bool, ResourceLimit> {
+        let first = mapped_pcurve_point(ctx, index, surface_id, geometry, first)?;
+        let second = mapped_pcurve_point(ctx, index, surface_id, geometry, second)?;
+        Ok(first
+            .zip(second)
+            .is_some_and(|(first, second)| first.distance(second) <= bound))
+    };
+    let closed = match geometry.parameter_domain(ctx)? {
+        Some(domain) => {
+            let [low, high] = domain.endpoints();
+            meet(low, high)?.then_some([low, high])
+        }
+        None => None,
+    };
+    let admitted = if let Some([low, high]) = closed {
+        let candidates = match [meet(start, low)?, meet(end, low)?] {
+            [false, false] => [[start, end]; 3],
+            [true, false] => [[start, end], [low, end], [high, end]],
+            [false, true] => [[start, end], [start, low], [start, high]],
+            [true, true] => return Ok(None),
+        };
+        let Some(middle) = middle else {
+            return Ok(None);
+        };
+        pcurve_surface_closest(ctx, index, surface_id, geometry, middle, seeds)?
+            .filter(|(miss, _)| *miss <= bound)
+            .and_then(|(_, inside)| {
+                candidates
+                    .into_iter()
+                    .find(|[first, last]| first.min(*last) < inside && inside < first.max(*last))
+            })
+    } else {
+        Some([start, end])
+    };
+    let Some([first, last]) = admitted else {
+        return Ok(None);
+    };
+    // The search for the endpoints ends within the coincidence tolerance.
+    let at_vertex = |vertex: Point3, parameter: f64| -> Result<f64, ResourceLimit> {
+        let foot = mapped_pcurve_closest(ctx, index, surface_id, geometry, vertex, parameter, 0.0)?;
+        Ok(foot.map_or(parameter, |(_, parameter)| parameter))
+    };
+    let interval = [at_vertex(curve_start, first)?, at_vertex(curve_end, last)?];
+    Ok((interval[0] != interval[1]).then_some(interval))
 }
 
 const PCURVE_LOCUS_SAMPLE_COUNT: usize = 23;
@@ -4727,10 +4836,8 @@ fn pcurve_locus_witness(
         let pcurve_parameter = endpoint
             .start_parameter
             .mul_add(1.0 - fraction, endpoint.end_parameter * fraction);
-        let Some(uv) = pcurve_selection_uv(ctx, geometry, pcurve_parameter)? else {
-            return Ok(false);
-        };
-        let Some(mapped) = surface_selection_point(ctx, index, surface_id, uv.u, uv.v)? else {
+        let Some(mapped) = mapped_pcurve_point(ctx, index, surface_id, geometry, pcurve_parameter)?
+        else {
             return Ok(false);
         };
         let curve_seed =
@@ -4918,6 +5025,20 @@ fn surface_selection_point(
     }
 }
 
+/// The image of the pcurve at `parameter` on its surface.
+fn mapped_pcurve_point(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    geometry: &PcurveGeometry,
+    parameter: f64,
+) -> Result<Option<Point3>, ResourceLimit> {
+    let Some(uv) = pcurve_selection_uv(ctx, geometry, parameter)? else {
+        return Ok(None);
+    };
+    surface_selection_point(ctx, index, surface_id, uv.u, uv.v)
+}
+
 #[cfg(test)]
 fn pcurve_declared_endpoint_fit(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -4928,17 +5049,11 @@ fn pcurve_declared_endpoint_fit(
     start: Point3,
     end: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
-    let Some(first_uv) = pcurve_selection_uv(ctx, geometry, range[0])? else {
+    let [first, last] = range;
+    let Some(first) = mapped_pcurve_point(ctx, index, surface_id, geometry, first)? else {
         return Ok(None);
     };
-    let Some(last_uv) = pcurve_selection_uv(ctx, geometry, range[1])? else {
-        return Ok(None);
-    };
-    let Some(first) = surface_selection_point(ctx, index, surface_id, first_uv.u, first_uv.v)?
-    else {
-        return Ok(None);
-    };
-    let Some(last) = surface_selection_point(ctx, index, surface_id, last_uv.u, last_uv.v)? else {
+    let Some(last) = mapped_pcurve_point(ctx, index, surface_id, geometry, last)? else {
         return Ok(None);
     };
     let misses = EndMisses::of_known_images([first, last], [start, end]);
@@ -4954,17 +5069,11 @@ fn pcurve_declared_endpoint_fit_directed(
     start: Point3,
     end: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
-    let Some(first_uv) = pcurve_selection_uv(ctx, geometry, range[0])? else {
+    let [first, last] = range;
+    let Some(first) = mapped_pcurve_point(ctx, index, surface_id, geometry, first)? else {
         return Ok(None);
     };
-    let Some(last_uv) = pcurve_selection_uv(ctx, geometry, range[1])? else {
-        return Ok(None);
-    };
-    let Some(first) = surface_selection_point(ctx, index, surface_id, first_uv.u, first_uv.v)?
-    else {
-        return Ok(None);
-    };
-    let Some(last) = surface_selection_point(ctx, index, surface_id, last_uv.u, last_uv.v)? else {
+    let Some(last) = mapped_pcurve_point(ctx, index, surface_id, geometry, last)? else {
         return Ok(None);
     };
     Ok(Some(
@@ -5003,8 +5112,15 @@ fn pcurve_surface_closest(
     // otherwise retain the best residual over the finite seed set.
     let mut best: Option<(f64, f64)> = None;
     for &seed in seeds {
-        let Some(candidate) =
-            mapped_pcurve_closest(ctx, index, surface_id, geometry, target, seed)?
+        let Some(candidate) = mapped_pcurve_closest(
+            ctx,
+            index,
+            surface_id,
+            geometry,
+            target,
+            seed,
+            COINCIDENCE_TOLERANCE,
+        )?
         else {
             continue;
         };
@@ -5022,7 +5138,7 @@ fn pcurve_surface_closest(
 /// 3D surface curve need not share parameter units, so this is an independent
 /// one-dimensional inverse rather than a parameter copy. The returned distance
 /// is evaluated at the returned parameter and is an admission witness, not a
-/// proof of a global minimum.
+/// proof of a global minimum. The search is done within `reach`.
 fn mapped_pcurve_closest(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -5030,6 +5146,7 @@ fn mapped_pcurve_closest(
     geometry: &PcurveGeometry,
     target: Point3,
     seed: f64,
+    reach: f64,
 ) -> Result<Option<(f64, f64)>, ResourceLimit> {
     let Some(seed) = FiniteReal::new(seed) else {
         return Ok(None);
@@ -5039,7 +5156,7 @@ fn mapped_pcurve_closest(
         geometry,
         target,
         seed,
-        COINCIDENCE_TOLERANCE,
+        reach,
         |uv| {
             Ok(surface_selection_point(ctx, index, surface_id, uv.u, uv.v)?
                 .and_then(FinitePoint3::new))

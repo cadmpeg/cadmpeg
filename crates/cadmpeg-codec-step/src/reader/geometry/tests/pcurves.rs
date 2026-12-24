@@ -199,6 +199,33 @@ fn pcurve_trimmed_stale_range_recovers_the_edge_use_interval() {
     assert_valid(decoded.ir());
 }
 
+/// Fail unless the first pcurve of the sheet states `expected` as its interval.
+#[track_caller]
+fn assert_interval_of_the_first_edge(decoded: &DecodeResult, expected: Option<[f64; 2]>) {
+    let use_ = decoded
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .flat_map(|coedge| &coedge.pcurves)
+        .find(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
+        .expect("spline pcurve use");
+    let range = use_
+        .parameter_range
+        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+    match (range, expected) {
+        (Some(range), Some(expected)) => {
+            for (actual, expected) in range.into_iter().zip(expected) {
+                assert!(
+                    (actual - expected).abs() < EPS_PCURVE_PARAMETERS,
+                    "{range:?}"
+                );
+            }
+        }
+        (range, expected) => assert_eq!(range, expected),
+    }
+}
+
 /// The knot domain of an untrimmed carrier is no edge trim: the vertices give
 /// the interval, and the coedge use states it.
 #[test]
@@ -220,28 +247,57 @@ fn a_spline_pcurve_past_its_edge_states_the_interval_of_the_edge() {
                 "#54=B_SPLINE_CURVE_WITH_KNOTS('',1,(#71,#72),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,3.),.UNSPECIFIED.);\n{poles}"
             ),
         ));
-        let use_ = decoded
-            .ir()
-            .geometry
-            .coedges
-            .iter()
-            .flat_map(|coedge| &coedge.pcurves)
-            .find(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
-            .expect("spline pcurve use");
-        let range = use_
-            .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
-        match (range, expected) {
-            (Some(range), Some(expected)) => {
-                for (actual, expected) in range.into_iter().zip(expected) {
-                    assert!(
-                        (actual - expected).abs() < EPS_PCURVE_PARAMETERS,
-                        "{range:?}"
-                    );
-                }
-            }
-            (range, expected) => assert_eq!(range, expected),
-        }
+        assert_interval_of_the_first_edge(&decoded, expected);
+        assert_valid(decoded.ir());
+    }
+}
+
+/// An edge that is one half of a circle, on a pcurve that states the whole
+/// circle and closes at the start of the edge, at its end, inside it or outside
+/// it.
+#[test]
+fn a_closed_spline_pcurve_states_the_half_that_the_edge_uses() {
+    const AROUND: [[f64; 2]; 8] = [
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+        [-1.0, 1.0],
+        [-1.0, 0.0],
+        [-1.0, -1.0],
+        [0.0, -1.0],
+        [1.0, -1.0],
+    ];
+    for (first, step, expected) in [
+        (0, 1, Some([2.0, 4.0])),
+        (4, 1, Some([0.0, 2.0])),
+        (2, 1, Some([1.0, 3.0])),
+        (6, 1, None),
+        (0, 7, Some([2.0, 0.0])),
+        (4, 7, Some([4.0, 2.0])),
+    ] {
+        let poles: String = (0..9)
+            .map(|pole| {
+                let [x, y] = AROUND[(first + pole * step) % AROUND.len()];
+                let id = 81 + pole;
+                format!(
+                    "#{id}=CARTESIAN_POINT('',({:?},{:?}));\n",
+                    5.0 + 5.0 * x,
+                    5.0 * y
+                )
+            })
+            .collect();
+        let decoded = decode_source(
+            include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+                .replace("#16=LINE('',#3,#13);", "#71=CARTESIAN_POINT('',(5.,0.,0.));\n#72=AXIS2_PLACEMENT_3D('',#71,#9,#10);\n#16=CIRCLE('',#72,5.);")
+                .replace(
+                    "#54=LINE('',#51,#53);",
+                    &format!(
+                        "{poles}#54=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#81,#82,#83,#84,#85,#86,#87,#88,#89),.UNSPECIFIED.,.F.,.F.) B_SPLINE_CURVE_WITH_KNOTS((3,2,2,2,3),(0.,1.,2.,3.,4.),.UNSPECIFIED.) CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE((1.,{corner},1.,{corner},1.,{corner},1.,{corner},1.)) REPRESENTATION_ITEM(''));",
+                        corner = std::f64::consts::FRAC_1_SQRT_2
+                    ),
+                ),
+        );
+        assert_interval_of_the_first_edge(&decoded, expected);
         assert_valid(decoded.ir());
     }
 }

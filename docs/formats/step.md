@@ -2282,6 +2282,10 @@ finite trim therefore keeps a recovered interval only on the coedge use, and an
 unbounded candidate uses the same witness rule. The coedge use also states the
 recovered interval of an untrimmed carrier when the ends of the carrier's knot
 domain, in the `curve_3d` direction, miss the vertices by more than that bound.
+A stated interval ends at the parameters nearest to the two vertices. When both
+ends of the domain have one model point, an endpoint there takes the end of the
+domain for which the interval passes the middle of the edge. An edge that runs
+across that point states no interval.
 
 Endpoint search failure or an endpoint residual outside the bound omits the
 optional relation and reports `topology.pcurve-endpoints-discontinuous`.

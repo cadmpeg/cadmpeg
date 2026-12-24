@@ -265,21 +265,15 @@ pub(super) fn infer_edge_parameter_ranges(
         // degeneracy where no angle exists.
         let start_offset = conic_irreducible_offset(solved, start, tolerance);
         let end_offset = conic_irreducible_offset(solved, end, tolerance);
-        let Some(parameters) = vertex_parameters(
+        let Some(range) = directed_curve_range(
             ctx,
             &model_index,
             curve,
-            [
-                (start, tolerance + start_offset.unwrap_or(0.0)),
-                (end, tolerance + end_offset.unwrap_or(0.0)),
-            ],
+            [start, end],
+            [start_offset, end_offset].map(|offset| tolerance + offset.unwrap_or(0.0)),
+            ends.start == ends.end,
         )?
         else {
-            continue;
-        };
-        let closed = ends.start == ends.end;
-        let period = model_curve_period(&model_index, curve);
-        let Some(range) = edge_parameter_range(period, parameters, closed) else {
             continue;
         };
         // Report only what the document's own accuracy does not already cover:
@@ -381,6 +375,25 @@ fn conic_irreducible_offset(
     }
     let offset = (in_plane - radius).hypot(along_axis);
     offset.is_finite().then_some(offset)
+}
+
+/// The interval on `curve` that runs along its parameter from the first to the
+/// second of `ends`, each met within its allowance. `closed` where both ends
+/// are one vertex.
+pub(super) fn directed_curve_range(
+    ctx: &DecodeContext<'_>,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &CurveId,
+    [start, end]: [Point3; 2],
+    [start_allowance, end_allowance]: [f64; 2],
+    closed: bool,
+) -> Result<Option<[f64; 2]>, CodecError> {
+    let ends = [(start, start_allowance), (end, end_allowance)];
+    let Some(parameters) = vertex_parameters(ctx, index, curve, ends)? else {
+        return Ok(None);
+    };
+    let period = model_curve_period(index, curve);
+    Ok(edge_parameter_range(period, parameters, closed))
 }
 
 /// The range of an edge between the `parameters` of its start and its end on a
