@@ -16,6 +16,7 @@ use super::{
 use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::reflected_knots;
 
 mod sphere_cap;
 mod torus_band;
@@ -363,20 +364,17 @@ fn curve_nurbs(
 /// The curve with its control points in the opposite order, on the
 /// reflected knot vector.
 pub(crate) fn reversed<const N: usize>(curve: &NurbsCurveRecord<N>) -> NurbsCurveRecord<N> {
-    let first = curve.knots.first().copied().unwrap_or(0.0);
-    let last = curve.knots.last().copied().unwrap_or(0.0);
     NurbsCurveRecord {
         order: curve.order,
         points: curve.points.iter().rev().copied().collect(),
         weights: curve.weights.iter().rev().copied().collect(),
-        knots: curve
-            .knots
-            .iter()
-            .rev()
-            .map(|knot| first + last - knot)
-            .collect(),
+        knots: reflected_knots(&curve.knots, knot_ends(&curve.knots)),
         form: curve.form,
     }
+}
+
+fn knot_ends(knots: &[f64]) -> [f64; 2] {
+    [knots.first(), knots.last()].map(|knot| knot.copied().unwrap_or(0.0))
 }
 
 /// The parameter box of a face's surface: `[u, v]` ranges.
@@ -1505,17 +1503,26 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
         let turns = ((near - angle) / std::f64::consts::TAU).round();
         angle + turns * std::f64::consts::TAU
     };
+    let param = |position: usize| surface.params.get(position).copied();
+    // A section of negative radius has at `u` the point opposite to the one
+    // that a positive radius has there.
+    let side = match surface.kind {
+        SurfaceKind::Cone => 1.0_f64.copysign(param(0)? + dz * param(1)?.portable_tan()),
+        SurfaceKind::Cylinder | SurfaceKind::Sphere => 1.0_f64.copysign(param(0)?),
+        _ => 1.0,
+    };
     let u = if on_axis(surface, point) {
         guide[0]
     } else {
-        branch(dy.portable_atan2(dx), guide[0])
+        branch((side * dy).portable_atan2(side * dx), guide[0])
     };
     Some(match surface.kind {
         SurfaceKind::Cylinder | SurfaceKind::Cone => [u, dz],
-        SurfaceKind::Sphere => [u, dz.portable_atan2(radial)],
+        SurfaceKind::Sphere => [u, (side * dz).portable_atan2(radial)],
         SurfaceKind::Torus => {
-            let major = *surface.params.first()?;
-            [u, branch(dz.portable_atan2(radial - major), guide[1])]
+            let tube = 1.0_f64.copysign(param(1)?);
+            let (across, along) = (tube * (radial - param(0)?), tube * dz);
+            [u, branch(along.portable_atan2(across), guide[1])]
         }
         SurfaceKind::Plane | SurfaceKind::Extrusion | SurfaceKind::Revolution => return None,
     })
@@ -2330,10 +2337,9 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
         if !edge.same_sense {
-            let first = record.knots.first().copied().unwrap_or(0.0);
-            let last = record.knots.last().copied().unwrap_or(0.0);
+            let turned = reflected_knots(&range, knot_ends(&record.knots));
+            range = [turned[0], turned[1]];
             record = reversed(&record);
-            range = [first + last - range[1], first + last - range[0]];
         }
         let mut written = edge.clone();
         written.curve = Some((Catalog::Nurbs, index));

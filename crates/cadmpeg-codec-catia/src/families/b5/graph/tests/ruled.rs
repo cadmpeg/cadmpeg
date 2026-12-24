@@ -4,8 +4,9 @@
 use std::collections::HashSet;
 
 use crate::families::b5::graph::{
-    collect_object_stream_frames, targeted_geometry_graph, targeted_surfaces_from_frames, B5Surface,
+    targeted_geometry_graph, targeted_surfaces_from_frames, B5Surface,
 };
+use crate::families::object_frames::object_stream_frames;
 use crate::nurbs::LaneRefusals;
 use crate::test_support::test_b5::append_b5_record;
 use crate::test_support::with_service_context;
@@ -96,7 +97,7 @@ fn surfaces(bytes: &[u8]) -> [Option<B5Surface>; 2] {
         let targeted = targeted_surfaces_from_frames(
             bytes,
             &HashSet::from([RULED]),
-            &collect_object_stream_frames(bytes),
+            &object_stream_frames(bytes).collect::<Vec<_>>(),
             &mut LaneRefusals::new(),
         )
         .expect("resolve the requested surface")
@@ -162,7 +163,7 @@ fn a_requested_rolling_ball_charges_the_angle_of_its_chord() {
     for (at, value) in [(60, chord.cos()), (68, chord.sin()), (108, 0.0)] {
         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
-    let frames = collect_object_stream_frames(&bytes);
+    let frames = object_stream_frames(&bytes).collect::<Vec<_>>();
     for (requested, charges) in [(0x1234_5678, 1), (GUIDE, 0)] {
         let mut refusal = LaneRefusals::new();
         let surfaces = targeted_surfaces_from_frames(

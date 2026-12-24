@@ -461,17 +461,9 @@ fn project(
             standard.as_ref(),
             designation.as_ref(),
         )?,
-        Operation::MirrorBodies {
-            source,
-            origin,
-            normal,
-            plane,
-        } => FeatureOperation::Pattern(Box::new(body::patterns::mirrored_bodies(
-            source,
-            *origin,
-            *normal,
-            plane.as_deref(),
-        )?)),
+        Operation::MirrorBodies { source, plane } => {
+            FeatureOperation::Pattern(Box::new(body::patterns::mirrored_bodies(source, plane)?))
+        }
         Operation::Contour { .. }
         | Operation::Wall { .. }
         | Operation::WallWithUnreadAttachment { .. }

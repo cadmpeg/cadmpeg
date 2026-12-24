@@ -19,12 +19,15 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::reversal::reverse_uses;
+use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, LoopBoundary, LoopRing,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::convert::Infallible;
 
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
 const EDGE_SNAP_LENGTH_FRACTION: f64 = 0.25;
@@ -42,7 +45,7 @@ fn count_to_f64(count: usize) -> Result<f64, CodecError> {
 }
 const GOLDEN_REFINE_ITERS: usize = 24;
 const KINK_ANGLE_COS_THRESHOLD: f64 = 0.999_999; // ~0.08 deg turn marks a C0 corner.
-const MIN_SOLID_VOLUME6_MM3: f64 = 1.0e-12;
+const MIN_SOLID_VOLUME_MM3: f64 = 1.0e-12 / 6.0;
 const EPS_POINT_DEDUP_MM: f64 = 1.0e-9;
 const EPS_KNOT_COMPARE: f64 = 1.0e-7;
 const EPS_MIN_EDGE_LEN_MM: f64 = 1.0e-7;
@@ -1494,7 +1497,7 @@ fn match_and_merge_edges(
             ce_drop.edge = merge.keep_edge.clone();
             ce_drop.radial_next = ce_keep_id.clone();
             if merge.opposite_dir {
-                ce_drop.sense = flip_sense(ce_drop.sense);
+                ce_drop.sense = ce_drop.sense.reversed();
             }
         }
         let drop_tol = ws
@@ -1765,10 +1768,9 @@ fn build_multi_group<'entry>(
     let orientable = propagate_orientation_bfs(ws, component, &coedges_by_edge);
     let mut is_solid = false;
     if closed_manifold && orientable {
-        let vol6 = component_signed_volume6(ws, component, carrier_index, ctx)?;
-        if let Some(vol6) = vol6 {
-            if vol6.abs() > MIN_SOLID_VOLUME6_MM3 {
-                if vol6 < 0.0 {
+        if let Some(volume) = component_signed_volume(ws, component, carrier_index, ctx)? {
+            if volume.abs() > MIN_SOLID_VOLUME_MM3 {
+                if volume < 0.0 {
                     for &f_idx in component {
                         flip_face_orientation(ws, f_idx);
                     }
@@ -1941,54 +1943,43 @@ fn propagate_orientation_bfs(
 }
 
 fn flip_face_orientation(ws: &mut SewingWorkspace<'_>, face_idx: usize) {
-    let face_id = ws.face_slots[face_idx].face_id.clone();
-    if let Some(face) = ws.faces.get_mut(&face_id) {
-        face.sense = flip_sense(face.sense);
+    let slot = &ws.face_slots[face_idx];
+    if let Some(face) = ws.faces.get_mut(&slot.face_id) {
+        face.sense = face.sense.reversed();
     }
-    let loop_ids = ws.face_slots[face_idx].loop_ids.clone();
-    for lp_id in loop_ids {
-        let Some(lp) = ws.loops.get_mut(&lp_id) else {
+    let pcurves = &ws.pcurves;
+    let unstated = |use_: &PcurveUse| {
+        let range = pcurves
+            .get(&use_.pcurve)
+            .and_then(|pcurve| pcurve_use_range(use_, pcurve));
+        Ok::<_, Infallible>(range.and_then(|range| DirectedParameterRange::new(range).ok()))
+    };
+    for loop_id in &slot.loop_ids {
+        let Some(loop_) = ws.loops.get_mut(loop_id) else {
             continue;
         };
-        if let LoopBoundary::Ring(ring) = &lp.boundary {
-            let mut reversed_coedges = ring.coedges().to_vec();
-            reversed_coedges.reverse();
-            for ce_id in &reversed_coedges {
-                let Some(ce) = ws.coedges.get_mut(ce_id) else {
-                    continue;
-                };
-                ce.sense = flip_sense(ce.sense);
-                ce.pcurves.reverse();
-                for pu in &mut ce.pcurves {
-                    if let Some(pc) = ws.pcurves.get(&pu.pcurve) {
-                        if let Some([a, b]) = pcurve_use_range(pu, pc) {
-                            pu.parameter_range = DirectedParameterRange::new([b, a]).ok();
-                        }
-                    }
-                }
-            }
-            if let Ok(new_ring) = LoopRing::new(reversed_coedges, ring.vertex_uses().to_vec()) {
-                lp.boundary = LoopBoundary::Ring(new_ring);
-            }
+        for id in loop_.coedges() {
+            let Some(coedge) = ws.coedges.get_mut(id) else {
+                continue;
+            };
+            coedge.sense = coedge.sense.reversed();
+            let Ok(()) = reverse_uses(&mut coedge.pcurves, unstated);
         }
+        let Ok(()) = loop_.boundary.reverse(unstated);
     }
 }
 
-fn component_signed_volume6(
+fn component_signed_volume(
     ws: &SewingWorkspace<'_>,
     component: &[usize],
     carrier_index: &ModelIndex<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
-    // Anchor origin near first vertex to preserve floating-point precision far from (0,0,0).
-    let mut origin: Option<Point3> = None;
-    let mut total_vol6 = 0.0_f64;
-
+    let mut volume = ShellVolume::default();
     for &f_idx in component {
         let face = &ws.faces[&ws.face_slots[f_idx].face_id];
         let mut loop_polylines = Vec::new();
-        let mut uv_sum = [0.0_f64; 2];
-        let mut uv_count = 0usize;
+        let mut middles = Vec::new();
 
         for lp_id in &ws.face_slots[f_idx].loop_ids {
             let Some(lp) = ws.loops.get(lp_id) else {
@@ -2019,9 +2010,6 @@ fn component_signed_volume6(
                     let Some(pt) = eval_edge_point(eval_target, frac, ctx)? else {
                         return Ok(None);
                     };
-                    if origin.is_none() {
-                        origin = Some(pt);
-                    }
                     poly.push(pt);
                 }
                 for pu in &ce.pcurves {
@@ -2033,54 +2021,28 @@ fn component_signed_volume6(
                                     cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pc.geometry, um),
                                 )?)?
                             {
-                                uv_sum[0] += uv.u;
-                                uv_sum[1] += uv.v;
-                                uv_count += 1;
+                                middles.push(uv.get());
                             }
                         }
                     }
                 }
             }
-            if poly.len() < 3 {
-                return Ok(None);
-            }
             loop_polylines.push(poly);
         }
 
-        let Some(ref_origin) = origin else {
+        let inside = match mean_chart_point(&middles) {
+            Some(uv) => {
+                eval_surface_point(ws, f_idx, &face.surface, carrier_index, uv.u, uv.v, ctx)?
+                    .map(FinitePoint3::get)
+            }
+            None => None,
+        };
+        if volume.add_face(&loop_polylines, inside).is_none() {
             return Ok(None);
-        };
-        let mut apex: Option<Point3> = None;
-        if uv_count > 0 {
-            let uv_count_f64 = count_to_f64(uv_count)?;
-            let u_avg = uv_sum[0] / uv_count_f64;
-            let v_avg = uv_sum[1] / uv_count_f64;
-            apex = eval_surface_point(ws, f_idx, &face.surface, carrier_index, u_avg, v_avg, ctx)?
-                .map(FinitePoint3::get);
-        }
-        let apex = match apex {
-            Some(pt) => pt,
-            None => {
-                let first = &loop_polylines[0];
-                let inv = 1.0 / count_to_f64(first.len())?;
-                Point3::new(
-                    first.iter().map(|p| p.x).sum::<f64>() * inv,
-                    first.iter().map(|p| p.y).sum::<f64>() * inv,
-                    first.iter().map(|p| p.z).sum::<f64>() * inv,
-                )
-            }
-        };
-        let pa = apex.vector_from(ref_origin);
-        for poly in loop_polylines {
-            for k in 0..poly.len() {
-                let q0 = poly[k].vector_from(ref_origin);
-                let q1 = poly[(k + 1) % poly.len()].vector_from(ref_origin);
-                total_vol6 += pa.dot(q0.cross(q1));
-            }
         }
     }
 
-    Ok(total_vol6.is_finite().then_some(total_vol6))
+    Ok(volume.signed())
 }
 
 fn assemble_component_draft(
@@ -2193,11 +2155,4 @@ fn assemble_component_draft(
     });
     draft.model_mut().finalize();
     Ok(draft)
-}
-
-const fn flip_sense(sense: Sense) -> Sense {
-    match sense {
-        Sense::Forward => Sense::Reversed,
-        Sense::Reversed => Sense::Forward,
-    }
 }

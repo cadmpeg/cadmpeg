@@ -6,6 +6,7 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::units::UnitSymbol;
 
+use crate::carchive::declaration::declaration_at;
 use crate::container::{ContainerScan, Section};
 use crate::layout::{
     units_length_unit_block as block, units_length_unit_compound_four_word as four_word,
@@ -23,9 +24,9 @@ const NUMBER_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x13\x00moNumberUserUnits_c"
 /// length of the class name and the name follow.
 const NEW_CLASS: &[u8] = b"\xff\xff\x01\x00";
 /// The suffix of every unit class name.
-const UNIT_CLASS_SUFFIX: &[u8] = b"Units_c";
+const UNIT_CLASS_SUFFIX: &str = "Units_c";
 /// The unit class besides the length unit that holds a length unit pointer.
-const DENSITY_CLASS: &[u8] = b"moDensityUnits_c";
+const DENSITY_CLASS: &str = "moDensityUnits_c";
 
 /// One base form of a unit object: the offsets, from the end of the class
 /// declaration, of the length unit's display decimal places and unit code.
@@ -149,26 +150,12 @@ fn base(objects: &[u8], bases: &[Base]) -> Option<Base> {
 
 /// Whether every class that `objects`, the table's objects before its length
 /// unit, declare is a unit class that holds no length unit pointer.
-fn declares_other_units(mut objects: &[u8]) -> bool {
-    while let Some(tag) = find(objects, NEW_CLASS) {
-        let Some((name, rest)) = declared_class(objects, tag) else {
-            return false;
-        };
-        if !name.ends_with(UNIT_CLASS_SUFFIX) || name == DENSITY_CLASS {
-            return false;
-        }
-        objects = rest;
-    }
-    true
-}
-
-/// The class name of the declaration at `tag` in `bytes`, and the bytes
-/// after it.
-fn declared_class(bytes: &[u8], tag: usize) -> Option<(&[u8], &[u8])> {
-    let length = tag.checked_add(NEW_CLASS.len())?;
-    let name = length.checked_add(2)?;
-    let end = name.checked_add(usize::from(View::u16_le_at(bytes, length)?))?;
-    Some((bytes.get(name..end)?, bytes.get(end..)?))
+fn declares_other_units(objects: &[u8]) -> bool {
+    memchr::memmem::find_iter(objects, NEW_CLASS).all(|at| {
+        declaration_at(objects, at).is_some_and(|class| {
+            class.name.ends_with(UNIT_CLASS_SUFFIX) && class.name != DENSITY_CLASS
+        })
+    })
 }
 
 /// The unit a length unit code names.

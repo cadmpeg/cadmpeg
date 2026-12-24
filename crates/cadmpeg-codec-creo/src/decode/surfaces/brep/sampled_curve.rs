@@ -9,10 +9,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::Point2;
 
 use crate::curve::TwoChartPcurveSamples;
+use crate::decode::analytic::stored_samples::paired_points;
 use crate::decode::sweep::nurbs::interpolation_nurbs_curve;
 use crate::vecmath::points_agree_within;
 
-const EPS_STORED_SAMPLE: f64 = 2.0e-5;
+const EPS_INTERPOLATED_SAMPLE: f64 = 2.0e-5;
 const EPS_VALIDATION: f64 = 1.0e-4;
 const VALIDATION_STEPS: usize = 8;
 
@@ -183,40 +184,36 @@ pub(super) fn carrier(
         .fold(1.0, f64::max);
     let mut points = Vec::with_capacity(record.samples.len());
     for sample in &record.samples {
-        let mut pair = [[0.0; 3]; 2];
-        for index in 0..2 {
-            let Some(point) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    surfaces[index],
-                    sample[index][0],
-                    sample[index][1],
-                ))?,
-            )?
-            else {
-                return Ok(None);
-            };
-            pair[index] = [point.x, point.y, point.z];
-        }
-        if !agrees_within_scaled(pair[0], pair[1], EPS_STORED_SAMPLE, chart_scale) {
+        let Some([first, second]) = paired_points(ctx, surfaces, *sample)? else {
+            return Ok(None);
+        };
+        if !agrees_within_scaled(first, second, EPS_INTERPOLATED_SAMPLE, chart_scale) {
             return Ok(None);
         }
-        points.push(pair[0]);
+        points.push(first);
     }
-    let forward = agrees_within_scaled(points[0], endpoints[0], EPS_STORED_SAMPLE, chart_scale)
-        && agrees_within_scaled(
-            points[points.len() - 1],
-            endpoints[1],
-            EPS_STORED_SAMPLE,
-            chart_scale,
-        );
-    let reverse = agrees_within_scaled(points[0], endpoints[1], EPS_STORED_SAMPLE, chart_scale)
-        && agrees_within_scaled(
-            points[points.len() - 1],
-            endpoints[0],
-            EPS_STORED_SAMPLE,
-            chart_scale,
-        );
+    let forward = agrees_within_scaled(
+        points[0],
+        endpoints[0],
+        EPS_INTERPOLATED_SAMPLE,
+        chart_scale,
+    ) && agrees_within_scaled(
+        points[points.len() - 1],
+        endpoints[1],
+        EPS_INTERPOLATED_SAMPLE,
+        chart_scale,
+    );
+    let reverse = agrees_within_scaled(
+        points[0],
+        endpoints[1],
+        EPS_INTERPOLATED_SAMPLE,
+        chart_scale,
+    ) && agrees_within_scaled(
+        points[points.len() - 1],
+        endpoints[0],
+        EPS_INTERPOLATED_SAMPLE,
+        chart_scale,
+    );
     let reversed = match (forward, reverse) {
         (true, false) => false,
         (false, true) => true,

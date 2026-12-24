@@ -3,10 +3,10 @@
 //! regions of their Sketch, and the loss of one that stays a native pick.
 
 use super::super::{
-    bind_face_source_profiles, bind_loft_and_revolve_sketch_selections, BoundSketchSelections,
-    SketchProfileResolution,
+    bind_face_source_profiles, bind_loft_and_revolve_sketch_selections, curve_group_reason,
+    BoundSketchSelections, SketchCurveSelectionResolution, SketchProfileResolution,
 };
-use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::ids::{native_stream, neutral_sketch_curve_id};
 use crate::loss::F3dLossCode;
@@ -17,11 +17,13 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
+use crate::records::topology::entity_selection::DesignProfileCurveSelection;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceSourceGroup;
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::math::Point2;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
@@ -412,4 +414,86 @@ fn an_extrude_profile_of_several_unflagged_loops_states_why_it_stays_native() {
         ),
         None
     );
+}
+
+/// Why a profile group of two members stays native. `selections` are its
+/// curve selections, and the Sketch of the placement is planar or not.
+fn group_reason(
+    role: DesignOperandRole,
+    selections: &[DesignProfileCurveSelection],
+    planar: bool,
+) -> String {
+    let placements = [super::placement()];
+    let sketch_id = neutral_sketch_id(&placements[0]);
+    let mut group = super::group();
+    group.operand_role = DesignConstructionOperandRole::Other(role);
+    let scope = DesignParameterScope::empty("stream:scope#7", DesignScopePayload::Extrude(None), 7);
+    let entities = [SketchEntity::new(
+        neutral_sketch_curve_id(&sketch_id, 103, 0),
+        sketch_id.clone(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(4.0, 0.0)).unwrap(),
+    )];
+    let sketches = if planar {
+        vec![crate::design::test_support::sketch_of_loops(
+            sketch_id,
+            Vec::new(),
+        )]
+    } else {
+        Vec::new()
+    };
+    curve_group_reason(
+        &ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone())),
+        &scope,
+        None,
+        &SketchCurveSelectionResolution {
+            groups: &[group],
+            operands: &[],
+            profile_curves: selections,
+            placements: &placements,
+            curve_identities: &[stream_sketch_curve(1, 103, 0)],
+            sketches: &sketches,
+            sketch_entities: &entities,
+            spatial_sketches: &[],
+            spatial_sketch_entities: &[],
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_native_group_of_curve_selections_names_the_reason_that_applies() {
+    let first = super::loop_selection(10, 0, &[103], true);
+    let second = super::loop_selection(11, 1, &[103], true);
+    let mut elsewhere = second.clone();
+    elsewhere.owner_text = "43".into();
+    let mut unnamed = second.clone();
+    unnamed.groups[0].region[0].entries[0].primary_id = 999;
+    let both = [first.clone(), second];
+    let profile = DesignOperandRole::PROFILE;
+    for (role, selections, planar, expected) in [
+        (profile, &both[..], true, "no unique region"),
+        (
+            DesignOperandRole::ROLE_0X43,
+            &both[..],
+            true,
+            "a surface profile",
+        ),
+        (profile, &both[..1], true, "selects no Sketch curves"),
+        (
+            profile,
+            &[first.clone(), elsewhere][..],
+            true,
+            "different Sketches",
+        ),
+        (profile, &both[..], false, "no single planar Sketch"),
+        (
+            profile,
+            &[first, unnamed][..],
+            true,
+            "do not each join a curve",
+        ),
+    ] {
+        let reason = group_reason(role, selections, planar);
+        assert!(reason.contains(expected), "{expected}: {reason}");
+    }
 }

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid feature parameter forms.
 use super::{
-    axis_construction, boolean, bound, features, picks, signed, Angle, BTreeMap, Cause,
-    Construction, ConstructionInput, Context, Dimension, FeatureOperation, InputReference,
-    InputRole, Length, NativeOptions, OnshapeLossCode, Reading, Refusal, Relation, Source, Subject,
+    axis_construction, boolean, bound, features, picks, signed, Angle, Cause, Construction,
+    ConstructionInput, Context, Dimension, FeatureOperation, Length, NativeOptions,
+    OnshapeLossCode, Reading, Refusal, Source,
 };
 use cadmpeg_ir::design::ops::body::{
     DeleteBodies, Pattern, PatternInstances, PatternSeeds, Retention, TransformBodies,
@@ -12,7 +12,10 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::Thicken;
 use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
 use cadmpeg_ir::design::options::Thickness;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 
 pub(super) fn loss(kind: Option<&str>) -> Option<OnshapeLossCode> {
     Some(match kind? {
@@ -172,22 +175,7 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     };
     let selected = mirror_plane_picks(source, context)?;
     let resolved = mirror_plane(source, context).ok();
-    let plane = Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(selected)),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    };
+    let plane = Construction::new(vec![ConstructionInput::coincident(selected)], resolved);
     Ok(FeatureOperation::Pattern(Box::new(Pattern {
         seeds,
         layout: PatternLayout::Mirror(MirrorLayout {
@@ -276,19 +264,10 @@ fn mirror_plane(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<super
                 .load(source.ordinal, source.record)?
                 .face_frame(id)?;
             let normal = crate::reader::topology::vector(&frame["normal"], 1.0)?;
-            let seed = if normal[0].abs() < 0.9 {
-                [1.0, 0.0, 0.0]
-            } else {
-                [0.0, 1.0, 0.0]
-            };
-            let dot = normal
-                .into_iter()
-                .zip(seed)
-                .map(|(a, b)| a * b)
-                .sum::<f64>();
-            let axis =
-                crate::reader::topology::unit(std::array::from_fn(|i| seed[i] - dot * normal[i]))?;
-            frame["u_axis"] = crate::reader::topology::point(axis);
+            let normal = UnitVector3::normalized(Vector3::new(normal[0], normal[1], normal[2]))
+                .ok_or("geometry has no finite direction")?;
+            let axis = ReferenceRule::ONSHAPE_MIRROR.direction(normal);
+            frame["u_axis"] = crate::reader::topology::point((*axis.as_raw()).into());
             Ok(frame)
         },
         &|id| {
@@ -377,6 +356,7 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
     Ok(FeatureOperation::Thicken(Box::new(Thicken {
         faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
         thickness: Some(thickness),
+        join: None,
         boolean: Some(boolean(source)?),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

@@ -7,8 +7,10 @@
 //! anchored at the face point so the datum frame matches the emitted origin.
 //! The plane then follows the face. An unread offset
 //! parent is recovered when the resolved frame is that offset of one principal
-//! plane and the offset's number agrees. Anything else is refused. A
-//! parameterized plane is never frozen into a custom frame.
+//! plane and the offset's number agrees. A mirror plane that the source names
+//! only by a native record keeps its resolved frame, and a loss reports the
+//! link. Anything else is refused. A parameterized plane is never frozen into
+//! a custom frame.
 
 use std::collections::BTreeMap;
 
@@ -68,8 +70,45 @@ pub(super) fn mirror_plane_ref(
     ir: &CadIr,
     plane: &Construction<kinds::Plane>,
     lineage: &Lineage,
+    mirror: &str,
 ) -> Result<Value, CodecError> {
+    if let Some(resolved) = native_plane(plane) {
+        lineage.losses.borrow_mut().push(
+            crate::loss::SolidcraftLossCode::WriterMirrorPlaneBaked.note(format!(
+                "mirror {mirror} keeps its stored plane; the link to the native record of that plane is not written"
+            )),
+        );
+        return Ok(custom_plane(resolved));
+    }
     Ok(plane_ref(ir, plane, lineage, None)?.plane)
+}
+
+/// The resolved value of a plane whose only statement is that it coincides
+/// with one native record.
+fn native_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
+    let [input] = plane.inputs.as_slice() else {
+        return None;
+    };
+    let role = input.role.as_ref()?;
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        return None;
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        return None;
+    };
+    let [pick] = picks.as_slice() else {
+        return None;
+    };
+    let native = matches!(pick.target, PickTarget::Native { .. })
+        && pick.context.is_none()
+        && pick.domain.is_none()
+        && selection.at == Anchor::Input;
+    let coincident = role.subject == Subject::Whole
+        && matches!(role.relation, Relation::Coincident)
+        && input.value.is_none()
+        && input.reversed != Some(true);
+    (native && coincident && plane.after.is_empty() && !has_native_options(plane))
+        .then_some(plane.resolved.as_ref())?
 }
 
 fn plane_ref(
@@ -523,14 +562,51 @@ mod tests {
             resolved_in: BTreeMap::new(),
         };
         assert_eq!(
-            mirror_plane_ref(&ir, &plane, &lineage).unwrap(),
+            mirror_plane_ref(&ir, &plane, &lineage, "Mirror").unwrap(),
             json!({"type":"origin","name":"XY"})
         );
         let mode = plane.mode.as_mut().unwrap();
         mode.native_options = std::mem::take(&mut mode.source_settings);
-        assert!(mirror_plane_ref(&ir, &plane, &lineage).is_err());
+        assert!(mirror_plane_ref(&ir, &plane, &lineage, "Mirror").is_err());
         plane.mode = None;
         plane.inputs[0].reference = None;
-        assert!(mirror_plane_ref(&ir, &plane, &lineage).is_err());
+        assert!(mirror_plane_ref(&ir, &plane, &lineage, "Mirror").is_err());
+    }
+
+    #[test]
+    fn a_mirror_plane_named_by_a_native_record_keeps_its_stored_value() {
+        let ir = design::cube();
+        let lineage = Lineage::default();
+        let value = PlaneValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 7.0)).unwrap(),
+            normal: UnitVector3::Z_AXIS,
+            x_axis: UnitVector3::X_AXIS,
+        };
+        let mut selection = design::picked(PickTarget::Native { within: None });
+        selection.native = Some(vec!["plane-record".to_owned()].try_into().unwrap());
+        let plane = Construction::new(vec![ConstructionInput::coincident(selection)], Some(value));
+        assert_eq!(
+            mirror_plane_ref(&ir, &plane, &lineage, "Mirror").unwrap(),
+            json!({"type": "custom", "plane": {
+                "origin": [0.0, 0.0, 7.0],
+                "x_dir": [1.0, 0.0, 0.0],
+                "y_dir": [0.0, 1.0, 0.0]
+            }})
+        );
+        let codes = lineage
+            .losses
+            .borrow()
+            .iter()
+            .map(|loss| loss.code.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, ["solidcraft/writer.mirror-plane-baked"]);
+
+        let mut reversed = plane.clone();
+        reversed.inputs[0].reversed = Some(true);
+        let mut unresolved = plane;
+        unresolved.resolved = None;
+        for refused in [reversed, unresolved] {
+            assert!(mirror_plane_ref(&ir, &refused, &lineage, "Mirror").is_err());
+        }
     }
 }

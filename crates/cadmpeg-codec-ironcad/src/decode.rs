@@ -9,10 +9,13 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::dialect::{DialectLayers, DuplicateDialectLayer, LayerInstance};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::ids::{
+    AttributeId, BodyId, IdentityKey, OccurrenceId, ProductDefinitionId, UnknownId,
+};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
@@ -947,9 +950,9 @@ fn place(
         let mut definition = ProductDefinition::new(definition_id, Storage::Embedded);
         definition.kind = Some(ProductDefinitionKind::Assembly);
         definition.source_name = Some(record.name.clone());
-        part_properties(record, &mut definition);
-        let mass_key = cadmpeg_core::decode::u64_from_index(results.len() + tree);
-        if let Some(mass) = mass_properties(record, &definition.id, mass_key) {
+        let rank = cadmpeg_core::decode::u64_from_index(results.len() + tree);
+        part_properties(ctx, ir, record, &mut definition, rank)?;
+        if let Some(mass) = mass_properties(record, &definition.id, rank) {
             ir.model.mass_properties.push(mass);
         }
         assemblies[tree] = Some(definition);
@@ -984,8 +987,15 @@ fn place(
                     Some(id) => id.clone(),
                     None => {
                         let owner = part_owners[result].map_or(record, |position| &scene[position]);
-                        let id =
-                            part_definition(ir, &body_positions, owner, result, bodies, losses);
+                        let id = part_definition(
+                            ctx,
+                            ir,
+                            &body_positions,
+                            owner,
+                            result,
+                            bodies,
+                            losses,
+                        )?;
                         definitions[result] = Some(id.clone());
                         id
                     }
@@ -1025,13 +1035,14 @@ fn place(
 /// The part definition of the body of result record `result`, named and
 /// described by `record`.
 fn part_definition(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     body_positions: &std::collections::HashMap<BodyId, usize>,
     record: &SceneRecord,
     result: usize,
     bodies: &[BodyId],
     losses: &mut Vec<LossNote>,
-) -> ProductDefinitionId {
+) -> Result<ProductDefinitionId, CodecError> {
     let key = cadmpeg_core::decode::u64_from_index(result);
     let definition_id = ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("ironcad", "model", "product-definition"),
@@ -1042,53 +1053,65 @@ fn part_definition(
     definition.source_name = Some(record.name.clone());
     embedded_set(ir, body_positions, record, bodies, losses);
     definition.bodies = bodies.to_vec();
-    part_properties(record, &mut definition);
+    part_properties(ctx, ir, record, &mut definition, key)?;
     if let Some(mass) = mass_properties(record, &definition_id, key) {
         ir.model.mass_properties.push(mass);
     }
     ir.model.product_definitions.push(definition);
-    definition_id
+    Ok(definition_id)
 }
-
-/// Properties of a part record that the definition states directly.
-const DEFINITION_PROPERTIES: [&str; 3] = ["PartName", "Part Number", "Description"];
-
-/// Properties of a part record that its mass record states.
-const MASS_PROPERTIES: [&str; 2] = ["MassDensity", "PartMass"];
 
 /// Kilograms per cubic metre to kilograms per cubic millimetre.
 const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
-/// Moves the part number, description, and remaining set properties of
-/// `part` into `definition`.
-fn part_properties(part: &SceneRecord, definition: &mut ProductDefinition) {
-    let text = |name: &str| match part.property(name) {
-        Some(PropertyValue::Text(text)) => Some(text.clone()),
-        _ => None,
-    };
-    definition.label = text("PartName");
-    definition.part_number = text("Part Number");
-    definition.description = text("Description");
-    for (name, value) in &part.properties {
-        if DEFINITION_PROPERTIES.contains(&name.as_str())
-            || MASS_PROPERTIES.contains(&name.as_str())
-        {
-            continue;
-        }
-        let Some(key) = cadmpeg_core::text::NonBlankString::new(name.clone()) else {
-            continue;
+/// States the properties of `part`: its name, part number, description, and
+/// title on `definition`, and every other one, except the mass and the density
+/// that [`mass_properties`] states, as an attribute of `definition`.
+fn part_properties(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    part: &SceneRecord,
+    definition: &mut ProductDefinition,
+    rank: u64,
+) -> Result<(), CodecError> {
+    ctx.charge_entities(
+        cadmpeg_core::decode::u64_from_index(part.properties.len()),
+        "IronCAD part and assembly properties",
+    )?;
+    for (index, (name, value)) in part.properties.iter().enumerate() {
+        let field = match (name.as_str(), value) {
+            ("PartName", PropertyValue::Text(_)) => Some(&mut definition.label),
+            ("Part Number", PropertyValue::Text(_)) => Some(&mut definition.part_number),
+            ("Description", PropertyValue::Text(_)) => Some(&mut definition.description),
+            ("Title", PropertyValue::Text(_)) => Some(&mut definition.title),
+            ("PartMass" | "MassDensity", PropertyValue::Real(stored))
+                if PositiveReal::new(*stored).is_some() && part.property(name) == Some(value) =>
+            {
+                continue;
+            }
+            _ => None,
         };
+        if let (Some(field), PropertyValue::Text(text)) = (field, value) {
+            if field.get_or_insert_with(|| text.clone()) == text {
+                continue;
+            }
+        }
         let value = match value {
-            PropertyValue::Real(value) => value.to_string(),
-            PropertyValue::Integer(value) => value.to_string(),
-            PropertyValue::Text(text) => text.clone(),
+            PropertyValue::Real(value) => AttributeValue::float(*value),
+            PropertyValue::Integer(value) => Some(AttributeValue::Integer(i64::from(*value))),
+            PropertyValue::Text(text) => Some(AttributeValue::String(text.clone())),
         };
-        if key.as_str() == "Title" {
-            definition.title = Some(value);
-            continue;
-        }
-        definition.bom_properties.insert(key, value);
+        ir.model.attributes.push(SourceAttribute {
+            id: AttributeId::compose(
+                &cadmpeg_ir::identity_namespace!("ironcad", "model", "attribute"),
+                IdentityKey::from(rank).dash(index),
+            ),
+            target: AttributeTarget::ProductDefinition(definition.id.clone()).into(),
+            name: name.clone(),
+            values: vec![value],
+        });
     }
+    Ok(())
 }
 
 /// The mass record of a part whose record states a mass or a density.

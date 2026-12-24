@@ -26,9 +26,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::pointer;
 use crate::xmt::{NonNullXmt, XmtTarget};
 use crate::xt::framing::{
-    first_schema_declaration, fixed_record_boundary,
-    fixed_record_candidates as framed_record_candidates, read_sequence_at, read_xmt,
-    scanned_record_end, skip_sequence_at,
+    first_schema_declaration, fixed_record_boundary, fixed_record_frames, read_sequence_at,
+    read_xmt, scanned_record_end, skip_sequence_at,
 };
 use crate::xt::grouping::group_pairs;
 use crate::xt::identity::XtIdScope;
@@ -664,7 +663,7 @@ impl Node {
 
     /// Decode this graph-owned fixed analytic surface carrier.
     pub fn surface_geometry(&self) -> Option<cadmpeg_ir::geometry::SurfaceGeometry> {
-        self.surface_record()?.ok().map(|(geometry, _)| geometry)
+        self.surface_record()?.ok()
     }
 
     /// The support surface reference of this `OFFSET_SURF` record.
@@ -684,9 +683,8 @@ impl Node {
 
     fn surface_record(
         &self,
-    ) -> Option<
-        Result<(cadmpeg_ir::geometry::SurfaceGeometry, bool), crate::xt::carrier::SurfaceRefusal>,
-    > {
+    ) -> Option<Result<cadmpeg_ir::geometry::SurfaceGeometry, crate::xt::carrier::SurfaceRefusal>>
+    {
         matches!(
             self.kind,
             NodeKind::Plane
@@ -1452,20 +1450,11 @@ impl Graph {
                 stream[start] == 0
                     && !interior[start]
                     && NodeKind::try_from(stream[start + 1]).is_ok_and(|kind| {
-                        framed_record_candidates(layout, stream, start, kind)
-                            .into_iter()
-                            .flatten()
-                            .any(|frame| {
-                                let end = scanned_record_end(
-                                    layout,
-                                    stream,
-                                    start,
-                                    kind,
-                                    frame,
-                                    declaration,
-                                );
-                                fixed_record_boundary(layout, stream, end)
-                            })
+                        fixed_record_frames(layout, stream, start).any(|frame| {
+                            let end =
+                                scanned_record_end(layout, stream, start, kind, frame, declaration);
+                            fixed_record_boundary(layout, stream, end)
+                        })
                     })
             });
             if is_node_index {
@@ -1657,10 +1646,7 @@ impl Graph {
     ) -> [Option<NodeCandidate>; 2] {
         let mut candidates = [None; 2];
         let mut count = 0;
-        for frame in framed_record_candidates(layout, stream, pos, kind)
-            .into_iter()
-            .flatten()
-        {
+        for frame in fixed_record_frames(layout, stream, pos) {
             let end = scanned_record_end(layout, stream, pos, kind, frame, declaration);
             let Some(()) = candidate_has_valid_family_framing(
                 stream,

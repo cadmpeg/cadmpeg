@@ -3,8 +3,8 @@ use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::topology::BodyKind;
 
 use crate::families::b5::graph::body_groups::B5BodyGroup;
-use crate::families::b5::graph::object_stream_frames;
 use crate::families::b5::transfer::{transfer_groups, GroupTransfer};
+use crate::families::object_frames::object_stream_frames;
 use crate::test_support::test_b5::{
     append_b5_record, b5_closed_triangle_stream_with_native_vertex_chain, b5_object_ref,
 };
@@ -95,6 +95,29 @@ fn a_closed_group_without_a_volume_roster_is_a_sheet() {
         let (_, ir, _) = transferred_from(&bytes, &[group]);
         assert_eq!(ir.geometry.bodies[0].kind, kind);
         assert_eq!(ir.geometry.faces.len(), 2);
+    }
+}
+
+#[test]
+fn a_volume_whose_edges_have_four_uses_is_a_solid() {
+    let mut bytes = b5_closed_triangle_stream_with_native_vertex_chain();
+    let frame = object_stream_frames(&bytes)
+        .find(|frame| frame.class == 0x62)
+        .expect("loop frame");
+    let loop_payload = bytes[frame.start + 8..frame.end].to_vec();
+    for (face, loop_id) in [(501, 401), (502, 402), (503, 403)] {
+        append_b5_record(&mut bytes, 0x62, loop_id, &loop_payload);
+        append_face(&mut bytes, face, loop_id);
+    }
+    for (solid, kind) in [(true, BodyKind::Solid), (false, BodyKind::General)] {
+        let group = B5BodyGroup {
+            faces: vec![500, 501, 502, 503],
+            solid,
+            ..group(900, 500, true)
+        };
+        let (_, ir, _) = transferred_from(&bytes, &[group]);
+        assert_eq!(ir.geometry.bodies[0].kind, kind);
+        assert_eq!(ir.geometry.faces.len(), 4);
     }
 }
 
