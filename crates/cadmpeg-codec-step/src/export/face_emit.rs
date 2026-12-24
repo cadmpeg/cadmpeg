@@ -168,6 +168,68 @@ pub(crate) struct ModelTables<'a> {
 }
 
 impl<'a> ModelTables<'a> {
+    /// The chart of the record that states `surface`, and whether the surface
+    /// declares its normal against the cross product of its partials. A surface
+    /// over another one declares the normal of that one.
+    pub(super) fn declared_side(
+        &self,
+        mut surface: &str,
+    ) -> (Option<geometry::WrittenChart>, bool) {
+        let mut of_part = false;
+        for _ in 0..=self.procedural_surfaces.len() {
+            let solved = self
+                .surfaces
+                .get(surface)
+                .and_then(|surface| surface.geometry.solved())
+                .map(SolvedSurfaceGeometry::unplaced);
+            let definition = self
+                .procedural_surfaces
+                .get(surface)
+                .map(|procedural| procedural.definition());
+            let over = match definition {
+                Some(ProceduralSurfaceDefinition::Subset(subset)) => {
+                    of_part = true;
+                    Some(subset.support())
+                }
+                Some(
+                    ProceduralSurfaceDefinition::CurveBounded { support, .. }
+                    | ProceduralSurfaceDefinition::Replica {
+                        source: support, ..
+                    },
+                ) => Some(support),
+                Some(definition) => definition.uniform_offset().map(|(support, _)| support),
+                None => None,
+            };
+            if let Some(support) = over {
+                surface = support.as_str();
+                continue;
+            }
+            let stated = definition.is_some_and(|definition| {
+                will_emit_procedural_surface(solved, definition, &self.procedural_surfaces)
+                    && !matches!(
+                        definition,
+                        ProceduralSurfaceDefinition::DegenerateTorus { .. }
+                    )
+            });
+            let Some(solved) = solved.filter(|_| !stated) else {
+                break;
+            };
+            let chart = geometry::WrittenChart::of(solved).filter(|_| !of_part);
+            let reversed =
+                matches!(solved, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
+            return (chart, reversed);
+        }
+        (None, false)
+    }
+
+    /// Whether the record of the surface of `face`, as a member of a
+    /// `GEOMETRIC_SET`, has the normal of the face. The member states no sense.
+    pub(super) fn set_member_has_normal_of(&self, face: &Face) -> bool {
+        let (chart, reversed) = self.declared_side(face.surface.as_str());
+        let mirrored = chart.is_some_and(geometry::WrittenChart::reverses_normal);
+        (face.sense == Sense::Forward) == (reversed == mirrored)
+    }
+
     /// The heights and section start of the net that writes the elliptical
     /// cone `cone` exactly, over the faces that use it.
     ///
@@ -2138,7 +2200,8 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             }
             let reference = reference?;
             // An offset and a replica take the chart and the normal of the
-            // surface they are written over.
+            // surface they are written over. The parameters of a subset run as
+            // those of its record do.
             let written_over = match definition {
                 ProceduralSurfaceDefinition::Replica { source, .. } => Some(source),
                 _ => definition.uniform_offset().map(|(support, _)| support),
@@ -2148,6 +2211,13 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     s.surface_chart(source.as_str()),
                     s.surface_normal_reversed(source.as_str()),
                 ),
+                (None, ProceduralSurfaceDefinition::Subset(subset)) => {
+                    let support = subset.support().as_str();
+                    let mirrored = s
+                        .surface_chart(support)
+                        .is_some_and(geometry::WrittenChart::reverses_normal);
+                    (None, s.surface_normal_reversed(support) != mirrored)
+                }
                 (None, ProceduralSurfaceDefinition::DegenerateTorus { .. }) => {
                     let chart = solved.and_then(geometry::WrittenChart::of);
                     (
@@ -2214,7 +2284,8 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             let (procedural, surface) = s.resolve_approx_surface(surface_id)?;
             let reference = geometry::surface(s.emitter(), &surface)?;
             s.record_sampled_surface(procedural);
-            (reference, None, false)
+            let (_, reversed_normal) = s.tables().declared_side(surface_id);
+            (reference, None, reversed_normal)
         };
         Some((r, chart, reversed_normal))
     })();
