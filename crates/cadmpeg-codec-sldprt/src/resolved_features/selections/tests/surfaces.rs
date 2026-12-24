@@ -22,10 +22,10 @@ use crate::resolved_features::selections::counted_surface_component_path_at;
 use crate::resolved_features::selections::face_reference_plane_selection_candidates;
 use crate::resolved_features::selections::fillet_face_selection_candidates;
 use crate::resolved_features::selections::generated_surface_identities;
-use crate::resolved_features::selections::inline_surface_reference_at;
 use crate::resolved_features::selections::mirror_pattern_component_path_at;
 use crate::resolved_features::selections::operation_surface_selection_candidates;
 use crate::resolved_features::selections::planar_surface_selection_candidates;
+use crate::resolved_features::selections::surface_chain_at;
 use crate::resolved_features::selections::surface_reference_matches_at;
 use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
 use crate::test_support::carchive::declaration;
@@ -1058,7 +1058,7 @@ fn inline_surface_path_distinguishes_branch_and_selection_nodes() {
     payload.extend(signature(10, 2));
     payload.extend(7u32.to_le_bytes());
 
-    let path = inline_surface_reference_at(&payload, 4).expect("required invariant");
+    let path = surface_chain_at(&payload, 4).expect("required invariant");
     assert_eq!(path.len(), 2);
     assert_eq!(path[0].instance, Some(0x8157));
     assert_eq!(path[0].local_id, None);
@@ -1271,16 +1271,11 @@ fn a_selection_two_objects_claim_belongs_to_the_object_that_contains_it() {
 fn inline_surface_components_reject_vector_and_class_markers() {
     let mut mid_marker = COMPACT_EDGE_VECTOR_MARKER.to_vec();
     mid_marker.extend_from_slice(&[0x00, 0x00, 0x1d, 0x81, 0x00, 0x00, 0x1f, 0x81]);
-    assert!(
-        crate::resolved_features::selections::inline_surface_reference_at(&mid_marker, 8).is_none()
-    );
+    assert!(crate::resolved_features::selections::surface_chain_at(&mid_marker, 8).is_none());
 
     let mut shifted_class = vec![0x00];
     shifted_class.extend_from_slice(CLASS_MARKER);
     shifted_class.extend_from_slice(&[0x13, 0x00]);
     shifted_class.extend_from_slice(b"moSimpleSurfIdRep_c");
-    assert!(
-        crate::resolved_features::selections::inline_surface_reference_at(&shifted_class, 0)
-            .is_none()
-    );
+    assert!(crate::resolved_features::selections::surface_chain_at(&shifted_class, 0).is_none());
 }

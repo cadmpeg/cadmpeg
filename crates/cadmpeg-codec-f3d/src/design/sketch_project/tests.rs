@@ -8,7 +8,7 @@ use super::{
 use crate::design::constraints::project_sketch_constraints;
 use crate::design::dimensions::exact_atomic_constraint;
 use crate::design::dimensions::point_lies_on_sketch_geometry;
-use crate::design::geometry::point_on_sketch_entity;
+use crate::design::geometry::point_on_sketch_curve;
 use crate::design::geometry::sketch_entity_endpoints;
 use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
 use crate::design::sketches::SketchEntity;
@@ -611,9 +611,9 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     .unwrap()
     .expect("non-clamped NURBS endpoints");
     assert_eq!(endpoints, [Point2::new(1.0, 0.0), Point2::new(3.0, 2.0)]);
-    assert!(point_on_sketch_entity(
+    assert!(point_on_sketch_curve(
         Point2::new(2.0, 1.0),
-        nurbs,
+        &nurbs.geometry,
         EPS_CONTAINMENT_DISTANCE,
     ));
     assert!(point_lies_on_sketch_geometry(

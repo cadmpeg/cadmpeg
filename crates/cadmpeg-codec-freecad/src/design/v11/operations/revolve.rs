@@ -128,11 +128,14 @@ fn limit(angular: &ReadAngular, stating: &Stating<'_>, name: &str) -> Limit<Angl
         ReadAngular::ThroughAll => Limit::ThroughAll,
         ReadAngular::ToFirst => Limit::Next,
         ReadAngular::ToLast => Limit::Last,
-        ReadAngular::ToFace(selection) => Limit::ToGeometry {
-            target: stating.ordered_selection(selection),
-            offset: None,
-            extend: None,
-            far: None,
+        ReadAngular::ToFace(selection) => match stating.end_plane(selection) {
+            Some(plane) => Limit::ToPlane(plane),
+            None => Limit::ToGeometry {
+                target: stating.ordered_selection(selection),
+                offset: None,
+                extend: None,
+                far: None,
+            },
         },
     }
 }
