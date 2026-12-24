@@ -3139,8 +3139,22 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
         .collect();
+    // A quilt's next-surface chain can cross an active-datum row before returning to visible rows.
+    let active_datum_rows: Vec<SurfaceRow> = sections
+        .iter()
+        .filter(|section| section.section.name() == "ActDatums")
+        .flat_map(|section| {
+            let base = section.section.offset();
+            surface::rows(section.region)
+                .into_iter()
+                .map(move |mut row| {
+                    row.offset += base;
+                    row
+                })
+        })
+        .collect();
     let quilt_geometry_ids =
-        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows);
+        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows, &active_datum_rows);
     let (cross_rows_per_section, cross_section_surface_rows) =
         cross_section_surface_rows_per_section(sections, &mut local_work_cap_losses);
     let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(

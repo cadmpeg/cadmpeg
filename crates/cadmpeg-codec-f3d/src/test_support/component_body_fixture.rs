@@ -123,6 +123,8 @@ pub(crate) struct BodyConsumer<'a> {
     /// Further browser nodes, each a hidden flag and a body entity, that the
     /// same selection names.
     pub(crate) others: &'a [(u8, u64)],
+    /// The selection and the browser nodes write inline-typed references.
+    pub(crate) typed_references: bool,
     /// The browser nodes of the consumed-body run of the scope; `None` writes
     /// no body runs.
     pub(crate) consumed_run: Option<&'a [u32]>,
@@ -144,6 +146,7 @@ impl<'a> BodyConsumer<'a> {
             scope_version: 1,
             extrude_operation: None,
             others: &[],
+            typed_references: false,
             consumed_run: None,
             listed: false,
         }
@@ -170,11 +173,17 @@ pub(crate) fn history_only_pairs_with_consumer(
     const NODE: u32 = BODY_CONSUMER_NODE;
     const SCOPE: u32 = BODY_CONSUMER_SCOPE;
     const SELECTION: u32 = 720;
-    fn local(bulk: &mut Vec<u8>, target: u64) {
+    let typed = consumer.is_some_and(|consumer| consumer.typed_references);
+    let local = |bulk: &mut Vec<u8>, target: u64, guid: &str| {
         bulk.push(1);
         bulk.extend_from_slice(&target.to_le_bytes());
+        if typed {
+            lp_ascii(bulk, guid);
+        }
         bulk.extend_from_slice(&[0, 0]);
-    }
+    };
+    let node_guid = crate::records::presentation::BROWSER_NODE_TYPE_GUID;
+    let body_guid = crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
     let mut bulk = Vec::new();
     let mut records = Vec::new();
     records.push((900, u64_from_index(bulk.len())));
@@ -217,8 +226,8 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.extend_from_slice(&[0; 10]);
         super::lp_utf16(&mut bulk, "11111111-2222-8333-A444-000000000700");
         bulk.extend_from_slice(&[consumer.hidden, consumer.flag]);
-        local(&mut bulk, consumer.entity);
-        local(&mut bulk, u64::from(SCOPE));
+        local(&mut bulk, consumer.entity, body_guid);
+        local(&mut bulk, u64::from(SCOPE), consumer.scope_type_guid);
         for (record, (hidden, entity)) in (NODE + 1..).zip(consumer.others) {
             nodes.push(u64::from(record));
             records.push((u64::from(record), u64_from_index(bulk.len())));
@@ -226,8 +235,8 @@ pub(crate) fn history_only_pairs_with_consumer(
             bulk.extend_from_slice(&[0; 10]);
             super::lp_utf16(&mut bulk, &format!("11111111-2222-8333-A444-{record:012}"));
             bulk.extend_from_slice(&[*hidden, 1]);
-            local(&mut bulk, *entity);
-            local(&mut bulk, u64::from(SCOPE));
+            local(&mut bulk, *entity, body_guid);
+            local(&mut bulk, u64::from(SCOPE), consumer.scope_type_guid);
         }
     }
     let entities = pairs
@@ -366,13 +375,14 @@ pub(crate) fn history_only_pairs_with_consumer(
             bulk.extend_from_slice(&0_u32.to_le_bytes());
             bulk.extend_from_slice(&u32::try_from(run.len()).unwrap().to_le_bytes());
             for node in run {
-                local(&mut bulk, u64::from(*node));
+                local(&mut bulk, u64::from(*node), node_guid);
             }
             bulk.extend_from_slice(&0_u32.to_le_bytes());
             super::lp_utf16(&mut bulk, "00000000-0000-0000-0000-000000000000");
-            bulk.extend_from_slice(&[0; 3]);
+            let table_gap: &[u8] = if typed { &[0] } else { &[0; 3] };
+            bulk.extend_from_slice(table_gap);
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            local(&mut bulk, u64::from(NODE));
+            local(&mut bulk, u64::from(NODE), node_guid);
         }
         types.push((
             consumer.scope_type_guid,
@@ -393,7 +403,11 @@ pub(crate) fn history_only_pairs_with_consumer(
         indexed_header(&mut bulk, class, SELECTION);
         bulk.extend_from_slice(&[0; 10]);
         bulk.extend_from_slice(&0_u32.to_le_bytes());
-        local(&mut bulk, u64::from(SELECTION) + 3);
+        local(
+            &mut bulk,
+            u64::from(SELECTION) + 3,
+            "7ACC0000-0000-4000-8000-000000000003",
+        );
         bulk.extend_from_slice(&1_u32.to_le_bytes());
         super::lp_utf16(&mut bulk, "11111111-2222-3333-4444-555555555555");
         super::lp_utf16(&mut bulk, "66666666-7777-8888-9999-AAAAAAAAAAAA");
@@ -402,11 +416,11 @@ pub(crate) fn history_only_pairs_with_consumer(
             bulk.extend_from_slice(&word.to_le_bytes());
         }
         for record in NODE..NODE + named {
-            local(&mut bulk, u64::from(record));
+            local(&mut bulk, u64::from(record), node_guid);
         }
         bulk.extend_from_slice(&9_u32.to_le_bytes());
         if let Some(owner) = consumer.selection_owner {
-            local(&mut bulk, u64::from(owner));
+            local(&mut bulk, u64::from(owner), consumer.scope_type_guid);
         }
         if consumer.listed {
             super::timeline_fixture::append_timeline(
