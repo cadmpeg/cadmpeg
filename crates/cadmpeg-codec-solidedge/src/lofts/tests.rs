@@ -382,3 +382,110 @@ fn operands_without_an_end_marker_leave_the_loft_unresolved() {
     ));
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
+
+fn edge_proxy_bytes(with_edge: bool) -> Vec<u8> {
+    let mut proxy = vec![0_u8; 64];
+    if with_edge {
+        proxy.extend_from_slice(&[0x74, 0x0c, 0x54, 0x25, 0x15, 0x3a]);
+        proxy.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
+        proxy.push(3);
+        for v in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0] {
+            proxy.extend_from_slice(&v.to_le_bytes());
+        }
+        proxy.extend_from_slice(&0.0_f64.to_le_bytes());
+        proxy.extend_from_slice(&0.02_f64.to_le_bytes());
+    }
+    proxy
+}
+
+fn loft_cutout_or_proxy(function: &str, proxy_at: Option<(usize, bool)>) -> DecodeResult {
+    use crate::test_support::{
+        feature_with_groups, part_body, profile_group, slot_object, Object, Slot, EXTENT_CLASSES,
+    };
+    let mut body = part_body(function);
+    let end = body.len();
+    body.resize(end + 492, 0);
+    body[end + 60..end + 64].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
+    body[end + 64..end + 68].copy_from_slice(&2_u32.to_le_bytes());
+    body[end + 68..end + 72].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+    let mut extra = Vec::new();
+    for (index, height) in [0.0_f64, 0.020].into_iter().enumerate() {
+        let at = end + 72 + 20 * index;
+        if let Some((slot_index, with_edge)) = proxy_at.filter(|(s, _)| *s == index) {
+            let pid = 310 + u32::try_from(slot_index).unwrap();
+            body[at..at + 4].copy_from_slice(&pid.to_le_bytes());
+            extra.push(Object {
+                id: pid,
+                form: 18,
+                flags: 0,
+                body: edge_proxy_bytes(with_edge),
+            });
+        } else {
+            let set = LOFT_SET + 10 * u32::try_from(index).unwrap();
+            body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+            extra.extend(profile_group(
+                set,
+                &frame(height),
+                1,
+                500 + 10 * u32::try_from(index).unwrap(),
+                &circle(0.0, 0.005),
+            ));
+        }
+    }
+    let guide_count = end + 440 + 40;
+    for (off, word) in [
+        (guide_count - 4, 0x8000_0010_u32),
+        (guide_count, 0),
+        (guide_count + 4, 0x8000_0000),
+    ] {
+        body[off..off + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    for (idx, off) in [140 + 40, 224 + 40].into_iter().enumerate() {
+        let id = 400 + u32::try_from(idx).unwrap();
+        body[end + off..end + off + 4].copy_from_slice(&id.to_le_bytes());
+        extra.push(slot_object(id, Slot::Double(44.0)).unwrap());
+    }
+    decode(feature_with_groups(body, extra, &EXTENT_CLASSES))
+}
+
+#[test]
+fn lofted_cutout_uses_cut_boolean_and_reports_assumed_loss() {
+    let result = loft_cutout_or_proxy("JMLoftedCutoutFunction", None);
+    let loft = loft(&result);
+    assert!(matches!(
+        loft.output.boolean,
+        Some(Boolean::Apply {
+            op: cadmpeg_ir::design::options::BooleanOp::Cut,
+            ..
+        })
+    ));
+    assert!(codes(&result).contains(
+        &crate::loss::SolidEdgeLossCode::FeatureLoftCutoutAssumed
+            .note("")
+            .code
+            .local_code()
+            .to_owned()
+    ));
+}
+
+#[test]
+fn loft_accepts_edge_proxy_at_either_section_and_refuses_empty_proxy() {
+    for index in [0, 1] {
+        let result = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((index, true)));
+        let loft = loft(&result);
+        assert_eq!(loft.sections.len(), 2);
+        assert!(codes(&result).contains(
+            &crate::loss::SolidEdgeLossCode::FeatureLoftProxySectionAssumed
+                .note("")
+                .code
+                .local_code()
+                .to_owned()
+        ));
+        let refused = loft_cutout_or_proxy("JMLoftedProtrusionFunction", Some((index, false)));
+        assert!(matches!(
+            operation(&refused),
+            FeatureOperation::Unresolved { .. }
+        ));
+        assert!(codes(&refused).contains(&"feature.extent-unread".to_owned()));
+    }
+}
