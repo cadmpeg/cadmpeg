@@ -1625,6 +1625,31 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     let mut plane = vec![0_u8; 61 - 8];
     put_reals(&mut plane, 13, &[0.02, 0.0, 0.0]);
     put_reals(&mut plane, 37, &[1.0, 0.0, 0.0]);
+    let fast_mirror_carrier = |plane_id: u32, seeds: Option<&[u32]>| {
+        let mut body = part_body_with_profile("JMFastMirrorFunction", 68, plane_id);
+        let name_end = body.len() - 68 - 4;
+        if let Some(seeds) = seeds {
+            let hdr_at = name_end + 88;
+            let needed = name_end + 100 + seeds.len() * 20;
+            if body.len() < needed {
+                body.resize(needed, 0);
+            }
+            body[hdr_at..hdr_at + 4].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
+            body[hdr_at + 4..hdr_at + 8]
+                .copy_from_slice(&u32::try_from(seeds.len()).unwrap().to_le_bytes());
+            let mark = if seeds.is_empty() {
+                0x10_u32
+            } else {
+                0x8000_0000_u32
+            };
+            body[hdr_at + 8..hdr_at + 12].copy_from_slice(&mark.to_le_bytes());
+            for (idx, &seed) in seeds.iter().enumerate() {
+                let at = name_end + 100 + idx * 20;
+                body[at..at + 4].copy_from_slice(&seed.to_le_bytes());
+            }
+        }
+        body
+    };
     let fast_mirror_objects = vec![
         Object {
             id: 10,
@@ -1642,7 +1667,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
             id: 12,
             form: 1,
             flags: 0,
-            body: part_body_with_profile("JMFastMirrorFunction", 68, 20),
+            body: fast_mirror_carrier(20, Some(&[10])),
         },
         Object {
             id: 20,
@@ -1668,6 +1693,95 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     );
     assert_eq!(links.get(99), None);
 
+    // Multi-seed, empty-list, and single-seed-mismatch JMFastMirrorFunction carriers.
+    let listed_triple = [
+        Listed {
+            object: 9,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+    ];
+    let seed9_name = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: feature_id(9),
+        role: None,
+        generator: None,
+        index: None,
+    };
+    for (carrier_seeds, expected) in [
+        (
+            Some(&[9_u32][..]),
+            ProducerLink::Instance {
+                group: feature_id(11),
+                instance: InstanceIndex(vec![1]),
+                of: Box::new(seed9_name),
+            },
+        ),
+        (
+            Some(&[9_u32, 10][..]),
+            ProducerLink::GroupFeature {
+                group: feature_id(11),
+            },
+        ),
+        (
+            Some(&[][..]),
+            ProducerLink::GroupFeature {
+                group: feature_id(11),
+            },
+        ),
+        (
+            None,
+            ProducerLink::GroupFeature {
+                group: feature_id(11),
+            },
+        ),
+    ] {
+        let objs = vec![
+            Object {
+                id: 9,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 10,
+                form: 1,
+                flags: 0,
+                body: part_body("JMProtrusionFunction"),
+            },
+            Object {
+                id: 11,
+                form: 2,
+                flags: 0,
+                body: dummy_wrapper_body("Occ1", 12, 10),
+            },
+            Object {
+                id: 12,
+                form: 1,
+                flags: 0,
+                body: fast_mirror_carrier(20, carrier_seeds),
+            },
+            Object {
+                id: 20,
+                form: 0,
+                flags: 0,
+                body: plane.clone(),
+            },
+        ];
+        let links = project_links(&classes, &objs, &listed_triple);
+        assert_eq!(links.get(12), Some(&expected), "{carrier_seeds:?}");
+    }
+
     let mirror_body = |seeds: &[u32], copies: u32| {
         let mut group = vec![0_u8; 341 - 8];
         let shift = 4 * seeds.len();
@@ -1685,8 +1799,30 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
         put_words(&mut group, 325 + shift, &[20]);
         group
     };
-    let mut copy_list = vec![0_u8; 164 + 37 - 8];
-    put_words(&mut copy_list, 58 + 22, &[30]);
+    let mirror_copy_list = |entries: &[(u32, u32)]| {
+        let mut object = vec![0_u8; 48];
+        object[32..36].copy_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+        for word in [36, 40, 44] {
+            object[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
+        }
+        for (index, &(seed_id, _)) in entries.iter().enumerate() {
+            counted(&mut object, format!("OccFor{seed_id}\0").as_bytes());
+            object.extend_from_slice(&1_u32.to_le_bytes());
+            if index + 1 < entries.len() {
+                object.extend_from_slice(&1_u32.to_le_bytes());
+            }
+        }
+        object.push(3);
+        object.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+        object.resize(object.len() + entries.len().div_ceil(8), 0);
+        for &(_, copy_id) in entries {
+            object.extend_from_slice(&copy_id.to_le_bytes());
+            object.push(4);
+            object.push(0);
+        }
+        object
+    };
+    let copy_list = mirror_copy_list(&[(10, 30)]);
     let listed_nested = [
         Listed {
             object: 10,
@@ -1706,8 +1842,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     ];
     for (copy_fn, expect_instance) in [("JMProtrusionFunction", true), ("JMCutoutFunction", false)]
     {
-        let mut second_copy_list = vec![0_u8; 164 + 37 - 8];
-        put_words(&mut second_copy_list, 58 + 22, &[31]);
+        let second_copy_list = mirror_copy_list(&[(30, 31)]);
         let objects = vec![
             Object {
                 id: 10,
@@ -1808,6 +1943,42 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
         }
         assert_eq!(links.get(99), None);
     }
+
+    // Mismatched OccFor<seed_id> entry refuses to link the mirror copy list.
+    let bad_objects = vec![
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 11,
+            form: 2,
+            flags: 0,
+            body: mirror_body(&[10], 15),
+        },
+        Object {
+            id: 15,
+            form: 2,
+            flags: 0,
+            body: mirror_copy_list(&[(999, 30)]),
+        },
+        Object {
+            id: 20,
+            form: 0,
+            flags: 0,
+            body: plane.clone(),
+        },
+        Object {
+            id: 30,
+            form: 1,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+    ];
+    let bad_links = project_links(&classes, &bad_objects, &listed_pair);
+    assert_eq!(bad_links.get(30), None);
 }
 
 #[test]

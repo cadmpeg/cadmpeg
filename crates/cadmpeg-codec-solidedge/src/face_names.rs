@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::container::{Container, Rollback};
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
     InstanceIndex, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
@@ -509,12 +509,32 @@ pub(crate) enum ProducerLink {
     },
 }
 
-/// Non-timeline carrier and copy object links collected from `CLSID_JMGroup`
-/// features during `features::project`.
+impl ProducerLink {
+    pub(crate) fn to_topo_name(&self, blend_features: &BTreeSet<FeatureId>) -> TopoName {
+        match self {
+            Self::GroupFeature { group } => {
+                face_topo_name(group.clone(), blend_features.contains(group))
+            }
+            Self::Instance {
+                group,
+                instance,
+                of,
+            } => TopoName::Instance {
+                feature: group.clone(),
+                instance: instance.clone(),
+                of: of.clone(),
+            },
+        }
+    }
+}
+
+/// Non-timeline carrier, copy, and face-set object links collected during
+/// `features::project`.
 #[derive(Debug, Default)]
 pub(crate) struct ProducerLinks {
     by_cid: BTreeMap<u32, ProducerLink>,
     conflicts: BTreeSet<u32>,
+    face_sets: BTreeSet<u32>,
 }
 
 impl ProducerLinks {
@@ -536,6 +556,14 @@ impl ProducerLinks {
 
     pub(crate) fn get(&self, cid: u32) -> Option<&ProducerLink> {
         self.by_cid.get(&cid)
+    }
+
+    pub(crate) fn insert_face_set(&mut self, cid: u32) {
+        self.face_sets.insert(cid);
+    }
+
+    pub(crate) fn is_face_set(&self, cid: u32) -> bool {
+        self.face_sets.contains(&cid)
     }
 }
 
@@ -607,30 +635,35 @@ struct AmbiguityIndex {
     face_body: BTreeMap<FaceId, BodyId>,
 }
 
+fn build_face_body_map(ir: &CadIr) -> BTreeMap<FaceId, BodyId> {
+    let region_body: FastMap<&RegionId, &BodyId> = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|r| (&r.id, &r.body))
+        .collect();
+    let shell_body: FastMap<&ShellId, &BodyId> = ir
+        .geometry
+        .shells
+        .iter()
+        .filter_map(|s| Some((&s.id, *region_body.get(&s.region)?)))
+        .collect();
+    let mut face_body = BTreeMap::new();
+    for face in &ir.geometry.faces {
+        if let Some(&body) = shell_body.get(&face.shell) {
+            face_body.insert(face.id.clone(), body.clone());
+        }
+    }
+    face_body
+}
+
 impl AmbiguityIndex {
     fn build(ir: &CadIr, face_topo: &BTreeMap<FaceId, TopoName>) -> Self {
         let mut face_counts = BTreeMap::new();
         for name in face_topo.values() {
             *face_counts.entry(name.clone()).or_default() += 1;
         }
-        let region_body: FastMap<&RegionId, &BodyId> = ir
-            .geometry
-            .regions
-            .iter()
-            .map(|r| (&r.id, &r.body))
-            .collect();
-        let shell_body: FastMap<&ShellId, &BodyId> = ir
-            .geometry
-            .shells
-            .iter()
-            .filter_map(|s| Some((&s.id, *region_body.get(&s.region)?)))
-            .collect();
-        let mut face_body = BTreeMap::new();
-        for face in &ir.geometry.faces {
-            if let Some(&body) = shell_body.get(&face.shell) {
-                face_body.insert(face.id.clone(), body.clone());
-            }
-        }
+        let face_body = build_face_body_map(ir);
         let loop_face: FastMap<&LoopId, &FaceId> = ir
             .geometry
             .loops
@@ -933,6 +966,43 @@ fn for_each_named_pick<O: MemberOrder>(
     }
 }
 
+/// The sole `StoredOrigin::Base` owner of a body when the ordered timeline is
+/// built to its end and holds only one feature that can change a body.
+pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> {
+    let at_end = ir.design.containers.iter().any(|container| {
+        matches!(
+            container,
+            Container::Ordered {
+                rollback: Some(Rollback::End),
+                ..
+            }
+        )
+    });
+    if !at_end {
+        return None;
+    }
+    let mut changing = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| !feature.definition.operation.cannot_change_state());
+    let (Some(sole), None) = (changing.next(), changing.next()) else {
+        return None;
+    };
+    let FeatureOperation::Stored {
+        bodies: Some(bodies),
+        origin: StoredOrigin::Base {},
+        ..
+    } = &sole.definition.operation
+    else {
+        return None;
+    };
+    match bodies.as_slice() {
+        [body] => Some((body.clone(), sole.id.clone())),
+        _ => None,
+    }
+}
+
 /// Resolve one `SolidEdge/MNKR_ATTR_CID` value to its structured `TopoName`
 /// when every referenced feature lies in the ordered timeline before `cutoff`.
 fn producer_topo_name(
@@ -940,6 +1010,8 @@ fn producer_topo_name(
     links: &ProducerLinks,
     feature_order: &BTreeMap<FeatureId, usize>,
     blend_features: &BTreeSet<FeatureId>,
+    stored_owner: Option<&(BodyId, FeatureId)>,
+    face_body: Option<&BodyId>,
     cutoff: usize,
 ) -> Option<TopoName> {
     let within_cutoff = |name: &TopoName| {
@@ -951,19 +1023,13 @@ fn producer_topo_name(
     if let Some(&pos) = feature_order.get(&fid) {
         return (pos < cutoff).then(|| face_topo_name(fid.clone(), blend_features.contains(&fid)));
     }
-    let name = match links.get(cid)? {
-        ProducerLink::GroupFeature { group } => {
-            face_topo_name(group.clone(), blend_features.contains(group))
+    let name = match links.get(cid) {
+        Some(link) => link.to_topo_name(blend_features),
+        None if links.is_face_set(cid) => {
+            let (owned_body, owner_fid) = stored_owner?;
+            (face_body == Some(owned_body)).then(|| face_topo_name(owner_fid.clone(), false))?
         }
-        ProducerLink::Instance {
-            group,
-            instance,
-            of,
-        } => TopoName::Instance {
-            feature: group.clone(),
-            instance: instance.clone(),
-            of: of.clone(),
-        },
+        None => return None,
     };
     within_cutoff(&name).then_some(name)
 }
@@ -985,6 +1051,8 @@ pub(crate) fn project(
         .filter(|feature| is_blend_operation(&feature.definition.operation))
         .map(|feature| feature.id.clone())
         .collect();
+    let stored_owner = sole_stored_body_owner(ir);
+    let face_body = stored_owner.as_ref().map(|_| build_face_body_map(ir));
 
     let surviving_faces: BTreeSet<FaceId> = ir
         .geometry
@@ -1025,6 +1093,8 @@ pub(crate) fn project(
                     links,
                     &feature_order,
                     &blend_features,
+                    stored_owner.as_ref(),
+                    face_body.as_ref().and_then(|map| map.get(face_id)),
                     cutoff,
                 )?);
             }

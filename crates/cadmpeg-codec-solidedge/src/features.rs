@@ -1512,8 +1512,9 @@ fn expand_hole_groups(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     mut last: u32,
+    mut built: Option<usize>,
     mut listed: Vec<Listed>,
-) -> (u32, Vec<Listed>) {
+) -> (u32, Option<usize>, Vec<Listed>) {
     let mut listed_ids: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
     let mut chain: BTreeSet<u32> = listed_ids.clone();
     for entry in &listed {
@@ -1536,8 +1537,9 @@ fn expand_hole_groups(
     let mut expanded_members: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     loop {
         let mut changed = false;
+        let built_at_pass = built;
         let mut next = Vec::with_capacity(listed.len());
-        for entry in listed {
+        for (orig_idx, entry) in listed.into_iter().enumerate() {
             if entry.kind != Kind::Group {
                 next.push(entry);
                 continue;
@@ -1572,6 +1574,11 @@ fn expand_hole_groups(
             changed = true;
             if last == entry.object {
                 last = *hole_ids.last().unwrap_or(&entry.object);
+            }
+            if let (Some(limit), Some(current)) = (built_at_pass, built.as_mut()) {
+                if orig_idx < limit {
+                    *current = current.saturating_add(hole_ids.len());
+                }
             }
             listed_ids.extend(hole_ids.iter().copied());
             chain.extend(hole_ids.iter().copied());
@@ -1621,7 +1628,7 @@ fn expand_hole_groups(
             }
         }
     }
-    (last, listed)
+    (last, built, listed)
 }
 
 /// Read the feature order of the document and state it as one timeline on
@@ -1713,8 +1720,9 @@ pub(crate) fn project<'a>(
                      the feature order is transferred"
                 )));
             }
-            let (last, listed) = expand_hole_groups(&cluster, &types, last, listed);
-            (last, listed, sections.apart, sections.built)
+            let (last, built, listed) =
+                expand_hole_groups(&cluster, &types, last, sections.built, listed);
+            (last, listed, sections.apart, built)
         }
         Navigator::Absent => {
             assembly_copies(&cluster, &types, definition, ir, losses);
@@ -1884,7 +1892,14 @@ pub(crate) fn project<'a>(
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
     crate::coord_system::project(&cluster, &types, &listed, ir, losses);
     crate::scale::project(&cluster, &types, &listed, &stored.keys, ir, losses);
-    let producer_links = crate::patterns::project(&cluster, &types, &listed, ir, losses);
+    let mut producer_links = crate::patterns::project(&cluster, &types, &listed, ir, losses);
+    if targets_at_end && crate::face_names::sole_stored_body_owner(ir).is_some() {
+        for object in cluster.objects() {
+            if types.class_name(object.form, object.flags) == Some("CLSID_JFaceSet") {
+                producer_links.insert_face_set(object.id);
+            }
+        }
+    }
     crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
     if targets_at_end {
         let one_design_body = match design_entries {

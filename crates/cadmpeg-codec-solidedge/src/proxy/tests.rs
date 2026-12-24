@@ -905,6 +905,18 @@ fn dressup_edge_selection_emits_g1_rule_for_smooth_edge_seq_and_keeps_others_nam
         .iter()
         .all(|pick| pick.native.is_none() && pick.witness.is_some()));
 
+    let one_edge = framed_edge_proxy(
+        false,
+        &wrap_selector(b"SEGetSmoothEdgeSeq\0", &m0),
+        1,
+        &proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..],
+    );
+    let first_class_at = super::geometry_at(&one_edge)
+        .unwrap()
+        .checked_sub(super::GEOMETRY_CLASS_BYTES)
+        .unwrap();
+    assert!(super::monikers::smooth_edge_seq_monikers(&one_edge, first_class_at, 1).is_none());
+
     let mut bad_flags = wrap_selector(b"SEGetSmoothEdgeSeq\0", &m0);
     let flag_pos = 4 + 4 + b"SEGetSmoothEdgeSeq\0".len();
     bad_flags[flag_pos] = 0x00;

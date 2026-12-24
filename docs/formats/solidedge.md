@@ -2020,10 +2020,14 @@ counter-clockwise frame convention.
 A `JMFastPatternFunction` or `JMBodyPatternFunction` carrier part names no
 per-copy instance identifier or seed face in the face attributes, so faces
 referencing that carrier link to `TopoName::Generated` for the group feature.
-A `JMFastMirrorFunction` carrier part names one mirrored copy, so faces
-referencing it link to `TopoName::Instance` with index `[1]` over the seed
-feature or copy name when the seed resolves to a solid or group feature, and
-otherwise to `TopoName::Generated` for the mirror feature.
+A `JMFastMirrorFunction` carrier part stores a variable-length seed list
+after the end of its function name (header `0x80000010`, `u32` seed count,
+`0x80000000`, then `count` entries at stride 20 starting 100 bytes after the
+name end, with the `u32` seed identifier first in each entry). When that list
+holds exactly one seed and it resolves to a solid or group feature, faces
+referencing the carrier link to `TopoName::Instance` with index `[1]` over that
+seed; when the list is absent, empty, or names several seeds, faces link to
+`TopoName::Generated` for the mirror feature instead.
 
 All values are in profile coordinates, metres and radians.
 
@@ -2044,7 +2048,9 @@ A fast-mirror group is a `JMGroupDummyFastPatternFunction` wrapper group
 without that name storing its `JMFastMirrorFunction` part identifier at object
 offset 106 and its seed feature identifier at offset 337. The part stores the
 `ReferencePlaneObject` identifier 68 bytes after the end of its function name,
-including its zero byte. For a wrapper group, the decoder reads the seed and
+including its zero byte. When the carrier seed list (§8.1) names a single seed,
+the decoder reads that seed in preference to the wrapper slot. For a wrapper
+group, the decoder reads the seed and
 plane directly with no loss. For a group without the wrapper name, the reader
 assumes these operands state one mirror of the seed and reports
 `feature.mirror-layout-assumed`. An unread seed or plane slot leaves the group
@@ -2052,12 +2058,14 @@ unresolved. A wrapper group whose reference triples do not read leaves the
 group unresolved instead of falling back to fixed offsets.
 
 The copy list is a `CLSID_JMGroup` object that the navigator does not list. It
-names `c` `CLSID_JMPart` objects, one for each seed. Each part is the copy of
-one seed that the mirror made, has the function of that seed, and is not in
-the navigator. The offsets of the copy identifiers are not fixed. The reader
-takes each `u32` of the object that names an unlisted `CLSID_JMPart` as a copy
-identifier. When the number of different copies is not `c`, the copy list does
-not read.
+follows the result-group grammar of §8.3: the `u32` count `c` at offset 40,
+the header words `[1, 1, 1]` at offset 44, `c` counted ASCII entry names
+`OccFor<seed_id>\0` separated by `[1, 1]` words (ending with `[1, 1]` or `[1]`
+as in §8.3), and a form-3 list of `c` unlisted `CLSID_JMPart` objects. Each
+part is the copy of the seed named by its `OccFor<seed_id>\0` entry, has the
+function of that seed, and matches the seed list in order. When the header,
+entry names, or part count do not match, or the paired seed and copy functions
+disagree, the copy-list face links are not inferred.
 
 A seed of a mirror or smart pattern must name a listed feature or a copy that
 an earlier listed mirror or smart pattern made (§8.3). A copy stands for the
@@ -3211,7 +3219,11 @@ persistent topology names and producing features:
 - `SolidEdge/MNKR_ATTR_CID` on a `FACE` stores a single-element `INT_VALUES`
   PSM object identifier of a producing feature, a `CLSID_JMPart` member of a
   `CLSID_JMGroup`, or a `CLSID_JFaceSet` object owned by `CLSID_JFaceSetOwner`.
-  A merged face carries one attribute per contributing identifier.
+  A merged face carries one attribute per contributing identifier. When the
+  ordered timeline is built to its end and holds a single body-changing feature
+  that is a base stored body with an established body owner, `CLSID_JFaceSet`
+  attributes on faces of that body link to `TopoName::Generated` for that
+  feature; faces carrying any other unresolved identifier remain unlinked.
 - `SDL/TYSA_BLEND_ID` on a `PLANE`, `CONE`, or `B_SURFACE` surface node stores
   a six-character `CHAR_VALUES` marker (such as `BAOAAB`, `BAAAAB`, `EAAAAB`,
   `BAMAAB`, `EAOAAB`, `GAOAAB`, `HAOAAB`, `IAAAAB`, or `IAOAIB`) and a

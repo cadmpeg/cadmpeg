@@ -933,3 +933,116 @@ fn rule_seed_edge_monikers_resolve_to_bounded_names_and_keep_resolved_witnesses(
     assert_eq!(resolved.as_ref().unwrap().as_slice(), &[witness_pick]);
     assert!(losses.is_empty());
 }
+
+#[test]
+fn sole_stored_body_links_face_set_cids_and_keeps_other_cids_unlinked() {
+    use cadmpeg_ir::design::feature::StoredOrigin;
+    use cadmpeg_ir::ids::BodyId;
+    use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
+
+    let g0 = "33445566-7788-99aa-bbcc-ddeeff001122";
+    let mut names = BodyNames::default();
+    for (stream, cids) in [(0_u32, &[5001_u32][..]), (1, &[5001, 6001]), (2, &[5001])] {
+        let raw = partition_with_face_attrs(g0, None, (0, stream + 1), cids);
+        let records = PrimaryRecords::read(&raw).unwrap().unwrap();
+        names.extend(read_partition(&records, stream, true));
+    }
+    let mut links = ProducerLinks::default();
+    links.insert_face_set(5001);
+
+    let body0 = BodyId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "body"),
+        0,
+    );
+    let body1 = BodyId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "body"),
+        1,
+    );
+    let stored_feat = feature(
+        101,
+        FeatureOperation::Stored {
+            bodies: Some(vec![body0.clone()]),
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: std::collections::BTreeMap::new(),
+        },
+    );
+    let mut ir = bare_ir(&[4], vec![stored_feat], Rollback::End);
+    ir.geometry.bodies.push(Body {
+        id: body0.clone(),
+        kind: BodyKind::Solid,
+        name: None,
+        color: None,
+        transform: None,
+        visible: None,
+        unstated: None,
+    });
+    ir.geometry.bodies.push(Body {
+        id: body1.clone(),
+        kind: BodyKind::Solid,
+        name: None,
+        color: None,
+        transform: None,
+        visible: None,
+        unstated: None,
+    });
+    ir.geometry.regions.push(Region::new(
+        brep::region_id(0, 1),
+        body0,
+        vec![brep::shell_id(0, 3)],
+    ));
+    ir.geometry.regions.push(Region::new(
+        brep::region_id(2, 1),
+        body1,
+        vec![brep::shell_id(2, 3)],
+    ));
+    ir.geometry.shells.push(Shell {
+        id: brep::shell_id(0, 3),
+        region: brep::region_id(0, 1),
+        members: Vec::new(),
+        unstated: None,
+    });
+    ir.geometry.shells.push(Shell {
+        id: brep::shell_id(2, 3),
+        region: brep::region_id(2, 1),
+        members: Vec::new(),
+        unstated: None,
+    });
+    ir.geometry.faces.clear();
+    for (stream, shell_stream) in [(0_u32, 0_u32), (1, 0), (2, 2)] {
+        ir.geometry.faces.push(Face {
+            id: brep::face_id(stream, 4),
+            shell: brep::shell_id(shell_stream, 3),
+            surface: brep::surface_id(stream, 5),
+            sense: Sense::Forward,
+            loops: FaceLoops::Unspecified { loops: Vec::new() },
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+    }
+    let mut losses = Vec::new();
+    project(&names, &links, &mut ir, &mut losses);
+    let name_of = |stream: u32| {
+        ir.design
+            .names
+            .entries()
+            .get(&EntityRef::Face(brep::face_id(stream, 4)))
+            .and_then(|entry| entry.name.clone())
+    };
+    assert_eq!(
+        name_of(0),
+        Some(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: feature_id(101),
+            role: None,
+            generator: None,
+            index: None,
+        })
+    );
+    assert_eq!(name_of(1), None);
+    assert_eq!(name_of(2), None);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.starts_with("2 surviving face(s)"));
+}

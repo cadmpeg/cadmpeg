@@ -391,7 +391,7 @@ pub(crate) fn smooth_edge_seq_monikers(
     stated: usize,
 ) -> Option<Vec<&[u8]>> {
     let leaves = walk_header(bytes, first_class_at, stated)?;
-    if leaves.is_empty() {
+    if leaves.is_empty() || leaves.len() == stated {
         return None;
     }
     let mut out = Vec::with_capacity(leaves.len());
