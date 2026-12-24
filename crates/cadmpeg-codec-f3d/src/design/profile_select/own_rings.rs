@@ -6,6 +6,7 @@ use super::{
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
+use crate::design::geometry::counted_incidence::named_pieces;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
@@ -17,6 +18,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::{BTreeSet, HashSet};
+use std::ops::Deref;
 
 /// The curves of one stored loop, each with its traversal and its piece
 /// ordinal and piece count.
@@ -277,7 +279,55 @@ fn resolve(
 
 /// The area that `rings` enclose, the exterior ring first. `None` when their
 /// curves do not close them with the stored pieces.
+///
+/// With [`Coincident::Refused`] the area is one face of the curves of the
+/// rings. Else it can also hold pieces of these curves that no entry names.
 pub(super) fn region(
+    rings: &[Ring],
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
+) -> Result<Option<SketchProfileRegion>, CodecError> {
+    let face = region_of_one_face(rings, sketch, resolution, coincident)?;
+    if face.is_some() || matches!(coincident, Coincident::Refused) {
+        return Ok(face);
+    }
+    region_of_named_pieces(rings, sketch, resolution)
+}
+
+/// The area inside the loops that the named pieces of `rings` make.
+fn region_of_named_pieces(
+    rings: &[Ring],
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<SketchProfileRegion>, CodecError> {
+    let ScopedExtrudeProfileResolution {
+        entities,
+        linear_tolerance: tolerance,
+        profile_work: work,
+        ctx,
+        ..
+    } = resolution;
+    let Some(traced) = named_pieces::loops_of_rings(rings, sketch, entities, tolerance, work, ctx)?
+    else {
+        return Ok(None);
+    };
+    let Some(region) = trimmed_region(
+        &traced.outer,
+        traced.holes.iter().map(Deref::deref),
+        sketch,
+        resolution,
+    ) else {
+        return Ok(None);
+    };
+    if traced.coincident {
+        work.note_coincident_direction_assumed();
+    }
+    Ok(Some(region))
+}
+
+/// The area that the curves of `rings` bound as one face of their arrangement.
+fn region_of_one_face(
     rings: &[Ring],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -324,29 +374,37 @@ pub(super) fn region(
     else {
         return Ok(None);
     };
-    let Some(outer) = whole_curve_joined(outer_boundary) else {
-        return Ok(None);
-    };
-    let Some(holes) = hole_boundaries
-        .iter()
-        .map(|hole| whole_curve_joined(hole))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
-    // A piece whose ends lie between two cuts of the complete Sketch has
-    // no neutral fragment.
-    if work
-        .trimmed_sketch_region(sketch, entities, &outer, &holes, tolerance)
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let region = SketchProfileRegion::trimmed(outer, holes).ok();
+    let region = trimmed_region(
+        outer_boundary,
+        hole_boundaries.iter().map(Deref::deref),
+        sketch,
+        resolution,
+    );
     if region.is_some() && selected.assumptions.coincident {
         work.note_coincident_direction_assumed();
     }
     Ok(region)
+}
+
+/// The region of an exterior loop and its hole loops. `None` for a piece whose
+/// ends lie between two cuts of the complete Sketch, which has no neutral
+/// fragment.
+fn trimmed_region<'a>(
+    outer: &[SketchProfileBoundaryUse],
+    holes: impl Iterator<Item = &'a [SketchProfileBoundaryUse]>,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Option<SketchProfileRegion> {
+    let outer = whole_curve_joined(outer)?;
+    let holes = holes.map(whole_curve_joined).collect::<Option<Vec<_>>>()?;
+    resolution.profile_work.trimmed_sketch_region(
+        sketch,
+        resolution.entities,
+        &outer,
+        &holes,
+        resolution.linear_tolerance,
+    )?;
+    SketchProfileRegion::trimmed(outer, holes).ok()
 }
 
 /// `ring`, with one use of the whole curve when one closed curve makes the

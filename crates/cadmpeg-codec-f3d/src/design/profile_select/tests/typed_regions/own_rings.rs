@@ -2,7 +2,7 @@
 
 use super::super::super::own_rings::{resolve_group, Coincident};
 use super::*;
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -101,9 +101,21 @@ fn read_group_with(
     outline: [Shape; 4],
     hole: Option<Shape>,
     extra: &[(Shape, u32)],
-    (first, further): (&[Ring], &[Vec<Ring>]),
+    stored: (&[Ring], &[Vec<Ring>]),
     coincident: Coincident,
 ) -> (Option<usize>, bool) {
+    let (regions, assumed) = read_regions(outline, hole, extra, stored, coincident);
+    (regions.map(|regions| regions.len()), assumed)
+}
+
+/// The regions that [`read_group_with`] counts.
+fn read_regions(
+    outline: [Shape; 4],
+    hole: Option<Shape>,
+    extra: &[(Shape, u32)],
+    (first, further): (&[Ring], &[Vec<Ring>]),
+    coincident: Coincident,
+) -> (Option<Vec<SketchProfileRegion>>, bool) {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
     let mut shapes = (1u64..)
@@ -185,7 +197,7 @@ fn read_group_with(
     })
     .unwrap();
     let regions = own.map(|profile| match profile {
-        PlanarProfileRef::SketchRegions { regions, .. } => regions.iter().count(),
+        PlanarProfileRef::SketchRegions { regions, .. } => regions.to_vec(),
         other => panic!("sketch regions: {other:?}"),
     });
     (regions, work.coincident_direction_assumed())
@@ -366,6 +378,116 @@ fn a_curve_along_a_side_of_the_ring_names_its_own_piece() {
             read(Coincident::Refused),
             (None, false),
             "fields {fields:?}"
+        );
+    }
+}
+
+/// The number of uses of the exterior loop and of each hole loop of the one
+/// region that `rings` state.
+fn loop_lengths(
+    outline: [Shape; 4],
+    extra: &[(Shape, u32)],
+    rings: &[Ring],
+    coincident: Coincident,
+) -> (Option<Vec<usize>>, bool) {
+    let (regions, assumed) = read_regions(outline, None, extra, (rings, &[]), coincident);
+    let lengths = regions.map(|regions| match regions.as_slice() {
+        [SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        }] => std::iter::once(outer_boundary.len())
+            .chain(hole_boundaries.iter().map(|hole| hole.len()))
+            .collect(),
+        other => panic!("one trimmed region: {other:?}"),
+    });
+    (lengths, assumed)
+}
+
+#[test]
+fn a_curve_of_a_ring_can_run_on_through_the_area() {
+    let mut outline = SIDES;
+    outline[1] = Shape::Line((20.0, 0.0), (20.0, 5.0));
+    outline[2] = Shape::Line((20.0, 5.0), (0.0, 5.0));
+    let shapes = [
+        (Shape::Line((10.0, 5.0), (10.0, 10.0)), OLDER),
+        (Shape::Line((10.0, 10.0), (0.0, 10.0)), OLDER),
+    ];
+    let ring = |fields| {
+        [vec![
+            (1, [0, 1, 1]),
+            (2, [0, 1, 1]),
+            (3, fields),
+            (4, [0, 1, 2]),
+            (4, [0, 2, 2]),
+            (5, [0, 1, 1]),
+            (6, [0, 1, 1]),
+        ]]
+    };
+    for (fields, lengths) in [
+        ([0, 1, 2], Some(vec![7])),
+        ([1, 1, 2], None),
+        ([0, 2, 2], None),
+        ([0, 1, 1], None),
+    ] {
+        let rings = ring(fields);
+        assert_eq!(
+            loop_lengths(outline, &shapes, &rings, Coincident::Assumed),
+            (lengths, false),
+            "fields {fields:?}"
+        );
+        assert_eq!(
+            loop_lengths(outline, &shapes, &rings, Coincident::Refused),
+            (None, false),
+            "fields {fields:?}"
+        );
+    }
+}
+
+#[test]
+fn an_edge_of_several_pieces_has_one_entry_for_each_of_its_curves() {
+    let shapes = [
+        (Shape::Line((0.0, 0.0), (12.0, 0.0)), OLDER),
+        (Shape::Line((20.0, 0.0), (8.0, 0.0)), OLDER),
+    ];
+    let ring = [vec![
+        (1, [0, 2, 3]),
+        (2, [0, 1, 1]),
+        (3, [0, 1, 1]),
+        (4, [0, 1, 1]),
+        (5, [0, 2, 2]),
+        (6, [0, 2, 2]),
+    ]];
+    for (unlisted, lengths) in [
+        (None, Some(vec![6])),
+        (Some(Shape::Line((8.0, 0.0), (9.0, 0.0))), Some(vec![6])),
+        (Some(Shape::Line((8.0, 0.0), (8.0, 10.0))), None),
+        (Some(Shape::Circle((8.0, -2.0), 2.0)), None),
+    ] {
+        let mut shapes = shapes.to_vec();
+        shapes.extend(unlisted.map(|shape| (shape, LATER)));
+        let assumed = lengths.is_some();
+        assert_eq!(
+            loop_lengths(SIDES, &shapes, &ring, Coincident::Assumed),
+            (lengths, assumed),
+            "{} curves beside the sides",
+            shapes.len()
+        );
+    }
+}
+
+#[test]
+fn a_stored_hole_ring_can_make_several_holes() {
+    let circle = |centre, radius| (Shape::Circle(centre, radius), OLDER);
+    let first = circle((5.0, 5.0), 2.0);
+    let rings = [WHOLE_SIDES.to_vec(), vec![(5, [1, 1, 1]), (6, [1, 1, 1])]];
+    for (second, lengths) in [
+        (circle((14.0, 5.0), 3.0), Some(vec![4, 1, 1])),
+        (circle((5.0, 5.0), 1.0), None),
+        (circle((30.0, 5.0), 3.0), None),
+    ] {
+        assert_eq!(
+            loop_lengths(SIDES, &[first, second], &rings, Coincident::Assumed),
+            (lengths, false),
         );
     }
 }

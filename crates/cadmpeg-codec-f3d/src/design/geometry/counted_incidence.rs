@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Check counted member pieces against the partition of a member ring.
 
+pub(in crate::design) mod named_pieces;
+
 use super::nurbs_intersections::{
     nurbs_analytic_intersections, nurbs_nurbs_intersections, point_on_nurbs_segment,
     split_parameters_for_nodes, NurbsSpans,
@@ -17,6 +19,9 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::planar::line_projection_parameter;
 
 use std::f64::consts::TAU;
+
+/// Members of a ring, each with the piece numbers that it counts.
+type CountedMembers = Vec<(SketchEntityUse, [u32; 2])>;
 
 /// Angular tolerance in radians for treating an arc span as a full circle.
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
@@ -158,20 +163,7 @@ fn ring_holds_with_seams(
                             &mut circle_seams,
                         );
                     if !coincident_pair {
-                        let mut found = false;
-                        if let Some(points) = analytic_segment_intersections(left, right) {
-                            for point in points.into_iter().flatten() {
-                                cuts.push(point);
-                                found = true;
-                            }
-                        }
-                        if !found {
-                            if let Some(point) =
-                                super::segment_roundoff_touch_point(left, right, tolerance)
-                            {
-                                cuts.push(point);
-                            }
-                        }
+                        collect_crossing_cuts(left, right, tolerance, &mut cuts);
                     }
                 }
                 (RingCurveEntry::Nurbs(spans), RingCurveEntry::Analytic(segment))
@@ -377,6 +369,22 @@ fn same_curve_param(
         return Ok(point_distance(lp, rp) <= 2.0 * tolerance);
     }
     Ok(false)
+}
+
+/// Collect the points where `right` crosses or touches `left`.
+fn collect_crossing_cuts(
+    left: &ProfileBoundarySegment,
+    right: &ProfileBoundarySegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    let found = cuts.len();
+    if let Some(points) = analytic_segment_intersections(left, right) {
+        cuts.extend(points.into_iter().flatten());
+    }
+    if cuts.len() == found {
+        cuts.extend(super::segment_roundoff_touch_point(left, right, tolerance));
+    }
 }
 
 fn collect_coincident_cuts(
