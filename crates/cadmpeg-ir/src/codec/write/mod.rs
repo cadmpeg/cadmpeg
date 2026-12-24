@@ -68,6 +68,8 @@ mod partial;
 pub use partial::{without_faces_and_bodies, without_partial_topology};
 mod scene;
 #[doc(hidden)]
+pub mod solved_form_pcurves;
+#[doc(hidden)]
 pub mod subset_lowering;
 pub mod target;
 

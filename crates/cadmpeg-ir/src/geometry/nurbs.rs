@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS curves, surfaces, pole layouts, and knot invariants.
 
+/// Rational quadratic circular and hyperbolic arcs.
+pub mod arc;
 /// Homogeneous Bezier extraction and boundary certificates.
 pub mod bezier;
 /// Rational control-polygon speed bounds.
 pub mod bounds;
+/// Surfaces swept by a profile curve.
+pub mod swept;
 
 pub(super) mod admitted;
 
