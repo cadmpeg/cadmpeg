@@ -644,7 +644,7 @@ pub(crate) fn compact_placement_as_built_prefix_shift(
     .then_some(count_offset - layout::REFERENCE_COUNT)
 }
 
-const OPERAND_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
+pub(crate) const OPERAND_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
 pub(crate) const AS_BUILT_SCOPE_TYPE_GUID: &str = "AA8B3D40-B67D-4AF1-B3CF-E1E00279B5F0";
 

@@ -12,7 +12,10 @@
 //! record of the face it was split from, then a piece record for each split.
 //! A piece record reads `#<p>{512,0,<state>,0,1[#<w>]}`: its state is the
 //! state of the feature that split the face, and `w` is the face record of
-//! that feature which bounds the piece.
+//! that feature which bounds the piece. A fillet-face record reads
+//! `#<n>{512,<i>,<state>,0,7,F[{513,0,0[#<a>][#<b>]}]}`: it names the face that
+//! the fillet of that state made on its edge `i`, which lay between the faces
+//! of the records `a` and `b`.
 
 use std::collections::BTreeMap;
 
@@ -27,6 +30,10 @@ const EDGE_CLASS: &str = "513";
 pub(crate) const EXTRUSION_KIND: u32 = 3;
 /// The kind of the face records of a revolution.
 pub(crate) const REVOLUTION_KIND: u32 = 5;
+/// The kind of a fillet-face record.
+const FILLET_KIND: &str = "7";
+/// The code of a fillet-face record.
+const FILLET_CODE: &str = "F";
 /// The kind of a piece record.
 const PIECE_KIND: &str = "1";
 
@@ -63,6 +70,15 @@ pub(crate) struct PieceRecord {
     pub(crate) wall: u32,
 }
 
+/// One fillet-face record: the face that a fillet made on one of its edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FilletRecord {
+    /// The state of the fillet.
+    pub(crate) state: u32,
+    /// The two face records beside the edge.
+    pub(crate) edge: (u32, u32),
+}
+
 /// What a signature record selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -76,6 +92,7 @@ pub(crate) enum Target {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Autograph {
     faces: BTreeMap<u32, FaceRecord>,
+    fillets: BTreeMap<u32, FilletRecord>,
     pieces: BTreeMap<u32, PieceRecord>,
     signatures: BTreeMap<u32, Target>,
 }
@@ -177,6 +194,30 @@ fn piece(head: &str, wall: &str) -> Option<PieceRecord> {
     })
 }
 
+/// The fillet-face record of the text `512,<i>,<state>,0,7,F` and the text
+/// `{513,0,0[#<a>][#<b>]}` that follows its bracket.
+fn fillet(head: &str, target: &str) -> Option<FilletRecord> {
+    let mut fields = head.split(',');
+    if fields.next()? != FACE_CLASS || fields.next()?.parse::<u32>().is_err() {
+        return None;
+    }
+    let state = fields.next()?.parse().ok()?;
+    if fields.next()? != "0"
+        || fields.next()? != FILLET_KIND
+        || fields.next()? != FILLET_CODE
+        || fields.next().is_some()
+    {
+        return None;
+    }
+    let Target::Edge(first, second) = edge(target.strip_suffix(']')?)? else {
+        return None;
+    };
+    Some(FilletRecord {
+        state,
+        edge: (first, second),
+    })
+}
+
 impl Autograph {
     /// The records of the stream. `None` where the stream is not a sequence of
     /// length-prefixed text records. A record of a class the decoder does not
@@ -198,6 +239,8 @@ impl Autograph {
                     parsed.faces.insert(id, record);
                 } else if let Some(record) = piece(head, tail) {
                     parsed.pieces.insert(id, record);
+                } else if let Some(record) = fillet(head, tail) {
+                    parsed.fillets.insert(id, record);
                 }
             } else {
                 let body = body.strip_suffix(']')?;
@@ -213,6 +256,11 @@ impl Autograph {
     /// The face record `record`.
     pub(crate) fn face(&self, record: u32) -> Option<&FaceRecord> {
         self.faces.get(&record)
+    }
+
+    /// The fillet-face record `record`.
+    pub(crate) fn fillet(&self, record: u32) -> Option<&FilletRecord> {
+        self.fillets.get(&record)
     }
 
     /// The piece record `record`.
@@ -318,6 +366,30 @@ mod tests {
         assert_eq!(parsed.piece(17), None);
         assert_eq!(parsed.piece(18), None);
         assert_eq!(parsed.face(16), None);
+    }
+
+    #[test]
+    fn fillet_face_records_parse() {
+        let bytes = stream(&[
+            "#6{512,0,2,0,7,F[{513,0,0[#2][#3]}]}",
+            "#7{512,1,2,0,7,F[{513,0,0[#3][#0]}]}",
+            "#8{512,0,2,0,3,F[{513,0,0[#2][#3]}]}",
+            "#9{512,0,2,0,7,F[#2]}",
+            "#10{512,0,2,0,7,F}",
+        ]);
+        let parsed = Autograph::parse(View::over_retained(&bytes)).unwrap();
+        for (record, edge) in [(6, (2, 3)), (7, (3, 0))] {
+            assert_eq!(
+                parsed.fillet(record),
+                Some(&FilletRecord { state: 2, edge })
+            );
+            assert_eq!(parsed.face(record), None);
+        }
+        // A record of another kind, of a face in place of an edge, and of no
+        // edge are not fillet-face records.
+        for record in [8, 9, 10] {
+            assert_eq!(parsed.fillet(record), None);
+        }
     }
 
     #[test]

@@ -63,6 +63,8 @@ cadmpeg_core::named_optional_field!(
     "vertex_input"
 );
 cadmpeg_core::named_optional_field!(deserialize_location_plane, DesignHolePlane, "plane");
+cadmpeg_core::named_optional_field!(deserialize_location_edge, DesignHoleEdge, "edge");
+cadmpeg_core::named_optional_field!(deserialize_edge_fraction, Located<FiniteReal>, "fraction");
 cadmpeg_core::named_optional_field!(
     deserialize_extent_leading_word,
     Located<u32>,
@@ -119,6 +121,10 @@ const POINT_DATA_SKETCH_POINT: u32 = 10;
 const POINT_DATA_PLANE_POINT: u32 = 12;
 /// Point-data `refType` of a point on a face or reconstructed plane.
 const POINT_DATA_HOST_POINT: u32 = 17;
+/// Point-data `refType` of the center of a circular edge.
+pub(crate) const POINT_DATA_EDGE_CENTER: u32 = 5;
+/// Point-data `refType` of a point at a fraction of an edge.
+pub(crate) const POINT_DATA_EDGE_POINT: u32 = 11;
 /// Accepted difference, in source centimetres, between a carrier position and
 /// the value that the placement form requires.
 const EPS_HOLE_CARRIER_POSITION_CM: f64 = 1.0e-9;
@@ -158,6 +164,28 @@ pub(crate) struct DesignHoleLocation {
         deserialize_with = "deserialize_location_plane"
     )]
     pub(crate) plane: Option<DesignHolePlane>,
+    /// Edge that the sole input of a `refType` 5 or 11 record selects.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_location_edge"
+    )]
+    pub(crate) edge: Option<DesignHoleEdge>,
+}
+
+/// Edge that a Hole point record places its point on, or at the center of.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct DesignHoleEdge {
+    /// Edge selection record that the point record references.
+    pub(crate) record_index: u32,
+    /// Place of a `refType` 11 point on the edge: `0` at its start and `1` at
+    /// its end.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_edge_fraction"
+    )]
+    pub(crate) fraction: Option<Located<FiniteReal>>,
 }
 
 /// Frame of a reconstructed construction plane that a Hole point record
