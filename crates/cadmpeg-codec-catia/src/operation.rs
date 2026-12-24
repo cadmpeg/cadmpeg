@@ -115,15 +115,26 @@ pub(crate) struct Target {
     pub(crate) principal: Option<PrincipalEntity>,
     /// The record stands for an element of another document.
     pub(crate) external: bool,
+    /// The record belongs to a sketch that the feature takes no pick of.
+    pub(crate) withheld: bool,
 }
 
 impl Target {
     /// The sketch that the record is, or that has the element it names.
-    fn sketch(&self) -> Option<&SketchId> {
+    pub(crate) fn sketch(&self) -> Option<&SketchId> {
         match self.selected.as_deref() {
             Some(Selected::Sketch(pick)) => Some(&pick.sketch),
             Some(Selected::Entity { .. } | Selected::Frame { .. }) | None => None,
         }
+    }
+
+    /// Leave the target with its record alone.
+    pub(crate) fn withhold(&mut self) {
+        self.datum = None;
+        self.stateless = false;
+        self.selected = None;
+        self.principal = None;
+        self.withheld = true;
     }
 
     /// The record is a plane, or selects a plane of a frame.
