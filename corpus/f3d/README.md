@@ -398,6 +398,10 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 
 `cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
 
+### Revolve of a root Sketch in a component that moves
+
+Built through the Fusion API in Fusion `2706.1.17`. In `revolve_root_sketch_moved.f3d`, component `B` holds a `10 mm` box at `x = 50 mm`. A Revolve in `B` cuts a `4 × 4 mm` rectangle of a Sketch of the root component in a full turn about the side `y = 2 mm` of the rectangle. `B` then moves to `x = 60 mm`. The cut spans `x = 2..6 mm`, `y = 0..6 mm` and `z = 0..4 mm` in `B`, which keeps `919.123 mm³`.
+
 ### Revolve of two sides with a negative angle
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `revolve_two_sides_negative.f3d` revolves a closed rectangle (`x = 5..10 mm`, `z = 0..8 mm`) on the `XZ` origin plane about the `Z` origin axis as a new body, with Two Sides of `90°` and `−30°`. Fusion read back one body of `314.1593 mm³` with the box `(0, 2.5, 0)..(8.660254, 10, 8) mm`: the body lies between `30°` and `90°` from `+x` toward `+y`.
