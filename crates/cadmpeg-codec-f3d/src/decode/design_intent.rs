@@ -1141,7 +1141,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.design_dimension_annotation_frames = annotations;
     for (stream, count) in past_a_position {
         losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
-            "{count} annotated dimension frame(s) in {stream} are read after a parameter and a Position scope without ordered references (f3d-open-items.md DR-4471)."
+            "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
         )));
     }
     let typed_frames =
