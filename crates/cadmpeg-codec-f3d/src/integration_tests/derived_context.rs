@@ -225,8 +225,17 @@ fn a_derive_links_the_external_document_that_its_design_references_at_its_versio
             assert_eq!(linked.version.as_ref().unwrap().as_str(), version);
             assert_eq!(linked.path.is_some(), referenced);
             assert_eq!(assumed(&result).0, 1);
-            let others = (!referenced).then_some(in_archive);
-            assert_eq!(apart(&result), Vec::from_iter(others));
+            if referenced {
+                let taken = &document.definition;
+                assert_eq!(
+                    assumed(&result).1,
+                    [format!(
+                        "the derive links {taken} as the source `{NAME}` by its stored version URN alone (DR-4509)."
+                    )]
+                );
+            } else {
+                assert_eq!(apart(&result), [in_archive]);
+            }
         }
     }
 }

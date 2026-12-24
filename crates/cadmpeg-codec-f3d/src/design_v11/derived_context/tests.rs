@@ -643,26 +643,41 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
             ""
         };
         F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "no other definition is read as the derive source `Source v17`, and {own} states it as an external document{tail} (DR-4509)."
+            "no other definition is read as the derive source `Source v17`, and {own} states it as an external document{tail}. The decoder does not compare the DERIVED rows of the reference table (DR-4509)."
+        ))
+    };
+    let by_version = |id: &ProductDefinitionId| {
+        F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+            "the derive links {id} as the source `Source v17` by its stored version URN alone (DR-4509)."
         ))
     };
     for (rows, archive, target, expected) in [
-        (vec![external.clone()], false, &external.id, None),
-        (vec![external.clone()], true, &external.id, None),
-        (vec![unnamed.clone()], false, &unnamed.id, None),
-        (vec![other], false, &own, Some(apart(false))),
         (
-            vec![held("latest", None, false)],
+            vec![external.clone()],
             false,
-            &own,
-            Some(apart(false)),
+            &external.id,
+            by_version(&external.id),
         ),
-        (vec![newer.clone()], false, &own, Some(apart(false))),
-        (vec![newer], true, &own, Some(apart(true))),
-        (Vec::new(), false, &own, Some(apart(false))),
+        (
+            vec![external.clone()],
+            true,
+            &external.id,
+            by_version(&external.id),
+        ),
+        (
+            vec![unnamed.clone()],
+            false,
+            &unnamed.id,
+            by_version(&unnamed.id),
+        ),
+        (vec![other], false, &own, apart(false)),
+        (vec![held("latest", None, false)], false, &own, apart(false)),
+        (vec![newer.clone()], false, &own, apart(false)),
+        (vec![newer], true, &own, apart(true)),
+        (Vec::new(), false, &own, apart(false)),
     ] {
         let (ir, losses) = united(rows.clone(), archive);
-        assert_eq!(losses, Vec::from_iter(expected), "{rows:?}");
+        assert_eq!(losses, [expected], "{rows:?}");
         assert_eq!(named(&ir), vec![target.clone(); 3]);
         let mut defines = rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
         if *target == own {
@@ -691,7 +706,7 @@ fn a_loss_names_the_definitions_that_state_one_source_version() {
         assert_eq!(
             losses,
             [F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                "the derive links {first} as the source `Source v17`, and these definitions have the same stored version: {second}, {third} (DR-4509)."
+                "the derive links {first} as the source `Source v17` by its stored version URN alone, and these definitions have the same one: {second}, {third} (DR-4509)."
             ))]
         );
     }

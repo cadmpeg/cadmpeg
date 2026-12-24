@@ -456,9 +456,9 @@ fn is_derive_document(definition: &ProductDefinition) -> bool {
 
 /// Link each derive to the definition that `ir` already has of its source
 /// document at that version, first one that the decode read (`cadir-v11.md`
-/// §8.1), and remove the definition of the derive. A loss names a document
-/// that several such definitions state, and one that keeps its own definition,
-/// which a member of an `archive` can hold.
+/// §8.1), and remove the definition of the derive. A loss names that
+/// definition with the others at the version, or the document that keeps its own
+/// definition, which a member of an `archive` can hold.
 pub(crate) fn unite(
     ir: &mut CadIr,
     archive: bool,
@@ -485,25 +485,33 @@ pub(crate) fn unite(
             .map(|row| &row.id)
             .collect::<Vec<_>>();
         let assumed = match same.as_slice() {
-            [_] => None,
             [first, others @ ..] => {
-                let others = others.iter().map(|id| id.as_str()).collect::<Vec<_>>();
-                Some(format!(
-                    "the derive links {first} as the source `{name}`, and these definitions have the same stored version: {} (DR-4509).",
-                    others.join(", ")
-                ))
+                let others = match others {
+                    [] => String::new(),
+                    _ => format!(
+                        ", and these definitions have the same one: {}",
+                        others
+                            .iter()
+                            .map(|id| id.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                };
+                format!("the derive links {first} as the source `{name}` by its stored version URN alone{others}")
             }
-            [] if archive => Some(format!(
-                "no other definition is read as the derive source `{name}`, and {} states it as an external document, although a member of the archive can hold it (DR-4509).",
-                definition.id
-            )),
-            [] => Some(format!(
-                "no other definition is read as the derive source `{name}`, and {} states it as an external document (DR-4509).",
-                definition.id
-            )),
+            [] => {
+                let member = if archive {
+                    ", although a member of the archive can hold it"
+                } else {
+                    ""
+                };
+                format!(
+                    "no other definition is read as the derive source `{name}`, and {} states it as an external document{member}. The decoder does not compare the DERIVED rows of the reference table",
+                    definition.id
+                )
+            }
         };
-        losses
-            .extend(assumed.map(|assumed| F3dLossCode::FeatureDerivedSourceAssumed.note(assumed)));
+        losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!("{assumed} (DR-4509).")));
         if let Some(first) = same.first() {
             united.insert(definition.id.clone(), (*first).clone());
         }
