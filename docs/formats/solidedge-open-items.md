@@ -4,7 +4,7 @@
 
 **Question.** How does the document select active partition indices and apply paired delta streams?
 
-**Known.** Primary partitions use `PARASOLID/STREAM<n>.P_B`. Paired `.D_B` streams contain Parasolid delta transmit data. For a complete base-13006 paired delta stream, the decoder checks that `MainLine::read` succeeds, every `PMARK` link (`preceding`, `first_following`, `next_sibling`, `prev_sibling`) is tree-consistent, and `current_pmark` has `delta_is_forward = 0` with null `first_following`, `next_sibling`, and `prev_sibling`; when all hold, it omits `partition.primary-state-assumed`. When a stream uses an unestablished base, is absent or unreadable, or carries a following or sibling branch at `current_pmark` (such as a forward delta child attached after the current mark), it retains `partition.primary-state-assumed`.
+**Known.** Primary partitions use `PARASOLID/STREAM<n>.P_B`. Paired `.D_B` streams contain Parasolid delta transmit data. For a complete base-13006 paired delta stream, the decoder checks that all `PMARK` entries form one rooted ordered tree via `preceding`, `first_following`, `next_sibling`, and `prev_sibling`, that the main line from `current_pmark` to the initial mark has complete backward deltas and an empty initial delta, and that `current_pmark` has `delta_is_forward = 0` with null `first_following`, `next_sibling`, and `prev_sibling`; when all hold, it omits `partition.primary-state-assumed`. When a stream uses an unestablished base, is absent or unreadable, or carries a following or sibling branch at `current_pmark` (such as a forward delta child attached after the current mark), it retains `partition.primary-state-assumed`.
 
 **Need.** Establish the site-to-partition reference and the saved delta-state selector.
 

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::deltas::pmark_state::PmarkState;
-use cadmpeg_parasolid::deltas::replay::MainLine;
+use cadmpeg_parasolid::deltas::section::SectionKind;
 use cadmpeg_parasolid::records::deltas::{DeltasEnd, EventContent, Metadata};
 use cadmpeg_parasolid::records::DeltasRecords;
 
@@ -131,9 +131,55 @@ pub(crate) fn delta_state_assumption(
     Ok(None)
 }
 
+#[derive(Clone, Copy)]
+enum DeltaState {
+    Incomplete,
+    Empty,
+    NonEmpty,
+}
+
+#[derive(Clone, Copy)]
+enum PendingSection {
+    Start,
+    AfterLeading(bool),
+    AfterSection,
+    AfterPmark { last: PmarkState, has_nodes: bool },
+}
+
+fn finish_pmark_state(last: PmarkState, has_nodes: bool) -> DeltaState {
+    if last.preceding().is_some() {
+        DeltaState::Incomplete
+    } else if has_nodes {
+        DeltaState::NonEmpty
+    } else {
+        DeltaState::Empty
+    }
+}
+
 fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
     let mut current: Option<PmarkState> = None;
+    let mut current_delta = DeltaState::Incomplete;
     let mut marks = BTreeMap::<u32, PmarkState>::new();
+    let mut delta_states = BTreeMap::<u32, DeltaState>::new();
+    let mut pending = PendingSection::Start;
+    let mut has_content = false;
+    let mut section_marks = Vec::<PmarkState>::new();
+
+    let open_pmark =
+        |sec_marks: Vec<PmarkState>, sec_nonempty: bool, states: &mut BTreeMap<u32, DeltaState>| {
+            if let Some((&last, earlier)) = sec_marks.split_last() {
+                for mark in earlier {
+                    states.insert(mark.xmt(), DeltaState::Empty);
+                }
+                PendingSection::AfterPmark {
+                    last,
+                    has_nodes: sec_nonempty,
+                }
+            } else {
+                PendingSection::AfterSection
+            }
+        };
+
     for event in records.events() {
         match event.content() {
             EventContent::PartitionPrefix(prefix)
@@ -141,14 +187,87 @@ fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
             {
                 return Err("paired delta stream has more than one partition prefix".to_owned());
             }
-            EventContent::Metadata(Metadata::Pmark(mark))
-                if marks.insert(mark.xmt(), *mark).is_some() =>
-            {
-                return Err(format!("paired delta stream repeats mark {}", mark.xmt()));
+            EventContent::Instance(_) => has_content = true,
+            EventContent::Metadata(Metadata::Map { entries, .. }) => {
+                if !entries.is_empty() {
+                    has_content = true;
+                }
+            }
+            EventContent::Metadata(Metadata::Pmark(mark)) => {
+                if marks.insert(mark.xmt(), *mark).is_some() {
+                    return Err(format!("paired delta stream repeats mark {}", mark.xmt()));
+                }
+                section_marks.push(*mark);
+            }
+            EventContent::Metadata(Metadata::Terminator { closes, .. }) => {
+                let sec_nonempty = std::mem::take(&mut has_content);
+                let sec_marks = std::mem::take(&mut section_marks);
+                pending = match (pending, *closes) {
+                    (PendingSection::Start, SectionKind::Leading) => {
+                        PendingSection::AfterLeading(sec_nonempty)
+                    }
+                    (PendingSection::Start, SectionKind::Map) => {
+                        current_delta = if sec_nonempty {
+                            DeltaState::NonEmpty
+                        } else {
+                            DeltaState::Empty
+                        };
+                        PendingSection::AfterSection
+                    }
+                    (PendingSection::AfterLeading(lead), SectionKind::Map) => {
+                        current_delta = if lead || sec_nonempty {
+                            DeltaState::NonEmpty
+                        } else {
+                            DeltaState::Empty
+                        };
+                        PendingSection::AfterSection
+                    }
+                    (PendingSection::Start | PendingSection::AfterLeading(_), kind) => {
+                        current_delta = DeltaState::Incomplete;
+                        if kind == SectionKind::Pmark {
+                            open_pmark(sec_marks, sec_nonempty, &mut delta_states)
+                        } else {
+                            PendingSection::AfterSection
+                        }
+                    }
+                    (PendingSection::AfterPmark { last, has_nodes }, SectionKind::Map) => {
+                        delta_states.insert(
+                            last.xmt(),
+                            if has_nodes || sec_nonempty {
+                                DeltaState::NonEmpty
+                            } else {
+                                DeltaState::Empty
+                            },
+                        );
+                        PendingSection::AfterSection
+                    }
+                    (PendingSection::AfterPmark { last, has_nodes }, kind) => {
+                        delta_states.insert(last.xmt(), finish_pmark_state(last, has_nodes));
+                        if kind == SectionKind::Pmark {
+                            open_pmark(sec_marks, sec_nonempty, &mut delta_states)
+                        } else {
+                            PendingSection::AfterSection
+                        }
+                    }
+                    (PendingSection::AfterSection, SectionKind::Pmark) => {
+                        open_pmark(sec_marks, sec_nonempty, &mut delta_states)
+                    }
+                    (PendingSection::AfterSection, _) => PendingSection::AfterSection,
+                };
             }
             _ => {}
         }
     }
+    match pending {
+        PendingSection::Start | PendingSection::AfterLeading(_) => {
+            current_delta = DeltaState::Incomplete;
+        }
+        PendingSection::AfterPmark { last, has_nodes } => {
+            delta_states.insert(last.xmt(), finish_pmark_state(last, has_nodes));
+        }
+        PendingSection::AfterSection => {}
+    }
+
     let Some(current) = current else {
         return Err("paired delta stream has no partition prefix".to_owned());
     };
@@ -158,6 +277,7 @@ fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
             current.xmt()
         ));
     }
+    delta_states.insert(current.xmt(), current_delta);
     if current.delta_is_forward() {
         return Err(format!(
             "current mark {} carries a forward delta",
@@ -176,94 +296,86 @@ fn verify_delta_marks(records: &DeltasRecords<'_>) -> Result<(), String> {
             current.xmt()
         ));
     }
-    check_pmark_tree(&marks, current.xmt())?;
-    MainLine::read(records)
-        .map(|_| ())
-        .map_err(|error| format!("paired delta stream main line is invalid: {error}"))
-}
-
-fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>, current_xmt: u32) -> Result<(), String> {
-    let mut roots = 0_usize;
-    let mut child_counts = BTreeMap::<u32, usize>::new();
-    for (&xmt, &mark) in marks {
-        match mark.preceding() {
-            Some(prec) => {
-                if !marks.contains_key(&prec) {
-                    return Err(format!("mark {xmt} names absent preceding mark {prec}"));
-                }
-                if prec == current_xmt {
-                    return Err(format!(
-                        "mark {xmt} follows current mark {current_xmt} despite a null link"
-                    ));
-                }
-                *child_counts.entry(prec).or_default() += 1;
-            }
-            None => {
-                roots += 1;
-                if mark.prev_sibling().is_some() || mark.next_sibling().is_some() {
-                    return Err(format!("initial mark {xmt} carries a sibling link"));
-                }
-            }
-        }
-        if let Some(child) = mark.first_following() {
-            let Some(target) = marks.get(&child) else {
-                return Err(format!("mark {xmt} names absent following mark {child}"));
-            };
-            if target.preceding() != Some(xmt) || target.prev_sibling().is_some() {
+    check_pmark_tree(&marks)?;
+    let mut cursor = Some(current.xmt());
+    while let Some(xmt) = cursor {
+        let mark = marks[&xmt];
+        let state = delta_states.get(&xmt).copied();
+        if mark.preceding().is_none() {
+            if matches!(state, Some(DeltaState::NonEmpty)) {
                 return Err(format!(
-                    "mark {xmt} has an inconsistent following link to mark {child}"
+                    "paired delta stream main line is invalid: initial mark {} carries delta \
+                     content",
+                    mark.identifier()
                 ));
             }
+            break;
         }
-        if let Some(next) = mark.next_sibling() {
-            let Some(target) = marks.get(&next) else {
-                return Err(format!("mark {xmt} names absent next sibling mark {next}"));
-            };
-            if target.prev_sibling() != Some(xmt) || target.preceding() != mark.preceding() {
-                return Err(format!(
-                    "mark {xmt} has an inconsistent next sibling link to mark {next}"
-                ));
-            }
-        }
-        if let Some(prev) = mark.prev_sibling() {
-            let Some(target) = marks.get(&prev) else {
-                return Err(format!(
-                    "mark {xmt} names absent previous sibling mark {prev}"
-                ));
-            };
-            if target.next_sibling() != Some(xmt) || target.preceding() != mark.preceding() {
-                return Err(format!(
-                    "mark {xmt} has an inconsistent previous sibling link to mark {prev}"
-                ));
-            }
-        }
-    }
-    if roots != 1 {
-        return Err(format!("paired delta stream has {roots} initial marks"));
-    }
-    for (&xmt, &mark) in marks {
-        let expected = child_counts.get(&xmt).copied().unwrap_or(0);
-        let mut seen = BTreeSet::new();
-        let mut cursor = mark.first_following();
-        while let Some(child) = cursor {
-            if !seen.insert(child) {
-                return Err(format!("mark {xmt} has a cyclic sibling chain at {child}"));
-            }
-            let Some(node) = marks.get(&child) else {
-                return Err(format!("mark {xmt} names absent child mark {child}"));
-            };
-            if node.preceding() != Some(xmt) {
-                return Err(format!(
-                    "child mark {child} does not name preceding mark {xmt}"
-                ));
-            }
-            cursor = node.next_sibling();
-        }
-        if seen.len() != expected {
+        if mark.delta_is_forward() {
             return Err(format!(
-                "mark {xmt} has inconsistent child and sibling links"
+                "paired delta stream main line is invalid: main-line mark {} has a forward delta",
+                mark.identifier()
             ));
         }
+        if !matches!(state, Some(DeltaState::Empty | DeltaState::NonEmpty)) {
+            return Err(format!(
+                "paired delta stream main line is invalid: delta of mark {} is incomplete",
+                mark.identifier()
+            ));
+        }
+        cursor = mark.preceding();
+    }
+    Ok(())
+}
+
+/// Verify that `marks` forms one rooted ordered tree reachable from its unique
+/// initial mark via `first_following` and `next_sibling`, with matching
+/// `preceding` and `prev_sibling` back-links and no detached nodes or cycles.
+fn check_pmark_tree(marks: &BTreeMap<u32, PmarkState>) -> Result<(), String> {
+    let mut root: Option<u32> = None;
+    for (&xmt, &mark) in marks {
+        if mark.preceding().is_none() {
+            if root.replace(xmt).is_some() {
+                return Err("paired delta stream has more than one initial mark".to_owned());
+            }
+            if mark.prev_sibling().is_some() || mark.next_sibling().is_some() {
+                return Err(format!("initial mark {xmt} carries a sibling link"));
+            }
+        }
+    }
+    let Some(root) = root else {
+        return Err("paired delta stream has 0 initial marks".to_owned());
+    };
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![(root, None, None)];
+    while let Some((xmt, expected_parent, expected_prev)) = stack.pop() {
+        if !visited.insert(xmt) {
+            return Err(format!(
+                "paired delta stream has a cyclic link at mark {xmt}"
+            ));
+        }
+        let Some(mark) = marks.get(&xmt) else {
+            return Err(format!("paired delta stream names absent mark {xmt}"));
+        };
+        if mark.preceding() != expected_parent {
+            return Err(format!("mark {xmt} has an inconsistent preceding link"));
+        }
+        if mark.prev_sibling() != expected_prev {
+            return Err(format!(
+                "mark {xmt} has an inconsistent previous sibling link"
+            ));
+        }
+        if let Some(next) = mark.next_sibling() {
+            stack.push((next, expected_parent, Some(xmt)));
+        }
+        if let Some(child) = mark.first_following() {
+            stack.push((child, Some(xmt), None));
+        }
+    }
+    if visited.len() != marks.len() {
+        return Err(
+            "paired delta stream contains unreachable or inconsistently linked marks".to_owned(),
+        );
     }
     Ok(())
 }
@@ -772,6 +884,115 @@ mod tests {
         );
         truncated.pop();
         assert!(check_delta(&truncated).is_some());
+
+        let detached_self = synthetic_delta_stream(
+            TestMark {
+                xmt: 11,
+                preceding: 10,
+                first_following: 1,
+                next_sibling: 1,
+                prev_sibling: 1,
+                forward: false,
+                identifier: 2,
+            },
+            &[
+                TestMark {
+                    xmt: 12,
+                    preceding: 12,
+                    first_following: 12,
+                    next_sibling: 1,
+                    prev_sibling: 1,
+                    forward: true,
+                    identifier: 3,
+                },
+                TestMark {
+                    xmt: 10,
+                    preceding: 1,
+                    first_following: 11,
+                    next_sibling: 1,
+                    prev_sibling: 1,
+                    forward: false,
+                    identifier: 1,
+                },
+            ],
+        );
+        assert!(check_delta(&detached_self).is_some());
+
+        let detached_cycle = synthetic_delta_stream(
+            TestMark {
+                xmt: 11,
+                preceding: 10,
+                first_following: 1,
+                next_sibling: 1,
+                prev_sibling: 1,
+                forward: false,
+                identifier: 2,
+            },
+            &[
+                TestMark {
+                    xmt: 12,
+                    preceding: 13,
+                    first_following: 13,
+                    next_sibling: 1,
+                    prev_sibling: 1,
+                    forward: true,
+                    identifier: 3,
+                },
+                TestMark {
+                    xmt: 13,
+                    preceding: 12,
+                    first_following: 12,
+                    next_sibling: 1,
+                    prev_sibling: 1,
+                    forward: true,
+                    identifier: 4,
+                },
+                TestMark {
+                    xmt: 10,
+                    preceding: 1,
+                    first_following: 11,
+                    next_sibling: 1,
+                    prev_sibling: 1,
+                    forward: false,
+                    identifier: 1,
+                },
+            ],
+        );
+        assert!(check_delta(&detached_cycle).is_some());
+
+        let forward_ancestor = synthetic_delta_stream(
+            TestMark {
+                xmt: 12,
+                preceding: 11,
+                first_following: 1,
+                next_sibling: 1,
+                prev_sibling: 1,
+                forward: false,
+                identifier: 3,
+            },
+            &[
+                TestMark {
+                    xmt: 11,
+                    preceding: 10,
+                    first_following: 12,
+                    next_sibling: 1,
+                    prev_sibling: 1,
+                    forward: true,
+                    identifier: 2,
+                },
+                TestMark {
+                    xmt: 10,
+                    preceding: 1,
+                    first_following: 11,
+                    next_sibling: 1,
+                    prev_sibling: 1,
+                    forward: false,
+                    identifier: 1,
+                },
+            ],
+        );
+        let note = check_delta(&forward_ancestor).expect("forward ancestor keeps assumption");
+        assert!(note.contains("forward delta"), "{note}");
     }
 
     #[test]

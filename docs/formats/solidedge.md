@@ -2921,7 +2921,7 @@ non-null `first_following`, or a non-null `next_sibling` or `prev_sibling`.
 When a complete base-13006 paired delta stream has a consistent `PMARK` tree
 and main line whose `current_pmark` has `delta_is_forward = 0` and null
 `first_following`, `next_sibling`, and `prev_sibling`, no successor or sibling
-state exists in the stream and the decoder omits
+state of `current_pmark` exists in the stream and the decoder omits
 `partition.primary-state-assumed`.
 
 A partition with the path `PARASOLID/CNSTRCT<n>.P_B` has the same envelope and

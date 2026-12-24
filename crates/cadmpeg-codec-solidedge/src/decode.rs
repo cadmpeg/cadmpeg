@@ -579,39 +579,6 @@ impl Partitions {
         // The losses of a partition that does not decode leave no body
         // to describe, so they join the report only with the partition.
         let mut partition_losses = Vec::new();
-        if primary {
-            let label = match kind {
-                partition::Kind::Partition => "partition",
-                partition::Kind::Transmit => "transmit stream",
-            };
-            let assumption = match delta {
-                Some(delta_entry) => match ctx.run_part(|| snapshot.open(ctx, delta_entry))? {
-                    Ok(view) => {
-                        match ctx.run_part(|| partition::delta_state_assumption(view, label))? {
-                            Ok(reason) => reason,
-                            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                            Err(error) => Some(format!(
-                            "primary {label} paired delta stream does not read: {error}; whether \
-                             another saved delta or rollback state exists is unconfirmed"
-                        )),
-                        }
-                    }
-                    Err(error) => Some(format!(
-                        "primary {label} paired delta stream does not open: {error}; whether \
-                         another saved delta or rollback state exists is unconfirmed"
-                    )),
-                },
-                None if kind == partition::Kind::Partition => Some(
-                    "primary partition has no paired delta stream; whether another saved delta \
-                     or rollback state exists is unconfirmed"
-                        .to_owned(),
-                ),
-                None => None,
-            };
-            if let Some(reason) = assumption {
-                partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(reason));
-            }
-        }
         let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
             Ok(source) => source,
             Err(error) => {
@@ -650,6 +617,44 @@ impl Partitions {
                     "unsupported Parasolid partition header".into(),
                 ));
             };
+            if primary {
+                let label = match kind {
+                    partition::Kind::Partition => "partition",
+                    partition::Kind::Transmit => "transmit stream",
+                };
+                let assumption = match delta {
+                    Some(delta_entry) => {
+                        match ctx.run_part(|| snapshot.open_part(ctx, delta_entry))? {
+                            Ok(view) => {
+                                match ctx
+                                    .run_part(|| partition::delta_state_assumption(view, label))?
+                                {
+                                    Ok(reason) => reason,
+                                    Err(error) => Some(format!(
+                                        "primary {label} paired delta stream does not read: \
+                                         {error}; whether another saved delta or rollback state \
+                                         exists is unconfirmed"
+                                    )),
+                                }
+                            }
+                            Err(error) => Some(format!(
+                                "primary {label} paired delta stream does not open: {error}; \
+                                 whether another saved delta or rollback state exists is \
+                                 unconfirmed"
+                            )),
+                        }
+                    }
+                    None if kind == partition::Kind::Partition => Some(
+                        "primary partition has no paired delta stream; whether another saved \
+                         delta or rollback state exists is unconfirmed"
+                            .to_owned(),
+                    ),
+                    None => None,
+                };
+                if let Some(reason) = assumption {
+                    partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(reason));
+                }
+            }
             self.kernels.push((
                 partition::schema(payload).map_err(CodecError::from)?,
                 cadmpeg_parasolid::Carrier::new(entry.path().to_owned()),
