@@ -744,6 +744,12 @@ pub(crate) enum F3dLossCode {
     /// The payload of a parameter companion passes a parameter with the null
     /// owner in the wide form, or a Position scope without ordered references.
     ParameterCompanionPayloadAssumed,
+    /// Annotated dimension frames follow a parameter and a Position scope
+    /// without ordered references after it.
+    DimensionFrameIntervalAssumed,
+    /// Edge operands of terminal group members have a Position scope without
+    /// ordered references between their records.
+    FeatureEdgeOperandIntervalAssumed,
     /// Decoded parameter owners store a set final flag byte in the compact trailer.
     ParameterOwnerTrailerFlagUninterpreted,
     /// Decoded compact null-owner parameters have no owner binding.
@@ -2154,6 +2160,8 @@ impl F3dLossCode {
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
+            Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
+            Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
                 "parameter.owner-trailer-flag-uninterpreted"
             }
@@ -3177,6 +3185,8 @@ impl F3dLossCode {
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
+            | Self::DimensionFrameIntervalAssumed
+            | Self::FeatureEdgeOperandIntervalAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -3895,6 +3905,8 @@ impl F3dLossCode {
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterCompanionPayloadAssumed
+            | Self::DimensionFrameIntervalAssumed
+            | Self::FeatureEdgeOperandIntervalAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -4783,6 +4795,8 @@ mod tests {
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
                 "parameter.companion-payload-assumed",
+                "dimension.frame-interval-assumed",
+                "feature.edge-operand-interval-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",
                 "parameter.owner-unstored",
                 "parameter.owner-unrecognized",

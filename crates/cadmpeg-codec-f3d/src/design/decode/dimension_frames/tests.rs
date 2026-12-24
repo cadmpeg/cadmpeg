@@ -1093,6 +1093,25 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
 }
 
 #[test]
+fn an_offset_is_held_from_the_start_to_before_the_end_of_an_interval() {
+    let offsets = [10, 20, 30];
+    for (interval, held) in [
+        (0..10, false),
+        (0..11, true),
+        (10..11, true),
+        (11..20, false),
+        (11..40, true),
+        (31..40, false),
+    ] {
+        assert_eq!(
+            super::holds_an_offset(&offsets, interval.clone()),
+            held,
+            "{interval:?}"
+        );
+    }
+}
+
+#[test]
 fn dimension_annotation_interval_of_zero_bytes_has_no_frames() {
     use std::io::{Cursor, Write};
     use zip::CompressionMethod;
@@ -1126,8 +1145,10 @@ fn dimension_annotation_interval_of_zero_bytes_has_no_frames() {
             points: &[],
             curves: &[],
         };
-        let admitted = super::decode_dimension_annotation_frames(&inputs, &[]).unwrap();
+        let (admitted, past_a_position) =
+            super::decode_dimension_annotation_frames(&inputs, &[]).unwrap();
         assert!(admitted.is_empty());
+        assert!(past_a_position.is_empty());
     });
 }
 

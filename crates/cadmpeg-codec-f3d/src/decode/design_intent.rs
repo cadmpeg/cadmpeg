@@ -1131,7 +1131,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.design_dimension_locus_pairs = pairs?
         .try_into()
         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-    design.design_dimension_annotation_frames = annotations?;
+    let (annotations, past_a_position) = annotations?;
+    design.design_dimension_annotation_frames = annotations;
+    for (stream, count) in past_a_position {
+        losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
+            "{count} annotated dimension frame(s) in {stream} are read after a parameter and a Position scope without ordered references (f3d-open-items.md DR-4471)."
+        )));
+    }
     let typed_frames =
         frames::typed::decode_typed_dimension_frames(&dimension_inputs, headers, &mut losses)?;
     design

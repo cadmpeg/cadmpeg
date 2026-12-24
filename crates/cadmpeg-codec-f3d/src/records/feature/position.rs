@@ -222,7 +222,7 @@ impl DesignCapturedPositions {
                     rows_end.checked_add(suffix) == Some(scope.reference_count_offset())
                 })
         };
-        // Every reference of one scope has the same spelling.
+        // The decoder reads the row references of a scope in one spelling (DR-4471).
         [11, crate::bytes::TYPED_LOCAL_REFERENCE_LEN]
             .into_iter()
             .any(|reference| self.rows_end(start, reference).is_some_and(ends_at_count))

@@ -10,6 +10,7 @@ use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
+use crate::loss::F3dLossCode;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceOffsetSupport;
@@ -24,31 +25,53 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// The sorted offsets of the records of each stream that end the operand of a
-/// terminal group member. A Position without ordered references does not.
-fn bounding_offsets<'a>(
+/// Record offsets of one stream, sorted.
+#[derive(Default)]
+struct RecordLimits {
+    /// Offsets of the records that end the operand of a terminal group member.
+    ends: Vec<u64>,
+    /// Offsets of the Position scopes without ordered references, which do not
+    /// end it (f3d-open-items.md DR-4471).
+    passed: Vec<u64>,
+}
+
+impl RecordLimits {
+    /// The first of `offsets` after `start`.
+    fn first_after(offsets: &[u64], start: u64) -> Option<u64> {
+        offsets
+            .get(offsets.partition_point(|offset| *offset <= start))
+            .copied()
+    }
+}
+
+/// The record limits of each stream.
+fn record_limits<'a>(
     headers: &'a [DesignRecordHeader],
     scopes: &'a [DesignParameterScope],
-) -> HashMap<&'a str, Vec<u64>> {
+) -> HashMap<&'a str, RecordLimits> {
     let passed: HashSet<_> = scopes
         .iter()
         .filter(|scope| has_no_references(scope))
         .filter_map(|scope| Some((native_stream(&scope.id)?, scope.byte_offset())))
         .collect();
-    let mut offsets: HashMap<&str, Vec<u64>> = HashMap::new();
+    let mut limits: HashMap<&str, RecordLimits> = HashMap::new();
     for header in headers {
         if let Some(stream) = native_stream(&header.id) {
-            if !passed.contains(&(stream, header.byte_offset)) {
-                offsets.entry(stream).or_default().push(header.byte_offset);
+            let limits = limits.entry(stream).or_default();
+            if passed.contains(&(stream, header.byte_offset)) {
+                limits.passed.push(header.byte_offset);
+            } else {
+                limits.ends.push(header.byte_offset);
             }
         }
     }
-    for offsets in offsets.values_mut() {
-        offsets.sort_unstable();
+    for limits in limits.values_mut() {
+        limits.ends.sort_unstable();
+        limits.passed.sort_unstable();
     }
-    offsets
+    limits
 }
 
 /// Decode edge-recipe operand frames named by edge-selecting feature scopes.
@@ -99,7 +122,8 @@ pub(crate) fn decode_edge_operands(
             ));
         }
     }
-    let stream_offsets = bounding_offsets(record_headers, scopes);
+    let limits = record_limits(record_headers, scopes);
+    let mut past_a_position = BTreeMap::<&str, usize>::new();
     let mut out = Vec::new();
     for scope in scopes
         .iter()
@@ -186,25 +210,29 @@ pub(crate) fn decode_edge_operands(
                 CodecError::malformed("Fusion Design BulkStream exceeds the addressable range")
             })?;
             let terminal_group_limit = terminal_group_member.then(|| {
-                stream_offsets
+                limits
                     .get(stream)
-                    .and_then(|offsets| {
-                        let at = offsets.partition_point(|offset| *offset <= header.byte_offset);
-                        offsets.get(at).copied()
-                    })
+                    .and_then(|limits| RecordLimits::first_after(&limits.ends, header.byte_offset))
                     .unwrap_or(stream_end)
             });
-            let Some(operand) = parse_edge_operand(
-                ctx,
-                bytes,
-                &records,
-                scope,
-                (ordinal, header),
-                recipes,
-                terminal_group_limit,
-            ) else {
+            let parse = |limit| {
+                parse_edge_operand(
+                    ctx,
+                    bytes,
+                    &records,
+                    scope,
+                    (ordinal, header),
+                    recipes,
+                    limit,
+                )
+            };
+            let Some(operand) = parse(terminal_group_limit) else {
                 continue;
             };
+            let passed = terminal_group_limit.and_then(|limit| {
+                RecordLimits::first_after(&limits.get(stream)?.passed, header.byte_offset)
+                    .filter(|position| *position < limit)
+            });
             let Some(operand) = recover(
                 operand,
                 losses,
@@ -223,9 +251,17 @@ pub(crate) fn decode_edge_operands(
             else {
                 continue;
             };
+            if passed.is_some() && parse(passed).is_none() {
+                *past_a_position.entry(stream).or_default() += 1;
+            }
 
             out.push(operand);
         }
+    }
+    for (stream, count) in past_a_position {
+        losses.push(F3dLossCode::FeatureEdgeOperandIntervalAssumed.note(format!(
+            "{count} edge operand(s) in {stream} are read past a Position scope without ordered references between their records (f3d-open-items.md DR-4471)."
+        )));
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
@@ -528,7 +564,7 @@ pub(crate) fn decode_edge_identity_operands(
 
 #[cfg(test)]
 mod tests {
-    use super::bounding_offsets;
+    use super::record_limits;
     use crate::records::decal::DesignRecordHeader;
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use crate::records::identity::ReferenceRun;
@@ -542,10 +578,10 @@ mod tests {
             byte_offset,
         };
         let headers = [header(3, 900), header(2, 500), header(1, 100)];
-        for (kind, members, expected) in [
-            ("Position", Vec::new(), vec![100, 900]),
-            ("Position", vec![7], vec![100, 500, 900]),
-            ("Extrude", vec![7], vec![100, 500, 900]),
+        for (kind, members, ends, passed) in [
+            ("Position", Vec::new(), vec![100, 900], vec![500]),
+            ("Position", vec![7], vec![100, 500, 900], Vec::new()),
+            ("Extrude", vec![7], vec![100, 500, 900], Vec::new()),
         ] {
             let mut scope = DesignParameterScope::empty(
                 "f3d:stream:design-parameter-scope#500",
@@ -561,11 +597,10 @@ mod tests {
                     draft.layout_fixture_frame();
                 })
                 .unwrap();
-            assert_eq!(
-                bounding_offsets(&headers, &[scope])["f3d:stream"],
-                expected,
-                "{kind}"
-            );
+            let scopes = [scope];
+            let limits = &record_limits(&headers, &scopes)["f3d:stream"];
+            assert_eq!(limits.ends, ends, "{kind}");
+            assert_eq!(limits.passed, passed, "{kind}");
         }
     }
 }

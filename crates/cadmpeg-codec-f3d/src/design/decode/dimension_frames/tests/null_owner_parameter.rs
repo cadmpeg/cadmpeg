@@ -202,7 +202,9 @@ fn read(between: &[u8]) -> Reading {
         };
         (
             super::super::decode_dimension_locus_groups(&inputs, &entities).unwrap(),
-            super::super::decode_dimension_annotation_frames(&inputs, &entities).unwrap(),
+            super::super::decode_dimension_annotation_frames(&inputs, &entities)
+                .unwrap()
+                .0,
         )
     });
     crate::design::dimensions::remove_dimension_frame_relations(&mut relations, &[], &groups, &[]);
