@@ -331,7 +331,7 @@ fn subset(support: SurfaceId, u: [f64; 2], v: [f64; 2]) -> ProceduralSurfaceDefi
 #[test]
 fn a_curve_on_a_part_of_a_swept_surface_keeps_its_points() {
     let ir = over_the_face_surface(
-        revolved_line(line([2.0, 0.1], [4.0, 0.6]), [0.0, 4.0]),
+        revolved_line(line([2.0, 0.1], [4.0, 0.55]), [0.0, 4.0]),
         |support| subset(support, [25.0, 5.0], [PI / 8.0, 0.9 * PI]),
     );
     assert!(largest_gap(&ir) < ON_CURVE);
@@ -371,7 +371,7 @@ fn a_circle_on_a_part_of_a_plane_stays_a_circle() {
 #[test]
 fn a_part_that_is_written_over_a_solved_form_keeps_its_place() {
     let ir = over_the_face_surface(
-        revolved_line(line([2.0, 0.1], [4.0, 0.6]), [0.0, 4.0]),
+        revolved_line(line([2.0, 0.1], [4.0, 0.55]), [0.0, 4.0]),
         |support| subset(support, [25.0, 5.0], [PI / 8.0, 0.9 * PI]),
     );
     let redrawn = redrawn_pcurves(Standard, &ir, |_, definition| {
