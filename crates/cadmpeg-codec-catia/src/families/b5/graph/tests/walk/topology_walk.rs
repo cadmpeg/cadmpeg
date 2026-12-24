@@ -7,11 +7,11 @@ use super::{
     B5EdgeTerminalControl, B5IncidenceLane, B5Record, B5Surface, B5VertexIncidenceControl,
     B5VertexIncidenceLink, BTreeMap, HashMap,
 };
-use crate::families::b5::graph::collect_object_stream_frames;
 use crate::families::b5::graph::edge_support_pcurve_references_from_frames;
 use crate::families::b5::graph::face_surface_references_from_frames;
 use crate::families::b5::graph::typed_parameter_incidences_from_records;
 use crate::families::b5::graph::typed_vertex_incidence_rosters_from_records;
+use crate::families::object_frames::object_stream_frames;
 
 #[test]
 fn record_walk_includes_wide_header_loop_nodes() {
@@ -476,7 +476,7 @@ fn edge_face_and_support_references_resolve_from_object_frames() {
         &[0x82, 0x89, 0x8a],
     );
     crate::test_support::test_b5::append_b5_record(&mut reference_bytes, 0x5f, 19, &[0x81, 0x89]);
-    let frames = collect_object_stream_frames(&reference_bytes);
+    let frames = object_stream_frames(&reference_bytes).collect::<Vec<_>>();
     let edge_ids = std::collections::HashSet::from([17]);
     assert_eq!(
         face_surface_references_from_frames(&reference_bytes, &frames),

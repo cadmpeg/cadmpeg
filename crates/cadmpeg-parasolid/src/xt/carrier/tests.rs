@@ -101,7 +101,7 @@ fn graph_owned_analytic_geometry_has_no_scanner_magnitude_limit() {
     put_vec3(&mut cylinder, 75, [1.0, 0.0, 0.0]);
 
     assert_eq!(analytic_surfaces(&cylinder).len(), 1);
-    let (geometry, _) = super::decode_surface_record(&cylinder, NodeKind::Cylinder, 0)
+    let geometry = super::decode_surface_record(&cylinder, NodeKind::Cylinder, 0)
         .expect("graph-owned cylinder");
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = geometry
     else {
@@ -346,9 +346,8 @@ fn a_torus_with_a_negative_major_radius_transfers_at_its_magnitude() {
         [SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_))]
     ));
     put_f64(&mut bytes, 67, -0.002);
-    let (geometry, negative_major) =
+    let geometry =
         super::decode_surface_record(&bytes, NodeKind::Torus, 0).expect("negative-major torus");
-    assert!(negative_major);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) = geometry else {
         panic!("torus")
     };

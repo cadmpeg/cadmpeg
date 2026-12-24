@@ -43,6 +43,7 @@ use crate::nurbs::proc_curve::ProceduralCurveConstruction;
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::sab::Record;
 use cadmpeg_core::decode::ScratchContext;
+use cadmpeg_core::graph::follow;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
@@ -54,6 +55,7 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell,
 use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 
 /// A hash map of the decode's own tables, under the fast deterministic
 /// hasher of [`cadmpeg_ir::index`].
@@ -403,7 +405,7 @@ impl AsmBrep {
         self.order = None;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
-                $((self.$field).append(&mut other.$field);)+
+                $(append_vec(&mut self.$field, &mut other.$field);)+
             };
         }
         append_vecs!(
@@ -442,6 +444,16 @@ impl AsmBrep {
             approximated_procedural_curve_edges,
         );
         self.stats.merge(&other.stats);
+    }
+}
+
+/// Moves the elements of `from` to the end of `to`, without a copy where
+/// `to` is empty.
+pub fn append_vec<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+    if to.is_empty() {
+        std::mem::swap(to, from);
+    } else {
+        to.append(from);
     }
 }
 
@@ -1180,52 +1192,23 @@ fn decode_graph_with_workers(
     Ok(out)
 }
 
-#[derive(Default)]
-struct AttributeChains {
-    resolved: FastMap<i64, Option<AttributeTarget>>,
-    path: Vec<i64>,
-}
-
-impl AttributeChains {
-    fn resolve(
-        &mut self,
-        mut owner: i64,
-        mut step: impl FnMut(i64) -> Result<AttributeTarget, Option<i64>>,
-    ) -> Option<AttributeTarget> {
-        let target = loop {
-            if let Some(cached) = self.resolved.get(&owner) {
-                break cached.clone();
-            }
-            // An unfinished visit resolves to no target if the chain cycles.
-            self.resolved.insert(owner, None);
-            self.path.push(owner);
-            match step(owner) {
-                Ok(target) => break Some(target),
-                Err(Some(next)) => owner = next,
-                Err(None) => break None,
-            }
-        };
-        for index in self.path.drain(..) {
-            self.resolved.insert(index, target.clone());
-        }
-        target
-    }
-}
-
+/// The target that the owner chain of an attribute reaches. `known` keeps the
+/// targets of the chains that earlier calls followed.
 fn inherited_attribute_target<S: std::hash::BuildHasher>(
     owner: i64,
     by_index: &HashMap<i64, &Record, impl std::hash::BuildHasher>,
     targets: &HashMap<i64, AttributeTarget, S>,
-    chains: &mut AttributeChains,
+    known: &mut FastMap<i64, Option<AttributeTarget>>,
 ) -> Option<AttributeTarget> {
-    chains.resolve(owner, |index| {
-        targets.get(&index).cloned().ok_or_else(|| {
-            let attribute = by_index.get(&index)?;
-            if !attribute.name.ends_with("-attrib") {
-                return None;
-            }
-            attribute_owner(attribute)
-        })
+    follow(owner, known, |index| {
+        if let Some(target) = targets.get(&index) {
+            return ControlFlow::Break(Some(target.clone()));
+        }
+        by_index
+            .get(&index)
+            .filter(|record| record.is_attribute())
+            .and_then(|attribute| attribute_owner(attribute))
+            .map_or(ControlFlow::Break(None), ControlFlow::Continue)
     })
 }
 

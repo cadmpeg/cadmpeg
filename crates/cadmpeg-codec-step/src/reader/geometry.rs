@@ -2993,24 +2993,7 @@ pub(super) fn associate_free_geometric_set_members(
         };
         for member in members.iter().filter_map(Value::reference) {
             let name = carrier_name(exchange, member, "geometric-set member name", losses);
-            if let Some(index) = index.curves.get(&member) {
-                if owned.curves.contains(index) {
-                    continue;
-                }
-                attach_geometry_source(ir, FreeCarrier::Curve(index.0), member, name.as_deref());
-            }
-            if let Some(index) = index.points.get(&member).map(|point| &point.index) {
-                if owned.points.contains(index) {
-                    continue;
-                }
-                attach_geometry_source(ir, FreeCarrier::Point(index.0), member, name.as_deref());
-            }
-            if let Some(index) = index.surfaces.get(&member) {
-                if owned.surfaces.contains(index) {
-                    continue;
-                }
-                attach_geometry_source(ir, FreeCarrier::Surface(index.0), member, name.as_deref());
-            }
+            attach_unowned_carrier(ir, index, owned, (member, member), name.as_deref());
         }
     }
 }

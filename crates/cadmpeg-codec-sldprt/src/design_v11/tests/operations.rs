@@ -548,7 +548,11 @@ fn a_body_deletion_states_its_selected_bodies_and_retention() {
     use cadmpeg_ir::design::ops::body::Retention;
     use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
-    for duplicate in [false, true] {
+    for (duplicate, mode) in [
+        (false, Some(BodyRetention::KeepSelected)),
+        (true, Some(BodyRetention::KeepSelected)),
+        (false, None),
+    ] {
         dressed(
             ("Feature", "moDeleteBody_c"),
             &[],
@@ -563,15 +567,26 @@ fn a_body_deletion_states_its_selected_bodies_and_retention() {
                     feature_ref: record.into(),
                     local_body_ids: if duplicate { vec![3, 3] } else { vec![3, 4] },
                     body_state_ids: Vec::new(),
-                    mode: Some(BodyRetention::KeepSelected),
+                    mode,
                 });
                 vec![lane]
             },
-            |feature, _, _| {
+            |feature, _, typed| {
                 let Operation::DeleteBodies(delete) = &feature.definition.operation else {
                     panic!("expected body deletion")
                 };
-                assert_eq!(delete.retain, Some(Retention::KeepSelected));
+                let assumed = mode.is_none();
+                let retain = if assumed {
+                    Retention::DeleteSelected
+                } else {
+                    Retention::KeepSelected
+                };
+                assert_eq!(delete.retain, Some(retain));
+                let note = noted(
+                    &typed.operations,
+                    SldprtLossCode::DesignBodyRetentionAssumed,
+                );
+                assert_eq!(note.is_some(), assumed);
                 if duplicate {
                     assert!(matches!(&delete.bodies.picks, Picks::Unread));
                 } else {
@@ -585,6 +600,53 @@ fn a_body_deletion_states_its_selected_bodies_and_retention() {
                         .all(|pick| matches!(&pick.target, PickTarget::Native { .. })
                             && pick.native.is_some()));
                 }
+            },
+        );
+    }
+}
+
+/// Two lanes of one body deletion store its mode each.
+#[test]
+fn a_body_deletion_keeps_the_mode_of_its_lanes() {
+    use crate::records::{BodyRetention, FeatureInputBodySelection};
+    use crate::test_support::hops::EdgeLane;
+    use cadmpeg_ir::design::ops::body::Retention;
+
+    let keep = BodyRetention::KeepSelected;
+    let delete = BodyRetention::DeleteSelected;
+    for (modes, retain) in [
+        ([keep, keep], Some(Retention::KeepSelected)),
+        ([delete, delete], Some(Retention::DeleteSelected)),
+        ([keep, delete], None),
+    ] {
+        dressed(
+            ("Feature", "moDeleteBody_c"),
+            &[],
+            |record| {
+                let lanes = modes.iter().map(|mode| {
+                    let mut lane = EdgeLane::new().lane();
+                    lane.body_selections.push(FeatureInputBodySelection {
+                        id: "bodies".into(),
+                        parent: "lane".into(),
+                        ordinal: 0,
+                        offset: 0,
+                        object_name_ref: "name".into(),
+                        feature_ref: record.into(),
+                        local_body_ids: vec![3, 4],
+                        body_state_ids: Vec::new(),
+                        mode: Some(*mode),
+                    });
+                    lane
+                });
+                lanes.collect()
+            },
+            |feature, _, typed| {
+                let Operation::DeleteBodies(deletion) = &feature.definition.operation else {
+                    panic!("expected body deletion")
+                };
+                assert_eq!(deletion.retain, retain);
+                let code = SldprtLossCode::DesignBodyRetentionAssumed;
+                assert!(noted(&typed.operations, code).is_none());
             },
         );
     }

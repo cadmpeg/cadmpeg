@@ -24,6 +24,7 @@ pub(in crate::writer) mod configuration_root;
 pub(in crate::writer) mod configuration_table;
 pub(in crate::writer) mod design;
 mod index;
+mod metastream;
 mod native_bytes;
 pub(crate) mod native_geometry;
 pub(in crate::writer) mod pcurve_supports;
