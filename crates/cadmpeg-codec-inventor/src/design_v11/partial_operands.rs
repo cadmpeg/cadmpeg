@@ -34,18 +34,29 @@ pub(super) struct Partial<'s, 'a, P> {
     pub(super) parameter: &'s dyn Fn(u32) -> Option<&'s ReadParameter>,
 }
 
+/// The read records of the document.
+#[derive(Clone, Copy)]
+pub(super) struct Records<'a, 'r> {
+    pub(super) inventory: &'a FeatureInventory,
+    pub(super) parameters: &'r [PmDcParameter],
+    pub(super) reads: &'r [ReadParameter],
+}
+
 /// Gives each native feature of `kind` that `admit` reads in part the
 /// operation that `operation` builds. `None` leaves the feature native.
 pub(super) fn project<'a, P>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    inventory: &'a FeatureInventory,
-    parameters: &[PmDcParameter],
-    reads: &[ReadParameter],
-    kind: Kind,
+    records: Records<'a, '_>,
+    kind: &Kind,
     admit: impl Fn(&'a PmDcFeature, &dyn Fn(u32) -> Option<&'a PmDcFeatureProperty>) -> Option<P>,
     mut operation: impl FnMut(Partial<'_, 'a, P>) -> Result<Option<FeatureOperation>, CodecError>,
 ) -> Result<(), CodecError> {
+    let Records {
+        inventory,
+        parameters,
+        reads,
+    } = records;
     let sources = unique_index(
         inventory
             .features

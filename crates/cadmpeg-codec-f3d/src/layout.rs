@@ -14519,6 +14519,8 @@ pub(crate) mod base_feature_asset_settings {
     pub(crate) const FRONT_A: usize = 246;
     /// Offset of `up_a` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
     pub(crate) const UP_A: usize = 270;
+    /// Offset of `zero_d` (`bytes[37]`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_D: usize = 304;
     /// Offset of `named_views` (`bytes[11]`). Spec §Records of a Base Feature design.
     pub(crate) const NAMED_VIEWS: usize = 350;
     /// Offset of `lighting` (`bytes[11]`). Spec §Records of a Base Feature design.
@@ -14609,16 +14611,6 @@ pub(crate) mod asset_settings_v18 {
     /// Record length in bytes. Spec §Records of a Base Feature design.
     #[cfg(test)]
     pub(crate) const LEN: usize = 515;
-    /// Offset of `zero_e` (`u8`). Spec §Records of a Base Feature design.
-    pub(crate) const ZERO_E: usize = 361;
-    /// Offset of `settings_reference` (`bytes[11]`). Spec §Records of a Base Feature design.
-    pub(crate) const SETTINGS_REFERENCE: usize = 362;
-    /// Offset of `zero_f` (`u32`, little-endian). Spec §Records of a Base Feature design.
-    pub(crate) const ZERO_F: usize = 373;
-    /// Offset of `settings_reference_b` (`bytes[11]`). Spec §Records of a Base Feature design.
-    pub(crate) const SETTINGS_REFERENCE_B: usize = 377;
-    /// Offset of `lighting` (`bytes[11]`). Spec §Records of a Base Feature design.
-    pub(crate) const LIGHTING: usize = 388;
     /// Offset of `front_b` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
     #[cfg(test)]
     pub(crate) const FRONT_B: usize = 455;
