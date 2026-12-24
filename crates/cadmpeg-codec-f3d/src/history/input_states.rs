@@ -22,7 +22,9 @@ use crate::history_records::states::{
     effective_scope_previous_history_state_id, histories_of_scope, unique_history_state,
     unique_history_state_pair,
 };
-use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistory};
+use crate::history_records::{
+    AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory,
+};
 use crate::ids::native_stream;
 use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -274,11 +276,8 @@ fn bind_placement_faces(
     }
 }
 
-/// The one plane face of the state before `scope` that holds every entry point
-/// of its Hole, faces against the drilling direction and is updated by the
-/// transition that drills the Hole, where the Hole has a face selection without
-/// a face proof. Entry points are in centimetres and history geometry is in
-/// millimetres.
+/// The [`placement_plane`] of `scope`, where its Hole has a face selection
+/// without a face proof.
 fn placement_face(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Option<i64> {
     let construction = scope.hole_construction()?;
     let selection = construction.face_selection.as_ref()?;
@@ -293,6 +292,11 @@ fn placement_face(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Opt
     placement_plane(scope, histories)
 }
 
+/// The one plane face of the state before `scope` that holds every entry point
+/// of its Hole, faces against the drilling direction and is updated by the
+/// transition that drills the Hole. Where that transition updates no such face,
+/// the one such face that it replaces. Entry points are in centimetres and
+/// history geometry is in millimetres.
 fn placement_plane(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Option<i64> {
     let construction = scope.hole_construction()?;
     let points = construction.entry_points()?;
@@ -303,19 +307,18 @@ fn placement_plane(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Op
     let state_id = effective_scope_previous_history_state_id(scope, histories)?;
     let (history, state) = unique_history_state(histories, state_id)?;
     let topology = history.topology(state)?;
-    let updated = scope
+    let (drilled_history, drilled) = scope
         .history_state_id()
-        .and_then(|id| unique_history_state(histories, id))
-        .and_then(|(_, state)| state.transition.as_ref())
-        .map(|transition| &transition.topology.faces.updated)?;
-    let mut found = None;
+        .and_then(|id| unique_history_state(histories, id))?;
+    let changed = &drilled.transition.as_ref()?.topology.faces;
+    let mut found = Vec::new();
     for sample in &topology.face_samples {
         let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
             continue;
         };
         let origin = plane.origin().get();
         let normal = *plane.frame().axis().as_raw();
-        if !updated.contains(&sample.face) {
+        if !(changed.updated.contains(&sample.face) || changed.deleted.contains(&sample.face)) {
             continue;
         }
         let on_plane = points.iter().all(|point| {
@@ -335,11 +338,38 @@ fn placement_plane(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Op
                 continue;
             }
         }
-        if found.replace(sample.face).is_some() {
-            return None;
-        }
+        found.push(sample.face);
     }
-    found
+    if found.iter().any(|face| changed.updated.contains(face)) {
+        found.retain(|face| changed.updated.contains(face));
+    } else if !found.is_empty() {
+        let after = drilled_history.topology(drilled)?;
+        found.retain(|face| replaced(*face, &topology, &after, &changed.inserted));
+    }
+    match found[..] {
+        [face] => Some(face),
+        _ => None,
+    }
+}
+
+/// Whether a face of `inserted` in the state `after` lies on the surface slot
+/// of `face` in the state `before`.
+fn replaced(
+    face: i64,
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+    inserted: &[i64],
+) -> bool {
+    before
+        .face_surfaces
+        .iter()
+        .find(|binding| binding.entity == face)
+        .is_some_and(|old| {
+            after
+                .face_surfaces
+                .iter()
+                .any(|new| new.carrier == old.carrier && inserted.contains(&new.entity))
+        })
 }
 
 pub(crate) fn bind_direct_hole_start_faces(

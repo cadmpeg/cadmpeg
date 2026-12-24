@@ -643,3 +643,80 @@ fn a_face_proof_in_another_state_allows_a_unique_placement_face() {
     assert_eq!(placement(&scope), Some(3));
     assert_eq!(hole_start_face(&scope, &HashMap::new()), Some((3, true)));
 }
+
+/// The start face of a direct face recipe of a Hole whose transition deletes
+/// the plane face 3 on the surface slot 40 and inserts the face 6 on `carrier`.
+/// It also updates the coplanar face 9 where `updated`.
+fn start_of_a_replaced_face(carrier: i64, updated: bool) -> Option<(u32, i64)> {
+    let bindings = |rows: &[(i64, i64)]| {
+        rows.iter()
+            .map(|&(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
+            .collect::<Vec<_>>()
+            .into()
+    };
+    let version = |entity_ref, record_ref| crate::history_records::AsmEntityVersion {
+        entity_ref,
+        record_ref,
+    };
+    let mut before = topology();
+    before.faces = vec![3, 9];
+    before.face_surfaces = bindings(&[(3, 40), (9, 41)]);
+    before.face_samples = [3, 9]
+        .map(|face| AsmHistoricalFaceSample {
+            face,
+            surface: HistoricalFaceSurface::Plane(plane()),
+            reversed: true,
+        })
+        .to_vec()
+        .into();
+    let mut after = topology();
+    after.faces = vec![6, 9];
+    after.face_surfaces = bindings(&[(6, carrier), (9, 41)]);
+    after.face_samples = Vec::new().into();
+    let states = [
+        (
+            5,
+            Some(4),
+            after,
+            vec![version(6, 60), version(9, 90 + i64::from(updated))],
+        ),
+        (4, None, before, vec![version(3, 30), version(9, 90)]),
+    ]
+    .into_iter()
+    .map(|(id, previous, topology, versions)| {
+        let (mut state, _, _) = crate::test_support::history::linked_state(id, previous);
+        state.parent = "f3d:one:history#0".to_owned();
+        state.id = format!("{}:state#{id}", state.parent);
+        (state, Some(topology), versions)
+    })
+    .collect();
+    let history = crate::test_support::history::history(
+        "f3d:one:history#0".to_owned(),
+        0,
+        None,
+        false,
+        states,
+    );
+    let mut scope = hole_scope([0.1, 0.1, 0.8], 1, &[]);
+    scope.hole_construction_mut().unwrap().face_selection = None;
+    let mut operand = crate::test_support::history::bounded_face_operand(Vec::new());
+    operand.group = None;
+    operand.scope_record_index = scope.record_index;
+    let mut operands = [operand];
+    bind_direct_hole_start_faces(
+        std::slice::from_ref(&scope),
+        &mut operands,
+        &[history],
+        &HashMap::new(),
+    );
+    direct_hole_start_face(&scope, &operands)
+}
+
+#[test]
+fn a_hole_starts_on_the_plane_face_that_its_transition_replaces() {
+    assert_eq!(start_of_a_replaced_face(40, false), Some((110, 3)));
+    // The inserted face lies on another surface slot.
+    assert_eq!(start_of_a_replaced_face(42, false), None);
+    // An updated face keeps precedence.
+    assert_eq!(start_of_a_replaced_face(40, true), Some((110, 9)));
+}
