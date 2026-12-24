@@ -12,6 +12,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;
 
+use crate::instances::{check_invertible_affine, InverseRefusal};
 use crate::loss::RhinoLossCode;
 use crate::RhinoArchiveVersion;
 
@@ -21,7 +22,6 @@ const TCODE_ANONYMOUS: u32 = 0x4000_8000;
 const TCODE_INSTANCE_DEFINITION_RECORD: u32 = 0x2000_8076;
 const INSTANCE_REFERENCE_OBJECT_TYPE: i64 = 0x1000;
 const EMPTY_BOX: [f64; 6] = [1.0, 0.0, 0.0, -1.0, 0.0, 0.0];
-const EPS_INVERSE_IDENTITY: f64 = 1.0e-6;
 
 /// Axis-aligned bounding box accumulator in millimetres.
 #[derive(Debug, Clone, Copy)]
@@ -640,43 +640,6 @@ fn visit_idef<'a>(
     }
 }
 
-fn check_invertible_affine(transform: Transform) -> Result<(), CodecError> {
-    let inverse = transform.try_inverse_affine().map_err(|error| {
-        CodecError::NotImplemented(format!(
-            "instance transform cannot be written to 3DM: {error}"
-        ))
-    })?;
-    let residual = inverse.compose(transform).map_err(|error| {
-        CodecError::NotImplemented(format!(
-            "instance transform cannot be written to 3DM: {error}"
-        ))
-    })?;
-    let source_rows = transform.affine_rows();
-    let tolerance: [f64; 4] = std::array::from_fn(|column| {
-        EPS_INVERSE_IDENTITY
-            * source_rows
-                .iter()
-                .fold(1.0_f64, |scale, row| scale.max(row[column].abs()))
-    });
-    if residual
-        .affine_rows()
-        .iter()
-        .zip(Transform::identity().affine_rows())
-        .any(|(actual, expected)| {
-            actual
-                .iter()
-                .zip(expected)
-                .enumerate()
-                .any(|(column, (actual, expected))| (actual - expected).abs() > tolerance[column])
-        })
-    {
-        return Err(CodecError::NotImplemented(
-            "instance transform inverse product is not identity".into(),
-        ));
-    }
-    Ok(())
-}
-
 fn build_instance_ref_record(
     identity: &str,
     definition_id: [u8; 16],
@@ -685,7 +648,14 @@ fn build_instance_ref_record(
     name: Option<&str>,
     style: super::materials::ObjectStyle,
 ) -> Result<Vec<u8>, CodecError> {
-    check_invertible_affine(transform)?;
+    check_invertible_affine(transform).map_err(|refusal| {
+        CodecError::NotImplemented(match refusal {
+            InverseRefusal::NotIdentity => format!("instance transform {refusal}"),
+            InverseRefusal::Inverse(error) | InverseRefusal::Product(error) => {
+                format!("instance transform cannot be written to 3DM: {error}")
+            }
+        })
+    })?;
     let mut payload = vec![0x10];
     payload.extend(definition_id);
     for row in transform.rows() {
