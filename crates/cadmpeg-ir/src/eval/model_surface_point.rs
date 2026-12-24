@@ -108,6 +108,31 @@ pub(super) fn model_surface_jet<'ir>(
     surface_mapping(admission, index, surface, [u, v], order, selected)?.jet()
 }
 
+/// An arena surface at one place, with the surface that it is an offset of.
+pub(super) struct SurfaceWithBase {
+    /// The point of the surface with its first partials.
+    pub(super) surface: SurfaceFirstOrder,
+    /// The jet of the surface without its offset, in the same parameters. The
+    /// two have one unit normal at each place, up to its sign.
+    pub(super) base: SurfaceJet,
+}
+
+/// The point of an arena surface and the jet that states how its unit normal
+/// turns, or why the point has none.
+pub(super) fn model_surface_with_base(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'_>,
+    surface: &SurfaceId,
+    [u, v]: [f64; 2],
+) -> Result<SurfaceWithBase, EvaluationFailure<Point3>> {
+    let order = SupportOrder::of(SurfaceOrder::Second);
+    let mapping = surface_mapping(admission, index, surface, [u, v], order, None)?;
+    Ok(SurfaceWithBase {
+        surface: mapping.jet()?.first_order(),
+        base: mapping.in_own_parameters(mapping.base),
+    })
+}
+
 /// The point of a surface carrier: its solved geometry where it states one,
 /// otherwise its construction's point.
 pub(super) fn model_carrier_point(
@@ -190,8 +215,13 @@ impl SurfaceMapping {
     }
 
     /// The jet of the evaluated surface in its own parameters.
-    fn jet(self) -> JetResult {
-        let jet = self.offset_base()?;
+    fn jet(&self) -> JetResult {
+        self.offset_base().map(|jet| self.in_own_parameters(jet))
+    }
+
+    /// `jet`, stated in the parameters of `base`, in those of the evaluated
+    /// surface.
+    fn in_own_parameters(&self, jet: SurfaceJet) -> SurfaceJet {
         let [u_reversed, v_reversed] = self.reversed;
         let directed = |vector: FiniteVector3, reversed: bool| {
             if reversed {
@@ -200,7 +230,7 @@ impl SurfaceMapping {
                 vector
             }
         };
-        Ok(SurfaceJet {
+        SurfaceJet {
             point: jet.point,
             first: jet
                 .first
@@ -208,7 +238,7 @@ impl SurfaceMapping {
             second: jet
                 .second
                 .map(|[duu, duv, dvv]| [duu, directed(duv, u_reversed != v_reversed), dvv]),
-        })
+        }
     }
 }
 
@@ -528,7 +558,7 @@ fn subset_parameter(
 /// outside the finite range reaches no coordinate; a zero normal has no
 /// direction. Where the cross product of finite partials leaves the finite
 /// range, the point has a value and the first partials do not. The second
-/// partials are the base's.
+/// partials read the base's third, which no jet has, so they have no value.
 pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
     if !distance.is_finite() {
@@ -583,7 +613,7 @@ pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
     Ok(SurfaceJet {
         point,
         first,
-        second: base.second,
+        second: Err(EvaluationFailure::NoValue),
     })
 }
 

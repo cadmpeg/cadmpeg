@@ -566,3 +566,68 @@ fn an_unknown_cache_leaves_a_carrier_to_its_construction() {
         Ok(Point3::new(0.25, 0.75, 2.0))
     );
 }
+
+/// An offset has the unit normal of its support, and the opposite one past the
+/// center of curvature. So the normal along a contact track turns as that of
+/// the support, whatever the distance.
+#[test]
+fn the_normal_along_a_track_on_an_offset_turns_as_the_support_does() {
+    use crate::geometry::analytic::CylinderSurface;
+    use crate::geometry::blends::{RollingBallSide, RollingBallSupportSurface};
+    use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use crate::geometry::variable_blends::VariableBlendSupportKind;
+    use crate::geometry::SolvedSurfaceGeometry;
+    use crate::math::Point2;
+    use crate::units::FinitePoint3;
+
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let cylinder = CylinderSurface::try_new(
+        origin,
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .expect("a cylinder");
+    for (distance, side) in [(0.0, 1.0), (1.0, 1.0), (-0.5, 1.0), (-3.0, -1.0)] {
+        let (ir, surface) = construction_chain(
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
+            [|support| parallel_offset(support, distance)],
+        );
+        let blend_side = RollingBallSide {
+            support_kind: VariableBlendSupportKind::Surface,
+            surface: Some(RollingBallSupportSurface {
+                surface,
+                parameter_ranges: [[None, None], [None, None]],
+            }),
+            curve: None,
+            pcurve: Some(PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 2.0), Point2::new(1.0, 0.0)).expect("a line"),
+            )),
+            location: FinitePoint3::new(origin).expect("a finite point"),
+            secondary_pcurve: None,
+            extension: None,
+        };
+        let index = ModelIndex::build(&ir);
+        let angle = 0.3_f64;
+        let track = EvaluationAdmission::Standard
+            .within_model(|admission| {
+                crate::eval::variable_blend_contact_track(
+                    admission,
+                    &index,
+                    &blend_side,
+                    angle,
+                    crate::eval::TrackOrder::NormalDerivative,
+                )
+            })
+            .expect("a track");
+        let normal = Vector3::new(side * angle.cos(), side * angle.sin(), 0.0);
+        let turn = Vector3::new(-side * angle.sin(), side * angle.cos(), 0.0);
+        for (actual, expected) in [(track.normal(), normal), (track.normal_derivative, turn)] {
+            let actual = actual.expect("a value");
+            assert!(
+                (actual - expected).norm() < 1.0e-12,
+                "at the distance {distance}: {actual:?}, not {expected:?}"
+            );
+        }
+    }
+}
