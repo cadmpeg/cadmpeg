@@ -140,7 +140,10 @@ pub(super) fn transfer(
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            crate::insert_unique(&mut owners, key, (element, name));
+            owners
+                .entry(key)
+                .and_modify(|held| *held = None)
+                .or_insert(Some((element, name)));
         }
         element_tables.push((name, elements));
     }

@@ -2,19 +2,18 @@
 //! The native records that the records of the model name.
 
 use crate::document::CadIr;
-use crate::ids::Identity;
 use crate::index::ModelIndex;
+use crate::native_refs;
 use crate::report::{
     check::{Check, Finding},
     Severity,
 };
 
-/// Every `native_ref` of a PMI annotation, a presentation layer, a product
-/// definition, an occurrence, a declared measure, and an asset names a native
-/// record of the document (part 10, Scope and linkage).
+/// Every `native_ref` of a model record names a native record of the document
+/// (part 10, Scope and linkage). Those of an appearance binding and of a
+/// drawing are findings of the rules of their own checks.
 pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    let mut check = |owner: &str, native_ref: Option<&Identity>| {
-        let Some(target) = native_ref else { return };
+    native_refs::of_model(&ir.model, &mut |owner, target| {
         if !ids.native_record_owns(target.as_str()) {
             super::record_finding(
                 findings,
@@ -27,26 +26,7 @@ pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mu
                 ),
             );
         }
-    };
-    let model = &ir.model;
-    for annotation in &model.pmi {
-        check(annotation.id.as_str(), annotation.native_ref.as_ref());
-    }
-    for layer in &model.presentation_layers {
-        check(layer.id.as_str(), layer.native_ref.as_ref());
-    }
-    for definition in &model.product_definitions {
-        check(definition.id.as_str(), definition.native_ref.as_ref());
-    }
-    for occurrence in &model.occurrences {
-        check(occurrence.id.as_str(), occurrence.native_ref.as_ref());
-    }
-    for measure in &model.declared_measures {
-        check(measure.id.as_str(), measure.native_ref.as_ref());
-    }
-    for asset in &model.assets {
-        check(asset.id.as_str(), asset.native_ref.as_ref());
-    }
+    });
 }
 
 #[cfg(test)]
