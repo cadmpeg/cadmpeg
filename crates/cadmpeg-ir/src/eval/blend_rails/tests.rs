@@ -423,6 +423,61 @@ fn a_chain_whose_radii_part_at_a_joint_or_turn_there_states_no_law() {
     }
 }
 
+/// Two blends below the plane at the height zero and inside the cylinder about
+/// the Z axis, each from the first to the second angle of one of `spans`, with
+/// the radius that `radius` gives for the angle.
+fn on_one_circle(spans: [[f64; 2]; 2], radius: fn(f64) -> f64) -> Topology {
+    let mut geometry = crate::examples::unit_cube().unwrap().geometry;
+    set_surface(&mut geometry, "#front", plane(ORIGIN, Z));
+    for side in ["#bottom", "#left"] {
+        set_surface(&mut geometry, side, cylinder(Z));
+    }
+    let elsewhere = plane(Point3::new(0.0, 0.0, -50.0), Z);
+    set_surface(&mut geometry, "#back", elsewhere);
+    for ([from, to], [blend, side]) in spans
+        .into_iter()
+        .zip([["#right", "#bottom"], ["#top", "#left"]])
+    {
+        let angle = |t: f64| from + (to - from) * t;
+        let on_plane = track(|t| turned(AROUND - radius(angle(t)), angle(t), 0.0));
+        let on_side = track(|t| turned(AROUND, angle(t), -radius(angle(t))));
+        set_border(&mut geometry, [blend, "#front"], &on_plane);
+        set_border(&mut geometry, [blend, side], &on_side);
+    }
+    geometry
+}
+
+#[test]
+fn a_chain_of_two_arcs_of_one_circle_states_its_law() {
+    let angles = [0.0, FRAC_PI_2, 1.5 * PI];
+    let [first, second] = [[angles[0], angles[1]], [angles[1], angles[2]]];
+    // From 1 to 3 over both arcs.
+    let geometry = on_one_circle([first, second], |angle| 1.0 + 2.0 * angle / (1.5 * PI));
+    let rails = BlendRails::new(&geometry);
+    let edges = [first, second].map(|ends| {
+        let [start, end] = ends.map(|angle| turned(AROUND, angle, 0.0));
+        BlendEdge::arc(&circle(), start, end, RESOLUTION).unwrap()
+    });
+    // The rails of the other arc come first for one of the two edges in each
+    // order of the blends.
+    for names in [["#right", "#top"], ["#top", "#right"]] {
+        let blends = names.map(|name| named(&geometry, name));
+        let proof = rails.prove_chain(&blends, &edges, RESOLUTION).unwrap();
+        assert_proven(proof, &Interpolation::Linear, [1.0, 3.0]);
+    }
+}
+
+#[test]
+fn an_arc_whose_circle_has_blends_all_around_states_no_law() {
+    let geometry = on_one_circle([[0.0, FRAC_PI_2], [FRAC_PI_2, 2.0 * PI]], |angle| {
+        1.0 + angle / PI
+    });
+    let rails = BlendRails::new(&geometry);
+    let blends = ["#right", "#top"].map(|name| named(&geometry, name));
+    let proof = rails.prove(blends, arc(FRAC_PI_2), RESOLUTION).unwrap();
+    assert_eq!(proof, Err(Unproven::BothArcs));
+}
+
 #[test]
 fn a_chain_with_a_gap_or_without_an_end_states_no_law() {
     let geometry = beside_cylinder(linear).geometry();

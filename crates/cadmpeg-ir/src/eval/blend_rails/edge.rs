@@ -7,7 +7,7 @@ mod tests;
 use std::f64::consts::{PI, TAU};
 
 use super::profile::{Place, Profile, Sample};
-use super::Unproven;
+use super::{middle, Unproven};
 use crate::geometry::analytic::CircleCurve;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
@@ -104,6 +104,30 @@ impl BlendEdge {
 
     pub(super) fn end(self) -> Point3 {
         self.end
+    }
+
+    /// The section across the edge, where `rails` are the points of the rails
+    /// beside it. An arc runs on the side that the rails cover: the rails of a
+    /// chain also cover the other edges of the chain, so one point of a rail
+    /// does not tell the side.
+    pub(super) fn section_beside(self, rails: &[&[Point3]]) -> Result<Section, Unproven> {
+        let ahead = self.section(None).ok_or(Unproven::EdgeUnread)?;
+        let Some(circle) = self.circle else {
+            return Ok(ahead);
+        };
+        let sweep = TAU - ahead.length / circle.radius;
+        let axis = circle.axis.scale(-1.0);
+        let back = Section::turned(Circle { axis, ..circle }, self.start, sweep)
+            .ok_or(Unproven::EdgeUnread)?;
+        match [ahead, back].map(|arc| arc.covered(rails)) {
+            [true, true] => Err(Unproven::BothArcs),
+            [true, false] => Ok(ahead),
+            [false, true] => Ok(back),
+            [false, false] => {
+                let through = rails.iter().find_map(|rail| middle(rail));
+                self.section(through).ok_or(Unproven::EdgeUnread)
+            }
+        }
     }
 
     /// The section across the edge. An arc runs on the side of `through`, and
@@ -204,6 +228,28 @@ impl Section {
     pub(super) fn angle(&self, point: Point3) -> f64 {
         let [x, y] = self.across(point);
         y.portable_atan2(x)
+    }
+
+    /// Whether `rails` pass the half planes from the axis through the quarter
+    /// points and the middle of the arc. A rail that only ends at one of them
+    /// covers no arc.
+    fn covered(&self, rails: &[&[Point3]]) -> bool {
+        let Some(turn) = self.turn else {
+            return false;
+        };
+        let passed = |at: f64| {
+            let off = |point: Point3| {
+                let angle = self.angle(point) - at;
+                angle - TAU * (angle / TAU).round()
+            };
+            rails.iter().flat_map(|rail| rail.windows(2)).any(|pair| {
+                let (one, other) = (off(pair[0]), off(pair[1]));
+                one * other <= 0.0 && (one - other).abs() < PI
+            })
+        };
+        [0.5, 1.0, 1.5]
+            .into_iter()
+            .all(|part| passed(part * turn.middle))
     }
 
     /// Where `point` lies along the edge and in the section. The position

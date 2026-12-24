@@ -63,25 +63,24 @@ pub(crate) fn prove(
         Ok(proven) => proven,
         Err(unproven) => return Ok(Err(unproven.reason())),
     };
-    let start = match proven.ends {
-        None => None,
-        Some(shown) => {
-            let agree = |[one, other]: [f64; 2]| {
-                (one - stored.radii[0]).abs() <= resolution
-                    && (other - stored.radii[1]).abs() <= resolution
-            };
-            if agree(shown) {
-                Some(ends[0])
-            } else if agree([shown[1], shown[0]]) {
-                Some(ends[1])
-            } else {
-                return Ok(Err("the blend does not have the stored radii at its ends"));
-            }
-        }
+    // A law without the radii that it runs between is not checked against the
+    // stored radii.
+    let Some([first, last]) = proven.ends else {
+        return Ok(Err(Unproven::NoBall.reason()));
+    };
+    let agree = |one: f64, other: f64| {
+        (one - stored.radii[0]).abs() <= resolution && (other - stored.radii[1]).abs() <= resolution
+    };
+    let start = if agree(first, last) {
+        ends[0]
+    } else if agree(last, first) {
+        ends[1]
+    } else {
+        return Ok(Err("the blend does not have the stored radii at its ends"));
     };
     Ok(Ok(Radius {
         law: proven.law,
-        start: start.and_then(|end| selections.corner(signature, end)),
+        start: selections.corner(signature, start),
     }))
 }
 

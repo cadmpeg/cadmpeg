@@ -61,6 +61,9 @@ pub enum Unproven {
     /// No blend face has a bounded curve on each of two faces that hold the
     /// edge and have one section along it.
     NoRails,
+    /// The blend has rails along both arcs that join the ends of the edge on
+    /// its circle.
+    BothArcs,
     /// The rails do not tell a ball that touches both faces.
     NoBall,
     /// The rails do not reach both ends of the edge.
@@ -84,6 +87,7 @@ impl Unproven {
             Self::BrokenChain => "the edges do not follow each other",
             Self::EndUnread => "the blend does not end at one planar face at each end of the edge",
             Self::NoRails => "the blend has no border on two faces of one section along the edge",
+            Self::BothArcs => "the blend runs along both arcs between the ends of the edge",
             Self::NoBall => "no ball touches both faces at the borders of the blend",
             Self::RailsStopShort => "the borders of the blend do not reach both ends of the edge",
             Self::OneRadius => "the radius of the blend does not change",
@@ -288,9 +292,13 @@ impl<'a> BlendRails<'a> {
                 found.push((surface, points));
             }
         }
-        let through = found.first().map(|(_, points)| middle(points));
-        let Some(section) = through.and_then(|through| edge.section(through)) else {
+        if found.is_empty() {
             return Ok(Err(Unproven::NoRails));
+        }
+        let points = found.iter().map(|(_, points)| points.as_slice());
+        let section = match edge.section_beside(&points.collect::<Vec<_>>()) {
+            Ok(section) => section,
+            Err(unproven) => return Ok(Err(unproven)),
         };
         let rails = found
             .into_iter()

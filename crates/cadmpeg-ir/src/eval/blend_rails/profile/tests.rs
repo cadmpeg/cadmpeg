@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{apart, ball, Profile};
+use super::{apart, ball, Place, Profile, Rail, Rails, Sample};
 
 const RESOLUTION: f64 = 1.0e-5;
 const EXACT: f64 = 1.0e-9;
@@ -82,4 +82,37 @@ fn two_profiles_meet_at_the_place_near_the_start_of_the_search() {
         assert!(apart(place, [20.0 * side, 0.0]) < EXACT);
     }
     assert!(LEVEL.meeting(LEVEL, [1.0, 1.0]).is_none());
+}
+
+/// A rail on `profile` from the first to the second of `points`, over a length
+/// of 10.
+fn rail(profile: Profile, points: [Place; 2]) -> Rail {
+    let samples = [0.0, 10.0].into_iter().zip(points);
+    Rail {
+        profile,
+        samples: samples
+            .map(|(station, point)| Sample { station, point })
+            .collect(),
+    }
+}
+
+#[test]
+fn rails_on_both_sides_of_the_edge_give_a_distance_and_no_radius() {
+    let upright = Profile::Line {
+        normal: [1.0, 0.0],
+        offset: 0.0,
+    };
+    let to_radius = |level: [Place; 2]| {
+        let rails = vec![rail(LEVEL, level), rail(upright, [[0.0, 2.0], [0.0, 1.0]])];
+        let rails = Rails::new(rails, [0.0, 0.0]).unwrap();
+        let measured = rails.measure(RESOLUTION).unwrap();
+        let distances = measured.places.iter().map(|(_, distance)| *distance);
+        assert!(distances.eq([2.0, 1.0, 2.0, 1.0]));
+        measured.to_radius
+    };
+    let factor = to_radius([[2.0, 0.0], [1.0, 0.0]]).unwrap();
+    assert!((factor - 1.0).abs() < EXACT);
+    // No ball touches the upright line on one side at the first point and at
+    // the second.
+    assert!(to_radius([[2.0, 0.0], [-1.0, 0.0]]).is_none());
 }

@@ -9,4 +9,4 @@
   the edge that has the first radius, also on an edge of a revolution.
 - SolidWorks: a variable-radius fillet also states its law beside a cylinder, on
   an arc, over several edges in a row, and where the radius is smooth, where the
-  saved blend proves it.
+  saved blend proves it and has the stored radii at its ends.
