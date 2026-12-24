@@ -5263,7 +5263,7 @@ impl FeatureWalker<'_, '_> {
         else {
             return;
         };
-        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
         let mut picks = members.as_slice().to_vec();
         let mut new_marks = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
