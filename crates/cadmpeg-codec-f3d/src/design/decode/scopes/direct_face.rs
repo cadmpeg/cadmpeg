@@ -1243,6 +1243,12 @@ struct ScaleRecord {
     unstated: Vec<&'static str>,
 }
 
+/// One null or same-segment reference of a Scale record.
+struct ScaleReference {
+    /// The record that the reference names. `None` for a null reference.
+    record: Option<u32>,
+}
+
 /// Take one null or same-segment reference, advancing `at` past it.
 /// An inline type GUID must be `type_guid`. A typed reference sets `typed`.
 fn take_scale_reference(
@@ -1250,15 +1256,16 @@ fn take_scale_reference(
     at: &mut usize,
     type_guid: &str,
     typed: &mut bool,
-) -> Option<Option<u32>> {
+) -> Option<ScaleReference> {
     match take_reference(record, at)? {
-        Reference::Null => Some(None),
+        Reference::Null => Some(ScaleReference { record: None }),
         Reference::Local {
             target,
             inline_type_guid,
         } if inline_type_guid.is_none_or(|guid| guid.eq_ignore_ascii_case(type_guid)) => {
             *typed |= inline_type_guid.is_some();
-            u32::try_from(target).ok().map(Some)
+            let record = Some(u32::try_from(target).ok()?);
+            Some(ScaleReference { record })
         }
         _ => None,
     }
@@ -1285,8 +1292,9 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
     };
     let factor = View::f64_le_at(record, factor_at)?;
     let mut typed = false;
-    let mut take =
-        |at: &mut usize, type_guid| take_scale_reference(record, at, type_guid, &mut typed);
+    let mut take = |at: &mut usize, type_guid| {
+        take_scale_reference(record, at, type_guid, &mut typed).map(|reference| reference.record)
+    };
     let center = take(&mut at, POINT_DATA_TYPE_GUID)??;
     let uniform_owner = take(&mut at, PARAMETER_OWNER_TYPE_GUID)?;
     if View::u32_le_at(record, at + scale_uniform_block::ONE)? != scale_uniform_block::ONE_VALUE
