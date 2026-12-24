@@ -19,7 +19,7 @@ impl TakenNames {
     pub fn take_numbered(&mut self, next: &mut u64, numbered: impl Fn(u64) -> String) -> String {
         loop {
             let name = numbered(*next);
-            *next = next.wrapping_add(1);
+            *next += 1;
             if self.take(&name) {
                 return name;
             }

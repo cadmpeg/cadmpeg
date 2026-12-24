@@ -2358,7 +2358,7 @@ impl<'ir> Writer<'ir, '_> {
             return;
         }
         let mut colors: Vec<Option<Color>> = vec![base];
-        let mut indices = vec![0_usize; count];
+        let mut indices: Vec<usize> = std::iter::repeat_n(0, count).collect();
         for (color, triangles) in shown {
             let at = colors
                 .iter()
