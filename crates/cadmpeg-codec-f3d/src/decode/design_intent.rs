@@ -1141,7 +1141,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.design_dimension_annotation_frames = annotations;
     for (stream, count) in past_a_position {
         losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
-            "{count} annotated dimension frame(s) in {stream} are read after a parameter and a Position scope without ordered references (f3d-open-items.md DR-4471)."
+            "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
         )));
     }
     let typed_frames =
@@ -1855,6 +1855,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             faces: &design.design_face_operands,
             bodies: &design.design_body_recipe_operands,
             sketches: &sketches.planar,
+            spatial_sketches: &sketches.spatial,
             entities: &sketches.entities,
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
@@ -1871,6 +1872,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_record_headers,
             &extrusions,
         )?,
+    );
+    crate::design::decode::operands::native_profiles::charge_native_profiles(
+        &extrusions,
+        &crate::design::decode::operands::native_profiles::MemberRecords {
+            groups: &design.design_construction_operand_groups,
+            faces: &design.design_face_operands,
+            curves: &design.design_profile_curve_selections,
+            entities: &design.design_entity_selection_operands,
+            placements: &design.design_sketch_placements,
+        },
+        &mut losses,
     );
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();

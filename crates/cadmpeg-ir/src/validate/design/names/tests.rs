@@ -124,6 +124,7 @@ fn flat_pattern(position: Position) -> CadIr {
     ir.design.features[1].definition.operation =
         FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: SheetMetalKind::FlatPattern { fixed: Some(fixed) },
+            allowance: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         }));

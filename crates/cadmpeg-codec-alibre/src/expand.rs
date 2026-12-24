@@ -27,7 +27,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{ConfigurationRef, Member};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
@@ -48,15 +48,20 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use crate::assembly::{
-    self, Assembly, Constraint, Datum, DatumKind, Datums, Inclusion, MateKind, Placement, Target,
-    DEFAULT_CONFIGURATION, DEFAULT_UNITS,
+    self, Assembly, Constraint, Datum, DatumKind, Inclusion, MateKind, Placement, Target,
+    DEFAULT_UNITS,
 };
-use crate::autograph::FaceRecord;
-use crate::container::{AlibreContainer, DocumentKind, STEP_STREAM};
+use crate::configurations;
+use crate::container::{
+    AlibreContainer, DocumentKind, CONSTITUENTS_STREAM, STEP_STREAM, VERSION_STREAM,
+};
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
-use crate::merge::merge_component;
+use crate::merge::{merge_component, scoped_datums};
+use crate::nested::{answered, Answer, Below, Facts, Members as NamedMembers, Reached};
+use crate::operands::{self, Elements};
 use crate::part21;
+use crate::references::{self, extensions, Reference, EXTENSIONS};
 
 /// Deepest nesting of subassemblies that one expansion reads. A subassembly
 /// below it stays an external definition.
@@ -72,8 +77,6 @@ const MAX_UNREAD_NAMES: usize = 16;
 /// Most examples that one aggregated loss lists by inclusion.
 // resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 16;
-/// Extensions of the component files, in the order the decode tries them.
-const EXTENSIONS: [&str; 4] = ["AD_PRT", "AD_ASM", "ad_prt", "ad_asm"];
 /// Largest rounding of the stored axes of a placement
 /// ([`Transform::similarity`]) and of the values that a mate states.
 const AXIS_TOLERANCE: f64 = 1e-6;
@@ -90,10 +93,8 @@ pub(crate) struct Expansion {
     root: Option<Sha256Digest>,
     /// The most occurrences the expansion places.
     limit: usize,
-    /// The inclusions of the assembly that was decoded last, by the upper-case
-    /// GUID of their members: the nested occurrences that a member of a
-    /// parent assembly names.
-    members: Option<BTreeMap<String, OccurrenceId>>,
+    /// What the assembly that was decoded last gives to a parent assembly.
+    below: Option<Below>,
 }
 
 impl Default for Expansion {
@@ -103,7 +104,7 @@ impl Default for Expansion {
             occurrences: 0,
             root: None,
             limit: MAX_OCCURRENCES,
-            members: None,
+            below: None,
         }
     }
 }
@@ -130,21 +131,33 @@ struct Build {
     unplaced: Vec<(u32, String)>,
     /// Whether the components are read for the datums that constraints name.
     wants_datums: bool,
-    /// The datums of each component definition, by definition.
-    datums: BTreeMap<ProductDefinitionId, Datums>,
-    /// The signatures of the face records of each component definition that a
-    /// later feature split, by definition.
-    split: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
+    /// The elements of each component definition that a constraint can name,
+    /// the definitions below a subassembly included.
+    elements: BTreeMap<ProductDefinitionId, Elements>,
+    /// The configurations of each decoded component definition.
+    configurations: BTreeMap<ProductDefinitionId, configurations::Component>,
+    /// The configuration of its component that an occurrence uses, where it is
+    /// not the active one.
+    configured: BTreeMap<OccurrenceId, ConfigurationRef>,
+    /// The inclusions whose configuration name the occurrence does not carry,
+    /// with the reason.
+    unconfigured: Vec<(u32, String)>,
     /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
     /// The occurrences of the flexible inclusions.
     flexible: BTreeSet<OccurrenceId>,
-    /// The occurrences of each subassembly definition, by the upper-case GUID
-    /// of the member of the subassembly that a nested member names.
-    nested: BTreeMap<ProductDefinitionId, BTreeMap<String, OccurrenceId>>,
+    /// The components below each subassembly definition that a nested member
+    /// can name.
+    nested: BTreeMap<ProductDefinitionId, NamedMembers>,
     /// The hidden nested members that no occurrence of a decoded subassembly
     /// answers, by inclusion.
     nested_unread: BTreeMap<u32, usize>,
+    /// The components that the file of a subassembly hides and whose nested
+    /// member states no hidden state, by inclusion.
+    nested_shown: BTreeMap<u32, usize>,
+    /// The nested members without a hidden state that name no member of their
+    /// decoded component file, by inclusion.
+    nested_absent: BTreeMap<u32, usize>,
     /// The group that holds the joint features of the constraints, where the
     /// assembly has any.
     joints: Option<ContainerId>,
@@ -194,17 +207,25 @@ pub(crate) fn decode_assembly<'a>(
     anchor: Option<&str>,
     expansion: &mut Expansion,
 ) -> Result<Decoded, CodecError> {
-    decode_assembly_with_datums(ctx, token, root, container, anchor, expansion, None)
+    decode_assembly_with_facts(
+        ctx,
+        token,
+        root,
+        container,
+        anchor,
+        expansion,
+        &mut Facts::default(),
+    )
 }
 
-fn decode_assembly_with_datums<'a>(
+fn decode_assembly_with_facts<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
     root: View<'a>,
     container: &AlibreContainer<'a>,
     anchor: Option<&str>,
     expansion: &mut Expansion,
-    datums: Option<&mut Datums>,
+    facts: &mut Facts,
 ) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
     if anchor.is_none() {
@@ -234,9 +255,11 @@ fn decode_assembly_with_datums<'a>(
         ));
     }
     let model = assembly::read(&part)?;
-    if let Some(values) = datums {
-        *values = assembly::datums(&part);
+    let wants_elements = facts.wants_elements;
+    if wants_elements {
+        facts.elements.datums = assembly::datums(&part);
     }
+    facts.configurations = configurations::stated(&part);
     let mut attributes = BTreeMap::new();
     if let Some(version) = &model.product_version {
         attributes.insert("product_version".to_owned(), version.clone());
@@ -245,7 +268,21 @@ fn decode_assembly_with_datums<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    losses.extend(container.undecoded_assembly_streams_loss(ctx));
+    let constituents = match container.stream(ctx, CONSTITUENTS_STREAM) {
+        Ok(stream) => references::constituents(stream),
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => None,
+    };
+    let own = own_reference(ctx, container)?;
+    losses.extend(
+        container.undecoded_assembly_streams_loss(
+            ctx,
+            constituents
+                .as_deref()
+                .is_some_and(|records| references::repeats(records, own.as_ref())),
+        ),
+    );
+    losses.extend(reference_losses(&model, constituents.as_deref()));
     losses.extend(model_losses(&model));
     let mut build = Build {
         ir,
@@ -258,13 +295,17 @@ fn decode_assembly_with_datums<'a>(
         externals: 0,
         ordinals: BTreeMap::new(),
         unplaced: Vec::new(),
-        wants_datums: !model.constraints.is_empty(),
-        datums: BTreeMap::new(),
-        split: BTreeMap::new(),
+        wants_datums: wants_elements || !model.constraints.is_empty(),
+        elements: BTreeMap::new(),
+        configurations: BTreeMap::new(),
+        configured: BTreeMap::new(),
+        unconfigured: Vec::new(),
         grounded: BTreeSet::new(),
         flexible: BTreeSet::new(),
         nested: BTreeMap::new(),
         nested_unread: BTreeMap::new(),
+        nested_shown: BTreeMap::new(),
+        nested_absent: BTreeMap::new(),
         joints: None,
     };
     let mut owned = Vec::new();
@@ -289,18 +330,6 @@ fn decode_assembly_with_datums<'a>(
         prototypes.push(prototype);
     }
     state_tolerances(&mut build);
-    // The occurrences that a parent assembly names by the members of this one.
-    let mut named = BTreeMap::new();
-    for (inclusion, occurrence) in model.inclusions.iter().zip(&owned) {
-        for guid in inclusion
-            .members
-            .iter()
-            .filter_map(|member| member.guid.as_ref())
-        {
-            named.insert(guid.to_ascii_uppercase(), occurrence.clone());
-        }
-    }
-    expansion.members = Some(named);
     if !build.unplaced.is_empty() {
         let examples = build
             .unplaced
@@ -315,6 +344,22 @@ fn decode_assembly_with_datums<'a>(
                 "{} inclusion(s) have no readable placement and their occurrences have none: {examples}{}",
                 build.unplaced.len(),
                 more(build.unplaced.len())
+            )));
+    }
+    if !build.unconfigured.is_empty() {
+        let examples = build
+            .unconfigured
+            .iter()
+            .take(MAX_LOSS_EXAMPLES)
+            .map(|(id, reason)| format!("#{id} names {reason}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        build
+            .losses
+            .push(AlibreLossCode::AssemblyConfigurationUnmapped.note(format!(
+                "{} occurrence(s) name a configuration of their component that the decode does not state: {examples}{}",
+                build.unconfigured.len(),
+                more(build.unconfigured.len())
             )));
     }
     if stopped > 0 {
@@ -354,7 +399,17 @@ fn decode_assembly_with_datums<'a>(
             .losses
             .push(AlibreLossCode::AssemblyNestedStateUnread.note(note));
     }
+    let nested = nested_losses(&build);
+    build.losses.extend(nested);
     scope(&mut build, active);
+    expansion.below = Some(Below {
+        members: reached(&build, &model, &owned, &prototypes),
+        elements: if wants_elements {
+            std::mem::take(&mut build.elements)
+        } else {
+            BTreeMap::new()
+        },
+    });
     let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
         cadmpeg_core::decode::DecodeDepth::Design,
         build.geometry_transferred,
@@ -370,11 +425,13 @@ fn decode_assembly_with_datums<'a>(
 /// States the design scope of the root definition: its occurrences with their
 /// grounding, the group of its joint features, the `active` configuration, and as unproduced bodies the bodies
 /// of the definitions the scope spans, which no member produces. An assembly
-/// with one configuration, no anchored inclusion, no flexible inclusion, and no
-/// joint has no scope.
+/// with one configuration, no anchored inclusion, no flexible inclusion, no
+/// occurrence in another configuration than the active one of its component, and
+/// no joint has no scope.
 fn scope(build: &mut Build, active: Option<ConfigurationId>) {
     if build.grounded.is_empty()
         && build.flexible.is_empty()
+        && build.configured.is_empty()
         && active.is_none()
         && build.joints.is_none()
     {
@@ -396,7 +453,7 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
             (
                 id.clone(),
                 OccurrenceDesign {
-                    configuration: None,
+                    configuration: build.configured.get(id).cloned(),
                     arrangements: Vec::new(),
                     grounded: build.grounded.contains(id).then_some(true),
                     flexible: build.flexible.contains(id).then_some(true),
@@ -434,6 +491,86 @@ fn more(total: usize) -> String {
     } else {
         String::new()
     }
+}
+
+/// The losses of the nested members that differ from the file of their
+/// subassembly without a hidden state of their own.
+fn nested_losses(build: &Build) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    for (counts, code, what) in [
+        (
+            &build.nested_shown,
+            AlibreLossCode::AssemblyNestedStateUnread,
+            "component(s) as not hidden that the file of the subassembly hides; the decode assumes \
+             that the component stays hidden",
+        ),
+        (
+            &build.nested_absent,
+            AlibreLossCode::AssemblyReferenceMismatch,
+            "member(s) that the component file does not hold, so the file is not the one that the \
+             assembly was saved with; the occurrence places the file as it is",
+        ),
+    ] {
+        if counts.is_empty() {
+            continue;
+        }
+        let inclusions = counts.keys().copied().collect::<Vec<_>>();
+        let total = counts.values().sum::<usize>();
+        losses.push(code.note(format!(
+            "inclusion(s) {} list {total} {what}",
+            numbers(&inclusions)
+        )));
+    }
+    losses
+}
+
+/// The reference that the `VERSION` stream of a file states for the file.
+fn own_reference<'a>(
+    ctx: &DecodeContext<'a>,
+    container: &AlibreContainer<'a>,
+) -> Result<Option<references::Record>, CodecError> {
+    match container.stream(ctx, VERSION_STREAM) {
+        Ok(stream) => Ok(references::version(stream)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The losses of the references of the inclusions: their difference from the
+/// `CONSTITUENTS` records, and the attributes that the decode does not map.
+fn reference_losses(
+    model: &Assembly,
+    constituents: Option<&[references::Record]>,
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    let stated = model
+        .inclusions
+        .iter()
+        .filter_map(|inclusion| inclusion.reference.as_ref());
+    if let Some(difference) =
+        constituents.and_then(|records| references::difference(records, stated))
+    {
+        losses.push(AlibreLossCode::AssemblyReferenceMismatch.note(format!(
+            "the CONSTITUENTS stream differs from the references of the inclusions, which the decode follows: {difference}"
+        )));
+    }
+    let odd = model
+        .inclusions
+        .iter()
+        .filter(|inclusion| !inclusion.reference_unmapped.is_empty())
+        .collect::<Vec<_>>();
+    if let Some(first) = odd.first() {
+        let ids = odd.iter().map(|inclusion| inclusion.id).collect::<Vec<_>>();
+        losses.push(AlibreLossCode::AssemblyReferenceMismatch.note(format!(
+            "the reference of {} inclusion(s) states attributes that the decode does not map: {}; \
+             that of inclusion #{} states attributes {:?}",
+            odd.len(),
+            numbers(&ids),
+            first.id,
+            first.reference_unmapped
+        )));
+    }
+    losses
 }
 
 /// The inclusion numbers of an aggregated loss, up to the cap.
@@ -492,16 +629,6 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
             more(model.unreadable.len())
         )));
     }
-    let named = model
-        .inclusions
-        .iter()
-        .filter(|inclusion| {
-            inclusion
-                .configuration
-                .as_deref()
-                .is_some_and(|name| name != DEFAULT_CONFIGURATION)
-        })
-        .count();
     // With an active configuration the configurations read as design
     // configurations (`configure`); without one none can be told from the
     // base.
@@ -510,11 +637,28 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
     } else {
         0
     };
-    if named > 0 || others > 0 {
+    if others > 0 {
         losses.push(AlibreLossCode::AssemblyConfigurationUnmapped.note(format!(
-            "{named} occurrence(s) name a configuration of their component other than {DEFAULT_CONFIGURATION}, \
-             and {others} assembly configuration(s) are not read because none is the active one; the occurrences \
-             carry the state of the active configuration only"
+            "{others} assembly configuration(s) are not read because none is the active one"
+        )));
+    }
+    let odd = model
+        .configurations
+        .iter()
+        .filter(|configuration| !configuration.unmapped.is_empty())
+        .collect::<Vec<_>>();
+    if !odd.is_empty() {
+        let shown = odd
+            .iter()
+            .take(MAX_LOSS_EXAMPLES)
+            .map(|configuration| format!("#{} {:?}", configuration.id, configuration.unmapped))
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(AlibreLossCode::AssemblyConfigurationUnmapped.note(format!(
+            "{} assembly configuration(s) state attributes that the decode does not map, or list a record that is \
+             neither an inclusion nor a member of the assembly: {shown}{}",
+            odd.len(),
+            more(odd.len())
         )));
     }
     let unmapped = model
@@ -652,22 +796,6 @@ fn informative(reasons: &[String]) -> String {
     }
 }
 
-fn open_component<'a>(
-    ctx: &DecodeContext<'a>,
-    anchor: Option<&str>,
-    stem: &str,
-) -> Result<Result<Opened<'a>, String>, CodecError> {
-    let mut reasons = Vec::new();
-    for extension in EXTENSIONS {
-        let name = format!("{stem}.{extension}");
-        match ctx.open_companion(anchor, &name)? {
-            CompanionLoad::Loaded { id, view } => return Ok(Ok(Opened { id, name, view })),
-            CompanionLoad::Unavailable(why) => reasons.push(format!("{name}: {why}")),
-        }
-    }
-    Ok(Err(informative(&reasons)))
-}
-
 /// The key of a component in the build: its file stem and document GUID.
 fn definition_key(file: &str, inclusion: &Inclusion) -> (String, String) {
     (
@@ -711,9 +839,8 @@ fn component(
         Loaded::Decoded {
             opened,
             decoded,
-            datums,
-            split,
-            members,
+            facts,
+            below,
         } => {
             let scope = format!("m{}", next(&mut build.scopes)?);
             let mut document = reference.clone();
@@ -747,17 +874,26 @@ fn component(
             if let Some(tolerances) = merged.tolerances {
                 build.tolerances.push((file.to_owned(), tolerances));
             }
-            let mut nested = BTreeMap::new();
-            for (guid, occurrence) in members {
-                if let Some(id) = crate::merge::scoped(&scope, occurrence.as_str())
-                    .and_then(|id| OccurrenceId::mint(id).ok())
-                {
-                    nested.insert(guid, id);
-                }
-            }
-            build.nested.insert(merged.definition.clone(), nested);
-            build.datums.insert(merged.definition.clone(), datums);
-            build.split.insert(merged.definition.clone(), split);
+            let below = below.scoped(ctx, &scope)?;
+            build
+                .nested
+                .insert(merged.definition.clone(), below.members);
+            build.elements.extend(below.elements);
+            build.configurations.insert(
+                merged.definition.clone(),
+                configurations::Component::new(
+                    facts.configurations,
+                    &merged.definition,
+                    &build.ir.design.configurations,
+                ),
+            );
+            build.elements.insert(
+                merged.definition.clone(),
+                Elements {
+                    datums: scoped_datums(ctx, &scope, facts.elements.datums)?,
+                    refused: facts.elements.refused,
+                },
+            );
             merged.definition
         }
         Loaded::Absent => {
@@ -786,10 +922,9 @@ enum Loaded<'a> {
     Decoded {
         opened: Opened<'a>,
         decoded: Box<Decoded>,
-        datums: Datums,
-        split: BTreeSet<String>,
-        /// The occurrences of a subassembly by member GUID; empty for a part.
-        members: BTreeMap<String, OccurrenceId>,
+        facts: Box<Facts>,
+        /// The components below a subassembly; empty for a part.
+        below: Box<Below>,
     },
     Absent,
 }
@@ -820,70 +955,102 @@ fn load<'a>(
             return Ok(Loaded::Absent);
         }
     };
-    let opened = match open_component(ctx, anchor, name)? {
-        Ok(opened) => opened,
-        Err(reason) => {
-            losses.push(
-                AlibreLossCode::AssemblyMemberUnavailable
-                    .note(format!("component {name} is not available: {reason}")),
-            );
-            return Ok(Loaded::Absent);
+    let mut reasons = Vec::new();
+    // The first file of the name that is another document, and the first that
+    // is already being decoded.
+    let mut other = None;
+    let mut open_already = None;
+    for extension in extensions(inclusion.reference.as_ref().map(Reference::kind)) {
+        let file_name = format!("{name}.{extension}");
+        let opened = match ctx.open_companion(anchor, &file_name)? {
+            CompanionLoad::Loaded { id, view } => Opened {
+                id,
+                name: file_name,
+                view,
+            },
+            CompanionLoad::Unavailable(why) => {
+                reasons.push(format!("{file_name}: {why}"));
+                continue;
+            }
+        };
+        let is_root = expansion
+            .root
+            .as_ref()
+            .is_some_and(|root| *root == Sha256Digest::digest(opened.view.window()));
+        if is_root || expansion.stack.contains(&opened.id) {
+            // An assembly and a part of one name can stand side by side, so
+            // the component can be the file of another extension.
+            open_already.get_or_insert(opened.name);
+            continue;
         }
-    };
-    let is_root = expansion
-        .root
-        .as_ref()
-        .is_some_and(|root| *root == Sha256Digest::digest(opened.view.window()));
-    if is_root || expansion.stack.contains(&opened.id) {
-        losses.push(AlibreLossCode::AssemblyMemberCycle.note(format!(
-            "component {name} is a file that is already being decoded; the occurrence stays external"
-        )));
-        return Ok(Loaded::Absent);
+        let _depth = ctx.enter_nested("decode Alibre component")?;
+        expansion.stack.push(opened.id.clone());
+        expansion.below = None;
+        let result = decode_file(
+            ctx,
+            token,
+            opened.view,
+            &opened.id,
+            inclusion.document_id.as_deref(),
+            expansion,
+            wants_datums,
+        );
+        expansion.stack.pop();
+        match result {
+            Ok(FileDecode::Decoded(decoded, facts)) => {
+                let differs = inclusion
+                    .reference
+                    .as_ref()
+                    .zip(facts.reference.as_ref())
+                    .and_then(|(reference, own)| reference.differs(own));
+                if let Some(differs) = differs {
+                    losses.push(AlibreLossCode::AssemblyReferenceMismatch.note(format!(
+                        "component {name}: {differs}; the occurrence places the file as it is"
+                    )));
+                }
+                return Ok(Loaded::Decoded {
+                    opened,
+                    decoded,
+                    facts: Box::new(facts),
+                    below: Box::new(expansion.below.take().unwrap_or_default()),
+                });
+            }
+            Ok(FileDecode::OtherDocument(actual)) => {
+                if other.is_none() {
+                    other = Some((opened.name, actual));
+                }
+            }
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => {
+                losses.push(
+                    AlibreLossCode::AssemblyMemberUndecoded
+                        .note(format!("component {name} does not decode: {error}")),
+                );
+                return Ok(Loaded::Absent);
+            }
+        }
     }
-    let _depth = ctx.enter_nested("decode Alibre component")?;
-    expansion.stack.push(opened.id.clone());
-    expansion.members = None;
-    let result = decode_file(
-        ctx,
-        token,
-        opened.view,
-        &opened.id,
-        inclusion.document_id.as_deref(),
-        expansion,
-        wants_datums,
-    );
-    expansion.stack.pop();
-    match result {
-        Ok(FileDecode::Decoded(decoded, datums, split)) => Ok(Loaded::Decoded {
-            opened,
-            decoded,
-            datums,
-            split,
-            members: expansion.members.take().unwrap_or_default(),
-        }),
-        Ok(FileDecode::OtherDocument(actual)) => {
-            losses.push(AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
-                "the file {} beside the assembly is the document {actual}, and the inclusion references the document {}; \
-                 the occurrence stays external",
-                opened.name,
-                inclusion.document_id.as_deref().unwrap_or_default()
-            )));
-            Ok(Loaded::Absent)
-        }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => {
-            losses.push(
-                AlibreLossCode::AssemblyMemberUndecoded
-                    .note(format!("component {name} does not decode: {error}")),
-            );
-            Ok(Loaded::Absent)
-        }
-    }
+    let wanted = inclusion.document_id.as_deref().unwrap_or("of no GUID");
+    losses.push(match (other, open_already) {
+        (None, Some(file_name)) => AlibreLossCode::AssemblyMemberCycle.note(format!(
+            "component {name}: the file {file_name} is already being decoded, and no other file of the name opens; \
+             the inclusion references the document {wanted}, and the occurrence stays external"
+        )),
+        (Some((file_name, actual)), _) => AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
+            "the file {file_name} beside the assembly is the document {actual}, and the inclusion references the document {wanted}; \
+             the occurrence stays external"
+        )),
+        (None, None) => AlibreLossCode::AssemblyMemberUnavailable.note(format!(
+            "component {name} is not available: {}; the inclusion references the document {wanted}",
+            informative(&reasons)
+        )),
+    });
+    Ok(Loaded::Absent)
 }
 
 /// What reading one component file gave.
 enum FileDecode {
-    Decoded(Box<Decoded>, Datums, BTreeSet<String>),
+    Decoded(Box<Decoded>, Facts),
     /// The file states another document GUID than the inclusion references.
     OtherDocument(String),
 }
@@ -905,27 +1072,26 @@ fn decode_file<'a>(
             return Ok(FileDecode::OtherDocument(actual));
         }
     }
-    let mut datums = Datums::new();
-    let mut split = BTreeSet::new();
+    let mut facts = Facts {
+        wants_elements: wants_datums,
+        reference: own_reference(ctx, &container)?,
+        ..Facts::default()
+    };
     let decoded = match container.kind() {
-        DocumentKind::Part => crate::decode::decode_part_with_datums(
-            ctx,
-            token,
-            view,
-            &container,
-            wants_datums.then_some((&mut datums, &mut split)),
-        )?,
-        DocumentKind::Assembly => decode_assembly_with_datums(
+        DocumentKind::Part => {
+            crate::decode::decode_part_with_facts(ctx, token, view, &container, &mut facts)?
+        }
+        DocumentKind::Assembly => decode_assembly_with_facts(
             ctx,
             token,
             view,
             &container,
             Some(id),
             expansion,
-            wants_datums.then_some(&mut datums),
+            &mut facts,
         )?,
     };
-    Ok(FileDecode::Decoded(Box::new(decoded), datums, split))
+    Ok(FileDecode::Decoded(Box::new(decoded), facts))
 }
 
 /// The occurrence an inclusion places, stated in the build; its identity.
@@ -956,8 +1122,17 @@ fn place(
         member.hidden
             || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
     });
-    let known = build.nested.get(&prototype);
     let file = stem(&inclusion.path);
+    if let Some(name) = &inclusion.configuration {
+        match configurations::used(build.configurations.get(&prototype), file, name) {
+            Ok(Some(used)) => {
+                build.configured.insert(id.clone(), used);
+            }
+            Ok(None) => {}
+            Err(reason) => build.unconfigured.push((inclusion.id, reason)),
+        }
+    }
+    let known = build.nested.get(&prototype);
     let counter = build.ordinals.entry(file.to_ascii_lowercase()).or_insert(1);
     let ordinal = next(counter)?;
     let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
@@ -993,18 +1168,27 @@ fn place(
     }
     // A hidden member that names a member of the subassembly hides the nested
     // occurrence of that member.
-    let mut unread = 0_usize;
+    let (mut unread, mut shown, mut absent) = (0_usize, 0_usize, 0_usize);
     for member in inclusion.members.iter().filter(|member| member.nested()) {
-        if !hides(configuration, member) {
-            continue;
-        }
-        match known.and_then(|members| answered(members, member)) {
-            Some(target) => occurrence.overrides.push(nested_visibility(target, false)),
-            None => unread += 1,
+        let answer = known.map(|members| answered(members, member));
+        match (hides(configuration, member), answer) {
+            (true, Some(Answer::Component(target))) => occurrence
+                .overrides
+                .push(nested_visibility(&target.path, false)),
+            (true, _) => unread += 1,
+            (false, Some(Answer::Component(target))) => shown += usize::from(target.hidden),
+            (false, Some(Answer::Absent)) => absent += 1,
+            (false, Some(Answer::Unreached) | None) => {}
         }
     }
-    if unread > 0 {
-        build.nested_unread.insert(inclusion.id, unread);
+    for (count, counts) in [
+        (unread, &mut build.nested_unread),
+        (shown, &mut build.nested_shown),
+        (absent, &mut build.nested_absent),
+    ] {
+        if count > 0 {
+            counts.insert(inclusion.id, count);
+        }
     }
     // An inclusion without a member of its own states no hidden flag.
     occurrence.visible = evidence.then_some(!hidden);
@@ -1027,23 +1211,87 @@ fn hides(configuration: Option<&assembly::Configuration>, member: &assembly::Mem
         || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
 }
 
-/// The nested occurrence that a member names, among the occurrences of its
-/// subassembly by member GUID.
-fn answered<'k>(
-    known: &'k BTreeMap<String, OccurrenceId>,
-    member: &assembly::Member,
-) -> Option<&'k OccurrenceId> {
-    known.get(&member.target.as_ref()?.to_ascii_uppercase())
+/// The members of the assembly with the components that they name, for a
+/// parent assembly. A nested member that no component of a decoded subassembly
+/// answers, and a member past the occurrence limit, has no component.
+fn reached(
+    build: &Build,
+    model: &Assembly,
+    owned: &[OccurrenceId],
+    prototypes: &[ProductDefinitionId],
+) -> NamedMembers {
+    let configuration = model.active_configuration();
+    let mut members = model
+        .inclusions
+        .iter()
+        .flat_map(|inclusion| &inclusion.members)
+        .filter_map(|member| Some((member.guid.as_ref()?.to_ascii_uppercase(), None)))
+        .collect::<NamedMembers>();
+    for ((inclusion, occurrence), prototype) in model.inclusions.iter().zip(owned).zip(prototypes) {
+        let direct = own(configuration, inclusion, occurrence, prototype);
+        let known = build.nested.get(prototype);
+        for member in &inclusion.members {
+            let Some(guid) = &member.guid else {
+                continue;
+            };
+            let named = if member.nested() {
+                known
+                    .and_then(|known| answered(known, member).component())
+                    .map(|below| Reached {
+                        hidden: below.hidden || direct.hidden || hides(configuration, member),
+                        ..below.through(occurrence, direct.placement)
+                    })
+            } else {
+                Some(direct.clone())
+            };
+            if named.is_some() {
+                members.insert(guid.to_ascii_uppercase(), named);
+            }
+        }
+    }
+    members
 }
 
-/// The visible state of the occurrence below an occurrence that `target`
-/// names, a direct occurrence of the subassembly.
-fn nested_visibility(target: &OccurrenceId, visible: bool) -> NestedOverride {
+/// The component that an inclusion places itself.
+fn own(
+    configuration: Option<&assembly::Configuration>,
+    inclusion: &Inclusion,
+    occurrence: &OccurrenceId,
+    prototype: &ProductDefinitionId,
+) -> Reached {
+    Reached {
+        path: vec![occurrence.clone()],
+        placement: inclusion
+            .placement
+            .as_ref()
+            .and_then(|placement| transform(placement).ok()),
+        component: prototype.clone(),
+        file: stem(&inclusion.path).to_owned(),
+        hidden: inclusion
+            .members
+            .iter()
+            .any(|member| !member.nested() && hides(configuration, member)),
+    }
+}
+
+/// The path through the occurrences `steps`, outermost first.
+fn occurrence_path(steps: &[OccurrenceId]) -> OccurrencePath {
+    OccurrencePath(
+        steps
+            .iter()
+            .map(|step| PathStep {
+                occurrence: StepRef::Occurrence(step.clone()),
+                configuration: None,
+            })
+            .collect(),
+    )
+}
+
+/// The visible state of the occurrence that `steps` reach below an occurrence
+/// of the subassembly.
+fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
     NestedOverride {
-        path: OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(target.clone()),
-            configuration: None,
-        }]),
+        path: occurrence_path(steps),
         transform: None,
         suppressed: None,
         visible: Some(visible),
@@ -1097,83 +1345,63 @@ fn world(placement: &Transform, local: &Transform) -> Option<([f64; 3], [f64; 3]
 }
 
 /// The connector that an operand of a mate names: a datum of the component
-/// of the member, of the `wanted` kind.
+/// of the member, of the `wanted` kind. The component is the one that the
+/// inclusion of the member places, or a component below a subassembly.
 fn operand(
     build: &Build,
     model: &Assembly,
     placed: &[(OccurrenceId, ProductDefinitionId)],
-    owner: &BTreeMap<u32, (usize, bool)>,
+    owner: &BTreeMap<u32, (usize, &assembly::Member)>,
     target: &Target,
     wanted: DatumKind,
 ) -> Result<Operand, String> {
-    let Some(&(index, nested)) = owner.get(&target.member) else {
+    let Some(&(index, member)) = owner.get(&target.member) else {
         return Err(format!(
             "the member #{} belongs to no inclusion",
             target.member
         ));
     };
     let inclusion = &model.inclusions[index];
-    let file = stem(&inclusion.path);
-    if nested {
-        return Err(format!(
-            "the member #{} names a component of the subassembly {file}, which the decode does not resolve",
-            target.member
-        ));
-    }
     let Some((occurrence, prototype)) = placed.get(index) else {
         return Err(format!(
-            "the inclusion of {file} lies past the occurrence limit"
+            "the inclusion of {} lies past the occurrence limit",
+            stem(&inclusion.path)
         ));
     };
-    let signature = &target.signature;
-    // A datum is named by its GUID and a face by its face record.
-    let key = if is_guid_hyphenated(signature) {
-        signature.to_ascii_uppercase()
-    } else if let Some(record) = FaceRecord::from_signature(signature) {
-        record.signature()
-    } else {
-        return Err(format!(
-            "the topology signature {signature:?} of the component {file} is neither the GUID of a datum nor the face record of a face; the decode reads no other form"
-        ));
-    };
-    let Some(datums) = build.datums.get(prototype) else {
-        return Err(format!(
-            "the component {file} is not decoded, so {signature} is unknown"
-        ));
-    };
-    let Some(datum) = datums.get(&key) else {
-        return Err(if is_guid_hyphenated(signature) {
-            format!("the GUID {signature} names no datum of {file}")
-        } else if build
-            .split
+    let mut component = own(
+        model.active_configuration(),
+        inclusion,
+        occurrence,
+        prototype,
+    );
+    if member.nested() {
+        let Some(below) = build
+            .nested
             .get(prototype)
-            .is_some_and(|split| split.contains(&key))
-        {
-            format!(
-                "the face record {signature} of {file} was split by a later feature, so it names no single face (alibre.md section 4.7)"
-            )
-        } else {
-            format!(
-                "the face record {signature} names no face of {file} that the part names (alibre.md section 4.7)"
-            )
-        });
-    };
-    if datum.kind != wanted {
-        return Err(format!(
-            "{signature} names a {} of {file}, where the mate needs one of the kind {}",
-            datum.kind.word(),
-            wanted.word()
-        ));
+            .and_then(|known| answered(known, member).component())
+        else {
+            return Err(format!(
+                "the member #{} names a component of {} that no occurrence of a decoded subassembly answers",
+                target.member, component.file
+            ));
+        };
+        component = below.through(occurrence, component.placement);
     }
+    let file = component.file.as_str();
+    let signature = &target.signature;
+    let datum = operands::named(
+        build.elements.get(&component.component),
+        file,
+        signature,
+        wanted,
+    )?;
     let frame = datum_frame(datum).map_err(|why| format!("{signature} of {file}: {why}"))?;
-    let in_assembly = inclusion
+    let in_assembly = component
         .placement
-        .as_ref()
-        .and_then(|placement| transform(placement).ok())
         .and_then(|placement| world(&placement, &frame));
     Ok(Operand {
         connector: connector(
-            occurrence,
+            &component.path,
             signature,
             datum,
             &frame,
@@ -1183,22 +1411,19 @@ fn operand(
     })
 }
 
-/// The connector of the datum `datum` of the occurrence `occurrence`, which
-/// the text `signature` names in the component, in the frame `frame` of the
+/// The connector of the datum `datum` of the occurrence that `steps` reach,
+/// which the text `signature` names in the component, in the frame `frame` of the
 /// component. A face of the part is the entity pick of its name; an origin
 /// datum is an axis or a plane, built on a pick of its GUID, with the value
 /// that its frame states.
 fn connector(
-    occurrence: &OccurrenceId,
+    steps: &[OccurrenceId],
     signature: &str,
     datum: &Datum,
     frame: &Transform,
     origin_datum: bool,
 ) -> JointConnector {
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence.clone()),
-        configuration: None,
-    }]);
+    let path = occurrence_path(steps);
     let target = match &datum.name {
         Some(name) if !origin_datum => PickTarget::Entity(name.clone()),
         _ => PickTarget::Native { within: None },
@@ -1268,7 +1493,7 @@ fn mate(
     build: &Build,
     model: &Assembly,
     placed: &[(OccurrenceId, ProductDefinitionId)],
-    owner: &BTreeMap<u32, (usize, bool)>,
+    owner: &BTreeMap<u32, (usize, &assembly::Member)>,
     constraint: &Constraint,
 ) -> Result<Feature, String> {
     let wanted = match constraint.kind {
@@ -1490,7 +1715,7 @@ fn constrain(
     let mut owner = BTreeMap::new();
     for (index, inclusion) in model.inclusions.iter().enumerate() {
         for member in &inclusion.members {
-            owner.insert(member.id, (index, member.nested()));
+            owner.insert(member.id, (index, member));
         }
     }
     let mut unresolved = Vec::new();
@@ -1602,8 +1827,10 @@ fn configure(
                     if hidden == hides(Some(base), member) {
                         continue;
                     }
-                    match known.and_then(|members| answered(members, member)) {
-                        Some(target) => nested.push(nested_visibility(target, !hidden)),
+                    match known.and_then(|members| answered(members, member).component()) {
+                        Some(target) => {
+                            nested.push(nested_visibility(&target.path, !hidden));
+                        }
                         None => unread += 1,
                     }
                 }

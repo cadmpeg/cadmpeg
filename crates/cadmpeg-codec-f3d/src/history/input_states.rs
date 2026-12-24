@@ -10,6 +10,7 @@ use crate::history_records::{
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::Witness;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -275,11 +276,8 @@ fn bind_placement_faces(
     }
 }
 
-/// The one plane face of the state before `scope` that holds every entry point
-/// of its Hole, faces against the drilling direction and is updated by the
-/// transition that drills the Hole, where the Hole has a face selection without
-/// a face proof. Entry points are in centimetres and history geometry is in
-/// millimetres.
+/// The [`placement_plane`] of `scope`, where its Hole has a face selection
+/// without a face proof.
 fn placement_face(
     scope: &DesignParameterScope,
     histories: &[AsmHistory],
@@ -297,6 +295,12 @@ fn placement_face(
     placement_plane(scope, histories)
 }
 
+/// The one plane face of the state before `scope` that holds every entry point
+/// of its Hole, faces against the drilling direction and is updated by the
+/// transition that drills the Hole. Where that transition updates no such face,
+/// the one such face that it replaces: it deletes the face and inserts a plane
+/// face that holds the entry points on the same surface slot. Entry points are
+/// in centimetres and history geometry is in millimetres.
 fn placement_plane(
     scope: &DesignParameterScope,
     histories: &[AsmHistory],
@@ -312,26 +316,19 @@ fn placement_plane(
     let topology = history.topology(state)?;
     let (result_history, result) = unique_history_state(histories, scope.history_state_id()?)?;
     let changed = &result.transition.as_ref()?.topology.faces;
-    let mut found = None;
+    let mut found = Vec::new();
     for sample in &topology.face_samples {
         let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
             continue;
         };
-        let origin = plane.origin().get();
-        let normal = *plane.frame().axis().as_raw();
-        if !changed.updated.contains(&sample.face) {
+        if !(changed.updated.contains(&sample.face) || changed.deleted.contains(&sample.face)) {
             continue;
         }
-        let on_plane = points.iter().all(|point| {
-            let distance = (point[0].get() * MM_PER_CM - origin.x) * normal.x
-                + (point[1].get() * MM_PER_CM - origin.y) * normal.y
-                + (point[2].get() * MM_PER_CM - origin.z) * normal.z;
-            distance.abs() <= EPS_HOLE_PLACEMENT_MM
-        });
-        if !on_plane {
+        if !holds(plane, &points) {
             continue;
         }
         if let Some([x, y, z]) = drilling {
+            let normal = *plane.frame().axis().as_raw();
             let length = (x * x + y * y + z * z).sqrt();
             let side = if sample.reversed { -1.0 } else { 1.0 };
             let cosine = side * (normal.x * x + normal.y * y + normal.z * z) / length;
@@ -339,16 +336,60 @@ fn placement_plane(
                 continue;
             }
         }
-        if found.replace(sample.face).is_some() {
+        found.push(sample.face);
+    }
+    let updated = found.iter().any(|face| changed.updated.contains(face));
+    if updated {
+        found.retain(|face| changed.updated.contains(face));
+    } else if !found.is_empty() {
+        // Slot numbers are those of one history.
+        if !std::ptr::eq(history, result_history) {
             return None;
         }
+        let after = result_history.topology(result)?;
+        let carriers = after
+            .face_samples
+            .iter()
+            .filter(|sample| changed.inserted.contains(&sample.face))
+            .filter(|sample| {
+                matches!(&sample.surface, HistoricalFaceSurface::Plane(plane) if holds(plane, &points))
+            })
+            .filter_map(|sample| surface_slot(&after, sample.face))
+            .collect::<Vec<_>>();
+        found.retain(|face| {
+            surface_slot(&topology, *face).is_some_and(|slot| carriers.contains(&slot))
+        });
     }
-    found.map(|slot| DesignPlacementFace {
+    let [slot] = found[..] else {
+        return None;
+    };
+    Some(DesignPlacementFace {
         slot,
-        drilled: result_history.topology(result).is_some_and(|topology| {
-            drilled(construction, &points, slot, &changed.inserted, &topology)
-        }),
+        drilled: updated
+            && result_history.topology(result).is_some_and(|topology| {
+                drilled(construction, &points, slot, &changed.inserted, &topology)
+            }),
     })
+}
+
+/// Whether `plane`, in millimetres, holds each of `points`, in centimetres.
+fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
+    let origin = plane.origin().get();
+    let normal = *plane.frame().axis().as_raw();
+    points.iter().all(|point| {
+        let distance = (point[0].get() * MM_PER_CM - origin.x) * normal.x
+            + (point[1].get() * MM_PER_CM - origin.y) * normal.y
+            + (point[2].get() * MM_PER_CM - origin.z) * normal.z;
+        distance.abs() <= EPS_HOLE_PLACEMENT_MM
+    })
+}
+
+/// The surface slot of `face` in the state `topology`.
+fn surface_slot(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
+    let mut bindings = topology.face_surfaces.iter();
+    bindings
+        .find(|binding| binding.entity == face)
+        .map(|binding| binding.carrier)
 }
 
 /// Whether `topology`, the state after a Hole, has the holes of `points` in the

@@ -220,15 +220,6 @@ pub(super) fn rectangular(
                 direction
             }
         });
-        if let (false, Some(record)) = (active[axis], record) {
-            source.assume(
-                F3dLossCode::FeatureRectangularPatternDirectionOneRecordAssumed,
-                format_args!(
-                    "direction record {} is read as the record of inactive direction one, because the payload names a record for it",
-                    record.record_index
-                ),
-            );
-        }
         let generated = generated.filter(|_| active[axis]);
         if let (Some(generated), Some(record)) = (generated, direction) {
             if 1.0 - Vector3::from(generated).dot(Vector3::from(record))
