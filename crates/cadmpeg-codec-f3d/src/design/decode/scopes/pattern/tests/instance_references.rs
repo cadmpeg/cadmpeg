@@ -85,3 +85,15 @@ fn a_payload_can_omit_the_reference_of_the_seed_instance() {
     longer.insert(last_record + 36, 0);
     assert!(parse(&longer).is_none());
 }
+
+#[test]
+fn a_grid_of_the_seed_alone_has_no_omitted_seed_reference() {
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&[]);
+    assert!(!super::super::instance_references_omit_only_the_seed(
+        &[],
+        &records,
+        PAYLOAD,
+        &[],
+        [1, 1]
+    ));
+}

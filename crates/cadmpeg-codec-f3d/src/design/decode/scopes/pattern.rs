@@ -174,6 +174,37 @@ pub(super) fn linked_direction_losses(
     }).collect()
 }
 
+/// The assumption that the only direction record of `scope` belongs to
+/// direction two, when only direction two is active and no pattern payload
+/// assigns the record.
+pub(super) fn lone_direction_two_record_loss(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    construction: &DesignRectangularPatternConstruction,
+    stream_types: &HashMap<u64, (&str, u32)>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let [record] = construction.directions() else {
+        return None;
+    };
+    // At count one, a block without a payload V direction reads only when it
+    // names the record as the record of direction two.
+    let assigned = construction.secondary_direction().is_some()
+        || (construction.u_count() == 1 && construction.distribution().is_some());
+    if construction.active_directions() != [false, true]
+        || assigned
+        || exact_rectangular_pattern_directions(bytes, records, scope, stream_types).len() != 1
+    {
+        return None;
+    }
+    Some(
+        crate::loss::F3dLossCode::FeatureRectangularPatternDirectionTwoRecordAssumed.note(format!(
+            "scope {} stores one direction record {} that no pattern payload assigns, and it is read as the record of active direction two",
+            scope.id, record.record_index
+        )),
+    )
+}
+
 /// The direction records of the active directions. A scope that stores both
 /// direction slots, direction one first, keeps the record of an inactive
 /// direction; every other record list is returned whole.
@@ -719,7 +750,9 @@ fn instance_references_omit_only_the_seed(
         .collect::<Option<std::collections::BTreeSet<_>>>();
     let others = u64::from(counts[0]) * u64::from(counts[1]) - 1;
     positions.is_some_and(|positions| {
-        positions.len() == references.len() && u64::try_from(positions.len()) == Ok(others)
+        others > 0
+            && positions.len() == references.len()
+            && u64::try_from(positions.len()) == Ok(others)
     })
 }
 
