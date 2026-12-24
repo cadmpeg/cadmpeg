@@ -239,6 +239,7 @@ fn native_features_name_each_value_no_option_holds() {
         r#"<Property name="Table" type="App::PropertyMap"><Map count="1"><Item key="a" value="b"/></Map></Property>"#,
         r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="eyJhIjogMX0=" encoded="yes" module="Gear" class="Spur"/></Property>"#,
         r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="0"/></Property>"#,
+        r#"<Property name="Twice" type="App::PropertyBool"><Bool value="false"/><Bool value="true"/></Property>"#,
         &moved,
         &unmoved,
     ]);
@@ -248,7 +249,7 @@ fn native_features_name_each_value_no_option_holds() {
         cadmpeg_ir::design::options::NativeOption::text("Spur")
     );
     assert!(named.ends_with(
-        ": Moved, Nodes, Proxy, Table, Weights are not stated in the design operation."
+        ": Moved, Nodes, Proxy, Table, Twice, Weights are not stated in the design operation."
     ));
 
     // `null` is the state of a proxy that keeps none.

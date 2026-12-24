@@ -270,15 +270,22 @@ pub(crate) fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
     FiniteVector::new(vector)
 }
 
-/// The `value` attribute of a property's one value element `tag`.
+/// The `value` attribute of a property's one value element `tag`, its first.
 pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
-    property
-        .values()
-        .first()
-        .filter(|value| value.tag == tag)?
+    let (value, others) = property.values().split_first()?;
+    (value.tag == tag && others.iter().all(|other| other.tag != tag))
+        .then_some(value)?
         .attributes
         .get("value")
         .map(String::as_str)
+}
+
+/// The value element of a property that has one.
+fn sole_value(property: &PropertyRecord) -> Option<&ValueRecord> {
+    match property.values() {
+        [value] => Some(value),
+        _ => None,
+    }
 }
 
 /// The object a link names, then each sub-element it selects after it and a
@@ -396,17 +403,14 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             Some(NativeOption::text(attribute(property, tag)?))
         }
         "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyDirection" => {
-            let vector = vector_value(property.values().first()?)?;
+            let vector = vector_value(sole_value(property)?)?;
             let [x, y, z] = vector.get();
             FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
         }
         "App::PropertyPosition" => {
-            point(vector_value(property.values().first()?)?).map(NativeOption::Point)
+            point(vector_value(sole_value(property)?)?).map(NativeOption::Point)
         }
-        "App::PropertyColor" => {
-            let value = property.values().first()?;
-            integer(value.attributes.get("value")?)
-        }
+        "App::PropertyColor" => integer(sole_value(property)?.attributes.get("value")?),
         "App::PropertyStringList" => items("String", "value", &|text: &str| {
             Some(NativeOption::text(text))
         }),
