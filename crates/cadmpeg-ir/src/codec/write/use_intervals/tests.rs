@@ -178,6 +178,162 @@ fn a_use_on_a_closed_edge_takes_the_sense_in_which_its_pcurve_turns() {
     }
 }
 
+/// Moves the vertex `end` of the first coedge's edge to `position`.
+fn move_vertex(ir: &mut CadIr, end: usize, position: crate::math::Point3) {
+    let edge_id = ir.geometry.coedges[0].edge.clone();
+    let edges = &ir.geometry.edges;
+    let edge = edges.iter().find(|edge| edge.id == edge_id);
+    let ends = edge.and_then(|edge| edge.ends.as_ref()).expect("the ends");
+    let vertex = [&ends.start, &ends.end][end];
+    let vertices = &ir.geometry.vertices;
+    let vertex = vertices.iter().find(|row| row.id == *vertex);
+    let point = vertex.expect("the vertex").point.clone();
+    let points = &mut ir.geometry.points;
+    let point = points.iter_mut().find(|row| row.id == point);
+    let position = crate::units::FinitePoint3::new(position).expect("a finite point");
+    point.expect("the vertex point").set_position(position);
+}
+
+/// The two vertices of a full circle lie within the resolution of each other,
+/// so rounding decides which of them an end of the pcurve is nearer to.
+#[test]
+fn a_ring_between_two_vertices_at_one_place_takes_the_sense_in_which_it_turns() {
+    let mut ir = circle_edge_cube();
+    let vertices = ir.geometry.vertices.iter().map(|vertex| vertex.id.clone());
+    let [first, second] = [0, 1].map(|place| vertices.clone().nth(place).expect("a vertex"));
+    let edge_id = ir.geometry.coedges[0].edge.clone();
+    let edges = &mut ir.geometry.edges;
+    let edge = edges.iter_mut().find(|edge| edge.id == edge_id);
+    edge.expect("the coedge edge").ends = Some(crate::topology::EdgeEnds::new(first, second));
+    let turn = [0.0, std::f64::consts::TAU];
+    let circle = pcurve(PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            2.0,
+        )
+        .expect("a circle pcurve"),
+    ));
+    let coedge = ir.geometry.coedges[0].clone();
+    let [before, after] = {
+        let model = uses(&ir);
+        let surface = model.face_surface(&coedge).expect("the face surface");
+        [-0.05, 0.02].map(|share| {
+            model
+                .surface_point(surface, &circle.geometry, share * RESOLUTION)
+                .expect("the evaluation completes")
+                .expect("a point")
+        })
+    };
+    // The pcurve starts nearer the end vertex and ends nearer the start vertex.
+    move_vertex(&mut ir, 0, before);
+    move_vertex(&mut ir, 1, after);
+    let ends = [0.01 * RESOLUTION, turn[1] - 0.01 * RESOLUTION];
+    assert_eq!(
+        uses(&ir)
+            .use_sense(&coedge, &circle, ends)
+            .expect("the evaluation completes"),
+        Some(coedge.sense)
+    );
+}
+
+/// On an open edge the ends of the pcurve decide the sense: along the edge,
+/// against it, and undecided where both ends lie as far from either vertex.
+#[test]
+fn a_use_on_an_open_edge_takes_the_order_of_its_ends() {
+    let ir = crate::examples::unit_cube().expect("the example cube");
+    let coedge = &ir.geometry.coedges[0];
+    let [start, end] = first_coedge_ends(&ir);
+    let half = Point2::new(f64::midpoint(start.u, end.u), f64::midpoint(start.v, end.v));
+    let sense = |ends| {
+        uses(&ir)
+            .use_sense(coedge, &spline(ends, [3.0, 5.0]), [3.0, 5.0])
+            .expect("the evaluation completes")
+    };
+    assert_eq!(sense([start, end]), Some(coedge.sense));
+    assert_eq!(sense([end, start]), Some(coedge.sense.reversed()));
+    assert_eq!(sense([half, half]), None);
+}
+
+/// Three pcurves run along the edge one after the other. The middle one turns
+/// back, so its own ends tell another direction than the whole chain.
+#[test]
+fn a_chain_of_pcurves_takes_one_sense_from_its_two_ends() {
+    let ir = crate::examples::unit_cube().expect("the example cube");
+    let coedge = &ir.geometry.coedges[0];
+    let [start, end] = first_coedge_ends(&ir);
+    let at = |share: f64| {
+        Point2::new(
+            start.u + share * (end.u - start.u),
+            start.v + share * (end.v - start.v),
+        )
+    };
+    let domain = [0.0, 1.0];
+    let part = |from: f64, to: f64| spline([at(from), at(to)], domain);
+    let along = [part(0.0, 0.75), part(0.75, 0.25), part(0.25, 1.0)];
+    let against = [part(1.0, 0.25), part(0.25, 0.75), part(0.75, 0.0)];
+    for (parts, sense) in [(along, coedge.sense), (against, coedge.sense.reversed())] {
+        let chain = parts.each_ref().map(|part| (part, domain));
+        assert_eq!(
+            uses(&ir)
+                .chain_sense(coedge, &chain)
+                .expect("the evaluation completes"),
+            Some(sense)
+        );
+        assert_eq!(
+            uses(&ir)
+                .use_sense(coedge, &parts[1], domain)
+                .expect("the evaluation completes"),
+            Some(sense.reversed())
+        );
+    }
+}
+
+/// One of two circle pcurves around a closed edge states no interval: a full
+/// turn is that of the whole edge, not its own.
+#[test]
+fn one_pcurve_of_a_chain_takes_no_interval_from_the_edge_ends() {
+    let mut ir = circle_edge_cube();
+    let mut chained = Vec::new();
+    for name in ["first", "second"] {
+        let mut part = pcurve(PcurveGeometry::Circle(
+            CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, 1.0),
+                2.0,
+            )
+            .expect("a circle pcurve"),
+        ));
+        part.id = PcurveId::mint(format!("test:model:pcurve#{name}")).expect("identity grammar");
+        chained.push(crate::topology::PcurveUse {
+            pcurve: part.id.clone(),
+            isoparametric: None,
+            parameter_range: None,
+        });
+        ir.geometry.pcurves.push(part);
+    }
+    let circle = ir.geometry.pcurves[ir.geometry.pcurves.len() - 1].clone();
+    let model = uses(&ir);
+    let surface = model.face_surface(&ir.geometry.coedges[0]);
+    let start = model
+        .surface_point(surface.expect("the face surface"), &circle.geometry, 0.0)
+        .expect("the evaluation completes")
+        .expect("a point");
+    move_vertex(&mut ir, 0, start);
+    let ranged = |ir: &CadIr| {
+        uses(ir)
+            .directed_range(&ir.geometry.coedges[0], &circle)
+            .expect("the evaluation completes")
+            .is_some()
+    };
+    ir.geometry.coedges[0].pcurves = chained[1..].to_vec();
+    assert!(ranged(&ir), "the one curve of the edge runs a full turn");
+    ir.geometry.coedges[0].pcurves = chained;
+    assert!(!ranged(&ir));
+}
+
 /// The spline pcurve from `ends[0]` to `ends[1]` over the knots `domain`.
 fn spline(ends: [Point2; 2], [low, high]: [f64; 2]) -> Pcurve {
     let nurbs = crate::geometry::pcurve::PcurveNurbs::from_lanes(

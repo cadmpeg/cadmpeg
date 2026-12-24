@@ -725,7 +725,8 @@ fn synthesize(
     }
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
     let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
-    let (poles, pole_losses) = pole_edges::pole_edges_as_vertex_uses(resolved.as_ref());
+    let (poles, pole_losses) =
+        pole_edges::pole_edges_as_vertex_uses(ctx, resolved.as_ref()).map_err(CodecError::from)?;
     let brep = has_brep_topology(poles.as_ref());
     let bounded =
         unbounded_uses::bound_or_omit_uses(ctx, poles.as_ref(), brep).map_err(CodecError::from)?;

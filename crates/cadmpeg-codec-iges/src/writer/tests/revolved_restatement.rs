@@ -1121,6 +1121,46 @@ fn a_pole_edge_whose_parameter_curve_states_no_interval_keeps_its_face() {
     assert_eq!(pcurves, [0, 1]);
 }
 
+/// A sphere cap whose one edge states no curve and runs around the sphere at the
+/// latitude `latitude`, from its one vertex back to it.
+fn cap_within_an_edge_without_a_curve(latitude: f64) -> CadIr {
+    let sphere = SphereSurface::try_new(
+        origin(),
+        z_axis(),
+        Vector3::new(1.0, 0.0, 0.0),
+        SPHERE_RADIUS,
+    );
+    let mut sheet = Sheet::new(SolvedSurfaceGeometry::Sphere(sphere.expect("a sphere")));
+    let [height, radius] = [latitude.sin(), latitude.cos()].map(|share| SPHERE_RADIUS * share);
+    push_vertex(&mut sheet.ir, "rim", Point3::new(radius, 0.0, height));
+    let rim = id(VertexId::mint, "vertex", "rim");
+    sheet.ir.geometry.edges.push(Edge {
+        id: id(EdgeId::mint, "edge", "rim"),
+        carrier: EdgeCarrier::unbounded(None),
+        ends: Some(EdgeEnds::new(rim.clone(), rim)),
+        tolerance: None,
+    });
+    let mut ir = sheet.finished(&[("rim", Sense::Forward)]);
+    let line = parameter_line(&mut ir, "rim", [0.0, latitude], [1.0, 0.0], TAU);
+    ir.geometry.coedges[0].pcurves = vec![line];
+    ir.finalize();
+    ir
+}
+
+/// A closed edge whose curve is not known has the form of a pole edge. Its
+/// parameter curve leaves the vertex, so it is no pole and its face is left out.
+#[test]
+fn a_closed_edge_without_a_curve_away_from_a_pole_leaves_its_face_out() {
+    let (losses, read) = written_under(cap_within_an_edge_without_a_curve(0.5), UNMOVED, &[]);
+    let omitted = charged(&losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), 1, "{losses:#?}");
+    assert!(
+        omitted[0].message.contains("carrier-less edge"),
+        "{omitted:#?}"
+    );
+    assert!(read.geometry.faces.is_empty());
+}
+
 /// The parameter-space start and end of each parameter curve use on the
 /// loop of the one face of `read`, in loop order: each coedge's uses, then
 /// the uses of the vertex uses anchored after it.

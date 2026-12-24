@@ -21,7 +21,7 @@ use cadmpeg_core::decode::ResourceLimit;
 
 use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
-use crate::eval::end_order::EndMisses;
+use crate::eval::end_order::{EndMisses, EndOrder};
 use crate::eval::finite_or_refusal;
 use crate::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use crate::geometry::procedural_curves::DirectedParameterRange;
@@ -63,10 +63,27 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         }
     }
 
-    /// The range of `pcurve`, used by `coedge` with no range of the use, in the
-    /// direction of the coedge: over the range of the pcurve, else over
-    /// [`Self::use_interval`]. `None` when no interval reaches the ends of the
-    /// edge or [`Self::directed`] has no direction.
+    /// The pcurves that `coedge` states on its face, with their places in its
+    /// uses. More than one run one after the other along the edge.
+    pub fn face_pcurves(&self, coedge: &Coedge) -> Vec<(usize, &'a Pcurve)> {
+        let face = self.loop_surfaces.get(&coedge.owner_loop).copied();
+        let mut on_face = Vec::with_capacity(coedge.pcurves.len());
+        for (place, use_) in coedge.pcurves.iter().enumerate() {
+            if let Some(pcurve) = self.index.pcurves(use_.pcurve.as_str(), StandardIndex) {
+                if support(pcurve).is_none_or(|on| face == Some(on)) {
+                    on_face.push((place, pcurve));
+                }
+            }
+        }
+        on_face
+    }
+
+    /// The range of `pcurve`, the one pcurve that `coedge` uses, with no range
+    /// of the use, in the direction of the coedge: over the range of the
+    /// pcurve, else over [`Self::use_interval`]. `None` when no interval
+    /// reaches the ends of the edge or [`Self::directed`] has no direction.
+    /// `None` too for one of several pcurves: it reaches a part of the edge,
+    /// and [`Self::chain_sense`] gives the direction of all.
     ///
     /// # Errors
     ///
@@ -76,6 +93,9 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         coedge: &Coedge,
         pcurve: &Pcurve,
     ) -> Result<Option<DirectedParameterRange>, ResourceLimit> {
+        if self.face_pcurves(coedge).len() > 1 {
+            return Ok(None);
+        }
         let interval = match pcurve.parameter_range() {
             Some(range) => Some(range.get()),
             None => self.use_interval(coedge, pcurve)?,
@@ -99,13 +119,9 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         pcurve: &Pcurve,
         interval: [f64; 2],
     ) -> Result<Option<DirectedParameterRange>, ResourceLimit> {
-        let support = match &pcurve.metadata {
-            PcurveMetadata::General { form } => form.support_surface.as_ref(),
-            PcurveMetadata::AsmInline { .. } => None,
-        };
         let face = self.loop_surfaces.get(&coedge.owner_loop).copied();
         let Some([low, high]) =
-            ascending(interval).filter(|_| support.is_none_or(|on| face == Some(on)))
+            ascending(interval).filter(|_| support(pcurve).is_none_or(|on| face == Some(on)))
         else {
             return Ok(None);
         };
@@ -122,6 +138,16 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     fn face_surface(&self, coedge: &Coedge) -> Option<&'a Surface> {
         let surface = self.loop_surfaces.get(&coedge.owner_loop)?;
         self.index.surfaces(surface.as_str(), StandardIndex)
+    }
+
+    /// The distance within which a point lies at a vertex of `edge`, whose
+    /// vertices have the tolerances `vertices`.
+    fn allowance(&self, edge: &Edge, vertices: [Option<f64>; 2]) -> f64 {
+        edge.tolerance
+            .map(crate::scalar::PositiveLength::get)
+            .into_iter()
+            .chain(vertices.into_iter().flatten())
+            .fold(self.resolution, f64::max)
     }
 
     /// The ascending interval over which `pcurve`, used by `coedge` with no
@@ -150,17 +176,9 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         else {
             return Ok(None);
         };
-        let allowance = [
-            edge.tolerance.map(crate::scalar::PositiveLength::get),
-            start_tolerance,
-            end_tolerance,
-            pcurve
-                .fit_tolerance()
-                .map(crate::geometry::legacy_cache::FitTolerance::get),
-        ]
-        .into_iter()
-        .flatten()
-        .fold(self.resolution, f64::max);
+        let allowance = self
+            .allowance(edge, [start_tolerance, end_tolerance])
+            .max(fit_tolerance(pcurve));
         let reaches = |interval: [f64; 2]| -> Result<bool, ResourceLimit> {
             let (Some(first), Some(second)) = (
                 self.surface_point(surface, &pcurve.geometry, interval[0])?,
@@ -242,10 +260,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     }
 
     /// The sense in which `coedge` runs along `pcurve` over the ascending
-    /// `interval`. The interval ends lie nearer the vertices of an open edge in
-    /// one order than in the other, and the pcurve turns around a closed edge
-    /// in one sense. `None` when a point has no value or neither sense is
-    /// nearer.
+    /// `interval`: [`Self::chain_sense`] of one pcurve.
     ///
     /// # Errors
     ///
@@ -254,48 +269,77 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         &self,
         coedge: &Coedge,
         pcurve: &Pcurve,
-        [low, high]: [f64; 2],
+        interval: [f64; 2],
     ) -> Result<Option<Sense>, ResourceLimit> {
-        let (Some(edge), Some(surface)) = (
+        self.chain_sense(coedge, &[(pcurve, interval)])
+    }
+
+    /// The sense in which `coedge` runs along `chain`: pcurves that run one
+    /// after the other along the edge, each over its interval. The ends of the
+    /// whole chain lie nearer the vertices of an open edge in one order than in
+    /// the other, and the chain turns around a closed edge in one sense. An edge
+    /// whose two vertices lie within the tolerance of each other is closed too
+    /// where it leaves them, because rounding decides which one is nearer.
+    /// `None` when a point has no value or neither sense is nearer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResourceLimit`] when an evaluation refuses to continue.
+    pub fn chain_sense(
+        &self,
+        coedge: &Coedge,
+        chain: &[(&Pcurve, [f64; 2])],
+    ) -> Result<Option<Sense>, ResourceLimit> {
+        let (Some(edge), Some(surface), Some((head, [first, _])), Some((tail, [_, last]))) = (
             self.index.edges(coedge.edge.as_str(), StandardIndex),
             self.face_surface(coedge),
+            chain.first(),
+            chain.last(),
         ) else {
             return Ok(None);
         };
-        let image = |fraction: f64| {
-            self.surface_point(surface, &pcurve.geometry, low + fraction * (high - low))
-        };
-        let open = edge.ends.as_ref().filter(|ends| ends.start != ends.end);
-        let along_edge = if let Some(ends) = open {
-            let (Some((start, _)), Some((end, _)), Some(first), Some(second)) = (
+        let image = |pcurve: &Pcurve, at: f64| self.surface_point(surface, &pcurve.geometry, at);
+        let mut by_ends = None;
+        if let Some(ends) = edge.ends.as_ref().filter(|ends| ends.start != ends.end) {
+            let (Some((start, at_start)), Some((end, at_end)), Some(first), Some(last)) = (
                 self.vertex(&ends.start),
                 self.vertex(&ends.end),
-                image(0.0)?,
-                image(1.0)?,
+                image(head, *first)?,
+                image(tail, *last)?,
             ) else {
                 return Ok(None);
             };
-            EndMisses::new([first, second], [start, end]).nearer()
-        } else {
-            let (Some(around_edge), Some(around_pcurve)) = (
-                doubled_area(|fraction| self.edge_point(edge, fraction))?,
-                doubled_area(image)?,
-            ) else {
-                return Ok(None);
-            };
-            let alignment = around_edge.dot(around_pcurve);
-            if alignment > 0.0 {
-                Some(Sense::Forward)
-            } else if alignment < 0.0 {
-                Some(Sense::Reversed)
-            } else {
-                None
+            let misses = EndMisses::new([first, last], [start, end]);
+            let allowance = chain
+                .iter()
+                .map(|(pcurve, _)| fit_tolerance(pcurve))
+                .fold(self.allowance(edge, [at_start, at_end]), f64::max);
+            by_ends = misses.nearer();
+            let returns = misses.within(allowance) == Some(EndOrder::Either)
+                && self
+                    .edge_point(edge, 0.5)?
+                    .is_some_and(|middle| middle.distance(start) > allowance);
+            if !returns {
+                return Ok(by_ends.map(|sense| along_coedge(sense, coedge)));
             }
+        }
+        let (Some(around_edge), Some(around_chain)) = (
+            doubled_area(closed_curve_fractions().map(|at| self.edge_point(edge, at)))?,
+            doubled_area(chain.iter().flat_map(|(pcurve, [from, to])| {
+                closed_curve_fractions().map(move |at| image(pcurve, from + at * (to - from)))
+            }))?,
+        ) else {
+            return Ok(by_ends.map(|sense| along_coedge(sense, coedge)));
         };
-        Ok(along_edge.map(|sense| match sense {
-            Sense::Forward => coedge.sense,
-            Sense::Reversed => coedge.sense.reversed(),
-        }))
+        let alignment = around_edge.dot(around_chain);
+        let by_turn = if alignment > 0.0 {
+            Some(Sense::Forward)
+        } else if alignment < 0.0 {
+            Some(Sense::Reversed)
+        } else {
+            by_ends
+        };
+        Ok(by_turn.map(|sense| along_coedge(sense, coedge)))
     }
 
     /// How far the ends of `interval` of `pcurve` lie from the ends of the curve
@@ -561,26 +605,52 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     }
 }
 
-/// The equal steps at which a closed curve is sampled for the sense in which it
-/// turns.
+/// `along_edge`, a sense along the edge of `coedge`, as a sense along the coedge.
+fn along_coedge(along_edge: Sense, coedge: &Coedge) -> Sense {
+    match along_edge {
+        Sense::Forward => coedge.sense,
+        Sense::Reversed => coedge.sense.reversed(),
+    }
+}
+
+/// The surface that `pcurve` states for itself.
+fn support(pcurve: &Pcurve) -> Option<&SurfaceId> {
+    match &pcurve.metadata {
+        PcurveMetadata::General { form } => form.support_surface.as_ref(),
+        PcurveMetadata::AsmInline { .. } => None,
+    }
+}
+
+/// The fit tolerance of `pcurve`, zero where it states none.
+fn fit_tolerance(pcurve: &Pcurve) -> f64 {
+    pcurve
+        .fit_tolerance()
+        .map_or(0.0, crate::geometry::legacy_cache::FitTolerance::get)
+}
+
+/// The equal steps at which a closed curve, or each curve of a closed chain, is
+/// sampled for the sense in which it turns.
 const CLOSED_CURVE_STEPS: u8 = 8;
 
-/// Twice the vector area of the polygon through the points of a closed curve at
-/// [`CLOSED_CURVE_STEPS`] equal fractions of one traversal. It keeps its
-/// direction where the traversal starts at another point of the curve.
+/// The fractions of a curve before each of its [`CLOSED_CURVE_STEPS`].
+fn closed_curve_fractions() -> impl Iterator<Item = f64> {
+    (0..CLOSED_CURVE_STEPS).map(|step| f64::from(step) / f64::from(CLOSED_CURVE_STEPS))
+}
+
+/// Twice the vector area of the polygon through `points` of a closed curve. It
+/// keeps its direction where the traversal starts at another point of the curve.
+/// `None` where a point has no value.
 fn doubled_area(
-    point: impl Fn(f64) -> Result<Option<Point3>, ResourceLimit>,
+    points: impl Iterator<Item = Result<Option<Point3>, ResourceLimit>>,
 ) -> Result<Option<Vector3>, ResourceLimit> {
-    let Some(origin) = point(0.0)? else {
-        return Ok(None);
-    };
+    let mut origin = None;
     let mut area = Vector3::new(0.0, 0.0, 0.0);
     let mut previous = area;
-    for step in 1..CLOSED_CURVE_STEPS {
-        let Some(at) = point(f64::from(step) / f64::from(CLOSED_CURVE_STEPS))? else {
+    for point in points {
+        let Some(at) = point? else {
             return Ok(None);
         };
-        let next = at.vector_from(origin);
+        let next = at.vector_from(*origin.get_or_insert(at));
         area = area + previous.cross(next);
         previous = next;
     }
@@ -619,7 +689,7 @@ const EPS_LINE_PARAMETER_ACROSS: f64 = 1.0e-9;
 const PERIOD_LIFTS: [f64; 3] = [0.0, -TAU, TAU];
 
 /// The interval over which a spline or a trimmed pcurve has points.
-fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
+pub(super) fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
             nurbs.degree(),

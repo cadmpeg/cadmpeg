@@ -1,25 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edges without a curve at one vertex. Such an edge is a pole of the face
-//! surface, where a side of the parameter domain is one point. IGES has no edge
-//! without a model-space curve: Type 508 states the pole as a use of the vertex
-//! with the same parameter curves.
+//! Edges without a curve at a pole of the face surface, where a side of the
+//! parameter domain is one point. IGES has no edge without a model-space curve:
+//! Type 508 states the pole as a use of the vertex with the same parameter
+//! curves. A closed edge whose curve is not known has no curve too. Only the
+//! parameter curves tell the two apart: those of a pole stay at the vertex.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::codec::write::point_uses::uses_stay_at_point;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, PcurveId, VertexId};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Coedge, Edge, Loop, LoopBoundary, LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::CadIr;
 
+use super::records::TopologyIndex;
+use super::{effective_topology_tolerance, topology_edge_explicit_tolerance};
 use crate::loss::IgesLossCode;
 
 /// The vertex of an edge that has no curve and starts and ends there.
-fn pole_vertex(edge: &Edge) -> Option<&VertexId> {
+fn single_vertex(edge: &Edge) -> Option<&VertexId> {
     let ends = edge.ends.as_ref()?;
     (edge.curve().is_none() && ends.start == ends.end).then_some(&ends.start)
 }
@@ -119,23 +126,80 @@ fn traversed_uses(
     uses
 }
 
-/// `ir` with each edge that has no curve and lies at one vertex stated as a
-/// use of that vertex in each loop that uses the edge.
-pub(super) fn pole_edges_as_vertex_uses(ir: &CadIr) -> (Cow<'_, CadIr>, Vec<LossNote>) {
+/// The edges without a curve that lie at one vertex, with that vertex: the
+/// parameter curves of each use stay there on the surface of its face.
+fn pole_edges<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    pcurves: &BTreeMap<&PcurveId, &Pcurve>,
+) -> Result<BTreeMap<&'ir EdgeId, &'ir VertexId>, ResourceLimit> {
     let geometry = &ir.geometry;
-    let vertices = geometry
+    let closed = geometry
         .edges
         .iter()
-        .filter_map(|edge| Some((&edge.id, pole_vertex(edge)?)))
-        .collect::<BTreeMap<&EdgeId, _>>();
-    if vertices.is_empty() {
-        return (Cow::Borrowed(ir), Vec::new());
+        .filter_map(|edge| Some((&edge.id, (edge, single_vertex(edge)?))))
+        .collect::<BTreeMap<_, _>>();
+    let index = ModelIndex::new_model_only(ir);
+    let topology = TopologyIndex::new(ir);
+    let surfaces = geometry
+        .faces
+        .iter()
+        .flat_map(|face| face.loops.stated().map(move |id| (id, &face.surface)))
+        .collect::<BTreeMap<_, _>>();
+    let mut poles = BTreeMap::new();
+    let mut others = BTreeSet::new();
+    for coedge in &geometry.coedges {
+        let Some(&(edge, vertex)) = closed.get(&coedge.edge) else {
+            continue;
+        };
+        let surface = surfaces
+            .get(&coedge.owner_loop)
+            .and_then(|surface| index.surfaces(surface.as_str(), StandardIndex));
+        let stays = match (surface, index.vertex_position(vertex.as_str())) {
+            (Some(surface), Some((point, _))) => uses_stay_at_point(
+                EvaluationAdmission::Write(ctx),
+                &index,
+                &surface.geometry,
+                &coedge.pcurves,
+                |id| pcurves.get(id).copied(),
+                *point,
+                effective_topology_tolerance(topology_edge_explicit_tolerance(&topology, edge)),
+            )?,
+            _ => false,
+        };
+        if stays {
+            poles.insert(&edge.id, vertex);
+        } else {
+            others.insert(&edge.id);
+        }
+    }
+    poles.retain(|edge, _| !others.contains(edge));
+    Ok(poles)
+}
+
+/// `ir` with each edge that has no curve and lies at a pole stated as a use of
+/// its vertex in each loop that uses the edge.
+pub(super) fn pole_edges_as_vertex_uses<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), ResourceLimit> {
+    let geometry = &ir.geometry;
+    if geometry
+        .edges
+        .iter()
+        .all(|edge| single_vertex(edge).is_none())
+    {
+        return Ok((Cow::Borrowed(ir), Vec::new()));
     }
     let pcurves = geometry
         .pcurves
         .iter()
         .map(|pcurve| (&pcurve.id, pcurve))
         .collect::<BTreeMap<_, _>>();
+    let vertices = pole_edges(ctx, ir, &pcurves)?;
+    if vertices.is_empty() {
+        return Ok((Cow::Borrowed(ir), Vec::new()));
+    }
     let mut losses = Vec::new();
     let mut poles = BTreeMap::new();
     for coedge in &geometry.coedges {
@@ -167,5 +231,5 @@ pub(super) fn pole_edges_as_vertex_uses(ir: &CadIr) -> (Cow<'_, CadIr>, Vec<Loss
     result_geometry
         .edges
         .retain(|edge| !vertices.contains_key(&edge.id) || used.contains(&edge.id));
-    (Cow::Owned(result), losses)
+    Ok((Cow::Owned(result), losses))
 }

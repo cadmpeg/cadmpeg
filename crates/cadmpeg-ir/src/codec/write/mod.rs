@@ -74,6 +74,8 @@ mod partial;
 #[doc(hidden)]
 pub use partial::{leave_out, without_faces_and_bodies, without_partial_topology, LeftOut};
 #[doc(hidden)]
+pub mod point_uses;
+#[doc(hidden)]
 pub mod record_edits;
 mod scene;
 #[doc(hidden)]

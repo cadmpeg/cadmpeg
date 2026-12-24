@@ -12,6 +12,7 @@ use cadmpeg_ir::eval::nurbs_domain_knots;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::codec::write::point_uses::span_samples;
 use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -19,6 +20,7 @@ use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_curves::{
     CompoundCurveConstruction, ProceduralCurveDefinition,
 };
@@ -29,10 +31,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Coedge, Edge};
+use cadmpeg_ir::topology::{Coedge, Edge, PcurveUse, Sense};
 
 use super::exact::{self, ParameterMap};
-use super::trims::{pcurve_knots, refine_closest, span_samples};
+use super::trims::{pcurve_knots, refine_closest};
 use super::EPS_WRITE_DEGENERATE;
 use ring_band::RingBand;
 
@@ -598,7 +600,7 @@ fn face_uses<'a>(
     coedge: &'a Coedge,
     surface: &str,
     pcurves: &HashMap<&str, &'a Pcurve>,
-) -> Vec<(&'a cadmpeg_ir::topology::PcurveUse, &'a Pcurve)> {
+) -> Vec<(&'a PcurveUse, &'a Pcurve)> {
     coedge
         .pcurves
         .iter()
@@ -615,7 +617,7 @@ fn face_uses<'a>(
 
 /// The interval of `pcurve` that `use_` runs over, in the coedge's direction.
 pub(super) fn use_interval(
-    use_: &cadmpeg_ir::topology::PcurveUse,
+    use_: &PcurveUse,
     pcurve: &Pcurve,
     edge_range: Option<[f64; 2]>,
 ) -> Result<[f64; 2], String> {
@@ -638,11 +640,13 @@ pub(super) fn use_interval(
     }
 }
 
-/// States in `directed`, a copy of `ir`, the range of each pcurve use that
-/// states none, in the direction of its coedge: the trims of a loop run from end
-/// to start. The one use of a coedge whose curve does not reach the ends of the
-/// edge runs over [`use_interval`]. A use of an undecided direction keeps no
-/// range.
+/// States in `directed`, a copy of `ir`, the range of each pcurve use of a
+/// coedge whose uses state none, in the direction of the coedge: the trims of a
+/// loop run from end to start. The one use of a coedge whose curve does not
+/// reach the ends of the edge runs over [`use_interval`]. Several uses run one
+/// after the other, so they take one direction together, and where that is
+/// against the coedge they change their order too. Uses of an undecided
+/// direction keep no range.
 fn direct_uses(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -651,33 +655,59 @@ fn direct_uses(
     let geometry = &ir.geometry;
     let resolution = super::stated_write_tolerance(None, ir);
     let uses = UseIntervals::new(ir, EvaluationAdmission::Write(ctx), resolution);
-    let pcurves = geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect::<HashMap<_, _>>();
     let ranges = geometry
         .edges
         .iter()
         .filter_map(|edge| Some((&edge.id, edge.param_range()?.get())))
         .collect::<HashMap<_, _>>();
     for (source, coedge) in geometry.coedges.iter().zip(&mut directed.geometry.coedges) {
-        let single = source.pcurves.len() == 1;
-        for use_ in &mut coedge.pcurves {
-            let Some(pcurve) = pcurves
-                .get(&use_.pcurve)
-                .filter(|_| use_.parameter_range.is_none())
-            else {
-                continue;
-            };
+        let chain = uses.face_pcurves(source);
+        let stated = |(place, _): &(usize, _)| source.pcurves[*place].parameter_range.is_some();
+        if chain.iter().any(stated) {
+            continue;
+        }
+        let interval = |(place, pcurve): (usize, &Pcurve)| {
+            use_interval(
+                &source.pcurves[place],
+                pcurve,
+                ranges.get(&source.edge).copied(),
+            )
+        };
+        if let [one] = chain[..] {
+            let (place, pcurve) = one;
             let mut range = uses.directed_range(source, pcurve)?;
-            if single && range.is_none() {
-                let edge_range = ranges.get(&source.edge).copied();
-                if let Ok(interval) = use_interval(use_, pcurve, edge_range) {
-                    range = uses.directed(source, pcurve, interval)?;
-                }
+            if let (None, Ok(interval)) = (range, interval(one)) {
+                range = uses.directed(source, pcurve, interval)?;
             }
-            use_.parameter_range = range;
+            coedge.pcurves[place].parameter_range = range;
+            continue;
+        }
+        let Ok(parts) = chain
+            .iter()
+            .map(|&part| Ok((part.1, interval(part)?)))
+            .collect::<Result<Vec<_>, String>>()
+        else {
+            continue;
+        };
+        let Some(sense) = uses.chain_sense(source, &parts)? else {
+            continue;
+        };
+        let mut run = Vec::with_capacity(parts.len());
+        for (&(place, _), &(_, [first, last])) in chain.iter().zip(&parts) {
+            let range = match sense {
+                Sense::Forward => [first, last],
+                Sense::Reversed => [last, first],
+            };
+            run.push(PcurveUse {
+                parameter_range: DirectedParameterRange::new(range).ok(),
+                ..source.pcurves[place].clone()
+            });
+        }
+        if sense == Sense::Reversed {
+            run.reverse();
+        }
+        for (&(place, _), use_) in chain.iter().zip(run) {
+            coedge.pcurves[place] = use_;
         }
     }
     Ok(())
@@ -698,11 +728,7 @@ fn increasing(interval: [f64; 2]) -> [f64; 2] {
 
 /// Whether `pcurve`, used by `use_` on an unchanged plane or NURBS face, is
 /// written as it is: the form the Brep writer admits directly.
-fn written_as_is(
-    use_: &cadmpeg_ir::topology::PcurveUse,
-    pcurve: &Pcurve,
-    edge_range: Option<[f64; 2]>,
-) -> bool {
+fn written_as_is(use_: &PcurveUse, pcurve: &Pcurve, edge_range: Option<[f64; 2]>) -> bool {
     if pcurve.native_tail_flags().is_some() {
         return false;
     }
@@ -1559,7 +1585,6 @@ fn image_distance(
 /// The records that replace `edge`, cut at `cuts` with its trims cut at
 /// `trims`, `None` where the edge stays as it is.
 fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Option<SplitPlan> {
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, PcurveId, PointId, VertexId};
     use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::topology::{EdgeEnds, Point, Sense, Vertex};
@@ -1675,7 +1700,7 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
                     copy.metadata = metadata;
                 }
                 pcurves.push(copy);
-                uses[run].push(cadmpeg_ir::topology::PcurveUse {
+                uses[run].push(PcurveUse {
                     pcurve: id,
                     isoparametric: use_.isoparametric,
                     parameter_range: Some(DirectedParameterRange::new(directed).ok()?),
@@ -2251,7 +2276,7 @@ pub(super) fn convert_scope(
         ) else {
             continue;
         };
-        use_coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
+        use_coedge.pcurves = vec![PcurveUse {
             pcurve: pcurve.clone(),
             isoparametric: Some(false),
             parameter_range: None,

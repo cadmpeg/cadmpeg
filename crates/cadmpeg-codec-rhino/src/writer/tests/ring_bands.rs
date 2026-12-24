@@ -8,14 +8,16 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
-use cadmpeg_ir::geometry::pcurve::{
-    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
+use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::procedural_curves::{
+    CompoundComponent, CompoundCurveConstruction, DirectedParameterRange, ProceduralCurveDefinition,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{LoopId, PcurveId};
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{CurveId, LoopId, PcurveId, ProceduralCurveId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{FaceLoops, PcurveUse, Sense};
+use cadmpeg_ir::topology::{Edge, FaceLoops, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 
 use super::analytic_pcurves::{band_between, reversed};
@@ -89,53 +91,42 @@ fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>;
     listed_in_arena_order(ir)
 }
 
-/// `ir` with the line pcurve of its ring `key`, over a turn from its origin,
-/// stated as two splines of half a turn each. Their uses state no interval, and
-/// neither reaches the whole edge, so the direction of the ring is not decided.
-fn with_ring_halves(mut ir: CadIr, key: &str) -> CadIr {
-    let line = PcurveId::mint(format!("test:band:pcurve#{key}")).expect("identity grammar");
-    let position = ir
-        .geometry
-        .pcurves
-        .iter()
-        .position(|pcurve| pcurve.id == line)
-        .expect("the ring pcurve");
-    let record = ir.geometry.pcurves.remove(position);
-    let PcurveGeometry::Line(line) = &record.geometry else {
-        panic!("a line pcurve");
+/// `ir` with the circle of its ring `key` stated as a compound curve of that one
+/// circle. The compound holds no points of its own, so the direction of a pcurve
+/// along it is not decided.
+fn with_compound_ring(mut ir: CadIr, key: &str) -> CadIr {
+    let name = |kind: &str| format!("test:band:{kind}#{key}-compound");
+    let ring = format!("test:band:edge#{key}");
+    let edges = &ir.geometry.edges;
+    let edge = edges.iter().find(|edge| edge.id.as_str() == ring);
+    let circle = edge.and_then(Edge::curve).cloned().expect("the ring curve");
+    let component = CurveId::mint(name("curve")).expect("identity grammar");
+    let construction = ProceduralCurveId::mint(name("procedural-curve")).expect("identity grammar");
+    let compound = CompoundCurveConstruction::try_new(
+        vec![0.0, TAU],
+        vec![CompoundComponent {
+            parameter: 0.0,
+            component: component.clone(),
+        }],
+        None,
+    );
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::Compound(compound.expect("a compound")),
+    ));
+    let curves = &mut ir.geometry.curves;
+    let record = curves.iter_mut().find(|curve| curve.id == circle);
+    let record = record.expect("the ring curve record");
+    let compound = CurveGeometry::Procedural {
+        construction,
+        cache: None,
     };
-    let origin = line.origin().as_raw();
-    let mut uses = Vec::new();
-    for (half, [from, to]) in [("first", [0.0, PI]), ("second", [PI, TAU])] {
-        let id =
-            PcurveId::mint(format!("test:band:pcurve#{key}-{half}")).expect("identity grammar");
-        let at = |turned: f64| Point2::new(origin.u + turned, origin.v);
-        let nurbs = PcurveNurbs::from_lanes(
-            1,
-            vec![from, from, to, to],
-            vec![at(from), at(to)],
-            None,
-            false,
-        )
-        .expect("half a ring");
-        uses.push(PcurveUse {
-            pcurve: id.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        });
-        ir.geometry.pcurves.push(Pcurve {
-            id,
-            geometry: PcurveGeometry::Nurbs { nurbs },
-            metadata: record.metadata.clone(),
-        });
-    }
-    let coedge = ir
-        .geometry
-        .coedges
-        .iter_mut()
-        .find(|coedge| coedge.id.as_str() == format!("test:band:coedge#{key}"))
-        .expect("the ring coedge");
-    coedge.pcurves = uses;
+    let part = Curve {
+        geometry: std::mem::replace(&mut record.geometry, compound),
+        id: component,
+        ..record.clone()
+    };
+    curves.push(part);
     listed_in_arena_order(ir)
 }
 
@@ -300,8 +291,7 @@ fn a_band_whose_rings_run_the_same_way_is_not_written() {
     assert_band_undecided("same way", &ir, SAME_SIDE);
 }
 
-/// A band whose rings are each two pcurves without an interval run no
-/// decided way along their coedges: it is written on the
+/// A band whose rings run no decided way along their coedges is written on the
 /// band between the stated latitudes of its rings, with a warning that
 /// names the face and both rings.
 #[test]
@@ -324,16 +314,25 @@ fn a_band_whose_ring_direction_is_not_decided_is_written_on_its_stated_band() {
 /// The test band whose ring directions are not decided.
 fn undecided_band() -> CadIr {
     let ir = stated_band(0.0, FRAC_PI_2, [0.0, FRAC_PI_2], false);
-    with_ring_halves(with_ring_halves(ir, "low"), "high")
+    with_compound_ring(with_compound_ring(ir, "low"), "high")
 }
 
 /// `ir` with a copy of each face, loop, coedge, edge, vertex, point, curve,
-/// surface and pcurve record of `twin`, each identity in the copies that
+/// surface, pcurve and procedural curve record of `twin`, each identity in the copies that
 /// names one of those records suffixed with `-twin`, in the body and shell
 /// of `ir`.
 fn with_twin(ir: &CadIr, twin: &CadIr) -> CadIr {
-    const ARENAS: [&str; 9] = [
-        "faces", "loops", "coedges", "edges", "vertices", "points", "curves", "surfaces", "pcurves",
+    const ARENAS: [&str; 10] = [
+        "faces",
+        "loops",
+        "coedges",
+        "edges",
+        "vertices",
+        "points",
+        "curves",
+        "surfaces",
+        "pcurves",
+        "procedural_curves",
     ];
     fn renamed(value: &mut serde_json::Value, ids: &BTreeSet<String>) {
         match value {
@@ -458,7 +457,7 @@ fn one_decided_ring_decides_the_band() {
         [Point2::new(0.0, 0.0), Point2::new(0.0, FRAC_PI_2 - TAU)],
         [Some([0.0, TAU]), None],
     );
-    let ir = with_ring_halves(ir, "high");
+    let ir = with_compound_ring(ir, "high");
     let (decoded, losses) = written(&ir);
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
@@ -493,7 +492,7 @@ fn a_reversed_face_on_the_same_rings_is_written_on_the_other_band() {
 #[test]
 fn two_undecided_rings_at_one_latitude_bound_the_whole_tube() {
     let ir = stated_band(0.0, 0.0, [0.0, 0.0], false);
-    let ir = with_ring_halves(with_ring_halves(ir, "low"), "high");
+    let ir = with_compound_ring(with_compound_ring(ir, "low"), "high");
     let (decoded, losses) = written(&ir);
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
