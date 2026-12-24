@@ -151,6 +151,66 @@ fn named_cone_prototype_matrix_and_half_angle_define_apex_cone() {
 }
 
 #[test]
+fn named_cone_prototype_negative_half_angle_keeps_stored_parameter_chart() {
+    let extent = crate::surface::arrays::DimensionedScalars::extent(4, 3).expect("4x3 extent");
+    let values = vec![
+        Some(1.0),
+        Some(0.0),
+        Some(0.0),
+        Some(0.0),
+        Some(1.0),
+        Some(0.0),
+        Some(0.0),
+        Some(0.0),
+        Some(1.0),
+        Some(0.0),
+        Some(0.0),
+        Some(0.0),
+    ];
+    let array = crate::surface::arrays::DimensionedScalars::from_values(extent, values)
+        .expect("complete local system");
+    let prototype = SurfacePrototypeRecord {
+        family: SurfacePrototypeFamily::Cone,
+        parameters: vec![
+            SurfaceNamedParameter {
+                name: "local_sys".to_string(),
+                value: SurfaceNamedValue::ScalarArray(array),
+                body: vec![0xf9, 0x04, 0x03],
+                offset: 0,
+                value_offset: 0,
+            },
+            SurfaceNamedParameter {
+                name: "half_angle".to_string(),
+                value: SurfaceNamedValue::ScalarSequence(vec![-1.0]),
+                body: Vec::new(),
+                offset: 0,
+                value_offset: 0,
+            },
+        ],
+        offset: 0,
+    };
+
+    let frame = prototype_cone_frame(&prototype).expect("negative-angle cone frame");
+    assert_eq!(frame.frame().axis(), [0.0, 0.0, 1.0]);
+    assert_eq!(frame.frame().ref_direction(), [-1.0, 0.0, 0.0]);
+    assert!((frame.half_angle.get().get() - 1.0).abs() < 1.0e-12);
+}
+
+#[test]
+fn positional_cone_frame_decodes_compact_matrix_with_negative_half_angle() {
+    let body = [
+        0x18, 0xe4, 0x0f, 0x10, 0x18, 0xe5, 0x10, 0x18, 0x2d, 0x29, 0x24, 0x18, 0x93, 0x74, 0xbc,
+        0x6d, 0x18, 0xe4, 0xbc, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x0c,
+    ];
+    let frame = decode_positional_cone_frame(&body, &scalar::ScalarCache::default())
+        .expect("compact matrix cone");
+    assert!((frame.frame().origin()[0] - 12.5705).abs() < EPS_FRAME_COMPONENT);
+    assert_eq!(frame.frame().axis(), [1.0, 0.0, 0.0]);
+    assert_eq!(frame.frame().ref_direction(), [0.0, 1.0, 0.0]);
+    assert!((frame.half_angle.get().get() - std::f64::consts::FRAC_PI_4).abs() < 1.0e-12);
+}
+
+#[test]
 fn positional_cone_frame_decodes_complete_planar_envelopes() {
     let unreferenced = [
         21, 70, 34, 171, 89, 29, 204, 62, 140, 24, 70, 28, 153, 105, 188, 41, 208, 189, 71, 27,
