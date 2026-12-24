@@ -1450,8 +1450,8 @@ impl SourceFidelity {
             let mut links = Vec::new();
 
             for link in record.links() {
-                let text = link.to_owned();
-                links.push(crate::ids::Identity::new(text).map_err(CodecError::malformed)?);
+                links
+                    .push(crate::ids::Identity::try_from_str(link).map_err(CodecError::malformed)?);
             }
 
             products.push(crate::NativeUnknownRecord { id, links });

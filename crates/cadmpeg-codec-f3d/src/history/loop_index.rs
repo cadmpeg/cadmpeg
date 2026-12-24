@@ -1,17 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Index historical loop incidence and point carriers without changing ambiguity gates.
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-use cadmpeg_core::collections::unique_values;
 use std::collections::HashMap;
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+
 pub(super) struct LoopIndex<'a> {
-    pub(super) face_loops: HashMap<i64, Option<&'a [i64]>>,
-    pub(super) loop_coedges: HashMap<i64, Option<&'a [i64]>>,
-    pub(super) coedge_edges: HashMap<i64, Option<i64>>,
-    pub(super) vertex_points: HashMap<i64, Option<i64>>,
-    pub(super) positions: HashMap<i64, Option<cadmpeg_ir::math::Point3>>,
+    pub(super) face_loops: FastMap<i64, Option<&'a [i64]>>,
+    pub(super) loop_coedges: FastMap<i64, Option<&'a [i64]>>,
+    pub(super) coedge_edges: FastMap<i64, Option<i64>>,
+    pub(super) vertex_points: FastMap<i64, Option<i64>>,
+    pub(super) positions: FastMap<i64, Option<cadmpeg_ir::math::Point3>>,
 }
 
+fn unique_values<K: Eq + std::hash::Hash, V>(
+    rows: impl IntoIterator<Item = (K, V)>,
+) -> FastMap<K, Option<V>> {
+    let mut values = FastMap::default();
+    for (key, value) in rows {
+        values
+            .entry(key)
+            .and_modify(|value| *value = None)
+            .or_insert(Some(value));
+    }
+    values
+}
 impl<'a> LoopIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         let relations = |rows: &'a [AsmHistoricalRelation]| {
