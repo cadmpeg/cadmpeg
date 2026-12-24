@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The XT records that state a construction with no solved cache.
+//! The carriers that an XT record states, and what the record of a
+//! construction with no solved cache names.
 //!
 //! The transmit writer plans its records from these forms, and the carrier
-//! reduction leaves out the topology on a construction that has none.
+//! reduction leaves out the topology on a carrier that has none.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
@@ -11,9 +16,141 @@ use cadmpeg_ir::geometry::surface_payloads::{
 use cadmpeg_ir::geometry::{
     blends::BlendCrossSection, blends::BlendRadiusLaw, blends::BlendSupport,
     procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
-    surface_curves::SurfaceCurveFamily, OffsetAsm,
+    surface_curves::SurfaceCurveFamily, CurveGeometry, OffsetAsm, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
+
+/// Why no `CONE` record states a cone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoConeRecord {
+    /// The cone is elliptical.
+    Elliptical,
+    /// The half-angle is not acute and positive.
+    HalfAngle,
+}
+
+impl NoConeRecord {
+    /// The reason for `cone`, `None` where a record states it.
+    #[must_use]
+    pub fn of(cone: &ConeSurface) -> Option<Self> {
+        let half_angle = cone.half_angle().get();
+        if cone.ratio().get() != 1.0 {
+            Some(Self::Elliptical)
+        } else if !(half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
+            Some(Self::HalfAngle)
+        } else {
+            None
+        }
+    }
+}
+
+/// Whether a record states `geometry` where another record names it. A MESH
+/// carries a face alone.
+pub(super) fn surface_has_record(geometry: &SolvedSurfaceGeometry) -> bool {
+    match geometry {
+        SolvedSurfaceGeometry::Plane(_)
+        | SolvedSurfaceGeometry::Cylinder(_)
+        | SolvedSurfaceGeometry::Sphere(_)
+        | SolvedSurfaceGeometry::Torus(_)
+        | SolvedSurfaceGeometry::Nurbs(_) => true,
+        SolvedSurfaceGeometry::Cone(cone) => NoConeRecord::of(cone).is_none(),
+        SolvedSurfaceGeometry::Polygonal(_)
+        | SolvedSurfaceGeometry::Transformed(_)
+        | SolvedSurfaceGeometry::Unknown { .. } => false,
+    }
+}
+
+/// Whether a record states `geometry`.
+pub(super) const fn curve_has_record(geometry: &SolvedCurveGeometry) -> bool {
+    matches!(
+        geometry,
+        SolvedCurveGeometry::Line(_)
+            | SolvedCurveGeometry::Circle(_)
+            | SolvedCurveGeometry::Ellipse(_)
+            | SolvedCurveGeometry::Nurbs(_)
+            | SolvedCurveGeometry::Polyline(_)
+    )
+}
+
+/// A surface or a curve, by identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CarrierId<'a> {
+    /// A surface.
+    Surface(&'a SurfaceId),
+    /// A curve.
+    Curve(&'a CurveId),
+}
+
+impl<'a> CarrierId<'a> {
+    /// The identity.
+    #[must_use]
+    pub fn as_str(self) -> &'a str {
+        match self {
+            Self::Surface(id) => id.as_str(),
+            Self::Curve(id) => id.as_str(),
+        }
+    }
+}
+
+/// The carriers that the records of the carriers with no solved cache name.
+///
+/// A carrier with a solved cache is written as that cache and names nothing.
+/// Neither does a construction that no record states.
+pub struct NamedCarriers<'a>(BTreeMap<CarrierId<'a>, Vec<CarrierId<'a>>>);
+
+impl<'a> NamedCarriers<'a> {
+    /// The named carriers of `model`.
+    #[must_use]
+    pub fn new(model: &'a Topology) -> Self {
+        let surfaces: BTreeMap<_, _> = model
+            .procedural_surfaces
+            .iter()
+            .map(|procedural| (&procedural.id, procedural.definition()))
+            .collect();
+        let curves: BTreeMap<_, _> = model
+            .procedural_curves
+            .iter()
+            .map(|procedural| (&procedural.id, procedural.definition()))
+            .collect();
+        let of_surfaces = model.surfaces.iter().filter_map(|surface| {
+            let SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            } = &surface.geometry
+            else {
+                return None;
+            };
+            let record = SurfaceRecord::of(surfaces.get(construction)?).ok()?;
+            Some((CarrierId::Surface(&surface.id), record.names().collect()))
+        });
+        let of_curves = model.curves.iter().filter_map(|curve| {
+            let CurveGeometry::Procedural {
+                construction,
+                cache: None,
+            } = &curve.geometry
+            else {
+                return None;
+            };
+            let record = SurfaceCurveRecord::of(curves.get(construction)?)?;
+            let names = vec![CarrierId::Surface(record.surface)];
+            Some((CarrierId::Curve(&curve.id), names))
+        });
+        Self(of_surfaces.chain(of_curves).collect())
+    }
+
+    /// Adds to `carriers` what they name, and what that names.
+    pub fn extend(&self, carriers: &mut BTreeSet<CarrierId<'a>>) {
+        let mut pending: Vec<_> = carriers.iter().copied().collect();
+        while let Some(carrier) = pending.pop() {
+            for &named in self.0.get(&carrier).into_iter().flatten() {
+                if carriers.insert(named) {
+                    pending.push(named);
+                }
+            }
+        }
+    }
+}
 
 /// The record that states a surface construction.
 pub(super) enum SurfaceRecord<'a> {
@@ -89,6 +226,27 @@ impl<'a> SurfaceRecord<'a> {
             }
             _ => Err(NoRecord::Kind),
         }
+    }
+
+    /// The surfaces and curves that the record names.
+    pub(super) fn names(&self) -> impl Iterator<Item = CarrierId<'a>> {
+        use CarrierId::{Curve, Surface};
+        match *self {
+            Self::Blend {
+                supports: [first, second],
+                spine,
+                ..
+            } => [
+                Some(Surface(&first.surface)),
+                Some(Surface(&second.surface)),
+                Some(Curve(spine)),
+            ],
+            Self::Swept(sweep) => [Some(Curve(sweep.directrix())), None, None],
+            Self::Spun(revolution) => [Some(Curve(revolution.directrix())), None, None],
+            Self::Offset(offset) => [Some(Surface(offset.support())), None, None],
+        }
+        .into_iter()
+        .flatten()
     }
 }
 

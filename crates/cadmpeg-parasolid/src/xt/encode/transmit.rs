@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::construction::{NoRecord, SurfaceCurveRecord, SurfaceRecord};
+use super::construction::{NoConeRecord, NoRecord, SurfaceCurveRecord, SurfaceRecord};
 use super::parts::PartStructure;
 use super::{describe, EmitterProfile};
 use crate::pointer;
@@ -807,21 +807,19 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 kind: kind::CYLINDER,
             },
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-                let ratio = cone.ratio().get();
-                let half_angle = cone.half_angle().get();
-                if ratio != 1.0 {
-                    return Err(CodecError::NotImplemented(format!(
-                        "{} cannot write the elliptical cone carrier of surface {} \
-                         as a reference circular cone",
-                        sources.profile.product_label, surface.id
-                    )));
-                }
-                if !(half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
-                    return Err(CodecError::NotImplemented(format!(
-                        "{} cannot write the cone carrier of surface {} as a reference cone \
-                         with an acute positive half-angle",
-                        sources.profile.product_label, surface.id
-                    )));
+                if let Some(reason) = NoConeRecord::of(cone) {
+                    return Err(CodecError::NotImplemented(match reason {
+                        NoConeRecord::Elliptical => format!(
+                            "{} cannot write the elliptical cone carrier of surface {} \
+                             as a reference circular cone",
+                            sources.profile.product_label, surface.id
+                        ),
+                        NoConeRecord::HalfAngle => format!(
+                            "{} cannot write the cone carrier of surface {} as a reference \
+                             cone with an acute positive half-angle",
+                            sources.profile.product_label, surface.id
+                        ),
+                    }));
                 }
                 SurfacePlan::Analytic { kind: kind::CONE }
             }

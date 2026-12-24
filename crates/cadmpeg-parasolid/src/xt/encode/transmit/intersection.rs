@@ -35,13 +35,13 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide, procedural_curves::ProceduralCurveDefinition,
     procedural_surfaces::ProceduralSurfaceDefinition, Curve, CurveGeometry, ProceduralCurve,
-    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::SumSquaresUnitVector3;
 
-use super::super::construction::SurfaceRecord;
+use super::super::construction::{surface_has_record, SurfaceRecord};
 use super::super::EmitterProfile;
 use super::declaration::{declare, pointer, value, variable, Descriptor};
 use super::{kind, metres, metres_vec, node, node_with_count, Sink, NULL_REAL};
@@ -334,12 +334,8 @@ fn written_support<'a>(
         return false;
     };
     match &surface.geometry {
-        SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Transformed(_)
-            | SolvedSurfaceGeometry::Unknown { .. },
-        ) => false,
-        SurfaceGeometry::Solved(_) | SurfaceGeometry::Procedural { cache: Some(_), .. } => true,
+        SurfaceGeometry::Solved(solved) => surface_has_record(solved),
+        SurfaceGeometry::Procedural { cache: Some(_), .. } => true,
         SurfaceGeometry::Procedural {
             construction,
             cache: None,
