@@ -1511,7 +1511,10 @@ fn oversized_nested_protein_entry_is_rejected_before_allocation() {
         &cadmpeg_core::decode::test_support::desktop_decode_context(),
     )
     .expect_err("oversized nested Protein entry must be rejected");
-    assert!(error.to_string().contains("inflated bytes"));
+    assert!(error.to_string().contains(&format!(
+        "AssetData/InstanceProperties.bin exceeds the {}-byte inflated limit",
+        crate::zip_write::MAX_INFLATED_ENTRY_BYTES
+    )));
 }
 
 const PROTEIN_PROPERTIES: &[u8] = b"AssetData/InstanceProperties.bin";

@@ -10,7 +10,7 @@ use crate::layout::{
 };
 
 /// The bytes of a record of `length` bytes that starts with `signature`.
-fn signed<'bytes>(bytes: &'bytes [u8], signature: [u8; 4], length: usize) -> Option<&'bytes [u8]> {
+fn signed(bytes: &[u8], signature: [u8; 4], length: usize) -> Option<&[u8]> {
     bytes
         .get(..length)
         .filter(|record| record.starts_with(&signature))
