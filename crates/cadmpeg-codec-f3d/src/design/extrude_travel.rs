@@ -38,7 +38,8 @@ pub(crate) enum TravelStart {
     ProfilePlane,
     /// A plane at a distance along the normal of the profile.
     Offset(f64),
-    /// The faces of a group, at a distance along the travel.
+    /// The faces of a group, at an offset from them. The offset runs along the
+    /// outward normal of the face.
     Faces {
         group: String,
         offset: f64,
@@ -50,7 +51,7 @@ pub(crate) enum TravelStart {
 pub(crate) enum TravelSides {
     One(TravelEnd),
     Two(TravelEnd, TravelEnd),
-    /// One side that the plane of the profile halves.
+    /// One side that the plane of the start halves.
     Symmetric(TravelEnd),
     Unread,
 }
@@ -61,10 +62,11 @@ pub(crate) enum TravelEnd {
         length: f64,
         drafted: bool,
     },
-    /// The faces of a group, at a distance along the travel.
+    /// The faces of a group, at an offset from them unless it is unread. The
+    /// offset runs along the outward normal of the face.
     Faces {
         group: String,
-        offset: f64,
+        offset: Option<f64>,
     },
     /// A shape, or the next material.
     Material,
@@ -237,6 +239,9 @@ pub(crate) enum Held<P> {
     Unread,
 }
 
+const TARGET_OFFSETS: [&str; 2] = ["Side1Offset", "Side2Offset"];
+const TAPERS: [&str; 2] = ["TaperAngle", "Side2TaperAngle"];
+
 /// The numbers that an extrusion stores. `P` links a number to its parameter.
 pub(crate) struct Numbers<P> {
     pub(crate) along: Option<Stored<P>>,
@@ -316,11 +321,11 @@ impl<P> Numbers<P> {
         );
         let offsets = [
             offset(
-                "Side1Offset",
+                TARGET_OFFSETS[0],
                 lanes.and_then(|lanes| lanes.side_one_offset.as_ref()),
             ),
             offset(
-                "Side2Offset",
+                TARGET_OFFSETS[1],
                 lanes.and_then(|lanes| lanes.side_two_offset.as_ref()),
             ),
         ];
@@ -329,11 +334,11 @@ impl<P> Numbers<P> {
         };
         let tapers = [
             taper(
-                "TaperAngle",
+                TAPERS[0],
                 lanes.and_then(|lanes| lanes.taper_angle.as_ref()),
             ),
             taper(
-                "Side2TaperAngle",
+                TAPERS[1],
                 lanes.and_then(|lanes| lanes.side_two_taper_angle.as_ref()),
             ),
         ];
@@ -614,17 +619,15 @@ pub(crate) fn read<'a>(
     });
     let StoredSides { reversed, extent } = StoredSides::read(prologue, &numbers, &limits);
     let mut start = start(prologue, &limits, &numbers);
-    let distance = |length: f64, drafted| {
-        if length == 0.0 {
-            TravelEnd::Unread
-        } else {
-            TravelEnd::Distance {
-                length: length.abs(),
-                drafted,
-            }
-        }
+    let distance = |length: f64, drafted| match drafted {
+        Some(drafted) if length != 0.0 => TravelEnd::Distance {
+            length: length.abs(),
+            drafted,
+        },
+        _ => TravelEnd::Unread,
     };
-    let drafted = |side: usize| numbers.tapers[side].is_some();
+    let states = |role| !numbers.unread.contains(&role);
+    let drafted = |side: usize| states(TAPERS[side]).then(|| numbers.tapers[side].is_some());
     let travel_end = |end: &StoredEnd<'_, ()>| match end {
         StoredEnd::Distance {
             number: Some(number),
@@ -636,9 +639,11 @@ pub(crate) fn read<'a>(
             side,
         } if group.extrude_face_role().is_some() => TravelEnd::Faces {
             group: group.id.clone(),
-            offset: numbers.offsets[*side]
-                .as_ref()
-                .map_or(0.0, |offset| offset.value),
+            offset: states(TARGET_OFFSETS[*side]).then(|| {
+                numbers.offsets[*side]
+                    .as_ref()
+                    .map_or(0.0, |offset| offset.value)
+            }),
         },
         StoredEnd::Target { group: Some(_), .. } | StoredEnd::Next => TravelEnd::Material,
         StoredEnd::ThroughAll => TravelEnd::ThroughAll,
@@ -687,7 +692,10 @@ pub(crate) fn read<'a>(
                     }
                     _ => TravelStart::Unread,
                 };
-                TravelSides::One(distance(far - near, drafted(0) || drafted(1)))
+                let drafted = drafted(0)
+                    .zip(drafted(1))
+                    .map(|(first, second)| first || second);
+                TravelSides::One(distance(far - near, drafted))
             }
         },
     };
@@ -706,7 +714,11 @@ fn start(
 ) -> TravelStart {
     let offset = numbers.profile_offset.as_ref().map(|offset| offset.value);
     match (prologue.start(), limits.start.as_slice(), offset) {
-        (DesignExtrudeStart::ProfilePlane, [], None) => TravelStart::ProfilePlane,
+        (DesignExtrudeStart::ProfilePlane, [], None)
+            if !numbers.unread.contains(&"ProfileOffset") =>
+        {
+            TravelStart::ProfilePlane
+        }
         (DesignExtrudeStart::OffsetProfilePlane, [], Some(offset)) => TravelStart::Offset(offset),
         (DesignExtrudeStart::FromFace, [], Some(offset))
             if prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)

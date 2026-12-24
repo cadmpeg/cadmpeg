@@ -223,7 +223,15 @@ fn reconciled(
                 terminal_caps.as_slice()
             };
             let cap_match = |candidates, start, caps: &[&AsmHistoricalPlane]| {
-                select_target(candidates, &before, caps, start, sweep, *offset, tolerances)
+                select_target(
+                    candidates,
+                    &before,
+                    caps,
+                    start,
+                    sweep,
+                    (*offset)?,
+                    tolerances,
+                )
             };
             let ahead =
                 |candidates| start.and_then(|start| cap_match(candidates, Some(start), &caps));

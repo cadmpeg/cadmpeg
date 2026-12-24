@@ -4125,21 +4125,25 @@ fn resolved_spatial_extrude_profile_selection(
     history_state_id: Option<i64>,
     previous_history_state_id: Option<i64>,
 ) -> Result<Option<u32>, CodecError> {
-    let picked = member_run(group, members)
-        .and_then(|run| {
-            run.into_iter()
-                .map(|member| {
-                    let (primary, secondary) = picked_curve(member)?;
-                    Some(crate::ids::neutral_spatial_sketch_curve_id(
-                        &sketch.id, primary, secondary,
-                    ))
-                })
-                .collect::<Option<Vec<_>>>()
+    // The profile that each member names, where its curve is in one profile.
+    let named: Vec<_> = member_run(group, members)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|member| {
+            let (primary, secondary) = picked_curve(member)?;
+            let curve = crate::ids::neutral_spatial_sketch_curve_id(&sketch.id, primary, secondary);
+            let mut using = loops_using(&sketch.profiles, &curve);
+            using.next().filter(|_| using.next().is_none())
         })
-        .and_then(|curves| loops_of_curves(&sketch.profiles, &curves, only_loop));
-    // The curves of one group bound one profile.
-    if let Some(profiles) = picked {
-        return Ok(only_loop(&profiles));
+        .collect();
+    if let Some(profile) = named.iter().copied().flatten().next() {
+        // The curves of one group bound one profile.
+        if named.iter().flatten().any(|other| *other != profile) {
+            return Ok(None);
+        }
+        if named.iter().all(Option::is_some) {
+            return Ok(Some(profile));
+        }
     }
     let transition = if let Some((state_id, previous_state_id)) =
         history_state_id.zip(previous_history_state_id)

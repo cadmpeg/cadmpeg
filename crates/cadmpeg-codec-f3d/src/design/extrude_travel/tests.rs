@@ -74,7 +74,7 @@ fn to(extent: DesignExtrudeExtent) -> DesignExtrudePrologue {
 fn faces(record: u32, offset: f64) -> TravelEnd {
     TravelEnd::Faces {
         group: format!("f3d:Design/BulkStream.dat:group#{record}"),
-        offset,
+        offset: Some(offset),
     }
 }
 
@@ -200,12 +200,12 @@ fn the_start_is_the_plane_an_offset_from_it_or_faces() {
         ),
         TravelStart::Offset(1.0)
     );
-    let TravelEnd::Faces { group, offset: at } = faces(90, 1.0) else {
-        panic!("unexpected branch")
-    };
     assert_eq!(
         start(DesignExtrudeStart::FromFace, &[along, offset], &selected),
-        TravelStart::Faces { group, offset: at }
+        TravelStart::Faces {
+            group: "f3d:Design/BulkStream.dat:group#90".into(),
+            offset: 1.0
+        }
     );
     assert_eq!(
         start(DesignExtrudeStart::OffsetProfilePlane, &[along], &[]),
@@ -258,6 +258,58 @@ fn a_distance_that_disagrees_with_its_lane_is_unread() {
     assert_eq!(agrees.sides, TravelSides::Two(distance(5.0), distance(2.0)));
     assert_ne!(along(0.6).sides, agrees.sides);
     assert_eq!(along(0.6).heights(), None);
+}
+
+/// Two parameters of one role state no number, and no number is not zero.
+#[test]
+fn an_end_whose_taper_is_unread_is_unread() {
+    let along = ("AlongDistance", "mm", 0.5);
+    let against = ("AgainstDistance", "mm", 0.2);
+    let first = ("TaperAngle", "deg", 0.1);
+    let second = ("Side2TaperAngle", "deg", 0.1);
+    let one = stated(
+        to(DesignExtrudeExtent::OneSidedDistance),
+        &[along, first, first],
+        &[],
+    );
+    assert_eq!(one.sides, TravelSides::One(TravelEnd::Unread));
+    let two = stated(
+        to(DesignExtrudeExtent::TwoSidedDistance),
+        &[along, against, second, second],
+        &[],
+    );
+    assert_eq!(
+        two.sides,
+        TravelSides::Two(distance(5.0), TravelEnd::Unread)
+    );
+}
+
+#[test]
+fn an_unread_target_offset_leaves_the_faces_of_the_end() {
+    let offset = ("Side1Offset", "mm", 0.1);
+    let travel = stated(
+        to(DesignExtrudeExtent::OneSidedToFace),
+        &[offset, offset],
+        &[(90, DesignExtrudeFaceRole::Termination)],
+    );
+    let end = TravelEnd::Faces {
+        group: "f3d:Design/BulkStream.dat:group#90".into(),
+        offset: None,
+    };
+    assert_eq!(travel.sides, TravelSides::One(end));
+}
+
+#[test]
+fn a_start_whose_offset_is_unread_is_unread() {
+    let offset = ("ProfileOffset", "mm", 0.1);
+    let parameters = [("AlongDistance", "mm", 0.5), offset, offset];
+    for start in [
+        DesignExtrudeStart::ProfilePlane,
+        DesignExtrudeStart::OffsetProfilePlane,
+    ] {
+        let form = prologue(DesignExtrudeExtent::OneSidedDistance, start);
+        assert_eq!(stated(form, &parameters, &[]).start, TravelStart::Unread);
+    }
 }
 
 /// A distance construction stores a magnitude, and the prologue its side.

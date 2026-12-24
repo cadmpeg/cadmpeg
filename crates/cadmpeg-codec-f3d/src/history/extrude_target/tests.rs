@@ -27,7 +27,7 @@ const GROUP: &str = "f3d:test:group#1448";
 fn to_face(offset: f64) -> TravelSides {
     TravelSides::One(TravelEnd::Faces {
         group: GROUP.into(),
-        offset,
+        offset: Some(offset),
     })
 }
 
