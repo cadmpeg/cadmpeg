@@ -588,7 +588,7 @@ pub(crate) fn stated_recesses(hole: &crate::records::Feature) -> [bool; 2] {
 /// not larger than the bore.
 pub(crate) fn thread_major_diameter<'a>(
     hole: &'a crate::records::Feature,
-    profile: Option<(&'a crate::records::Feature, DrawnHole<'a>)>,
+    profile: Option<&(&'a crate::records::Feature, DrawnHole<'a>)>,
     family: impl FnOnce() -> Option<catalog::Family>,
 ) -> Option<(&'a crate::records::Feature, Shown<'a, PositiveLength>)> {
     const STATED: &str = "ThreadMajorDiameter";
@@ -612,7 +612,7 @@ pub(crate) fn thread_major_diameter<'a>(
         };
         (hole, stated)
     } else {
-        let (sketch, drawn) = profile?;
+        let &(sketch, drawn) = profile?;
         drawn.thread?;
         (sketch, drawn.of_family(family()).thread?.0)
     };
@@ -645,7 +645,7 @@ fn threaded_hole_major_diameter(
                 .filter(|record| classify(record) == Some(FeatureClass::Sketch))?;
             Some((record, drawn_hole(record, &display_length)?))
         });
-    let (_, major) = thread_major_diameter(hole, sole(drawn), family)?;
+    let (_, major) = thread_major_diameter(hole, sole(drawn).as_ref(), family)?;
     Some(major.get())
 }
 
