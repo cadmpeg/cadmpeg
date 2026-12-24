@@ -647,6 +647,7 @@ mod tests {
                 "feature.link-placement-unresolved",
                 "feature.joint-unresolved",
                 "feature.joint-distance-unresolved",
+                "feature.joint-distance-form-assumed",
                 "feature.joint-distance-unsatisfiable",
                 "feature.joint-value-unbound",
                 "feature.joint-flag-unread",

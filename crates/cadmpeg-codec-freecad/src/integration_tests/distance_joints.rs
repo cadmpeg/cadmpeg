@@ -431,11 +431,19 @@ fn an_extrusion_end_in_another_file_makes_a_planar_joint() {
 
 #[test]
 fn a_distance_the_saved_positions_contradict_stays_native() {
-    let decoded = linked_with(
-        "<Float value=\"5.0000000000000000\"/>",
-        "<Float value=\"4.0000000000000000\"/>",
+    let stored = |distance: &str| {
+        linked_with(
+            "<Float value=\"5.0000000000000000\"/>",
+            &format!("<Float value=\"{distance}.0000000000000000\"/>"),
+        )
+    };
+    assert_unresolved(
+        &stored("6"),
+        6.0,
+        "no form that its element types allow holds",
     );
-    assert_unresolved(&decoded, 4.0, "no form that its element types allow holds");
+    // A sphere of radius 1 beside the plane fits the gap of 5 mm.
+    assert_unresolved(&stored("4"), 4.0, "fit more than one form");
 }
 
 #[test]

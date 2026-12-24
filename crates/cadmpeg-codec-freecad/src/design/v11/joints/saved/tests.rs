@@ -8,13 +8,12 @@ const UP: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 const DOWN: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]];
 const ACROSS: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
-fn at([x, y, z]: [f64; 3], [a, b, c]: [[f64; 3]; 3]) -> Transform {
-    Transform::affine([
-        [a[0], a[1], a[2], x],
-        [b[0], b[1], b[2], y],
-        [c[0], c[1], c[2], z],
-    ])
-    .expect("finite frame")
+fn at(origin: [f64; 3], rows: [[f64; 3]; 3]) -> Transform {
+    let row = |index: usize| {
+        let [x, y, z] = rows[index];
+        [x, y, z, origin[index]]
+    };
+    Transform::affine([row(0), row(1), row(2)]).expect("finite frame")
 }
 
 fn frames(first: Transform, second: Transform) -> Frames {
