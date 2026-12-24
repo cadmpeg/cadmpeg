@@ -634,17 +634,17 @@ word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9
 52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
 the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
 ports (`%>i`) carries no neutral translation and emits
-`parameters.expression-unread`. Finite-depth `tag == 2, (2, 3)` parameters
-bind to `Extrude::span` on `JMProtrusionFunction` and `JMCutoutFunction`;
-`JMExtrudedSurfaceAssocFunc` stores its depth parameter identifier at offset
-`156` after the function name. Revolve angles, fillet radii, chamfer
-distances, hole dimensions, thin-wall thicknesses, and scale-body factors keep
-literal values on their feature operations while emitting their named
-parameters with feature ownership.
+`parameters.expression-unread`. Section 17.1 lists the feature input slots
+that link emitted parameters to typed feature fields. Two-sided asymmetric
+cutout second-direction depth (`tag == 2, (2, 342)`), disabled thin-wall
+thickness options on solid protrusions and revolutions (`tag == 3, z = 6`),
+part-copy scale factors (`JMPartCopyFunction`), reference-plane offset
+distances (`ReferencePlaneObject`), and contour-flange neutral factor,
+deduction, allowance, and start/end angles remain unlinked.
 
 **Need.** Save a part in an early release with one named variable and one
 driven formula. Save a part with a radial/diameter dimension and change only
 driving vs driven state and diameter vs radius display. Save a part with a
-constant `1E`-prefixed relation, a revolve angle, a fillet radius, and a
-chamfer distance bound to named variables, and compare the `Name Manager
-object`, `CLSID_JDim` header and tail bytes, and relation texts.
+constant `1E`-prefixed relation, a revolve angle, a scale-body factor, and a
+two-sided asymmetric finite cutout bound to named variables, and compare the
+`Name Manager object`, `CLSID_JDim` header and tail bytes, and relation texts.

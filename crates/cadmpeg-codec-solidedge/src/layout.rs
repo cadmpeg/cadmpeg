@@ -2190,7 +2190,7 @@ pub(crate) mod revolve_slots {
 
 /// Byte offsets for the `hole_slots` record.
 ///
-/// Spec §7.2. Record length 268 B.
+/// Spec §7.2. Record length 520 B.
 ///
 /// ```text
 /// Offsets are relative to the end of the function name.
@@ -2210,6 +2210,28 @@ pub(crate) mod hole_slots {
     pub(crate) const SIDE: usize = 236;
     /// Offset of `depth` (`u32`, little-endian). Spec §7.2.
     pub(crate) const DEPTH: usize = 264;
+    /// Offset of `thread_depth` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const THREAD_DEPTH: usize = 460;
+    /// Offset of `diameter` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const DIAMETER: usize = 488;
+    /// Offset of `head_diameter` (`u32`, little-endian). Spec §7.2.
+    pub(crate) const HEAD_DIAMETER: usize = 516;
+}
+
+/// Byte offsets for the `round_slots` record.
+///
+/// Spec §7.3. Record length 100 B.
+///
+/// ```text
+/// Base offsets relative to the end of the function name; set stride is 20 bytes (`kind` shifts by `20 * n` and `radius` shifts by `40 * n`).
+/// ```
+pub(crate) mod round_slots {
+    /// Offset of `proxy` (`u32`, little-endian). Spec §7.3.
+    pub(crate) const PROXY: usize = 72;
+    /// Offset of `kind` (`u32`, little-endian). Spec §7.3.
+    pub(crate) const KIND: usize = 84;
+    /// Offset of `radius` (`u32`, little-endian). Spec §7.3.
+    pub(crate) const RADIUS: usize = 96;
 }
 
 /// Byte offsets for the `chamfer_slots` record.

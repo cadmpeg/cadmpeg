@@ -2824,7 +2824,7 @@ Unstated regions:
 
 ## `hole_slots`
 
-Spec §7.2 · layout: byte offsets · size: 268 B
+Spec §7.2 · layout: byte offsets · size: 520 B
 
 Offsets are relative to the end of the function name.
 
@@ -2840,6 +2840,9 @@ Parsed by:
 | 208 | 4 | `kind` | `u32` | little | spec | \| 208 \| the extent kind (§6.2) \| |
 | 236 | 4 | `side` | `u32` | little | spec | \| 236 \| the side (§6.2) \| |
 | 264 | 4 | `depth` | `u32` | little | spec | \| 264 \| the depth of a finite hole, a `CLSID_JDim`, or `0` \| |
+| 460 | 4 | `thread_depth` | `u32` | little | spec | \| 460 \| the thread depth, a `Double Value Object` or `CLSID_JDim`, or `0` \| |
+| 488 | 4 | `diameter` | `u32` | little | spec | \| 488 \| the hole diameter, a `Double Value Object` \| |
+| 516 | 4 | `head_diameter` | `u32` | little | spec | \| 516 \| the counterbore or countersink diameter, a `Double Value Object`, or `0` \| |
 
 Unstated regions:
 
@@ -2850,6 +2853,31 @@ Unstated regions:
 - `156..208` (52 B): Other feature fields.
 - `212..236` (24 B): Other feature fields.
 - `240..264` (24 B): Other feature fields.
+- `268..460` (192 B): Other feature fields.
+- `464..488` (24 B): Other feature fields.
+- `492..516` (24 B): Other feature fields.
+
+## `round_slots`
+
+Spec §7.3 · layout: byte offsets · size: 100 B
+
+Base offsets relative to the end of the function name; set stride is 20 bytes (`kind` shifts by `20 * n` and `radius` shifts by `40 * n`).
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+- `crates/cadmpeg-codec-solidedge/src/variables.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 72 | 4 | `proxy` | `u32` | little | spec | \| 72 + 20·k \| the `CLSID_JMTopologyProxy` that selects the edges of set `k` \| |
+| 84 | 4 | `kind` | `u32` | little | spec | \| 84 + 20·n + 20·k \| the kind of set `k`, a `Double Value Object` \| |
+| 96 | 4 | `radius` | `u32` | little | spec | \| 96 + 40·n + 20·k \| the radius of set `k`, a `CLSID_JDim` \| |
+
+Unstated regions:
+
+- `0..72` (72 B): Other feature fields.
+- `76..84` (8 B): Other feature fields.
+- `88..96` (8 B): Other feature fields.
 
 ## `chamfer_slots`
 

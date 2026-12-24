@@ -44,7 +44,7 @@ use crate::extents::{
 };
 use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{
-    chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
+    chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, round_slots, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{
@@ -67,11 +67,11 @@ const HOLE_SINK_ANGLE_AFTER_NAME: usize = hole_slots::SINK_ANGLE;
 const HOLE_DEPTH_AFTER_NAME: usize = hole_slots::DEPTH;
 
 /// Bytes from the end of a function name to the slots of a round (§7.3).
-const ROUND_PROXY_AFTER_NAME: usize = 72;
-const ROUND_KIND_AFTER_NAME: usize = 84;
-const ROUND_RADIUS_AFTER_NAME: usize = 96;
+const ROUND_PROXY_AFTER_NAME: usize = round_slots::PROXY;
+const ROUND_KIND_AFTER_NAME: usize = round_slots::KIND;
+const ROUND_RADIUS_AFTER_NAME: usize = round_slots::RADIUS;
 /// Bytes between the slots of one kind in a round.
-const ROUND_STRIDE: usize = 20;
+pub(crate) const ROUND_STRIDE: usize = 20;
 /// Bytes from the end of a function name to the vertex proxies of a round with
 /// `n` sets: `ROUND_VERTICES_BASE + ROUND_VERTICES_PER_SET * n` (§7.3).
 const ROUND_VERTICES_BASE: usize = 108;
