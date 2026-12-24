@@ -151,7 +151,7 @@ pub(crate) struct Scope {
 impl Scope {
     /// The scope of `definition` with the timeline `members`, whose current
     /// state is after the last member and holds no body.
-    pub(super) fn of_items(
+    pub(crate) fn of_items(
         definition: ProductDefinitionId,
         members: Vec<Member>,
         items: BTreeMap<FeatureId, (String, u64)>,

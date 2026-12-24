@@ -55,6 +55,7 @@ pub(crate) mod sheet_metal_rule;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
+pub(crate) mod stored_states;
 pub(crate) mod two_clause_edge_recipe;
 pub(crate) mod verification;
 

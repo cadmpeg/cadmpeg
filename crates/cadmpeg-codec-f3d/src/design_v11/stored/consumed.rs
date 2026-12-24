@@ -342,4 +342,4 @@ impl<'a, 'c> ScopeBodies<'a, 'c> {
 }
 
 #[cfg(test)]
-pub(in crate::design_v11) mod tests;
+mod tests;

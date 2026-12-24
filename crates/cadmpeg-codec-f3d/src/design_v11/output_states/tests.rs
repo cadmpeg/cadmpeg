@@ -5,8 +5,8 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 
 use super::*;
 use crate::design::feature_project::paste_copy::tests::paste_scope;
-use crate::design_v11::stored::consumed::tests::{base, body, document, id};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::test_support::stored_states::{base, body, document, id};
 
 fn slots(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
