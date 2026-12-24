@@ -169,7 +169,9 @@ fn the_rounding_of_a_matrix_is_no_turn() {
             .axis_angle()
     };
     assert_eq!(about(0.0), None);
-    assert_eq!(about(1.0e-13), None);
-    let (_, angle) = about(1.0e-9).expect("a small turn");
-    assert!((angle.get() - 1.0e-9).abs() <= 1.0e-15);
+    assert_eq!(about(1.0e-15), None);
+    for small in [1.0e-12, 1.0e-9] {
+        let (_, angle) = about(small).expect("a small turn");
+        assert!((angle.get() - small).abs() <= 1.0e-15);
+    }
 }
