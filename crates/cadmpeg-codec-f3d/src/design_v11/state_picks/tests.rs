@@ -1348,6 +1348,7 @@ mod tail_bodies {
     }
 }
 
+mod field_paths;
 mod loft_sections;
 mod remove_body_tail;
 mod reverse_normal;

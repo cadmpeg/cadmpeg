@@ -5454,22 +5454,23 @@ impl FeatureWalker<'_, '_> {
 
     fn native_options(&mut self, options: &mut NativeOptions) {
         for (key, option) in options.iter_mut() {
-            let at = format!("native_options.{}.value", key.as_str());
+            let at = format!("native_options.{}", key.as_str());
             self.native_option(&at, option);
         }
     }
 
     fn native_option(&mut self, at: &str, option: &mut NativeOption) {
+        let at = format!("{at}.value");
         match option {
             NativeOption::Selection(selection) => {
-                self.selection(at, selection, ExpectedKind::Any);
+                self.selection(&at, selection, ExpectedKind::Any);
             }
             NativeOption::OrderedSelection(selection) => {
-                self.selection(at, selection, ExpectedKind::Any);
+                self.selection(&at, selection, ExpectedKind::Any);
             }
             NativeOption::List(items) => {
                 for (index, item) in items.iter_mut().enumerate() {
-                    self.native_option(&format!("{at}.value.{index}"), item);
+                    self.native_option(&format!("{at}.{index}"), item);
                 }
             }
             _ => {}
@@ -5518,53 +5519,47 @@ impl FeatureWalker<'_, '_> {
     }
 
     fn implicit_section(&mut self, at: &str, section: &mut ImplicitSection) {
+        let line = format!("{at}.value.mode.value");
+        let circle = format!("{at}.value.value");
         match section {
             ImplicitSection::Line { mode, .. } => match mode {
                 LineMode::TwoGuides { first, second } => {
-                    self.selection(&format!("{at}.mode.first"), first, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.second"), second, ExpectedKind::Any);
+                    self.selection(&format!("{line}.first"), first, ExpectedKind::Any);
+                    self.selection(&format!("{line}.second"), second, ExpectedKind::Any);
                 }
                 LineMode::Middle { guide, middle } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.middle"), middle, ExpectedKind::Any);
+                    self.selection(&format!("{line}.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{line}.middle"), middle, ExpectedKind::Any);
                 }
                 LineMode::Surface {
                     guide, reference, ..
                 } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{line}.guide"), guide, ExpectedKind::Any);
                     if let FaceReference::Faces(faces) = reference {
-                        self.selection(
-                            &format!("{at}.mode.reference.value"),
-                            faces,
-                            ExpectedKind::Face,
-                        );
+                        self.selection(&format!("{line}.reference"), faces, ExpectedKind::Face);
                     }
                 }
                 LineMode::Direction {
                     guide, direction, ..
                 } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
-                    self.construction(
-                        &format!("{at}.mode.direction"),
-                        direction,
-                        ExpectedKind::Any,
-                    );
+                    self.selection(&format!("{line}.guide"), guide, ExpectedKind::Any);
+                    self.construction(&format!("{line}.direction"), direction, ExpectedKind::Any);
                 }
                 LineMode::TangentTo { guide, surface } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{line}.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{line}.surface"), surface, ExpectedKind::Face);
                 }
                 LineMode::TwoTangents { first, second } => {
-                    self.selection(&format!("{at}.mode.first"), first, ExpectedKind::Face);
-                    self.selection(&format!("{at}.mode.second"), second, ExpectedKind::Face);
+                    self.selection(&format!("{line}.first"), first, ExpectedKind::Face);
+                    self.selection(&format!("{line}.second"), second, ExpectedKind::Face);
                 }
                 _ => {}
             },
-            ImplicitSection::Circle(circle) => match circle {
+            ImplicitSection::Circle(mode) => match mode {
                 CircleMode::ThreeGuides { guides } => {
                     for (index, guide) in guides.iter_mut().enumerate() {
                         self.selection(
-                            &format!("{at}.mode.guides.{index}"),
+                            &format!("{circle}.guides.{index}"),
                             guide,
                             ExpectedKind::Any,
                         );
@@ -5573,7 +5568,7 @@ impl FeatureWalker<'_, '_> {
                 CircleMode::TwoGuidesRadius { guides, .. } => {
                     for (index, guide) in guides.iter_mut().enumerate() {
                         self.selection(
-                            &format!("{at}.mode.guides.{index}"),
+                            &format!("{circle}.guides.{index}"),
                             guide,
                             ExpectedKind::Any,
                         );
@@ -5582,40 +5577,40 @@ impl FeatureWalker<'_, '_> {
                 CircleMode::CenterAngles {
                     center, reference, ..
                 } => {
-                    self.selection(&format!("{at}.mode.center"), center, ExpectedKind::Any);
-                    self.selection(
-                        &format!("{at}.mode.reference"),
-                        reference,
-                        ExpectedKind::Any,
-                    );
+                    self.selection(&format!("{circle}.center"), center, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.reference"), reference, ExpectedKind::Any);
                 }
                 CircleMode::CenterRadius { center, .. } => {
-                    self.selection(&format!("{at}.mode.center"), center, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.center"), center, ExpectedKind::Any);
                 }
                 CircleMode::TangentTwoGuides {
                     passing,
                     limit,
                     surface,
                 } => {
-                    self.selection(&format!("{at}.mode.passing"), passing, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.limit"), limit, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{circle}.passing"), passing, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.limit"), limit, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.surface"), surface, ExpectedKind::Face);
                 }
                 CircleMode::TangentGuideRadius {
                     passing, surface, ..
                 } => {
-                    self.selection(&format!("{at}.mode.passing"), passing, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{circle}.passing"), passing, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.surface"), surface, ExpectedKind::Face);
                 }
                 CircleMode::TangentLimitRadius { limit, surface, .. } => {
-                    self.selection(&format!("{at}.mode.limit"), limit, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{circle}.limit"), limit, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.surface"), surface, ExpectedKind::Face);
                 }
                 CircleMode::Native(_) => {}
             },
             ImplicitSection::Conic { guides, .. } => {
                 for (index, guide) in guides.iter_mut().enumerate() {
-                    self.selection(&format!("{at}.guides.{index}"), guide, ExpectedKind::Any);
+                    self.selection(
+                        &format!("{at}.value.guides.{index}"),
+                        guide,
+                        ExpectedKind::Any,
+                    );
                 }
             }
             ImplicitSection::Native(_) => {}
@@ -5713,10 +5708,10 @@ impl FeatureWalker<'_, '_> {
                 );
                 match &mut sweep.helix.start {
                     Some(HelixStart::Point(point)) => {
-                        self.construction("helix.start.value", point, ExpectedKind::Any);
+                        self.construction("helix.start", point, ExpectedKind::Any);
                     }
                     Some(HelixStart::Circle(circle)) => {
-                        self.selection("helix.start.value", circle, ExpectedKind::Edge);
+                        self.selection("helix.start", circle, ExpectedKind::Edge);
                     }
                     _ => {}
                 }
@@ -5844,7 +5839,7 @@ impl FeatureWalker<'_, '_> {
                             for (name, side) in [("first", first), ("second", second)] {
                                 if let RoundSide::Faces(faces) = side {
                                     self.selection(
-                                        &format!("sets.{index}.{name}.value"),
+                                        &format!("sets.{index}.{name}"),
                                         faces,
                                         ExpectedKind::Face,
                                     );
@@ -5875,7 +5870,7 @@ impl FeatureWalker<'_, '_> {
             FeatureOperation::Hole(hole) => {
                 match &mut hole.positions {
                     HolePositions::Points { points, .. } => {
-                        self.selection("positions.points", points, ExpectedKind::Any);
+                        self.selection("positions.value.points", points, ExpectedKind::Any);
                     }
                     HolePositions::Placed(placed) => {
                         for (index, point) in placed.iter_mut().enumerate() {
@@ -5887,10 +5882,10 @@ impl FeatureWalker<'_, '_> {
                         }
                     }
                     HolePositions::PointsAndPlaced { points, placed, .. } => {
-                        self.selection("positions.points", points, ExpectedKind::Any);
+                        self.selection("positions.value.points", points, ExpectedKind::Any);
                         for (index, point) in placed.iter_mut().enumerate() {
                             self.construction(
-                                &format!("positions.placed.{index}"),
+                                &format!("positions.value.placed.{index}"),
                                 point,
                                 ExpectedKind::Any,
                             );
@@ -6010,10 +6005,10 @@ impl FeatureWalker<'_, '_> {
                                 self.selection("mode.tools.tools", tools, ExpectedKind::Any);
                             }
                             SplitTool::Plane(plane) => {
-                                self.construction("mode.tools.value", plane, ExpectedKind::Face);
+                                self.construction("mode.tools", plane, ExpectedKind::Face);
                             }
                             SplitTool::Silhouette(direction) => {
-                                self.construction("mode.tools.value", direction, ExpectedKind::Any);
+                                self.construction("mode.tools", direction, ExpectedKind::Any);
                             }
                         }
                         if let Some(Kept::Pieces { keep, remove }) = kept {
@@ -6050,14 +6045,14 @@ impl FeatureWalker<'_, '_> {
                     match step {
                         TransformStep::Translate { direction, .. } => {
                             self.construction(
-                                &format!("transformation.steps.{index}.direction"),
+                                &format!("transformation.steps.{index}.value.direction"),
                                 direction,
                                 ExpectedKind::Any,
                             );
                         }
                         TransformStep::Rotate { axis, .. } => {
                             self.construction(
-                                &format!("transformation.steps.{index}.axis"),
+                                &format!("transformation.steps.{index}.value.axis"),
                                 axis,
                                 ExpectedKind::Any,
                             );
@@ -6067,7 +6062,7 @@ impl FeatureWalker<'_, '_> {
                             ..
                         } => {
                             self.construction(
-                                &format!("transformation.steps.{index}.center.value"),
+                                &format!("transformation.steps.{index}.value.center"),
                                 point,
                                 ExpectedKind::Any,
                             );
@@ -6100,7 +6095,7 @@ impl FeatureWalker<'_, '_> {
                         self.selection("seeds.bodies", bodies, ExpectedKind::Body);
                     }
                     PatternSeeds::Faces(faces) => {
-                        self.selection("seeds.value", faces, ExpectedKind::Face);
+                        self.selection("seeds", faces, ExpectedKind::Face);
                     }
                     PatternSeeds::Features { .. } => {}
                 }
@@ -6228,9 +6223,9 @@ impl FeatureWalker<'_, '_> {
                     SheetMetalKind::ApplyRule {
                         bodies: Some(bodies),
                         ..
-                    } => self.selection("kind.bodies", bodies, ExpectedKind::Body),
+                    } => self.selection("kind.value.bodies", bodies, ExpectedKind::Body),
                     SheetMetalKind::Wall { profile, .. } => {
-                        self.profile("kind.profile", profile, ExpectedKind::Face);
+                        self.profile("kind.value.profile", profile, ExpectedKind::Face);
                     }
                     SheetMetalKind::Flange(flange) => {
                         self.selection("kind.value.edges", &mut flange.edges, ExpectedKind::Edge);
@@ -6246,7 +6241,7 @@ impl FeatureWalker<'_, '_> {
                         self.selection("kind.value.edges", &mut hem.edges, ExpectedKind::Edge);
                     }
                     SheetMetalKind::Bend { line, .. } => {
-                        self.selection("kind.line", line, ExpectedKind::Edge);
+                        self.selection("kind.value.line", line, ExpectedKind::Edge);
                     }
                     SheetMetalKind::Unfold {
                         fixed: Some(fixed), ..
@@ -6331,7 +6326,7 @@ impl FeatureWalker<'_, '_> {
     fn loft_section(&mut self, at: &str, section: &mut Section) {
         match &mut section.form {
             SectionForm::Profile(selection) => {
-                self.loft_profile_selection(&format!("{at}.form.value"), selection);
+                self.loft_profile_selection(&format!("{at}.form"), selection);
             }
             SectionForm::Placed { profile, placement } => {
                 self.loft_profile_selection(&format!("{at}.form.profile"), profile);
