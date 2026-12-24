@@ -2,7 +2,7 @@
 //! Trimmed sketch-region resolution for sketches whose arrangement requires
 //! NURBS intersections or custom tolerance cuts outside `cadmpeg-ir`.
 
-use super::nurbs_intersections::{split_parameters_for_spans, NurbsSpans};
+use super::nurbs_intersections::{point_on_nurbs_segment, split_parameters_for_spans, NurbsSpans};
 use super::{directed_angle_parameter, point_distance, point_segment_distance};
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -15,7 +15,8 @@ use cadmpeg_ir::math::planar::line_projection_parameter;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint2;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
+use std::ops::Range;
 use std::sync::{Arc, PoisonError, RwLock};
 
 /// Largest distance in millimetres between a point and a curve for matching a
@@ -35,6 +36,11 @@ const EPS_RING_GAP_FACTOR: f64 = 4.0;
 
 /// Minimum ring-closure gap tolerance in millimetres.
 const EPS_RING_GAP_FLOOR_MM: f64 = 4.0 * EPS_CUT_MM;
+
+/// Largest rise from a curve, as a share of the distance between a computed
+/// crossing and a curve end, at which the end lies on the curve as closely as
+/// the crossing does.
+const END_ON_CURVE_SLOPE: f64 = 1.0e-3;
 
 /// Smallest enclosed area in square millimetres for an oriented ring.
 const EPS_RING_AREA_MM2: f64 = 1.0e-10;
@@ -68,6 +74,22 @@ struct CoveredPiece {
     fragment: Option<Fragment>,
     from: f64,
     to: f64,
+    /// The parameters of the stated ends, in the direction of the curve.
+    stated: [f64; 2],
+}
+
+/// A parameter at which a curve is cut.
+#[derive(Clone, Copy)]
+struct Cut {
+    at: f64,
+    /// The computed crossing that gives the cut. `None` for a curve end.
+    crossing: Option<Point2>,
+}
+
+impl Cut {
+    fn end(at: f64) -> Self {
+        Self { at, crossing: None }
+    }
 }
 
 struct RingStep<'a> {
@@ -76,12 +98,16 @@ struct RingStep<'a> {
     fragment: Option<Fragment>,
     from: f64,
     to: f64,
+    stated: [f64; 2],
 }
 
 pub(super) struct TrimmedSketchData {
     curves: Vec<(SketchEntityId, TrimmedCurve, [Point2; 2])>,
     by_id: FastMap<SketchEntityId, usize>,
+    /// The computed crossings, the curve ends, and the seams of circles.
     points: Vec<Point2>,
+    /// The curve ends in `points`.
+    ends: Range<usize>,
     eps_cut: f64,
     eps_end: f64,
     eps_gap: f64,
@@ -157,11 +183,12 @@ impl TrimmedSketchData {
 
         let work = super::ProfileGeometryWork::new();
         let nodes = super::arrangement_intersection_nodes(sketch, entities, false, eps_cut, &work)?;
-        let points = intersection_points(&curves, nodes, eps_cut)?;
+        let (points, ends) = intersection_points(&curves, nodes, eps_cut)?;
         Some(Self {
             curves,
             by_id,
             points,
+            ends,
             eps_cut,
             eps_end,
             eps_gap,
@@ -179,20 +206,83 @@ impl TrimmedSketchData {
         {
             return hit;
         }
-        let built = compute_pieces(
-            &self.curves,
-            curve_index,
-            &self.points,
-            self.eps_cut,
-            self.eps_end,
-        )
-        .map(Arc::new);
+        let built = compute_pieces(self, curve_index).map(Arc::new);
         self.pieces_cache
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .entry(curve_index)
             .or_insert_with(|| built.clone())
             .clone()
+    }
+
+    /// The candidate cuts of `curve`, whose box is `bounds`, in the order of
+    /// `points`. The ends of an open curve are not candidates.
+    fn cuts_on<'a>(
+        &'a self,
+        curve: &'a TrimmedCurve,
+        bounds: [Point2; 2],
+    ) -> impl Iterator<Item = Cut> + 'a {
+        self.points
+            .iter()
+            .enumerate()
+            .filter(move |(_, point)| point_in_box(**point, bounds, self.eps_cut))
+            .filter_map(move |(index, point)| {
+                Some(Cut {
+                    at: curve.cut_parameter(*point, self.eps_cut)?,
+                    crossing: (index < self.ends.start).then_some(*point),
+                })
+            })
+    }
+
+    /// The nearest curve end that lies on every curve through `crossing` as
+    /// closely as `crossing` does, or `crossing` where there is none. Curves
+    /// that run along one another fix their crossing poorly in that direction.
+    fn stated_crossing(&self, crossing: Point2) -> Point2 {
+        let mut nearest: Option<(f64, Point2)> = None;
+        for end in &self.points[self.ends.clone()] {
+            let moved = point_distance(*end, crossing);
+            if moved > self.eps_end || nearest.is_some_and(|(best, _)| best <= moved) {
+                continue;
+            }
+            let on_all = self.curves.iter().all(|(_, curve, bounds)| {
+                !point_in_box(crossing, *bounds, self.eps_cut)
+                    || curve.holds_as_closely(crossing, *end, self.eps_cut)
+            });
+            if on_all {
+                nearest = Some((moved, *end));
+            }
+        }
+        nearest.map_or(crossing, |(_, end)| end)
+    }
+
+    /// The parameters that `cuts` of `curve` state. A cut keeps its own
+    /// parameter where the stated point belongs to the cut before it.
+    fn stated_parameters(&self, curve: &TrimmedCurve, cuts: &[Cut]) -> Option<Vec<f64>> {
+        cuts.iter()
+            .enumerate()
+            .map(|(index, cut)| {
+                let Some(crossing) = cut.crossing else {
+                    return Some(cut.at);
+                };
+                let end = self.stated_crossing(crossing);
+                if end == crossing {
+                    return Some(cut.at);
+                }
+                let Some(parameter) = curve.cut_parameter(end, self.eps_cut) else {
+                    return Some(cut.at);
+                };
+                let before = cuts[(index + cuts.len() - 1) % cuts.len()].at;
+                let apart = point_distance(curve.point_at(before)?, curve.point_at(parameter)?);
+                if apart <= self.eps_end {
+                    return Some(cut.at);
+                }
+                Some(if curve.is_circle() {
+                    cut.at + (parameter - cut.at + PI).rem_euclid(TAU) - PI
+                } else {
+                    parameter
+                })
+            })
+            .collect()
     }
 
     fn resolve(
@@ -356,6 +446,72 @@ impl TrimmedCurve {
         }
     }
 
+    /// The parameter of a point within `eps_cut` of a line, an arc or a
+    /// circle. `None` at and beyond the ends of a line or an arc, and for a
+    /// spline.
+    fn cut_parameter(&self, point: Point2, eps_cut: f64) -> Option<f64> {
+        let inside = |fraction: f64| fraction > 0.0 && fraction < 1.0;
+        match self {
+            Self::Line { start, end } => {
+                if point_segment_distance(point, (*start, *end)) > eps_cut {
+                    return None;
+                }
+                let along = line_projection_parameter(*start, *end, point)?.get();
+                inside(along).then_some(along)
+            }
+            Self::Circle { center, radius } | Self::Arc { center, radius, .. } => {
+                if (point_distance(point, *center) - radius).abs() > eps_cut {
+                    return None;
+                }
+                let angle = (point.v - center.v).atan2(point.u - center.u);
+                let Self::Arc { start, end, .. } = self else {
+                    return Some(angle.rem_euclid(TAU));
+                };
+                let along = directed_angle_parameter(angle, *start, *end)?;
+                inside(along).then(|| *start + along * (*end - *start))
+            }
+            Self::Nurbs { .. } => None,
+        }
+    }
+
+    /// The distance of a point from a line, an arc or a circle. `None` for a
+    /// spline.
+    fn distance(&self, point: Point2) -> Option<f64> {
+        match self {
+            Self::Line { start, end } => Some(point_segment_distance(point, (*start, *end))),
+            Self::Circle { center, radius } => {
+                Some((point_distance(point, *center) - radius).abs())
+            }
+            Self::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => {
+                let angle = (point.v - center.v).atan2(point.u - center.u);
+                if directed_angle_parameter(angle, *start, *end).is_some() {
+                    return Some((point_distance(point, *center) - radius).abs());
+                }
+                let [first, last] = self.endpoints()?;
+                Some(point_distance(point, first).min(point_distance(point, last)))
+            }
+            Self::Nurbs { .. } => None,
+        }
+    }
+
+    /// Whether `end` lies on the curve as closely as `crossing` does. True for
+    /// a curve that does not run through `crossing`.
+    fn holds_as_closely(&self, crossing: Point2, end: Point2, eps_cut: f64) -> bool {
+        let slack = END_ON_CURVE_SLOPE * point_distance(crossing, end);
+        if let Self::Nurbs { spans } = self {
+            return !point_on_nurbs_segment(spans, spans.domain(), crossing, eps_cut)
+                || point_on_nurbs_segment(spans, spans.domain(), end, slack);
+        }
+        self.distance(crossing)
+            .zip(self.distance(end))
+            .is_some_and(|(before, after)| before > eps_cut || after <= before + slack)
+    }
+
     fn endpoints(&self) -> Option<[Point2; 2]> {
         if self.is_circle() {
             return None;
@@ -447,6 +603,7 @@ fn orient_ring(
                 fragment: piece.fragment,
                 from,
                 to,
+                stated: piece.stated,
             });
         }
     }
@@ -488,11 +645,7 @@ fn orient_ring(
         .map(|step| {
             let curve = &curves[step.curve_index].1;
             let [d_lo, d_hi] = curve.domain();
-            let [low, high] = if d_lo <= d_hi {
-                [step.from.min(step.to), step.from.max(step.to)]
-            } else {
-                [step.from.max(step.to), step.from.min(step.to)]
-            };
+            let [low, high] = step.stated;
             let ends = curve
                 .point_at(low)
                 .and_then(|pt| FinitePoint2::try_from(pt).ok())
@@ -516,12 +669,14 @@ fn intersection_points(
     curves: &[(SketchEntityId, TrimmedCurve, [Point2; 2])],
     mut points: Vec<Point2>,
     eps_cut: f64,
-) -> Option<Vec<Point2>> {
+) -> Option<(Vec<Point2>, Range<usize>)> {
+    let first_end = points.len();
     for (_, curve, _) in curves {
         if let Some(ends) = curve.endpoints() {
             points.extend(ends);
         }
     }
+    let ends = first_end..points.len();
     for (_, curve, _) in curves {
         if let TrimmedCurve::Circle { center, radius } = curve {
             let angles = super::arrangement_circle_angles(
@@ -531,8 +686,8 @@ fn intersection_points(
                 eps_cut,
             );
             let extra = match angles.as_slice() {
-                [] => [Some(0.0), Some(std::f64::consts::PI)],
-                [angle] => [Some(angle + std::f64::consts::PI), None],
+                [] => [Some(0.0), Some(PI)],
+                [angle] => [Some(angle + PI), None],
                 _ => [None, None],
             };
             for angle in extra.into_iter().flatten() {
@@ -543,48 +698,37 @@ fn intersection_points(
             }
         }
     }
-    Some(points)
+    Some((points, ends))
 }
 
-fn compute_pieces(
-    curves: &[(SketchEntityId, TrimmedCurve, [Point2; 2])],
-    curve_index: usize,
-    points: &[Point2],
-    eps_cut: f64,
-    eps_end: f64,
-) -> Option<Vec<CoveredPiece>> {
-    let (_, curve, curve_bounds) = &curves[curve_index];
-    let bounds = match curve {
+fn compute_pieces(data: &TrimmedSketchData, curve_index: usize) -> Option<Vec<CoveredPiece>> {
+    let (_, curve, curve_bounds) = &data.curves[curve_index];
+    let (eps_cut, eps_end) = (data.eps_cut, data.eps_end);
+    let (bounds, stated) = match curve {
         TrimmedCurve::Nurbs { spans } => {
-            let filtered: Vec<Point2> = points
+            let filtered: Vec<Point2> = data
+                .points
                 .iter()
                 .copied()
                 .filter(|&pt| point_in_box(pt, *curve_bounds, eps_cut))
                 .collect();
-            split_parameters_for_spans(spans, curve.domain(), &filtered, eps_cut)?
+            let bounds = split_parameters_for_spans(spans, curve.domain(), &filtered, eps_cut)?;
+            (bounds.clone(), bounds)
         }
-        TrimmedCurve::Circle { center, radius } => {
-            let mut cuts = Vec::new();
-            for pt in points.iter().copied() {
-                if !point_in_box(pt, *curve_bounds, eps_cut) {
-                    continue;
-                }
-                if (point_distance(pt, *center) - radius).abs() <= eps_cut {
-                    cuts.push((pt.v - center.v).atan2(pt.u - center.u).rem_euclid(TAU));
-                }
-            }
-            cuts.sort_by(f64::total_cmp);
-            let mut deduped: Vec<f64> = Vec::new();
-            for angle in cuts {
+        TrimmedCurve::Circle { radius, .. } => {
+            let mut cuts: Vec<Cut> = data.cuts_on(curve, *curve_bounds).collect();
+            cuts.sort_by(|a, b| a.at.total_cmp(&b.at));
+            let mut deduped: Vec<Cut> = Vec::new();
+            for cut in cuts {
                 if deduped
                     .last()
-                    .is_none_or(|prev| (angle - *prev) * radius > eps_end)
+                    .is_none_or(|prev| (cut.at - prev.at) * radius > eps_end)
                 {
-                    deduped.push(angle);
+                    deduped.push(cut);
                 }
             }
             if deduped.len() > 1
-                && (deduped[0] + TAU - deduped[deduped.len() - 1]) * radius <= eps_end
+                && (deduped[0].at + TAU - deduped[deduped.len() - 1].at) * radius <= eps_end
             {
                 deduped.pop();
             }
@@ -593,53 +737,29 @@ fn compute_pieces(
                     fragment: None,
                     from: 0.0,
                     to: TAU,
+                    stated: [0.0, TAU],
                 }]);
             }
-            let first = deduped[0];
-            deduped.push(first + TAU);
-            deduped
+            let mut bounds: Vec<f64> = deduped.iter().map(|cut| cut.at).collect();
+            let mut stated = data.stated_parameters(curve, &deduped)?;
+            for turn in [&mut bounds, &mut stated] {
+                let first = turn[0];
+                turn.push(first + TAU);
+            }
+            (bounds, stated)
         }
-        TrimmedCurve::Line { start, end } => {
-            if point_distance(*start, *end) <= eps_cut {
-                return None;
-            }
-            let mut params = vec![0.0, 1.0];
-            for pt in points.iter().copied() {
-                if !point_in_box(pt, *curve_bounds, eps_cut) {
-                    continue;
-                }
-                if point_segment_distance(pt, (*start, *end)) <= eps_cut {
-                    if let Some(p) = line_projection_parameter(*start, *end, pt) {
-                        let p = p.get();
-                        if p > 0.0 && p < 1.0 {
-                            params.push(p);
-                        }
-                    }
+        TrimmedCurve::Line { .. } | TrimmedCurve::Arc { .. } => {
+            if let TrimmedCurve::Line { start, end } = curve {
+                if point_distance(*start, *end) <= eps_cut {
+                    return None;
                 }
             }
-            dedup_open_parameters(curve, params, [0.0, 1.0], eps_end)?
-        }
-        TrimmedCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let mut params = vec![*start, *end];
-            for pt in points.iter().copied() {
-                if !point_in_box(pt, *curve_bounds, eps_cut) {
-                    continue;
-                }
-                if (point_distance(pt, *center) - radius).abs() <= eps_cut {
-                    let angle = (pt.v - center.v).atan2(pt.u - center.u);
-                    if let Some(frac) = directed_angle_parameter(angle, *start, *end) {
-                        if frac > 0.0 && frac < 1.0 {
-                            params.push(*start + frac * (*end - *start));
-                        }
-                    }
-                }
-            }
-            dedup_open_parameters(curve, params, [*start, *end], eps_end)?
+            let domain = curve.domain();
+            let mut cuts = domain.map(Cut::end).to_vec();
+            cuts.extend(data.cuts_on(curve, *curve_bounds));
+            let deduped = dedup_open_cuts(curve, cuts, domain, eps_end)?;
+            let stated = data.stated_parameters(curve, &deduped)?;
+            (deduped.iter().map(|cut| cut.at).collect(), stated)
         }
     };
 
@@ -649,43 +769,44 @@ fn compute_pieces(
     }
     Some(
         (0..count)
-            .zip(bounds.windows(2))
-            .map(|(index, pair)| CoveredPiece {
+            .zip(bounds.windows(2).zip(stated.windows(2)))
+            .map(|(index, (pair, stated))| CoveredPiece {
                 fragment: (count > 1).then_some(Fragment::of(index, count)),
                 from: pair[0],
                 to: pair[1],
+                stated: [stated[0], stated[1]],
             })
             .collect(),
     )
 }
 
-fn dedup_open_parameters(
+fn dedup_open_cuts(
     curve: &TrimmedCurve,
-    mut params: Vec<f64>,
+    mut cuts: Vec<Cut>,
     [d_lo, d_hi]: [f64; 2],
     eps_end: f64,
-) -> Option<Vec<f64>> {
+) -> Option<Vec<Cut>> {
     let span = d_hi - d_lo;
     if span == 0.0 {
         return None;
     }
-    params.sort_by(|a, b| ((a - d_lo) / span).total_cmp(&((b - d_lo) / span)));
-    let mut deduped = Vec::with_capacity(params.len());
+    cuts.sort_by(|a, b| ((a.at - d_lo) / span).total_cmp(&((b.at - d_lo) / span)));
+    let mut deduped = Vec::with_capacity(cuts.len());
     let mut prev_pt: Option<Point2> = None;
-    for t in params {
-        let pt = curve.point_at(t)?;
+    for cut in cuts {
+        let pt = curve.point_at(cut.at)?;
         if let Some(prev) = prev_pt {
             if point_distance(prev, pt) <= eps_end {
-                if t == d_hi && deduped.len() > 1 {
+                if cut.at == d_hi && deduped.len() > 1 {
                     if let Some(last) = deduped.last_mut() {
-                        *last = d_hi;
+                        *last = Cut::end(d_hi);
                     }
                     prev_pt = Some(pt);
                 }
                 continue;
             }
         }
-        deduped.push(t);
+        deduped.push(cut);
         prev_pt = Some(pt);
     }
     (deduped.len() >= 2).then_some(deduped)
@@ -705,6 +826,7 @@ fn cover_curve(
                 fragment: None,
                 from: 0.0,
                 to: TAU,
+                stated: [0.0, TAU],
             }]);
         }
         let count = pieces.len();
@@ -744,6 +866,13 @@ fn cover_curve(
                     )),
                     from: unrolled(piece_idx),
                     to: unrolled(piece_idx + 1),
+                    stated: pieces[piece_idx % count].stated.map(|angle| {
+                        if piece_idx >= count {
+                            angle + TAU
+                        } else {
+                            angle
+                        }
+                    }),
                 })
             })
             .collect();
@@ -784,7 +913,11 @@ fn cover_curve(
             fragment: None,
             from: d_lo,
             to: d_hi,
+            stated: [d_lo, d_hi],
         }]);
     }
     Some(pieces[start_idx..end_idx].to_vec())
 }
+
+#[cfg(test)]
+mod tests;
