@@ -386,7 +386,7 @@ pub(super) struct ProfileForks {
 
 pub(super) struct SelectionWork {
     join_envelope_limit: Option<usize>,
-    counts: [usize; 24],
+    counts: [usize; 25],
     arrangement: usize,
     crossing: usize,
     /// The builds that `arrangement` counts, with the work of each.
