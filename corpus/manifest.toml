@@ -1682,6 +1682,30 @@ sha256 = "b5a549fa9fead89ca30354e4e244dde882b81cd73e6ec4448a1cabf12045c352"
 notes = "CC0 Fusion API save. The surface Loft of reverse_normal_loft_control.f3d, then Reverse Normal of the Loft body."
 
 [[file]]
+filename = "f3d/loft_body_edge.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "ba268e2b8bff6c422ce570b655e88078edbaffe956e664a0a57c64227014d725"
+notes = "CC0 Fusion API save. A cylinder of r10 mm and height 20 mm, and a Loft that joins it, from its top edge to a circle of r5 mm on a plane 35 mm above XY; both end conditions Free."
+
+[[file]]
+filename = "f3d/ruled_sheet_edge.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "8a0c7ce6ed28ef0e19124b348115aa1853c1745aaaf95d69fcd2f0ee31cba929"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ and a Ruled Surface of 5 mm, normal to it, along its free top edge."
+
+[[file]]
 filename = "f3d/suppressed_two_instances.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1692,6 +1716,18 @@ acquisition_date = "2026-11-16"
 license = "CC0-1.0"
 sha256 = "85048575deb24785afc4a7cdf15bd6e50fe9a55bc8ca94a99000538fc4260c0a"
 notes = "CC0 Fusion save, built through the API and edited in the Fusion UI. Rectangular pattern of a cut feature, quantity 5 at 6 mm, elements 1 and 3 suppressed in the Fusion UI; Fusion keeps the copies at 0, 12 and 24 mm."
+
+[[file]]
+filename = "f3d/sweep_sheet_edge.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "0886fd909573ffad52120574085abd1abd872e1736c748ec02064228c5c4a608"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ; a New Body Sweep of a Sketch circle of r2 mm along the free edge of the surface at z = 20 mm."
 
 [[file]]
 filename = "f3d/suppressed_grid_middle.f3d"
