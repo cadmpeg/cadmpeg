@@ -20,8 +20,6 @@ pub(crate) fn bind_face_operand_candidates(
     recipes: &[ConstructionRecipe],
     tags: &[PersistentSubentityTag],
 ) {
-    use cadmpeg_ir::attributes::AttributeTarget;
-
     if operands.is_empty() {
         return;
     }
@@ -40,19 +38,8 @@ pub(crate) fn bind_face_operand_candidates(
         else {
             continue;
         };
-        operand.candidate_faces.clear();
-        for tag in tags
-            .matching(design_reference)
-            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
-        {
-            if let AttributeTarget::Face(face) = &tag.target {
-                operand.candidate_faces.push(face.clone());
-            }
-        }
-        operand
-            .candidate_faces
-            .sort_by(|left, right| left.as_str().cmp(right.as_str()));
-        operand.candidate_faces.dedup();
+        operand.candidate_faces =
+            tags.recipe_faces(design_reference, &operand.recipe_references, &operand.id);
         let referenced = referenced_operand_faces(&operand.recipe_references, design_reference);
         operand.unreferenced_candidate_faces.clear();
         for face in operand
@@ -101,41 +88,9 @@ pub(crate) fn bind_edge_operand_candidates(
         else {
             continue;
         };
-        for tag in tags
-            .matching(design_reference)
-            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
-        {
-            if let cadmpeg_ir::attributes::AttributeTarget::Face(face) = &tag.target {
-                operand.candidate_faces.push(face.clone());
-            }
-        }
-        operand
-            .candidate_faces
-            .sort_by(|a, b| a.as_str().cmp(b.as_str()));
-        operand.candidate_faces.dedup();
+        operand.candidate_faces =
+            tags.recipe_faces(design_reference, &operand.recipe_references, &operand.id);
     }
-}
-
-pub(crate) fn edge_operand_candidate_faces(
-    design_reference: i64,
-    tags: &RecipeTags<'_>,
-    owner_id: Option<&str>,
-) -> Vec<cadmpeg_ir::ids::FaceId> {
-    use cadmpeg_ir::attributes::AttributeTarget;
-
-    let mut faces = tags
-        .matching(design_reference)
-        .filter(|tag| {
-            owner_id.is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id))
-        })
-        .filter_map(|tag| match &tag.target {
-            AttributeTarget::Face(id) => Some(id.clone()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-    faces.dedup();
-    faces
 }
 
 /// The Sketch text record index named by the text selection `N+3` of the
