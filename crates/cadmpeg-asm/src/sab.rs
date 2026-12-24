@@ -1274,10 +1274,10 @@ impl ExtendedBaseRemoval {
 /// it removed, for the caller to report.
 ///
 /// A record qualifies when it is not an attribute record (its name does not end
-/// in `attrib`; attribute records keep their stored form) and its third value
-/// is an integer followed by a reference. That integer is removed. A `body`
-/// record then also stores one integer before its first-lump reference, which
-/// is removed too.
+/// in `attrib`; attribute records keep their stored form) and its first four
+/// values are the extended base: a reference, two integers and a reference.
+/// The second integer is removed. A `body` record then also stores one integer
+/// before its first-lump reference, which is removed too.
 fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
     let mut removed = ExtendedBaseRemoval::default();
     for record in records {
@@ -1293,7 +1293,15 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
             .take(5)
             .collect();
         let value = |nth: usize| value_positions.get(nth).map(|&at| &record.tokens[at]);
-        if !matches!(value(2), Some(Token::Long(_))) || !matches!(value(3), Some(Token::Ref(_))) {
+        if !matches!(
+            (value(0), value(1), value(2), value(3)),
+            (
+                Some(Token::Ref(_)),
+                Some(Token::Long(_)),
+                Some(Token::Long(_)),
+                Some(Token::Ref(_))
+            )
+        ) {
             continue;
         }
         removed.base_integers += 1;
@@ -1301,10 +1309,7 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
             removed.base_deviations += 1;
         }
         let mut drop = vec![value_positions[2]];
-        if record.head() == "body"
-            && matches!(value(3), Some(Token::Ref(_)))
-            && matches!(value(4), Some(Token::Long(_)))
-        {
+        if record.head() == "body" && matches!(value(4), Some(Token::Long(_))) {
             drop.push(value_positions[4]);
             removed.body_integers += 1;
             if !matches!(value(4), Some(Token::Long(EXTENDED_BODY_INTEGER))) {
@@ -3155,6 +3160,19 @@ mod tests {
             "attribute records keep their form"
         );
         assert_eq!(records[3].tokens.len(), 3);
+    }
+
+    #[test]
+    fn a_record_whose_first_field_is_no_reference_keeps_its_integers() {
+        let tokens = vec![
+            Token::Long(-1),
+            Token::Long(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+        ];
+        let mut records = [record(0, "lump", tokens.clone())];
+        assert!(super::normalize_extended_base(&mut records).is_empty());
+        assert_eq!(*records[0].tokens, tokens);
     }
 
     #[test]

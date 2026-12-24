@@ -294,13 +294,9 @@ pub fn add_layers(
     report
 }
 
-/// Explain why a Parasolid layer was admitted without verification.
-///
-/// Host codecs own their loss vocabulary. This helper owns the interpretation
-/// of the declarations produced by [`classify_layer`], so every host wraps the
-/// same kernel fact in its codec-specific loss code.
-#[must_use]
-pub fn unverified_message(matched: &DialectMatch) -> Option<String> {
+/// Explain why a Parasolid layer was admitted without verification. The host
+/// gives the message its own loss code.
+fn unverified_message(matched: &DialectMatch) -> Option<String> {
     if matched.format() != FORMAT
         || !matches!(
             matched.admission(),

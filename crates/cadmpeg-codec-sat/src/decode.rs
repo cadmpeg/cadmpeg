@@ -588,8 +588,10 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         // names the faces, edges, or coedges that rest on it.
         AsmLoss::RecordRetained(
             RetainedKind::Shell | RetainedKind::Face | RetainedKind::Carrier,
-        )
-        | AsmLoss::SurfaceFieldsUnprojected { .. }
+        ) => return None,
+        // The solved surface of each blend and the interval of each coedge are
+        // in the document. No code of this format counts unread record kinds.
+        AsmLoss::SurfaceFieldsUnprojected { .. }
         | AsmLoss::BlendSupportPartial { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
