@@ -315,21 +315,14 @@ fn world_in(
     )
 }
 
-/// Whether a world pose is the identity within the placement tolerances:
-/// unit entries of the linear block and millimetres of the translation.
+/// Whether a world pose is the identity within the placement tolerances: the
+/// distance of each placed axis and millimetres of the translation.
 fn is_world_identity(transform: cadmpeg_ir::transform::Transform) -> bool {
-    transform
-        .rows()
-        .iter()
-        .zip(IDENTITY.iter())
-        .take(3)
-        .all(|(row, expected)| {
-            row.iter()
-                .zip(expected)
-                .take(3)
-                .all(|(value, wanted)| (value - wanted).abs() <= EPS_PATH_POSE_LINEAR)
-                && row[3].abs() <= EPS_PATH_POSE_SHIFT_MM
-        })
+    transform.agrees_with(
+        cadmpeg_ir::transform::Transform::identity(),
+        EPS_PATH_POSE_SHIFT_MM,
+        EPS_PATH_POSE_LINEAR,
+    )
 }
 
 /// The fallback-owned bodies whose candidate owners all place them at the
@@ -499,8 +492,8 @@ const EPS_PATH_POSE_AGREE: f64 = 1.0e-6;
 const EPS_PATH_POSE_SHIFT_MM: f64 = 1.0e-4;
 const EPS_PATH_POSE_LINEAR: f64 = 1.0e-6;
 
-/// Relative tolerance between two definition-local poses: rotation entries
-/// absolutely, translation scaled to its magnitude (at least 1 mm).
+/// Relative tolerance between two definition-local poses: the distance of each
+/// placed axis, and the translation scaled to its magnitude (at least 1 mm).
 const EPS_PATH_POSE_LOCAL_REL: f64 = 1.0e-6;
 /// Search steps allowed when assigning carriers to instances.
 // resource-cap: MAX_PATH_ASSIGNMENT_STEPS = 4
@@ -513,7 +506,7 @@ enum PathJob {
 }
 
 /// A candidate instance ordinal with the definition-local pose it gives.
-type LocalChoice = (usize, [[f64; 4]; 3]);
+type LocalChoice = (usize, cadmpeg_ir::transform::Transform);
 
 /// Exhaustive search for the full assignments of carriers to distinct
 /// instances under which every definition-local pose agrees.
@@ -543,7 +536,7 @@ impl AssignmentSearch<'_> {
             let agrees = self
                 .chosen
                 .first()
-                .is_none_or(|(_, reference)| local_poses_agree(reference, &pose));
+                .is_none_or(|(_, reference)| local_poses_agree(*reference, pose));
             if fresh && agrees {
                 self.chosen.push((ordinal, pose));
                 self.descend();
@@ -553,22 +546,16 @@ impl AssignmentSearch<'_> {
     }
 }
 
-fn local_poses_agree(left: &[[f64; 4]; 3], right: &[[f64; 4]; 3]) -> bool {
-    let scale = (0..3)
-        .map(|row| left[row][3].powi(2))
-        .sum::<f64>()
-        .sqrt()
-        .max(1.0);
-    (0..3).all(|row| {
-        (0..4).all(|column| {
-            let limit = if column == 3 {
-                EPS_PATH_POSE_LOCAL_REL * scale
-            } else {
-                EPS_PATH_POSE_LOCAL_REL
-            };
-            (left[row][column] - right[row][column]).abs() <= limit
-        })
-    })
+fn local_poses_agree(
+    left: cadmpeg_ir::transform::Transform,
+    right: cadmpeg_ir::transform::Transform,
+) -> bool {
+    let size = left.translation().norm().max(1.0);
+    left.agrees_with(
+        right,
+        EPS_PATH_POSE_LOCAL_REL * size,
+        EPS_PATH_POSE_LOCAL_REL,
+    )
 }
 
 /// What the component-path pose pass did.
@@ -1589,19 +1576,9 @@ impl<'a> Projector<'a> {
         let Some((occurrence, carrier)) = self.occurrences.get_mut(key) else {
             return;
         };
-        let (stored, new) = (
-            occurrence.transform.unwrap_or_default().affine_rows(),
-            local.affine_rows(),
-        );
-        let shift = (0..3)
-            .map(|row| (new[row][3] - stored[row][3]).powi(2))
-            .sum::<f64>()
-            .sqrt();
-        let linear = (0..3)
-            .flat_map(|row| (0..3).map(move |column| (row, column)))
-            .map(|(row, column)| (new[row][column] - stored[row][column]).abs())
-            .fold(0.0, f64::max);
-        if shift > EPS_PATH_POSE_SHIFT_MM || linear > EPS_PATH_POSE_LINEAR {
+        let stored = occurrence.transform.unwrap_or_default();
+        if !local.agrees_with(stored, EPS_PATH_POSE_SHIFT_MM, EPS_PATH_POSE_LINEAR) {
+            let shift = (local.translation().get() - stored.translation().get()).norm();
             self.path_poses.changed += 1;
             self.path_poses.largest_shift_mm = self.path_poses.largest_shift_mm.max(shift);
         }
@@ -1633,7 +1610,7 @@ impl<'a> Projector<'a> {
                 }
                 let key = instances[*ordinal].key.as_str();
                 if let Some(local) = self.path_local_pose(key, rows_of(path))? {
-                    row.push((*ordinal, local.affine_rows()));
+                    row.push((*ordinal, local));
                 }
             }
             options.push(row);

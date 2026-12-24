@@ -1640,6 +1640,29 @@ pub(crate) fn saved_free_edge_bodies_loss(
     )))
 }
 
+/// Whether the Design streams name a body that can be in the current model: a
+/// body-map pair that is not history-only, or a `BodiesRoot` member that no
+/// history-only pair of its stream names.
+fn declares_current_body(
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+    members: &[crate::records::bodies::DesignBodyMember],
+) -> bool {
+    let past = bindings
+        .iter()
+        .filter(|binding| binding.history_only)
+        .map(|binding| {
+            (
+                crate::ids::native_stream(binding.id()),
+                binding.entity_suffix,
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    bindings.iter().any(|binding| !binding.history_only)
+        || members.iter().any(|member| {
+            !past.contains(&(crate::ids::native_stream(member.id()), member.entity_suffix))
+        })
+}
+
 impl FinalizePath {
     fn component_bodies(
         &self,
@@ -2462,8 +2485,7 @@ impl<'a> F3dDecodeSession<'a> {
         );
         let bodies = finalize_path.component_bodies(
             &self.ir.geometry.bodies,
-            !prereqs.design_body_members.is_empty()
-                || !prereqs.design_body_bindings.is_empty()
+            declares_current_body(&prereqs.design_body_bindings, &prereqs.design_body_members)
                 || container::text_brep_names(scan).next().is_some(),
         );
         let hidden_bodies = self

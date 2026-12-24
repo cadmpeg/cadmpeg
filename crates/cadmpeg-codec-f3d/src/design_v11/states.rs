@@ -452,7 +452,6 @@ fn current_base(
         &definition.operation,
         cadmpeg_ir::design::feature::FeatureOperation::Stored {
             bodies: Some(bodies),
-            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
             ..
         } if !bodies.is_empty()
     ) || ir.is_stateless(feature, configuration).unwrap_or(true)
@@ -465,7 +464,7 @@ fn current_base(
     let Some((stream, record)) = scope.items.get(feature) else {
         return Ok(());
     };
-    ctx.charge_entities(1, "project F3D current Base Feature state")?;
+    ctx.charge_entities(1, "project F3D current stored feature state")?;
     out.push(Evaluation {
         id: evaluation_id(stream, *record)?,
         scope: scope.definition.clone(),

@@ -672,6 +672,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
                 owner_reference_offset: 0,
                 copy_sources: Vec::new(),
                 owner_timeline_name: None,
+                moved_bodies: Vec::new(),
             });
         }
         record
