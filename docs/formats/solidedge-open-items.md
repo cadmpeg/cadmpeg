@@ -648,3 +648,52 @@ driving vs driven state and diameter vs radius display. Save a part with a
 constant `1E`-prefixed relation, a revolve angle, a fillet radius, and a
 chamfer distance bound to named variables, and compare the `Name Manager
 object`, `CLSID_JDim` header and tail bytes, and relation texts.
+
+### DR-4523. Sketch constraint selector bits and unread profile member classes
+
+**Question.** Which points do keypoint selector bits `0x8`, `0x40`, `0x80` and
+`0x200` select, what do non-zero reference entities and rotated reference
+directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, and how are
+`CLSID_JSymmetric2d`, `CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`,
+`CLSID_JPattern2d` and `CLSID_JPatternCns2d` structured?
+
+**Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
+`CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
+`CLSID_JAlignHz2d` (74 bytes), `CLSID_JAlignVt2d` (74 bytes) and
+`CLSID_JIntersect2d` (38 bytes), plus `CLSID_JColinear2d` (22 bytes). Selector
+bit `0x200` occurs on `CLSID_JBspCurve2d` paired with an index word at offset
+30. Selector bit `0x40` occurs with `CLSID_JMTopologyProxy`, and `0x80` occurs
+with circular arcs and circles. Selector bit `0x8` occurs on circular entities
+and holes in alignment records. `CLSID_JSymmetric2d` (26 bytes) stores an axis
+identifier at offset 8 and two operand identifiers at offsets 12 and 16.
+`CLSID_JChamferCns2d` (54 bytes) stores three curve identifiers at offsets 8,
+12 and 16 and two `f64` distances at offsets 32 and 40.
+
+**Need.** Save a base sketch with one spline, one circle, one arc, two lines
+and a mirror axis. Save one variant per change: attach a line end to a spline
+interior point; attach a line end to a circle quadrant point; rotate the
+sketch coordinate system and place a horizontal constraint; place a symmetric
+constraint about a sketch line; place a chamfer constraint between two lines.
+Compare the changed selector words, reference direction vectors and operand
+identifiers.
+
+### DR-4524. Sketch dimension angle sectors and remaining dimension kinds
+
+**Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
+dimension of kind `3`, what does dimension kind `9` measure, and what do linear
+orientation bits `0x05` equal to `0x05` in byte 11 mean?
+
+**Known.** Section 5.5 defines the operand list, axis flags and value offsets
+for kinds `1`, `2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in
+radians, which can equal the minor, supplementary or reflex angle between the
+two lines; byte 11 varies across those cases without a settled bit assignment.
+Kind `4` on `CLSID_JHole2d` and kind `9` stay unread. Driving and driven state
+stay open in DR-1099. A named `Name Manager object` entry links to a profile
+`CLSID_JDim` by its object identifier, and the dimension's trailing `f64` value
+matches the parameter value.
+
+**Need.** Save a base sketch with two intersecting lines and one circle. Save
+one variant for each angular sector placement (minor, supplementary and reflex)
+without moving the lines. Save a copy with a hole diameter dimension and a
+diagonal linear dimension whose orientation bits are `0x05`. Compare the header
+bytes, operand entries and trailing value block.

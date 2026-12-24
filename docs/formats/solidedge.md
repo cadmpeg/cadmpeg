@@ -737,8 +737,8 @@ No weight field is known. Each readable spline is read as polynomial with
 `sketch.polynomial-assumed`.
 
 A member of class `CLSID_JKeyPoint2d` joins two curves and stores no
-coordinate. Members of other classes are constraints, dimensions and other
-profile items.
+coordinate (§5.5). Members of other classes are constraints, dimensions and
+other profile items.
 
 ### 5.3 Feature profile
 
@@ -915,6 +915,152 @@ the pattern profile, its identifier is the integer native option
 frame that does not read, adds `sketch.unread`. The two bytes before the
 entries, the values in the entries and the fields after the frame are not
 read.
+
+### 5.5 Profile constraints and dimensions
+
+A profile member list holds curve objects alongside keypoint, constraint and
+dimension objects. Each keypoint selector names a point of a curve in its
+stored coordinates: `0x1` selects the stored start, `0x2` selects the stored
+end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`), and
+`0x20` selects the midpoint of a line, arc or bounded elliptical arc. For a
+clockwise arc or elliptical arc (direction `0`, §5.2), `0x1` maps to the
+canonical counterclockwise end and `0x2` maps to the canonical start.
+
+A `CLSID_JKeyPoint2d` object has 46 bytes:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 34 | `u32` keypoint selector on the first curve |
+| 42 | `u32` keypoint selector on the second curve |
+
+A `CLSID_JPointOn2d` object has 34 bytes:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the curve whose keypoint lies on the other curve |
+| 12 | `u32` identifier of the host curve |
+| 30 | `u32` keypoint selector on the curve at offset 8 |
+
+A `CLSID_JAlignHz2d` or `CLSID_JAlignVt2d` object has 74 bytes and aligns two
+keypoints along the sketch x or y direction:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` `0` |
+| 12 | `u32` identifier of the first curve |
+| 16 | `u32` identifier of the second curve |
+| 46 | `u32` keypoint selector on the first curve |
+| 54 | `u32` keypoint selector on the second curve |
+| 58 | `f64` reference direction x |
+| 66 | `f64` reference direction y |
+
+When the reference direction is a unit vector parallel to the sketch x axis,
+`CLSID_JAlignHz2d` states horizontal alignment of the two keypoints and
+`CLSID_JAlignVt2d` states vertical alignment.
+
+A `CLSID_JIntersect2d` object has 38 bytes and places a keypoint at the
+intersection of two curves:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the curve that holds the keypoint |
+| 12 | `u32` identifier of the first intersecting curve |
+| 16 | `u32` identifier of the second intersecting curve |
+| 34 | `u32` keypoint selector on the curve at offset 8 |
+
+A `CLSID_JHoriz2d` or `CLSID_JVert2d` object has 38 bytes:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the line |
+| 12 | `u32` reference entity identifier (`0` for the sketch axes) |
+| 22 | `f64` reference direction x |
+| 30 | `f64` reference direction y |
+
+When the reference entity is `0` and the reference direction is a unit vector
+parallel to the sketch x axis, `CLSID_JHoriz2d` states a horizontal line and
+`CLSID_JVert2d` states a vertical line.
+
+`CLSID_JPerpendicular2d`, `CLSID_JTangent2d`, `CLSID_JEqual2d`,
+`CLSID_JConcentric2d`, `CLSID_JParallel2d` and `CLSID_JColinear2d` share a
+22-byte layout:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+
+`CLSID_JPerpendicular2d` relates two lines or a line radial to a circular arc
+or circle. `CLSID_JColinear2d` relates two lines.
+
+A `CLSID_JFix2d` object has 30 bytes:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the fixed curve |
+| 12 | 18-byte whole-entity selector |
+
+A `CLSID_JFilletCns2d` object has 62 bytes linking two curves through one
+tangent arc:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the fillet arc |
+| 16 | `u32` identifier of the second curve |
+
+A `CLSID_JOffsetCns2d` object has `42 + 12 * N` bytes, where `N` is the pair
+count at offset 8. `N` entries of 12 bytes follow at offset 40; each entry
+holds a source curve identifier, a result curve identifier and a zero word.
+For parallel lines, the signed offset is measured along the source line's left
+normal. For concentric circles or arcs, the signed offset is the source radius
+minus the result radius.
+
+A `CLSID_JDim` profile member stores its dimension kind byte at offset 8, its
+linear orientation flags at offset 11, and its radial-difference flag at offset
+12:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u8` dimension kind |
+| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference) |
+| 12 | `u8` radial-difference flag (`1` for concentric radial difference) |
+
+| Value | Dimension kind |
+| ---: | --- |
+| 1 | linear distance |
+| 2 | radius |
+| 3 | angle between two lines |
+| 4 | diameter |
+| 5 | diameter, single-operand extended form |
+
+Its operand count `n` is a `u32` at header offset `b` (`144`, `140`, `136`,
+`124`, `120` or `104`). `n` operand entries of 38 bytes follow at `b + 4`:
+
+| Entry offset | Field |
+| ---: | --- |
+| 0 | `u32` identifier of the referenced curve |
+| 26 | `u32` keypoint selector on the curve (`0` for a whole curve) |
+
+Sixteen bytes separate the last operand entry from the stored `f64` value at
+`b + 20 + 38 * n`, in metres for linear, radius and diameter dimensions, and in
+radians for angular dimensions. For diameter kinds `4` and `5`, that field can
+hold either the radius or the diameter; the trailing `f64` immediately before
+the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
+present. Driving and driven status remain open (DR-1099).
+
+For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
+and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
+(`0x00`), vertical (`0x04`) or aligned (`0x01`) distance.
+
+Each unread profile member is counted by class and reason in
+`sketch.relations-unread`. A member whose operand is not a stated curve of the
+same sketch, or whose selector, axis mode or reference direction is outside the
+settled values, stays unread. A member whose layout and operands parse but
+whose stored value or geometry disagrees with the saved sketch state is
+reported by class and reason in `sketch.relation-disagrees`.
 
 ## 6. Feature extents
 
