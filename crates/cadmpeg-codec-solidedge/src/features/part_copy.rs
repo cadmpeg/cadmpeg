@@ -13,39 +13,37 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::DefinitionRef;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{feature_id, function_span, Kind, Listed};
+use super::{feature_id, feature_indices, function_span, Kind, Listed};
 use crate::assembly::{site_definition, site_document, SITE_CLASSES};
 use crate::container::DocStreams;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
 /// The definition of the document that site object `site` names, or `None`
-/// where its link does not read.
+/// where its link does not read. `known` states of each definition whether its
+/// link reads.
 fn source_document<'a>(
     ctx: &DecodeContext<'a>,
     streams: &DocStreams<'_, 'a>,
     site: u32,
+    known: &mut BTreeMap<ProductDefinitionId, bool>,
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<DefinitionRef>, CodecError> {
     let definition = site_definition(site);
-    let known = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|known| known.id == definition)
-        .map(|known| known.unstated.is_none());
-    let read = match known {
-        Some(read) => read,
+    let read = match known.get(&definition) {
+        Some(read) => *read,
         None => {
-            let document = site_document(ctx, streams, site)?;
+            let document = site_document(ctx, streams, site, losses)?;
             let read = document.unstated.is_none();
             if read {
                 ir.model.product_definitions.push(document);
             }
+            known.insert(definition.clone(), read);
             read
         }
     };
@@ -64,35 +62,45 @@ pub(super) fn project<'a>(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let feature_indices = ir
-        .design
-        .features
+    let feature_indices = feature_indices(&ir.design.features);
+    let mut known: BTreeMap<_, _> = ir
+        .model
+        .product_definitions
         .iter()
-        .enumerate()
-        .map(|(i, row)| (row.id.clone(), i))
-        .collect::<std::collections::BTreeMap<_, _>>();
+        .map(|definition| (definition.id.clone(), definition.unstated.is_none()))
+        .collect();
+    let mut native_fallbacks = 0_usize;
     for entry in listed {
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
             continue;
         }
-        let Some(object) = cluster.object(entry.object) else {
+        let Some(&index) = feature_indices.get(&feature_id(entry.object)) else {
             continue;
         };
-        let Some((_, end)) = function_span(&object) else {
+        let source_and_object = cluster.object(entry.object).and_then(|object| {
+            let (_, end) = function_span(&object)?;
+            let source_id = View::u32_le_at(
+                object.bytes,
+                end.checked_add(crate::layout::part_copy::SOURCE)?,
+            )?;
+            let source = cluster.object(source_id)?;
+            (types.class_name(source.form, source.flags) == Some("CLSID_JMPartReference"))
+                .then_some((object, end, source))
+        });
+        let Some((object, end, source)) = source_and_object else {
+            let feature = &mut ir.design.features[index];
+            if matches!(
+                feature.definition.operation,
+                FeatureOperation::Native { .. }
+            ) {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                native_fallbacks += 1;
+            }
             continue;
         };
         let reference = |offset: usize| {
             let id = View::u32_le_at(object.bytes, end.checked_add(offset)?)?;
             cluster.object(id)
-        };
-        let Some(source) = reference(crate::layout::part_copy::SOURCE) else {
-            continue;
-        };
-        if types.class_name(source.form, source.flags) != Some("CLSID_JMPartReference") {
-            continue;
-        }
-        let Some(&index) = feature_indices.get(&feature_id(entry.object)) else {
-            continue;
         };
         let mut native_options = BTreeMap::new();
         let mut scales = Vec::new();
@@ -104,7 +112,7 @@ pub(super) fn project<'a>(
                     .is_some_and(|name| SITE_CLASSES.contains(&name))
             });
         let document = match site {
-            Some(site) => source_document(ctx, snapshot, site.id, ir)?,
+            Some(site) => source_document(ctx, snapshot, site.id, &mut known, ir, losses)?,
             None => None,
         };
         let mut unread = vec![
@@ -168,18 +176,8 @@ pub(super) fn project<'a>(
                 .note(format!("part-copy operands unread: {}", unread.join(", "))),
         );
     }
-    for entry in listed {
-        if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
-            continue;
-        }
-        if let Some(feature) = feature_indices
-            .get(&feature_id(entry.object))
-            .and_then(|&i| ir.design.features.get_mut(i))
-            .filter(|f| matches!(f.definition.operation, FeatureOperation::Native { .. }))
-        {
-            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-            losses.push(SolidEdgeLossCode::FeatureKindUnknown.note("part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native"));
-        }
+    for _ in 0..native_fallbacks {
+        losses.push(SolidEdgeLossCode::FeatureKindUnknown.note("part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native"));
     }
     Ok(())
 }

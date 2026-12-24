@@ -116,13 +116,22 @@ fn identifiers(
     count: u32,
     known: impl Fn(u32) -> bool,
 ) -> Option<Vec<u32>> {
-    let mut found = Vec::new();
+    let count = usize::try_from(count).ok()?;
+    if count == 0 || stride == 0 {
+        return None;
+    }
+    let last_offset = count.checked_sub(1)?.checked_mul(stride)?;
+    let end = first.checked_add(last_offset)?.checked_add(4)?;
+    if end > bytes.len() {
+        return None;
+    }
+    let mut found = Vec::with_capacity(count);
     let mut at = first;
     for _ in 0..count {
         found.push(View::u32_le_at(bytes, at).filter(|&id| known(id))?);
         at = at.checked_add(stride)?;
     }
-    (!found.is_empty()).then_some(found)
+    Some(found)
 }
 
 /// Read the member list and the predecessor of a pattern group.
