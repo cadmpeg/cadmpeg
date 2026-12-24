@@ -940,6 +940,7 @@ pub(crate) fn project(
             if !stale {
                 states::between::apply_radius_laws(
                     &mut timeline.features,
+                    &parameters,
                     &makers,
                     &ir.geometry,
                     &mut between.annotations,
