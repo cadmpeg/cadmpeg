@@ -127,8 +127,8 @@ pub(super) fn valid_work_point_construction(
 /// reads: for `refType` 2, 3, and 4 entity selections, each registered as an
 /// input selection, with its identity after its record header and, where the record
 /// headers of its identity record and of the next record are stored, between
-/// them and ending at the next; for `refType` 4 and 13 sketch-curve
-/// selections; for `refType` 11 recipe selections, each
+/// them and ending at the next; for `refType` 3, 4, and 13
+/// sketch-curve selections; for `refType` 11 recipe selections, each
 /// registered as a recipe selection, whose face or vertex recipe follows its
 /// record header with no stored header of a record outside its recipe
 /// envelope between.

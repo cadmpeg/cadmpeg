@@ -929,13 +929,11 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
         };
         let valid_path = |id_guid: &str, inputs| valid_at(PATH_REF_TYPE, id_guid, inputs);
         assert!(valid_path(CURVE_IDENTITY_GUID, curve(300, 11, 229)));
-        assert!(valid_at(
-            LINE_ANGLE_REF_TYPE,
-            CURVE_IDENTITY_GUID,
-            curve(300, 11, 229)
-        ));
+        for ref_type in [ANGLE_REF_TYPE, LINE_ANGLE_REF_TYPE] {
+            assert!(valid_at(ref_type, CURVE_IDENTITY_GUID, curve(300, 11, 229)));
+        }
         assert!(!valid_at(
-            ANGLE_REF_TYPE,
+            OFFSET_REF_TYPE,
             CURVE_IDENTITY_GUID,
             curve(300, 11, 229)
         ));
