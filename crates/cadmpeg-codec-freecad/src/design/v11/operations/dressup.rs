@@ -212,7 +212,13 @@ pub(super) fn draft(
         ReadPullSource::NeutralPlane => (Relation::Perpendicular, &read.neutral),
         ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
-    let mut pull = Construction::<kinds::Direction>::new(vec![input(relation, source)], read.pull);
+    let mut pull_input = input(relation.clone(), source);
+    if matches!(read.pull_source, ReadPullSource::Link(_))
+        && super::along_line(&mut pull_input, source, relation)
+    {
+        stating.assumed_pull.set(true);
+    }
+    let mut pull = Construction::<kinds::Direction>::new(vec![pull_input], read.pull);
     if read.reversed {
         pull = pull.flipped(stating.flag("Reversed", true));
     }

@@ -726,10 +726,13 @@ impl DesignScopeTailFlags {
     }
 
     /// The loss notes of the assumptions under which the feature that
-    /// `subject` names is read from these flags.
+    /// `subject` names is read from these flags. `stateless` tells whether the
+    /// feature commits no history state (f3d.md §3.1, "In every form, the state
+    /// bytes").
     pub(crate) fn assumption_notes(
         &self,
         subject: &str,
+        stateless: bool,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         use crate::loss::F3dLossCode;
         let wide = self.wide_state.map(|state| {
@@ -743,7 +746,7 @@ impl DesignScopeTailFlags {
                 "{subject} stores {bytes}; a state byte that is not zero is read as set (open item DR-1032)"
             ))
         });
-        let assumed = self.unevaluated || !self.rolled_back;
+        let assumed = self.unevaluated || !(self.rolled_back || stateless);
         let active = (self.no_result && assumed && !self.suppressed()).then(|| {
             let code = if self.unevaluated {
                 F3dLossCode::FeatureUnevaluatedStateAssumed
@@ -4457,6 +4460,15 @@ impl DesignParameterScope {
         })
     }
 
+    /// Whether the scope is a `Sketch` or a `Form` that names no history state.
+    pub(crate) fn commits_no_history_state(&self) -> bool {
+        matches!(
+            self.kind(),
+            DesignFeatureKind::Sketch | DesignFeatureKind::Form
+        ) && self.history_state_id.is_none()
+            && self.previous_history_state_id.is_none()
+    }
+
     /// The suppression that the scope tail stores. A Hole flag at the Thread
     /// member's position states no Hole suppression.
     pub(crate) fn stored_suppression(&self) -> Option<bool> {
@@ -4473,10 +4485,16 @@ impl DesignParameterScope {
     }
 
     /// The suppression that the scope tail states (f3d.md §3.1): the stored
-    /// suppression, where clear state bytes of an `Assemble` scope state none.
+    /// suppression, where clear state bytes of an `Assemble` or `As-built`
+    /// scope state none.
     pub(crate) fn stated_suppression(&self) -> Option<bool> {
-        self.stored_suppression()
-            .filter(|suppressed| *suppressed || self.kind() != DesignFeatureKind::Assemble)
+        self.stored_suppression().filter(|suppressed| {
+            *suppressed
+                || !matches!(
+                    self.kind(),
+                    DesignFeatureKind::Assemble | DesignFeatureKind::AsBuilt
+                )
+        })
     }
     pub(crate) fn previous_history_state_id(&self) -> Option<i64> {
         self.previous_history_state_id
@@ -4489,6 +4507,15 @@ impl DesignParameterScope {
     }
     pub(crate) fn reference_members(&self) -> &ReferenceRun<u32> {
         &self.reference_members
+    }
+
+    /// Whether the reference table names a construction-operand group whose
+    /// frame does not close before its reference at `ordinal`.
+    pub(crate) fn unclosed_group_precedes(&self, ordinal: u32) -> bool {
+        self.reference_members
+            .values()
+            .take(index_from_u32(ordinal))
+            .any(|record| self.unclosed_construction_operand_groups.contains(record))
     }
     /// Whether the ordered reference table names `owner`, so that the
     /// parameter owner belongs to this scope.
