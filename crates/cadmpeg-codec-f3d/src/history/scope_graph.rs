@@ -16,10 +16,7 @@ use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 
 /// The component of `naming_spaces` in the stream of the scope `id`, where all
 /// are those of one component.
-pub(crate) fn bound_component(
-    naming_spaces: &[DesignComponentNamingSpace],
-    id: &str,
-) -> Option<u64> {
+fn bound_component(naming_spaces: &[DesignComponentNamingSpace], id: &str) -> Option<u64> {
     let mut components = naming_spaces
         .iter()
         .filter(|space| native_stream(&space.id) == native_stream(id))

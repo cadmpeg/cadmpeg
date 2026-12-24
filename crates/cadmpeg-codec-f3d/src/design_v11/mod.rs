@@ -103,7 +103,6 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use self::records::Records;
 use crate::design::features;
-use crate::history::scope_graph::bound_component;
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
@@ -1459,14 +1458,14 @@ fn member_component(
         .then(|| owner.clone())
 }
 
-/// The scopes whose features leave the component unstated: `CutPaste` and
-/// Component Insert scopes (CADIR §5.1).
+/// The scopes whose features leave the component unstated: Component Insert
+/// scopes (CADIR §5.1).
 fn unstated_components(
     scopes: &[crate::records::feature::scope::DesignParameterScope],
 ) -> BTreeSet<&str> {
     scopes
         .iter()
-        .filter(|scope| matches!(scope.kind_name(), "CutPaste" | "Component Insert"))
+        .filter(|scope| scope.kind_name() == "Component Insert")
         .map(|scope| scope.id.as_str())
         .collect()
 }
@@ -1657,9 +1656,10 @@ fn host<T>(scopes: &BTreeMap<String, T>, placers: &Placers, prefix: &str) -> Str
 
 /// The definition of `definitions` that the feature of `scope` belongs to. The
 /// definition of a document holds what its root component holds where the two
-/// are one definition: a document whose Design stream binds the naming space of
-/// one component. `ComponentNamingSpaceUnbound` names the assumption where the
-/// stream registers another component. Another root document names no component.
+/// are one definition: a document whose Design stream binds a component naming
+/// space. `ComponentNamingSpaceUnbound` names the assumption where the stream
+/// binds one and registers another component. A root document whose stream binds
+/// none names no component.
 fn owning_definition(
     definitions: &[ProductDefinition],
     naming_spaces: &[DesignComponentNamingSpace],
@@ -1673,7 +1673,10 @@ fn owning_definition(
             .then(|| id.clone())
             .or_else(|| scope_definition(definitions, prefix)),
         DesignScopeOwner::Document
-            if prefix.is_empty() && bound_component(naming_spaces, &scope.id).is_none() =>
+            if prefix.is_empty()
+                && !naming_spaces.iter().any(|space| {
+                    crate::ids::native_stream(&space.id) == crate::ids::native_stream(&scope.id)
+                }) =>
         {
             None
         }

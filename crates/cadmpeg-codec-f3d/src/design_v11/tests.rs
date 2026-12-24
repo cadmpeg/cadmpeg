@@ -510,7 +510,7 @@ fn a_feature_names_a_component_the_scope_reaches_through_an_occurrence() {
 }
 
 #[test]
-fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
+fn a_component_insert_in_a_spanned_component_keeps_none_with_one_loss() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let scope = "f3d:xref/role-1/reference-0/occurrence-0/archive:product-definition#0";
     let owner = "f3d:xref/role-1/reference-0/occurrence-0/model:component#embedded";
@@ -520,7 +520,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
     let (mut ir, ids, owners) = component_document(
         scope,
         vec![member, definition(owner, Storage::Embedded, &[])],
-        &[("cut", owner), ("insert", owner), ("extrude", owner)],
+        &[("insert", owner), ("cut", owner), ("extrude", owner)],
     );
     ir.model
         .occurrences
@@ -529,7 +529,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
             ProductDefinitionId::mint(owner).unwrap(),
             None,
         ));
-    let records = ["CutPaste", "Component Insert", "Extrude"]
+    let records = ["Component Insert", "CutPaste", "Extrude"]
         .into_iter()
         .enumerate()
         .map(|(index, kind)| {
@@ -552,16 +552,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         &unstated,
         &mut losses,
     );
-    assert!(ir.design.features[..2]
-        .iter()
-        .all(|feature| feature.component.is_none()));
-    assert_eq!(
-        ir.design.features[2]
-            .component
-            .as_ref()
-            .map(ProductDefinitionId::as_str),
-        Some(owner)
-    );
+    assert_eq!(components(&ir), [None, Some(owner), Some(owner)]);
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
     };
@@ -570,9 +561,8 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
     );
     assert!(loss.message.contains(owner));
-    for key in ["cut", "insert"] {
-        assert!(loss.message.contains(&format!("f3d:design:feature#{key}")));
-    }
+    assert!(loss.message.contains("f3d:design:feature#insert"));
+    assert!(!loss.message.contains("f3d:design:feature#cut"));
 }
 
 /// A Base Feature belongs to the component that its scope names, whether that

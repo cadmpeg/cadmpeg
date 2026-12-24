@@ -101,6 +101,8 @@ enum StoredOwner {
     Component(u64),
     /// The component of this definition record, which binds no naming space.
     Unbound(u32),
+    /// The root component, whose definition record binds no naming space.
+    Root(u32),
     /// None, or one that no record of the stream tells apart.
     Unnamed,
 }
@@ -109,7 +111,7 @@ enum StoredOwner {
 fn names_component(stored: Option<&StoredOwner>) -> bool {
     matches!(
         stored,
-        Some(StoredOwner::Component(_) | StoredOwner::Unbound(_))
+        Some(StoredOwner::Component(_) | StoredOwner::Unbound(_) | StoredOwner::Root(_))
     )
 }
 
@@ -710,6 +712,28 @@ fn read(
             feature.owner = listed.cloned();
             continue;
         }
+        // The position of a Base Feature and of a `CutPaste` gives an owner
+        // only where that component holds every stored result body.
+        if matches!(stored, Some(StoredOwner::Unnamed))
+            && position_misleads(native, &scope.id)
+            && owned_by_position(native, &scope.id, scope.record_index)
+        {
+            if let Some(owner) = &feature.owner {
+                let held = !feature.recorded.is_empty()
+                    && bodies_of(owner).is_some_and(|bodies| {
+                        feature.recorded.iter().all(|body| bodies.contains(body))
+                    });
+                if held {
+                    losses.push(position_assumed(&scope.id));
+                } else {
+                    losses.push(F3dLossCode::ScopeOwnerUnresolved.note(format!(
+                        "Scope {} names no owner collection of one component, and no one component holds its result bodies; its feature leaves the component out.",
+                        scope.id
+                    )));
+                    feature.owner = None;
+                }
+            }
+        }
         // A feature its body history moved is moved like one its outputs
         // moved: the inputs it alone consumes follow it.
         if history_moved.contains(&feature.scope) && !moved.iter().any(|(at, _)| *at == index) {
@@ -822,7 +846,11 @@ fn charge_kinds<'a>(
     for feature in features {
         let scope = &native.design_parameter_scopes[feature.scope];
         let (
-            Some(stored @ (StoredOwner::Component(_) | StoredOwner::Unbound(_))),
+            Some(
+                stored @ (StoredOwner::Component(_)
+                | StoredOwner::Unbound(_)
+                | StoredOwner::Root(_)),
+            ),
             Some(Some(owner)),
         ) = (
             sources.components.get(&scope.id),
@@ -895,7 +923,11 @@ fn stored_owners(
                             .values()
                             .any(|component| component.root_entity == *entity)
                     }) {
-                        StoredOwner::Unbound(definition)
+                        if stream.root_component == Some(u64::from(definition)) {
+                            StoredOwner::Root(definition)
+                        } else {
+                            StoredOwner::Unbound(definition)
+                        }
                     } else {
                         StoredOwner::Unnamed
                     }
@@ -914,6 +946,32 @@ fn stored_owners(
             (id, owner)
         })
         .collect()
+}
+
+/// Whether `id` names the scope of a Base Feature or a `CutPaste`, whose position
+/// does not tell its component: a paste follows the records of what it moves.
+fn position_misleads(native: &F3dNative, id: &str) -> bool {
+    native
+        .design_parameter_scopes
+        .iter()
+        .any(|scope| scope.id == id && matches!(scope.kind_name(), "Base Feature" | "CutPaste"))
+}
+
+/// Whether the owner of the scope `id`, which names no component, comes from its
+/// position among the naming spaces of several components.
+fn owned_by_position(native: &F3dNative, id: &str, record_index: u32) -> bool {
+    let spaces = &native.design_component_naming_spaces;
+    matches!(
+        ScopeHistoryGraph::component_namespace_at(id, record_index, spaces),
+        Some(ComponentHistoryNamespace::Component(_))
+    ) && sole_component(spaces, &native.design_types, id).is_none()
+}
+
+/// The assumed owner of the scope `id`, which names no component.
+fn position_assumed(id: &str) -> LossNote {
+    F3dLossCode::ScopeOwnerPositionAssumed.note(format!(
+        "Scope {id} names no owner collection of one component; its owner is assumed from the last component stored before it or from the bodies that it changes."
+    ))
 }
 
 /// Whether `id` names the scope of a joint or a rigid group.
@@ -952,6 +1010,19 @@ fn stored_frame_group<'a>(
         .map(|definition| &definition.id)
 }
 
+/// The definition of the component definition record `record` in the stream of the
+/// scope `id`.
+fn record_definition(sources: &Sources<'_>, id: &str, record: u32) -> Option<ProductDefinitionId> {
+    native_stream(id)
+        .map(|stream| crate::ids::neutral_component_record_id(stream, u64::from(record)))
+        .filter(|owner| {
+            sources
+                .definitions
+                .iter()
+                .any(|definition| definition.id == *owner)
+        })
+}
+
 /// The definition of the component definition record `record`, which binds no
 /// naming space, as the owner of the scope `id`; without one, the assumed
 /// `group`.
@@ -963,14 +1034,7 @@ fn unbound_owner(
     record: u32,
     group: Option<&ProductDefinitionId>,
 ) -> Option<ProductDefinitionId> {
-    let owner = native_stream(id)
-        .map(|stream| crate::ids::neutral_component_record_id(stream, u64::from(record)))
-        .filter(|owner| {
-            sources
-                .definitions
-                .iter()
-                .any(|definition| definition.id == *owner)
-        });
+    let owner = record_definition(sources, id, record);
     if owner.is_none() {
         let reading = if let Some(group) = group {
             format!("The stored-frame group {group} that holds every output body is assumed to own its feature.")
@@ -1088,6 +1152,12 @@ fn resolve(
         Some(StoredOwner::Component(component)) => {
             Some(ComponentHistoryNamespace::Component(*component))
         }
+        Some(StoredOwner::Root(record)) => {
+            return Some(
+                record_definition(sources, id, *record)
+                    .unwrap_or_else(crate::ids::archive_product_definition_id),
+            )
+        }
         Some(StoredOwner::Unbound(record)) => {
             return unbound_owner(native, sources, losses, id, *record, group)
         }
@@ -1104,15 +1174,13 @@ fn resolve(
                 )));
                 return None;
             } else {
-                losses.push(if namespace.is_some() {
-                    F3dLossCode::ScopeOwnerPositionAssumed.note(format!(
-                        "Scope {id} names no owner collection of one component; its owner is assumed from the last component stored before it or from the bodies that it changes."
-                    ))
-                } else {
-                    F3dLossCode::ScopeOwnerUnresolved.note(format!(
+                if namespace.is_none() {
+                    losses.push(F3dLossCode::ScopeOwnerUnresolved.note(format!(
                         "Scope {id} names no owner collection of one component, and no component is stored before it."
-                    ))
-                });
+                    )));
+                } else if !position_misleads(native, id) {
+                    losses.push(position_assumed(id));
+                }
                 namespace
             }
         }

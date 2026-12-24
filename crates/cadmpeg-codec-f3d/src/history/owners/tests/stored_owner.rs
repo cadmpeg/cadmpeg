@@ -98,55 +98,95 @@ fn a_body_removal_belongs_to_the_component_that_its_scope_names() {
     assert!(losses.is_empty(), "{losses:?}");
 }
 
-/// A Base Feature stored in one component whose result body another component
-/// holds. The scope names its owner; without a name, the holder of the body is
-/// assumed.
+/// A Base Feature keeps the owner that its scope names, whatever component holds
+/// its result bodies. Without a name, the one holder of these bodies is assumed,
+/// and a Base Feature without one has no owner.
 #[test]
-fn a_base_feature_with_a_foreign_body_keeps_its_stored_owner() {
+fn a_base_feature_keeps_its_stored_owner_or_takes_the_holder_of_its_bodies() {
     use crate::records::feature::base_feature::{
         DesignBaseFeatureConstruction, DesignBaseFeatureEntry,
     };
-    let result = body("result");
-    let entry = |value: u64| DesignBaseFeatureEntry {
-        value,
-        offset: 0,
-        field: [0; 6],
-    };
-    for (stored, owner, codes) in [
-        (StoredOwner::Component(10), 0, vec![]),
+    let assumed = F3dLossCode::ScopeOwnerPositionAssumed.kind();
+    let unresolved = F3dLossCode::ScopeOwnerUnresolved.kind();
+    let mismatch = F3dLossCode::ScopeOutputOwnerMismatch.kind();
+    for (stored, holders, owner, codes) in [
+        (StoredOwner::Component(10), &[1][..], Some(0), vec![]),
+        (StoredOwner::Component(10), &[0, 1][..], Some(0), vec![]),
+        (StoredOwner::Component(10), &[][..], Some(0), vec![]),
         (
             StoredOwner::Unnamed,
-            1,
-            vec![F3dLossCode::ScopeOwnerPositionAssumed.kind()],
+            &[1][..],
+            Some(1),
+            vec![assumed.clone()],
         ),
+        (StoredOwner::Unnamed, &[0][..], Some(0), vec![assumed]),
+        (
+            StoredOwner::Unnamed,
+            &[0, 1][..],
+            None,
+            vec![mismatch, unresolved.clone()],
+        ),
+        (StoredOwner::Unnamed, &[][..], None, vec![unresolved]),
     ] {
         let mut document = Document::new([(20, DesignFeatureKind::BaseFeature)]);
+        let mut entries = Vec::new();
+        for (suffix, holder) in (200_u64..).zip(holders) {
+            let result = body(&suffix.to_string());
+            let mut binding = assumed_binding(&result);
+            binding.entity_suffix = suffix;
+            binding.component_owner.as_mut().unwrap().roster = None;
+            document.native.design_body_bindings.push(binding);
+            document.definitions[*holder].bodies.push(result);
+            entries.push(DesignBaseFeatureEntry {
+                value: suffix,
+                offset: 0,
+                field: [0; 6],
+            });
+        }
         let DesignScopePayloadMut::BaseFeature(slot) = document.scope(20).payload_mut() else {
             panic!("a Base Feature scope")
         };
         *slot = Some(DesignBaseFeatureConstruction::TimelineOwnedBodies {
-            parameter_bodies: vec![entry(300)],
-            bodies: vec![entry(200)],
+            parameter_bodies: entries.clone(),
+            bodies: entries,
             owner_record: 9,
             owner_reference_offset: 0,
             copy_sources: Vec::new(),
             owner_timeline_name: None,
             moved_bodies: Vec::new(),
         });
-        let mut binding = assumed_binding(&result);
-        binding.component_owner.as_mut().unwrap().roster = None;
-        document.native.design_body_bindings.push(binding);
-        document.definitions[1].bodies.push(result.clone());
         let id = document.scope(20).id.clone();
         document.components.insert(id, stored);
-        let (owned, losses) = document.read();
-        let feature = document.feature(&owned, 20);
+        assert_eq!(document.owner(20), owner, "{stored:?} {holders:?}");
+        let losses = document.read().1;
         assert_eq!(
-            feature.owner.as_ref(),
-            Some(&document.definitions[owner].id)
+            crate::test_support::loss_codes(&losses),
+            codes,
+            "{stored:?} {holders:?}"
         );
-        assert_eq!(feature.outputs, [result.clone()]);
-        assert_eq!(crate::test_support::loss_codes(&losses), codes);
+    }
+}
+
+/// A `CutPaste` belongs to the component that its scope names. The component
+/// stored before a `CutPaste` that names none does not own it.
+#[test]
+fn a_paste_without_a_stored_owner_has_no_component() {
+    let unresolved = F3dLossCode::ScopeOwnerUnresolved.kind();
+    for (stored, owner, codes) in [
+        (StoredOwner::Component(10), Some(0), vec![]),
+        (StoredOwner::Unnamed, None, vec![unresolved]),
+    ] {
+        let kind = DesignFeatureKind::try_from("CutPaste".to_owned()).unwrap();
+        let mut document = Document::new([(40, kind)]);
+        let id = document.scope(40).id.clone();
+        document.components.insert(id, stored);
+        assert_eq!(document.owner(40), owner, "{stored:?}");
+        let losses = document.read().1;
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            codes,
+            "{stored:?}"
+        );
     }
 }
 

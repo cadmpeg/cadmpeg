@@ -369,8 +369,8 @@ fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
 }
 
 /// A feature that names a component without a naming space takes the definition
-/// of that component's record, or none. A sketch collection outranks the scope,
-/// and a kind without a settled owner charges the record's definition.
+/// of that component's record, or none, and that of the document where the record
+/// is the one of the root component. A sketch collection outranks the scope, and a kind without a settled owner charges the record's definition.
 #[test]
 fn a_feature_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
     let archive = crate::ids::archive_product_definition_id();
@@ -382,6 +382,20 @@ fn a_feature_of_a_component_without_a_naming_space_does_not_take_the_bound_one()
             StoredOwner::Component(10),
             false,
             Some(&archive),
+            None,
+        ),
+        (
+            DesignFeatureKind::Extrude,
+            StoredOwner::Root(31),
+            false,
+            Some(&archive),
+            None,
+        ),
+        (
+            DesignFeatureKind::Extrude,
+            StoredOwner::Root(31),
+            true,
+            Some(&record),
             None,
         ),
         (
@@ -604,11 +618,13 @@ fn a_definition_record_without_a_naming_space_is_told_apart() {
         },
     );
     let id = |record: u32| scope(record, DesignFeatureKind::Assemble).id;
-    for (entity, stored) in [
-        (None, StoredOwner::Unbound(31)),
-        (Some(30), StoredOwner::Unnamed),
+    for (entity, root, stored) in [
+        (None, 11, StoredOwner::Unbound(31)),
+        (None, 31, StoredOwner::Root(31)),
+        (Some(30), 31, StoredOwner::Unnamed),
     ] {
         components.root_entities.extend(entity);
+        components.root_component = Some(root);
         let owners = super::stored_owners(
             [(id(20), Some(11)), (id(40), Some(31)), (id(50), None)].into(),
             &BTreeMap::from([(stream.to_owned(), components.clone())]),

@@ -275,12 +275,12 @@ fn a_feature_of_a_folded_root_component_belongs_to_the_definition_of_its_member(
     );
 }
 
-/// The document owns the features of the one component with a bound naming space,
-/// and they name the root definition where the scope spans another one. The
-/// document of several such components, or of a stream that names none, gives its
+/// The document owns the features of the root component without a definition in a
+/// stream that binds a naming space, and they name the root definition where the
+/// scope spans another one. The document of a stream that binds none gives its
 /// features no component, and neither does a scope without an owner.
 #[test]
-fn a_feature_of_the_only_component_names_the_root_definition() {
+fn a_feature_of_the_document_names_the_root_definition() {
     let root = crate::tree::file_root_id();
     let part = "f3d:model:component#part";
     let space = |record: u64| crate::records::recipes::DesignComponentNamingSpace {
@@ -299,7 +299,11 @@ fn a_feature_of_the_only_component_names_the_root_definition() {
     for (spaces, product_owner, expected) in [
         (vec![space(3)], document.clone(), Some(root.clone())),
         (vec![space(3)], None, None),
-        (vec![space(3), space(7)], document.clone(), None),
+        (
+            vec![space(3), space(7)],
+            document.clone(),
+            Some(root.clone()),
+        ),
         (Vec::new(), document, None),
     ] {
         let mut file = file_definition(root.as_str());
