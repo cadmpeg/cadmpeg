@@ -904,6 +904,7 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
             &history,
             (&history.states()[1], &history.states()[0]),
             (&input(), &top_moves_up()),
+            &[21],
             &operand,
         ),
         Some(vec![10])
