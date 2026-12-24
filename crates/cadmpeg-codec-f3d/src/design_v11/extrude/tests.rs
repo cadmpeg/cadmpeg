@@ -1068,10 +1068,12 @@ fn a_start_on_no_face_before_a_through_all_side_is_an_offset() {
     };
     let absent = F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed;
     let bodies = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    let named = end(1, 120, 121);
     let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
-    for (held, offset) in [(bodies, true), (start, false)] {
+    for (held, offset) in [(bodies, true), (named, true), (start, false)] {
         let document = length(document(cut), "ProfileOffset", 2.0);
         let stated = document.groups([held]).stated();
+        assert!(!stated.lost("the end faces"));
         assert_eq!(
             extrude(&stated).origin == Some(ExtrudeOrigin::Offset(parameter(0))),
             offset

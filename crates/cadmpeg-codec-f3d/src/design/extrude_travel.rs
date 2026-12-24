@@ -171,7 +171,10 @@ impl<'a> LimitGroups<'a> {
                     matches!(ends[..], [group] if group.extrude_face_role().is_some())
                 }
                 Some(DesignExtrudeExtent::OneSidedThroughAll) => {
-                    groups.filter(|group| Self::shape(group)).count() == 1
+                    groups
+                        .filter(|group| Self::shape(group) || end(group))
+                        .count()
+                        == 1
                 }
                 _ => false,
             };
