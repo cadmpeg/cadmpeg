@@ -1253,7 +1253,7 @@ impl CodecBackend for FcstdCodec {
                         &[]
                     },
                     topology_occurrences: &topology_occurrences,
-                    requires_alpha_conversion: gui::requires_alpha_conversion(
+                    requires_alpha_conversion: gui::color::requires_alpha_conversion(
                         document.program_version.as_deref(),
                     ),
                 };
@@ -1304,7 +1304,7 @@ impl CodecBackend for FcstdCodec {
                 &mut gui_graph,
                 &graph.objects,
                 &products.parents,
-                gui::requires_alpha_conversion(document.program_version.as_deref()),
+                gui::color::requires_alpha_conversion(document.program_version.as_deref()),
             )?;
             visibility::project(
                 &mut ir,

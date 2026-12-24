@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use super::{provider_identity_key, AppearancePlan, Graph};
+use super::plan::{provider_identity_key, AppearancePlan};
+use super::Graph;
 use crate::native::PropertyRecord;
 
 /// Puts the material UUID of each object on the shape appearances of its view

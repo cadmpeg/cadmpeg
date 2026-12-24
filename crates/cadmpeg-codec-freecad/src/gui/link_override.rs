@@ -12,9 +12,8 @@ use cadmpeg_ir::ids::{AppearanceId, IdentityKey, OccurrenceId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::material::{charge_images, MaterialElement};
-use super::{
-    binding_id, property_record_provenance, provider_identity_key, push_gui_appearance_loss, Graph,
-};
+use super::plan::{binding_id, provider_identity_key};
+use super::{property_record_provenance, push_gui_appearance_loss, Graph};
 use crate::loss::FreecadLossCode;
 use crate::native::{parse_bool, GuiPropertyRecord, ObjectRecord};
 

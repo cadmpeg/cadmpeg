@@ -15,11 +15,13 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::{
-    binding_id, displayed_shape_topology, material_appearance, property_record_provenance,
-    provider_identity_key, push_gui_appearance_loss, shape_material_appearance_id, AppearancePlan,
-    Graph, GuiLookups, GuiMaterial, GuiSources,
+use super::lists::GuiMaterial;
+use super::plan::{
+    binding_id, provider_identity_key, shape_material_appearance_id, AppearancePlan,
 };
+use super::shape_appearance::material_appearance;
+use super::shape_index::{displayed_shape_topology, GuiLookups};
+use super::{property_record_provenance, push_gui_appearance_loss, Graph, GuiSources};
 use crate::brep::location_identity::{LocationIdentity, LocationIdentityError};
 use crate::brep::{Tables, TextShapeKind, TextTShapeGeometry};
 use crate::loss::FreecadLossCode;

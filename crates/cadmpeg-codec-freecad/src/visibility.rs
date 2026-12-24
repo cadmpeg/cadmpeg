@@ -195,7 +195,7 @@ fn hide_shapes(
         .filter(|property| property.name == "Shape" && objects.contains(property.owner.as_str()))
         .map(|property| property.id.as_str())
         .collect::<HashSet<_>>();
-    let hidden = crate::gui::select_shape_bodies(
+    let hidden = crate::gui::shape_index::select_shape_bodies(
         ir,
         payloads
             .iter()

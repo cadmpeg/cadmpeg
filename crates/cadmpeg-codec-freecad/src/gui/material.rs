@@ -10,7 +10,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::SourceProvenance;
 
-use super::{convert_packed_alpha, decode_color, push_gui_appearance_loss};
+use super::color::{convert_packed_alpha, decode_color};
+use super::push_gui_appearance_loss;
 use crate::loss::FreecadLossCode;
 use crate::native::ValueRecord;
 
