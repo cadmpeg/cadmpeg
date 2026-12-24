@@ -2305,7 +2305,8 @@ Validation checks support identity, finite matrices, and the native effective-fr
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
 FreeCAD before 1.0 names the property `Support`. An object with `MapMode` can use that name in
-place of `AttachmentSupport`, with the same carrier grammar. An object that has both keeps
+place of `AttachmentSupport`, with the same carrier grammar or as an `App::PropertyLinkSub`
+with one `LinkSub` value, which is a list of one link. An object that has both keeps
 `AttachmentSupport`; both names on a primitive retain it natively in the feature arena and
 emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `MapMode` is an

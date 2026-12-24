@@ -3422,6 +3422,8 @@ impl<'ir> Writer<'ir, '_> {
                  instance or state, or behind another binding were not written"
             )));
         }
+        // The colour that a face takes from a binding goes with the material,
+        // whose losses are counted above.
         let face_colors = geometry
             .faces
             .iter()
@@ -3430,9 +3432,15 @@ impl<'ir> Writer<'ir, '_> {
                     .display
                     .body(&face.id)
                     .and_then(|body| self.display.color(body));
-                self.display
-                    .stated(&face.id)
-                    .is_some_and(|look| look.color != of_body)
+                let bound = self
+                    .display
+                    .bindings(&face.id)
+                    .first()
+                    .and_then(|binding| self.display.appearance(binding))
+                    .and_then(|appearance| appearance.base_color);
+                face.color.is_some()
+                    && face.color != of_body
+                    && face.color != bound
                     && !self.colored_faces.contains(face.id.as_str())
             })
             .count();
