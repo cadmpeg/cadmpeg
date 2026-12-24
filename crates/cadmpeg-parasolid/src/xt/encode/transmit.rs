@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::construction::{NoConeRecord, NoRecord, SurfaceCurveRecord, SurfaceRecord};
 use super::parts::PartStructure;
 use super::{describe, EmitterProfile};
 use crate::pointer;
@@ -30,14 +31,11 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::surface_payloads::{
-    AxisRevolutionSurfaceConstruction, BlendSurfacePayload, LinearSweepSurfaceConstruction,
-    OffsetSurfaceConstruction,
+    AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
 };
 use cadmpeg_ir::geometry::{
-    blends::BlendCrossSection, blends::BlendRadiusLaw, blends::BlendSupport,
-    procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
-    surface_curves::SurfaceCurveFamily, CurveGeometry, OffsetAsm, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, SurfaceGeometry,
+    blends::BlendSupport, procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry,
+    SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralSurfaceId,
@@ -782,21 +780,19 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 kind: kind::CYLINDER,
             },
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-                let ratio = cone.ratio().get();
-                let half_angle = cone.half_angle().get();
-                if ratio != 1.0 {
-                    return Err(CodecError::NotImplemented(format!(
-                        "{} cannot write the elliptical cone carrier of surface {} \
-                         as a reference circular cone",
-                        sources.profile.product_label, surface.id
-                    )));
-                }
-                if !(half_angle > 0.0 && half_angle < std::f64::consts::FRAC_PI_2) {
-                    return Err(CodecError::NotImplemented(format!(
-                        "{} cannot write the cone carrier of surface {} as a reference cone \
-                         with an acute positive half-angle",
-                        sources.profile.product_label, surface.id
-                    )));
+                if let Some(reason) = NoConeRecord::of(cone) {
+                    return Err(CodecError::NotImplemented(match reason {
+                        NoConeRecord::Elliptical => format!(
+                            "{} cannot write the elliptical cone carrier of surface {} \
+                             as a reference circular cone",
+                            sources.profile.product_label, surface.id
+                        ),
+                        NoConeRecord::HalfAngle => format!(
+                            "{} cannot write the cone carrier of surface {} as a reference \
+                             cone with an acute positive half-angle",
+                            sources.profile.product_label, surface.id
+                        ),
+                    }));
                 }
                 SurfacePlan::Analytic { kind: kind::CONE }
             }
@@ -1326,14 +1322,10 @@ fn allocate_edge_trims(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// The surface-curve plan of a procedural parametric surface curve.
-///
-/// The plan states one `SP_CURVE` record over the B-spline parameter-space curve
-/// of the first support side. The shared decoder reads an edge `SP_CURVE` back as
-/// a parametric surface curve over the full knot range of that B-spline, so the
-/// plan covers a construction whose second side is empty, whose first side
-/// states a B-spline on a solved surface with no explicit interval, and whose
-/// interval is that full knot range.
+/// The surface-curve plan of a procedural parametric surface curve: one
+/// `SP_CURVE` record over the B-spline parameter-space curve of its support.
+/// The reader takes the `TRIMMED_CURVE` interval as stated, also where it leaves
+/// the B-curve domain, so the interval is written as decoded.
 fn surface_curve_plan(
     sources: &mut Sources<'_>,
     geometry: &CurveGeometry,
@@ -1345,41 +1337,20 @@ fn surface_curve_plan(
     else {
         return Ok(None);
     };
-    let Some(procedural) = sources.owners.procedural_curves.get(construction) else {
-        return Ok(None);
-    };
-    let ProceduralCurveDefinition::SurfaceCurve {
-        family:
-            SurfaceCurveFamily::Parametric {
-                context,
-                tail: None,
-            },
-        ..
-    } = procedural.definition()
+    let Some(SurfaceCurveRecord {
+        surface: surface_id,
+        pcurve,
+        interval,
+        range,
+    }) = sources
+        .owners
+        .procedural_curves
+        .get(construction)
+        .copied()
+        .and_then(|procedural| SurfaceCurveRecord::of(procedural.definition()))
     else {
         return Ok(None);
     };
-    let [side, other] = context.sides();
-    if other.surface.is_some() || other.pcurve.is_some() {
-        return Ok(None);
-    }
-    let (Some(surface_id), Some(pcurve)) = (&side.surface, &side.pcurve) else {
-        return Ok(None);
-    };
-    if pcurve.parameter_range.is_some() {
-        return Ok(None);
-    }
-    let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
-        return Ok(None);
-    };
-    let knots = nurbs.knots().as_slice();
-    let (Some(first), Some(last)) = (knots.first(), knots.last()) else {
-        return Ok(None);
-    };
-    let interval = [*first, *last];
-    // The reader takes the TRIMMED_CURVE interval as stated, also where it
-    // leaves the B-curve domain, so the interval is written as decoded.
-    let range = context.parameter_range().endpoints();
     if !sources.surface_plans.contains_key(surface_id) {
         return Ok(None);
     }
@@ -1393,13 +1364,7 @@ fn surface_curve_plan(
     };
     let unit_class =
         support_pcurve_unit_class(&sources.owners, &sources.owners.surfaces_by_id, surface);
-    let basis = build_pcurve_carrier(
-        &pcurve.geometry,
-        construction,
-        unit_class,
-        interval,
-        sources,
-    )?;
+    let basis = build_pcurve_carrier(pcurve, construction, unit_class, interval, sources)?;
     let trim = if range == interval {
         None
     } else {
@@ -2681,68 +2646,26 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
     Ok(())
 }
 
-/// The blend definition of the procedural surface `construction`.
-fn blend_definition<'a>(
-    owners: &Owners<'a>,
-    construction: &ProceduralSurfaceId,
-) -> Option<&'a BlendSurfacePayload> {
-    owners
-        .definitions
-        .get(construction)
-        .copied()
-        .and_then(|procedural| match procedural {
-            ProceduralSurfaceDefinition::Blend(blend) => Some(blend),
-            _ => None,
-        })
-}
-
-/// The `BLEND_SURF` fields of the blend `construction` that carries `surface`.
+/// The `BLEND_SURF` fields of a rolling ball of `signed_radius` on `supports`
+/// about `spine`.
 ///
-/// A `BLEND_SURF` states a constant-radius circular rolling ball on two support
-/// surfaces about a spine. Its signed range at each support is the radius
-/// magnitude with the sign of that support's offset side, and the first range
-/// is the signed radius, so a radius whose sign disagrees with the first side
-/// is stated with that side's sign. A zero radius states the zero-radius canal
-/// of an edge, and each range is a signed zero.
-fn blend_plan(
-    sources: &Sources<'_>,
-    surface: &SurfaceId,
-    construction: &ProceduralSurfaceId,
-) -> Result<BlendPlan, CodecError> {
-    let refuse = |reason: &str| {
-        CodecError::NotImplemented(format!(
-            "{} cannot write the rolling-ball blend of surface {surface} as a BLEND_SURF: {reason}",
-            sources.profile.product_label
-        ))
-    };
-    let blend = blend_definition(&sources.owners, construction)
-        .ok_or_else(|| refuse("the construction is not a blend"))?;
-    let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
-        return Err(refuse("the radius law is not constant"));
-    };
-    if *blend.cross_section() != BlendCrossSection::Circular {
-        return Err(refuse("the cross-section is not circular"));
+/// The signed range at each support is the radius magnitude with the sign of
+/// that support's offset side, and the first range is the signed radius, so a
+/// radius whose sign disagrees with the first side is stated with that side's
+/// sign. A zero radius states the zero-radius canal of an edge, and each range
+/// is a signed zero.
+fn blend_plan(supports: [&BlendSupport; 2], spine: &CurveId, signed_radius: f64) -> BlendPlan {
+    BlendPlan {
+        supports: supports.map(|support| support.surface.clone()),
+        spine: spine.clone(),
+        range: supports.map(|support| {
+            if support.reversed {
+                -signed_radius.abs()
+            } else {
+                signed_radius.abs()
+            }
+        }),
     }
-    let [Some(first), Some(second)] = blend.supports() else {
-        return Err(refuse("the model states no surface for a support"));
-    };
-    let spine = blend
-        .spine()
-        .clone()
-        .ok_or_else(|| refuse("the model states no spine"))?;
-    let radius = signed_radius.get();
-    let side = |support: &BlendSupport| {
-        if support.reversed {
-            -radius.abs()
-        } else {
-            radius.abs()
-        }
-    };
-    Ok(BlendPlan {
-        supports: [first.surface.clone(), second.surface.clone()],
-        spine,
-        range: [side(first), side(second)],
-    })
 }
 
 /// The written family of the cacheless procedural `surface` over
@@ -2752,23 +2675,29 @@ fn procedural_surface_plan(
     surface: &cadmpeg_ir::geometry::Surface,
     construction: &ProceduralSurfaceId,
 ) -> Result<SurfacePlan, CodecError> {
-    let definition = sources.owners.definitions.get(construction).copied();
-    match definition {
-        Some(ProceduralSurfaceDefinition::Blend(_)) => Ok(SurfacePlan::Blend(blend_plan(
-            sources,
-            &surface.id,
-            construction,
-        )?)),
-        Some(ProceduralSurfaceDefinition::LinearSweep(sweep)) => {
-            swept_plan(sources, &surface.id, sweep)
+    let record = sources
+        .owners
+        .definitions
+        .get(construction)
+        .copied()
+        .map_or(Err(NoRecord::Kind), SurfaceRecord::of);
+    match record {
+        Ok(SurfaceRecord::Blend {
+            supports,
+            spine,
+            signed_radius,
+        }) => Ok(SurfacePlan::Blend(blend_plan(
+            supports,
+            spine,
+            signed_radius,
+        ))),
+        Ok(SurfaceRecord::Swept(sweep)) => swept_plan(sources, &surface.id, sweep),
+        Ok(SurfaceRecord::Spun(revolution)) => spun_plan(sources, &surface.id, revolution),
+        Ok(SurfaceRecord::Offset(offset)) => offset_plan(sources, &surface.id, offset),
+        Err(NoRecord::Form { record, reason }) => {
+            Err(derived_refusal(sources, &surface.id, record, reason))
         }
-        Some(ProceduralSurfaceDefinition::AxisRevolution(revolution)) => {
-            spun_plan(sources, &surface.id, revolution)
-        }
-        Some(ProceduralSurfaceDefinition::Offset(offset)) => {
-            offset_plan(sources, &surface.id, offset)
-        }
-        _ => Err(CodecError::NotImplemented(format!(
+        Err(NoRecord::Kind) => Err(CodecError::NotImplemented(format!(
             "{} cannot write the {} XT surface carrier of surface {}",
             sources.profile.product_label,
             describe::surface_kind(sources.ir, &surface.geometry),
@@ -2854,25 +2783,23 @@ fn spun_plan(
     })
 }
 
-/// The `OFFSET_SURF` fields of an offset. The record offsets along the
-/// support's sense-oriented normal with the support's parameterization, so a
-/// construction that states parameter senses, a revision form, or legacy
-/// extension flags has no record. The record continues a B-spline support
-/// linearly outside its knot rectangle. A construction that ends its support
-/// at the support domain has the same points inside that domain, and on every
-/// support other than a B-spline, so the record states it with the linear
-/// continuation.
+/// The `OFFSET_SURF` fields of an offset. The record continues a B-spline
+/// support linearly outside its knot rectangle. A construction that ends its
+/// support at the support domain has the same points inside that domain, and
+/// on every support other than a B-spline, so the record states it with the
+/// linear continuation.
 fn offset_plan(
     sources: &Sources<'_>,
     surface: &SurfaceId,
     offset: &OffsetSurfaceConstruction,
 ) -> Result<SurfacePlan, CodecError> {
-    let refuse = |reason: &str| derived_refusal(sources, surface, "OFFSET_SURF", reason);
     if !sources.owners.surfaces_by_id.contains_key(offset.support()) {
-        return Err(refuse("the model states no support surface"));
-    }
-    if let Some(reason) = offset_refusal(offset) {
-        return Err(refuse(reason));
+        return Err(derived_refusal(
+            sources,
+            surface,
+            "OFFSET_SURF",
+            "the model states no support surface",
+        ));
     }
     let distance = offset.distance().get();
     let sense = if sources.reversed_nurbs_offsets.contains(surface) {
@@ -2889,15 +2816,6 @@ fn offset_plan(
             ),
         sense,
     })
-}
-
-/// The reason an `OFFSET_SURF` cannot state `offset`, or `None` when it can.
-fn offset_refusal(offset: &OffsetSurfaceConstruction) -> Option<&'static str> {
-    match offset.asm() {
-        None => None,
-        Some(OffsetAsm::Legacy { .. }) => Some("the construction states a parameter sense"),
-        Some(OffsetAsm::Revision { .. }) => Some("the construction states an extension form"),
-    }
 }
 
 /// Write one fixed analytic curve or surface record with its common header.

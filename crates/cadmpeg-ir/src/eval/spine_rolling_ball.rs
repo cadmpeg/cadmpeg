@@ -12,6 +12,7 @@ use super::admission;
 use super::admit_point;
 use super::minor_circular_arc_point;
 use super::model_curve_differential_by_id_inner;
+use super::normal_pair::NormalPair;
 use super::offset;
 use super::surface_first_order;
 use super::surface_jet;
@@ -669,7 +670,8 @@ fn intersection_point_with_tangent(
         };
         // Surfaces that touch tangentially have no curve direction there, but a
         // point on both is still the answer.
-        let tangent = unit(first_normal.cross(second_normal));
+        let normals = NormalPair::new([first_normal, second_normal]);
+        let tangent = normals.tangent();
         let residuals = [
             difference(point, first).dot(first_normal),
             difference(point, second).dot(second_normal),
@@ -684,21 +686,11 @@ fn intersection_point_with_tangent(
         let Some(tangent) = tangent else {
             return Ok(None);
         };
-        let second_cross_tangent = second_normal.cross(tangent);
-        let tangent_cross_first = tangent.cross(first_normal);
-        let first_cross_second = first_normal.cross(second_normal);
-        let determinant = first_normal.dot(second_cross_tangent);
-        if determinant.abs() < INTERSECTION_MIN_DETERMINANT {
+        let changes = residuals.map(|residual| -residual);
+        let Some(step) = normals.step(tangent, changes, INTERSECTION_MIN_DETERMINANT) else {
             return Ok(None);
-        }
-        point = offset(
-            point,
-            &[
-                (-residuals[0] / determinant, second_cross_tangent),
-                (-residuals[1] / determinant, tangent_cross_first),
-                (-residuals[2] / determinant, first_cross_second),
-            ],
-        );
+        };
+        point = offset(point, &step);
     }
     Ok(None)
 }
@@ -1480,23 +1472,21 @@ fn anchored_rolling_ball_section(
         let (Some(first), Some(second)) = (closest(0, center)?, closest(1, center)?) else {
             return Ok(None);
         };
-        let first_arm = difference(center, first);
-        let second_arm = difference(center, second);
-        let (Some(first_normal), Some(second_normal)) = (unit(first_arm), unit(second_arm)) else {
+        let Some((normals, distances)) = NormalPair::from_contacts(center, [first, second]) else {
             return Ok(None);
         };
         // The center curve's own tangent varies smoothly with the center, while
         // the tangent of a piecewise seed would put a kink in the section at
         // each chart node.
-        let tangent = unit(first_normal.cross(second_normal)).unwrap_or(seed_tangent);
+        let tangent = normals.tangent().unwrap_or(seed_tangent);
         let held = match anchor {
             Some(0) => first,
             Some(_) => second,
             None => center,
         };
         let residuals = [
-            first_arm.norm() - radius,
-            second_arm.norm() - radius,
+            distances[0] - radius,
+            distances[1] - radius,
             difference(held, target).dot(tangent),
         ];
         if residuals
@@ -1515,13 +1505,6 @@ fn anchored_rolling_ball_section(
                 center,
                 contacts: [first, second],
             });
-        let second_cross_tangent = second_normal.cross(tangent);
-        let tangent_cross_first = tangent.cross(first_normal);
-        let first_cross_second = first_normal.cross(second_normal);
-        let determinant = first_normal.dot(second_cross_tangent);
-        if determinant.abs() < SECTION_MIN_DETERMINANT {
-            return Ok(None);
-        }
         // The section plane turns with the center, so a target near the axis of the center curve
         // shrinks the plane's residual only slowly, and an overshooting one flips its sign. Past
         // the plain iterations, the residual's own response to the last step sizes the next one.
@@ -1533,14 +1516,11 @@ fn anchored_rolling_ball_section(
             }
         }
         last_plane_residual = residuals[2];
-        center = offset(
-            center,
-            &[
-                (-residuals[0] / determinant, second_cross_tangent),
-                (-residuals[1] / determinant, tangent_cross_first),
-                (-residuals[2] * plane_gain / determinant, first_cross_second),
-            ],
-        );
+        let changes = [-residuals[0], -residuals[1], -residuals[2] * plane_gain];
+        let Some(step) = normals.step(tangent, changes, SECTION_MIN_DETERMINANT) else {
+            return Ok(None);
+        };
+        center = offset(center, &step);
     }
     Ok(settled)
 }
@@ -1562,7 +1542,7 @@ fn difference(to: Point3, from: Point3) -> Vector3 {
     Vector3::new(to.x - from.x, to.y - from.y, to.z - from.z)
 }
 
-fn unit(vector: Vector3) -> Option<Vector3> {
+pub(super) fn unit(vector: Vector3) -> Option<Vector3> {
     let length = vector.norm();
     (length.is_finite() && length > 0.0)
         .then(|| Vector3::new(vector.x / length, vector.y / length, vector.z / length))

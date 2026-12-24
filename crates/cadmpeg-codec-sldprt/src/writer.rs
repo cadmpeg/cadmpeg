@@ -100,23 +100,6 @@ pub(crate) fn emitter_profile(
     }
 }
 
-/// The partition transmit stream of `ir`: its procedural carriers stated as
-/// their solved caches, written as one neutral-binary node sequence.
-fn partition_stream(ir: &CadIr, profile: &EmitterProfile<'_>) -> Result<Vec<u8>, CodecError> {
-    if let Some(face) = ir
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.loops.boundary().is_none())
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "SLDPRT writes no partial face: {}",
-            face.id
-        )));
-    }
-    write_transmit_stream(&writable_model(ir)?.ir, profile)
-}
-
 /// The schema a scope declares: a sheet body selects `SCH_SW_32001_11000`.
 fn schema_discriminant(ir: &CadIr) -> SchemaDiscriminant {
     if ir
@@ -1514,26 +1497,49 @@ fn generated_partitions(
     if !configurations.is_empty() {
         return configuration_partitions(ir, configurations, (length_scale, linear_resolution));
     }
-    Ok(Generated {
-        sections: vec![partition(ir, 0, length_scale, linear_resolution)?],
-        ..Generated::default()
-    })
+    let mut generated = Generated::default();
+    push_partition(ir, 0, (length_scale, linear_resolution), &mut generated)?;
+    Ok(generated)
 }
 
 /// The `Config-<index>-Partition` section that holds the bodies of
-/// `document`.
-fn partition(
+/// `document`: its transmit stream, with its procedural carriers stated as
+/// their solved caches. The faces and edge curves that no record states are
+/// left out and named in the losses of `generated`; a body that would lose
+/// every face is refused.
+fn push_partition(
     document: &CadIr,
     index: u32,
-    length_scale: f64,
-    linear_resolution: f64,
-) -> Result<(String, Vec<u8>), CodecError> {
-    let mut profile = emitter_profile(schema_discriminant(document), length_scale);
+    (length_scale, linear_resolution): (f64, f64),
+    generated: &mut Generated,
+) -> Result<(), CodecError> {
+    if let Some(face) = document
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.loops.boundary().is_none())
+    {
+        return Err(CodecError::NotImplemented(format!(
+            "SLDPRT writes no partial face: {}",
+            face.id
+        )));
+    }
+    let writable = writable_model(document)?;
+    if let Some(body) = writable.opaque.bodies.first() {
+        return Err(CodecError::NotImplemented(format!(
+            "SLDPRT has no record for the surface of any face of body {body}"
+        )));
+    }
+    let mut profile = emitter_profile(schema_discriminant(&writable.ir), length_scale);
     profile.body_linear_resolution = linear_resolution;
-    Ok((
-        format!("Contents/Config-{index}-Partition"),
-        partition_stream(document, &profile)?,
-    ))
+    let stream = write_transmit_stream(&writable.ir, &profile)?;
+    generated
+        .losses
+        .extend(reduce::opaque_carriers(&writable.opaque));
+    generated
+        .sections
+        .push((format!("Contents/Config-{index}-Partition"), stream));
+    Ok(())
 }
 
 pub(crate) fn configuration_partitions(
@@ -1601,13 +1607,12 @@ pub(crate) fn configuration_partitions(
                 )?;
             }
             None if !bodies.is_empty() => {
-                let section = partition(
+                push_partition(
                     &partition_document(ir, &records, &display, &bodies)?,
                     index,
-                    length_scale,
-                    linear_resolution,
+                    (length_scale, linear_resolution),
+                    &mut generated,
                 )?;
-                generated.sections.push(section);
             }
             None => {
                 let section = bodiless_partition(index, &mut generated.bodiless)?;
@@ -1631,17 +1636,21 @@ fn stored_partition(
 ) -> Result<(), CodecError> {
     let encoded =
         body_drop::encode_without_unwritable_bodies(state, Some(&configuration.id), |state| {
-            if state.geometry.bodies.is_empty() {
-                return Ok(None);
+            let mut stored = Generated::default();
+            if !state.geometry.bodies.is_empty() {
+                push_partition(state, index, (length_scale, linear_resolution), &mut stored)?;
             }
-            partition(state, index, length_scale, linear_resolution).map(Some)
+            Ok(stored)
         })?;
     generated.losses.extend(encoded.losses);
-    let section = match encoded.partitions {
-        Some(section) => section,
-        None => bodiless_partition(index, &mut generated.bodiless)?,
-    };
-    generated.sections.push(section);
+    let stored = encoded.partitions;
+    if stored.sections.is_empty() {
+        let section = bodiless_partition(index, &mut generated.bodiless)?;
+        generated.sections.push(section);
+    } else {
+        generated.sections.extend(stored.sections);
+        generated.losses.extend(stored.losses);
+    }
     Ok(())
 }
 
@@ -1739,7 +1748,7 @@ fn bodiless_partition(
 ) -> Result<(String, Vec<u8>), CodecError> {
     let section = format!("Contents/Config-{index}-Partition");
     let profile = emitter_profile(SchemaDiscriminant::SchSw33103, 1.0);
-    let mut payload = partition_stream(&CadIr::empty(), &profile)?;
+    let mut payload = write_transmit_stream(&CadIr::empty(), &profile)?;
     payload.extend(write_transmit_header(
         "deltas body",
         "SCH_SW_33103_11000",
