@@ -1,7 +1,5 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::sheet_metal_rule::{
-    linked_settings_rule, local, rule_values, typed, Types, SETTINGS_GUID,
-};
+use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, Types};
 use crate::ids::native_stream;
 use crate::layout::{
     sheet_metal_contour_compact_carrier as carrier_layout,
@@ -15,6 +13,7 @@ use crate::records::feature::sheet_metal::contour::{
     DesignContourFlangeOperation, DesignContourRule, DesignContourTravel,
 };
 use crate::records::identity::Located;
+use crate::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;

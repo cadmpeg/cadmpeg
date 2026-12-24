@@ -6,6 +6,7 @@
 //! scope, and binds the `SolidWorks` attribute families and node sequences
 //! the rest of the codec reads.
 
+use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, CarrierArena};
 use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -405,7 +406,7 @@ fn decode_site_suffix(
     } = prefix;
     let body_linear_precision = held_body_linear_precision(&decode);
     release_retained_streams(&mut decode);
-    prune_unreferenced_carriers(ctx, &mut decode, &mut extras)?;
+    drop_carriers_nothing_uses(ctx, &mut decode, &mut extras)?;
     derive_boundaries(ctx, solves, &mut decode, stream, &mut extras)?;
     cadmpeg_parasolid::xt::project::retain_live_annotations(
         &decode.ir,
@@ -529,22 +530,31 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
 /// # Errors
 ///
 /// Propagates the nesting refusal of the reference walk.
-fn prune_unreferenced_carriers(
+fn drop_carriers_nothing_uses(
     ctx: &DecodeContext<'_>,
     decode: &mut cadmpeg_parasolid::xt::XtDecode,
     extras: &mut HostExtras,
 ) -> Result<(), CodecError> {
-    use cadmpeg_parasolid::xt::project::{prune_unreferenced_carriers, retain_live_annotations};
-    let pruned = prune_unreferenced_carriers(ctx, &mut decode.ir, &decode.unknowns)?;
-    if pruned.surfaces == 0 && pruned.curves == 0 {
+    let dropped = drop_unused_carriers(ctx, &mut decode.ir, &decode.unknowns, |_| true)?;
+    let count = |arena| {
+        dropped
+            .iter()
+            .filter(|carrier| carrier.arena == arena)
+            .count()
+    };
+    let (surfaces, curves) = (count(CarrierArena::Surfaces), count(CarrierArena::Curves));
+    if surfaces == 0 && curves == 0 {
         return Ok(());
     }
-    retain_live_annotations(&decode.ir, &decode.unknowns, &mut decode.annotations);
+    cadmpeg_parasolid::xt::project::retain_live_annotations(
+        &decode.ir,
+        &decode.unknowns,
+        &mut decode.annotations,
+    );
     extras.losses.push(
         crate::loss::SldprtLossCode::GeometryCarrierNotTransferred.note(format!(
-            "{} surface carrier(s) and {} curve carrier(s) that no emitted face, edge, or \
-             construction references are not transferred.",
-            pruned.surfaces, pruned.curves
+            "{surfaces} surface carrier(s) and {curves} curve carrier(s) that no emitted face, \
+             edge, or construction references are not transferred."
         )),
     );
     Ok(())

@@ -181,3 +181,66 @@ fn a_paste_inserts_its_copies_and_each_copy_names_its_source() {
         }
     }
 }
+
+/// A Cut/Paste Bodies that moves the box P2 of the root into the component K,
+/// whose occurrence stands 40 mm along y.
+#[test]
+fn a_cut_and_paste_links_the_moved_body_to_its_source() {
+    let result = decoded(include_bytes!(
+        "../../../../corpus/f3d/cut_paste_body_into_component.f3d"
+    ));
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let mut scopes = native.design_parameter_scopes.iter().filter(|scope| {
+        scope
+            .base_feature_construction()
+            .is_some_and(|construction| !construction.moved_bodies().is_empty())
+    });
+    let scope = scopes.next().expect("a scope of moved bodies");
+    assert!(scopes.next().is_none());
+    let construction = scope.base_feature_construction().expect("a paste");
+    let [moved] = construction.moved_bodies() else {
+        panic!("one moved body")
+    };
+    let wire = wire(result.ir());
+    let paste = rows(&wire["design"]["features"])
+        .iter()
+        .find(|feature| feature["native_ref"] == scope.id.as_str())
+        .expect("the paste's feature");
+    let stored = operation(paste, "stored");
+    let outputs = construction
+        .body_entity_suffixes()
+        .map(|suffix| bound_body(&native, scope, suffix))
+        .collect::<Vec<_>>();
+    assert_eq!(stored["bodies"], cadmpeg_core::json!(outputs));
+    let origin = &stored["origin"];
+    assert_eq!(origin["kind"], "linked");
+    assert_eq!(pick_records(&origin["source"]), [vec![moved.source.value]]);
+    let after = &wire["design"]["scopes"][0]["current"][0]["at"];
+    assert_eq!(after["value"]["value"], paste["id"]);
+    let state = rows(&wire["design"]["evaluations"])
+        .iter()
+        .find(|evaluation| evaluation["of"]["value"] == *after)
+        .expect("the state after the paste");
+    assert_eq!(state["content"]["base"]["kind"], "current");
+    assert_eq!(state["content"]["base"]["value"], *after);
+    let link = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::Stored {
+                origin: cadmpeg_ir::design::feature::StoredOrigin::Linked(link),
+                ..
+            } => Some(link),
+            _ => None,
+        })
+        .expect("a link");
+    let rows = link.transform.expect("a transform").rows();
+    for (value, expected) in [rows[0][3], rows[1][3], rows[2][3]]
+        .into_iter()
+        .zip([0.0, -40.0, 0.0])
+    {
+        assert!((value - expected).abs() < 1e-9, "{value} {expected}");
+    }
+}
