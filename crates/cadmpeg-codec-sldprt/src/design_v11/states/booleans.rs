@@ -4,19 +4,23 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_ir::design::edit::state_view::StateBodies;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::topology::Unstated;
 
 use super::super::ops::UNREAD_BOOLEAN;
 
 /// The states of the active configuration that the settlement reads.
 pub(in crate::design_v11) struct Settled<'a> {
+    pub(in crate::design_v11) scope: &'a ProductDefinitionId,
     pub(in crate::design_v11) evaluations: Vec<&'a Evaluation>,
     pub(in crate::design_v11) configuration: Option<&'a ConfigurationId>,
     /// The position and the bodies of the current state.
@@ -25,7 +29,7 @@ pub(in crate::design_v11) struct Settled<'a> {
 
 /// The state after one feature.
 struct After<'a> {
-    bodies: HashSet<&'a BodyId>,
+    bodies: HashSet<&'a str, FastBuildHasher>,
     evaluation: Option<&'a Evaluation>,
 }
 
@@ -36,10 +40,11 @@ struct After<'a> {
 pub(in crate::design_v11) fn settle(
     features: &mut [Feature],
     states: &Settled<'_>,
+    limits: &ResourceLimits,
     unread: &mut Vec<(FeatureId, &'static str)>,
     adds: impl Fn(&Feature) -> bool,
 ) -> Vec<FeatureId> {
-    let after = states_after(states);
+    let after = states_after(states, limits);
     let mut settled = Vec::new();
     for (index, feature) in features.iter().enumerate() {
         let named = unread
@@ -115,25 +120,26 @@ fn unchanged(before: &After<'_>, after: &After<'_>, feature: &FeatureId) -> bool
 }
 
 /// The bodies of the state after each feature.
-fn states_after<'a>(states: &Settled<'a>) -> HashMap<&'a FeatureId, After<'a>> {
+fn states_after<'a>(
+    states: &Settled<'a>,
+    limits: &ResourceLimits,
+) -> HashMap<&'a FeatureId, After<'a>> {
     let (at, current) = states.current;
-    let by_id = states
-        .evaluations
-        .iter()
-        .map(|evaluation| (&evaluation.id, *evaluation))
-        .collect::<HashMap<_, _>>();
-    let mut bodies = HashMap::<&EvaluationId, HashSet<&BodyId>>::new();
+    let mut bodies = StateBodies::new(
+        states.evaluations.iter().copied(),
+        [(states.scope, at, current)],
+    );
     let mut after = HashMap::new();
     if let Some(feature) = feature_of(at) {
         after.insert(
             feature,
             After {
-                bodies: current.iter().collect(),
+                bodies: current.iter().map(BodyId::as_str).collect(),
                 evaluation: None,
             },
         );
     }
-    for &evaluation in &states.evaluations {
+    for (index, &evaluation) in states.evaluations.iter().enumerate() {
         if evaluation.configuration.as_ref() != states.configuration
             || evaluation.status != EvaluationStatus::Current
         {
@@ -145,44 +151,9 @@ fn states_after<'a>(states: &Settled<'a>) -> HashMap<&'a FeatureId, After<'a>> {
         let Some(feature) = feature_of(position) else {
             continue;
         };
-        // The evaluations from this one down to a base whose bodies are known.
-        let mut chain = Vec::new();
-        let mut next = evaluation;
-        let mut held = loop {
-            if let Some(held) = bodies.get(&next.id) {
-                break Some(held.clone());
-            }
-            let Some(content) = &next.content else {
-                break None;
-            };
-            if chain.len() > states.evaluations.len() {
-                break None;
-            }
-            chain.push((&next.id, &content.delta));
-            match &content.base {
-                StateBase::Empty => break Some(HashSet::new()),
-                StateBase::Current(position) => {
-                    break (position == at).then(|| current.iter().collect());
-                }
-                StateBase::Evaluation(id) => match by_id.get(id) {
-                    Some(base) => next = base,
-                    None => break None,
-                },
-            }
-        };
-        for (id, delta) in chain.into_iter().rev() {
-            let Some(held) = &mut held else { break };
-            for removed in &delta.removed {
-                if let RecordRef::Body(body) = removed {
-                    held.remove(body);
-                }
-            }
-            held.extend(delta.records.bodies.iter().map(|body| &body.id));
-            bodies.insert(id, held.clone());
-        }
-        if let Some(held) = held {
-            after.entry(feature).or_insert(After {
-                bodies: held,
+        if let Ok(held) = bodies.at(index, limits) {
+            after.entry(feature).or_insert_with(|| After {
+                bodies: held.clone(),
                 evaluation: Some(evaluation),
             });
         }

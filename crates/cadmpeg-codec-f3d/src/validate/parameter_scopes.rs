@@ -1129,6 +1129,7 @@ pub(super) fn validate_parameter_scopes(
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
                     && alignment.joint_reference.is_none()
+                    && !alignment.paths_place_occurrences
                     && (alignment.additional_owner_run.is_none()
                         || design::assembly::placement_ordered_as_built_scope(scope)
                         || design::assembly::ownerless_as_built_scope(scope))

@@ -50,6 +50,86 @@ source = "spec"
 anchor = "| 12 | `u32` record count `N` | |"
 
 [[record]]
+name = "material_set_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/material.rs"
+section = "2.3"
+anchor = "The stream starts with a 48-byte header."
+size = 48
+
+[[record.field]]
+name = "byte_order"
+offset = 0
+type = "u16"
+value = 0xfffe
+source = "spec"
+anchor = "| 0 | `u16` byte-order mark `0xFFFE` |"
+
+[[record.gap]]
+offset = 2
+size = 26
+note = "Version, system identifier, class identifier and section count of the property-set stream."
+
+[[record.field]]
+name = "format_identifier"
+offset = 28
+type = "bytes[16]"
+value = [0xca, 0x4f, 0x02, 0xcc, 0xb5, 0x6e, 0xce, 0x11, 0x8a, 0xa2, 0x08, 0x00, 0x36, 0x01, 0xe9, 0x88]
+source = "spec"
+anchor = "| 28 | GUID format identifier of the first section |"
+
+[[record.field]]
+name = "section_offset"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "| 44 | `u32` offset of the first section in the stream |"
+
+[[record]]
+name = "material_section_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/material.rs"
+section = "2.3"
+anchor = "The section starts with an 8-byte header"
+size = 8
+
+[[record.field]]
+name = "size"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "its `u32` byte length and a `u32`"
+
+[[record.field]]
+name = "count"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "property count"
+
+[[record]]
+name = "material_property_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/material.rs"
+section = "2.3"
+anchor = "8-byte entry for each property follows"
+size = 8
+
+[[record.field]]
+name = "id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the `u32` property identifier"
+
+[[record.field]]
+name = "value_offset"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the `u32` offset of its value"
+
+[[record]]
 name = "space_map_header"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/psm.rs"
@@ -3674,7 +3754,7 @@ anchor = "The edge broker stores"
 [[record]]
 name = "drawing_curve_table"
 kind = "byte"
-size = 206
+size = 90
 section = "14.6"
 anchor = "The view curve table"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
@@ -3749,15 +3829,107 @@ anchor = "The view curve table"
 
 [[record.gap]]
 offset = 76
-size = 126
+size = 10
 note = "Unresolved fields."
 
 [[record.field]]
-name = "count"
-offset = 202
+name = "entry_count"
+offset = 86
 type = "u32"
 source = "spec"
-anchor = "The view curve table"
+anchor = "the `u32` count of prefix entries"
+
+[[record]]
+name = "drawing_curve_table_entry"
+kind = "byte"
+size = 33
+section = "14.6"
+anchor = "Each prefix entry has 33 bytes"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "content"
+offset = 0
+type = "bytes[33]"
+source = "spec"
+anchor = "Each prefix entry has 33 bytes"
+
+[[record]]
+name = "drawing_curve_group_list"
+kind = "byte"
+size = 5
+section = "14.6"
+anchor = "The curve group list follows the prefix entries"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 1
+note = "Unresolved byte."
+
+[[record.field]]
+name = "group_count"
+offset = 1
+type = "u32"
+source = "spec"
+anchor = "The curve group list follows the prefix entries"
+
+[[record]]
+name = "drawing_curve_group"
+kind = "byte"
+size = 12
+section = "14.6"
+anchor = "A curve group starts with"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "Unresolved group reference."
+
+[[record.field]]
+name = "marker"
+offset = 4
+type = "u32"
+value = 0xFFFFFFFF
+source = "spec"
+anchor = "A curve group starts with"
+
+[[record.field]]
+name = "count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "A curve group starts with"
+
+[[record]]
+name = "drawing_curve_group_tail"
+kind = "byte"
+size = 12
+section = "14.6"
+anchor = "Two zero words and a pair count follow"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "first"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "Two zero words and a pair count follow"
+
+[[record.field]]
+name = "second"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "Two zero words and a pair count follow"
+
+[[record.field]]
+name = "pair_count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "Two zero words and a pair count follow"
 
 [[record]]
 name = "drawing_curve_line"
@@ -7897,6 +8069,27 @@ anchor = "The first four of these bytes are the `u32` value 2"
 offset = 4
 size = 64
 note = "The bytes after the count are not read."
+
+[[record]]
+name = "sheet_cutout_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/sheet_cut.rs"
+section = "6.1"
+anchor = "names the cut option, a `Double Value Object`."
+size = 356
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 352
+note = "Cutout slots and other feature fields."
+
+[[record.field]]
+name = "cut_option"
+offset = 352
+type = "u32"
+source = "spec"
+anchor = "names the cut option, a `Double Value Object`."
 
 [[record]]
 name = "reference_engine"
