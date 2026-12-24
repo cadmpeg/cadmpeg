@@ -18,6 +18,7 @@
 
 mod assembly;
 mod autograph;
+mod configurations;
 mod container;
 mod coverage;
 mod decode;
@@ -30,9 +31,12 @@ pub mod fuzz;
 mod history;
 mod loss;
 mod merge;
+mod nested;
+mod operands;
 mod parameter_stream;
 mod part21;
 mod radius_law;
+mod references;
 mod selections;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;

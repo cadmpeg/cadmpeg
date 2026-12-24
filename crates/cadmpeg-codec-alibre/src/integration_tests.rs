@@ -33,7 +33,10 @@ mod step_twins;
 
 pub(crate) mod assembly;
 mod corpus;
+mod freedom;
+mod mate_operands;
 mod mates;
+mod nested_members;
 mod synthetic;
 
 /// Allowance of a measured value beyond its stated numeric error, relative to
