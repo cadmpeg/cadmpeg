@@ -424,11 +424,43 @@ fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
     assert_eq!(shared, 4, "each half of the arc has two uses");
 }
 
-/// A quarter disk and a quarter cone over it share an arc of 90 degrees. The disk
-/// states it as a circular arc and the cone as a rational spline, which reaches
-/// its points at other parameters.
+/// A rational spline over a quarter circle reaches its points at other parameters
+/// than a circular arc.
 #[test]
 fn faces_that_state_one_arc_in_two_forms_are_sewn() {
+    check_arc_as_spline(
+        "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.7071067811865476,1,\
+         20,0,0,20,20,0,0,20,0,0,1,0,0,1;",
+    );
+}
+
+/// The first piece of a joined spline takes most of the parameters for a very
+/// short part of the arc, and the second piece runs over the rest.
+#[test]
+fn an_arc_is_sewn_to_a_spline_whose_pieces_run_at_different_speeds() {
+    let joint = 0.888;
+    let turn = 1.0e-3_f64;
+    let [first, second] =
+        [turn, std::f64::consts::FRAC_PI_2 - turn].map(|sweep| (0.5 * sweep).cos());
+    let at = |angle: f64, weight: f64| {
+        let radius = 20.0 / weight;
+        format!("{},{},0", radius * angle.cos(), radius * angle.sin())
+    };
+    let poles = [
+        at(0.5 * turn, first),
+        at(turn, 1.0),
+        at(0.5 * (turn + std::f64::consts::FRAC_PI_2), second),
+    ]
+    .join(",");
+    check_arc_as_spline(&format!(
+        "126,4,2,1,0,0,0,0,0,0,{joint},{joint},1,1,1,1,{first},1,{second},1,\
+         20,0,0,{poles},0,20,0,0,1,0,0,1;"
+    ));
+}
+
+/// Decodes a quarter disk and a quarter cone over it, which share an arc of 90
+/// degrees. The disk states it as a circular arc and the cone as `spline`.
+fn check_arc_as_spline(spline: &str) {
     let child = |entity_type, label, parameters: &str| {
         entity(entity_type, 0, label, "00010000", parameters.into())
     };
@@ -443,12 +475,7 @@ fn faces_that_state_one_arc_in_two_forms_are_sewn() {
         child(110, "AXIS", "110,0,0,0,0,0,1;"),
         child(110, "SIDE", "110,20,0,0,0,0,100;"),
         child(120, "CONE", "120,15,17,0,1.5707963267948966;"),
-        child(
-            126,
-            "SPLINE",
-            "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.7071067811865476,1,\
-             20,0,0,20,20,0,0,20,0,0,1,0,0,1;",
-        ),
+        child(126, "SPLINE", spline),
         child(110, "UP", "110,0,20,0,0,0,100;"),
         child(110, "DOWN", "110,0,0,100,20,0,0;"),
         child(102, "CONERIM", "102,3,21,23,25;"),

@@ -624,22 +624,17 @@ fn split_of_edge(
         }
         let place = if is_line {
             let (fraction, point) = nearest_on_segment(target, p_start, p_end);
-            FinitePoint3::new(point).map(|finite| Place {
-                parameter: track.parameter(fraction),
-                point: finite,
-                distance: point.distance(target),
-            })
+            FinitePoint3::new(point)
+                .map(|finite| Place {
+                    parameter: track.parameter(fraction),
+                    point: finite,
+                    distance: point.distance(target),
+                })
+                .filter(|place| place.distance <= sew_tol)
         } else {
-            let gaps = samples
-                .steps()
-                .filter_map(|step| Some((step.gap(target, sew_tol)?, step)));
-            let nearest = gaps.min_by(|(one, _), (other, _)| one.total_cmp(other));
-            match nearest {
-                Some((_, step)) => track.foot(ctx, step.search(target, 0.0))?,
-                None => None,
-            }
+            track.nearest(ctx, &samples, target, sew_tol, 0.0)?
         };
-        let Some(place) = place.filter(|place| place.distance <= sew_tol) else {
+        let Some(place) = place else {
             continue;
         };
         let point = place.point.get();
@@ -1494,7 +1489,8 @@ fn edges_match(
 
 /// Whether each of `points` lies within `tol` of the curve of `edge`, which
 /// `track_of_edge` finds. A point off the nearest chord can still be on the arc
-/// that the chord cuts off.
+/// that the chord cuts off. The pieces of a joined curve can run at very
+/// different speeds, so the samples at its knots tell which piece is near.
 fn points_on_edge<'a, 'ir: 'a>(
     points: &[Point3],
     edge: &EdgeDescriptor,
@@ -1513,29 +1509,24 @@ fn points_on_edge<'a, 'ir: 'a>(
         }
         let nearest = gaps()
             .zip(edge.samples.windows(2))
-            .enumerate()
-            .min_by(|(_, (left, _)), (_, (right, _))| left.total_cmp(right));
-        let Some((window, (gap, ends))) = nearest else {
+            .min_by(|(left, _), (right, _)| left.total_cmp(right));
+        let Some((gap, ends)) = nearest else {
             return Ok(false);
         };
         if gap > near_chord(tol, ends[0].distance(ends[1])) {
             return Ok(false);
         }
         if found.is_none() {
-            found = track_of_edge()?;
+            let Some(track) = track_of_edge()? else {
+                return Ok(false);
+            };
+            let samples = track.sample(ctx)?;
+            found = samples.map(|samples| (track, samples));
         }
-        let Some(track) = &found else {
+        let Some((track, samples)) = &found else {
             return Ok(false);
         };
-        let parameter =
-            |index| Ok::<_, CodecError>(track.parameter(count_to_f64(index)? / EDGE_SAMPLES_F64));
-        let step = Step {
-            from: (parameter(window)?, ends[0]),
-            to: (parameter(window + 1)?, ends[1]),
-            chord: ends[0].distance(ends[1]),
-        };
-        let foot = track.foot(ctx, step.search(point, tol))?;
-        if foot.is_none_or(|foot| foot.distance > tol) {
+        if track.nearest(ctx, samples, point, tol, tol)?.is_none() {
             return Ok(false);
         }
     }

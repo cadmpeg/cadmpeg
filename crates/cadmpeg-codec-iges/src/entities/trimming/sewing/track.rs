@@ -302,11 +302,28 @@ impl EdgeTrack<'_, '_> {
         })
     }
 
-    pub(super) fn foot(
+    /// The place nearest to `target` on the edge, whose samples are `samples`.
+    /// `None` where the edge does not pass the target within `tolerance`, and the
+    /// search ends at the distance `reach`.
+    pub(super) fn nearest(
         &self,
         ctx: &DecodeContext<'_>,
-        search: Search,
+        samples: &Polyline,
+        target: Point3,
+        tolerance: f64,
+        reach: f64,
     ) -> Result<Option<Place>, CodecError> {
+        let gaps = samples
+            .steps()
+            .filter_map(|step| Some((step.gap(target, tolerance)?, step)));
+        let Some((_, step)) = gaps.min_by(|(one, _), (other, _)| one.total_cmp(other)) else {
+            return Ok(None);
+        };
+        let place = self.foot(ctx, step.search(target, reach))?;
+        Ok(place.filter(|place| place.distance <= tolerance))
+    }
+
+    fn foot(&self, ctx: &DecodeContext<'_>, search: Search) -> Result<Option<Place>, CodecError> {
         match self {
             Self::Curve { geometry, .. } => {
                 let Some(seed) = FiniteReal::new(search.seed) else {
