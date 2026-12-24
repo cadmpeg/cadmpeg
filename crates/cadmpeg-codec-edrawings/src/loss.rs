@@ -28,6 +28,9 @@ pub(crate) enum EdrawingsLossCode {
     /// The ZIP central directory was unreadable and members were recovered
     /// from local headers.
     ContainerDirectoryRecovered,
+    /// Repeated ZIP central entry names carry differing metadata or payloads;
+    /// the first declaration was kept.
+    ContainerDuplicateMember,
     /// Bytes follow the end of the compressed model stream and were not
     /// transferred.
     StreamTrailingBytes,
@@ -47,12 +50,19 @@ pub(crate) enum EdrawingsLossCode {
     GeometryDegenerateTriangles,
     /// An instance matrix holds a non-finite value; the identity replaced it.
     StructurePlacementInvalid,
-    /// Face group colours differ from their body colour; the body colour
-    /// replaced them.
+    /// Face group appearances differ from their body appearance and could not
+    /// be assigned to faces or a display mesh, or differing colours were kept
+    /// on B-rep faces without per-triangle display-mesh colours because the
+    /// body also holds uncoloured triangles.
     AppearanceFaceColourReduced,
-    /// Part-level or display-state colour and transparency overrides were not
+    /// Colour, transparency, or texture-scale overrides could not be
     /// transferred.
     AppearanceOverrideDropped,
+    /// Texture, bump, or image metadata could not be represented completely in
+    /// the neutral model.
+    AppearanceTextureReduced,
+    /// `materials.xml` could not be parsed and was ignored.
+    AppearanceMaterialsUnreadable,
     /// An occurrence takes its visibility from `defaultvisibility=off` or from
     /// a listed ancestor, or keeps its own listing against a listed ancestor
     /// with the other value: a reading that the format does not settle.
@@ -61,10 +71,70 @@ pub(crate) enum EdrawingsLossCode {
     AnnotationNotTransferred,
     /// A matrix on a sub-assembly was taken as the transform of its occurrence.
     StructureSubassemblyPlacementAssumed,
-    /// Display states other than the current one were not applied.
+    /// Display states other than the current one, untransferred fields, or
+    /// unmatched or ambiguous display-state components were not applied.
     StructureDisplayStatesDropped,
     /// An instance left no occurrence because none of its bodies was built.
     StructureOccurrenceDropped,
+    /// Sheet size was taken from swapped `fit height`/`fit width` options.
+    DrawingsSheetSizeAssumed,
+    /// Curve style properties were stored as source attributes because the
+    /// neutral curve record has no typed style fields.
+    DrawingsStyleDropped,
+    /// A non-rectangular clip region was approximated by its bounding box.
+    DrawingsClipApproximated,
+    /// Drawing bitmaps or per-view texture placeholders carry no supported image bytes.
+    DrawingsBitmapMissing,
+    /// Drawing markers, degenerate curves, or malformed Unicode text were dropped.
+    DrawingsItemDropped,
+    /// A derived view kind was inferred from hyperlink label text while the
+    /// view link itself is stated by the stream.
+    DrawingsDerivationAssumed,
+    /// A mirrored, sheared, or non-uniform drawing view matrix was baked into
+    /// view geometry instead of splitting into view scale and rotation.
+    DrawingsViewTransformBaked,
+    /// An exchange-writer stream omitted or wrote an invalid `model_units=`
+    /// option; metres were assumed.
+    StructureUnitsAssumed,
+    /// Inactive saved configurations were not duplicated as separate model
+    /// geometry.
+    StructureConfigurationsReduced,
+    /// Multiple configurations had no unique visibility marker selecting the
+    /// active configuration.
+    StructureConfigurationAmbiguous,
+    /// A narrow user option or application header text carries non-ASCII bytes
+    /// whose code page is not stated (Latin-1 decoding was assumed), or
+    /// application header text had control characters stripped.
+    PropertyEncodingAssumed,
+    /// Node metadata options could not be attached because the node has no
+    /// emitted occurrence and is not the sole part.
+    PropertyNotTransferred,
+    /// An attachment declared in the package manifest could not be embedded.
+    AttachmentNotTransferred,
+    /// A sketch picture carrier had no usable embedded image payload.
+    SketchBitmapNotTransferred,
+    /// Named views, annotation views, or zoom matrices have no neutral IR type.
+    SavedViewsDropped,
+    /// Global or segment cameras have no neutral IR type.
+    CamerasDropped,
+    /// Section plane records have no neutral IR type.
+    SectionPlanesDropped,
+    /// Review segments, comments, or markup archive members have no neutral IR
+    /// type.
+    MarkupsDropped,
+    /// Exploded view states have no neutral IR type in this decoder.
+    ExplodedStatesDropped,
+    /// Animation timelines have no neutral IR type.
+    AnimationsDropped,
+    /// Mass properties for configurations other than the primary one have no
+    /// separate target in the neutral model.
+    MassPropertiesConfigDropped,
+    /// Text side objects were not transferred as names or annotations.
+    TextNotTransferred,
+    /// A non-identity modelling matrix on an unsupported segment or a repeated
+    /// matrix in one segment was not applied, or a placed instance held child
+    /// nodes that kept their own placement.
+    StructurePlacementIgnored,
 }
 }
 
@@ -75,6 +145,7 @@ impl EdrawingsLossCode {
         match self {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::ContainerDirectoryRecovered => "container.directory-recovered",
+            Self::ContainerDuplicateMember => "container.duplicate-member",
             Self::StreamTrailingBytes => "stream.trailing-bytes",
             Self::ModelNoGeometry => "model.no-geometry",
             Self::ModelObjectInvalid => "model.object-invalid",
@@ -86,11 +157,36 @@ impl EdrawingsLossCode {
             Self::StructurePlacementInvalid => "structure.placement-invalid",
             Self::AppearanceFaceColourReduced => "appearance.face-colour-reduced",
             Self::AppearanceOverrideDropped => "appearance.override-dropped",
+            Self::AppearanceTextureReduced => "appearance.texture-reduced",
+            Self::AppearanceMaterialsUnreadable => "appearance.materials-unreadable",
             Self::StructureVisibilityInferred => "structure.visibility-inferred",
             Self::AnnotationNotTransferred => "annotation.not-transferred",
             Self::StructureSubassemblyPlacementAssumed => "structure.subassembly-placement-assumed",
             Self::StructureDisplayStatesDropped => "structure.display-states-dropped",
             Self::StructureOccurrenceDropped => "structure.occurrence-dropped",
+            Self::DrawingsSheetSizeAssumed => "drawings.sheet-size-assumed",
+            Self::DrawingsStyleDropped => "drawings.style-dropped",
+            Self::DrawingsClipApproximated => "drawings.clip-approximated",
+            Self::DrawingsBitmapMissing => "drawings.bitmap-missing",
+            Self::DrawingsItemDropped => "drawings.item-dropped",
+            Self::DrawingsDerivationAssumed => "drawings.derivation-assumed",
+            Self::DrawingsViewTransformBaked => "drawings.view-transform-baked",
+            Self::StructureUnitsAssumed => "structure.units-assumed",
+            Self::StructureConfigurationsReduced => "structure.configurations-reduced",
+            Self::StructureConfigurationAmbiguous => "structure.configuration-ambiguous",
+            Self::PropertyEncodingAssumed => "property.encoding-assumed",
+            Self::PropertyNotTransferred => "property.not-transferred",
+            Self::AttachmentNotTransferred => "attachment.not-transferred",
+            Self::SketchBitmapNotTransferred => "annotation.sketch-bitmap-dropped",
+            Self::SavedViewsDropped => "annotation.saved-views-dropped",
+            Self::CamerasDropped => "annotation.cameras-dropped",
+            Self::SectionPlanesDropped => "annotation.section-planes-dropped",
+            Self::MarkupsDropped => "annotation.markups-dropped",
+            Self::ExplodedStatesDropped => "annotation.exploded-states-dropped",
+            Self::AnimationsDropped => "annotation.animations-dropped",
+            Self::MassPropertiesConfigDropped => "property.mass-properties-config-dropped",
+            Self::TextNotTransferred => "annotation.text-dropped",
+            Self::StructurePlacementIgnored => "structure.placement-ignored",
         }
     }
 
@@ -101,6 +197,7 @@ impl EdrawingsLossCode {
             Self::StreamTrailingBytes => Severity::Info,
             Self::SourceDialectUnverified
             | Self::ContainerDirectoryRecovered
+            | Self::ContainerDuplicateMember
             | Self::ModelNoGeometry
             | Self::ModelObjectInvalid
             | Self::ModelShellInvalid
@@ -111,34 +208,87 @@ impl EdrawingsLossCode {
             | Self::StructurePlacementInvalid
             | Self::AppearanceFaceColourReduced
             | Self::AppearanceOverrideDropped
+            | Self::AppearanceTextureReduced
+            | Self::AppearanceMaterialsUnreadable
             | Self::StructureVisibilityInferred
             | Self::AnnotationNotTransferred
             | Self::StructureSubassemblyPlacementAssumed
             | Self::StructureDisplayStatesDropped
-            | Self::StructureOccurrenceDropped => Severity::Warning,
+            | Self::StructureOccurrenceDropped
+            | Self::DrawingsSheetSizeAssumed
+            | Self::DrawingsStyleDropped
+            | Self::DrawingsClipApproximated
+            | Self::DrawingsBitmapMissing
+            | Self::DrawingsItemDropped
+            | Self::DrawingsDerivationAssumed
+            | Self::DrawingsViewTransformBaked
+            | Self::StructureUnitsAssumed
+            | Self::StructureConfigurationsReduced
+            | Self::StructureConfigurationAmbiguous
+            | Self::PropertyEncodingAssumed
+            | Self::PropertyNotTransferred
+            | Self::AttachmentNotTransferred
+            | Self::SketchBitmapNotTransferred
+            | Self::SavedViewsDropped
+            | Self::CamerasDropped
+            | Self::SectionPlanesDropped
+            | Self::MarkupsDropped
+            | Self::ExplodedStatesDropped
+            | Self::AnimationsDropped
+            | Self::MassPropertiesConfigDropped
+            | Self::TextNotTransferred
+            | Self::StructurePlacementIgnored => Severity::Warning,
         }
     }
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
-            Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
-            Self::ModelNoGeometry | Self::ModelShellInvalid | Self::GeometryDegenerateTriangles => {
-                LossTaxonomy::GeometryNotTransferred
+            Self::ContainerDirectoryRecovered | Self::ContainerDuplicateMember => {
+                LossTaxonomy::NoncanonicalSourceSyntax
             }
-            Self::ModelObjectInvalid | Self::StructureVisibilityInferred => {
-                LossTaxonomy::DecodeDiagnostic
-            }
+            Self::ModelNoGeometry
+            | Self::ModelShellInvalid
+            | Self::GeometryDegenerateTriangles
+            | Self::DrawingsClipApproximated
+            | Self::DrawingsItemDropped => LossTaxonomy::GeometryNotTransferred,
+            Self::ModelObjectInvalid
+            | Self::StructureVisibilityInferred
+            | Self::DrawingsSheetSizeAssumed
+            | Self::DrawingsDerivationAssumed
+            | Self::DrawingsViewTransformBaked
+            | Self::StructureUnitsAssumed
+            | Self::StructureConfigurationAmbiguous
+            | Self::PropertyEncodingAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryReconstructedFromMesh
             | Self::GeometryOpenBody
             | Self::GeometryBodyReversed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::StructurePlacementInvalid
             | Self::StructureSubassemblyPlacementAssumed
-            | Self::StructureOccurrenceDropped => LossTaxonomy::AssemblyPlacementsNotTransferred,
-            Self::AnnotationNotTransferred => LossTaxonomy::ObjectRecordsUntransferred,
-            Self::StructureDisplayStatesDropped => LossTaxonomy::AttributesNotTransferred,
-            Self::AppearanceFaceColourReduced => LossTaxonomy::AppearanceReduced,
-            Self::AppearanceOverrideDropped => LossTaxonomy::MaterialNotTransferred,
+            | Self::StructureOccurrenceDropped
+            | Self::StructurePlacementIgnored => LossTaxonomy::AssemblyPlacementsNotTransferred,
+            Self::AnnotationNotTransferred
+            | Self::DrawingsBitmapMissing
+            | Self::SavedViewsDropped
+            | Self::CamerasDropped
+            | Self::SectionPlanesDropped
+            | Self::MarkupsDropped
+            | Self::ExplodedStatesDropped
+            | Self::AnimationsDropped => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::StructureDisplayStatesDropped
+            | Self::StructureConfigurationsReduced
+            | Self::PropertyNotTransferred
+            | Self::TextNotTransferred => LossTaxonomy::AttributesNotTransferred,
+            Self::AttachmentNotTransferred | Self::SketchBitmapNotTransferred => {
+                LossTaxonomy::AssetNotTransferred
+            }
+            Self::MassPropertiesConfigDropped => LossTaxonomy::PhysicsNotTransferred,
+            Self::AppearanceFaceColourReduced
+            | Self::AppearanceTextureReduced
+            | Self::DrawingsStyleDropped => LossTaxonomy::AppearanceReduced,
+            Self::AppearanceOverrideDropped | Self::AppearanceMaterialsUnreadable => {
+                LossTaxonomy::MaterialNotTransferred
+            }
             Self::StreamTrailingBytes => LossTaxonomy::RecordNotTyped,
         }
     }
@@ -183,6 +333,7 @@ mod tests {
             [
                 "source.dialect-unverified",
                 "container.directory-recovered",
+                "container.duplicate-member",
                 "stream.trailing-bytes",
                 "model.no-geometry",
                 "model.object-invalid",
@@ -194,11 +345,36 @@ mod tests {
                 "structure.placement-invalid",
                 "appearance.face-colour-reduced",
                 "appearance.override-dropped",
+                "appearance.texture-reduced",
+                "appearance.materials-unreadable",
                 "structure.visibility-inferred",
                 "annotation.not-transferred",
                 "structure.subassembly-placement-assumed",
                 "structure.display-states-dropped",
                 "structure.occurrence-dropped",
+                "drawings.sheet-size-assumed",
+                "drawings.style-dropped",
+                "drawings.clip-approximated",
+                "drawings.bitmap-missing",
+                "drawings.item-dropped",
+                "drawings.derivation-assumed",
+                "drawings.view-transform-baked",
+                "structure.units-assumed",
+                "structure.configurations-reduced",
+                "structure.configuration-ambiguous",
+                "property.encoding-assumed",
+                "property.not-transferred",
+                "attachment.not-transferred",
+                "annotation.sketch-bitmap-dropped",
+                "annotation.saved-views-dropped",
+                "annotation.cameras-dropped",
+                "annotation.section-planes-dropped",
+                "annotation.markups-dropped",
+                "annotation.exploded-states-dropped",
+                "annotation.animations-dropped",
+                "property.mass-properties-config-dropped",
+                "annotation.text-dropped",
+                "structure.placement-ignored",
             ]
         );
     }

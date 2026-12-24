@@ -162,7 +162,7 @@ fn cylinder(surface: i64) -> AsmHistoricalCylinder {
 #[test]
 fn a_cylinder_row_states_a_line_spine_and_an_axis_with_a_radius_states_a_circle() {
     let result = AsmHistoricalTopology {
-        surfaces: vec![10, 11, 12, 13, 14],
+        surfaces: vec![10, 11, 12, 13, 14].into(),
         surface_cylinders: vec![cylinder(10)].into(),
         surface_axes: vec![axis(10), axis(11), axis(12)].into(),
         surface_radii: vec![radius(10), radius(11), radius(13)].into(),
@@ -183,7 +183,7 @@ fn a_cylinder_row_states_a_line_spine_and_an_axis_with_a_radius_states_a_circle(
 #[test]
 fn a_surface_with_two_rows_states_no_spine() {
     let result = AsmHistoricalTopology {
-        surfaces: vec![10, 11, 12],
+        surfaces: vec![10, 11, 12].into(),
         surface_cylinders: vec![cylinder(10), cylinder(10)].into(),
         surface_axes: vec![axis(11), axis(11), axis(12)].into(),
         surface_radii: vec![radius(11), radius(12), radius(12)].into(),
@@ -210,7 +210,7 @@ fn a_torus_axis_with_a_non_finite_origin_states_no_spine() {
     let mut unusable = axis(11);
     unusable.origin = point(f64::NAN, 2.0, 0.0);
     let result = AsmHistoricalTopology {
-        surfaces: vec![11],
+        surfaces: vec![11].into(),
         surface_axes: vec![unusable].into(),
         surface_radii: vec![radius(11)].into(),
         ..AsmHistoricalTopology::default()
@@ -225,7 +225,7 @@ fn a_zero_axis_states_no_spine() {
     let mut zero_axis = axis(11);
     zero_axis.direction = vector(0.0, 0.0, 0.0);
     let result = AsmHistoricalTopology {
-        surfaces: vec![10, 11],
+        surfaces: vec![10, 11].into(),
         surface_cylinders: vec![zero_cylinder].into(),
         surface_axes: vec![zero_axis].into(),
         surface_radii: vec![radius(11)].into(),
@@ -246,7 +246,7 @@ fn an_edge_reads_the_axis_row_of_its_curve_and_its_midpoint_tangent() {
         AsmHistoricalEdgeSample::compact(edge, point(0.0, 30.0, 10.0), Some(vector(0.0, 0.0, 1.0)))
     };
     let mut preceding = AsmHistoricalTopology {
-        edges: vec![1, 2, 3, 4],
+        edges: vec![1, 2, 3, 4].into(),
         edge_curves: vec![
             binding(1, Some(100)),
             binding(2, Some(100)),

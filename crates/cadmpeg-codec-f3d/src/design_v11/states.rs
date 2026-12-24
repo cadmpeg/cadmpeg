@@ -1955,8 +1955,67 @@ struct Consumed {
     pairs: BTreeMap<u64, BTreeSet<String>>,
     /// The keys are zero-based body ordinals of the history's blob.
     ordinal_keys: bool,
+    /// A body of the head that stores a null key can be a body of the Design
+    /// ([`design_null_keys`]).
+    null_keys: bool,
     /// A scope that is no timeline item selects one of the bodies.
     unlisted_scope: bool,
+}
+
+/// For each of the histories whose blobs have the basenames `names`, by
+/// index, whether a body that stores a null key can be a body of the Design:
+/// the body maps of the document `prefix` select the bodies of the blob by
+/// ordinal, or an item of `entries` whose state lies in the history is a Base
+/// Feature with one body entity suffix that no body-map pair names.
+fn design_null_keys(
+    ir: &CadIr,
+    bindings: &[DesignBodyBinding],
+    prefix: &str,
+    names: &[&str],
+    entries: &[Entry<'_>],
+) -> Vec<bool> {
+    let bindings = bindings
+        .iter()
+        .filter_map(|binding| {
+            let stream = crate::ids::native_stream(binding.id())?;
+            (document_prefix(stream) == prefix).then_some((stream, binding))
+        })
+        .collect::<Vec<_>>();
+    let named = bindings
+        .iter()
+        .map(|(stream, binding)| (*stream, binding.entity_suffix))
+        .collect::<HashSet<_>>();
+    let suffixes = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| {
+            let suffixes = consumed::suffixes(&feature.definition.operation)?;
+            let [suffix] = suffixes[..] else {
+                return None;
+            };
+            Some((&feature.id, suffix))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut out = names
+        .iter()
+        .map(|name| {
+            bindings
+                .iter()
+                .any(|(_, binding)| binding.selector_ordinal && binding.blob_name() == *name)
+        })
+        .collect::<Vec<_>>();
+    for entry in entries {
+        let (Kind::Bound { history, .. }, Some(suffix)) =
+            (&entry.kind, suffixes.get(entry.feature))
+        else {
+            continue;
+        };
+        if !named.contains(&(entry.stream, *suffix)) {
+            out[*history] = true;
+        }
+    }
+    out
 }
 
 /// For each of the histories whose blobs have the basenames `names`, by
@@ -2676,8 +2735,9 @@ fn omitted_stop(
 
 /// The losses of the bodies of the head of the history `stream` that the
 /// states omit: the consumed bodies whose owner is not known, and, where
-/// `owner` is `None`, the bodies that no body-map pair names; and of the
-/// body-map pairs whose keys select no body of the head.
+/// `owner` is `None`, the bodies that no body-map pair names and the working
+/// bodies that store a key in an earlier state; of the body-map pairs whose
+/// keys select no body of the head; and of the other working bodies.
 fn omitted(
     definition: &ProductDefinitionId,
     stream: &str,
@@ -2707,8 +2767,9 @@ fn omitted(
     };
     if let Some(reason) = unnamed {
         let named = "no body-map pair of the current model or of a consuming scope names them";
+        let key_lost = read.head_key_lost.iter().filter(|_| owner.is_none());
         omit(
-            read.head_unnamed.iter().collect(),
+            read.head_unnamed.iter().chain(key_lost).collect(),
             &format!("{named}, and {reason}"),
         );
     }
@@ -2725,13 +2786,20 @@ fn omitted(
             join(unselected)
         )));
     }
+    if !read.head_working.is_empty() {
+        out.push(F3dLossCode::HistoryKernelWorkingBodyOmitted.note(format!(
+            "bodies {} in the head of {stream} (scope {definition}) are read as working bodies of the modeling kernel, which are no bodies of the design, and are left out of the states: each stores a null body key, and no body-map pair names it.",
+            join(read.head_working.iter().map(BodyId::as_str))
+        )));
+    }
     out
 }
 
 /// The loss of the hidden bodies of the head of the history `stream` that
 /// no state of `evaluations` holds, if any: the consumed bodies that no
-/// timeline item consumes, and, where `owner` is known and the head state
-/// with them is read, the bodies that no body-map pair names.
+/// timeline item consumes, and, where `owner` is known, the working bodies
+/// that store a key in an earlier state and, where the head state with them
+/// is read, the bodies that no body-map pair names.
 fn unheld(
     definition: &ProductDefinitionId,
     stream: &str,
@@ -2745,12 +2813,14 @@ fn unheld(
         .head_unnamed
         .iter()
         .filter(|_| owner.is_some() && read.head_unread.is_none());
+    let key_lost = read.head_key_lost.iter().filter(|_| owner.is_some());
     let bodies = consumed
         .placed
         .iter()
         .filter(|(_, consumer)| consumer.is_none())
         .filter_map(|(key, _)| read.head_consumed.get(key))
         .chain(unnamed)
+        .chain(key_lost)
         .filter(|body| !held.contains(body))
         .collect::<BTreeSet<_>>();
     (!bodies.is_empty()).then(|| {
@@ -3197,7 +3267,7 @@ impl<'r> Reader<'r, '_> {
         let inferred = resolve(&mut entries, &heads, &histories);
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, &current);
-        let consumed = self.consumed(&histories, &owners, &current);
+        let mut consumed = self.consumed(&histories, &owners, &current);
         mark_removals(
             &mut entries,
             &heads,
@@ -3214,6 +3284,10 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .map(|history| history.name)
             .collect::<Vec<_>>();
+        let null_keys = design_null_keys(ir, self.bindings, &prefix, &blobs, &entries);
+        for (consumed, null_keys) in consumed.iter_mut().zip(null_keys) {
+            consumed.null_keys = null_keys;
+        }
         let links = history_links(self.bindings, &prefix, &blobs, &entries);
         let (
             Plan {
@@ -3365,6 +3439,7 @@ impl<'r> Reader<'r, '_> {
             if let Ok(walk) = &reads[index] {
                 bodies.extend(walk.read.head_consumed.values().cloned());
                 bodies.extend(walk.read.head_unnamed.iter().cloned());
+                bodies.extend(walk.read.head_key_lost.iter().cloned());
             }
             self.losses.push(omitted_stop(
                 &scope.definition,
@@ -3680,6 +3755,7 @@ impl<'r> Reader<'r, '_> {
                 unnamed: owners[index].is_some(),
                 unconsumed: &unconsumed,
                 ordinal_keys: consumed[index].ordinal_keys,
+                null_keys: consumed[index].null_keys,
             };
             let projected = bodies.projected();
             if !projected

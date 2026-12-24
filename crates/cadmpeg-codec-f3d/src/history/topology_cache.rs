@@ -171,7 +171,7 @@ mod tests {
             radial_next: coedge,
         };
         let topology = AsmHistoricalTopology {
-            faces: vec![1, 2, 3, 4],
+            faces: vec![1, 2, 3, 4].into(),
             face_loops: vec![
                 relation(1, &[10]),
                 relation(2, &[20, 21]),

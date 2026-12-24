@@ -520,13 +520,29 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 **Need.** Save a solid loft with a closed loop, then with one mapped point on each section, then as an area loft, and compare each operand record with the stored solid. Save a loft whose sections take condition 1 and condition 2 separately with the weight and angle held constant, and compare the side faces at those sections. Save a loft with three or more free sections and no other unread control, and extend the result-face proof to check its side tags against the section order.
 
-### DE-37. Feature-label class `0009faf4d1110b2e60008eb801f31bb0` family and operands
+### DR-4852. Model face that a Face Draft holds
 
-**Question.** Which construction does feature-label class `0009faf4d1110b2e60008eb801f31bb0` record, and which of its 21 property slots hold its faces, pull direction, fixed geometry, and draft angle?
+**Question.** Is the model face in slot 10 of a Face Draft record a fixed plane or a parting tool?
 
-**Known.** `inventor.md` §13 defines the class's 21-slot record form. Every feature of the class that this evidence holds carries the default label stem `FaceDraft`. The decoder states a part feature of the class whose record has that form as an unresolved draft operation and reports `feature.class-family-assumed`; a record in another form stays native with `feature.native-class-unrecognized`.
+**Known.** `inventor.md` §13.15 defines the Face Draft record. Its mode 3 holds a model face, and slot 10 names that face by a face item. A fixed plane and a parting tool give the same result when no drafted face crosses the plane of the held face. The decoder keeps the mode and the face item as options of the draft.
 
-**Need.** A read construction grammar that names the family and assigns the face, direction, fixed-geometry, and angle slots.
+**Need.** A mode-3 draft with a drafted face that crosses the plane of the held face. One turned face shows a fixed plane, and two faces show a parting tool.
+
+### DR-4852A. Boundary Patch with an edge boundary
+
+**Question.** What do slots 1 and 3 of a Boundary Patch record store, and which edges bound the patch?
+
+**Known.** `inventor.md` §13.14 defines the sketch-profile form. In the other form, slots 1, 3, and 4 are set. Slot 1 names a record of type `968d2b8b0e4e9010a6bbde8faddd9097`, which lists one record of type `9a2745f1d647c2f80d3a4190ff831c3f`. Slot 3 is a dimensionless parameter with value 0, and slot 4 is the surface-body wrapper of the result. The feature stays native with `feature.boundary-patch-operands-native`.
+
+**Need.** The grammar of the two record types, the join from their items to the boundary edges, and the continuity condition that each boundary edge has.
+
+### DR-4852B. Rectangular pattern along an arc
+
+**Question.** At which end of an arc does a rectangular-pattern direction start, and how do the instances continue past the other end?
+
+**Known.** `inventor.md` §13.6 defines the cached line selections. A type `7b4544a2ab4d9e16850c48a21edf9e3a` selection with selection form 1 can have curve form 11. The f64 values after `curve_form` are then a center, an axis, a reference direction, a radius, a start angle, an end angle, and a selection point. A u8 value 1 and two source references follow. The arc point at angle `t` is `center + radius * (cos(t) * reference + sin(t) * (axis × reference))`, and the selection point is the arc point at the end angle. The candidate reading spaces the copies by arc length from the end that the reversal Boolean selects, and continues along the end tangent past the other end. No second design confirms this reading. The `Path` layout of the neutral pattern does not state a start point on a curved path. The pattern stays native with `feature.rectangular-pattern-operands-native`.
+
+**Need.** Patterns along arcs in at least two more designs, with both values of the reversal Boolean and with copies past the end of the arc.
 
 ### DE-25. Extrusion draft sense and neutral plane
 
@@ -774,9 +790,9 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 ### DE-4065A. Unrecognized feature-label classes
 
-**Question.** Which construction family and property-slot grammar belong to feature-label classes `e8ff374cd411b78700000288149c4721`, `9fc54604f5437d928115abb706be7286`, `066ba17bb3acc346b588b074afac2118`, `63ce09fa7e4991d25fd574bf4510145b`, and `9be2cfe23d4ff38569cce1ae9cf2bbf2`?
+**Question.** Which construction family and property-slot grammar belong to feature-label classes `e8ff374cd411b78700000288149c4721`, `9fc54604f5437d928115abb706be7286`, `066ba17bb3acc346b588b074afac2118`, `63ce09fa7e4991d25fd574bf4510145b`, `9be2cfe23d4ff38569cce1ae9cf2bbf2`, `3325ce83d54484f8031d78af0e58315a`, `3a37e84c064b0677eaf6fb9b93111d4a`, and `e0d168d9d411e2350000418c74736564`?
 
-**Known.** Saved parts contain feature-label records with these five class identifiers. None has a reader or family entry in `inventor.md` or the decoder; each is retained as a native record with `feature.native-class-unrecognized`.
+**Known.** Saved parts contain feature-label records with these class identifiers. None has a reader or family entry in `inventor.md` or the decoder; each is retained as a native record with `feature.native-class-unrecognized`. Features of class `e0d168d9d411e2350000418c74736564` carry the default label stem `Rib`. Their 18 property slots hold two boundary patches, length parameters, an extent enumeration, Booleans, a taper angle, and a transform. The roles of the controls are not separated.
 
 **Need.** Save isolated single-feature parts for each class with default parameters, then change one control at a time. Record the default label stem, property-slot count, operand record types, and result-body effect before adding a family mapping.
 

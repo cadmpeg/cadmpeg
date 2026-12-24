@@ -206,7 +206,7 @@ pub(super) fn suffix_option() -> CodecName {
 }
 
 /// The body entity suffixes of a native Base Feature.
-fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
+pub(in crate::design_v11) fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
     let FeatureOperation::Native { native_options, .. } = operation else {
         return None;
     };

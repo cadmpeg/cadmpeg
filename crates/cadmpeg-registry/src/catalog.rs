@@ -680,7 +680,7 @@ mod tests {
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
         let catalog = InputCatalog::with_builtins();
-        registered_descriptor(&catalog, "edrawings", &["easm", "eprt"]);
+        registered_descriptor(&catalog, "edrawings", &["easm", "edrw", "eprt"]);
 
         let package = archive(&[
             RawEntry::stored(
@@ -691,6 +691,14 @@ synthetic",
             RawEntry::stored("scene.xml", b"<SceneData/>"),
         ]);
         assert_detected_as(&catalog, &package, "edrawings");
+
+        let mut prefixed = Vec::with_capacity(92 + package.len());
+        prefixed.extend_from_slice(b"[\x01\x00\x00\x00\xbe\r2008+ archive");
+        prefixed.extend_from_slice(&[0_u8; 68]);
+        prefixed.extend_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+        prefixed.extend_from_slice(&package);
+        assert_detected_as(&catalog, &prefixed, "edrawings");
+        assert_detected_as(&catalog, b";; HSF V20.90 \nZ", "edrawings");
     }
 
     /// A package whose leading member is a signed `.pvs` member resolves to

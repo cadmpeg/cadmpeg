@@ -5,6 +5,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
     SweepControls, SweepOrientation, SweepSection, Twist,
@@ -23,8 +24,8 @@ use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
 use super::picks::{named, text};
 use super::sizes::LENGTH;
-use super::{Out, Reader};
-use crate::classification::{classify, FeatureClass};
+use super::{sketch_chain, Out, Reader};
+use crate::classification::{classify, makes_curve, FeatureClass};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::lofts::MIN_SECTIONS;
@@ -217,6 +218,35 @@ pub(super) struct Profiles {
     pub(super) picked: Vec<(FeatureId, Option<String>, SketchId)>,
 }
 
+impl Reader<'_> {
+    /// The curves of the sketch `record` that are no construction, where they
+    /// make one chain, in the order of the chain.
+    fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
+        let sketch = self.sketch_of(record)?;
+        let (entities, curves): (Vec<_>, Vec<_>) = self
+            .context
+            .entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch && entity.construction != Some(true))
+            .filter_map(|entity| {
+                let curve = sketch_chain::curve(&entity.definition);
+                let point = curve.is_some_and(|curve| matches!(curve, PlanarCurve::Point(_)));
+                (!point).then_some((entity, curve))
+            })
+            .unzip();
+        let curves = curves.into_iter().collect::<Option<Vec<_>>>()?;
+        let (order, along) = sketch_chain::order(&curves)?;
+        if !along {
+            self.out.sweep_paths.push(self.feature.id.clone());
+        }
+        let picks = order.into_iter().map(|index| {
+            let entity = entities[index].id.clone();
+            Some(super::super::sketch::pick(PickTarget::SketchEntity(entity)))
+        });
+        Some(self.selection(named(picks)?))
+    }
+}
+
 pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let objects = &context.read.objects;
@@ -325,21 +355,13 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             None => reader.chain(path).map(Some),
         }
     });
-    // The path that the walk read, where it is a curve feature. A sketch can hold more than the
-    // path.
-    let curve = walked_path
-        .filter(|record| {
-            matches!(
-                classify(record),
-                Some(
-                    FeatureClass::Helix
-                        | FeatureClass::ProjectedCurve
-                        | FeatureClass::CompositeCurve
-                        | FeatureClass::EquationCurve
-                )
-            )
-        })
-        .and_then(|record| reader.chain(&record.id));
+    // The path that the walk read: a curve feature, or the one chain that the curves of a sketch
+    // make. Another sketch can hold more than the path.
+    let unsettled = walked_path.filter(|_| !matches!(path, Some(Some(_))));
+    let curve = unsettled
+        .filter(|record| makes_curve(record))
+        .and_then(|record| reader.chain(&record.id))
+        .or_else(|| reader.sketch_path(&unsettled?.id));
     let path = match (path, curve) {
         (Some(Some(path)), _) | (_, Some(path)) => Some(path),
         (Some(None), None) => None,

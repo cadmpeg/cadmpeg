@@ -439,7 +439,7 @@ pub(super) fn exact_occurrence_transfer(
             |index| u64::try_from(records.first_at_or_after(0, index)?).ok(),
             |index, guid| {
                 types
-                    .get(&u64::from(index))
+                    .get(u64::from(index))
                     .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(guid))
             },
         )
@@ -775,7 +775,7 @@ fn carrier_components(
 ) -> Vec<Option<u64>> {
     let is = |record: u32, guid: &str| {
         types
-            .get(&u64::from(record))
+            .get(u64::from(record))
             .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(guid))
     };
     if !is(
@@ -813,7 +813,7 @@ fn component_owner(
     collection: u64,
     scope_at: usize,
 ) -> Option<DesignPasteOwner> {
-    if collection == 0 || !types.get(&collection)?.0.eq_ignore_ascii_case(OWNER_TYPE) {
+    if collection == 0 || !types.get(collection)?.0.eq_ignore_ascii_case(OWNER_TYPE) {
         return None;
     }
     let collection_record_index = u32::try_from(collection).ok()?;
@@ -822,7 +822,7 @@ fn component_owner(
         return None;
     }
     let mut found = None;
-    for (&context, &(context_type, _)) in types {
+    for (context, (context_type, _)) in types {
         if !context_type.eq_ignore_ascii_case(CONTEXT_TYPE) {
             continue;
         }
@@ -905,7 +905,7 @@ fn cut_source_owner_component(
         };
         if source_collection == 0
             || !types
-                .get(&source_collection)
+                .get(source_collection)
                 .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(OWNER_TYPE))
         {
             continue;
@@ -955,7 +955,7 @@ fn cut_source_world_placement(
 ) -> Option<SketchPlacementMatrix> {
     use crate::layout::assembly_wide_operand_path_locator as wide;
     if !types
-        .get(&u64::from(index))?
+        .get(u64::from(index))?
         .0
         .eq_ignore_ascii_case("2E3AC990-483D-4A55-8662-C064B976A957")
     {
