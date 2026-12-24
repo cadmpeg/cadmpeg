@@ -3,9 +3,10 @@
 
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_utf16_bounded;
-use crate::bytes::typed_local_reference;
+use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::image::{embedded_image_asset, image_media_type};
+use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::metastream::next_indexed_record_offset;
@@ -14,34 +15,49 @@ use crate::ids;
 use crate::layout::design_decal_image_asset_record as decal_asset;
 use crate::layout::design_decal_image_name_prefix as decal_name;
 use crate::layout::design_decal_placement_prefix as decal_placement;
+use crate::layout::design_decal_placement_typed_prefix as decal_typed_placement;
 use crate::layout::design_decal_scope_extended_prefix as decal_extended_scope;
 use crate::loss::F3dLossCode;
 use crate::records::{
     decal::{
         DesignDecalAsset, DesignDecalImage, DesignDecalPlacement, DesignDecalPrefix,
-        DesignDecalScopeLayout,
+        DesignDecalScopeLayout, PLACEMENT_LAYOUTS,
     },
+    entity_header::SegmentType,
     feature::scope::DesignParameterScope,
 };
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::native::native_record_id;
+use std::collections::HashMap;
 
-const TYPED_ASSET_REFERENCE_TYPE: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
+/// The type of the Decal placement record.
+const PLACEMENT_TYPE: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
 const TYPED_TARGET_GROUP_REFERENCE_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const TYPED_ASSET_ENTITY_TYPE: &str = "878C70A7-15B8-4B0B-B1B7-C2A7A23CC45C";
+const TYPED_PLACEMENT_LEADING_TYPE: &str = "13412988-776E-4CBC-B8D9-C9F1A0061939";
+const TYPED_PLACEMENT_SECOND_TYPE: &str = "77102857-FEA3-4B85-8608-3AEF9C8ABF37";
+const TYPED_PLACEMENT_SCOPE_TYPE: &str = "1339A425-1AC9-4274-9311-7D61261B8B9E";
+const TYPED_PLACEMENT_LAST_TYPE: &str = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06573";
 
 /// Decode every structurally complete Decal image record.
 pub(crate) fn decode_decal_images(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
+    types: &[SegmentType],
 ) -> Result<Vec<DesignDecalImage>, CodecError> {
+    let mut class_types: HashMap<String, HashMap<u32, &SegmentType>> = HashMap::new();
     super::image::decode_scoped_images(
         scan,
         scopes,
         &crate::records::feature::scope::DesignFeatureKind::Decal,
-        parse_decal_image,
+        |bytes, stream, scope| {
+            let class_types = class_types
+                .entry(stream.to_owned())
+                .or_insert_with(|| stream_types_by_class_tag(types, stream));
+            parse_decal_image(bytes, stream, scope, class_types)
+        },
         |image| image.id.as_str(),
     )
 }
@@ -113,11 +129,28 @@ fn parse_decal_image(
     bytes: &[u8],
     stream: &str,
     scope: &DesignParameterScope,
+    class_types: &HashMap<u32, &SegmentType>,
 ) -> Result<Option<DesignDecalImage>, CodecError> {
     let Ok(scope_at) = usize::try_from(scope.byte_offset()) else {
         return Ok(None);
     };
-    parse_decal_image_frame(bytes, stream, scope.record_index, scope_at)
+    let mut image = parse_decal_image_frame(bytes, stream, scope.record_index, scope_at)?;
+    if let Some(placement) = image.as_mut().and_then(|image| image.placement.as_mut()) {
+        placement.type_version = placement_type_version(&placement.class_tag, class_types);
+    }
+    Ok(image)
+}
+
+/// The version of the placement-record type that `class_tag` names.
+fn placement_type_version(
+    class_tag: &str,
+    class_types: &HashMap<u32, &SegmentType>,
+) -> Option<u32> {
+    let row = class_types.get(&class_tag.parse().ok()?)?;
+    row.type_guid
+        .as_str()
+        .eq_ignore_ascii_case(PLACEMENT_TYPE)
+        .then_some(row.version)
 }
 
 fn decal_reference(bytes: &[u8], at: usize, typed: bool, type_guid: &str) -> Option<u32> {
@@ -183,7 +216,7 @@ fn parse_decal_scope_prefix(
             bytes,
             scope_at + layout.asset_reference(),
             layout.typed(),
-            TYPED_ASSET_REFERENCE_TYPE,
+            PLACEMENT_TYPE,
         )?,
         scope_code: *bytes.get(scope_at + layout.scope_code())?,
         target_group_record_index: decal_reference(
@@ -212,13 +245,13 @@ fn parse_decal_image_frame(
             if View::u32_le_at(bytes, asset_at + 7) != Some(prefix.asset_record_index) {
                 continue;
             }
-            if !prefix.layout.typed()
-                && decal_placement_prefix(bytes, asset_at, prefix.asset_record_index).is_some()
-            {
+            let typed = prefix.layout.typed();
+            if decal_placement_prefix(bytes, asset_at, prefix.asset_record_index, typed).is_some() {
                 placements.push(parse_decal_placement_record(
                     bytes,
                     asset_at,
                     prefix.asset_record_index,
+                    typed,
                 ));
             }
             let candidate = match parse_decal_asset_record(
@@ -258,15 +291,18 @@ fn parse_decal_image_frame(
     parsed.transpose()
 }
 
-/// Zero-run lengths between the two trailing references of a Decal placement record.
-const PLACEMENT_REFERENCE_SEPARATORS: [usize; 2] = [0, 1];
-
-/// Zero-run lengths between the second trailing reference and the normal.
-const PLACEMENT_NORMAL_GAPS: [usize; 2] = [4, 5];
+/// The magnitude above which a stored `(u, v)` pair marks a display-mesh vertex
+/// outside the decal.
+const PLACEMENT_OUTSIDE_PAIR: f32 = 1.0e6;
 
 /// The class tag of a record at `at` that carries the image-asset record index
 /// and the fixed prefix of a Decal placement record.
-fn decal_placement_prefix(bytes: &[u8], at: usize, asset_record_index: u32) -> Option<&str> {
+fn decal_placement_prefix(
+    bytes: &[u8],
+    at: usize,
+    asset_record_index: u32,
+    typed: bool,
+) -> Option<&str> {
     let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, at, 0..=2000, u8::is_ascii_graphic)?;
     if after_tag.checked_add(4)? != at.checked_add(decal_placement::ZERO_RUN_10)?
         || View::u32_le_at(bytes, after_tag)? != asset_record_index
@@ -275,8 +311,37 @@ fn decal_placement_prefix(bytes: &[u8], at: usize, asset_record_index: u32) -> O
     {
         return None;
     }
-    marked_record_reference(bytes, at + decal_placement::LEADING_REFERENCE)?;
+    decal_reference(
+        bytes,
+        at + decal_placement::LEADING_REFERENCE,
+        typed,
+        TYPED_PLACEMENT_LEADING_TYPE,
+    )?;
     Some(class_tag)
+}
+
+/// The `(u, v)` pairs of the vertices of each covered triangle. A triangle with
+/// a vertex outside the decal, or outside the pairs, has none.
+fn covered_triangles<'a>(
+    pairs: &'a [u8],
+    indices: &'a [u8],
+) -> impl Iterator<Item = Option<[[f32; 2]; 3]>> + 'a {
+    let corner = |index: usize| -> Option<[f32; 2]> {
+        let at = usize::try_from(View::u32_le_at(indices, index.checked_mul(4)?)?)
+            .ok()?
+            .checked_mul(8)?;
+        let pair = [
+            View::f32_le_at(pairs, at)?,
+            View::f32_le_at(pairs, at.checked_add(4)?)?,
+        ];
+        pair.iter()
+            .all(|value| value.abs() <= PLACEMENT_OUTSIDE_PAIR)
+            .then_some(pair)
+    };
+    (0..indices.len().div_ceil(12)).map(move |triangle| {
+        let first = triangle * 3;
+        Some([corner(first)?, corner(first + 1)?, corner(first + 2)?])
+    })
 }
 
 /// The placement frame of the record at `at` and the offset of the record that follows it.
@@ -284,17 +349,32 @@ fn parse_decal_placement_record(
     bytes: &[u8],
     at: usize,
     asset_record_index: u32,
+    typed: bool,
 ) -> Option<(DesignDecalPlacement, usize)> {
-    let class_tag = decal_placement_prefix(bytes, at, asset_record_index)?;
+    let class_tag = decal_placement_prefix(bytes, at, asset_record_index, typed)?;
+    let (vertex_count_at, prefix_len, reference_len) = if typed {
+        (
+            decal_typed_placement::VERTEX_COUNT,
+            decal_typed_placement::LEN,
+            TYPED_LOCAL_REFERENCE_LEN,
+        )
+    } else {
+        (
+            decal_placement::VERTEX_COUNT,
+            decal_placement::LEN,
+            MARKED_REFERENCE_LEN,
+        )
+    };
     let byte_offset = u64::try_from(at).ok()?;
-    let vertex_count = View::u32_le_at(bytes, at + decal_placement::VERTEX_COUNT)?;
-    let pairs_at = at.checked_add(decal_placement::LEN)?;
+    let vertex_count = View::u32_le_at(bytes, at + vertex_count_at)?;
+    let pairs_at = at.checked_add(prefix_len)?;
     let pairs = bounded_len(
         u64::from(vertex_count),
         8,
         bytes.len().checked_sub(pairs_at)?,
     )?;
     let mut cursor = pairs_at.checked_add(pairs.checked_mul(8)?)?;
+    let pairs = bytes.get(pairs_at..cursor)?;
     let ordinal = View::u32_le_at(bytes, cursor)?;
     cursor += 4;
     let axis = |at: usize| -> Option<[f64; 3]> {
@@ -313,18 +393,22 @@ fn parse_decal_placement_record(
     cursor += 24;
     let flag_bytes: [u8; 3] = bytes.get(cursor..cursor + 3)?.try_into().ok()?;
     cursor += 3;
-    marked_record_reference(bytes, cursor)?;
-    cursor += MARKED_REFERENCE_LEN;
+    decal_reference(bytes, cursor, typed, TYPED_PLACEMENT_SECOND_TYPE)?;
+    cursor += reference_len;
     if !View::f64_le_at(bytes, cursor)?.is_finite()
         || !View::f64_le_at(bytes, cursor + 8)?.is_finite()
-        || bytes.get(cursor + 16) != Some(&0)
-        || !View::f32_le_at(bytes, cursor + 17)?.is_finite()
     {
         return None;
     }
-    cursor += 21;
-    marked_record_reference(bytes, cursor)?;
-    cursor += MARKED_REFERENCE_LEN;
+    cursor += 16;
+    let after_zeros = |at: usize, count: u8| {
+        let end = at.checked_add(usize::from(count))?;
+        bytes
+            .get(at..end)?
+            .iter()
+            .all(|byte| *byte == 0)
+            .then_some(end)
+    };
     let vector = |at: usize| -> Option<[f64; 3]> {
         let mut vector = [0.0; 3];
         for (lane, value) in vector.iter_mut().enumerate() {
@@ -335,22 +419,17 @@ fn parse_decal_placement_record(
         }
         Some(vector)
     };
-    let mut frames = PLACEMENT_REFERENCE_SEPARATORS
-        .into_iter()
-        .flat_map(|separator| PLACEMENT_NORMAL_GAPS.map(|gap| (separator, gap)))
-        .filter_map(|(separator, gap)| {
-            let reference_at = cursor.checked_add(separator)?;
-            let gap_at = reference_at.checked_add(MARKED_REFERENCE_LEN)?;
-            let normal_at = gap_at.checked_add(gap)?;
-            marked_record_reference(bytes, reference_at)?;
-            if bytes
-                .get(cursor..reference_at)?
-                .iter()
-                .any(|byte| *byte != 0)
-                || bytes.get(gap_at..normal_at)?.iter().any(|byte| *byte != 0)
-            {
+    let mut frames = PLACEMENT_LAYOUTS.into_iter().filter_map(
+        |[scalar_separator, reference_separator, normal_gap]| {
+            let scalar_at = after_zeros(cursor, scalar_separator)?;
+            if !View::f32_le_at(bytes, scalar_at)?.is_finite() {
                 return None;
             }
+            let scope_at = scalar_at.checked_add(4)?;
+            decal_reference(bytes, scope_at, typed, TYPED_PLACEMENT_SCOPE_TYPE)?;
+            let last_at = after_zeros(scope_at.checked_add(reference_len)?, reference_separator)?;
+            decal_reference(bytes, last_at, typed, TYPED_PLACEMENT_LAST_TYPE)?;
+            let normal_at = after_zeros(last_at.checked_add(reference_len)?, normal_gap)?;
             let normal = vector(normal_at)?;
             let origin = vector(normal_at + 24)?;
             let (image_name, after_name) = lp_utf16_bounded(bytes, normal_at + 48, 1..=1024)?;
@@ -367,28 +446,31 @@ fn parse_decal_placement_record(
             {
                 return None;
             }
-            Some((
-                DesignDecalPlacement {
-                    byte_offset,
-                    class_tag: class_tag.to_owned(),
-                    vertex_count,
-                    ordinal,
-                    u_axis,
-                    v_axis,
-                    flag_bytes: flag_bytes.into(),
-                    reference_separator: u8::try_from(separator).ok()?,
-                    normal_gap: u8::try_from(gap).ok()?,
-                    normal,
-                    origin,
-                    image_name,
-                    triangle_index_count,
-                },
-                end,
-            ))
-            .filter(|(placement, _)| placement.admit(u64::MAX).is_ok())
-        });
-    let frame = frames.next()?;
-    frames.next().is_none().then_some(frame)
+            let mut placement = DesignDecalPlacement {
+                byte_offset,
+                class_tag: class_tag.to_owned(),
+                type_version: None,
+                vertex_count,
+                ordinal,
+                u_axis,
+                v_axis,
+                flag_bytes: flag_bytes.into(),
+                scalar_separator,
+                reference_separator,
+                normal_gap,
+                normal,
+                origin,
+                image_name,
+                triangle_index_count,
+                outward_normal: false,
+            };
+            placement.admit(u64::MAX).ok()?;
+            placement.outward_normal =
+                placement.turns_about_normal(covered_triangles(pairs, bytes.get(indices_at..end)?));
+            Some((placement, end))
+        },
+    );
+    frames.next()
 }
 
 fn parse_decal_asset_record(
@@ -456,7 +538,8 @@ fn parse_decal_asset_record(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::parse_decal_image_frame;
-    use crate::records::decal::{DesignDecalImage, DesignDecalScopeLayout};
+    use crate::records::decal::{DesignDecalImage, DesignDecalScopeLayout, PLACEMENT_LAYOUTS};
+    use crate::records::entity_header::SegmentType;
     use crate::records::feature::scope::DesignParameterScope;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::assets::{Asset, AssetContent};
@@ -532,11 +615,17 @@ pub(crate) mod tests {
 
     /// A placement record with record index 17 for a 200 by 100 pixel image
     /// centred at (1, 2, 0) with U = (0.5, 0, 0) and V = (0, -0.5, 0).
-    fn placement_record(mirror: u8, separator: usize, gap: usize) -> Vec<u8> {
+    fn placement_record(typed: bool, mirror: u8, layout: [u8; 3]) -> Vec<u8> {
+        let [scalar, separator, gap] = layout.map(usize::from);
         let mut bytes = Vec::new();
         header(&mut bytes, *b"267", 17);
         bytes.extend_from_slice(&[0; 10]);
-        reference(&mut bytes, false, 15, "");
+        reference(
+            &mut bytes,
+            typed,
+            15,
+            "13412988-776E-4CBC-B8D9-C9F1A0061939",
+        );
         bytes.extend_from_slice(&3u32.to_le_bytes());
         for pair in [[0.25f32, 0.75], [3.0e7, -6.0e7], [0.5, 0.5]] {
             for value in pair {
@@ -548,14 +637,29 @@ pub(crate) mod tests {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&[1, mirror, 0]);
-        reference(&mut bytes, false, 19, "");
+        reference(
+            &mut bytes,
+            typed,
+            19,
+            "77102857-FEA3-4B85-8608-3AEF9C8ABF37",
+        );
         bytes.extend_from_slice(&0.0f64.to_le_bytes());
         bytes.extend_from_slice(&0.0f64.to_le_bytes());
-        bytes.push(0);
+        bytes.extend(std::iter::repeat_n(0, scalar));
         bytes.extend_from_slice(&1.0f32.to_le_bytes());
-        reference(&mut bytes, false, 21, "");
+        reference(
+            &mut bytes,
+            typed,
+            21,
+            "1339A425-1AC9-4274-9311-7D61261B8B9E",
+        );
         bytes.extend(std::iter::repeat_n(0, separator));
-        reference(&mut bytes, false, 18, "");
+        reference(
+            &mut bytes,
+            typed,
+            18,
+            "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06573",
+        );
         bytes.extend(std::iter::repeat_n(0, gap));
         for value in [0.0f64, 0.0, -1.0, 1.0, 2.0, 0.0] {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -572,23 +676,110 @@ pub(crate) mod tests {
     }
 
     fn placed_image(scope_code: u8, placement: &[u8]) -> Option<DesignDecalImage> {
-        let (frame, scope_at) = fixture(DesignDecalScopeLayout::Compact, scope_code);
+        placed_image_in(DesignDecalScopeLayout::Compact, scope_code, placement)
+    }
+
+    fn placed_image_in(
+        layout: DesignDecalScopeLayout,
+        scope_code: u8,
+        placement: &[u8],
+    ) -> Option<DesignDecalImage> {
+        let (frame, scope_at) = fixture(layout, scope_code);
         let mut bytes = placement.to_vec();
         bytes.extend_from_slice(&frame);
         parse_decal_image_frame(&bytes, STREAM, 23, placement.len() + scope_at).unwrap()
     }
 
     #[test]
+    fn the_type_table_gives_the_version_of_the_placement_record() {
+        const PLACEMENT: &str = "9a9b75af-d286-4548-9301-28910e24ea20";
+        const OTHER: &str = "13412988-776E-4CBC-B8D9-C9F1A0061939";
+        for (guid, version, read) in [
+            (PLACEMENT, 7, Some(7)),
+            (PLACEMENT, 5, Some(5)),
+            (OTHER, 7, None),
+        ] {
+            let row = SegmentType::try_new(
+                "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
+                crate::design::test_support::design_type(guid, None, version, "Fusion", vec![50]),
+            )
+            .unwrap();
+            let types = std::collections::HashMap::from([(267, &row)]);
+            assert_eq!(super::placement_type_version("267", &types), read);
+            assert_eq!(super::placement_type_version("268", &types), None);
+        }
+    }
+
+    #[test]
+    fn a_decoded_decal_takes_the_type_version_of_its_placement_record() {
+        const BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+        const PLACEMENT: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
+        const OTHER: &str = "13412988-776E-4CBC-B8D9-C9F1A0061939";
+        let (mut bulk, scope_at) = fixture(DesignDecalScopeLayout::Compact, 0x01);
+        bulk.rotate_left(scope_at);
+        let placement_at = bulk.len() - scope_at;
+        let mut placement = placement_record(false, 0, [1, 1, 4]);
+        placement[4..7].copy_from_slice(b"256");
+        bulk.splice(placement_at..placement_at, placement);
+        header(&mut bulk, *b"303", 24);
+        let mut scope = scope();
+        scope.id = format!("{}:scope#23", crate::ids::native_scope(BULK));
+        for (guid, version, read) in [
+            (PLACEMENT, 7, Some(7)),
+            (PLACEMENT, 5, Some(5)),
+            (OTHER, 7, None),
+        ] {
+            let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+                &[(guid, "", version, "Fusion", &[17])],
+                &[(17, u64::try_from(placement_at).unwrap())],
+            );
+            let archive = crate::test_support::zip_fixture::manifest_archive(&[
+                ("FusionAssetName[Active]/Design1/MetaStream.dat", &meta),
+                (BULK, &bulk),
+            ]);
+            let images = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+                let types = crate::design::decode::meta::decode_types(scan).unwrap();
+                super::decode_decal_images(scan, std::slice::from_ref(&scope), &types).unwrap()
+            });
+            let [image] = images.as_slice() else {
+                panic!("one Decal image")
+            };
+            assert_eq!(image.placement.as_ref().unwrap().type_version, read);
+            assert_eq!(image.placement_layout_is_assumed(), read != Some(7));
+        }
+    }
+
+    #[test]
+    fn only_type_version_seven_states_the_placement_layout() {
+        let record = placement_record(false, 0, [1, 1, 4]);
+        let mut image = placed_image(0x01, &record).expect("Decal image");
+        for version in [None, Some(5), Some(6), Some(7), Some(8)] {
+            image.placement.as_mut().unwrap().type_version = version;
+            assert_eq!(image.placement_layout_is_assumed(), version != Some(7));
+        }
+    }
+
+    #[test]
     fn decal_placement_record_states_the_frame_for_every_scope_code() {
-        for (separator, gap) in [(1u8, 4u8), (1, 5), (0, 4), (0, 5)] {
+        for (scope_layout, layout) in DesignDecalScopeLayout::ALL
+            .into_iter()
+            .flat_map(|scope| PLACEMENT_LAYOUTS.map(|layout| (scope, layout)))
+        {
             for mirror in [0, 1, 2] {
                 for scope_code in [0x00, 0x01, 0x60, 0xE2] {
-                    let image = placed_image(
+                    let mut image = placed_image_in(
+                        scope_layout,
                         scope_code,
-                        &placement_record(mirror, usize::from(separator), usize::from(gap)),
+                        &placement_record(scope_layout.typed(), mirror, layout),
                     )
                     .expect("Decal image with a placement record");
                     assert_eq!(image.scope_code, scope_code);
+                    image.placement.as_mut().unwrap().type_version = Some(7);
+                    assert_eq!(
+                        image.placement_layout_is_assumed(),
+                        scope_layout.typed() || layout != [1, 1, 4],
+                        "{scope_layout:?} {layout:?}"
+                    );
                     let placement = image.placement.expect("placement frame");
                     assert_eq!(placement.byte_offset, 0);
                     assert_eq!(placement.class_tag, "267");
@@ -598,10 +789,13 @@ pub(crate) mod tests {
                     assert_eq!(placement.v_axis, [0.0, -0.5, 0.0]);
                     assert_eq!(placement.flag_bytes, [1, mirror, 0]);
                     assert_eq!(
-                        (placement.reference_separator, placement.normal_gap),
-                        (separator, gap)
+                        [
+                            placement.scalar_separator,
+                            placement.reference_separator,
+                            placement.normal_gap
+                        ],
+                        layout
                     );
-                    assert_eq!(placement.has_stated_layout(), (separator, gap) == (1, 4));
                     assert_eq!(placement.normal, [0.0, 0.0, -1.0]);
                     assert_eq!(placement.origin, [1.0, 2.0, 0.0]);
                     assert_eq!(placement.image_name, "mark");
@@ -611,9 +805,80 @@ pub(crate) mod tests {
         }
     }
 
+    /// With the scope index 257, the bytes from the f32 value `1.0` also read as a
+    /// zero byte, an f32 value that ends with the marker of the reference, and a
+    /// reference to record 1.
+    #[test]
+    fn a_placement_record_that_two_layouts_close_keeps_its_one_frame() {
+        let mut placement = placement_record(false, 0, [0, 1, 4]);
+        let scope_at = 36 + 3 * 8 + 4 + 24 + 3 + 11 + 16 + 4;
+        assert_eq!(placement[scope_at..scope_at + 5], [1, 21, 0, 0, 0]);
+        placement[scope_at + 1..scope_at + 3].fill(1);
+        let image = placed_image(0x01, &placement).expect("Decal image");
+        assert!(image.placement_layout_is_assumed());
+        let placement = image.placement.expect("placement frame");
+        assert_eq!(
+            [
+                placement.scalar_separator,
+                placement.reference_separator,
+                placement.normal_gap
+            ],
+            [0, 1, 4]
+        );
+        assert_eq!(placement.origin, [1.0, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn typed_decal_placement_record_requires_its_reference_type_guids() {
+        let base = placement_record(true, 0, [0, 0, 4]);
+        for guid in [
+            "13412988-776E-4CBC-B8D9-C9F1A0061939",
+            "77102857-FEA3-4B85-8608-3AEF9C8ABF37",
+            "1339A425-1AC9-4274-9311-7D61261B8B9E",
+            "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06573",
+        ] {
+            let at = base
+                .windows(guid.len())
+                .position(|window| window == guid.as_bytes())
+                .expect(guid);
+            let mut placement = base.clone();
+            placement[at] = b'0';
+            let image =
+                placed_image_in(DesignDecalScopeLayout::TypedCompact, 0x01, &placement).unwrap();
+            assert_eq!(image.placement, None, "{guid}");
+        }
+    }
+
+    /// The first and the last vertex of the triangle are (0.25, 0.75) and
+    /// (0.5, 0.5).
+    #[test]
+    fn the_turn_of_the_covered_triangles_proves_the_outward_normal() {
+        let base = placement_record(false, 0, [1, 1, 4]);
+        let second_pair = 36 + 8;
+        let first_index = base.len() - 3 * 4;
+        let outward = |pair: [f32; 2], index: u32| {
+            let mut record = base.clone();
+            for (at, value) in [second_pair, second_pair + 4].into_iter().zip(pair) {
+                record[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            record[first_index..first_index + 4].copy_from_slice(&index.to_le_bytes());
+            let image = placed_image(0x01, &record).unwrap();
+            image.placement.expect("placement frame").outward_normal
+        };
+        assert!(outward([0.25, 0.25], 0));
+        for (name, pair, index) in [
+            ("clockwise triangle", [0.75, 0.75], 0),
+            ("triangle without an area", [0.0, 1.0], 0),
+            ("vertex outside the decal", [3.0e7, -6.0e7], 0),
+            ("index past the vertices", [0.25, 0.25], 3),
+        ] {
+            assert!(!outward(pair, index), "{name}");
+        }
+    }
+
     #[test]
     fn decal_placement_record_refuses_deviations_and_keeps_the_image() {
-        let base = placement_record(0, 1, 4);
+        let base = placement_record(false, 0, [1, 1, 4]);
         let flags_at = 36 + 3 * 8 + 4 + 24;
         let normal_at = flags_at + 3 + 11 + 21 + 11 + 1 + 11 + 4;
         let mut cases = Vec::new();
@@ -629,14 +894,23 @@ pub(crate) mod tests {
         let mut indices = base.clone();
         indices.extend_from_slice(&[0; 4]);
         cases.push(("index run short of the image-asset record", indices));
-        cases.push(("gap of three bytes", placement_record(0, 0, 3)));
-        cases.push(("gap of six bytes", placement_record(0, 0, 6)));
-        cases.push(("separator of two bytes", placement_record(0, 2, 4)));
+        cases.push(("gap of three bytes", placement_record(false, 0, [1, 0, 3])));
+        cases.push(("gap of six bytes", placement_record(false, 0, [1, 0, 6])));
+        for separator in [0, 1] {
+            cases.push((
+                "gap of five bytes and no zero byte before the f32 value",
+                placement_record(false, 0, [0, separator, 5]),
+            ));
+        }
+        cases.push((
+            "separator of two bytes",
+            placement_record(false, 0, [1, 2, 4]),
+        ));
         let mut twice = base.clone();
         twice.extend_from_slice(&base);
         cases.push(("two placement records", twice));
         let mut unreadable_second = base.clone();
-        unreadable_second.extend_from_slice(&placement_record(0, 2, 4));
+        unreadable_second.extend_from_slice(&placement_record(false, 0, [1, 2, 4]));
         cases.push((
             "readable record before an unreadable one",
             unreadable_second,
@@ -669,7 +943,7 @@ pub(crate) mod tests {
     #[test]
     fn decal_with_a_placement_record_keeps_its_asset_and_source_fields() {
         for scope_code in [0x01, 0x60] {
-            let image = placed_image(scope_code, &placement_record(0, 1, 4)).unwrap();
+            let image = placed_image(scope_code, &placement_record(false, 0, [1, 1, 4])).unwrap();
             let (assets, losses) = project(&archive(true), &image);
             assert_eq!(assets.len(), 1);
             assert_eq!(assets[0].id, crate::ids::neutral_asset_id(ENTRY));
@@ -680,15 +954,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn typed_decal_keeps_its_image_without_a_decoded_placement() {
-        let (frame, scope_at) = fixture(DesignDecalScopeLayout::TypedCompact, 0x01);
-        let placement = placement_record(0, 1, 4);
-        let mut bytes = placement.clone();
-        bytes.extend_from_slice(&frame);
-        let image = parse_decal_image_frame(&bytes, STREAM, 23, placement.len() + scope_at)
-            .unwrap()
-            .expect("typed Decal image");
-        assert_eq!(image.placement, None);
+    fn decal_keeps_its_image_beside_a_placement_record_of_the_other_reference_form() {
+        for (layout, placement) in [
+            (
+                DesignDecalScopeLayout::TypedCompact,
+                placement_record(false, 0, [1, 1, 4]),
+            ),
+            (
+                DesignDecalScopeLayout::Compact,
+                placement_record(true, 0, [0, 0, 4]),
+            ),
+        ] {
+            let image = placed_image_in(layout, 0x01, &placement).expect("Decal image");
+            assert_eq!(image.placement, None, "{layout:?}");
+        }
     }
 
     fn image(layout: DesignDecalScopeLayout, scope_code: u8) -> DesignDecalImage {
@@ -850,7 +1129,7 @@ pub(crate) mod tests {
             .unwrap();
         let (bytes, at) = fixture(DesignDecalScopeLayout::Compact, 0x60);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(entry, stored).unwrap();
         zip.write_all(&bytes[at..at + 44]).unwrap();

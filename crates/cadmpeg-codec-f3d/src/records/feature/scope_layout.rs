@@ -97,8 +97,17 @@ pub(crate) fn named_reciprocal_hole_previous_history_offset(
     label_bytes.checked_add(relative)
 }
 
+/// The bytes that a typed reference adds to a tail in place of the null
+/// reference slot that ends it.
+pub(crate) const TYPED_CLOSING_REFERENCE_EXTRA: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 1;
+
+/// The tail offset of the preceding history-state identity in a typed tail.
+/// The closing reference of a `Base Feature` tail names the paste object that
+/// owns the scope.
 pub(crate) fn typed_scope_previous_history_offset(kind: &str, tail_length: usize) -> Option<usize> {
-    if tail_length == typed_tail::LEN {
+    if tail_length == typed_tail::LEN
+        || kind == "Base Feature" && tail_length == typed_tail::LEN + TYPED_CLOSING_REFERENCE_EXTRA
+    {
         Some(typed_tail::PREVIOUS_HISTORY_STATE_ID)
     } else if kind == "Assemble"
         && tail_length == typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN
@@ -132,6 +141,19 @@ pub(crate) fn fixed_tail_previous_history_offset(
         (_, 77 | 78) => Some(31),
         (_, 87 | 88) if second_tail_reference => Some(41),
         (_, 87) => Some(31),
+        _ => None,
+    }
+}
+
+/// The offset of the preceding history-state identity in a plain tail with a
+/// custom label, where the tail is `unlabeled` bytes long without the code
+/// units of the label. The offset also omits them. The tail stores no
+/// associated and no closing reference.
+pub(crate) fn labeled_tail_previous_history_offset(unlabeled: usize) -> Option<usize> {
+    match unlabeled {
+        72 | 76 => Some(30),
+        77 | 78 => Some(31),
+        87 | 88 => Some(41),
         _ => None,
     }
 }

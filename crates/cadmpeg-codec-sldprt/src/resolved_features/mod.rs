@@ -112,9 +112,13 @@ pub(crate) mod hops;
 
 pub(crate) mod lane_cache;
 
+mod lane_objects;
+
 pub(crate) mod lofts;
 
 pub(crate) mod markers;
+
+mod measure;
 
 pub(crate) mod names;
 
@@ -138,6 +142,8 @@ pub(crate) mod relation_geometry;
 mod relation_loci;
 
 mod relation_records;
+
+mod roster;
 
 pub(crate) mod relation_table;
 

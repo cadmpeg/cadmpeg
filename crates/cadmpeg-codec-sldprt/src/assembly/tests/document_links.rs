@@ -181,11 +181,7 @@ fn a_mirrored_subassembly_keeps_its_link_and_its_child_occurrences() {
         reference("7", "8", IDENTITY)
     );
     let projection = project_of(&reference("4", "5", mirrored), &models);
-    assert!(!placed(&projection, "sldprt:assembly:occurrence#4"));
-    assert!(projection
-        .occurrences()
-        .iter()
-        .all(|occurrence| occurrence.prototype.as_str() != "sldprt:assembly:model#5"));
+    assert!(placed(&projection, "sldprt:assembly:occurrence#4"));
     assert_eq!(
         owned(&projection, "sldprt:assembly:model#5"),
         ["sldprt:assembly:occurrence#7"]

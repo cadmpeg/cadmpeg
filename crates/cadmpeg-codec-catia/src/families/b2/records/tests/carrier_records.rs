@@ -5,12 +5,14 @@
 
 const NEAR_ZERO_ARC_SPAN: f64 = 1e-10;
 
+use cadmpeg_ir::math::Point3;
+
 use super::{
     a5_surface_stream, b2_circle_stream, b2_cone_stream, b2_construction_use_stream,
     b2_cylinder_stream, b2_edge_parameter_stream, b2_edge_parameter_stream_for,
-    b2_implicit_axis_cylinder_stream, b2_nurbs_curve_stream, b2_offset_support_stream,
-    b2_range_origin_cylinder_stream, b3_cylinder_stream, b3_offset_support_stream, finite,
-    finite_vector, increasing, parsed_b2_nurbs_curves, SolvedSurfaceGeometry, SurfaceGeometry,
+    b2_implicit_axis_cylinder_stream, b2_offset_support_stream, b2_range_origin_cylinder_stream,
+    b3_cylinder_stream, b3_offset_support_stream, finite, finite_vector, increasing,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
 
 #[test]
@@ -336,9 +338,9 @@ fn b2_cylinder_parser_resolves_and_validates_partial_range_origin() {
 fn b2_cone_parser_reads_orthonormal_slant_chart() {
     let cones = crate::families::b2::records::b2_cones(&b2_cone_stream());
     assert_eq!(cones.len(), 1);
-    assert_eq!(<[f64; 3]>::from(cones[0].apex.get()), [1.0, 2.0, 3.0]);
+    assert_eq!(<[f64; 3]>::from(cones[0].origin.get()), [1.0, 2.0, 3.0]);
     assert_eq!(cones[0].frame.axis().get(), [0.0, 0.0, 1.0]);
-    assert_eq!(cones[0].half_angle.get(), 0.25);
+    assert_eq!(cones[0].radial_angle.get(), 0.25);
     assert_eq!(cones[0].reference_radius, finite(4.0));
     assert_eq!(
         cones[0].angular_range,
@@ -365,6 +367,7 @@ fn b2_cone_parser_reads_orthonormal_slant_chart() {
 #[test]
 fn b2_cone_parser_accepts_and_canonicalizes_an_apex_origin() {
     let mut stream = b2_cone_stream();
+    stream[109..117].copy_from_slice(&0.0_f64.to_le_bytes());
     stream[133..141].copy_from_slice(&(-5e-13f64).to_le_bytes());
     let cones = crate::families::b2::records::b2_cones(&stream);
     assert_eq!(cones.len(), 1);
@@ -374,12 +377,38 @@ fn b2_cone_parser_accepts_and_canonicalizes_an_apex_origin() {
     assert!(crate::families::b2::records::b2_cones(&stream).is_empty());
 }
 
+/// The slant coordinate runs along the rulings from the circle of the reference
+/// radius, in each handedness of the stored frame. The neutral surface and the
+/// native chart give one point.
 #[test]
-fn b2_cone_parser_rejects_a_left_handed_or_nonfinite_payload() {
-    let mut stream = b2_cone_stream();
-    stream[93..101].copy_from_slice(&(-1.0f64).to_le_bytes());
-    assert!(crate::families::b2::records::b2_cones(&stream).is_empty());
+fn a_cone_starts_at_the_circle_of_its_reference_radius() {
+    let right_handed = b2_cone_stream();
+    let mut left_handed = b2_cone_stream();
+    left_handed[61..69].copy_from_slice(&(-1.0f64).to_le_bytes());
+    for (stream, turn) in [(right_handed, 1.0), (left_handed, -1.0)] {
+        let [cone] = crate::families::b2::records::b2_cones(&stream)
+            .try_into()
+            .expect("one cone");
+        let (azimuth, slant) = (0.75, 5.0);
+        let radius = 4.0 + slant * 0.25_f64.cos();
+        let expected = Point3::new(
+            1.0 + radius * f64::cos(azimuth),
+            2.0 + radius * f64::sin(azimuth) * turn,
+            3.0 + slant * 0.25_f64.sin(),
+        );
+        let native = crate::families::b2::records::b2_cone_point(&cone, [3.0 * azimuth, slant])
+            .expect("a point of the native chart");
+        assert!(native.distance(expected) < 1.0e-12, "{native:?}");
+        let height = (slant - 2.0) * cone.axial_per_slant();
+        let on_surface =
+            cone.surface.radius().get() + height * cone.surface.half_angle().get().tan();
+        assert!((on_surface - radius).abs() < 1.0e-12, "{on_surface}");
+        assert_eq!(cone.azimuth_sense(), turn);
+    }
+}
 
+#[test]
+fn b2_cone_parser_rejects_a_nonfinite_payload() {
     let mut stream = b2_cone_stream();
     stream[157..165].copy_from_slice(&f64::NAN.to_le_bytes());
     assert!(crate::families::b2::records::b2_cones(&stream).is_empty());
@@ -461,54 +490,6 @@ fn b2_offset_support_parser_ignores_other_construction_kinds() {
     record[17] = 0x19;
 
     assert!(crate::families::b2::records::b2_offset_supports(&record).is_empty());
-}
-
-#[test]
-fn b2_nurbs_curve_parser_preserves_asymmetric_weights_in_source_order() {
-    let curves = parsed_b2_nurbs_curves(&b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]));
-    let [curve] = curves.as_slice() else {
-        panic!("one rational curve");
-    };
-    assert_eq!(curve.geometry.degree(), 3);
-    assert_eq!(curve.geometry.control_points().len(), 4);
-    let weights = curve.geometry.pole_rows().weights();
-    assert_eq!(weights, Some(vec![1.0, 0.72, 1.31, 0.93]));
-    assert_eq!(curve.geometry.knots().len(), 8);
-    assert_eq!(curve.geometry.knots()[..4], [0.0; 4]);
-    assert_eq!(curve.geometry.knots()[4..], [41.693_759_535_8; 4]);
-}
-
-#[test]
-fn b2_nurbs_curve_parser_rejects_broken_frame_invariants() {
-    let valid = b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]);
-    for offset in [6, 7, 8, 16, 24, 153, 154, 155, 163, 171, 179, 187, 188] {
-        let mut broken = valid.clone();
-        broken[offset] ^= 1;
-        assert!(
-            parsed_b2_nurbs_curves(&broken).is_empty(),
-            "offset {offset}"
-        );
-    }
-    let mut nonpositive_weight = valid;
-    nonpositive_weight[5 + 3 + 16 + 1 + 4 * 24..5 + 3 + 16 + 1 + 4 * 24 + 8]
-        .copy_from_slice(&0.0f64.to_le_bytes());
-    assert!(parsed_b2_nurbs_curves(&nonpositive_weight).is_empty());
-}
-
-#[test]
-fn b2_nurbs_curve_parser_rejects_nonfinite_knots_poles_and_weights() {
-    let mut nonfinite_knot = b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]);
-    nonfinite_knot[8..16].copy_from_slice(&f64::NAN.to_le_bytes());
-    nonfinite_knot[155..163].copy_from_slice(&f64::NAN.to_le_bytes());
-    assert!(parsed_b2_nurbs_curves(&nonfinite_knot).is_empty());
-
-    let mut nonfinite_pole = b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]);
-    nonfinite_pole[25..33].copy_from_slice(&f64::NAN.to_le_bytes());
-    assert!(parsed_b2_nurbs_curves(&nonfinite_pole).is_empty());
-
-    let mut infinite_weight = b2_nurbs_curve_stream([1.0, 0.72, 1.31, 0.93]);
-    infinite_weight[121..129].copy_from_slice(&f64::INFINITY.to_le_bytes());
-    assert!(parsed_b2_nurbs_curves(&infinite_weight).is_empty());
 }
 
 #[test]

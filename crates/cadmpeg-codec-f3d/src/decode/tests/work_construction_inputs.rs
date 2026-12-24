@@ -61,6 +61,7 @@ fn tag(token: &str, face: i64) -> PersistentSubentityTag {
         selector: 1,
         token: cadmpeg_core::text::NonBlankString::new(token.to_owned()).unwrap(),
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![301],
         ordinal: 0,
     }
@@ -123,7 +124,7 @@ fn a_work_point_vertex_input_resolves_the_vertex_its_persistent_names_select() {
     let mut scopes = vec![extrude, work_point];
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(BULK, stored).unwrap();
     zip.write_all(&bytes).unwrap();

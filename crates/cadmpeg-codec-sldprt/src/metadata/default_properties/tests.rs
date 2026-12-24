@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::metadata::saved_properties::tests::{i4_value, user_stream, UTF8};
 use crate::metadata::tests::appended;
 use crate::test_support::container::outer_header;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 
 fn xml(records: &str) -> String {
     format!(
@@ -147,169 +149,12 @@ fn xml_typed_children_must_be_single_and_in_the_value_namespace() {
     }
 }
 #[test]
-fn property_xml_respects_retained_byte_limits() {
-    let source = xml(r#"<property pid="2" name="Alias"><v:lpstr>value</v:lpstr></property>"#);
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 1;
-    let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Design);
-    assert!(matches!(
-        xml::table(&ctx, source.as_bytes()),
-        Err(CodecError::ResourceLimit(_))
-    ));
-}
-fn padded(mut bytes: Vec<u8>) -> Vec<u8> {
-    while !bytes.len().is_multiple_of(4) {
-        bytes.push(0);
-    }
-    bytes
-}
-fn typed_i4(value: i32) -> Vec<u8> {
-    let mut out = vec![3, 0, 0, 0];
-    out.extend(value.to_le_bytes());
-    out
-}
-fn typed_string(text: &str, codepage: u16) -> Vec<u8> {
-    let mut raw = if codepage == 1200 {
-        text.encode_utf16()
-            .chain([0])
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>()
-    } else {
-        let mut b = text.as_bytes().to_vec();
-        b.push(0);
-        b
-    };
-    let count = raw.len() / if codepage == 1200 { 2 } else { 1 };
-    let mut out = vec![30, 0, 0, 0];
-    out.extend(u32::try_from(count).unwrap().to_le_bytes());
-    out.append(&mut raw);
-    padded(out)
-}
-fn legacy(codepage: u16, values: &[(u32, Vec<u8>)], aliases: &[(u32, &str)]) -> Vec<u8> {
-    let mut dictionary = Vec::new();
-    dictionary.extend(u32::try_from(aliases.len()).unwrap().to_le_bytes());
-    for (pid, name) in aliases {
-        let raw = if codepage == 1200 {
-            name.encode_utf16()
-                .chain([0])
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>()
-        } else {
-            let mut b = name.as_bytes().to_vec();
-            b.push(0);
-            b
-        };
-        dictionary.extend(pid.to_le_bytes());
-        dictionary.extend(
-            u32::try_from(raw.len() / if codepage == 1200 { 2 } else { 1 })
-                .unwrap()
-                .to_le_bytes(),
-        );
-        dictionary.extend(raw);
-        if codepage == 1200 {
-            dictionary = padded(dictionary);
-        }
-    }
-    dictionary = padded(dictionary);
-    let mut cp = vec![2, 0, 0, 0];
-    cp.extend(codepage.to_le_bytes());
-    cp.extend([0, 0]);
-    let mut entries = vec![(1, cp)];
-    entries.extend_from_slice(values);
-    entries.push((0, dictionary));
-    let mut section = vec![0; 8 + entries.len() * 8];
-    let count = u32::try_from(entries.len()).unwrap();
-    section[4..8].copy_from_slice(&count.to_le_bytes());
-    for (i, (pid, body)) in entries.iter().enumerate() {
-        let at = u32::try_from(section.len()).unwrap();
-        let start = 8 + i * 8;
-        section[start..start + 4].copy_from_slice(&pid.to_le_bytes());
-        section[start + 4..start + 8].copy_from_slice(&at.to_le_bytes());
-        section.extend(body);
-    }
-    let size = u32::try_from(section.len()).unwrap();
-    section[..4].copy_from_slice(&size.to_le_bytes());
-    let mut out = vec![0; 48];
-    out[..2].copy_from_slice(&0xfffeu16.to_le_bytes());
-    out[2..4].copy_from_slice(&1u16.to_le_bytes());
-    out[24..28].copy_from_slice(&1u32.to_le_bytes());
-    out[28..44].copy_from_slice(&[
-        0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9,
-        0xae,
-    ]);
-    out[44..48].copy_from_slice(&48u32.to_le_bytes());
-    out.extend(section);
-    out
-}
-fn read_legacy(bytes: &[u8]) -> Result<Table, CodecError> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())?;
-    oleps::table(&ctx, bytes)
-}
-#[test]
-fn legacy_utf8_and_utf16_preserve_saved_aliases_and_blank_values() {
-    for cp in [65001, 1200] {
-        let source = legacy(
-            cp,
-            &[(2, typed_string("", cp)), (3, typed_i4(-37))],
-            &[(0, ""), (2, "日期"), (2, "Date"), (3, "Count")],
-        );
-        let table = read_legacy(&source).unwrap();
-        assert_eq!(table.aliases.len(), 3);
-        assert_eq!(
-            table.values.iter().find(|v| v.pid == 2).unwrap().value,
-            Some(AttributeValue::String(String::new()))
-        );
-        assert_eq!(
-            table.values.iter().find(|v| v.pid == 3).unwrap().value,
-            Some(AttributeValue::Integer(-37))
-        );
-    }
-}
-#[test]
-fn legacy_rejects_bad_directory_bounds_alignment_order_and_overlap() {
-    let source = legacy(65001, &[(2, typed_i4(7))], &[(2, "Alias")]);
-    for (at, value) in [(52, u32::MAX), (60, 1), (60, 49), (68, 32)] {
-        let mut bad = source.clone();
-        bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        assert!(read_legacy(&bad).is_err(), "{at}:{value}");
-    }
-}
-#[test]
-fn legacy_rejects_scalar_tail_bytes_and_missing_string_terminators() {
-    let mut scalar = typed_i4(7);
-    scalar.extend([1, 0, 0, 0]);
-    assert!(read_legacy(&legacy(65001, &[(2, scalar)], &[(2, "Alias")])).is_err());
-    let mut value = typed_string("abc", 65001);
-    *value.last_mut().unwrap() = 1;
-    assert!(read_legacy(&legacy(65001, &[(2, value)], &[(2, "Alias")])).is_err());
-}
-#[test]
-fn legacy_preserves_repeated_value_pids_for_sticky_projection_refusal() {
-    let table = read_legacy(&legacy(
-        65001,
-        &[(2, typed_i4(7)), (2, typed_i4(7))],
-        &[(2, "Alias")],
-    ))
-    .unwrap();
-    assert_eq!(table.values.iter().filter(|v| v.pid == 2).count(), 2);
-}
-#[test]
-fn legacy_does_not_guess_an_unsupported_codepage() {
-    assert!(matches!(
-        read_legacy(&legacy(1252, &[(2, typed_i4(7))], &[(2, "Alias")])),
-        Err(CodecError::NotImplemented(_))
-    ));
-}
-
-#[test]
 fn compound_default_owner_requires_the_complete_root_stream_path() {
     let stream = crate::container::CompoundStream {
         path: cadmpeg_ir::StreamName::try_from("ISolidWorksInformation".to_owned()).unwrap(),
         directory_id: 13,
         start_sector: 0,
-        payload: legacy(65001, &[(2, typed_i4(7))], &[(2, "Alias")]),
+        payload: user_stream(UTF8, &[(2, i4_value(7))], &[(2, "Alias")]),
         decoded_payload: None,
         ps_streams: Vec::new(),
         ps_probe_capped: false,
@@ -346,10 +191,6 @@ fn compound_default_owner_requires_the_complete_root_stream_path() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].values, vec![Some(AttributeValue::Integer(7))]);
     assert!(losses.is_empty());
-}
-#[test]
-fn repeated_empty_administrative_dictionaries_are_not_one_owner() {
-    assert!(read_legacy(&legacy(65001, &[(0, vec![0; 4])], &[])).is_err());
 }
 #[test]
 fn xml_keeps_fmtid_namespaces_separate_and_rejects_repeated_default_sets() {
@@ -405,28 +246,6 @@ fn saved_xml_utf16_is_strict_and_does_not_discard_unowned_bytes() {
         assert_eq!(losses.len(), 1);
     }
 }
-#[test]
-fn saved_utf16_text_is_admitted_before_allocating_the_decoded_string() {
-    let source = xml(r#"<property pid="2" name="Alias"><v:lpstr>scalar</v:lpstr></property>"#);
-    let mut encoded = vec![255, 254];
-    encoded.extend(source.encode_utf16().flat_map(u16::to_le_bytes));
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = 1;
-    let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Design);
-    assert!(matches!(
-        xml::table(&ctx, &encoded),
-        Err(CodecError::ResourceLimit(_))
-    ));
-    assert!(matches!(
-        oleps::table(
-            &ctx,
-            &legacy(1200, &[(2, typed_string("scalar", 1200))], &[(2, "Alias")])
-        ),
-        Err(CodecError::ResourceLimit(_))
-    ));
-}
-
 #[test]
 fn explicit_empty_default_namespace_has_the_same_property_semantics_as_no_binding() {
     let prefixed = xml(r#"<property pid="2" name="Alias"><v:i4>7</v:i4></property>"#);

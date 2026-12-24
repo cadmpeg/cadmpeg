@@ -12,6 +12,8 @@ use crate::test_support::component_occurrence;
 
 mod slots;
 
+const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
+
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 fn scope(ordinal: u32) -> String {
@@ -36,7 +38,7 @@ fn carrier() -> DesignComponentOccurrence {
 
 /// A root that places `a` and `b`, a part of `a` that places `c`, which
 /// [`carrier`] carries, and a definition that the root does not place, which
-/// places `d`.
+/// places `d`. Only `d` states no placement.
 struct Model {
     definitions: Vec<ProductDefinition>,
     occurrences: Vec<Occurrence>,
@@ -58,13 +60,14 @@ impl Model {
         let part_c = ProductDefinition::new(definition("part-c"), Storage::Embedded);
         let mut unplaced = ProductDefinition::new(definition("unplaced"), Storage::Embedded);
         unplaced.occurrences = vec![occurrence("d")];
+        let placed = Some(Transform::identity());
         Self {
             definitions: vec![root, part_a, part_b, part_c, unplaced],
             occurrences: vec![
-                Occurrence::new(occurrence("a"), definition("part-a"), None),
-                Occurrence::new(occurrence("b"), definition("part-b"), None),
+                Occurrence::new(occurrence("a"), definition("part-a"), placed),
+                Occurrence::new(occurrence("b"), definition("part-b"), placed),
                 {
-                    let mut c = Occurrence::new(occurrence("c"), definition("part-c"), None);
+                    let mut c = Occurrence::new(occurrence("c"), definition("part-c"), placed);
                     c.native_ref = cadmpeg_ir::native::native_record_id(carrier().id);
                     c
                 },
@@ -92,19 +95,20 @@ const TURNED: [[f64; 4]; 3] = [
     [0.0, -1.0, 0.0, 3.0],
 ];
 
-/// [`STORED`] turned so that its x axis is its z axis: axes (y, z, x).
-const TURNED_X: [[f64; 4]; 3] = [
-    [0.0, 0.0, 1.0, 1.0],
-    [1.0, 0.0, 0.0, 2.0],
-    [0.0, 1.0, 0.0, 3.0],
-];
-
 fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
     Connector {
         operand,
         frame: frame(rows),
         member_root: None,
+        origin: None,
     }
+}
+
+fn revolute() -> JointForm {
+    JointForm::Motion(ScopeMotion {
+        kind: JointMotion::Revolute { axis: FrameAxis::Z },
+        ..ScopeMotion::RIGID
+    })
 }
 
 fn joint(name: &str, ordinal: u32, form: JointForm, connectors: [Connector; 2]) -> ScopeJoint {
@@ -260,7 +264,7 @@ fn restate_keyed(
         Places::new(
             &model.definitions,
             &model.occurrences,
-            OperandKeys::new(carriers, &[], &[]),
+            &OperandKeys::new(carriers, &[], &[]),
         ),
     );
     let owned = features
@@ -346,15 +350,19 @@ fn a_revolute_about_y_states_the_stored_frames_and_its_limits_and_rest() {
     let mut joint = joint(
         "hinge",
         40,
-        JointForm::Revolute { angle: finite(0.3) },
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Revolute { axis: FrameAxis::Y },
+            angle: finite(0.3),
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
-                TURNED,
+                STORED,
             ),
             connector(
                 Operand::occurrence(occurrence("c"), "c-origin".to_owned(), Vec::new()),
-                TURNED,
+                STORED,
             ),
         ],
     );
@@ -428,17 +436,19 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
     let joint = joint(
         "slide",
         60,
-        JointForm::Slider {
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Slider { axis: FrameAxis::X },
             offset: [finite(0.0), finite(0.0), finite(4.0)],
-        },
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
-                TURNED_X,
+                STORED,
             ),
             connector(
                 Operand::occurrence(occurrence("c"), "c-origin".to_owned(), Vec::new()),
-                TURNED_X,
+                STORED,
             ),
         ],
     );
@@ -469,7 +479,7 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
     assert_eq!(motion, &JointMotion::Slider { axis: FrameAxis::X });
     assert_eq!(
         offset.z,
-        Some(Dimension::Literal(Length::new(4.0).unwrap()))
+        Some(Dimension::Literal(Length::new(-4.0).unwrap()))
     );
     assert_eq!(
         limits,
@@ -487,14 +497,116 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
     }
 }
 
+/// [`STORED`] turned over about its x axis.
+const OVER: [[f64; 4]; 3] = [
+    [1.0, 0.0, 0.0, 1.0],
+    [0.0, -1.0, 0.0, 2.0],
+    [0.0, 0.0, -1.0, 3.0],
+];
+
+/// A joint of `a` and `b` that turns by a quarter and moves by (1, 2, 3),
+/// with its restated offset and losses.
+fn displaced(
+    kind: JointMotion,
+    sense: Option<DesignJointFrameSense>,
+    second: [[f64; 4]; 3],
+) -> (JointOffset, Vec<LossNote>) {
+    let mut joint = joint(
+        "moved",
+        61,
+        JointForm::Motion(ScopeMotion {
+            kind,
+            angle: finite(std::f64::consts::FRAC_PI_2),
+            offset: [finite(1.0), finite(2.0), finite(3.0)],
+            limits: None,
+        }),
+        [connector(on("a"), STORED), connector(on("b"), second)],
+    );
+    joint.sense = sense;
+    let mut features = [unresolved("moved", &joint)];
+    let losses = restate(&mut features, &[joint], &[]);
+    let JointKind::Motion { offset, .. } = &the_joint(&features[0]).kind else {
+        panic!("a motion")
+    };
+    (offset.clone(), losses)
+}
+
+/// `T(x, y, z) * Rz(angle)`, turned over about x for `opposed` frames.
+fn displacement(at: [f64; 3], angle: f64, opposed: bool) -> Transform {
+    let (sin, cos) = angle.sin_cos();
+    let over = if opposed { -1.0 } else { 1.0 };
+    frame([
+        [cos, -sin * over, 0.0, at[0]],
+        [sin, cos * over, 0.0, at[1]],
+        [0.0, 0.0, over, at[2]],
+    ])
+}
+
+/// The scope places the first frame in the second, `C0 = C1 * T * Rz * F`,
+/// and the neutral offset places the second frame in the first.
+#[test]
+fn an_offset_places_the_second_frame_in_the_first() {
+    let length = |stated: &Option<Dimension<Length>>| match stated {
+        Some(Dimension::Literal(value)) => value.get(),
+        other => panic!("a literal: {other:?}"),
+    };
+    let quarter = std::f64::consts::FRAC_PI_2;
+    for (sense, second, opposed) in [
+        (Some(DesignJointFrameSense::Aligned), STORED, false),
+        (Some(DesignJointFrameSense::Opposed), STORED, true),
+        // The placed frames give a sense that the scope does not state.
+        (None, STORED, false),
+        (None, OVER, true),
+    ] {
+        let (offset, losses) = displaced(JointMotion::Rigid, sense, second);
+        assert!(losses.is_empty(), "{losses:?}");
+        let Some(Dimension::Literal(angle)) = offset.angle else {
+            panic!("a literal angle: {offset:?}")
+        };
+        let neutral = displacement(
+            [length(&offset.x), length(&offset.y), length(&offset.z)],
+            angle.get(),
+            opposed,
+        );
+        let scope = displacement([1.0, 2.0, 3.0], quarter, opposed);
+        assert!(
+            neutral
+                .compose(scope)
+                .unwrap()
+                .agrees_with(Transform::identity(), 1e-12, 1e-12),
+            "{sense:?} {opposed}: {offset:?}"
+        );
+    }
+}
+
+/// A ball joint turns the axes that show the sense, so its offset is that of
+/// aligned frames.
+#[test]
+fn an_offset_without_a_sense_is_charged() {
+    let aligned = displaced(
+        JointMotion::Ball,
+        Some(DesignJointFrameSense::Aligned),
+        STORED,
+    );
+    assert!(aligned.1.is_empty(), "{:?}", aligned.1);
+    let (offset, losses) = displaced(JointMotion::Ball, None, OVER);
+    assert_eq!(offset, aligned.0);
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyJointOffsetAssumed.kind()]
+    );
+}
+
 #[test]
 fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
     let joint = joint(
         "slide",
         50,
-        JointForm::Slider {
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Slider { axis: FrameAxis::Z },
             offset: [finite(1.0), finite(0.0), finite(0.0)],
-        },
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::root("f3d:model:feature#origin".to_owned(), Vec::new()),
@@ -565,14 +677,14 @@ fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
 
 #[test]
 fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
+    let motion = motion(60, &[6, 7], Some(lanes((1, 1), -1.0, 1.0, None)));
     let joint = joint(
         "pin",
         60,
-        JointForm::Fixed {
-            angle: finite(0.0),
-            offset: [finite(0.0); 3],
-            limits: None,
-        },
+        JointForm::Motion(ScopeMotion {
+            kind: motion.kind(),
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
@@ -584,7 +696,6 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
             ),
         ],
     );
-    let motion = motion(60, &[6, 7], Some(lanes((1, 1), -1.0, 1.0, None)));
     let mut features = [unresolved("pin", &joint)];
     let losses = restate(
         &mut features,
@@ -623,11 +734,7 @@ fn a_joint_with_no_motion_record_is_rigid() {
     let joint = joint(
         "weld",
         70,
-        JointForm::Fixed {
-            angle: finite(0.0),
-            offset: [finite(0.0); 3],
-            limits: None,
-        },
+        fixed(),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
@@ -649,11 +756,7 @@ fn a_joint_with_no_motion_record_is_rigid() {
 }
 
 fn fixed() -> JointForm {
-    JointForm::Fixed {
-        angle: finite(0.0),
-        offset: [finite(0.0); 3],
-        limits: None,
-    }
+    JointForm::Motion(ScopeMotion::RIGID)
 }
 
 fn on(name: &str) -> Operand {
@@ -817,106 +920,89 @@ fn a_group_with_one_occurrence_member_stays_unresolved() {
         .contains("only one distinct rigid-group member resolves"));
 }
 
-/// A feature keeps its component where the connector paths do not start
-/// at it: each pick reaches its occurrence through the scope's definition
-/// (§5.8, `InContext`).
+/// A joint keeps its component where the connector paths do not start at it:
+/// each pick reaches its occurrence through the scope's definition (§5.8,
+/// `InContext`).
 #[test]
-fn a_feature_of_an_operand_component_keeps_it_and_picks_through_the_scope_definition() {
-    let fixed_pair = joint(
-        "pair",
-        82,
-        fixed(),
-        [connector(on("a"), STORED), connector(on("c"), STORED)],
-    );
-    let mut feature = unresolved("pair", &fixed_pair);
-    feature.component = Some(definition("part-b"));
-    let mut features = [feature];
-    let (losses, cleared) = restate_with(&mut features, &[fixed_pair], &[(82, Source::default())]);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(features[0].component, Some(definition("part-b")));
-    let contexts = pick_contexts(&features[0]);
-    let through = |names: &[&str]| {
-        Some(PickContext::InContext {
-            assembly: DefinitionRef {
-                definition: definition("root"),
-                configuration: None,
-            },
-            own: Some(path(&["b"])),
-            target: Some(path(names)),
-        })
+fn a_joint_of_occurrences_outside_its_component_picks_through_the_scope_definition() {
+    let as_built = Source {
+        as_built: true,
+        rigid: Some(crate::design::assembly::RigidAsBuilt::Joint),
+        ..Source::default()
     };
-    assert_eq!(contexts, [through(&["a"]), through(&["a", "c"])]);
-    assert!(cleared.is_empty());
+    for source in [Source::default(), as_built] {
+        let fixed_pair = joint(
+            "pair",
+            82,
+            fixed(),
+            [connector(on("a"), STORED), connector(on("c"), STORED)],
+        );
+        let mut feature = unresolved("pair", &fixed_pair);
+        feature.component = Some(definition("part-b"));
+        let mut features = [feature];
+        let (losses, cleared) = restate_with(&mut features, &[fixed_pair], &[(82, source)]);
+        assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(features[0].component, Some(definition("part-b")));
+        let contexts = pick_contexts(&features[0]);
+        let through = |names: &[&str]| {
+            Some(PickContext::InContext {
+                assembly: DefinitionRef {
+                    definition: definition("root"),
+                    configuration: None,
+                },
+                own: Some(path(&["b"])),
+                target: Some(path(names)),
+            })
+        };
+        assert_eq!(contexts, [through(&["a"]), through(&["a", "c"])]);
+        assert!(cleared.is_empty());
+    }
 }
 
-/// A rigid as-built joint of two occurrences outside its component leaves the
-/// component out, and its picks start at the scope's definition.
+/// The member paths of a rigid group start at one definition: a group whose
+/// component does not hold its members starts them at the scope's definition
+/// and leaves the component out, with a loss. The component's own origin is
+/// then the path to its occurrence.
 #[test]
-fn a_rigid_as_built_joint_of_an_operand_component_leaves_the_component_out() {
-    let pair = joint(
-        "pair",
-        83,
-        fixed(),
-        [connector(on("a"), STORED), connector(on("c"), STORED)],
-    );
-    let mut feature = unresolved("pair", &pair);
-    feature.component = Some(definition("part-b"));
-    let mut features = [feature];
-    let (losses, cleared) = restate_with(
-        &mut features,
-        &[pair],
-        &[(
-            83,
-            Source {
-                as_built: true,
-                rigid: Some(crate::design::assembly::RigidAsBuilt::Joint),
-                ..Source::default()
-            },
-        )],
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(features[0].component, None);
-    assert_eq!(cleared, [features[0].id.clone()]);
-    let contexts = pick_contexts(&features[0]);
-    assert_eq!(
-        contexts,
-        [
-            Some(PickContext::Occurrence(path(&["a"]))),
-            Some(PickContext::Occurrence(path(&["a", "c"]))),
-        ]
-    );
-}
-
-/// A rigid group's member paths start at the definition that owns the
-/// group: the group roots at the scope's definition and leaves out the
-/// component.
-#[test]
-fn a_group_of_an_operand_component_roots_at_the_scope_and_cuts_the_definition() {
-    let first = joint(
-        "set",
-        85,
-        fixed(),
-        [connector(on("a"), STORED), connector(on("b"), STORED)],
-    );
-    let mut feature = unresolved("set", &first);
-    feature.component = Some(definition("part-b"));
-    let mut features = [feature];
-    let (losses, cleared) = restate_with(
-        &mut features,
-        &[first],
-        &[(
+fn a_group_of_members_outside_its_component_leaves_the_component_out_with_a_loss() {
+    let own = Operand::root(ZERO_GUID.to_owned(), Vec::new());
+    for (first, members) in [
+        (on("c"), [path(&["a"]), path(&["a", "c"])]),
+        (own, [path(&["a"]), path(&["b"])]),
+    ] {
+        let set = joint(
+            "set",
             85,
-            Source {
-                group: true,
-                ..Source::default()
-            },
-        )],
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(features[0].component, None);
-    let group = rigid_group(&features[0]);
-    assert_eq!(group.members, [path(&["a"]), path(&["b"])].into());
-    assert_eq!(cleared, [features[0].id.clone()]);
+            fixed(),
+            [connector(first, STORED), connector(on("a"), STORED)],
+        );
+        let mut feature = unresolved("set", &set);
+        feature.component = Some(definition("part-b"));
+        let mut features = [feature];
+        let (losses, cleared) = restate_with(
+            &mut features,
+            &[set],
+            &[(
+                85,
+                Source {
+                    group: true,
+                    ..Source::default()
+                },
+            )],
+        );
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            F3dLossCode::AssemblyRigidGroupComponentOmitted.kind()
+        );
+        assert!(loss.message.contains(features[0].id.as_str()));
+        assert_eq!(features[0].component, None);
+        let group = rigid_group(&features[0]);
+        assert_eq!(group.members, members.into());
+        assert_eq!(cleared, [features[0].id.clone()]);
+    }
 }
 
 /// The keys of an operand that name no occurrence below the one its path
@@ -1037,7 +1123,7 @@ fn a_motion_link_couples_the_features_of_its_two_revolute_joints() {
         joint(
             name,
             ordinal,
-            JointForm::Revolute { angle: finite(0.0) },
+            revolute(),
             [connector(on("a"), STORED), connector(on("b"), STORED)],
         )
     };
@@ -1085,6 +1171,63 @@ fn a_motion_link_couples_the_features_of_its_two_revolute_joints() {
     );
 }
 
+/// The ratio of a rack and pinion is the turn of the first joint per
+/// millimetre of travel of the second.
+#[test]
+fn a_motion_link_of_a_revolute_joint_and_a_slider_couples_their_features() {
+    let member = |name: &str, ordinal: u32, form: JointForm| {
+        joint(
+            name,
+            ordinal,
+            form,
+            [connector(on("a"), STORED), connector(on("b"), STORED)],
+        )
+    };
+    let pinion = member("pinion", 90, revolute());
+    let rack = member(
+        "rack",
+        92,
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Slider { axis: FrameAxis::Z },
+            ..ScopeMotion::RIGID
+        }),
+    );
+    let link = member(
+        "link",
+        94,
+        JointForm::RackPinion {
+            ratio: finite(-0.2),
+            joints: [pinion.id.clone(), rack.id.clone()],
+        },
+    );
+    let mut features = [
+        unresolved("pinion", &pinion),
+        unresolved("rack", &rack),
+        unresolved("link", &link),
+    ];
+    let losses = restate(&mut features, &[pinion, rack, link], &[]);
+    assert!(losses.is_empty(), "{losses:?}");
+    let JointKind::Coupling { coupling, joints } = &the_joint(&features[2]).kind else {
+        panic!("a coupling")
+    };
+    assert_eq!(
+        coupling,
+        &Coupling::RackPinion {
+            ratio: Some(Dimension::Literal(finite(-0.2))),
+            pitch_radius: None,
+        }
+    );
+    let Picks::Named(members) = &joints.as_ref().unwrap().picks else {
+        panic!("named picks")
+    };
+    let targets = members.as_slice().iter().map(|pick| pick.target.clone());
+    assert_eq!(
+        targets.collect::<Vec<_>>(),
+        ["pinion", "rack"]
+            .map(|name| PickTarget::Feature(FeatureId::mint(feature_id(name)).unwrap()))
+    );
+}
+
 /// A coupling picks the design features of its joints (§6.7 Couplings): a
 /// coupled joint that binds no design feature leaves the coupling
 /// unresolved, and the loss names the joint by its scope record.
@@ -1094,7 +1237,7 @@ fn a_coupling_of_a_joint_with_no_design_feature_stays_unresolved() {
         joint(
             name,
             ordinal,
-            JointForm::Revolute { angle: finite(0.0) },
+            revolute(),
             [connector(on("a"), STORED), connector(on("b"), STORED)],
         )
     };
@@ -1302,11 +1445,12 @@ fn a_root_group_keeps_the_scope_definition_as_its_component() {
     assert!(cleared.is_empty());
 }
 
-/// A `Root` operand names an object in the document root, the scope's
-/// definition: where the feature's definition is another, the joint picks it
-/// through the scope's definition (§5.8, `InContext`).
+/// A `Root` operand names an object in the feature's component: where the other
+/// connector lies outside that component, the joint picks both through the
+/// scope's definition (§5.8, `InContext`), and it picks the object in the
+/// component itself where the scope's definition places that more than once.
 #[test]
-fn a_root_operand_of_a_component_feature_picks_in_the_scope_definition() {
+fn a_root_operand_of_a_component_feature_picks_in_that_component() {
     let mut root_frame = STORED;
     root_frame[0][3] = 12.0;
     let pair = joint(
@@ -1340,7 +1484,7 @@ fn a_root_operand_of_a_component_feature_picks_in_the_scope_definition() {
             Places::new(
                 &model.definitions,
                 &model.occurrences,
-                OperandKeys::new(&[], &[], &[]),
+                &OperandKeys::new(&[], &[], &[]),
             ),
         );
         let mut losses = Vec::new();
@@ -1364,7 +1508,15 @@ fn a_root_operand_of_a_component_feature_picks_in_the_scope_definition() {
         assert_eq!(cached_x - placed_at[0][3], 2.0);
         let root = only_pick(root);
         assert_eq!(root.target, PickTarget::Native { within: None });
-        assert_eq!(root.context, through(None));
+        let own = if repeated_owner {
+            Some(PickContext::Definition(DefinitionRef {
+                definition: definition("part-a"),
+                configuration: None,
+            }))
+        } else {
+            through(Some(path(&["a"])))
+        };
+        assert_eq!(root.context, own);
         assert_eq!(
             only_pick(construction(&joint.connectors[1])).context,
             through(Some(path(&["b"])))
@@ -1372,11 +1524,10 @@ fn a_root_operand_of_a_component_feature_picks_in_the_scope_definition() {
     }
 }
 
-/// Where the scope's definition has no path to the feature's definition, a
-/// joint whose picks start there stays at it: a `Root` operand is picked in
-/// the scope's definition.
+/// A joint whose occurrences its component holds picks a `Root` operand in that
+/// component, also where the scope's definition does not place it.
 #[test]
-fn a_root_operand_of_an_unplaced_component_feature_is_picked_in_the_scope_definition() {
+fn a_root_operand_beside_an_occurrence_of_its_component_needs_no_context() {
     let pair = joint(
         "unplaced-pair",
         94,
@@ -1394,13 +1545,7 @@ fn a_root_operand_of_an_unplaced_component_feature_is_picked_in_the_scope_defini
     let contexts = pick_contexts(&features[0]);
     assert_eq!(
         contexts,
-        [
-            Some(PickContext::Definition(DefinitionRef {
-                definition: definition("root"),
-                configuration: None,
-            })),
-            Some(PickContext::Occurrence(path(&["d"]))),
-        ]
+        [None, Some(PickContext::Occurrence(path(&["d"]))),]
     );
 }
 
@@ -1594,7 +1739,7 @@ fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
     let source = joint(
         "missing",
         90,
-        JointForm::Revolute { angle: finite(0.0) },
+        revolute(),
         [connector(on("a"), STORED), connector(on("b"), STORED)],
     );
     let mut features = [unresolved("missing", &source)];

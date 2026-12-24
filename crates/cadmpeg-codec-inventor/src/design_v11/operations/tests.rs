@@ -630,46 +630,35 @@ fn rectangular_pattern_keeps_grid_counts_spacing_and_omissions() {
 /// states no join and the feature is marked.
 #[test]
 fn mirrored_bodies_keep_their_seeds_and_plane_and_mark_the_join() {
-    let plane_record = "inventor:pmdc:plane#synthetic";
-    for named in [None, Some(plane_record)] {
-        let (ir, losses) = projected(&operation::Operation::MirrorBodies {
-            source: body_name(SELECTION),
-            origin: point(1.0, 2.0, 3.0),
-            normal: unit(0.0, 1.0, 0.0),
-            plane: named.map(str::to_owned),
-        });
-        let feature = &ir.design.features[0];
-        assert_eq!(
-            feature.unstated,
-            Some(cadmpeg_ir::topology::Unstated::Members)
-        );
-        let FeatureOperation::Pattern(value) = &feature.definition.operation else {
-            panic!("pattern");
-        };
-        assert!(matches!(
-            &value.seeds,
-            body_ops::PatternSeeds::Bodies { bodies, join: None }
-                if bodies.native.as_ref().is_some_and(|native| native[0] == SELECTION)
-        ));
-        let PatternLayout::Mirror(mirror) = &value.layout else {
-            panic!("mirror");
-        };
-        let resolved = mirror.plane.resolved.as_ref().expect("plane");
-        assert_eq!(resolved.origin, point(1.0, 2.0, 3.0));
-        assert_eq!(resolved.normal, unit(0.0, 1.0, 0.0));
-        assert_eq!(mirror.plane.inputs.len(), usize::from(named.is_some()));
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            InventorLossCode::FeatureDesignOperationNative.kind()
-        );
-        assert!(losses[0]
-            .message
-            .contains("the mirror source has no v11 copy or replacement disposition"));
-        assert!(validate(&ir).is_empty());
-        let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
-        assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
-    }
+    let (ir, losses) = projected(&operation::Operation::MirrorBodies {
+        source: body_name(SELECTION),
+        plane: mirror::plane(),
+    });
+    let feature = &ir.design.features[0];
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    let FeatureOperation::Pattern(value) = &feature.definition.operation else {
+        panic!("pattern");
+    };
+    assert!(matches!(
+        &value.seeds,
+        body_ops::PatternSeeds::Bodies { bodies, join: None }
+            if bodies.native.as_ref().is_some_and(|native| native[0] == SELECTION)
+    ));
+    mirror::assert_plane(&value.layout);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureDesignOperationNative.kind()
+    );
+    assert!(losses[0]
+        .message
+        .contains("the mirror source has no v11 copy or replacement disposition"));
+    assert!(validate(&ir).is_empty());
+    let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
+    assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 
 #[test]
@@ -1849,6 +1838,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
 }
 
 mod extrude_bodies;
+mod mirror;
 mod pattern_pitches;
 mod pattern_runs;
 mod review;

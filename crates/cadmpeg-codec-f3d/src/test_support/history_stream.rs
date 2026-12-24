@@ -323,6 +323,25 @@ impl DesignScale {
 /// inserts the model, the next one changes nothing, and the head updates the
 /// first edge from a revision equal to it but for the change of `archive`.
 pub(crate) fn one_edge_update_smbh(archive: impl FnOnce(&mut OneEdge)) -> Vec<u8> {
+    one_edge_update_after_idle_states_smbh(1, archive)
+}
+
+/// The model of [`one_edge_update_smbh`] with `idle` states that change
+/// nothing before its head.
+pub(crate) fn one_edge_update_after_idle_states_smbh(
+    idle: usize,
+    archive: impl FnOnce(&mut OneEdge),
+) -> Vec<u8> {
+    let mut edge = OneEdge::default();
+    archive(&mut edge);
+    edge_revisions_smbh(idle, &[edge])
+}
+
+/// A model of one triangular face with a history whose first state inserts
+/// the model, whose next `idle` states change nothing, and whose later states
+/// each update the first edge. `archived` holds the edge before each update,
+/// the one of the head first.
+pub(crate) fn edge_revisions_smbh(idle: usize, archived: &[OneEdge]) -> Vec<u8> {
     let scale = DesignScale {
         states: 1,
         bodies: 1,
@@ -330,42 +349,58 @@ pub(crate) fn one_edge_update_smbh(archive: impl FnOnce(&mut OneEdge)) -> Vec<u8
         updates_per_state: 0,
     };
     let face = scale.body_base(0) + BODY_HEADER_RECORDS;
-    let mut edge = OneEdge {
-        attribute: -1,
-        parameter_end: 1.0,
-    };
-    archive(&mut edge);
-    let mut archived = edge_record_with(
-        edge.attribute,
-        face + FIRST_VERTEX,
-        face + FIRST_VERTEX + 1,
-        edge.parameter_end,
-    );
-    archived.pop();
+    let snapshot = archived
+        .iter()
+        .map(|edge| {
+            let mut record = edge_record_with(
+                edge.attribute,
+                face + FIRST_VERTEX,
+                face + FIRST_VERTEX + 1,
+                edge.parameter_end,
+            );
+            record.pop();
+            record
+        })
+        .collect::<Vec<_>>();
     let active = i64::try_from(scale.active_records()).unwrap();
     let board = |number, changes| vec![BulletinBoard { number, changes }];
+    let mut states = (active..)
+        .take(archived.len())
+        .map(|old| {
+            let new = face + FIRST_EDGE;
+            board(2, vec![EntityChange::Update { old, new }])
+        })
+        .collect::<Vec<_>>();
+    states.resize_with(idle + archived.len(), Vec::new);
+    states.push(board(
+        1,
+        (1..active)
+            .map(|new| EntityChange::Insert { new })
+            .collect(),
+    ));
     let mut smbh = scale.active_smbh();
-    HistoryPartition {
-        states: vec![
-            board(
-                2,
-                vec![EntityChange::Update {
-                    old: active,
-                    new: face + FIRST_EDGE,
-                }],
-            ),
-            Vec::new(),
-            board(
-                1,
-                (1..active)
-                    .map(|new| EntityChange::Insert { new })
-                    .collect(),
-            ),
-        ],
-        snapshot: vec![archived],
-    }
-    .append_to(&mut smbh);
+    HistoryPartition { states, snapshot }.append_to(&mut smbh);
     smbh
+}
+
+/// Gives the head state of the history of `smbh` the identity `0`, and the
+/// preamble the identity of the state before it.
+pub(crate) fn unnumber_head(smbh: &mut [u8]) {
+    fn values(smbh: &[u8], name: &[u8]) -> usize {
+        smbh.windows(name.len())
+            .position(|window| window == name)
+            .expect("the record name")
+            + name.len()
+    }
+    const LONG: usize = 1 + size_of::<i64>();
+    let preamble = values(smbh, b"\x0d\x0ehistory_stream");
+    let head = values(smbh, b"\x0d\x0bdelta_state");
+    let stored: [u8; 8] = smbh[head + 1..head + LONG].try_into().expect("eight bytes");
+    let before = (i64::from_le_bytes(stored) - 1).to_le_bytes();
+    for at in [preamble, preamble + LONG] {
+        smbh[at + 1..at + LONG].copy_from_slice(&before);
+    }
+    smbh[head + 1..head + LONG].fill(0);
 }
 
 /// The fields of an archived edge that a fixture changes.
@@ -373,6 +408,16 @@ pub(crate) struct OneEdge {
     /// The attribute chain of the edge.
     pub(crate) attribute: i64,
     pub(crate) parameter_end: f64,
+}
+
+impl Default for OneEdge {
+    /// The edge of the model.
+    fn default() -> Self {
+        Self {
+            attribute: -1,
+            parameter_end: 1.0,
+        }
+    }
 }
 
 /// One sheet body of `faces` planar triangular faces, each in the face layout

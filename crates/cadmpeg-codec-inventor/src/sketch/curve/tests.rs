@@ -157,6 +157,10 @@ fn a_bounded_ellipse_reads_its_parameter_range() {
     ]);
     let mut source = entity(ellipse(&[2, 3], 0));
     source.identity.record_ordinal = 4;
+    assert_eq!(
+        super::super::entity_endpoint_refs(&source, &sources),
+        [start.id(), end.id()]
+    );
     let curve = super::super::read_geometry(&source, &sources).expect("ellipse piece");
     let Some(PlanarCurve::Ellipse {
         radii,

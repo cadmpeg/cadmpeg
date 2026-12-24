@@ -13,6 +13,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::CadIr;
 
 use super::super::Builder;
 
@@ -118,14 +119,20 @@ pub(super) struct Extents<'a> {
 }
 
 impl<'a> Extents<'a> {
-    pub(super) fn new(definitions: &'a [ProductDefinition], occurrences: &'a [Occurrence]) -> Self {
+    pub(super) fn new(ir: &'a CadIr) -> Self {
+        let absent = ir.rolled_back_occurrences();
         Self {
-            definitions: definitions
+            definitions: ir
+                .model
+                .product_definitions
                 .iter()
                 .map(|definition| (definition.id.as_str(), definition))
                 .collect(),
-            occurrences: occurrences
+            occurrences: ir
+                .model
+                .occurrences
                 .iter()
+                .filter(|occurrence| !absent.contains(&occurrence.id))
                 .map(|occurrence| (occurrence.id.as_str(), occurrence))
                 .collect(),
             bodies: HashMap::new(),

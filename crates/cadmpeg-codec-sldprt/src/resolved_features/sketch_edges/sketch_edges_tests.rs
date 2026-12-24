@@ -229,9 +229,9 @@ fn sketch_projection_shares_endpoint_constraint() {
 
 #[test]
 fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
-    use crate::design_read::relations::SketchLocus;
     use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
 
     let sketch = SketchId::mint("test:model:sketch#circle").expect("valid sketch ID");
     let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
@@ -709,9 +709,10 @@ fn an_edge_stating_a_tolerance_finer_than_the_projection_projects() {
 
 #[test]
 fn a_ring_edge_circle_takes_the_shared_point_on_its_curve() {
-    use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+    use crate::design_read::relations::SketchConstraintDefinitionInput;
     use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
 
     let sketch = SketchId::mint("synthetic:test:id#ring-sketch").unwrap();
     let entity = |id: &str, definition, refs: [&str; 2]| {

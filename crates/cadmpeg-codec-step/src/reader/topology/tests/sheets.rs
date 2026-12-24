@@ -5,6 +5,7 @@
 
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_test_support::appearance::shown_color;
 
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::{assert_valid, reports_loss};
@@ -85,8 +86,8 @@ pub(crate) fn decode_builds_a_valid_connected_sheet_brep() {
             cadmpeg_ir::appearance::AppearanceTarget::Edge(_)
         )));
     assert_eq!(
-        result.ir().geometry.faces[0].color,
-        Some(cadmpeg_ir::topology::Color::new(0.9, 0.1, 0.1, 1.0).expect("valid color"))
+        shown_color(result.ir(), &result.ir().geometry.faces[0].id),
+        cadmpeg_ir::topology::Color::new(0.9, 0.1, 0.1, 1.0)
     );
     assert_eq!(result.ir().model.presentation_layers.len(), 1);
     assert_eq!(

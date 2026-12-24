@@ -293,7 +293,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
                 face_slot: *slot,
             })
             .collect(),
-        placement_face_slot: None,
+        placement_face: None,
         next_record_index: 104,
         next_byte_offset: 0,
     };
@@ -322,6 +322,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
             reference_type: 10,
             vertex_input: None,
             plane: None,
+            edge: None,
         }],
     };
     let extent = DesignHoleExtent {
@@ -344,15 +345,25 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
 }
 
 fn hole_bound(scope: DesignParameterScope) -> DesignParameterScope {
+    hole_bound_to(scope, topology())
+}
+
+/// Bind `scope`, a Hole whose transition ends in the state `result`.
+fn hole_bound_to(
+    scope: DesignParameterScope,
+    result: AsmHistoricalTopology,
+) -> DesignParameterScope {
     let mut scopes = [scope];
     let mut states = Vec::new();
-    for (id, previous, record_ref) in [(5, Some(4), 31), (4, None, 30)] {
+    for (id, previous, record_ref, topology) in
+        [(5, Some(4), 31, result), (4, None, 30, topology())]
+    {
         let (mut state, _, _) = crate::test_support::history::linked_state(id, previous);
         state.parent = "f3d:one:history#0".to_owned();
         state.id = format!("{}:state#{id}", state.parent);
         states.push((
             state,
-            Some(topology()),
+            Some(topology),
             vec![crate::history_records::AsmEntityVersion {
                 entity_ref: 3,
                 record_ref,
@@ -385,7 +396,8 @@ fn placement(scope: &DesignParameterScope) -> Option<i64> {
         .hole_construction()?
         .face_selection
         .as_ref()?
-        .placement_face_slot
+        .placement_face
+        .map(|placed| placed.slot)
 }
 
 /// The plane face of the fixture is at 8 mm and faces down; points are in centimetres.
@@ -425,6 +437,65 @@ fn a_face_proof_replaces_the_placement_face() {
     assert_eq!(hole_start_face(&proven, &HashMap::new()), Some((3, false)));
     let conflicting = hole_bound(hole_scope([0.1, 0.1, 0.8], 1, &[3, 5]));
     assert_eq!(hole_start_face(&conflicting, &HashMap::new()), None);
+}
+
+/// The state after a hole of radius 0.5 mm at (`bore`, 1) mm into the face 3,
+/// whose bore face 4 bounds the edge `rim`. Face 3 has the edge 60.
+fn bored(bore: f64, rim: i64) -> AsmHistoricalTopology {
+    use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    let cylinder = CylinderSurface::try_new(
+        Point3::new(bore, 1.0, 2.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        0.5,
+    )
+    .unwrap();
+    let mut result = topology();
+    result.faces.push(4);
+    result.loops = vec![40, 41];
+    result.coedges = vec![50, 51];
+    result.edges = vec![60, 61];
+    result.face_samples = [
+        (3, HistoricalFaceSurface::Plane(plane())),
+        (4, HistoricalFaceSurface::Cylinder(cylinder)),
+    ]
+    .map(|(face, surface)| AsmHistoricalFaceSample {
+        face,
+        surface,
+        reversed: true,
+    })
+    .to_vec()
+    .into();
+    let relation = |(owner_ref, member)| AsmHistoricalRelation {
+        owner_ref,
+        member_refs: vec![member],
+    };
+    result.face_loops = [(3, 40), (4, 41)].map(relation).to_vec().into();
+    result.loop_coedges = [(40, 50), (41, 51)].map(relation).to_vec().into();
+    result.coedge_topology = [(50, 40, 60), (51, 41, rim)]
+        .map(|(coedge, owner_loop, edge)| AsmHistoricalCoedge {
+            coedge,
+            owner_loop,
+            edge,
+            next: coedge,
+            previous: coedge,
+            radial_next: coedge,
+        })
+        .to_vec()
+        .into();
+    result
+}
+
+#[test]
+fn the_transition_of_a_hole_states_the_face_that_it_bores() {
+    let start = |result| {
+        let scope = hole_bound_to(hole_scope([0.1, 0.1, 0.8], 1, &[]), result);
+        hole_start_face(&scope, &HashMap::new())
+    };
+    assert_eq!(start(bored(1.0, 60)), Some((3, false)));
+    assert_eq!(start(bored(1.5, 60)), Some((3, true)), "another axis");
+    assert_eq!(start(bored(1.0, 61)), Some((3, true)), "another rim");
 }
 
 /// The transition that drills a Hole updates the face that the Hole starts on.
@@ -488,6 +559,12 @@ fn a_placement_face_must_be_updated_by_the_drilling_transition() {
     assert_eq!(drilled(false), None);
 }
 
+/// The placement face of a Hole whose transition states no support face.
+const PLACED: DesignPlacementFace = DesignPlacementFace {
+    slot: 3,
+    drilled: false,
+};
+
 fn direct_hole_history(changed: bool) -> AsmHistory {
     let mut states = Vec::new();
     for (id, previous, record_ref) in [(5, Some(4), 30 + i64::from(changed)), (4, None, 30)] {
@@ -521,7 +598,10 @@ fn a_direct_hole_face_recipe_without_a_proof_uses_the_placement_plane() {
         &histories,
         &HashMap::new(),
     );
-    assert_eq!(direct_hole_start_face(&scope, &operands), Some((110, 3)));
+    assert_eq!(
+        direct_hole_start_face(&scope, &operands),
+        Some((110, PLACED))
+    );
     let mut scopes = [scope];
     let sources = Sources {
         groups: &[],
@@ -539,7 +619,7 @@ fn a_direct_hole_face_recipe_without_a_proof_uses_the_placement_plane() {
     crate::history::discard_projection_caches(&mut histories);
     assert_eq!(
         direct_hole_start_face(&scopes[0], &operands),
-        Some((110, 3))
+        Some((110, PLACED))
     );
 }
 
@@ -641,4 +721,115 @@ fn a_face_proof_in_another_state_allows_a_unique_placement_face() {
     let scope = hole_bound(scope);
     assert_eq!(placement(&scope), Some(3));
     assert_eq!(hole_start_face(&scope, &HashMap::new()), Some((3, true)));
+}
+
+/// The start face of a direct face recipe of a Hole whose transition deletes
+/// the plane face 3 on the surface slot 40 and inserts the face 6 with `surface`
+/// on the slot `carrier`. It also updates the coplanar face 9 where `updated`.
+/// The state before the Hole lies in another history where `apart`.
+fn start_of_a_replaced_face(
+    surface: HistoricalFaceSurface,
+    carrier: i64,
+    updated: bool,
+    apart: bool,
+) -> Option<(u32, DesignPlacementFace)> {
+    let bindings = |rows: &[(i64, i64)]| {
+        rows.iter()
+            .map(|&(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
+            .collect::<Vec<_>>()
+            .into()
+    };
+    let version = |entity_ref, record_ref| crate::history_records::AsmEntityVersion {
+        entity_ref,
+        record_ref,
+    };
+    let mut before = topology();
+    before.faces = vec![3, 9];
+    before.face_surfaces = bindings(&[(3, 40), (9, 41)]);
+    before.face_samples = [3, 9]
+        .map(|face| AsmHistoricalFaceSample {
+            face,
+            surface: HistoricalFaceSurface::Plane(plane()),
+            reversed: true,
+        })
+        .to_vec()
+        .into();
+    let mut after = topology();
+    after.faces = vec![6, 9];
+    after.face_surfaces = bindings(&[(6, carrier), (9, 41)]);
+    after.face_samples = vec![AsmHistoricalFaceSample {
+        face: 6,
+        surface,
+        reversed: true,
+    }]
+    .into();
+    let state = |id, previous, topology, versions| {
+        let (mut state, _, _) = crate::test_support::history::linked_state(id, previous);
+        state.parent = "f3d:one:history#0".to_owned();
+        state.id = format!("{}:state#{id}", state.parent);
+        (state, Some(topology), versions)
+    };
+    let linked = |id: &str, states| {
+        crate::test_support::history::history(id.to_owned(), 0, None, false, states)
+    };
+    let versions_after = vec![version(6, 60), version(9, 90 + i64::from(updated))];
+    let versions_before = vec![version(3, 30), version(9, 90)];
+    let older = if apart { 3 } else { 4 };
+    let mut histories = vec![linked(
+        "f3d:one:history#0",
+        vec![
+            state(5, Some(older), after, versions_after),
+            state(older, None, before.clone(), versions_before.clone()),
+        ],
+    )];
+    if apart {
+        histories.push(linked(
+            "f3d:two:history#0",
+            vec![state(4, None, before, versions_before)],
+        ));
+    }
+    let mut scope = hole_scope([0.1, 0.1, 0.8], 1, &[]);
+    scope.hole_construction_mut().unwrap().face_selection = None;
+    let mut operand = crate::test_support::history::bounded_face_operand(Vec::new());
+    operand.group = None;
+    operand.scope_record_index = scope.record_index;
+    let mut operands = [operand];
+    bind_direct_hole_start_faces(
+        std::slice::from_ref(&scope),
+        &mut operands,
+        &histories,
+        &HashMap::new(),
+    );
+    direct_hole_start_face(&scope, &operands)
+}
+
+#[test]
+fn a_hole_starts_on_the_plane_face_that_its_transition_replaces() {
+    let top = || HistoricalFaceSurface::Plane(plane());
+    let start = |carrier, updated| start_of_a_replaced_face(top(), carrier, updated, false);
+    assert_eq!(start(40, false), Some((110, PLACED)));
+    // The inserted face lies on another surface slot.
+    assert_eq!(start(42, false), None);
+    // An updated face keeps precedence.
+    let updated = DesignPlacementFace { slot: 9, ..PLACED };
+    assert_eq!(start(40, true), Some((110, updated)));
+}
+
+#[test]
+fn a_surface_slot_that_takes_another_surface_replaces_no_start_face() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let reference = Vector3::new(1.0, 0.0, 0.0);
+    let bore = CylinderSurface::try_new(Point3::new(1.0, 1.0, 8.0), axis, reference, 0.5).unwrap();
+    let bore = HistoricalFaceSurface::Cylinder(bore);
+    assert_eq!(start_of_a_replaced_face(bore, 40, false, false), None);
+    let lower = PlaneSurface::try_new(Point3::new(0.0, 0.0, 6.0), axis, reference).unwrap();
+    let lower = HistoricalFaceSurface::Plane(lower);
+    assert_eq!(start_of_a_replaced_face(lower, 40, false, false), None);
+}
+
+#[test]
+fn a_replaced_start_face_lies_in_the_history_of_the_drilling_transition() {
+    let top = HistoricalFaceSurface::Plane(plane());
+    assert_eq!(start_of_a_replaced_face(top, 40, false, true), None);
 }

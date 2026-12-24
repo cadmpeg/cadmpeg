@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::frame_layouts::ScopeFrame;
 use super::super::{exact_class_338_two_sided_distance_extrude_prologue, exact_extrude_extent};
 use crate::records::feature::extrude::DesignExtrudeExtent;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -41,9 +42,8 @@ fn extrude_extent_tuple_is_one_admission_key() {
 
 #[test]
 fn class_338_two_sided_distance_requires_its_null_scope_scalar_lane() {
-    let mut bytes = vec![0; 503];
     let frame = crate::layout::legacy_class_338_two_sided_distance_extrude_frame::LEN;
-    let paired_at = frame;
+    let mut bytes = vec![0; frame];
 
     let put_u32 = |bytes: &mut [u8], at: usize, value: u32| {
         bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
@@ -83,15 +83,17 @@ fn class_338_two_sided_distance_requires_its_null_scope_scalar_lane() {
         bytes[207 + ordinal * 2..209 + ordinal * 2].copy_from_slice(&code_unit.to_le_bytes());
     }
     put_u32(&mut bytes, 282, 10);
-    bytes[paired_at + 4..paired_at + 7].copy_from_slice(b"262");
+    let scope = ScopeFrame {
+        classes: ("338", "262"),
+        length: frame,
+        reference_count: 282,
+        references: 10,
+    };
 
     let parsed = exact_class_338_two_sided_distance_extrude_prologue(
         &bytes,
         0,
-        paired_at,
-        "338",
-        "262",
-        282,
+        scope,
         &[4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
     )
     .expect("class-338 frame should satisfy its exact admission grammar");
@@ -104,10 +106,7 @@ fn class_338_two_sided_distance_requires_its_null_scope_scalar_lane() {
     assert!(exact_class_338_two_sided_distance_extrude_prologue(
         &bytes,
         0,
-        paired_at,
-        "338",
-        "262",
-        282,
+        scope,
         &[4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
     )
     .is_none());

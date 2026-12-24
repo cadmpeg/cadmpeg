@@ -53,24 +53,19 @@ const FAMILY_CLASS: CompoundClassId = CompoundClassId::from_guid(
     [0xa2, 0xa4, 0x36, 0xca, 0x0d, 0xe6, 0xf5, 0xd9],
 );
 
-fn evidence<'a>(paths: impl IntoIterator<Item = &'a str>, class: CompoundClassId) -> bool {
-    let (mut sites, mut roots, mut info, mut publish, mut draft) =
-        (false, false, false, false, false);
-    for path in paths {
-        sites |= path.eq_ignore_ascii_case(SITES_LIST);
-        draft |= path.eq_ignore_ascii_case("JDraftViewerInfo/JDraftDocumentInfo");
-        roots |= path.eq_ignore_ascii_case(PSM_ROOTS);
-        info |= path.eq_ignore_ascii_case(FAMILY_INFO);
-        publish |= path.eq_ignore_ascii_case(FAMILY_PUBLISH);
-    }
-    (sites && roots && (DOCUMENT_CLASSES.contains(&class) || draft))
-        || (info && publish && class == FAMILY_CLASS)
+/// Whether a directory is that of a document or of a family; `has` states
+/// whether it holds a path.
+fn evidence(has: impl Fn(&str) -> bool, class: CompoundClassId) -> bool {
+    (has(SITES_LIST)
+        && has(PSM_ROOTS)
+        && (DOCUMENT_CLASSES.contains(&class) || has("JDraftViewerInfo/JDraftDocumentInfo")))
+        || (class == FAMILY_CLASS && has(FAMILY_INFO) && has(FAMILY_PUBLISH))
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
     Ok(match CompoundPrefixProbe::inspect(ctx, prefix)? {
         CompoundPrefixProbe::DirectoryEvidence { paths, root_class }
-            if evidence(paths.iter().map(String::as_str), root_class) =>
+            if evidence(|path| paths.has(path), root_class) =>
         {
             Confidence::High
         }
@@ -87,7 +82,12 @@ pub(crate) fn open<'a>(
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
     if !evidence(
-        snapshot.entries().iter().map(CompoundEntry::path),
+        |path| {
+            snapshot
+                .entries()
+                .iter()
+                .any(|entry| entry.path().eq_ignore_ascii_case(path))
+        },
         snapshot.root_class(),
     ) && !crate::drawing::is_drawing(ctx, &snapshot)?
     {
@@ -124,6 +124,15 @@ fn readable<'a>(
 }
 
 impl<'s, 'a> DocStreams<'s, 'a> {
+    /// The streams of a document at the root of `snapshot`.
+    pub(crate) fn root(snapshot: &'s CompoundSnapshot<'a>) -> Self {
+        Self {
+            snapshot,
+            prefix: Some(String::new()),
+            member: None,
+        }
+    }
+
     /// Select the member of `snapshot`. A family document with no readable
     /// active member adds `family.member-unread` and states no streams.
     pub(crate) fn select(
@@ -132,11 +141,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         losses: &mut Vec<LossNote>,
     ) -> Result<Self, CodecError> {
         if snapshot.stream(SITES_LIST).is_some() {
-            return Ok(Self {
-                snapshot,
-                prefix: Some(String::new()),
-                member: None,
-            });
+            return Ok(Self::root(snapshot));
         }
         let name = match snapshot.stream(FAMILY_INFO) {
             Some(entry) => readable(ctx, snapshot, entry)?
@@ -246,6 +251,19 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         self.snapshot.stream(&format!("{prefix}{path}"))
     }
 
+    /// The bytes of the stream `path` of the member, or `None` where the
+    /// member holds no such stream or the stream does not open.
+    pub(crate) fn read(
+        &self,
+        ctx: &DecodeContext<'a>,
+        path: &str,
+    ) -> Result<Option<View<'a>>, CodecError> {
+        match self.stream(path) {
+            Some(entry) => readable(ctx, self.snapshot, entry),
+            None => Ok(None),
+        }
+    }
+
     /// The document that the storage of site `site` embeds, or `None` where
     /// the storage holds no object store.
     pub(crate) fn embedded(&self, site: u32) -> Option<Self> {
@@ -279,6 +297,11 @@ impl<'s, 'a> DocStreams<'s, 'a> {
             .count()
     }
 
+    /// All directory entries of the compound container.
+    pub(crate) fn entries(&self) -> &'s [CompoundEntry] {
+        self.snapshot.entries()
+    }
+
     /// Open a stream of the snapshot.
     pub(crate) fn open(
         &self,
@@ -289,15 +312,21 @@ impl<'s, 'a> DocStreams<'s, 'a> {
     }
 }
 
+/// One loss for each deviation of the compound file.
+pub(crate) fn deviation_losses<'s>(
+    snapshot: &'s CompoundSnapshot<'_>,
+) -> impl Iterator<Item = LossNote> + 's {
+    snapshot
+        .deviation_notes(|_| false)
+        .map(|note| SolidEdgeLossCode::ContainerNoncanonical.note(note))
+}
+
 pub(crate) fn summary(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let losses = snapshot
-        .deviations()
-        .map(|deviation| SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description()))
-        .collect();
+    let losses = deviation_losses(&snapshot).collect();
     Ok(ContainerSummary::classified(
         dialect::layers(),
         ContainerKind::Cfb,
@@ -321,9 +350,12 @@ mod tests {
             "JSitesList",
             "JDraftViewerInfo/JDraftDocumentInfo",
         ];
-        assert!(evidence(paths, crate::test_support::OTHER));
+        assert!(evidence(
+            |path| paths.contains(&path),
+            crate::test_support::OTHER
+        ));
         assert!(!evidence(
-            paths[..2].iter().copied(),
+            |path| paths[..2].contains(&path),
             crate::test_support::OTHER
         ));
     }

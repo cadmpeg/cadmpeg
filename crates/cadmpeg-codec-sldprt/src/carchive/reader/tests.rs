@@ -308,7 +308,7 @@ fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
             assert_eq!(reader.counter, 2);
             assert!(reader.objs.is_empty());
             assert!(reader.positions.is_empty());
-            assert_eq!(*reader.known, known);
+            assert_eq!(reader.known.clone().into_map(), known);
             reader.p = bytes.len() - 2;
             assert_eq!(reader.ptr(None), Err(Stop::DepthLimit));
             reader.restore(snapshot);
@@ -330,6 +330,29 @@ fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
         };
         panic!("the object must exceed the depth limit");
     }
+}
+
+#[test]
+fn an_attempt_that_does_not_fit_leaves_the_reader_where_it_was() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[7, 0, 9, 0], 0, HashMap::new(), 5, None);
+    let misfit = reader.attempt(|reader| {
+        reader.u16()?;
+        reader.bump_counter()?;
+        reader.u32()
+    });
+    assert!(matches!(misfit, Ok(Err(Stop::End(2)))));
+    assert_eq!((reader.p, reader.counter), (0, 5));
+    assert_eq!(reader.look_ahead(Reader::u16), Ok(7));
+    assert_eq!(reader.p, 0);
+    assert_eq!(reader.attempt(Reader::u16), Ok(Ok(7)));
+    assert_eq!(reader.p, 2);
+    let too_deep = reader.attempt(|reader| {
+        reader.u16()?;
+        Err::<(), _>(Stop::DepthLimit)
+    });
+    assert_eq!(too_deep, Err(Stop::DepthLimit));
+    assert_eq!(reader.p, 2);
 }
 
 /// An entry of a face or edge vector can refer back to a hop that an earlier object wrote. The

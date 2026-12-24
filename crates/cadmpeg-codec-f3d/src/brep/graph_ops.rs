@@ -4,6 +4,7 @@
 use super::Brep;
 use crate::container::ContainerScan;
 use crate::ids::ID_FORMAT;
+use crate::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_core::decode::DecodeContext;
@@ -13,7 +14,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) mod ordered;
 
@@ -114,6 +115,94 @@ impl Brep {
             .into_keys()
             .collect();
         self.retain_bodies(ctx, &selected)
+    }
+
+    /// [`Self::retain_body_keys`] for the selectors `live`. Returns the tag
+    /// groups that leave with the other bodies of `all`, the selectors of
+    /// every body map of the blob, marked as past.
+    pub(crate) fn retain_current_bodies(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        live: &HashSet<u64>,
+        all: &BTreeSet<u64>,
+        ordinals: bool,
+    ) -> Result<Vec<PersistentSubentityTag>, CodecError> {
+        let mut past_tags = {
+            let past = all
+                .iter()
+                .filter(|selector| !live.contains(selector))
+                .filter_map(|selector| {
+                    let keys = self.asm.body_native_keys.iter();
+                    super::resolve_map_selector(keys, *selector, ordinals)
+                        .ok()
+                        .flatten()
+                        .cloned()
+                })
+                .collect::<Vec<_>>();
+            if past.is_empty() || self.persistent_subentity_tags.is_empty() {
+                Vec::new()
+            } else {
+                let reached = self.reached(ctx, &past)?;
+                self.persistent_subentity_tags
+                    .iter()
+                    .zip(link_mask(
+                        &self.persistent_subentity_tags,
+                        &reached,
+                        |tag| &tag.target,
+                    ))
+                    .filter(|(_, keep)| *keep)
+                    .map(|(tag, _)| tag.clone())
+                    .collect::<Vec<_>>()
+            }
+        };
+        self.retain_body_keys(ctx, live, ordinals)?;
+        let kept = self
+            .persistent_subentity_tags
+            .iter()
+            .map(|tag| tag.id.as_str())
+            .collect::<HashSet<_>>();
+        past_tags.retain(|tag| !kept.contains(tag.id.as_str()));
+        for tag in &mut past_tags {
+            tag.set_past();
+        }
+        Ok(past_tags)
+    }
+
+    /// Adds each tag group of `past` with those of its Design references whose
+    /// names no face or edge of the current bodies carries. A name is a token
+    /// with its integer, a discriminator and a Design reference. Each face
+    /// group that loses a reference stays whole in `replaced_subentity_tags`.
+    pub(crate) fn add_past_tags(&mut self, mut past: Vec<PersistentSubentityTag>) {
+        let held = self
+            .persistent_subentity_tags
+            .iter()
+            .flat_map(|tag| {
+                let references = tag.design_references.iter();
+                references.map(move |reference| tag_name(tag, *reference))
+            })
+            .collect::<HashSet<_>>();
+        let is_held =
+            |tag: &PersistentSubentityTag, reference| held.contains(&tag_name(tag, reference));
+        let replaced = past
+            .iter()
+            .filter(|tag| {
+                matches!(tag.target, AttributeTarget::Face(_))
+                    && tag
+                        .design_references
+                        .iter()
+                        .any(|reference| is_held(tag, *reference))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        past.retain_mut(|tag| {
+            let mut references = std::mem::take(&mut tag.design_references);
+            references.retain(|reference| !is_held(tag, *reference));
+            tag.design_references = references;
+            !tag.design_references.is_empty()
+        });
+        drop(held);
+        self.persistent_subentity_tags.append(&mut past);
+        self.replaced_subentity_tags.extend(replaced);
     }
 
     /// Remove the sketch-region bodies of a blob that stores no body key, when
@@ -360,7 +449,7 @@ impl Brep {
         namespace: &str,
     ) -> Result<(), CodecError> {
         let qualifier = Qualifier::new(format, namespace);
-        let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
+        let mut map = qualifier.identity_map(namespace);
         let source = std::mem::take(self);
         let rewritten = source.rewrite_identities(ctx, &mut map);
         map.finish()?;
@@ -400,7 +489,7 @@ impl Brep {
         }
         if let Some(namespace) = namespace {
             let qualifier = Qualifier::new(ID_FORMAT, namespace);
-            let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
+            let mut map = qualifier.identity_map(namespace);
             let rewritten = withheld.rewrite_identities(ctx, &mut map);
             map.finish()?;
             withheld = rewritten?;
@@ -414,6 +503,36 @@ impl Brep {
             })
             .collect()
     }
+}
+
+/// The name of a tag group for one of its Design references: whether it is on
+/// a face, its token with the integer, its discriminator, and the reference.
+fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, u32, i64) {
+    let on_face = matches!(tag.target, AttributeTarget::Face(_));
+    (
+        on_face,
+        tag.token.as_str(),
+        tag.token_integer,
+        tag.discriminator,
+        reference,
+    )
+}
+
+/// The tag groups `tags` with the ids that [`Brep::qualify_ids`] gives the
+/// graph of the blob under `namespace`.
+pub(crate) fn qualify_tags(
+    ctx: &DecodeContext<'_>,
+    tags: Vec<PersistentSubentityTag>,
+    namespace: &str,
+) -> Result<Vec<PersistentSubentityTag>, CodecError> {
+    if tags.is_empty() {
+        return Ok(tags);
+    }
+    let qualifier = Qualifier::new(ID_FORMAT, namespace);
+    let mut map = IdentityMap::new(|source: &str| Ok(qualifier.id(source)));
+    let rewritten = tags.rewrite_identities(ctx, &mut map);
+    map.finish()?;
+    rewritten
 }
 
 /// What gives each id of the BREP graph of one blob the id it takes in the
@@ -440,6 +559,14 @@ impl Qualifier {
         id.push_str(&self.qualified);
         id.push_str(suffix);
         id
+    }
+
+    pub(crate) fn identity_map<'a>(&'a self, namespace: &str) -> IdentityMap<'a> {
+        let inserted = format!("brep/{namespace}/");
+        IdentityMap::bijective_prefix(&self.format, &inserted, move |source: &str| {
+            Ok(self.id(source))
+        })
+        .unwrap_or_else(|| IdentityMap::new(move |source: &str| Ok(self.id(source))))
     }
 }
 
@@ -497,27 +624,29 @@ pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
 /// Bodies of `asm` with at least one edge, whose every edge is one of
 /// `linked_edges`, and whose faces store no attribute.
 fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId> {
-    let mut attributed_faces = HashSet::new();
+    type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+    type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+    let mut attributed_faces = FastSet::default();
     for attribute in &asm.attributes {
         if let AttributeTarget::Face(face) = &attribute.target.entity {
             attributed_faces.insert(face.as_str());
         }
     }
-    let mut loops_by_face = HashMap::<&str, Vec<&str>>::new();
+    let mut loops_by_face = FastMap::<&str, Vec<&str>>::default();
     for row in &asm.loops {
         loops_by_face
             .entry(row.face.as_str())
             .or_default()
             .push(row.id.as_str());
     }
-    let mut faces_by_shell = HashMap::<&str, Vec<&str>>::new();
+    let mut faces_by_shell = FastMap::<&str, Vec<&str>>::default();
     for face in &asm.faces {
         faces_by_shell
             .entry(face.shell.as_str())
             .or_default()
             .push(face.id.as_str());
     }
-    let mut edges_by_loop = HashMap::<&str, Vec<&str>>::new();
+    let mut edges_by_loop = FastMap::<&str, Vec<&str>>::default();
     for coedge in &asm.coedges {
         edges_by_loop
             .entry(coedge.owner_loop.as_str())
@@ -529,7 +658,7 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
         .iter()
         .map(|shell| (shell.region.as_str(), shell))
         .fold(
-            HashMap::<&str, Vec<_>>::new(),
+            FastMap::<&str, Vec<_>>::default(),
             |mut by_region, (region, shell)| {
                 by_region.entry(region).or_default().push(shell);
                 by_region

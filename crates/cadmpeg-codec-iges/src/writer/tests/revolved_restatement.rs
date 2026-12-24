@@ -430,17 +430,41 @@ fn a_sphere_lune_under_a_non_uniform_map_closes_its_parameter_loop_at_the_poles(
         let (points, ends) = boundary(&read_back(sphere_lune(SECTOR), stretch));
         assert_parameter_loop_closes(&ends);
         for point in points.into_iter().map(|point| stretch.source(point)) {
-            let radius = point.x.hypot(point.y).hypot(point.z);
-            assert!(
-                (radius - SPHERE_RADIUS).abs() <= ON_SURFACE,
-                "{point:?} lies off the sphere"
-            );
-            assert!(
-                within_sector(point, SECTOR),
-                "{point:?} lies outside the lune"
-            );
+            assert_on_sphere_lune(point);
         }
     }
+}
+
+/// Asserts that `point` lies on [`sphere_lune`] over [`SECTOR`].
+#[track_caller]
+fn assert_on_sphere_lune(point: Point3) {
+    let radius = point.x.hypot(point.y).hypot(point.z);
+    assert!(
+        (radius - SPHERE_RADIUS).abs() <= ON_SURFACE,
+        "{point:?} lies off the sphere"
+    );
+    assert!(
+        within_sector(point, SECTOR),
+        "{point:?} lies outside the lune"
+    );
+}
+
+/// Asserts that `point` lies on [`cone_sector`] over [`SECTOR`].
+#[track_caller]
+fn assert_on_cone_sector(point: Point3) {
+    let rho = CONE_SLOPE.mul_add(point.z, CONE_RADIUS);
+    assert!(
+        (point.x.hypot(point.y) - rho).abs() <= ON_SURFACE,
+        "{point:?} lies off the cone"
+    );
+    assert!(
+        (-CONE_RADIUS / CONE_SLOPE - ON_SURFACE..=ON_SURFACE).contains(&point.z),
+        "{point:?} lies outside the sector heights"
+    );
+    assert!(
+        within_sector(point, SECTOR),
+        "{point:?} lies outside the sector"
+    );
 }
 
 #[test]
@@ -449,19 +473,7 @@ fn a_cone_sector_under_a_non_uniform_map_closes_its_parameter_loop_at_the_apex()
         let (points, ends) = boundary(&read_back(cone_sector(SECTOR), stretch));
         assert_parameter_loop_closes(&ends);
         for point in points.into_iter().map(|point| stretch.source(point)) {
-            let rho = CONE_SLOPE.mul_add(point.z, CONE_RADIUS);
-            assert!(
-                (point.x.hypot(point.y) - rho).abs() <= ON_SURFACE,
-                "{point:?} lies off the cone"
-            );
-            assert!(
-                (-CONE_RADIUS / CONE_SLOPE - ON_SURFACE..=ON_SURFACE).contains(&point.z),
-                "{point:?} lies outside the sector heights"
-            );
-            assert!(
-                within_sector(point, SECTOR),
-                "{point:?} lies outside the sector"
-            );
+            assert_on_cone_sector(point);
         }
     }
 }
@@ -484,40 +496,89 @@ const IDENTITY: Stretch = Stretch {
     shift: [0.0, 0.0, 0.0],
 };
 
-/// [`torus_patch`] on the torus whose parameter frame is reversed. The patch
-/// keeps its model-space boundary, and its face turns to keep its material
-/// side, since the reversed frame reverses the support normal.
-fn reversed_torus_patch(sweeps: [f64; 2]) -> CadIr {
-    let mut ir = torus_patch(sweeps);
-    for surface in &mut ir.geometry.surfaces {
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) = &surface.geometry else {
-            continue;
-        };
-        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            TorusSurface::with_parameter_frame_reversed(
-                torus.center(),
-                *torus.frame(),
-                torus.major_radius(),
-                torus.minor_radius(),
-                true,
-            ),
-        ));
-    }
-    for face in &mut ir.geometry.faces {
-        face.sense = Sense::Reversed;
-    }
+/// `ir` with its one face on `support`, which has the points of the face's own
+/// support. The face has `sense`, which keeps its material side.
+fn supported_by(mut ir: CadIr, support: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(support);
+    ir.geometry.faces[0].sense = sense;
     ir
 }
 
+/// A patch, the surface that states it, the side of the face, and the check of
+/// a point on it.
+type Case<'a> = (CadIr, SolvedSurfaceGeometry, Sense, &'a dyn Fn(Point3));
+
 #[test]
-fn a_torus_patch_with_a_reversed_parameter_frame_writes_a_rational_support_in_its_parameters() {
+fn a_face_on_a_signed_support_writes_a_rational_support_in_its_parameters() {
     let sweeps = [40.0_f64.to_radians(), 60.0_f64.to_radians()];
-    let read = read_back(reversed_torus_patch(sweeps), IDENTITY);
-    let _ = rational_support(&read);
-    let (points, ends) = boundary(&read);
-    assert_parameter_loop_closes(&ends);
-    for point in points {
-        assert_on_torus_patch(point, sweeps);
+    let reference = Vector3::new(1.0, 0.0, 0.0);
+    let torus = |minor| {
+        TorusSurface::try_new(origin(), z_axis(), reference, TORUS_MAJOR, minor).expect("a torus")
+    };
+    let reversed_torus = |minor| {
+        let torus = torus(minor);
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            torus.center(),
+            *torus.frame(),
+            torus.major_radius(),
+            torus.minor_radius(),
+            true,
+        ))
+    };
+    let on_patch = |point| assert_on_torus_patch(point, sweeps);
+    let cases: [Case<'_>; 5] = [
+        (
+            torus_patch(sweeps),
+            reversed_torus(TORUS_MINOR),
+            Sense::Reversed,
+            &on_patch,
+        ),
+        (
+            torus_patch(sweeps),
+            reversed_torus(-TORUS_MINOR),
+            Sense::Reversed,
+            &on_patch,
+        ),
+        (
+            torus_patch(sweeps),
+            SolvedSurfaceGeometry::Torus(torus(-TORUS_MINOR)),
+            Sense::Forward,
+            &on_patch,
+        ),
+        (
+            sphere_lune(SECTOR),
+            SolvedSurfaceGeometry::Sphere(
+                SphereSurface::try_new(origin(), z_axis(), reference, -SPHERE_RADIUS)
+                    .expect("a sphere"),
+            ),
+            Sense::Reversed,
+            &assert_on_sphere_lune,
+        ),
+        (
+            cone_sector(SECTOR),
+            SolvedSurfaceGeometry::Cone(
+                ConeSurface::try_new(
+                    origin(),
+                    z_axis().scale(-1.0),
+                    reference,
+                    CONE_RADIUS,
+                    1.0,
+                    -CONE_SLOPE.atan(),
+                )
+                .expect("a cone"),
+            ),
+            Sense::Forward,
+            &assert_on_cone_sector,
+        ),
+    ];
+    for (ir, support, sense, assert_on_face) in cases {
+        let read = read_back(supported_by(ir, support, sense), IDENTITY);
+        let _ = rational_support(&read);
+        let (points, ends) = boundary(&read);
+        assert_parameter_loop_closes(&ends);
+        for point in points {
+            assert_on_face(point);
+        }
     }
 }
 

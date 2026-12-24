@@ -358,7 +358,7 @@ fn synthetic_rgba_protein_zip(
     appearances: &[(&str, &str, [f64; 4])],
     materials: &[(&str, &str, &str, &str, f64)],
 ) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut records: Vec<Vec<u8>> = Vec::new();
     for (guid, name, rgba) in appearances {
         let mut rec = Vec::new();
@@ -518,7 +518,7 @@ fn synthetic_rgba_f3d(
         &records,
     );
 
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let smbh = crate::test_support::smbh_geometry_fixture::synthetic_two_body_smbh([42, 43]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
@@ -713,6 +713,51 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
+}
+
+/// The report names a history-only body once, with its presentation.
+#[test]
+fn the_owner_of_a_history_only_pair_charges_no_unresolved_owner() {
+    let vis = "11111111-2222-3333-4444-555555555511";
+    let phys = "22222222-2222-3333-4444-555555555511";
+    let aspect = "33333333-2222-3333-4444-555555555511";
+    let protein = synthetic_rgba_protein_zip(
+        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
+        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
+    );
+    let f3d = synthetic_rgba_f3d(
+        &[(999, 985)],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: phys,
+            phys_token: "PrismMaterial-018",
+            body_name: "GhostPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let mut bindings = f3d_native(result.ir()).design_body_bindings.clone();
+    let [binding] = bindings.as_slice() else {
+        panic!("one body-map pair")
+    };
+    assert_eq!(binding.body, None);
+    let unresolved = |bindings: &[crate::records::bodies::DesignBodyBinding]| {
+        crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let materials =
+                crate::materials::decode_with_body_bindings(&ctx, scan, bindings).unwrap();
+            assert!(materials.bindings.is_empty());
+            assert!(materials.physical_materials.is_empty());
+            let code = F3dLossCode::BodyPresentationOwnerUnresolved.kind();
+            let losses = materials.losses.iter();
+            losses.filter(|loss| loss.code == code).count()
+        })
+    };
+    assert_eq!(unresolved(&bindings), 1);
+    bindings[0].history_only = true;
+    assert_eq!(unresolved(&bindings), 0);
 }
 
 /// Two body-map entries with the entity of one body-presentation record do not

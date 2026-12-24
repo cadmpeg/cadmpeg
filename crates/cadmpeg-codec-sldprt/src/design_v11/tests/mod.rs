@@ -123,7 +123,7 @@ fn objects<'a>(
         .unwrap()
 }
 
-fn no_ids() -> super::Persistent<'static> {
+pub(super) fn no_ids() -> super::Persistent<'static> {
     super::Persistent {
         faces: &[],
         wrapped: &[],
@@ -865,7 +865,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             objects(&native.feature_histories, &native.feature_input_lanes),
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         ),
         &mut timeline,
         &entries,
@@ -1016,7 +1016,10 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    cadmpeg_ir::design::projection::name_sketch_owners(
+        &mut ir.design,
+        &cadmpeg_ir::codec_id!("sldprt"),
+    );
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
     assert_no_design_findings(&ir);
@@ -1059,7 +1062,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             objects(&native.feature_histories, &[]),
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         ),
         &mut timeline,
         &entries,
@@ -1214,7 +1217,7 @@ fn typed_timeline_with_ids<'a>(
                 &mut Vec::new(),
             ),
             objects,
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         ),
         &mut timeline,
         &entries,
@@ -1307,7 +1310,10 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    cadmpeg_ir::design::projection::name_sketch_owners(
+        &mut ir.design,
+        &cadmpeg_ir::codec_id!("sldprt"),
+    );
     ir.design.sketch_entities = sketches.entities;
     ir.design.sketch_constraints = sketches.constraints;
     assert_no_design_findings(&ir);
@@ -1533,7 +1539,10 @@ fn assert_sketch_stated(
     ir.design.features = timeline.features.clone();
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records.clone();
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    cadmpeg_ir::design::projection::name_sketch_owners(
+        &mut ir.design,
+        &cadmpeg_ir::codec_id!("sldprt"),
+    );
     ir.design.sketch_entities = typed.sketches.entities.clone();
     ir.design.sketch_constraints = typed.sketches.constraints.clone();
     assert_no_design_findings(&ir);
@@ -1654,7 +1663,7 @@ fn members_follow_the_features_they_pick() {
             &crate::resolved_features::datums::Datums::default(),
             Hops::default(),
             objects(&native.feature_histories, &[]),
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         ),
         &mut timeline,
         &entries,

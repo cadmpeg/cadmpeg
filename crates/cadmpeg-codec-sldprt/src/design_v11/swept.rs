@@ -74,10 +74,41 @@ impl Context<'_> {
     }
 
     /// Whether `feature`, which the record of `other` names, precedes it in
-    /// the timeline.
+    /// the timeline. A feature with no place there precedes none.
     pub(super) fn precedes(&self, feature: &FeatureId, other: &FeatureId) -> bool {
         self.name(feature, other);
-        self.order.get(feature) < self.order.get(other)
+        matches!(
+            (self.order.get(feature), self.order.get(other)),
+            (Some(at), Some(other)) if at < other
+        )
+    }
+
+    /// The points of `sketch` that are positions of a hole, each with its
+    /// place in the sketch: no construction points and no helper points.
+    pub(super) fn position_points<'e>(
+        &'e self,
+        sketch: &'e SketchId,
+    ) -> impl Iterator<Item = (&'e SketchEntity<Planar>, [f64; 2])> {
+        super::sketch::drawn_points(self.entities, sketch)
+            .filter(|(entity, _)| !self.helper_points.contains_key(&entity.id))
+    }
+
+    /// The one 3D sketch of the feature of the record `position`, where that
+    /// feature precedes `hole`.
+    pub(super) fn position_sketch(
+        &self,
+        position: &str,
+        hole: &FeatureId,
+    ) -> Option<&super::sketch::spatial::Restated> {
+        let feature = self.features.get(position)?;
+        if !self.precedes(feature, hole) {
+            return None;
+        }
+        crate::sole::sole(
+            self.spatial
+                .iter()
+                .filter(|sketch| &sketch.sketch.owner == feature),
+        )
     }
 }
 
@@ -89,7 +120,7 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
         .record(feature)
         .and_then(|record| record.input_class.as_deref());
     (class == Some(MODELED_THREAD_CLASS) || operation_changes_body(&feature.definition.operation))
-        && !suppressed(feature)
+        && !feature.is_suppressed()
         && class != Some("moSketchBitmap_c")
 }
 
@@ -98,33 +129,24 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
 /// feature change the body.
 const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
 
-/// Whether an operation of the kind of `operation` can change a body.
+/// Whether an operation of the kind of `operation` can change a body: one
+/// that can change a state (§5.4) and is no curve, no thread that the body
+/// does not hold, and no timeline marker.
 fn operation_changes_body(operation: &FeatureOperation) -> bool {
-    !match operation {
-        FeatureOperation::Unresolved { family, .. } => matches!(
-            family,
-            OperationFamily::Curve
-                | OperationFamily::Datum
-                | OperationFamily::Sketch
-                | OperationFamily::SpatialSketch
-                | OperationFamily::Thread
-        ),
+    match operation {
         FeatureOperation::Curve(_)
-        | FeatureOperation::Datum(_)
-        | FeatureOperation::Sketch(_)
-        | FeatureOperation::SpatialSketch(_)
         | FeatureOperation::Native {
             marker: Some(_), ..
-        } => true,
-        FeatureOperation::Thread(thread) => {
-            !matches!(thread.spec.modeled, Some(Dimension::Literal(true)))
         }
-        _ => false,
+        | FeatureOperation::Unresolved {
+            family: OperationFamily::Curve | OperationFamily::Thread,
+            ..
+        } => false,
+        FeatureOperation::Thread(thread) => {
+            matches!(thread.spec.modeled, Some(Dimension::Literal(true)))
+        }
+        _ => !operation.cannot_change_state(),
     }
-}
-
-pub(super) fn suppressed(feature: &Feature) -> bool {
-    matches!(feature.suppressed, Some(Dimension::Literal(true)))
 }
 
 type Profiled = Result<Profile, &'static str>;

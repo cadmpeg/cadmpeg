@@ -2,7 +2,6 @@
 //! The kinds of the bodies that features result in, read at the history
 //! states of those features.
 
-use cadmpeg_ir::topology::body_reach::BodyIndex;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -15,12 +14,12 @@ use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::schema::EntitySchema;
+use cadmpeg_ir::topology::body_reach::{is_self_contained, BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::BodyKind;
 
 use crate::container::{self, ContainerScan};
 use crate::history_records::chain::CachedRecordArchive;
-use crate::history_records::fast_map::{FastBuildHasher, FastMap};
+use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
@@ -242,29 +241,28 @@ impl StateTables {
         cached: &CachedRecordArchive,
     ) {
         let states = history.states();
-        cadmpeg_asm::history::walk_entity_versions_hashed::<FastBuildHasher>(
+        let mut walker = cadmpeg_asm::history::EntityVersionWalker::new(
             &history.changes,
             cached.active_count,
             &cached.archived_ids,
-            |state_index, versions| {
-                let visited = (key.0, states[state_index].state_id);
-                let read_later = self
-                    .last_use
-                    .get(&visited)
-                    .is_some_and(|last| *last >= position);
-                if !read_later || self.held.contains_key(&visited) {
-                    return;
-                }
-                let added = work_units(versions.len());
-                if visited != key && self.rows + added > MAX_HISTORY_BODY_WORK {
-                    return;
-                }
-                self.rows += added;
-                // A clone would keep the capacity of the largest state.
-                let table = versions.iter().map(|(&slot, &rev)| (slot, rev)).collect();
-                self.held.insert(visited, table);
-            },
         );
+        while let Some(state_index) = walker.next_step() {
+            let versions = walker.versions();
+            let visited = (key.0, states[state_index].state_id);
+            let read_later = self
+                .last_use
+                .get(&visited)
+                .is_some_and(|last| *last >= position);
+            if !read_later || self.held.contains_key(&visited) {
+                continue;
+            }
+            let added = work_units(versions.len());
+            if visited != key && self.rows + added > MAX_HISTORY_BODY_WORK {
+                continue;
+            }
+            self.rows += added;
+            self.held.insert(visited, versions.iter().collect());
+        }
     }
 
     /// Drops the table that no want after `position` reads.
@@ -444,7 +442,7 @@ fn body_record_closure<'a>(
             }
             _ => {}
         }
-        if record.name.ends_with("-attrib") {
+        if record.is_attribute() {
             if let Some(owner) = attribute_owner(record) {
                 incoming_attribs.entry(owner).or_default().push(slot);
             }
@@ -593,14 +591,6 @@ enum Extract {
     NotClosed,
 }
 
-fn retain<T: EntitySchema + Clone>(records: &[T], reached: &HashSet<&str>) -> Vec<T> {
-    records
-        .iter()
-        .filter(|record| reached.contains(record.identity()))
-        .cloned()
-        .collect()
-}
-
 fn solve(topology: &mut Topology) -> bool {
     for surface in &mut topology.surfaces {
         surface.source_object = None;
@@ -635,43 +625,11 @@ fn solve(topology: &mut Topology) -> bool {
     true
 }
 
-fn escapes(ctx: &DecodeContext<'_>, topology: &Topology) -> Result<bool, CodecError> {
-    let mut inside = HashSet::<&str>::new();
-    macro_rules! collect {
-        ($($arena:ident),*) => {$(
-            for record in &topology.$arena {
-                inside.insert(record.identity());
-            }
-        )*};
-    }
-    collect!(
-        bodies, regions, shells, faces, loops, coedges, edges, vertices, surfaces, curves, pcurves,
-        points
-    );
-    let mut escaped = false;
-    macro_rules! visit {
-        ($($arena:ident),*) => {$(
-            for record in &topology.$arena {
-                record.visit_references(ctx, &mut |target| {
-                    escaped |= !inside.contains(target);
-                    Ok(())
-                })?;
-            }
-        )*};
-    }
-    visit!(
-        bodies, regions, shells, faces, loops, coedges, edges, vertices, surfaces, curves, pcurves,
-        points
-    );
-    Ok(escaped)
-}
-
 fn extract(
     ctx: &DecodeContext<'_>,
     geometry: &Topology,
     body: &str,
 ) -> Result<Extract, CodecError> {
-    let (reached, missing) = BodyIndex::new(geometry).reach(ctx, body)?;
     let Some(root) = geometry
         .bodies
         .iter()
@@ -679,25 +637,12 @@ fn extract(
     else {
         return Ok(Extract::Absent);
     };
-    let mut topology = Topology {
-        bodies: vec![root.clone()],
-        ..Topology::default()
-    };
-    topology.regions = retain(&geometry.regions, &reached);
-    topology.shells = retain(&geometry.shells, &reached);
-    topology.faces = retain(&geometry.faces, &reached);
-    topology.loops = retain(&geometry.loops, &reached);
-    topology.coedges = retain(&geometry.coedges, &reached);
-    topology.edges = retain(&geometry.edges, &reached);
-    topology.vertices = retain(&geometry.vertices, &reached);
-    topology.surfaces = retain(&geometry.surfaces, &reached);
-    topology.curves = retain(&geometry.curves, &reached);
-    topology.pcurves = retain(&geometry.pcurves, &reached);
-    topology.points = retain(&geometry.points, &reached);
+    let reached = BodyIndex::new(geometry).reach(UsedRecord::Body(&root.id));
+    let mut topology = geometry.subset(|id| reached.contains(id));
     if !solve(&mut topology) {
         return Ok(Extract::Absent);
     }
-    if missing != 0 || escapes(ctx, &topology)? {
+    if !is_self_contained(ctx, geometry, &reached)? {
         return Ok(Extract::NotClosed);
     }
     Ok(Extract::Nest(Box::new(topology)))

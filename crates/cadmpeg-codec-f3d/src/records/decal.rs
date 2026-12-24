@@ -7,12 +7,27 @@ use super::{identity::Located, references::DesignClassTag};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_placement, DesignDecalPlacement, "placement");
+cadmpeg_core::named_optional_field!(deserialize_type_version, u32, "type_version");
+
+/// Type version of the placement record whose layout the specification states.
+const STATED_PLACEMENT_VERSION: u32 = 7;
 
 /// Largest deviation of the squared placement normal length from one.
 pub(crate) const PLACEMENT_UNIT_NORMAL_TOLERANCE: f64 = 1.0e-9;
 
 /// Largest deviation from one of the absolute cosine between the placement normal and `U x V`.
 pub(crate) const PLACEMENT_NORMAL_PARALLEL_TOLERANCE: f64 = 1.0e-6;
+
+/// Zero-byte counts of the placement-record layouts: before the f32 value,
+/// between the two trailing references, and before the normal.
+pub(crate) const PLACEMENT_LAYOUTS: [[u8; 3]; 6] = [
+    [1, 1, 4],
+    [0, 1, 4],
+    [0, 0, 4],
+    [1, 0, 4],
+    [1, 1, 5],
+    [1, 0, 5],
+];
 
 /// Placement frame stored by a Decal placement record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -22,6 +37,14 @@ pub(crate) struct DesignDecalPlacement {
     pub(crate) byte_offset: u64,
     /// Dynamic class tag of the placement record.
     pub(crate) class_tag: String,
+    /// Version of the placement-record type that the type table registers for
+    /// the class tag.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_type_version"
+    )]
+    pub(crate) type_version: Option<u32>,
     /// Count of the (u, v) pairs, one for each display-mesh vertex of the target body.
     pub(crate) vertex_count: u32,
     /// Decal ordinal.
@@ -32,6 +55,9 @@ pub(crate) struct DesignDecalPlacement {
     pub(crate) v_axis: [f64; 3],
     /// The three bytes that follow `V`.
     pub(crate) flag_bytes: cadmpeg_ir::native::bytes::NativeBytes<[u8; 3]>,
+    /// Count of the zero bytes before the f32 value.
+    #[serde(default = "stated_scalar_separator")]
+    pub(crate) scalar_separator: u8,
     /// Count of the zero bytes between the two trailing references.
     pub(crate) reference_separator: u8,
     /// Count of the zero bytes between the second trailing reference and the normal.
@@ -44,26 +70,81 @@ pub(crate) struct DesignDecalPlacement {
     pub(crate) image_name: String,
     /// Count of the covered-triangle vertex indices.
     pub(crate) triangle_index_count: u32,
+    /// Whether every covered triangle turns counterclockwise about the normal,
+    /// so that the normal points out of the target faces.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) outward_normal: bool,
+}
+
+fn stated_scalar_separator() -> u8 {
+    PLACEMENT_LAYOUTS[0][0]
 }
 
 impl DesignDecalPlacement {
-    /// Whether the normal is parallel to `U x V`, in either direction.
-    pub(crate) fn normal_is_parallel_to_axes(&self) -> bool {
-        let (u, v, n) = (self.u_axis, self.v_axis, self.normal);
-        let cross = [
+    /// `U x V`.
+    fn axis_product(&self) -> [f64; 3] {
+        let (u, v) = (self.u_axis, self.v_axis);
+        [
             u[1] * v[2] - u[2] * v[1],
             u[2] * v[0] - u[0] * v[2],
             u[0] * v[1] - u[1] * v[0],
-        ];
-        let length = cross.iter().map(|value| value * value).sum::<f64>().sqrt();
-        let projection: f64 = cross.iter().zip(n).map(|(a, b)| a * b).sum();
-        length > 0.0
-            && (projection.abs() / length - 1.0).abs() <= PLACEMENT_NORMAL_PARALLEL_TOLERANCE
+        ]
     }
 
-    /// Whether one zero byte separates the trailing references and four precede the normal.
-    pub(crate) fn has_stated_layout(&self) -> bool {
-        (self.reference_separator, self.normal_gap) == (1, 4)
+    /// The component of `U x V` along the normal.
+    fn axis_product_along_normal(&self) -> f64 {
+        let product = self.axis_product();
+        product.iter().zip(self.normal).map(|(a, b)| a * b).sum()
+    }
+
+    /// Whether the normal is parallel to `U x V`, in either direction.
+    pub(crate) fn normal_is_parallel_to_axes(&self) -> bool {
+        let product = self.axis_product();
+        let length = product
+            .iter()
+            .map(|value| value * value)
+            .sum::<f64>()
+            .sqrt();
+        length > 0.0
+            && (self.axis_product_along_normal().abs() / length - 1.0).abs()
+                <= PLACEMENT_NORMAL_PARALLEL_TOLERANCE
+    }
+
+    /// Whether each of `triangles`, given by the `(u, v)` pairs of its
+    /// vertices, turns counterclockwise about the normal. The first coordinate
+    /// grows along `U` and the second one against `V`. No triangle proves
+    /// nothing.
+    pub(crate) fn turns_about_normal(
+        &self,
+        triangles: impl IntoIterator<Item = Option<[[f32; 2]; 3]>>,
+    ) -> bool {
+        let along = self.axis_product_along_normal();
+        let mut triangles = triangles.into_iter().peekable();
+        triangles.peek().is_some()
+            && triangles.all(|triangle| {
+                triangle.is_some_and(|corners| {
+                    let [a, b, c] = corners.map(|corner| corner.map(f64::from));
+                    let doubled_area =
+                        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+                    doubled_area * along < 0.0
+                })
+            })
+    }
+
+    fn layout(&self) -> [u8; 3] {
+        [
+            self.scalar_separator,
+            self.reference_separator,
+            self.normal_gap,
+        ]
+    }
+
+    /// Whether the specification states this layout for this type version with
+    /// references of this form.
+    fn has_stated_layout(&self, typed: bool) -> bool {
+        self.type_version == Some(STATED_PLACEMENT_VERSION)
+            && !typed
+            && self.layout() == PLACEMENT_LAYOUTS[0]
     }
 
     /// Admit a frame that precedes the image-asset record at `asset_byte_offset`.
@@ -78,11 +159,11 @@ impl DesignDecalPlacement {
         if self.image_name.is_empty() {
             return Err("placement image_name must be nonempty".into());
         }
-        if self.reference_separator > 1 {
-            return Err("placement reference_separator must be 0 or 1".into());
-        }
-        if !matches!(self.normal_gap, 4 | 5) {
-            return Err("placement normal_gap must be 4 or 5".into());
+        if !PLACEMENT_LAYOUTS.contains(&self.layout()) {
+            return Err(
+                "placement scalar_separator, reference_separator and normal_gap must state one record layout"
+                    .into(),
+            );
         }
         if [self.u_axis, self.v_axis, self.normal, self.origin]
             .iter()
@@ -352,6 +433,13 @@ impl DesignDecalImage {
     }
     pub(crate) fn scope_byte_offset(&self) -> u64 {
         self.scope.offset
+    }
+    /// Whether the placement record has another layout, or another type version, than
+    /// the one that the specification states.
+    pub(crate) fn placement_layout_is_assumed(&self) -> bool {
+        self.placement
+            .as_ref()
+            .is_some_and(|placement| !placement.has_stated_layout(self.layout.typed()))
     }
     #[cfg(test)]
     pub(crate) fn layout(&self) -> DesignDecalScopeLayout {

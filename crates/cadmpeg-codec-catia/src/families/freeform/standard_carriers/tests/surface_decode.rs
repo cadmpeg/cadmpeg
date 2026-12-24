@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
 use super::b2_frame;
+use crate::families::spline_record::space_spline;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::Point2;
 
 #[test]
 fn bitmask_plane_decodes_canonical_and_omitted_origin_layouts() {
@@ -52,9 +55,7 @@ fn a_range_trims_a_plane_curve_exactly() {
     };
     // A refit of a circle this large leaves an error that the test can see.
     let curve = quarter(1.0e4);
-    let (trimmed, tolerance) =
-        apply_explicit_range_to_3d_curve(curve.clone(), Some([0.2, 0.7])).expect("trim");
-    assert_eq!(tolerance, None);
+    let trimmed = apply_explicit_range_to_3d_curve(curve.clone(), Some([0.2, 0.7])).expect("trim");
     assert_eq!(trimmed.degree(), 2);
     assert_eq!(trimmed.knots().as_slice(), [0.2, 0.2, 0.2, 0.7, 0.7, 0.7]);
     for step in 0..=10 {
@@ -63,59 +64,6 @@ fn a_range_trims_a_plane_curve_exactly() {
         assert!(point(&trimmed, parameter).distance(point(&curve, parameter)) < 1.0e-10);
     }
     assert!(apply_explicit_range_to_3d_curve(curve, Some([0.2, 1.7])).is_none());
-}
-
-#[test]
-fn extrude_nurbs_curve_produces_exact_tensor_surface() {
-    let curve = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("line nurbs");
-    let surface =
-        extrude_nurbs_curve(&curve, UnitVector3::Z_AXIS, [0.0, 5.0]).expect("extruded surface");
-    assert_eq!(surface.u_degree(), 1);
-    assert_eq!(surface.v_degree(), 1);
-    assert_eq!(surface.u_count(), 2);
-    assert_eq!(surface.v_count(), 2);
-}
-
-#[test]
-fn decode_u32_bspline_pcurve_reads_quintic_two_knot_segment() {
-    const TEST_TOLERANCE: f64 = 1.0e-12;
-    let mut payload = vec![0x05, 0x00, 0x00];
-    payload.extend_from_slice(&5_u32.to_le_bytes());
-    payload.extend_from_slice(&2_u32.to_le_bytes());
-    payload.push(0x04);
-    for knot in [0.0_f64, 2.0_f64] {
-        payload.extend_from_slice(&knot.to_le_bytes());
-    }
-    payload.push(0x01);
-    for i in 0..6 {
-        payload.extend_from_slice(&(f64::from(i)).to_le_bytes());
-        payload.extend_from_slice(&(f64::from(i) * 2.0).to_le_bytes());
-    }
-    let mut frame = vec![
-        0xb2,
-        0x03,
-        0x21,
-        u8::try_from(payload.len()).expect("payload length fits in u8"),
-        0x05,
-    ];
-    frame.extend_from_slice(&payload);
-    let records = crate::wire::records::consolidated_records(&frame);
-    assert_eq!(records.len(), 1);
-    let (support_ref, nurbs, range) =
-        super::super::decode_u32_bspline_pcurve_in_sources(&frame, &[], &records[0])
-            .expect("decoded 0x21 pcurve");
-    assert_eq!(support_ref.value, 1);
-    assert_eq!(nurbs.degree(), 5);
-    assert_eq!(nurbs.control_points().len(), 6);
-    assert!((range[0] - 0.0).abs() < TEST_TOLERANCE);
-    assert!((range[1] - 2.0).abs() < TEST_TOLERANCE);
 }
 
 #[test]
@@ -140,20 +88,8 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
         .into_iter()
         .map(|c| (c.pos, c))
         .collect();
-    let b2_offsets1: HashMap<_, _> = b2_offset_supports_from_records(&stream_no_cache, &recs1)
-        .into_iter()
-        .map(|o| (o.pos, o))
-        .collect();
-    let plane1 = resolve_b2_plane(
-        &stream_no_cache,
-        &[],
-        &journal1,
-        &recs1[1],
-        &b2_planes1,
-        &b2_offsets1,
-        0,
-    )
-    .expect("b2 03 30 resolves plane skipping 0x05");
+    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], &b2_planes1, 0)
+        .expect("b2 03 30 resolves plane skipping 0x05");
     assert!((plane1.origin().get().z - 5.0).abs() < 1.0e-9);
 
     // Test 2: b2 03 30 followed by b2 03 31 cache (result=0x03 -> addr 3) must NOT double-offset to 10.0.
@@ -185,17 +121,12 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
         .into_iter()
         .map(|c| (c.pos, c))
         .collect();
-    let b2_offsets2: HashMap<_, _> = b2_offset_supports_from_records(&stream_with_cache, &recs2)
-        .into_iter()
-        .map(|o| (o.pos, o))
-        .collect();
     let plane2 = resolve_b2_plane(
         &stream_with_cache,
         &[],
         &journal2,
         &recs2[1],
         &b2_planes2,
-        &b2_offsets2,
         0,
     )
     .expect("b2 03 30 with 0x31 cache");
@@ -224,13 +155,17 @@ fn analytic_cylinder_directrix_recharts_arc_length_u_by_radius() {
         .expect("line pcurve"),
     };
     let mut refusal = crate::nurbs::LaneRefusals::default();
-    let (lifted, tol) = lift_pcurve_with_chart_to_3d(
-        &pcurve,
-        &SolvedSurfaceGeometry::Cylinder(cyl),
-        &ConsolidatedCarrierChart::Cylinder { radius },
-        [0.0, 1.0],
-        &mut refusal,
-    )
+    let (lifted, tol) = crate::test_support::with_service_context(|ctx| {
+        lift_pcurve_to_3d(
+            ctx,
+            &pcurve,
+            &SolvedSurfaceGeometry::Cylinder(cyl),
+            &ConsolidatedCarrierChart::Cylinder { radius },
+            [0.0, 1.0],
+            &mut refusal,
+        )
+    })
+    .expect("no resource limit")
     .expect("lifted cylinder directrix");
     assert!(tol.is_some());
     let p_end = eval::decode::curve_point(
@@ -279,142 +214,6 @@ fn recover_missing_plane_normals_marks_zero_thickness_fallback_inferred() {
     );
     assert!(normals.contains_key(&7));
     assert!(inferred.contains(&7));
-}
-
-#[test]
-fn offset_analytic_surface_shifts_along_exact_unit_normal() {
-    use cadmpeg_ir::geometry::analytic::{
-        ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
-    };
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::math::Vector3;
-
-    const TOL: f64 = 1.0e-9;
-    let dist = 2.5;
-    let origin = Point3::new(1.0, -2.0, 3.0);
-    let z = Vector3::new(0.0, 0.0, 1.0);
-    let x = Vector3::new(1.0, 0.0, 0.0);
-
-    let plane = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, z, x).expect("plane"));
-    let Some(SolvedSurfaceGeometry::Plane(off_plane)) =
-        super::super::offset_analytic_surface(&plane, dist)
-    else {
-        panic!("plane offset");
-    };
-    assert!((off_plane.origin().get().z - (origin.z + dist)).abs() < TOL);
-
-    let cyl = SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(origin, z, x, 10.0).expect("cylinder"),
-    );
-    let Some(SolvedSurfaceGeometry::Cylinder(off_cyl)) =
-        super::super::offset_analytic_surface(&cyl, dist)
-    else {
-        panic!("cylinder offset");
-    };
-    assert!((off_cyl.radius().get() - 12.5).abs() < TOL);
-
-    let sph =
-        SolvedSurfaceGeometry::Sphere(SphereSurface::try_new(origin, z, x, 10.0).expect("sphere"));
-    let Some(SolvedSurfaceGeometry::Sphere(off_sph)) =
-        super::super::offset_analytic_surface(&sph, -dist)
-    else {
-        panic!("sphere offset");
-    };
-    assert!((off_sph.radius().get() - 7.5).abs() < TOL);
-
-    let tor = SolvedSurfaceGeometry::Torus(
-        TorusSurface::try_new(origin, z, x, 20.0, 5.0).expect("torus"),
-    );
-    let Some(SolvedSurfaceGeometry::Torus(off_tor)) =
-        super::super::offset_analytic_surface(&tor, dist)
-    else {
-        panic!("torus offset");
-    };
-    assert!((off_tor.major_radius().get() - 20.0).abs() < TOL);
-    assert!((off_tor.minor_radius().get() - 7.5).abs() < TOL);
-
-    let half = std::f64::consts::FRAC_PI_6;
-    let cone = SolvedSurfaceGeometry::Cone(
-        ConeSurface::try_new(origin, z, x, 4.0, 1.0, half).expect("cone"),
-    );
-    let Some(SolvedSurfaceGeometry::Cone(off_cone)) =
-        super::super::offset_analytic_surface(&cone, dist)
-    else {
-        panic!("cone offset");
-    };
-    assert!((off_cone.origin().get().z - (origin.z - dist / half.sin())).abs() < TOL);
-
-    let ell_cone = SolvedSurfaceGeometry::Cone(
-        ConeSurface::try_new(origin, z, x, 4.0, 1.5, half).expect("elliptical cone"),
-    );
-    assert!(super::super::offset_analytic_surface(&ell_cone, dist).is_none());
-}
-
-#[test]
-fn compact_0x16_decodes_shifted_single_span_and_multispan_polynomial_curves() {
-    // Single-span degree-5 B_16 curve with shifted knots [10.0, 25.0] and terminal-span tail [0.0, 15.0].
-    let mut payload = vec![0x15, 0x09, 0x0c];
-    for k in [10.0_f64, 25.0] {
-        payload.extend_from_slice(&k.to_le_bytes());
-    }
-    payload.push(0x01);
-    for i in 0..6 {
-        payload.extend_from_slice(&(f64::from(i) * 3.0).to_le_bytes());
-        payload.extend_from_slice(&0.0_f64.to_le_bytes());
-        payload.extend_from_slice(&5.0_f64.to_le_bytes());
-    }
-    payload.extend_from_slice(&[0x05, 0x05]);
-    for v in [0.0_f64, 15.0, 1.0, 0.0] {
-        payload.extend_from_slice(&v.to_le_bytes());
-    }
-    payload.extend_from_slice(&[0x00, 0x07]);
-    let mut frame = vec![
-        0xb2,
-        0x03,
-        0x16,
-        u8::try_from(payload.len()).expect("payload length fits in u8"),
-        0x05,
-    ];
-    frame.extend_from_slice(&payload);
-    let records = crate::wire::records::consolidated_records(&frame);
-    let mut refusal = crate::nurbs::LaneRefusals::new();
-    let curve = super::super::decode_compact_nurbs_curve(&frame, &[], &records[0], &mut refusal)
-        .expect("decoded shifted B_16 curve");
-    assert_eq!(curve.degree(), 5);
-    assert_eq!(curve.control_points().len(), 6);
-    assert!(refusal.take_notes().is_empty());
-
-    // Multi-span degree-5 A_16 curve with 4 knots [0, 10, 20, 22] and terminal-span tail [0.0, 2.0].
-    let mut a_payload = vec![0x15, 0x11, 0x0c];
-    for k in [0.0_f64, 10.0, 20.0, 22.0] {
-        a_payload.extend_from_slice(&k.to_le_bytes());
-    }
-    a_payload.push(0x01);
-    for i in 0..12 {
-        a_payload.extend_from_slice(&(f64::from(i)).to_le_bytes());
-        a_payload.extend_from_slice(&(f64::from(i) * 0.5).to_le_bytes());
-        a_payload.extend_from_slice(&0.0_f64.to_le_bytes());
-    }
-    a_payload.extend_from_slice(&[0x05, 0x0d]);
-    for v in [0.0_f64, 2.0, 1.0, 0.0] {
-        a_payload.extend_from_slice(&v.to_le_bytes());
-    }
-    a_payload.extend_from_slice(&[0x00, 0x07]);
-    let mut a_frame = vec![0xa5, 0x03, 0x16];
-    a_frame.extend_from_slice(
-        &u32::try_from(a_payload.len())
-            .expect("payload length fits in u32")
-            .to_le_bytes(),
-    );
-    a_frame.push(0x05);
-    a_frame.extend_from_slice(&a_payload);
-    let a_records = crate::wire::records::consolidated_records(&a_frame);
-    let a_curve =
-        super::super::decode_compact_nurbs_curve(&a_frame, &[], &a_records[0], &mut refusal)
-            .expect("decoded multi-span A_16 curve");
-    assert_eq!(a_curve.degree(), 5);
-    assert_eq!(a_curve.control_points().len(), 12);
-    assert!(refusal.take_notes().is_empty());
 }
 
 #[test]
@@ -725,44 +524,6 @@ fn u32_jet_pcurve_decodes_quintic_lanes_with_second_derivative_marker() {
 }
 
 #[test]
-fn u32_bspline_pcurve_supports_0x00_knot_marker_and_explicit_multiplicities() {
-    const TOL: f64 = 1.0e-12;
-    let mut payload = vec![0x05, 0x00, 0x00];
-    payload.extend_from_slice(&3_u32.to_le_bytes()); // degree 3
-    payload.extend_from_slice(&3_u32.to_le_bytes()); // 3 distinct knots
-    payload.push(0x00);
-    payload.extend_from_slice(&3_u32.to_le_bytes()); // flag/count u32le
-    for knot in [0.0_f64, 1.0, 2.0] {
-        payload.extend_from_slice(&knot.to_le_bytes());
-    }
-    payload.push(0x00); // explicit multiplicities [4, 2, 4] -> 10 - 4 = 6 poles
-    for mult in [4_u32, 2, 4] {
-        payload.extend_from_slice(&mult.to_le_bytes());
-    }
-    for i in 0..6 {
-        payload.extend_from_slice(&(f64::from(i)).to_le_bytes());
-        payload.extend_from_slice(&(f64::from(i) * 0.5).to_le_bytes());
-    }
-    let mut frame = vec![
-        0xb2,
-        0x03,
-        0x21,
-        u8::try_from(payload.len()).expect("payload length fits in u8"),
-        0x05,
-    ];
-    frame.extend_from_slice(&payload);
-    let records = crate::wire::records::consolidated_records(&frame);
-    let (support_ref, nurbs, range) =
-        super::super::decode_u32_bspline_pcurve_payload(&payload).expect("0x21 explicit mults");
-    assert_eq!(records.len(), 1);
-    assert_eq!(support_ref.value, 1);
-    assert_eq!(nurbs.degree(), 3);
-    assert_eq!(nurbs.control_points().len(), 6);
-    assert!((range[0] - 0.0).abs() < TOL);
-    assert!((range[1] - 2.0).abs() < TOL);
-}
-
-#[test]
 fn unproven_0x25_dual_carrier_0x82_is_refused() {
     let mut dpl = vec![0x82, 0x05, 0x05, 0x0a, 0x05, 0x00];
     for v in [0.0_f64, 1.0, 0.01, 0.0, 1.0] {
@@ -782,8 +543,6 @@ fn unproven_0x25_dual_carrier_0x82_is_refused() {
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
     let empty_tor = HashMap::new();
-    let empty_curves = HashMap::new();
-    let empty_offsets = HashMap::new();
     let empty_jets = HashMap::new();
     let resolver = CarrierResolver {
         ctx: &ctx,
@@ -797,8 +556,6 @@ fn unproven_0x25_dual_carrier_0x82_is_refused() {
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
         b2_tori: &empty_tor,
-        b2_nurbs_curves: &empty_curves,
-        b2_offsets: &empty_offsets,
         compact_jets: &empty_jets,
     };
     let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -809,63 +566,7 @@ fn unproven_0x25_dual_carrier_0x82_is_refused() {
 }
 
 #[test]
-fn revolve_nurbs_curve_produces_exact_rational_quarter_and_full_turns() {
-    use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-    const TOL: f64 = 1.0e-9;
-    let line = NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 0.0, 10.0)],
-        None,
-        false,
-    )
-    .expect("line profile");
-    let quarter = super::super::revolve_nurbs_curve(
-        &line,
-        Point3::new(0.0, 0.0, 0.0),
-        UnitVector3::Z_AXIS,
-        [0.0, std::f64::consts::FRAC_PI_2],
-        [0.0, std::f64::consts::FRAC_PI_2],
-    )
-    .expect("quarter revolution");
-    assert_eq!(quarter.v_degree(), 2);
-    assert_eq!(quarter.v_count(), 3);
-    let mid = eval::decode::nurbs_surface_point(
-        EvaluationAdmission::Standard,
-        &quarter,
-        0.5,
-        std::f64::consts::FRAC_PI_4,
-    )
-    .expect("midpoint")
-    .get();
-    let expected_xy = 5.0 * std::f64::consts::FRAC_1_SQRT_2;
-    assert!((mid.x - expected_xy).abs() < TOL);
-    assert!((mid.y - expected_xy).abs() < TOL);
-    assert!((mid.z - 5.0).abs() < TOL);
-
-    // Preserve non-zero stored angular lower bound and scale in V knots while revolving [0, span].
-    let shifted = super::super::revolve_nurbs_curve(
-        &line,
-        Point3::new(0.0, 0.0, 0.0),
-        UnitVector3::Z_AXIS,
-        [0.0, std::f64::consts::FRAC_PI_2],
-        [1.0, 1.0 + std::f64::consts::PI],
-    )
-    .expect("shifted revolution");
-    assert_eq!(shifted.v_knots().first().copied(), Some(1.0));
-    assert_eq!(
-        shifted.v_knots().last().copied(),
-        Some(1.0 + std::f64::consts::PI)
-    );
-    let at_start =
-        eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &shifted, 0.5, 1.0)
-            .expect("start point")
-            .get();
-    assert!((at_start.x - 5.0).abs() < TOL && at_start.y.abs() < TOL);
-}
-
-#[test]
-fn decode_axis_mask_cylinder_and_offset_tails() {
+fn an_axis_mask_cylinder_expands_its_stored_components() {
     const TOL: f64 = 1.0e-12;
     // Axis-mask cylinder: mask 0x2e (stored bits 0, 4 => u=(1,0,0), v=(0,1,0), axis=+Z)
     let mut cyl = Vec::new();
@@ -888,135 +589,6 @@ fn decode_axis_mask_cylinder_and_offset_tails() {
     let decoded = super::super::decode_axis_mask_cylinder(&cyl).expect("axis-mask cylinder");
     assert!((decoded.radius().get() - 5.0).abs() < TOL);
     assert!((decoded.frame().axis().as_raw().z - 1.0).abs() < TOL);
-
-    // B_30 offset tail after two references: dist=-2.5, tag=0x15, u=[0,10], v=[-5,5]
-    let mut off = vec![0x09, 0x05];
-    off.extend_from_slice(&(-2.5_f64).to_le_bytes());
-    off.push(0x15);
-    for v in [0.0_f64, 10.0, -5.0, 5.0] {
-        off.extend_from_slice(&v.to_le_bytes());
-    }
-    let (dist, u, v) = super::super::parse_offset_tail(&off, 2).expect("offset tail");
-    assert!((dist + 2.5).abs() < TOL);
-    assert!((u[0] - 0.0).abs() < TOL && (u[1] - 10.0).abs() < TOL);
-    assert!((v[0] + 5.0).abs() < TOL && (v[1] - 5.0).abs() < TOL);
-
-    let with_kind = |kind: &[u8]| {
-        let mut bytes = off[..10].to_vec();
-        bytes.extend_from_slice(kind);
-        bytes.extend_from_slice(&off[11..]);
-        super::super::parse_offset_tail(&bytes, 2).is_some()
-    };
-    for kind in 0_u8..=8 {
-        assert!(with_kind(&[4 * kind + 1]) && with_kind(&[kind, 0]));
-    }
-    assert!(!with_kind(&[0x25]) && !with_kind(&[9, 0]) && !with_kind(&[0x02]));
-}
-
-#[test]
-fn decode_compact_bspline_pcurve_handles_1a_and_3a_explicit_multiplicities() {
-    // 0x1a form: 1 span, degree 1, 2 knots, 2 poles
-    let mut p1a = vec![0x05, 0x1a, 0x05];
-    p1a.extend_from_slice(&1.0_f64.to_le_bytes());
-    p1a.extend_from_slice(&[0x05, 0x09, 0x0c]);
-    for v in [0.0_f64, 1.0, 0.0, 0.0, 1.0, 2.0] {
-        p1a.extend_from_slice(&v.to_le_bytes());
-    }
-    let (sref, nurbs, range) =
-        super::super::decode_compact_bspline_pcurve_payload(&p1a).expect("0x1a pcurve");
-    assert_eq!(sref.value, 1);
-    assert_eq!(nurbs.degree(), 1);
-    assert_eq!(nurbs.control_points().len(), 2);
-    assert!((range[1] - 1.0).abs() < 1.0e-12);
-
-    // 0x3a form with explicit multiplicities (0x04): 3 knots, mults [2, 1, 2] -> 3 poles
-    let mut p3a = vec![0x05, 0x3a, 0x05];
-    p3a.extend_from_slice(&2.0_f64.to_le_bytes());
-    p3a.extend_from_slice(&[0x05, 0x0d, 0x04]);
-    for k in [0.0_f64, 1.0, 2.0] {
-        p3a.extend_from_slice(&k.to_le_bytes());
-    }
-    // Explicit compact-int multiplicities: 2 (0x09), 1 (0x05), 2 (0x09)
-    p3a.extend_from_slice(&[0x09, 0x05, 0x09]);
-    for v in [0.0_f64, 0.0, 1.0, 1.0, 2.0, 0.0] {
-        p3a.extend_from_slice(&v.to_le_bytes());
-    }
-    p3a.push(0x01); // trailing flag
-    let (_, nurbs3a, range3a) =
-        super::super::decode_compact_bspline_pcurve_payload(&p3a).expect("0x3a explicit pcurve");
-    assert_eq!(nurbs3a.degree(), 1);
-    assert_eq!(nurbs3a.control_points().len(), 3);
-    assert!((range3a[1] - 2.0).abs() < 1.0e-12);
-
-    // 0x1a form with explicit multiplicities (0x04): degree 5, 4 knots, mults [6, 2, 3, 6] -> 11 poles
-    let mut p1a_explicit = vec![0x05, 0x1a, 0x0d];
-    p1a_explicit.extend_from_slice(&3.0_f64.to_le_bytes());
-    p1a_explicit.extend_from_slice(&[0x15, 0x11, 0x04]);
-    for k in [0.0_f64, 1.0, 2.0, 3.0] {
-        p1a_explicit.extend_from_slice(&k.to_le_bytes());
-    }
-    // Multiplicities [6, 2, 3, 6] encoded as compact_uint (4n+1): 0x19, 0x09, 0x0d, 0x19
-    p1a_explicit.extend_from_slice(&[0x19, 0x09, 0x0d, 0x19]);
-    for i in 0..11 {
-        p1a_explicit.extend_from_slice(&(f64::from(i)).to_le_bytes());
-        p1a_explicit.extend_from_slice(&(f64::from(i) * 0.25).to_le_bytes());
-    }
-    let (_, nurbs1a_exp, range1a_exp) =
-        super::super::decode_compact_bspline_pcurve_payload(&p1a_explicit)
-            .expect("0x1a explicit pcurve");
-    assert_eq!(nurbs1a_exp.degree(), 5);
-    assert_eq!(nurbs1a_exp.control_points().len(), 11);
-    assert_eq!(nurbs1a_exp.knots().len(), 17);
-    assert!((range1a_exp[1] - 3.0).abs() < 1.0e-12);
-
-    // 0x1e single-span cubic pcurve (no explicit span_count byte)
-    let mut p1e = vec![0x05, 0x1e];
-    p1e.extend_from_slice(&2.0_f64.to_le_bytes());
-    p1e.extend_from_slice(&[0x0d, 0x09, 0x0c]);
-    for k in [0.0_f64, 2.0] {
-        p1e.extend_from_slice(&k.to_le_bytes());
-    }
-    for i in 0..4 {
-        p1e.extend_from_slice(&(f64::from(i)).to_le_bytes());
-        p1e.extend_from_slice(&(f64::from(i) * 0.5).to_le_bytes());
-    }
-    let (_, nurbs1e, range1e) =
-        super::super::decode_compact_bspline_pcurve_payload(&p1e).expect("0x1e cubic pcurve");
-    assert_eq!(nurbs1e.degree(), 3);
-    assert_eq!(nurbs1e.control_points().len(), 4);
-    assert!((range1e[1] - 2.0).abs() < 1.0e-12);
-
-    // 0x1e single-span degree-2 and degree-4 pcurves decode; non-extended 0x1e rejects >2 knots.
-    for deg in [2u32, 4u32] {
-        let mut p1e_deg = vec![0x05, 0x1e];
-        p1e_deg.extend_from_slice(&1.0_f64.to_le_bytes());
-        p1e_deg.extend_from_slice(&[u8::try_from(deg * 4 + 1).expect("deg"), 0x09, 0x0c]);
-        for k in [0.0_f64, 1.0] {
-            p1e_deg.extend_from_slice(&k.to_le_bytes());
-        }
-        for i in 0..=deg {
-            p1e_deg.extend_from_slice(&f64::from(i).to_le_bytes());
-            p1e_deg.extend_from_slice(&0.5_f64.to_le_bytes());
-        }
-        let (_, nurbs_deg, _) = super::super::decode_compact_bspline_pcurve_payload(&p1e_deg)
-            .expect("0x1e single-span degree 2/4");
-        assert_eq!(nurbs_deg.degree(), deg);
-        assert_eq!(
-            nurbs_deg.control_points().len(),
-            usize::try_from(deg + 1).expect("poles")
-        );
-    }
-    let mut p1e_three_knots = vec![0x05, 0x1e];
-    p1e_three_knots.extend_from_slice(&2.0_f64.to_le_bytes());
-    p1e_three_knots.extend_from_slice(&[0x0d, 0x0d, 0x0c]);
-    for k in [0.0_f64, 1.0, 2.0] {
-        p1e_three_knots.extend_from_slice(&k.to_le_bytes());
-    }
-    for i in 0..5 {
-        p1e_three_knots.extend_from_slice(&f64::from(i).to_le_bytes());
-        p1e_three_knots.extend_from_slice(&0.0_f64.to_le_bytes());
-    }
-    assert!(super::super::decode_compact_bspline_pcurve_payload(&p1e_three_knots).is_none());
 }
 
 #[test]
@@ -1038,22 +610,13 @@ fn compact_0x16_explicit_multiplicities_and_owned_0x20_jets() {
         payload.extend_from_slice(&v.to_le_bytes());
     }
     payload.extend_from_slice(&[0x00, 0x07]);
-    let mut frame = vec![0xa5, 0x03, 0x16];
-    frame.extend_from_slice(
-        &u32::try_from(payload.len())
-            .expect("payload fits u32")
-            .to_le_bytes(),
-    );
-    frame.push(0x05);
-    frame.extend_from_slice(&payload);
-    let records = crate::wire::records::consolidated_records(&frame);
-    let mut refusal = crate::nurbs::LaneRefusals::new();
-    let curve = super::super::decode_compact_nurbs_curve(&frame, &[], &records[0], &mut refusal)
-        .expect("decoded explicit-multiplicity A_16 curve");
+    let curve = space_spline(&payload)
+        .and_then(Result::ok)
+        .expect("decoded explicit-multiplicity A_16 curve")
+        .nurbs;
     assert_eq!(curve.degree(), 5);
     assert_eq!(curve.control_points().len(), 11);
     assert_eq!(curve.knots().len(), 17);
-    assert!(refusal.take_notes().is_empty());
 
     // Owned A_20 jet with 4-byte [0x07, 0x01, 0x01, 0x00] trailer
     let mut owned_jet = crate::test_support::test_a5a8::a5_pcurve_stream();
@@ -1149,8 +712,6 @@ fn a5_03_39_guide_record_without_increasing_limits_stays_unbound() {
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
     let empty_tor = HashMap::new();
-    let empty_curves = HashMap::new();
-    let empty_offsets = HashMap::new();
     let empty_jets = HashMap::new();
     let resolver = CarrierResolver {
         ctx: &ctx,
@@ -1164,8 +725,6 @@ fn a5_03_39_guide_record_without_increasing_limits_stays_unbound() {
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
         b2_tori: &empty_tor,
-        b2_nurbs_curves: &empty_curves,
-        b2_offsets: &empty_offsets,
         compact_jets: &empty_jets,
     };
     let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -1257,8 +816,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
     let empty_tor = HashMap::new();
-    let empty_curves = HashMap::new();
-    let empty_offsets = HashMap::new();
     let empty_jets = HashMap::new();
     let resolver = CarrierResolver {
         ctx: &ctx,
@@ -1272,8 +829,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
         b2_tori: &empty_tor,
-        b2_nurbs_curves: &empty_curves,
-        b2_offsets: &empty_offsets,
         compact_jets: &empty_jets,
     };
     let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -1315,8 +870,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
         b2_tori: &empty_tor,
-        b2_nurbs_curves: &empty_curves,
-        b2_offsets: &empty_offsets,
         compact_jets: &empty_jets,
     };
     let Some(ResolvedJournalSurface::Extrusion {
@@ -1351,8 +904,6 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
             b2_cones: &empty_cone,
             b2_spheres: &empty_sph,
             b2_tori: &empty_tor,
-            b2_nurbs_curves: &empty_curves,
-            b2_offsets: &empty_offsets,
             compact_jets: &empty_jets,
         };
         assert!(bad_resolver
@@ -1363,7 +914,7 @@ fn b2_03_2c_extrusion_skips_0x81_lead_applies_v_bounds_and_rejects_unstated_cont
 }
 
 #[test]
-fn axis_mask_cylinder_directrix_carries_radius_chart_and_u32_curve_bounds_knots() {
+fn axis_mask_cylinder_directrix_carries_radius_chart() {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 
     // [0] addr 1: axis-mask cylinder radius=10.0
@@ -1397,6 +948,12 @@ fn axis_mask_cylinder_directrix_carries_radius_chart_and_u32_curve_bounds_knots(
     for v in [0.0_f64, 0.0, 10.0, 0.0] {
         pcurve.extend_from_slice(&v.to_le_bytes());
     }
+    // One active span of length one, no leading span, and an identity map.
+    pcurve.extend_from_slice(&[0x01, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x00]);
+    for v in [1.0_f64, 1.0, 0.0] {
+        pcurve.extend_from_slice(&v.to_le_bytes());
+    }
+    pcurve.extend_from_slice(&[0x00, 0xfe, 0xff]);
 
     let stream = [b2_frame(0x28, 0x05, &cyl), b2_frame(0x21, 0x05, &pcurve)].concat();
     let records = crate::wire::records::consolidated_records(&stream);
@@ -1411,8 +968,6 @@ fn axis_mask_cylinder_directrix_carries_radius_chart_and_u32_curve_bounds_knots(
     let empty_cone = HashMap::new();
     let empty_sph = HashMap::new();
     let empty_tor = HashMap::new();
-    let empty_curves = HashMap::new();
-    let empty_offsets = HashMap::new();
     let empty_jets = HashMap::new();
     let resolver = CarrierResolver {
         ctx: &ctx,
@@ -1426,8 +981,6 @@ fn axis_mask_cylinder_directrix_carries_radius_chart_and_u32_curve_bounds_knots(
         b2_cones: &empty_cone,
         b2_spheres: &empty_sph,
         b2_tori: &empty_tor,
-        b2_nurbs_curves: &empty_curves,
-        b2_offsets: &empty_offsets,
         compact_jets: &empty_jets,
     };
     let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -1444,25 +997,6 @@ fn axis_mask_cylinder_directrix_carries_radius_chart_and_u32_curve_bounds_knots(
     .get();
     assert!((p_end.x - 10.0 * 1.0_f64.cos()).abs() < 1.0e-3);
     assert!((p_end.y - 10.0 * 1.0_f64.sin()).abs() < 1.0e-3);
-
-    // Oversized distinct knot count on u32le 0x16 returns Ok(None) without allocating.
-    let mut oversized = Vec::new();
-    oversized.extend_from_slice(&64_u32.to_le_bytes());
-    oversized.extend_from_slice(&2_000_000_u32.to_le_bytes());
-    let mut bad_frame = vec![0xa5, 0x03, 0x16];
-    bad_frame.extend_from_slice(&u32::try_from(oversized.len()).unwrap().to_le_bytes());
-    bad_frame.push(0x05);
-    bad_frame.extend_from_slice(&oversized);
-    let bad_records = crate::wire::records::consolidated_records(&bad_frame);
-    assert!(super::super::decode_u32_nurbs_curve(
-        &ctx,
-        &bad_frame,
-        &[],
-        &bad_records[0],
-        &mut refusal
-    )
-    .expect("no resource error")
-    .is_none());
 }
 
 #[test]
@@ -1586,14 +1120,10 @@ fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
     .get();
     assert!(mid_arc.distance(Point3::new(center.x + radius, center.y, center.z)) < TOL);
 
-    let hemi = super::super::revolve_nurbs_curve(
-        &arc,
-        center,
-        UnitVector3::Z_AXIS,
-        [std::f64::consts::PI, std::f64::consts::TAU],
-        [std::f64::consts::PI, std::f64::consts::TAU],
-    )
-    .expect("revolved hemisphere");
+    let half_turn = [std::f64::consts::PI, std::f64::consts::TAU];
+    let turn = RationalArc::circular(half_turn, half_turn).expect("half a turn");
+    let hemi = NurbsSurface::revolved(&arc, center, UnitVector3::Z_AXIS, turn, false)
+        .expect("revolved hemisphere");
     let apex = eval::decode::nurbs_surface_point(
         EvaluationAdmission::Standard,
         &hemi,
@@ -1605,9 +1135,12 @@ fn decode_b2_spatial_circle_arc_and_revolve_into_hemisphere() {
     assert!(apex.distance(Point3::new(center.x, center.y - radius, center.z)) < TOL);
 }
 
-#[test]
-fn fit_adaptive_rolling_ball_surface_handles_high_station_count() {
-    use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+/// A rolling ball with `count` stations along a winding spine. Its radius grows
+/// by `growth` for each unit of the spine parameter.
+fn winding_ball(
+    count: u16,
+    growth: f64,
+) -> cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition {
     use cadmpeg_ir::geometry::blends::{
         RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,
     };
@@ -1615,109 +1148,75 @@ fn fit_adaptive_rolling_ball_surface_handles_high_station_count() {
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-    // 120 stations (> MAX_NATIVE_FIT_STATIONS=64) along a winding spine with R=5, theta=1.6 rad
-    let count = 120usize;
-    let radius = 5.0_f64;
-    let theta = 1.6_f64;
-    let half = 0.5 * theta;
-    let mut stations = Vec::with_capacity(count);
-    for idx in 0..count {
-        let u_param = f64::from(u32::try_from(idx).expect("idx")) * 2.5;
-        let freq = 0.02_f64;
-        let sin_val = (freq * u_param).sin();
-        let cos_val = (freq * u_param).cos();
-        let y_pos = 10.0 * sin_val;
-        let dy = 10.0 * freq * cos_val;
-        let ddy = -10.0 * freq * freq * sin_val;
-        let center = Point3::new(u_param, y_pos, radius);
-        let l1 = Point3::new(
-            u_param,
-            y_pos - radius * half.sin(),
-            radius * (1.0 - half.cos()),
-        );
-        let l2 = Point3::new(
-            u_param,
-            y_pos + radius * half.sin(),
-            radius * (1.0 - half.cos()),
-        );
-        let d1 = FiniteVector3::from_components(
-            FiniteReal::new(1.0).expect("1"),
-            FiniteReal::new(dy).expect("dy"),
-            FiniteReal::ZERO,
-        );
-        let d2 = FiniteVector3::from_components(
-            FiniteReal::ZERO,
-            FiniteReal::new(ddy).expect("ddy"),
-            FiniteReal::ZERO,
-        );
-        stations.push(RollingBallJetStation {
-            knot: FiniteReal::new(u_param).expect("knot"),
-            multiplicity: 6,
-            site: RollingBallJetSite {
-                first_limit: FinitePoint3::new(l1).expect("l1"),
-                second_limit: FinitePoint3::new(l2).expect("l2"),
-                center: FinitePoint3::new(center).expect("center"),
-                angle: FiniteReal::new(theta).expect("theta"),
-                first_derivative: RollingBallJetDerivative {
-                    first_limit: d1,
-                    second_limit: d1,
-                    center: d1,
-                    angle: FiniteReal::ZERO,
-                },
-                second_derivative: RollingBallJetDerivative {
-                    first_limit: d2,
-                    second_limit: d2,
-                    center: d2,
-                    angle: FiniteReal::ZERO,
-                },
-            },
-        });
-    }
-    let u_hi = stations.last().expect("last").knot.get();
-    let def = ProceduralSurfaceDefinition::RollingBallJet(
-        RollingBallJetStations::from_parts(5, stations).expect("valid rolling-ball stations"),
-    );
-    let fitted = super::super::fit_adaptive_rolling_ball_surface(&def, [0.0, u_hi])
-        .expect("adaptive rolling-ball surface");
-    assert_eq!(fitted.u_degree(), 3);
-    assert_eq!(fitted.v_degree(), 5);
-    for ui in 0..=20 {
-        let u = u_hi * (f64::from(ui) / 20.0);
-        for vi in 0..=10 {
-            let v = f64::from(vi) / 10.0;
-            let exact = eval::rolling_ball_jet_point(&def, u, v)
-                .expect("exact point")
-                .get();
-            let approx =
-                eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &fitted, u, v)
-                    .expect("fitted point")
-                    .get();
-            assert!(
-                exact.distance(approx) <= 0.0005,
-                "fit error at u={u}, v={v}: {}",
-                exact.distance(approx)
+    const FREQUENCY: f64 = 0.02;
+    const OPENING: f64 = 1.6;
+    let (side, depth) = (0.5 * OPENING).sin_cos();
+    let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite point");
+    let vector = |x, y, z| {
+        let [x, y, z] = [x, y, z].map(|value| FiniteReal::new(value).expect("finite value"));
+        FiniteVector3::from_components(x, y, z)
+    };
+    let stations = (0..count)
+        .map(|index| {
+            let u = f64::from(index) * 2.5;
+            let (sin, cos) = (FREQUENCY * u).sin_cos();
+            let (y, dy, ddy) = (
+                10.0 * sin,
+                10.0 * FREQUENCY * cos,
+                -10.0 * FREQUENCY * FREQUENCY * sin,
             );
-        }
-    }
+            let radius = 5.0 + growth * u;
+            let bend = vector(0.0, ddy, 0.0);
+            RollingBallJetStation {
+                knot: FiniteReal::new(u).expect("knot"),
+                multiplicity: 6,
+                site: RollingBallJetSite {
+                    first_limit: point(u, y - radius * side, radius * (1.0 - depth)),
+                    second_limit: point(u, y + radius * side, radius * (1.0 - depth)),
+                    center: point(u, y, radius),
+                    angle: FiniteReal::new(OPENING).expect("angle"),
+                    first_derivative: RollingBallJetDerivative {
+                        first_limit: vector(1.0, dy - growth * side, growth * (1.0 - depth)),
+                        second_limit: vector(1.0, dy + growth * side, growth * (1.0 - depth)),
+                        center: vector(1.0, dy, growth),
+                        angle: FiniteReal::ZERO,
+                    },
+                    second_derivative: RollingBallJetDerivative {
+                        first_limit: bend,
+                        second_limit: bend,
+                        center: bend,
+                        angle: FiniteReal::ZERO,
+                    },
+                },
+            }
+        })
+        .collect();
+    ProceduralSurfaceDefinition::RollingBallJet(
+        RollingBallJetStations::from_parts(5, stations).expect("valid rolling-ball stations"),
+    )
 }
 
 #[test]
-fn trim_homog_bspline_keeps_exact_poles_at_full_multiplicity_lower_knot() {
-    let degree = 5;
-    let mut knots = Vec::new();
-    for knot in [0.0, 1.0, 2.0, 3.0] {
-        knots.extend(std::iter::repeat_n(knot, degree + 1));
+fn rolling_balls_with_few_and_many_stations_have_a_fitted_surface() {
+    for (count, growth) in [(120_u16, 0.0), (1200, 0.0), (1200, 0.001)] {
+        let ball = winding_ball(count, growth);
+        let variable_radius = growth != 0.0;
+        let fitted = super::super::rolling_ball_form(&ball, variable_radius)
+            .unwrap_or_else(|| panic!("{count} stations and growth {growth} have no fit"));
+        let end = f64::from(count - 1) * 2.5;
+        for step in 0..=37 {
+            let u = end * (f64::from(step) / 37.0);
+            let section = eval::jet_section::rolling_ball_jet_section(&ball, u, variable_radius)
+                .expect("section of the rolling ball");
+            for v in [0.0, 0.1, 0.35, 0.5, 0.77, 1.0] {
+                let exact = section.point(v).expect("exact point").get();
+                let approximate =
+                    eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &fitted, u, v)
+                        .expect("fitted point")
+                        .get();
+                let error = exact.distance(approximate);
+                assert!(error <= 0.0005, "{count} {growth} at {u} {v}: {error}");
+            }
+        }
     }
-    let poles = (0..18)
-        .map(|index| [f64::from(index), f64::from(index) * 2.0, 0.0, 1.0])
-        .collect::<Vec<_>>();
-    let (trimmed_knots, trimmed_poles) =
-        super::super::trim_homog_bspline(degree, knots, poles.clone(), 1.0, 3.0)
-            .expect("trim at full-multiplicity interior knot");
-    assert_eq!(trimmed_poles.len(), 12);
-    assert_eq!(trimmed_knots.len(), trimmed_poles.len() + degree + 1);
-    assert_eq!(trimmed_poles[0], poles[6]);
-    assert_eq!(trimmed_poles[11], poles[17]);
-    assert_eq!(&trimmed_knots[..=degree], &[1.0; 6]);
-    assert_eq!(&trimmed_knots[12..], &[3.0; 6]);
 }

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Rhino NURBS and plane-surface payload decoding.
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::{
     nurbs::{
-        KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
-        NurbsSurfaceLanes,
+        arc::RationalArc, KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
+        NurbsSurfaceAxis, NurbsSurfaceLanes,
     },
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::units::FinitePoint3;
@@ -143,11 +143,10 @@ pub(crate) enum DecodedProceduralSurface {
         /// Scaled axis origin.
         axis_origin: FinitePoint3,
         /// Unit axis direction.
-        axis_direction: Option<UnitVector3>,
-        /// Native angular interval.
-        angular_interval: [f64; 2],
-        /// Native revolution parameter interval.
-        parameter_interval: [f64; 2],
+        axis_direction: UnitVector3,
+        /// The native angular interval over the native revolution parameter
+        /// interval.
+        turn: RationalArc,
         /// Source parameter-direction transpose flag.
         transposed: bool,
     },
@@ -160,6 +159,30 @@ pub(crate) enum DecodedProceduralSurface {
 }
 
 impl DecodedProceduralSurface {
+    /// The arcs along the parameters of the construction. The parameter of a
+    /// revolution stays in proportion to its angle.
+    pub(crate) fn chart(&self) -> ArcChart {
+        let turn = CoordinateArcs::default();
+        match self {
+            Self::Revolution {
+                children,
+                transposed,
+                ..
+            } => {
+                let [profile] = &**children;
+                if *transposed {
+                    ArcChart::new(profile.arcs(), turn)
+                } else {
+                    ArcChart::new(turn, profile.arcs())
+                }
+            }
+            Self::Sum { children, .. } => {
+                let [first, second] = &**children;
+                ArcChart::new(first.arcs(), second.arcs())
+            }
+        }
+    }
+
     pub(crate) fn into_definition<E>(
         self,
         mut commit_child: impl FnMut(
@@ -176,28 +199,24 @@ impl DecodedProceduralSurface {
                 children,
                 axis_origin,
                 axis_direction,
-                angular_interval,
-                parameter_interval,
+                turn,
                 transposed,
             } => {
                 let [directrix] = *children;
                 let directrix = commit_child(0, "directrix", directrix)?;
+                let [angles, parameters] = [turn.range(), turn.domain()];
                 ProceduralSurfaceDefinition::Revolution(
-                    axis_direction
-                    .ok_or(cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                        "revolution axis_origin and axis_direction must be finite, with unit axis_direction",
-                    ))
-                    .and_then(|axis_direction| {
-                        cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
-                            directrix,
-                            (axis_origin, axis_direction),
-                            angular_interval,
-                            None,
-                            Some(parameter_interval),
-                            transposed,
-                            None,
-                        )
-                    })
+                    cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
+                        directrix,
+                        (axis_origin, axis_direction),
+                        angles,
+                        (parameters != angles).then_some(parameters),
+                        None,
+                        // The source turns along the first parameter unless it
+                        // is transposed, and the construction along the second.
+                        !transposed,
+                        None,
+                    )
                     .map_err(reject_payload)?,
                 )
             }
@@ -493,24 +512,21 @@ fn read_revolution(
     if !axis_length.is_finite() || axis_length <= 0.0 {
         return Err(error(reader.position(), "revolution axis is invalid"));
     }
-    let axis_direction =
-        UnitVector3::normalized_with_length(axis_delta).map(|(direction, _)| direction);
-    let raw_axis_direction = Vector3::new(
-        axis_delta.x / axis_length,
-        axis_delta.y / axis_length,
-        axis_delta.z / axis_length,
-    );
+    let (axis_direction, _) = UnitVector3::normalized_with_length(axis_delta).ok_or_else(|| {
+        error(
+            reader.position(),
+            "revolution axis_origin and axis_direction must be finite, with unit axis_direction",
+        )
+    })?;
+    let turn = RationalArc::circular(angular_interval, parameter_interval)
+        .ok_or_else(|| error(reader.position(), "revolution intervals are invalid"))?;
     let child = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let profile = exact_nurbs(ctx, &child, version_offset)?;
+    let profile = exact_nurbs(&child, version_offset)?;
     let geometry = revolution_nurbs(
-        ctx,
         &profile,
         from.get(),
-        raw_axis_direction,
-        RevolutionIntervals {
-            angle: angular_interval,
-            parameter: parameter_interval,
-        },
+        axis_direction,
+        turn,
         transposed,
         version_offset,
     )?;
@@ -521,8 +537,7 @@ fn read_revolution(
             children: Box::new([child]),
             axis_origin: from,
             axis_direction,
-            angular_interval,
-            parameter_interval,
+            turn,
             transposed,
         },
     })
@@ -564,8 +579,8 @@ fn read_sum(
     bbox(reader)?;
     let first = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
     let second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let first_nurbs = exact_nurbs(ctx, &first, version_offset)?;
-    let second_nurbs = exact_nurbs(ctx, &second, version_offset)?;
+    let first_nurbs = exact_nurbs(&first, version_offset)?;
+    let second_nurbs = exact_nurbs(&second, version_offset)?;
     let geometry = sum_nurbs(ctx, &first_nurbs, &second_nurbs, basepoint, version_offset)?;
     reader.skip_remaining()?;
     Ok(DecodedSurface::Procedural {
@@ -577,132 +592,22 @@ fn read_sum(
     })
 }
 
-#[derive(Clone, Copy)]
-struct RevolutionIntervals {
-    angle: [f64; 2],
-    parameter: [f64; 2],
-}
-
+/// The carrier of a revolution: the revolution parameter is `u` unless the
+/// source states the surface `transposed`.
 fn revolution_nurbs(
-    ctx: &DecodeContext<'_>,
     profile: &NurbsCurve,
     axis_origin: Point3,
-    axis: Vector3,
-    intervals: RevolutionIntervals,
+    axis: UnitVector3,
+    turn: RationalArc,
     transposed: bool,
     offset: usize,
 ) -> Result<NurbsSurface, GeometryError> {
-    let RevolutionIntervals { angle, parameter } = intervals;
-    let span_count = cadmpeg_core::convert::truncate_f64_to_usize(
-        ((angle[1] - angle[0]) / FRAC_PI_2).ceil().max(1.0),
-    )
-    .ok_or_else(|| error(offset, "revolution span count exceeds address space"))?;
-    let profile_count = profile.pole_count();
-
-    let angle_step = (angle[1] - angle[0])
-        / cadmpeg_core::convert::f64_from_index(span_count)
-            .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?;
-    let parameter_step = (parameter[1] - parameter[0])
-        / cadmpeg_core::convert::f64_from_index(span_count)
-            .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?;
-    let parameter_at = |span: usize| -> Result<f64, GeometryError> {
-        if parameter_step.is_finite() {
-            return Ok(parameter[0]
-                + parameter_step
-                    * cadmpeg_core::convert::f64_from_index(span).ok_or_else(|| {
-                        error(offset, "geometry index exceeds exact float range")
-                    })?);
-        }
-        cadmpeg_ir::math::interpolate(
-            parameter[0],
-            parameter[1],
-            cadmpeg_core::convert::f64_from_index(span)
-                .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?
-                / cadmpeg_core::convert::f64_from_index(span_count)
-                    .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?,
-        )
-        .map(FiniteReal::get)
-        .ok_or_else(|| error(offset, "revolution parameter interval is invalid"))
-    };
-    let mut angular = Vec::new();
-
-    let mut knots = Vec::new();
-
-    for span in 0..span_count {
-        let a0 = angle[0]
-            + angle_step
-                * cadmpeg_core::convert::f64_from_index(span)
-                    .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?;
-        let a1 = angle[0]
-            + angle_step
-                * cadmpeg_core::convert::f64_from_index(span + 1)
-                    .ok_or_else(|| error(offset, "geometry index exceeds exact float range"))?;
-        let middle = (a0 + a1) * 0.5;
-        let middle_weight = ((a1 - a0) * 0.5).portable_cos();
-        if span == 0 {
-            angular.push((a0, 1.0));
-        }
-        angular.push((middle, middle_weight));
-        angular.push((a1, 1.0));
-        let t0 = parameter_at(span)?;
-        let t1 = parameter_at(span + 1)?;
-        if span == 0 {
-            knots.extend([t0, t0, t0]);
-        } else {
-            knots.extend([t0, t0]);
-        }
-        if span + 1 == span_count {
-            knots.extend([t1, t1, t1]);
-        }
+    let mut surface = NurbsSurface::revolved(profile, axis_origin, axis, turn, false)
+        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
+    if !transposed {
+        surface.transpose_parameter_axes();
     }
-    let profile_points = profile.control_points();
-    let profile_weights = match profile.pole_rows().weights() {
-        Some(weights) => weights,
-        None => ctx.alloc_filled(profile_count, 1.0, "Rhino revolution profile weights")?,
-    };
-    let mut control_points = Vec::new();
-
-    let mut weights = Vec::new();
-
-    for (theta, angular_weight) in angular {
-        let radial_scale = 1.0 / angular_weight;
-        for (profile_point, profile_weight) in
-            profile_points.iter().zip(profile_weights.iter().copied())
-        {
-            let relative = Vector3::new(
-                profile_point.x - axis_origin.x,
-                profile_point.y - axis_origin.y,
-                profile_point.z - axis_origin.z,
-            );
-            let axial_length = relative.dot(axis);
-            let axial = axis.scale(axial_length);
-            let radial = relative - axial;
-            let point = if radial.dot(radial) <= 1.0e-24 {
-                // A pole row is one exact axis point for every angular control point.
-                axis_origin.translated(axial, 1.0)
-            } else {
-                let rotated = rodrigues(radial, axis, theta);
-                axis_origin.translated(axial + rotated.scale(radial_scale), 1.0)
-            };
-            control_points.push(point);
-            weights.push(profile_weight * angular_weight);
-        }
-    }
-    let row_len = profile_count;
-    let point_rows = copy_rows(&control_points, row_len)?;
-    let weight_rows = copy_rows(&weights, row_len)?;
-    let profile_knots = profile.knots().to_vec();
-    let mut result = cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(2, knots, false),
-        NurbsSurfaceAxis::new(profile.degree(), profile_knots, profile.periodic()),
-        NurbsSurfaceLanes::new(point_rows, Some(weight_rows)),
-        false,
-    )
-    .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
-    if transposed {
-        result.transpose_parameter_axes();
-    }
-    Ok(result)
+    Ok(surface)
 }
 
 fn sum_nurbs(
@@ -852,13 +757,6 @@ fn extrusion_rows<T: Copy>(start: &[T], end: &[T]) -> Vec<Vec<T>> {
         .zip(end)
         .map(|(first, second)| vec![*first, *second])
         .collect()
-}
-
-fn rodrigues(value: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cosine = angle.portable_cos();
-    let sine = angle.portable_sin();
-    let cross = axis.cross(value);
-    value.scale(cosine) + cross.scale(sine) + axis.scale(axis.dot(value) * (1.0 - cosine))
 }
 
 pub(crate) fn read_nurbs_curve(

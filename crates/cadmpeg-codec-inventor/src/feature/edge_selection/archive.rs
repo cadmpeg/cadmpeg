@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed entity revisions from the active carrier and its history archive.
 
-use crate::kernel::{ActiveCarrier, KernelFamily};
-use cadmpeg_asm::{acis_header, asm_header, kernel_header::RefWidth, sab};
+use crate::kernel::ActiveCarrier;
+use cadmpeg_asm::{kernel_header::RefWidth, sab};
 use cadmpeg_core::{
     decode::{DecodeContext, View},
     CodecError,
@@ -128,11 +128,9 @@ pub(super) fn records(
 ) -> Result<(Vec<sab::Record>, bool), CodecError> {
     let header = carrier.header.as_deref().map_err(CodecError::malformed)?;
     let bytes = carrier.bytes.window();
-    let start = match carrier.family {
-        KernelFamily::Asm => asm_header::record_stream_start_with_header(bytes, header),
-        KernelFamily::Acis => acis_header::record_stream_start_with_header(bytes, header),
-    };
-    let start = start.ok_or_else(|| CodecError::malformed("Inventor kernel record start"))?;
+    let start = header
+        .record_stream_start(bytes)
+        .ok_or_else(|| CodecError::malformed("Inventor kernel record start"))?;
     branch_records(
         ctx,
         carrier.bytes,

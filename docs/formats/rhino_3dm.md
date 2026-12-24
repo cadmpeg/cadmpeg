@@ -488,6 +488,10 @@ class-data chunk, zero or more class-userdata chunks, and the class-end chunk.
 After the class reader consumes its known fields, unread bytes through the
 class-data boundary are skipped. A class UUID selects the class grammar; it
 does not supply a common grammar for classes outside the built-in registry.
+A null wrapper, in an object record as elsewhere, holds only the class UUID
+chunk with the nil UUID, without class-data or class-end chunks. A wrapper with
+the nil UUID and further chunks has the ordinary wrapper order; its class is
+unknown.
 
 ### 6.5 Object-type filter bitfield
 
@@ -2954,6 +2958,13 @@ Present tagged items occur in ascending item-ID order. The terminator follows
 the last item.
 
 The effective display state is object visibility combined with layer visibility.
+The decoder states the two apart. The `visible` flag of a body, a mesh, or the
+binding of a free carrier is the object's flag, and is false where an instance
+reference that the object is decoded through is hidden by its own flag or its
+layer. The layer's flag is the `visible` flag of the presentation layer that
+lists the item. Objects that share a UUID and differ in their display are on no
+presentation layer, and the `visible` flag of an object with a shared UUID is
+also false where its own layer is hidden.
 Each color, material, linetype, plot color, and plot weight uses the object
 value only when its selector selects the object; otherwise it uses the layer or
 document value.
@@ -3317,10 +3328,12 @@ polycurve parameter interval. Each segment is endpoint-clamped. Segments of
 lower degree are elevated to the maximum segment degree. At each join, the last
 control point of the accumulated curve and the first control point of the next
 segment move to their midpoint, and a join of two distinct points emits the
-`curve.polycurve-join-gap` warning. The first control point of the next segment
-is then omitted. The appended knots are translated by the difference between the
-accumulated end parameter and the next segment start parameter. The internal
-join has `degree` equal knots. The result has this identity:
+`curve.polycurve-join-gap` warning. Two points are distinct when their distance
+is more than the rounding of the weighted coordinates. The first control point
+of the next segment is then omitted. The appended knots are translated by the
+difference between the accumulated end parameter and the next segment start
+parameter. The internal join has `degree` equal knots. The result has this
+identity:
 
 ```text
 knot count = control-point count + degree + 1
@@ -3845,7 +3858,9 @@ identity by walking each directed loop ring and by joining both uses of an
 edge, with `reversed-3D` selecting which trim endpoint corresponds to each
 edge endpoint. It then averages the incident C3 endpoints for the vertex
 position. The decoder applies this same endpoint-equivalence rule. An edge
-with no trim uses its C3 endpoints as independent vertex positions.
+with no trim uses its C3 endpoints as independent vertex positions. Such an
+endpoint shares a vertex only with another endpoint of these edges at the same
+position. It never joins a vertex of a trim.
 
 The face, loop, and trim bounds are cached source boxes. The source reader
 fills missing trim and loop boxes from the C2 curves after topology loading;
@@ -3902,22 +3917,30 @@ an `i32` flag. Both intervals are increasing. A nonzero proxy-reversal flag
 reverses the proxy curve before the edge domain is assigned.
 
 The semantic writer writes an open edge of a face that states no parameter
-range over the range that its vertices fix on its curve. A wire edge is not
-ranged by this rule: it is written as a curve object (§12) over its curve's
-own range. Each vertex inverts onto the
+range over the range that its vertices fix on its curve. A closed edge of a
+face that states no parameter range is written over one full turn of its
+circle or ellipse from its vertex, or over the whole of another curve or a
+trimmed curve whose two ends lie at its vertex. A wire edge is not ranged by this rule: it is
+written as a curve object (§12) over its curve's own range. A placed curve
+has the kind of the curve that it places. Each vertex inverts onto the
 curve within the edge's coincidence allowance: the largest of the
 coincidence tolerance, the document linear tolerance, and the tolerances of
-the edge, its two vertices and the cache fit of its curve. An edge that runs
-against its line or aperiodic NURBS curve is written with its ends exchanged
-and its uses reversed, where no trim or use curve fixes its direction. Where
-the curve passes a vertex on two arcs, the edge takes the shortest arc that
-the writer can state: one that passes neither vertex between its ends and
-that runs in the curve's direction, unless the curve is an aperiodic NURBS
-curve whose direction no trim or use curve fixes
-(`writer.edge-range-assumed`). A circle or ellipse edge whose end lies at or
-before its start on the curve runs across the seam. A line, circle or ellipse
-edge whose vertex lies beyond the allowance is ranged between the vertices'
-feet on the curve and is charged `export:record.invalid`. On any other
+the edge, its two vertices and the cache fit of its curve. A trimmed curve
+does not repeat, whatever curve it is trimmed from. An edge that runs
+against a curve that does not repeat is written with its ends exchanged and
+its uses reversed, where no trim or use curve fixes its direction. Where the
+curve passes a vertex on two arcs, the edge takes the shortest arc that the
+writer can state: one that passes neither vertex between its ends and that
+runs in the curve's direction, unless the curve does not repeat and no trim
+or use curve fixes the direction of the edge (`writer.edge-range-assumed`).
+An edge with exchanged ends on a closed curve does not pass the closing
+point, and has the same loss. A circle or ellipse edge starts within the
+first turn, and one whose end lies at or before its start on the curve runs
+across the seam. An edge on a periodic NURBS curve whose end lies before its
+start runs across the seam. An edge on a line, a circle, an ellipse, a
+parabola or a hyperbola whose vertex lies beyond the allowance is ranged
+between the vertices' feet on the curve, the nearer end of a trimmed curve
+for a foot past it, and is charged `export:record.invalid`. On any other
 ranged edge, a vertex farther from the end of the range than the largest of
 the coincidence tolerance, the document linear tolerance, the edge's
 tolerance, its own tolerance and the cache fit of the curve has its
@@ -3927,23 +3950,19 @@ vertex of such an edge that lies farther from the end of the range than
 the reach of its endpoint check, the larger of its own tolerance and the
 edge's tolerance (the document linear tolerance where the edge states none,
 and at least 10⁻¹⁰), to that distance. Both raises are charged
-`geometry.vertex-tolerance-widened`. A parabola or hyperbola edge takes a
-range only where both vertices invert within the allowance and its end lies
-after its start on the curve. An edge keeps no range where no range
-follows from its curve and vertices, where its vertices fix a range against
-the direction of a curve that is not a line, a circle or an ellipse, or an
-aperiodic NURBS curve, or where a trim or use curve fixes its direction
-against its line or aperiodic NURBS curve. Such an edge leaves out the
+`geometry.vertex-tolerance-widened`. An edge keeps no range where no range
+follows from its curve and vertices, or where a trim or use curve fixes its
+direction against a curve that does not repeat. Such an edge leaves out the
 faces that use it. A face that uses a ranged edge is written where each trim
 that the writer writes for it from a pcurve lies within the trim tolerance
 of its edge curve and of its coedge's vertices: the largest of the face,
-edge and pcurve fit tolerances. A written plane trim that is not the exact
-projection of its edge is charged `export:record.invalid`. A face with a
-trim beyond the trim tolerance or outside the parameter domain of its NURBS
-surface, a singular trim that leaves its vertex, or a trim that cannot be
-measured, is left out, with the edge and the finding
-(`writer.record-omitted`). The edges that only such faces use stay
-unranged where every other ranged edge keeps its range.
+edge and pcurve fit tolerances. A face with a trim beyond the trim
+tolerance or outside the parameter domain of its NURBS surface, a singular
+trim that leaves its vertex, or a trim that cannot be measured, is left out,
+with the edge and the finding (`writer.record-omitted`). The edges that only
+such faces use stay unranged where every other ranged edge keeps its range.
+A face without a ranged edge is written with such a trim, and the trim is
+charged `export:record.invalid`.
 
 ### 15.3 Trim
 
@@ -4005,41 +4024,41 @@ serialized coincident 3D vertex and does not invent a pcurve. A slit loop
 invalid; CADIR retains its raw enumeration only when the remaining typed
 references and ring invariants are admissible.
 
+The semantic writer runs each trim the way of its coedge, so that the trims of
+a loop meet end to start. Where the uses of a coedge state an interval, the
+trim runs as the interval does. A pcurve whose uses state no interval runs from
+its coedge's start, whatever interval its record states: such a use takes that
+interval in either direction. On an edge whose ends are two different vertices,
+it takes the direction in which the sum of the distances from the end images to
+the coedge's start and end vertices is less than half the sum in the other
+direction. On another edge, it takes the direction in which the image of the
+point an eighth of the pcurve's domain from its start lies at less than half
+the distance from the edge curve point an eighth of the edge's range from the
+end that the coedge leaves as from the point an eighth from the other end.
+Where neither direction is so decided, the trim runs as the pcurve does. A
+pcurve on a plane that runs against its coedge gives way to the projection of
+its edge.
+
 The semantic writer writes the trims of a face on a cylinder, cone, sphere,
 torus, or NURBS surface periodic in a direction, also under a placement, in
 that surface's parameters. The period of an angle is 2π, and that of a NURBS
 direction is its knot domain. This applies to each loop of two or more trims
-where each coedge's pcurve is rebuilt from its own uses, on a face whose
-trims include no pcurve projected from its edge, and where the trims do not
-meet in those parameters as the pcurves state them. The writer runs each
-pcurve whose uses state no interval from its coedge's start, whatever
-interval its record states: such a use takes that interval in either
-direction. On an edge whose ends are two different vertices, it takes the
-direction in which the sum of the distances from the end images to the
-coedge's start and end vertices is less than half the sum in the other
-direction. On another edge, it takes the direction in which the image of the
-point an eighth of the pcurve's domain from its start lies at less than half
-the distance from the edge curve point an eighth of the edge's range from
-the end that the coedge leaves as from the point an eighth from the other
-end. Each pcurve after the first then moves by whole periods to start where
-the one before it ends. Trims meet where they differ by at most `1e-6` times
-the larger of the period and 1 in a periodic parameter, and by at most
-`1e-6` in another. In boundary order, each loop that closes so then moves as
-a whole by the whole number of periods nearest the difference between the
-middle of the control-point bounds of the face's other stated trims and of
-the loops moved before it, and the middle of its own bounds. A loop with no
-such trims does not move. The writer keeps the moved trims where the control
-points of all trims of the face then span at most the period times
-`1 + 1e-12` in each periodic parameter, the bound of a written periodic
-patch. It writes a loop as stated where a direction is not decided or where
-the loop does not close, and every loop of the face as stated where the
-trims span more. Where the stated trims of the face span more than that
-bound, the writer keeps the moved trims only where each trim, run through
-the surface, lies within a tolerance of its edge curve at the samples of its
-knot spans and of its coedge's start and end vertices at its ends. That
-tolerance is the larger of the face's write tolerance, the edge's tolerance,
-and the fit tolerance of the coedge's pcurves. Otherwise it writes the face's
-trims as stated.
+where each coedge's pcurve is rebuilt from its own uses, on a face whose trims
+include no pcurve projected from its edge, and where the trims do not meet in
+those parameters. Each trim after the first moves by whole periods to start
+where the one before it ends. Trims meet where they differ by at most `1e-6`
+times the larger of the period and 1 in a periodic parameter, and by at most
+`1e-6` in another. In boundary order, each loop that closes so then moves as a
+whole by the whole number of periods nearest the difference between the middle
+of the control-point bounds of the face's other stated trims and of the loops
+moved before it, and the middle of its own bounds. A loop with no such trims
+does not move. The writer keeps the moved trims where the control points of all
+trims of the face then span at most the period times `1 + 1e-12` in each
+periodic parameter, the bound of a written periodic patch. It does not move the
+trims of a loop where a direction is not decided or where the loop does not
+close, nor those of any loop of the face where the trims span more. A move by
+whole periods keeps the image of a trim on the surface, so a trim that misses
+its edge is reported as it is on a loop that does not move.
 
 On a torus face, not under a placement, whose boundary is two loops of
 one trim each, where each trim is a ring, the two rings bound two bands of
@@ -4048,9 +4067,7 @@ ring is a stated pcurve whose ends differ by 2π in `u` and whose control
 points lie at the `v` of its start, each within `1e-6` times 2π. The face
 lies to the left of each ring in `(u, v)` where its sense is forward, and
 to the right where it is reversed. The writer takes each ring's direction
-along its coedge as the trims of a loop take it above: from the interval
-its use states, or, where its uses state none, from the image of the point
-an eighth of its domain from its start. A ring that runs toward increasing
+along its coedge as above. A ring that runs toward increasing
 `u` on a forward face, or toward decreasing `u` on a reversed face, has the
 face toward increasing `v` and is the lower ring; the other ring is the
 upper ring. One ring whose direction is decided fixes both. The upper ring
@@ -6124,6 +6141,15 @@ with each listed index. Duplicate group indexes produce no links for that index
 and a `presentation.record-dropped` loss. A missing or nil serialized group ID
 is not a source identity; CADIR keys that record by its archive index and leaves
 `source_uuid` unset.
+
+CADIR decision: where several records of one presentation table give the same
+identity key, no record owns that key. Each of these records gets the suffix
+`-source-offset-<offset>-record-<position>`, with the offset in 16 hexadecimal
+digits and the position in the table in 6 decimal digits, and keeps the stored
+key in `source_uuid` and `archive_index`. CADIR records one
+`container.duplicate-record-resolved` diagnostic for the table. The rule applies
+to groups, materials, lights, linetypes, hatch patterns, dimension styles,
+embedded images, texture mappings, and text styles.
 
 The light class UUID is
 `85A08513-F383-11D3-BFE7-0010830122F0`. A light table record is:

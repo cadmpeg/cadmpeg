@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-id topology in the CATIA `b5 03` short-frame family.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_i64, truncate_f64_to_usize};
-
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 
@@ -15,11 +13,13 @@ use cadmpeg_ir::eval::{nurbs_pcurve_uv, rolling_ball_jet_point};
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::{
     FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3,
     COINCIDENCE_TOLERANCE,
@@ -53,11 +53,13 @@ use crate::analytic::{
 use crate::checked::ExactUnitVector3;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::families::knot_lane::{arc_start, limit_ordinals, KnotLane};
+use crate::families::object_frames::{object_stream_frames, object_stream_run_ranges, ObjectFrame};
 use crate::layout::{
     b5_arc_profile, b5_cone_payload, b5_cylinder_payload, b5_ellipse_pcurve_tail, b5_line_profile,
     b5_loop_numeric_terminal, b5_plane_payload, b5_revolution_carrier_tail, b5_sphere_payload,
     b5_torus_payload, b5_wide_fillet_tail,
 };
+use crate::solve::closed_walk::closes;
 use crate::wire;
 use crate::wire::bytes::{f64_le, f64_point, read_f64_array};
 
@@ -71,6 +73,14 @@ const EPS_B5_GRAPH_EXACT_GEOMETRY: f64 = 1.0e-12;
 /// closure, and one bounded graph-resolution pass.
 // resource-cap: MAX_OBJECT_STREAM_SELECTION_WORK = 4
 pub(in crate::families) const MAX_OBJECT_STREAM_SELECTION_WORK: usize = 2_000_000;
+
+/// Passes that the surface resolution makes over the records of a population.
+///
+/// One pass resolves the surfaces that name earlier records. A record that
+/// names a later one waits for the next pass, so the bound is the number of
+/// such steps in one chain.
+// resource-cap: MAX_SURFACE_RESOLUTION_PASSES = 4
+pub(crate) const MAX_SURFACE_RESOLUTION_PASSES: usize = 256;
 
 /// Resolved `b5 03` object-stream topology graph: faces, loops, pcurves, and
 /// surfaces bound through the in-stream `object_id` map ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)),
@@ -974,15 +984,6 @@ pub(in crate::families) struct B5Record {
     pub(in crate::families) payload: Vec<u8>,
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::families) struct ObjectFrame {
-    pub(in crate::families) start: usize,
-    pub(in crate::families) end: usize,
-    family: u8,
-    pub(in crate::families) class: u8,
-    pub(in crate::families) object_id: u32,
-}
-
 type DependencyCandidates = HashMap<u32, Option<ObjectFrame>>;
 
 /// A resolved `b5 03 5f` face node ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)).
@@ -1137,10 +1138,10 @@ fn parse_flat(
     bytes: &[u8],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
-    let frames = collect_object_stream_frames(bytes);
+    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
     let records = records_from_frames(bytes, &frames, None);
     let scope = B5GraphScope::Topology;
-    parse_from_records(ctx, bytes, &records, &frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, &frames, scope, refusal)
 }
 
 /// The topology graph of `frames` without its vertices.
@@ -1152,7 +1153,7 @@ pub(in crate::families) fn topology_carriers_from_frames(
 ) -> Result<Option<B5Graph>, CodecError> {
     let records = records_from_frames(bytes, frames, None);
     let scope = B5GraphScope::TopologyCarriers;
-    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
 pub(in crate::families) fn parse_from_records(
@@ -1161,7 +1162,6 @@ pub(in crate::families) fn parse_from_records(
     records: &[B5Record],
     frames: &[ObjectFrame],
     scope: B5GraphScope,
-    budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
     let mut by_id = HashMap::with_capacity(records.len());
@@ -1173,7 +1173,8 @@ pub(in crate::families) fn parse_from_records(
         return Ok(None);
     }
     let class21_candidates = spline_pcurve::a8_pcurves(bytes, frames);
-    let object_stream_pcurve_jets = crate::families::a5a8::records::object_stream_pcurves(bytes);
+    let object_stream_pcurve_jets =
+        crate::families::a5a8::records::object_stream_pcurves(bytes, frames.iter().copied());
     let mut object_stream_pcurve_candidates = Vec::new();
     for jet in &object_stream_pcurve_jets {
         if let Some(candidate) = object_stream_pcurve_candidate(ctx, jet)? {
@@ -1185,7 +1186,6 @@ pub(in crate::families) fn parse_from_records(
         bytes,
         (records, frames),
         scope,
-        budget,
         refusal,
         PreparedB5Graph {
             class21_candidates,
@@ -1206,7 +1206,6 @@ fn parse_from_records_with_class21(
     bytes: &[u8],
     (records, frames): (&[B5Record], &[ObjectFrame]),
     scope: B5GraphScope,
-    budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
     prepared: PreparedB5Graph<'_, '_>,
 ) -> Result<Option<B5Graph>, CodecError> {
@@ -1237,12 +1236,7 @@ fn parse_from_records_with_class21(
     }
     let mut a8_headers = BTreeMap::new();
     for frame in frames {
-        if let Some(header) = crate::families::a5a8::records::a8_surface_header_from_object_frame(
-            bytes,
-            frame.start,
-            frame.end,
-            frame.object_id,
-        ) {
+        if let Some(header) = crate::families::a5a8::records::a8_surface_header(bytes, frame) {
             a8_headers.insert(header.object_id, header);
         }
     }
@@ -1286,13 +1280,7 @@ fn parse_from_records_with_class21(
     }
 
     for frame in frames {
-        let Some(surface) = crate::families::a5a8::records::a8_surface_from_object_frame(
-            bytes,
-            frame.start,
-            frame.end,
-            frame.object_id,
-            refusal,
-        )?
+        let Some(surface) = crate::families::a5a8::records::a8_surface(bytes, frame, refusal)?
         else {
             continue;
         };
@@ -1305,7 +1293,7 @@ fn parse_from_records_with_class21(
             );
         }
     }
-    for jet in crate::families::a5a8::records::a8_freeform_curves(bytes) {
+    for jet in crate::families::a5a8::records::a8_freeform_curves(bytes, frames.iter().copied()) {
         if let Some(definition) = crate::families::a5a8::records::rolling_ball_jet_definition(&jet)
         {
             jet.charge_assumptions(refusal);
@@ -1327,9 +1315,6 @@ fn parse_from_records_with_class21(
         .iter()
         .any(|record| record.family == 0xb5 && matches!(record.class, 0x2c | 0x2d))
     {
-        if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-            return Ok(None);
-        }
         for record in records {
             if let Some(extrusion) =
                 parse_extrusion_surface(ctx, record, by_id, &object_stream_pcurves)?
@@ -1364,6 +1349,7 @@ fn parse_from_records_with_class21(
             revolution_profiles.insert(*profile_curve, directrix);
         }
     }
+    let passes = WorkBudget::new(MAX_SURFACE_RESOLUTION_PASSES);
     let mut placed_profiles = BTreeMap::new();
     let mut placed_surfaces = BTreeSet::new();
     if records
@@ -1371,8 +1357,8 @@ fn parse_from_records_with_class21(
         .any(|record| record.family == 0xb5 && record.class == 0x3d)
     {
         loop {
-            if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-                return Ok(None);
+            if !passes.charge() {
+                break;
             }
             let mut changed = false;
             for record in records {
@@ -1433,8 +1419,8 @@ fn parse_from_records_with_class21(
     });
     if has_surface_fixpoint_candidates {
         loop {
-            if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-                return Ok(None);
+            if !passes.charge() {
+                break;
             }
             let mut changed =
                 resolve_surface_aliases(records, by_id, &mut surfaces, &mut conflicting_surfaces)?;
@@ -1460,23 +1446,27 @@ fn parse_from_records_with_class21(
                         payload: record.payload.clone(),
                     }
                 };
-                let surface_changed = surfaces.get(&record.object_id) != Some(&carrier);
-                if !merge_surface_candidate(
+                let stored_carrier = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     offset.carrier_surface,
                     copy_surface(&carrier)?,
-                ) || !merge_surface_candidate(
+                );
+                if stored_carrier == SurfaceMerge::Conflict {
+                    continue;
+                }
+                let stored = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     record.object_id,
                     carrier,
-                ) {
+                );
+                if stored == SurfaceMerge::Conflict {
                     continue;
                 }
                 let metadata_changed = offset_surfaces.get(&record.object_id) != Some(&offset);
                 offset_surfaces.insert(record.object_id, offset);
-                changed |= surface_changed || metadata_changed;
+                changed |= stored == SurfaceMerge::Stored || metadata_changed;
             }
             for record in records {
                 let Some(construction) = parse_supported_surface(record) else {
@@ -1489,13 +1479,19 @@ fn parse_from_records_with_class21(
                     continue;
                 }
                 let carrier = copy_surface(carrier)?;
-                let surface_changed = surfaces.get(&record.object_id) != Some(&carrier);
-                if merge_surface_candidate(
+                let stored = merge_surface_candidate(
                     &mut surfaces,
                     &mut conflicting_surfaces,
                     record.object_id,
                     carrier,
-                ) && supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
+                );
+                if stored == SurfaceMerge::Conflict {
+                    continue;
+                }
+                // The surface serves other records even where the
+                // construction is refused.
+                changed |= stored == SurfaceMerge::Stored;
+                if supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
                     && construction
                         .support_surfaces
                         .iter()
@@ -1504,7 +1500,7 @@ fn parse_from_records_with_class21(
                     let metadata_changed =
                         supported_surfaces.get(&record.object_id) != Some(&construction);
                     supported_surfaces.insert(record.object_id, construction);
-                    changed |= surface_changed || metadata_changed;
+                    changed |= metadata_changed;
                 }
             }
             changed |=
@@ -1513,6 +1509,9 @@ fn parse_from_records_with_class21(
                 break;
             }
         }
+    }
+    if passes.exhausted() {
+        refusal.push_surface_resolution_bounded();
     }
     offset_surfaces.retain(|object_id, offset| {
         surfaces.get(object_id) == surfaces.get(&offset.carrier_surface)
@@ -1830,30 +1829,42 @@ fn merge_pcurve_candidate(
     }
 }
 
+/// What one more statement of a surface does to the surface of an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceMerge {
+    /// The object now has another surface.
+    Stored,
+    /// The statement adds nothing.
+    Kept,
+    /// Two statements differ; the object has no surface.
+    Conflict,
+}
+
 fn merge_surface_candidate(
     surfaces: &mut BTreeMap<u32, B5Surface>,
     conflicts: &mut HashSet<u32>,
     object_id: u32,
     candidate: B5Surface,
-) -> bool {
+) -> SurfaceMerge {
     if conflicts.contains(&object_id) {
-        return false;
+        return SurfaceMerge::Conflict;
     }
     match surfaces.get(&object_id) {
-        None => {
-            surfaces.insert(object_id, candidate);
+        Some(existing) if existing == &candidate => SurfaceMerge::Kept,
+        Some(existing) if !unresolved_surface_candidate(existing) => {
+            if unresolved_surface_candidate(&candidate) {
+                SurfaceMerge::Kept
+            } else {
+                surfaces.remove(&object_id);
+                conflicts.insert(object_id);
+                SurfaceMerge::Conflict
+            }
         }
-        Some(existing) if unresolved_surface_candidate(existing) => {
+        _ => {
             surfaces.insert(object_id, candidate);
-        }
-        Some(existing) if unresolved_surface_candidate(&candidate) || existing == &candidate => {}
-        Some(_) => {
-            surfaces.remove(&object_id);
-            conflicts.insert(object_id);
-            return false;
+            SurfaceMerge::Stored
         }
     }
-    true
 }
 
 fn unresolved_surface_candidate(surface: &B5Surface) -> bool {
@@ -1928,9 +1939,8 @@ fn resolve_surface_aliases(
             continue;
         }
         let candidate = copy_surface(surface)?;
-        if merge_surface_candidate(surfaces, conflicts, record.object_id, candidate) {
-            changed = true;
-        }
+        changed |= merge_surface_candidate(surfaces, conflicts, record.object_id, candidate)
+            == SurfaceMerge::Stored;
     }
     Ok(changed)
 }
@@ -2017,7 +2027,7 @@ pub(in crate::families) fn edge_support_pcurve_references_from_frames(
         {
             continue;
         }
-        let Some(payload) = frame_payload(bytes, frame) else {
+        let Some(payload) = frame.payload(bytes) else {
             continue;
         };
         let record = B5Record {
@@ -2074,13 +2084,7 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
     let mut resolved = HashMap::<u32, Option<B5Surface>>::new();
 
     for frame in frames {
-        let Some(surface) = crate::families::a5a8::records::a8_surface_from_object_frame(
-            bytes,
-            frame.start,
-            frame.end,
-            frame.object_id,
-            refusal,
-        )?
+        let Some(surface) = crate::families::a5a8::records::a8_surface(bytes, frame, refusal)?
         else {
             continue;
         };
@@ -2091,12 +2095,7 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
     }
     let mut headers = HashMap::new();
     for frame in frames {
-        if let Some(header) = crate::families::a5a8::records::a8_surface_header_from_object_frame(
-            bytes,
-            frame.start,
-            frame.end,
-            frame.object_id,
-        ) {
+        if let Some(header) = crate::families::a5a8::records::a8_surface_header(bytes, frame) {
             headers.insert(header.object_id, header);
         }
     }
@@ -2123,7 +2122,7 @@ pub(in crate::families) fn targeted_surfaces_from_frames(
             .or_insert(Some(record));
     }
     let mut rolling = HashMap::<u32, Option<B5Surface>>::new();
-    let jets = crate::families::a5a8::records::a8_freeform_curves(bytes);
+    let jets = crate::families::a5a8::records::a8_freeform_curves(bytes, frames.iter().copied());
     for jet in &jets {
         let Some(definition) = crate::families::a5a8::records::rolling_ball_jet_definition(jet)
         else {
@@ -2179,7 +2178,7 @@ fn targeted_geometry_graph(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<B5Graph>, CodecError> {
-    let frames = collect_object_stream_frames(bytes);
+    let frames = object_stream_frames(bytes).collect::<Vec<_>>();
     targeted_geometry_graph_from_frames(ctx, bytes, &frames, &mut crate::nurbs::LaneRefusals::new())
 }
 
@@ -2217,7 +2216,7 @@ pub(in crate::families) fn targeted_geometry_graph_from_frames(
     }
     records.sort_by_key(|left| left.offset);
     let scope = B5GraphScope::Carriers;
-    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
 fn is_targeted_geometry_class(family: u8, class: u8) -> bool {
@@ -2375,14 +2374,12 @@ impl TargetedSurfaceResolver<'_> {
         record: &B5Record,
         depth: usize,
     ) -> Result<Option<B5Surface>, CodecError> {
-        if record.payload.first() != Some(&0x82) {
-            return Ok(None);
-        }
-        let mut position = 1;
-        let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
-            return Ok(None);
-        };
-        let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position) else {
+        let Some(B5OffsetSurface {
+            carrier_surface: carrier_id,
+            source_surface: source_id,
+            ..
+        }) = parse_offset_surface_fields(record)
+        else {
             return Ok(None);
         };
         let Some(carrier) = self.resolve(carrier_id, depth + 1)? else {
@@ -2527,83 +2524,20 @@ fn incidence_vertex_coordinates(
 /// Return the first point that the most points share, and the distance of the
 /// farthest point from it.
 fn shared_point(points: &[FinitePoint3]) -> Option<(FinitePoint3, f64)> {
-    let distances = |from: FinitePoint3| {
-        points
+    let gap = |from| {
+        let distances = points
             .iter()
-            .map(move |&to| distance_squared(coordinates(from), coordinates(to)).sqrt())
+            .map(|&to| distance_squared(coordinates(from), coordinates(to)).sqrt());
+        distances.fold(0.0, f64::max)
     };
-    let gap = |from| distances(from).fold(0.0, f64::max);
     let first = *points.first()?;
     let first_gap = gap(first);
     if first_gap <= POINT_TOLERANCE {
         return Some((first, first_gap));
     }
-    let linear = || {
-        let shares = |from| {
-            distances(from)
-                .filter(|&far| far <= POINT_TOLERANCE)
-                .count()
-        };
-        points
-            .iter()
-            .rev()
-            .copied()
-            .max_by_key(|&point| shares(point))
-    };
-    let shared = if points.len() > 32 {
-        let bin = |value: f64| {
-            cadmpeg_core::convert::truncate_f64_to_i64((value / POINT_TOLERANCE).floor())
-        };
-        let mut grid = HashMap::<[i64; 3], Vec<usize>>::new();
-        let mut cells = Vec::with_capacity(points.len());
-        let mut indexed = true;
-        for (index, &point) in points.iter().enumerate() {
-            let [x, y, z] = coordinates(point);
-            let (Some(cx), Some(cy), Some(cz)) = (bin(x), bin(y), bin(z)) else {
-                indexed = false;
-                break;
-            };
-            grid.entry([cx, cy, cz]).or_default().push(index);
-            cells.push([cx, cy, cz]);
-        }
-        if indexed {
-            let mut best = (0usize, first);
-            for (index, (&point, &key)) in points.iter().zip(&cells).enumerate() {
-                let from = coordinates(point);
-                let mut count = 0usize;
-                for dx in -1..=1 {
-                    for dy in -1..=1 {
-                        for dz in -1..=1 {
-                            let (Some(cx), Some(cy), Some(cz)) = (
-                                key[0].checked_add(dx),
-                                key[1].checked_add(dy),
-                                key[2].checked_add(dz),
-                            ) else {
-                                continue;
-                            };
-                            if let Some(bucket) = grid.get(&[cx, cy, cz]) {
-                                count += bucket
-                                    .iter()
-                                    .filter(|&&other| {
-                                        distance_squared(from, coordinates(points[other])).sqrt()
-                                            <= POINT_TOLERANCE
-                                    })
-                                    .count();
-                            }
-                        }
-                    }
-                }
-                if index == 0 || count > best.0 {
-                    best = (count, point);
-                }
-            }
-            best.1
-        } else {
-            linear()?
-        }
-    } else {
-        linear()?
-    };
+    let grid = on_carrier_points(points);
+    let shares = |point: &FinitePoint3| grid.nearby(point.get()).count();
+    let shared = points.iter().rev().copied().max_by_key(shares)?;
     Some((shared, gap(shared)))
 }
 
@@ -2885,17 +2819,16 @@ pub(super) fn pcurve_parameter_domain(pcurve: &B5Pcurve) -> Option<[FiniteReal; 
     }
 }
 
-/// Clamp an occurrence range to an increasing native domain.
+/// Clamp an occurrence range to an increasing native domain. A range whose ends
+/// meet there spans no part of the domain.
 pub(super) fn bounded_occurrence_range(
     parameters: [FiniteReal; 2],
     domain: [FiniteReal; 2],
 ) -> Option<[FiniteReal; 2]> {
-    if parameters[0] == parameters[1] {
-        return None;
-    }
     let [start, end] =
         parameters.map(|parameter| parameter_in_occurrence_domain(parameter, domain));
-    Some([start?, end?])
+    let (start, end) = (start?, end?);
+    (start != end).then_some([start, end])
 }
 
 /// Clamp one parameter to an increasing native domain that contains it.
@@ -2963,7 +2896,7 @@ fn bind_vertices(
 ) -> Result<BoundVertices, CodecError> {
     let points = crate::families::consolidated::records::object_stream_vertices(bytes)?;
     let endpoints = member_endpoints(ctx, loops, geometry)?;
-    let geometric_edges = bind_edge_vertices(loops, &endpoints, &points)?;
+    let geometric_edges = bind_edge_vertices(loops, &endpoints, &points);
     let native_edges = edges
         .iter()
         .map(|(&object_id, edge)| (object_id, edge.vertices))
@@ -3217,24 +3150,16 @@ fn settle_occurrence_senses(
     edge_parameter_incidences: &BTreeMap<u32, [u32; 2]>,
     parameter_incidences: &BTreeMap<u32, B5ParameterIncidence>,
 ) {
-    let chain = |opposed: bool| {
-        let ends = loop_
-            .members
-            .iter()
-            .map(|member| {
-                let [start, end] = edges.get(&member.edge)?.vertices;
-                Some(if (member.controls[0] == -1) == opposed {
-                    [start, end]
-                } else {
-                    [end, start]
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some((0..ends.len()).all(|member| ends[member][1] == ends[(member + 1) % ends.len()][0]))
+    let Some(mut ends) = occurrence_ends(loop_, |edge| Some(edges.get(&edge)?.vertices)) else {
+        return;
     };
-    let opposed = match (chain(false), chain(true)) {
-        (Some(false), Some(true)) => true,
-        (Some(true), Some(true)) => {
+    let closes_as_stored = closes(&ends);
+    for pair in &mut ends {
+        pair.reverse();
+    }
+    let opposed = match (closes_as_stored, closes(&ends)) {
+        (false, true) => true,
+        (true, true) => {
             let mut occurrences = loop_
                 .members
                 .iter()
@@ -3261,31 +3186,32 @@ fn settle_occurrence_senses(
     }
 }
 
+/// The start and the end of each edge occurrence of a loop. `stored` gives the
+/// stored ends of an edge.
+fn occurrence_ends<T: Copy>(
+    loop_: &B5Loop,
+    stored: impl Fn(u32) -> Option<[T; 2]>,
+) -> Option<Vec<[T; 2]>> {
+    loop_
+        .members
+        .iter()
+        .map(|member| {
+            let [start, end] = stored(member.edge)?;
+            Some(if member.controls[0] == -1 {
+                [end, start]
+            } else {
+                [start, end]
+            })
+        })
+        .collect()
+}
+
 pub(super) fn loop_chain_closes(
     loop_: &B5Loop,
     edge_vertices: &BTreeMap<u32, [B5VertexRef; 2]>,
 ) -> bool {
-    let mut members = loop_.members.iter();
-    let Some(first_member) = members.next() else {
-        return false;
-    };
-    let Some(first) = edge_vertices.get(&first_member.edge) else {
-        return false;
-    };
-    let first_reversed = usize::from(first_member.controls[0] == -1);
-    let initial = first[first_reversed];
-    let mut current = first[1 - first_reversed];
-    for member in members {
-        let Some(endpoints) = edge_vertices.get(&member.edge) else {
-            return false;
-        };
-        let reversed = usize::from(member.controls[0] == -1);
-        if endpoints[reversed] != current {
-            return false;
-        }
-        current = endpoints[1 - reversed];
-    }
-    current == initial
+    occurrence_ends(loop_, |edge| edge_vertices.get(&edge).copied())
+        .is_some_and(|ends| closes(&ends))
 }
 
 /// Read a line, an arc, or a plane conic that a revolution names as its
@@ -3421,8 +3347,8 @@ fn bind_edge_vertices(
     loops: &BTreeMap<u32, B5Loop>,
     member_endpoints: &MemberEndpoints,
     points: &[FinitePoint3],
-) -> Result<BTreeMap<u32, [usize; 2]>, CodecError> {
-    let point_index = point_index(points)?;
+) -> BTreeMap<u32, [usize; 2]> {
+    let grid = on_carrier_points(points);
     let mut edges: BTreeMap<u32, [usize; 2]> = BTreeMap::new();
     let mut conflicts = HashSet::new();
     for loop_ in loops.values() {
@@ -3433,8 +3359,8 @@ fn bind_edge_vertices(
             let Some(endpoints) = member_endpoints.get(&(member.edge, member.pcurve)) else {
                 continue;
             };
-            let [Some(start), Some(end)] = endpoints
-                .map(|endpoint| canonical_point(points, &point_index, coordinates(endpoint)))
+            let [Some(start), Some(end)] =
+                endpoints.map(|endpoint| grid.first_near(endpoint.get()))
             else {
                 continue;
             };
@@ -3453,7 +3379,7 @@ fn bind_edge_vertices(
             }
         }
     }
-    Ok(edges)
+    edges
 }
 
 fn pcurve_endpoints(
@@ -3521,54 +3447,9 @@ const POINT_TOLERANCE: f64 = 1e-3;
 // resource-cap: MAX_VERTEX_GAP_MM = N
 const MAX_VERTEX_GAP_MM: f64 = 0.1;
 
-fn point_cell(point: [f64; 3]) -> Option<[i64; 3]> {
-    let [x, y, z] =
-        point.map(|coordinate| truncate_f64_to_i64((coordinate / POINT_TOLERANCE).floor()));
-    Some([x?, y?, z?])
-}
-
-fn point_index(points: &[FinitePoint3]) -> Result<HashMap<[i64; 3], Vec<usize>>, CodecError> {
-    let mut index = HashMap::<[i64; 3], Vec<usize>>::new();
-    for (point_index, point) in points.iter().enumerate() {
-        let cell = point_cell(coordinates(*point))
-            .ok_or_else(|| CodecError::malformed("B5 point exceeds spatial index range"))?;
-
-        index.entry(cell).or_default().push(point_index);
-    }
-    Ok(index)
-}
-
-fn canonical_point(
-    points: &[FinitePoint3],
-    index: &HashMap<[i64; 3], Vec<usize>>,
-    endpoint: [f64; 3],
-) -> Option<usize> {
-    let cell = point_cell(endpoint)?;
-    let mut best = None;
-    for dx in -1..=1 {
-        for dy in -1..=1 {
-            for dz in -1..=1 {
-                let (Some(x), Some(y), Some(z)) = (
-                    cell[0].checked_add(dx),
-                    cell[1].checked_add(dy),
-                    cell[2].checked_add(dz),
-                ) else {
-                    continue;
-                };
-                let neighbor = [x, y, z];
-                for &point_index in index.get(&neighbor).into_iter().flatten() {
-                    if distance_squared(coordinates(points[point_index]), endpoint)
-                        <= POINT_TOLERANCE * POINT_TOLERANCE
-                    {
-                        best = Some(
-                            best.map_or(point_index, |previous: usize| previous.min(point_index)),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    best
+/// The points by number, each found again on the carrier that it lies on.
+fn on_carrier_points(points: &[FinitePoint3]) -> PointGrid<Point3, 3> {
+    PointGrid::of(POINT_TOLERANCE, points.iter().map(|point| point.get()))
 }
 
 fn distance_squared(left: [f64; 3], right: [f64; 3]) -> f64 {
@@ -4252,13 +4133,13 @@ fn parse_offset_surface_cached(
         )
         .then_some(B5OffsetCarrierKind::Torus)?,
         Some(B5Surface::RollingBall { .. }) => B5OffsetCarrierKind::RollingBall,
-        Some(B5Surface::Unknown {
+        // An offset that names the same cache stores it as unread.
+        None
+        | Some(B5Surface::Unknown {
             family: 0xb5,
-            class: 0x2c,
+            class: 0x31,
             ..
-        }) => return None,
-        Some(_) => return None,
-        None => {
+        }) => {
             if let (Some(source), Some(carrier)) = (
                 extrusion_surfaces.get(&source_surface),
                 records
@@ -4294,6 +4175,7 @@ fn parse_offset_surface_cached(
             }
             B5OffsetCarrierKind::Cache
         }
+        Some(_) => return None,
     };
     (carrier_kind == expected_kind).then_some(fields)
 }
@@ -5523,12 +5405,9 @@ fn lift_pcurve_endpoints(
                             )
                         }
                     };
-                    rotate_about_axis(
-                        point,
-                        coordinates(*axis_origin),
-                        components(axis_direction),
-                        v / angular_scale.get(),
-                    )
+                    Turn::new(*axis_direction, v / angular_scale.get())
+                        .point(axis_origin.get(), Point3::from(point))
+                        .into()
                 }))
             }
             B5Surface::Nurbs(_) => None,
@@ -5539,26 +5418,6 @@ fn lift_pcurve_endpoints(
             FinitePoint3::new(Point3::from(end))?,
         ])
     })())
-}
-
-fn rotate_about_axis(point: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
-    let relative = [
-        point[0] - origin[0],
-        point[1] - origin[1],
-        point[2] - origin[2],
-    ];
-    let cross_term = Vector3::from(axis).cross(Vector3::from(relative)).into();
-    let dot = axis[0] * relative[0] + axis[1] * relative[1] + axis[2] * relative[2];
-    add(
-        origin,
-        add(
-            scale(relative, angle.cos()),
-            add(
-                scale(cross_term, angle.sin()),
-                scale(axis, dot * (1.0 - angle.cos())),
-            ),
-        ),
-    )
 }
 
 /// A class-`19` circle or class-`1a` ellipse pcurve: the point at parameter `t`
@@ -5723,78 +5582,23 @@ fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> 
         }
     }
     breaks.push(end);
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
+    let (poles, knots) = crate::nurbs::arc_through_breaks(&breaks, angle_at)?;
+    let [reference_x, reference_y] =
+        [reference_x, reference_y].map(|axis| axis.map(|value| radius * value));
+    let control_points = poles
+        .iter()
+        .map(|pole| FiniteVector::new(pole.on(center, reference_x, reference_y)))
+        .collect::<Option<Vec<_>>>()?;
+    let weights = poles
+        .iter()
+        .map(|pole| PositiveReal::new(pole.weight.get()))
+        .collect::<Option<Vec<_>>>()?;
     let mut distinct_knots = Vec::new();
     let mut multiplicities = Vec::new();
-
-    distinct_knots.push(start);
-    multiplicities.push(3);
-    let point = |scale: f64, angle: f64| {
-        [0, 1].map(|axis| {
-            center[axis]
-                + scale * (reference_x[axis] * angle.cos() + reference_y[axis] * angle.sin())
-        })
-    };
-    control_points.push(point(radius, start_angle));
-    weights.push(1.0);
-    let mut total_spans = 0.0;
-    for section in breaks.windows(2) {
-        let &[first, last] = section else {
-            return None;
-        };
-        let [first_angle, last_angle] = [angle_at(first), angle_at(last)];
-        let span_count = ((last_angle - first_angle).abs() / std::f64::consts::FRAC_PI_2).ceil();
-        total_spans += span_count;
-        if !total_spans.is_finite() || total_spans > crate::MAX_EXACT_ARC_SPANS {
-            return None;
-        }
-        // `ceil` answers zero only for an angular span of exactly zero: an arc
-        // that sweeps no angle states no span, which this route refuses as it
-        // refuses every other degeneracy.
-        let span_count = truncate_f64_to_usize(span_count).and_then(std::num::NonZeroUsize::new)?;
-        let span_count = span_count.get();
-        for span in 0..span_count {
-            let fraction0 = f64_from_index(span)? / f64_from_index(span_count)?;
-            let fraction1 = f64_from_index(span + 1)? / f64_from_index(span_count)?;
-            let angle0 = first_angle + (last_angle - first_angle) * fraction0;
-            let angle1 = first_angle + (last_angle - first_angle) * fraction1;
-            let middle_weight = ((angle1 - angle0) * 0.5).cos();
-            if middle_weight <= f64::EPSILON {
-                return None;
-            }
-            control_points.push(point(radius / middle_weight, (angle0 + angle1) * 0.5));
-            control_points.push(point(radius, angle1));
-            weights.extend([middle_weight, 1.0]);
-            if span + 1 < span_count {
-                let ordinary = first + (last - first) * fraction1;
-                let knot = if ordinary.is_finite() {
-                    ordinary
-                } else {
-                    cadmpeg_ir::math::interpolate(first, last, fraction1)?.get()
-                };
-                distinct_knots.push(knot);
-                multiplicities.push(2);
-            } else if last != end {
-                distinct_knots.push(last);
-                multiplicities.push(2);
-            }
-        }
+    for run in knots.chunk_by(|left, right| left == right) {
+        distinct_knots.push(FiniteReal::new(*run.first()?)?);
+        multiplicities.push(u32::try_from(run.len()).ok()?);
     }
-    distinct_knots.push(end);
-    multiplicities.push(3);
-    let distinct_knots = distinct_knots
-        .into_iter()
-        .map(FiniteReal::new)
-        .collect::<Option<Vec<_>>>()?;
-    let weights = weights
-        .into_iter()
-        .map(PositiveReal::new)
-        .collect::<Option<Vec<_>>>()?;
-    let control_points = control_points
-        .into_iter()
-        .map(FiniteVector::new)
-        .collect::<Option<Vec<_>>>()?;
     Some(B5Pcurve {
         object_id: record.object_id,
         surface,
@@ -6042,7 +5846,7 @@ fn circle_pcurves_from_frames(
         if frame.family != 0xb5 || frame.class != 0x19 {
             continue;
         }
-        let Some(payload) = frame_payload(bytes, frame) else {
+        let Some(payload) = frame.payload(bytes) else {
             continue;
         };
         let record = B5Record {
@@ -6204,14 +6008,10 @@ fn admit_dependency_records(
         if budget.is_some_and(|budget| !budget.charge_by(pending.len())) {
             break;
         }
-        let mut found = Vec::new();
-        for object_id in &pending {
-            if let Some(frame) = candidates.get(object_id).and_then(Option::as_ref) {
-                if frame_payload(bytes, frame).is_some() {
-                    found.push(*frame);
-                }
-            }
-        }
+        let mut found = pending
+            .iter()
+            .filter_map(|object_id| *candidates.get(object_id)?)
+            .collect::<Vec<_>>();
         if found.is_empty() {
             break;
         }
@@ -6252,9 +6052,7 @@ fn framed_records_and_dependency_candidates(
     let mut seen = HashMap::<u32, ObjectFrame>::new();
     let mut candidates = DependencyCandidates::with_capacity(frames.len());
     for frame in frames {
-        if is_reference_dependency_class(frame.family, frame.class)
-            && frame_payload(bytes, frame).is_some()
-        {
+        if is_reference_dependency_class(frame.family, frame.class) {
             if let Some(slot) = candidates.get_mut(&frame.object_id) {
                 if slot
                     .as_ref()
@@ -6273,8 +6071,8 @@ fn framed_records_and_dependency_candidates(
         }
         if let Some(previous) = seen.get(&frame.object_id) {
             if previous.class == frame.class {
-                let left = frame_payload(bytes, previous);
-                let right = frame_payload(bytes, frame);
+                let left = previous.payload(bytes);
+                let right = frame.payload(bytes);
 
                 if left == right {
                     continue;
@@ -6311,9 +6109,7 @@ fn indexed_topology_records_and_dependency_candidates(
     let mut seen = HashMap::<u32, ObjectFrame>::new();
     let mut candidates = DependencyCandidates::new();
     for frame in frames {
-        if is_reference_dependency_class(frame.family, frame.class)
-            && frame_payload(bytes, frame).is_some()
-        {
+        if is_reference_dependency_class(frame.family, frame.class) {
             if let Some(slot) = candidates.get_mut(&frame.object_id) {
                 if slot
                     .as_ref()
@@ -6335,8 +6131,8 @@ fn indexed_topology_records_and_dependency_candidates(
         }
         if let Some(previous) = seen.get(&frame.object_id) {
             if previous.class == frame.class {
-                let left = frame_payload(bytes, previous);
-                let right = frame_payload(bytes, frame);
+                let left = previous.payload(bytes);
+                let right = frame.payload(bytes);
 
                 if left == right {
                     continue;
@@ -6368,20 +6164,11 @@ pub(super) fn same_object_frame(bytes: &[u8], left: &ObjectFrame, right: &Object
             .is_some_and(|(left, right)| left == right)
 }
 
-fn frame_payload<'a>(bytes: &'a [u8], frame: &ObjectFrame) -> Option<&'a [u8]> {
-    let header = match (frame.family, *bytes.get(frame.start)?) {
-        (0xa8, _) => 11,
-        (_, WORD_LEAD) => 10,
-        _ => 8,
-    };
-    bytes.get(frame.start.checked_add(header)?..frame.end)
-}
-
 fn record_from_frame(bytes: &[u8], frame: &ObjectFrame) -> Option<B5Record> {
     if !record_from_frame_accepts(bytes, frame) {
         return None;
     }
-    let payload = frame_payload(bytes, frame)?;
+    let payload = frame.payload(bytes)?;
     Some(B5Record {
         offset: frame.start,
         family: frame.family,
@@ -6395,39 +6182,25 @@ fn record_from_frame(bytes: &[u8], frame: &ObjectFrame) -> Option<B5Record> {
 fn framed_records(bytes: &[u8], frames: &[ObjectFrame]) -> Vec<B5Record> {
     let mut records = Vec::new();
     let mut seen = HashMap::<u32, (u8, Vec<u8>)>::new();
-    for ObjectFrame {
-        start,
-        end,
-        family,
-        class,
-        object_id,
-    } in frames.iter().copied()
-    {
-        if !((family == 0xb5 && is_topology_class(class))
-            || (family == 0xa8 && matches!(class, 0x34 | 0x62)))
+    for frame in frames {
+        if !((frame.family == 0xb5 && is_topology_class(frame.class))
+            || (frame.family == 0xa8 && matches!(frame.class, 0x34 | 0x62)))
         {
             continue;
         }
-        let frame = ObjectFrame {
-            start,
-            end,
-            family,
-            class,
-            object_id,
-        };
-        let Some(record) = record_from_frame(bytes, &frame) else {
+        let Some(record) = record_from_frame(bytes, frame) else {
             continue;
         };
         if seen
-            .get(&object_id)
+            .get(&frame.object_id)
             .is_some_and(|(seen_class, seen_payload)| {
                 *seen_class == record.class && *seen_payload == record.payload
             })
         {
             continue;
         }
-        seen.insert(object_id, (record.class, record.payload.clone()));
-        records.push((end, record));
+        seen.insert(frame.object_id, (record.class, record.payload.clone()));
+        records.push((frame.end, record));
     }
     // Preserve the historical child-before-wrapper order for records nested in
     // an A8 frame while retaining the walker's bounded admission rules.
@@ -6437,153 +6210,6 @@ fn framed_records(bytes: &[u8], frames: &[ObjectFrame]) -> Vec<B5Record> {
             .then_with(|| right.offset.cmp(&left.offset))
     });
     records.into_iter().map(|(_, record)| record).collect()
-}
-
-/// Return complete byte ranges for length-closed object-stream records.
-pub(in crate::families) fn framed_ranges(bytes: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
-    object_stream_frames(bytes).map(|frame| frame.start..frame.end)
-}
-
-struct ObjectFrames<'a> {
-    bytes: &'a [u8],
-    position: usize,
-    /// The position is the end of a frame.
-    joined: bool,
-    child: Option<(usize, usize, usize)>,
-}
-
-impl Iterator for ObjectFrames<'_> {
-    type Item = ObjectFrame;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            if let Some((start, end, position)) = self.child {
-                let child = &self.bytes[start..end];
-                let relative = position - start;
-                if relative
-                    .checked_add(8)
-                    .is_some_and(|next| next <= child.len())
-                {
-                    if let Some((frame_end, family, class, object_id)) =
-                        object_frame(child, relative)
-                    {
-                        if family == 0xb5 {
-                            self.child = Some((start, end, start + frame_end));
-                            return Some(ObjectFrame {
-                                start: position,
-                                end: start + frame_end,
-                                family,
-                                class,
-                                object_id,
-                            });
-                        }
-                    }
-                }
-                self.child = None;
-            }
-            let joined = std::mem::take(&mut self.joined)
-                .then(|| after_coordinates(self.bytes, self.position))
-                .filter(|&position| object_frame(self.bytes, position).is_some());
-            let position = if let Some(position) = joined {
-                position
-            } else {
-                crate::families::a5a8::records::next_flagged_object_start(
-                    self.bytes,
-                    self.position,
-                    self.bytes.len(),
-                )?
-            };
-            self.position = position;
-            let Some((end, family, class, object_id)) = object_frame(self.bytes, position) else {
-                self.position += 1;
-                continue;
-            };
-            match family {
-                0xa8 => {
-                    self.position = end;
-                    if let Some(child_start) =
-                        crate::families::a5a8::records::a8_nested_b5_run_start(
-                            self.bytes, position, end,
-                        )
-                    {
-                        self.child = Some((child_start, end, child_start));
-                    }
-                }
-                0xb5 => self.position = end,
-                _ => {
-                    self.position += 1;
-                    continue;
-                }
-            }
-            self.joined = true;
-            return Some(ObjectFrame {
-                start: position,
-                end,
-                family,
-                class,
-                object_id,
-            });
-        }
-    }
-}
-
-/// Scan frames without allocating a frame index.
-pub(in crate::families) fn object_stream_frames(
-    bytes: &[u8],
-) -> impl Iterator<Item = ObjectFrame> + '_ {
-    ObjectFrames {
-        bytes,
-        position: 0,
-        joined: false,
-        child: None,
-    }
-}
-
-pub(in crate::families) fn collect_object_stream_frames(bytes: &[u8]) -> Vec<ObjectFrame> {
-    object_stream_frames(bytes).collect::<Vec<_>>()
-}
-
-/// The end of the complete coordinate allocations that start at `position`.
-fn after_coordinates(bytes: &[u8], mut position: usize) -> usize {
-    while let Some(end) = position.checked_add(15).filter(|&end| {
-        bytes.get(position..end).is_some_and(|row| {
-            crate::wire::records::scan_vertex_record_ranges(row).eq(std::iter::once(0..15))
-        })
-    }) {
-        position = end;
-    }
-    position
-}
-
-/// Return maximal contiguous top-level A8/B5 object-frame runs.
-fn object_stream_run_ranges(bytes: &[u8]) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut position = 0usize;
-    while position + 8 <= bytes.len() {
-        let Some((end, _, _, _)) = object_frame(bytes, position) else {
-            position += 1;
-            let Some(next) = crate::families::a5a8::records::next_flagged_object_start(
-                bytes,
-                position,
-                bytes.len(),
-            ) else {
-                break;
-            };
-            position = next;
-            continue;
-        };
-        let start = position;
-        position = end;
-        loop {
-            position = after_coordinates(bytes, position);
-            let Some((end, _, _, _)) = object_frame(bytes, position) else {
-                break;
-            };
-            position = end;
-        }
-        ranges.push(start..position);
-    }
-    ranges
 }
 
 /// Return runs that declare at least one face or loop topology root.
@@ -6629,7 +6255,7 @@ fn frame_face(stream: &[u8], frame: &ObjectFrame) -> Option<B5FaceRecord> {
     if frame.family != 0xb5 || frame.class != 0x5f {
         return None;
     }
-    parse_face_payload(frame.object_id, frame_payload(stream, frame)?)
+    parse_face_payload(frame.object_id, frame.payload(stream)?)
 }
 
 /// The face and surface identities of the axis systems in `frames`, or `None`
@@ -6640,7 +6266,7 @@ fn axis_system_faces(
     budget: Option<&WorkBudget>,
 ) -> Option<HashSet<(u32, u32)>> {
     let affords = |work: usize| budget.is_none_or(|budget| budget.charge_by(work));
-    let members = |frame: &ObjectFrame| leading_references(frame_payload(stream, frame)?);
+    let members = |frame: &ObjectFrame| leading_references(frame.payload(stream)?);
     let mut groups = Vec::new();
     for (index, frame) in frames.iter().enumerate() {
         if frame.family != 0xb5 || frame.class != 0x5b {
@@ -6757,7 +6383,8 @@ fn is_topology_root_frame(frame: ObjectFrame) -> bool {
 
 fn is_valid_topology_root_frame(stream: &[u8], frame: ObjectFrame) -> bool {
     if frame.family == 0xb5 && frame.class == 0x5f {
-        return frame_payload(stream, &frame)
+        return frame
+            .payload(stream)
             .is_some_and(|payload| parse_face_payload(frame.object_id, payload).is_some());
     }
     is_topology_root_frame(frame)
@@ -6794,12 +6421,8 @@ pub(in crate::families) fn object_stream_populations<'stream>(
             populations.push(population);
             continue;
         }
-        let claimed =
-            object_frame(stream, range.start).is_some_and(|(end, family, class, object_id)| {
-                end == range.end
-                    && is_referenced_geometry_class(family, class)
-                    && claimed_isolated_ids.contains(&object_id)
-            });
+        let claimed = lone_geometry_frame(stream, &range)
+            .is_some_and(|frame| claimed_isolated_ids.contains(&frame.object_id));
         if !claimed {
             let population = std::borrow::Cow::Borrowed(&stream[range]);
             populations.push(population);
@@ -6914,7 +6537,7 @@ pub(in crate::families) fn select_object_stream_population(
     let mut runs = Vec::new();
     for (stream_index, (stream, ranges)) in streams.iter().zip(stream_ranges).enumerate() {
         let stream = stream.as_ref();
-        let mut frames = collect_object_stream_frames(stream);
+        let mut frames = object_stream_frames(stream).collect::<Vec<_>>();
         if budget.is_some_and(|budget| !budget.charge_by(frames.len())) {
             return exhausted();
         }
@@ -7043,20 +6666,14 @@ pub(in crate::families) fn select_object_stream_population(
                 continue;
             }
             let stream = streams[run.stream_index].as_ref();
-            let Some((end, family, class, object_id)) = object_frame(stream, run.range.start)
-            else {
+            let Some(frame) = lone_geometry_frame(stream, &run.range).filter(|frame| {
+                referenced.contains(&frame.object_id) && !owned_ids.contains(&frame.object_id)
+            }) else {
                 continue;
             };
-            if end != run.range.end
-                || owned_ids.contains(&object_id)
-                || !referenced.contains(&object_id)
-                || !is_referenced_geometry_class(family, class)
-            {
-                continue;
-            }
 
             isolated
-                .entry(object_id)
+                .entry(frame.object_id)
                 .and_modify(|stored| {
                     if stored.is_some_and(|stored| {
                         let stored = &runs[stored];
@@ -7130,16 +6747,11 @@ impl<'stream> StreamPopulations<'stream> {
         let runs = object_stream_run_ranges(stream);
         let mut isolated = HashMap::<u32, Option<Range<usize>>>::new();
         for range in &runs {
-            let Some((end, frame_family, frame_class, object_id)) =
-                object_frame(stream, range.start)
-            else {
+            let Some(frame) = lone_geometry_frame(stream, range) else {
                 continue;
             };
-            if end != range.end || !is_referenced_geometry_class(frame_family, frame_class) {
-                continue;
-            }
             isolated
-                .entry(object_id)
+                .entry(frame.object_id)
                 .and_modify(|stored| {
                     if stored
                         .as_ref()
@@ -7227,10 +6839,7 @@ struct PopulationOwner {
 
 impl PopulationOwner {
     fn note_dependency(&mut self, bytes: &[u8], frame: &ObjectFrame) {
-        if self.conflict
-            || !is_reference_dependency_class(frame.family, frame.class)
-            || frame_payload(bytes, frame).is_none()
-        {
+        if self.conflict || !is_reference_dependency_class(frame.family, frame.class) {
             return;
         }
         match self.dependency {
@@ -7264,7 +6873,7 @@ fn population_surface_reference(bytes: &[u8], frame: &ObjectFrame) -> Option<u32
     if !matches!(frame.class, 0x5f | 0x62) {
         return None;
     }
-    let payload = frame_payload(bytes, frame)?;
+    let payload = frame.payload(bytes)?;
     let mut position = 0usize;
     let count = counted_cardinality(payload, &mut position).unwrap_or(0);
     if count == 0 {
@@ -7284,10 +6893,7 @@ fn population_surface_reference(bytes: &[u8], frame: &ObjectFrame) -> Option<u32
 }
 
 fn record_from_frame_accepts(bytes: &[u8], frame: &ObjectFrame) -> bool {
-    if frame.family == 0xa8 && frame.class == 0x25 && bytes.get(frame.start + 1) != Some(&0x03) {
-        return false;
-    }
-    frame_payload(bytes, frame).is_some()
+    frame.family != 0xa8 || frame.class != 0x25 || bytes.get(frame.start + 1) == Some(&0x03)
 }
 
 fn record_references(record: &B5Record) -> impl Iterator<Item = u32> + '_ {
@@ -7309,6 +6915,13 @@ fn topology_surface_references(records: &[B5Record]) -> HashSet<u32> {
         }
     }
     surfaces
+}
+
+/// The frame that fills `run`, if topology can refer to its class.
+fn lone_geometry_frame(stream: &[u8], run: &Range<usize>) -> Option<ObjectFrame> {
+    ObjectFrame::at(stream, run.start).filter(|frame| {
+        frame.end == run.end && is_referenced_geometry_class(frame.family, frame.class)
+    })
 }
 
 fn is_referenced_geometry_class(family: u8, class: u8) -> bool {
@@ -7349,37 +6962,6 @@ fn is_surface_class(class: u8) -> bool {
 
 fn is_opaque_surface_class(class: u8) -> bool {
     matches!(class, 0x2c | 0x2e | 0x30 | 0x37 | 0x38 | 0x3b | 0x3d | 0x40)
-}
-
-/// Lead byte of a B5 frame that stores a two-byte word after its object id.
-pub(in crate::families) const WORD_LEAD: u8 = 0xb7;
-
-/// Whether `byte` can be the first byte of an object frame.
-pub(crate) fn object_frame_lead(byte: u8) -> bool {
-    matches!(byte, 0xa8 | 0xb5 | WORD_LEAD)
-}
-
-/// The end, family, class, and object id of the frame at `start`. A frame with
-/// a two-byte word has the family of the frame without that word.
-pub(crate) fn object_frame(bytes: &[u8], start: usize) -> Option<(usize, u8, u8, u32)> {
-    let class = *bytes.get(start + 2)?;
-    let (family, header, length, object_id) = match (*bytes.get(start)?, *bytes.get(start + 1)?) {
-        (lead @ 0xb5, 0x03 | 0x13 | 0x83 | 0x93) | (lead @ WORD_LEAD, 0x0b) => (
-            0xb5,
-            if lead == WORD_LEAD { 10usize } else { 8 },
-            usize::from(*bytes.get(start + 3)?),
-            View::u32_le_at(bytes, start + 4)?,
-        ),
-        (0xa8, 0x03 | 0x13 | 0x83 | 0x93) => (
-            0xa8,
-            11,
-            usize::try_from(View::u32_le_at(bytes, start + 3)?).ok()?,
-            View::u32_le_at(bytes, start + 7)?,
-        ),
-        _ => return None,
-    };
-    let end = start.checked_add(header)?.checked_add(length)?;
-    (end <= bytes.len()).then_some((end, family, class, object_id))
 }
 
 fn is_topology_class(class: u8) -> bool {
@@ -7627,7 +7209,7 @@ pub(in crate::families) fn face_surface_references_from_frames(
         if frame.family != 0xb5 || frame.class != 0x5f {
             continue;
         }
-        let Some(payload) = frame_payload(bytes, frame) else {
+        let Some(payload) = frame.payload(bytes) else {
             continue;
         };
         let Some(&lead) = payload.first() else {

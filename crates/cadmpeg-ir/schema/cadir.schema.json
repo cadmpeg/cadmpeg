@@ -1167,7 +1167,7 @@
               "$ref": "#/$defs/SymmetricMeasure"
             },
             "limit": {
-              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "description": "The limit on both sides where no `amount` is stated: the source\nfinds it on one side and mirrors it, as for a `ToPoint`.",
               "$ref": "#/$defs/AngleLimit"
             }
           },
@@ -3456,7 +3456,7 @@
       "contentEncoding": "base64"
     },
     "BendAllowance": {
-      "description": "How the flat length of a governed bend is found.",
+      "description": "How the flat length of a bend is found.",
       "oneOf": [
         {
           "description": "By one K-factor.",
@@ -3611,6 +3611,11 @@
           "description": "The side face is the reference plane, with the bend tangent to it where\nthe angle is 90° or more.",
           "type": "string",
           "const": "tangent_to_side"
+        },
+        {
+          "description": "The bend starts one outside bend radius, the inside radius plus the\nthickness, inside the selected edge, at any angle.",
+          "type": "string",
+          "const": "outer_radius_inside"
         }
       ]
     },
@@ -4291,7 +4296,7 @@
           "const": "sheet"
         },
         {
-          "description": "A one-dimensional body composed of wires.",
+          "description": "A body of loose edges and vertices, which no face uses. A body that\nholds points alone is of this kind.",
           "type": "string",
           "const": "wire"
         },
@@ -8611,7 +8616,7 @@
       ]
     },
     "CornerRelief": {
-      "description": "The relief a corner seam cuts through the sheet where the two walls' bends\nmeet. Its centre is the corner point: in the flat state, the point where the\ncentre lines of the two bends' developed zones meet.",
+      "description": "The relief cut through the sheet where the bends of two walls meet. Its\ncentre is the corner point: in the flat state, the point where the centre\nlines of the two bends' developed zones meet.",
       "oneOf": [
         {
           "description": "No relief: the walls and bends stay as the seam leaves them.",
@@ -8763,7 +8768,7 @@
       ]
     },
     "CornerSeamForm": {
-      "description": "How the two walls of a corner seam meet.",
+      "description": "How two walls meet at a corner.",
       "oneOf": [
         {
           "description": "Each wall extended to a plane parallel to the plane that bisects the\ncorner, half of `gap` from it, so their end faces lie `gap` apart.",
@@ -8808,6 +8813,31 @@
                 "over": {
                   "description": "The member of each corner whose wall overlaps. `None` does not\nstate which.",
                   "$ref": "#/$defs/PairElement"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Neither wall extended past the other: the end face of each wall is\nparallel to the other wall's inner face and lies `gap` short of the\nplane of that face.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "open"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "gap": {
+                  "description": "The distance from each wall's end face to the plane of the other\nwall's inner face.",
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 }
               },
               "additionalProperties": false
@@ -18982,6 +19012,24 @@
           "additionalProperties": false
         },
         {
+          "description": "A reversal of surface bodies (§6.5).",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reverse_bodies"
+            },
+            "value": {
+              "$ref": "#/$defs/ReverseBodies"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "An extraction (§6.5).",
           "type": "object",
           "properties": {
@@ -20619,6 +20667,10 @@
         "position": {
           "description": "Where the bend lies against the selected edge.",
           "$ref": "#/$defs/BendPosition"
+        },
+        "corner": {
+          "description": "How the walls of two of `edges` that have a common end meet at that\ncorner. `None` does not state it.",
+          "$ref": "#/$defs/CornerSeamForm"
         },
         "outline": {
           "description": "The wall's outline, an open chain sketched in the wall's own plane, on\nthe face `height_datum` names, its two free ends on that sharp. It gives\nthe wall's height, width, and sweep, so a flange with an outline states\nnone of the three, on its one edge.",
@@ -28659,7 +28711,7 @@
               "$ref": "#/$defs/SymmetricMeasure"
             },
             "limit": {
-              "description": "The limit on both sides where no `amount` is stated, such as\n`ThroughAll`.",
+              "description": "The limit on both sides where no `amount` is stated: the source\nfinds it on one side and mirrors it, as for a `ToPoint`.",
               "$ref": "#/$defs/LengthLimit"
             }
           },
@@ -35637,6 +35689,11 @@
           "description": "A deletion of bodies.",
           "type": "string",
           "const": "delete_bodies"
+        },
+        {
+          "description": "A reversal of surface bodies.",
+          "type": "string",
+          "const": "reverse_bodies"
         },
         {
           "description": "An extraction.",
@@ -45295,6 +45352,11 @@
             "third": {
               "description": "Third support side of the intersection.",
               "$ref": "#/$defs/IntcurveSupportSide"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45350,6 +45412,11 @@
             "light_direction": {
               "description": "Native model-space light direction.",
               "$ref": "#/$defs/Vector3"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45555,6 +45622,11 @@
             "tail": {
               "description": "Native projection tail.",
               "$ref": "#/$defs/ProjectionTail"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45625,6 +45697,11 @@
               "description": "Whether the source classifies the result as self-intersecting.",
               "type": "boolean",
               "default": null
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -46376,7 +46453,7 @@
               "maxItems": 2
             },
             "transposed": {
-              "description": "Whether the source parameter directions are transposed.",
+              "description": "Whether the first surface parameter turns about the axis and the second\nruns along the directrix. When false, the first runs along the\ndirectrix.",
               "type": "boolean"
             },
             "cache": {
@@ -50039,6 +50116,42 @@
           ],
           "additionalProperties": false
         }
+      ]
+    },
+    "ReverseBodies": {
+      "description": "A reversal of surface bodies in place: every face normal of each picked body\nchanges direction. The bodies keep their identity, and no copy is made.",
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "description": "The picked surface bodies.",
+          "$ref": "#/$defs/UnorderedSelection"
+        },
+        "native_options": {
+          "description": "Source options whose meaning is not established, and the values of\ntyped facts whose carrier is unread.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        },
+        "source_settings": {
+          "description": "Source options with no design meaning.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]+:[\\s\\S]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]": {
+              "$ref": "#/$defs/NativeOption"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bodies",
+        "native_options",
+        "source_settings"
       ]
     },
     "RevisionCacheForm_CacheFirstCurveParameterization": {
@@ -53758,6 +53871,10 @@
           "description": "What the feature does.",
           "$ref": "#/$defs/SheetMetalKind"
         },
+        "allowance": {
+          "description": "How the flat length of each bend that the feature makes, flattens, or\ncuts is found, where the feature states its own. It holds for this\nfeature in place of the governing rule's.",
+          "$ref": "#/$defs/BendAllowance"
+        },
         "native_options": {
           "description": "Source options whose effect is not established.",
           "type": "object",
@@ -54291,6 +54408,47 @@
               "required": [
                 "corners",
                 "seam"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A relief cut where the bends of two walls meet, with the walls left as\nthey are.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "corner_relief"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "corners": {
+                  "description": "The corners, each a pair of sheet edges, one at the bend of each\nwall, that meet at the corner.",
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/UnorderedSelection"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "relief": {
+                  "description": "The relief.",
+                  "$ref": "#/$defs/CornerRelief"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "corners",
+                "relief"
               ]
             }
           },
@@ -63961,6 +64119,10 @@
         "height": {
           "description": "Font em size in millimetres, when the source states one.",
           "$ref": "#/$defs/PositiveLength"
+        },
+        "field": {
+          "description": "The name of the title-block field of this template whose value the\ntext shows. Absent for a text that shows no field.",
+          "$ref": "#/$defs/NonBlankString"
         }
       },
       "additionalProperties": false,
@@ -64838,6 +65000,10 @@
         "thickness": {
           "description": "The thickness. `Outside` is along the face normal and `Inside`\nagainst it; `Offsets` holds both offsets.",
           "$ref": "#/$defs/Thickness"
+        },
+        "join": {
+          "description": "The corner law between the offset faces of adjacent faces.",
+          "$ref": "#/$defs/OffsetJoin"
         },
         "boolean": {
           "description": "How the thickened body combines with existing bodies.",

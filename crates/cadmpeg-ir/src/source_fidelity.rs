@@ -20,6 +20,8 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
+mod member;
+
 /// Retained-byte operation for one appended native unknown record.
 const ATTACH_UNKNOWN_RECORD: &str = "attach native unknown record";
 
@@ -1450,8 +1452,8 @@ impl SourceFidelity {
             let mut links = Vec::new();
 
             for link in record.links() {
-                let text = link.to_owned();
-                links.push(crate::ids::Identity::new(text).map_err(CodecError::malformed)?);
+                links
+                    .push(crate::ids::Identity::try_from_str(link).map_err(CodecError::malformed)?);
             }
 
             products.push(crate::NativeUnknownRecord { id, links });

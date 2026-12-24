@@ -80,10 +80,10 @@ pub struct F3zDecodedMember {
     id: String,
     origin: Arc<()>,
     pub(super) decoded: Option<Result<Decoded, CodecError>>,
-    operation_poses: OperationPoses,
+    poses: MemberPoses,
     scene_sources: crate::scene::Sources,
     joints: Vec<ScopeJoint>,
-    walk: RootWalk,
+    pub(super) walk: RootWalk,
     trace: DecodeTrace,
 }
 
@@ -106,12 +106,17 @@ pub(super) struct RootWalk {
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
 }
 
-/// Definition-local operation poses collected from one member document.
-pub(super) type OperationPoses = BTreeMap<String, crate::xref::operation_pose::OperationPose>;
+/// What the pose passes read from one member document.
+#[derive(Debug, Default)]
+pub(super) struct MemberPoses {
+    /// The poses of the operation tables, by occurrence record.
+    pub(super) operations: BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    pub(super) insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames,
+}
 
-type MemberDecoded = (
+pub(super) type MemberDecoded = (
     Decoded,
-    OperationPoses,
+    MemberPoses,
     crate::scene::Sources,
     Vec<ScopeJoint>,
     RootWalk,
@@ -339,18 +344,18 @@ impl<'a> F3zSession<'a> {
         }
         let arena = DecodeArena::new();
         let ctx = self.checkpoint.resume(&arena);
-        let mut operation_poses = OperationPoses::new();
+        let mut poses = MemberPoses::default();
         let mut scene_sources = crate::scene::Sources::new();
         let mut joints = Vec::new();
         let mut walk = RootWalk::default();
         let decoded = match self.archive.members.get(id) {
             Some(ClassifiedMember::Scanned { .. }) => {
                 Some(self.decode_in_context(&ctx, id, false).map(
-                    |(decoded, poses, sources, scope_joints, root_walk)| {
+                    |(decoded, member_poses, sources, scope_joints, root_walk)| {
                         joints = scope_joints;
                         walk = root_walk;
                         scene_sources = sources;
-                        operation_poses = poses;
+                        poses = member_poses;
                         decoded
                     },
                 ))
@@ -361,7 +366,7 @@ impl<'a> F3zSession<'a> {
             id: id.to_owned(),
             origin: Arc::clone(&self.origin),
             decoded,
-            operation_poses,
+            poses,
             scene_sources,
             joints,
             walk,
@@ -598,7 +603,7 @@ impl<'a> F3zSession<'a> {
                     return decoded.map(|decoded| {
                         (
                             decoded,
-                            result.operation_poses,
+                            result.poses,
                             result.scene_sources,
                             result.joints,
                             result.walk,
@@ -692,7 +697,10 @@ impl<'a> F3zSession<'a> {
                 if identity_changed || id == self.model_root {
                     decoded.ir.finalize();
                 }
-                let poses = std::mem::take(&mut decoded.operation_poses);
+                let poses = MemberPoses {
+                    operations: std::mem::take(&mut decoded.operation_poses),
+                    insertion_frames: std::mem::take(&mut decoded.insertion_frames),
+                };
                 let sources = std::mem::take(&mut decoded.scene_sources);
                 let joints = std::mem::take(&mut decoded.joints);
                 let walk = RootWalk {

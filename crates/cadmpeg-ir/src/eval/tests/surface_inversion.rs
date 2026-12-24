@@ -345,6 +345,49 @@ fn budgeted_nurbs_surface_inverse_stops_before_unbounded_patch_work() {
     assert!(budget.consumed() > 0);
 }
 
+/// The search splits a large surface only around the point, so it answers with
+/// less work than the surface has knot spans.
+#[test]
+fn a_fit_on_a_large_surface_costs_the_work_of_the_spans_near_the_point() {
+    const POLES: u16 = 200;
+    const SPANS: usize = 197 * 197;
+    let axis = || {
+        let inner = (0..=197_u16).map(f64::from);
+        let knots = [0.0; 3].into_iter().chain(inner).chain([197.0; 3]);
+        NurbsSurfaceAxis::new(3, knots.collect::<Vec<_>>(), false)
+    };
+    let poles = (0..POLES)
+        .map(|u| {
+            (0..POLES)
+                .map(|v| {
+                    let (x, y) = (f64::from(u), f64::from(v));
+                    Point3::new(x, y, (0.1 * x).sin() * (0.07 * y).cos())
+                })
+                .collect()
+        })
+        .collect();
+    let surface =
+        NurbsSurface::from_lanes(axis(), axis(), NurbsSurfaceLanes::new(poles, None), false)
+            .expect("large sheet");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let on = crate::eval::decode::nurbs_surface_point(&ctx, &surface, 101.3, 57.8)
+        .expect("surface point")
+        .get();
+    let search = |point| {
+        let budget = WorkBudget::new(SPANS);
+        let found = nurbs_surface_parameter_within_tolerance_with_budget(
+            &ctx, &surface, point, None, 1.0e-6, &budget,
+        )
+        .expect("fit search");
+        assert!(!budget.exhausted());
+        found
+    };
+    let found = search(on).expect("a point on the sheet");
+    let found = Point2::new(found.u, found.v);
+    assert!((found.u - 101.3).abs() < 1.0e-6 && (found.v - 57.8).abs() < 1.0e-6);
+    assert!(search(Point3::new(on.x, on.y, on.z + 0.1)).is_none());
+}
+
 /// Asserts that a search seeded at `seed` under `cap` work runs out of its
 /// local slice without a value, and that the session continues.
 #[track_caller]

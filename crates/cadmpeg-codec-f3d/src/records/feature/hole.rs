@@ -31,7 +31,11 @@ cadmpeg_core::named_optional_field!(
     "plane_selection"
 );
 cadmpeg_core::named_optional_field!(deserialize_secondary_identity, u64, "secondary_identity");
-cadmpeg_core::named_optional_field!(deserialize_placement_face_slot, i64, "placement_face_slot");
+cadmpeg_core::named_optional_field!(
+    deserialize_placement_face,
+    DesignPlacementFace,
+    "placement_face"
+);
 cadmpeg_core::named_optional_field!(
     deserialize_secondary_identity_offset,
     u64,
@@ -59,6 +63,8 @@ cadmpeg_core::named_optional_field!(
     "vertex_input"
 );
 cadmpeg_core::named_optional_field!(deserialize_location_plane, DesignHolePlane, "plane");
+cadmpeg_core::named_optional_field!(deserialize_location_edge, DesignHoleEdge, "edge");
+cadmpeg_core::named_optional_field!(deserialize_edge_fraction, Located<FiniteReal>, "fraction");
 cadmpeg_core::named_optional_field!(
     deserialize_extent_leading_word,
     Located<u32>,
@@ -115,6 +121,10 @@ const POINT_DATA_SKETCH_POINT: u32 = 10;
 const POINT_DATA_PLANE_POINT: u32 = 12;
 /// Point-data `refType` of a point on a face or reconstructed plane.
 const POINT_DATA_HOST_POINT: u32 = 17;
+/// Point-data `refType` of the center of a circular edge.
+pub(crate) const POINT_DATA_EDGE_CENTER: u32 = 5;
+/// Point-data `refType` of a point at a fraction of an edge.
+pub(crate) const POINT_DATA_EDGE_POINT: u32 = 11;
 /// Accepted difference, in source centimetres, between a carrier position and
 /// the value that the placement form requires.
 const EPS_HOLE_CARRIER_POSITION_CM: f64 = 1.0e-9;
@@ -154,6 +164,28 @@ pub(crate) struct DesignHoleLocation {
         deserialize_with = "deserialize_location_plane"
     )]
     pub(crate) plane: Option<DesignHolePlane>,
+    /// Edge that the sole input of a `refType` 5 or 11 record selects.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_location_edge"
+    )]
+    pub(crate) edge: Option<DesignHoleEdge>,
+}
+
+/// Edge that a Hole point record places its point on, or at the center of.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct DesignHoleEdge {
+    /// Edge selection record that the point record references.
+    pub(crate) record_index: u32,
+    /// Place of a `refType` 11 point on the edge: `0` at its start and `1` at
+    /// its end.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_edge_fraction"
+    )]
+    pub(crate) fraction: Option<Located<FiniteReal>>,
 }
 
 /// Frame of a reconstructed construction plane that a Hole point record
@@ -645,20 +677,31 @@ pub(crate) struct DesignHoleFaceSelection {
     /// History-qualified face proofs for the primary identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
-    /// Face slot of the state before the Hole that its stored placement selects
-    /// where the primary identity binds no face.
-    pub(crate) placement_face_slot: Option<i64>,
+    /// Face of the state before the Hole that its stored placement selects where
+    /// the primary identity binds no face.
+    pub(crate) placement_face: Option<DesignPlacementFace>,
     /// Indexed record immediately following the selection envelope.
     pub(crate) next_record_index: u32,
     /// Byte offset of the following indexed record.
     pub(crate) next_byte_offset: u64,
 }
 
+/// The face of the state before a Hole that its stored placement selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignPlacementFace {
+    pub(crate) slot: i64,
+    /// Whether the transition that drills the Hole states the face as its
+    /// support: it bores every hole of the Hole into the face.
+    pub(crate) drilled: bool,
+}
+
 impl DesignHoleFaceSelection {
     /// The face slot that the selection names in the state before its Hole of
     /// the history `history_id`: the one face that every identity proof of that
     /// history gives, else the face that the stored placement selects. The flag
-    /// is set for the placement face.
+    /// is set for a placement face that the transition of the Hole does not
+    /// state.
     pub(crate) fn input_face_slot(
         &self,
         history_id: Option<&str>,
@@ -674,7 +717,9 @@ impl DesignHoleFaceSelection {
             .map(|candidate| candidate.face_slot);
         match proven.next() {
             Some(first) => proven.all(|slot| slot == first).then_some((first, false)),
-            None => self.placement_face_slot.map(|slot| (slot, true)),
+            None => self
+                .placement_face
+                .map(|placed| (placed.slot, !placed.drilled)),
         }
     }
 }
@@ -740,9 +785,9 @@ struct DesignHoleFaceSelectionWire {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_placement_face_slot"
+        deserialize_with = "deserialize_placement_face"
     )]
-    placement_face_slot: Option<i64>,
+    placement_face: Option<DesignPlacementFace>,
     /// Indexed record immediately following the selection envelope.
     next_record_index: u32,
     /// Byte offset of the following indexed record.
@@ -778,7 +823,7 @@ impl TryFrom<DesignHoleFaceSelectionWire> for DesignHoleFaceSelection {
                 )?,
             )?,
             historical_face_candidates: wire.historical_face_candidates,
-            placement_face_slot: wire.placement_face_slot,
+            placement_face: wire.placement_face,
             next_record_index: wire.next_record_index,
             next_byte_offset: wire.next_byte_offset,
         })
@@ -811,7 +856,7 @@ struct HoleFaceSelectionView<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     historical_face_candidates: &'a Vec<DesignEntitySelectionFaceCandidate>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    placement_face_slot: Option<i64>,
+    placement_face: Option<DesignPlacementFace>,
     next_record_index: u32,
     next_byte_offset: u64,
 }
@@ -838,7 +883,7 @@ impl Serialize for DesignHoleFaceSelection {
             curve_secondary_identity: curve.map(|value| value.value),
             curve_secondary_identity_offset: curve.map(|value| value.offset),
             historical_face_candidates: &self.historical_face_candidates,
-            placement_face_slot: self.placement_face_slot,
+            placement_face: self.placement_face,
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
         }

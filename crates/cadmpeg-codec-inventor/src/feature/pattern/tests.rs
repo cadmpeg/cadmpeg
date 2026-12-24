@@ -1776,6 +1776,17 @@ fn pattern_seeds_require_their_exact_record_family() {
     .is_none());
 }
 
+#[test]
+fn a_circular_pattern_seeds_a_rectangular_pattern() {
+    assert!(project_fixture(&pattern(19, true), |operands, _, _| {
+        operands.raw.insert(
+            ("generated".into(), 2),
+            Some(super::super::CIRCULAR_PATTERN_FEATURE_TYPE),
+        );
+    })
+    .is_some());
+}
+
 mod body_seeds;
 mod count_bindings;
 mod line_chains;

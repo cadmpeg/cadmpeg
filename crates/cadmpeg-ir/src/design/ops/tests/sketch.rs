@@ -1252,6 +1252,16 @@ fn an_ellipse_ordered_by_its_radii_keeps_its_points_and_direction() {
         }
     }
     assert_eq!(ordered.major_first(), ordered);
+
+    let direction = |angle: f64| UnitVector2::new([angle.cos(), angle.sin()]).unwrap();
+    let major = stored.major_direction(direction(stored.angle)).get();
+    for (expected, actual) in direction(ordered.angle).get().into_iter().zip(major) {
+        assert!((expected - actual).abs() < 1e-15);
+    }
+    assert_eq!(
+        ordered.major_direction(direction(ordered.angle)),
+        direction(ordered.angle)
+    );
 }
 
 #[test]

@@ -999,10 +999,6 @@ fn edge_endpoint_witness_uses_partner_and_only_null_falls_back() {
     }
 }
 
-fn analytic_points(stream: &[u8]) -> Vec<cadmpeg_ir::units::FinitePoint3> {
-    crate::xt::carrier::points(&FixtureLayout, stream)
-}
-
 #[test]
 fn offset_surface_accepts_unbounded_representable_distance() {
     let mut stream = offset_surface_topology_partition_stream();
@@ -1077,7 +1073,7 @@ fn trimmed_curves_reject_nonfinite_endpoint_witnesses() {
 }
 
 #[test]
-fn graph_owned_point_has_no_scanner_magnitude_limit() {
+fn a_graph_owned_point_has_no_magnitude_limit() {
     let mut stream = topology_partition_stream();
     let point = stream
         .windows(4)
@@ -1085,7 +1081,6 @@ fn graph_owned_point_has_no_scanner_magnitude_limit() {
         .expect("point record");
     put_vec3(&mut stream, point + 16, [1_001.0, f64::from_bits(1), 0.0]);
 
-    assert_eq!(analytic_points(&stream).len(), 1);
     let graph = Graph::parse(&stream, &FixtureLayout);
     assert_eq!(
         graph

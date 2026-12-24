@@ -211,7 +211,10 @@ pub(super) fn project(
                     },
                 };
                 if let Some(tail) = tail {
-                    losses.extend(tail.assumption_notes(&format!("feature {}", feature.id)));
+                    losses.extend(tail.assumption_notes(
+                        &format!("feature {}", feature.id),
+                        scope.is_some_and(DesignParameterScope::commits_no_history_state),
+                    ));
                     if let Some(suppressed) =
                         tail_suppression(tail, scope, stored.map(|stored| stored.scope).or(scope))
                     {
@@ -363,10 +366,7 @@ fn folders(
     runs.sort_by_key(|folder| (folder.first, std::cmp::Reverse(folder.last)));
     let mut folders = Vec::<Folder>::with_capacity(runs.len());
     for folder in runs {
-        if folders
-            .iter()
-            .any(|kept| kept.last >= folder.first && kept.last < folder.last)
-        {
+        if folders.iter().any(|kept| kept.crosses(&folder)) {
             losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                 "timeline {id}: the group run {}..={} crosses another group run; it stands in no folder",
                 folder.first, folder.last
@@ -547,9 +547,13 @@ pub(super) fn stated_item(stored: &Stored<'_>, operation: FeatureOperation) -> F
     }
 }
 
+/// The type of a timeline item that removes an occurrence of a component.
+const REMOVE_INSTANCE_TYPE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
+
 /// The feature of an item that no feature of a scope states: its record type's
 /// family, or a native operation named by that type, suppressed as its scope
-/// states.
+/// states. A loss names the `Remove` of an occurrence, which has no neutral
+/// operation.
 fn unprojected_item(
     stream: &str,
     timeline: &DesignFeatureTimeline,
@@ -559,8 +563,16 @@ fn unprojected_item(
     losses: &mut Vec<LossNote>,
 ) -> Feature {
     let id = item_feature_id(stream, record);
-    if let Some(flags) = scope.and_then(|scope| scope.tail_flags) {
-        losses.extend(flags.assumption_notes(&format!("feature {id}")));
+    if let Some((scope, flags)) = scope.and_then(|scope| Some((scope, scope.tail_flags?))) {
+        losses.extend(
+            flags.assumption_notes(&format!("feature {id}"), scope.commits_no_history_state()),
+        );
+    }
+    let guid = types.guid(record);
+    if guid.is_some_and(|guid| guid.eq_ignore_ascii_case(REMOVE_INSTANCE_TYPE)) {
+        losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+            "feature {id}: the design operation is the Remove of a component occurrence and does not state which occurrence it removes."
+        )));
     }
     Feature {
         unstated: None,
@@ -569,7 +581,7 @@ fn unprojected_item(
         suppressed: scope
             .and_then(DesignParameterScope::stored_suppression)
             .map(Dimension::Literal),
-        definition: definition(family_operation(types.guid(record).map_or_else(
+        definition: definition(family_operation(guid.map_or_else(
             || Family::Native("timeline-item".to_owned(), None),
             operation::type_family,
         ))),
@@ -661,7 +673,7 @@ impl<'a> ItemTypes<'a> {
 
 /// The feature of an unresolved item: its stream and record index, the
 /// stream length-prefixed.
-fn item_feature_id(stream: &str, record: u64) -> FeatureId {
+pub(super) fn item_feature_id(stream: &str, record: u64) -> FeatureId {
     let (namespace, stream) = crate::ids::derived(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline-item"),
@@ -677,7 +689,7 @@ fn item_feature_id(stream: &str, record: u64) -> FeatureId {
 }
 
 /// The container of the timeline record `native`.
-fn container_id(native: &str) -> ContainerId {
+pub(super) fn container_id(native: &str) -> ContainerId {
     let (namespace, native) = crate::ids::derived(
         native,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline"),

@@ -25,8 +25,14 @@ pub(crate) enum AlibreLossCode {
     GeometryProceduralSurfaceUntyped,
     /// A blend construction has native fields with no neutral projection.
     GeometryProceduralSurfaceFieldsUnprojected,
+    /// An edge rests on a procedural curve record without a decoded carrier.
+    GeometryProceduralCurveUndecoded,
+    /// An edge carries a curve fitted to the intersection of its surfaces.
+    GeometryProceduralCurveApproximated,
     /// A coedge names a pcurve record with no decodable 2D carrier.
     GeometryPcurveUndecoded,
+    /// A tolerant-coedge use curve has decreasing carrier endpoints.
+    GeometryUseCurveIntervalInvalid,
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
@@ -40,10 +46,10 @@ pub(crate) enum AlibreLossCode {
     EdgeToleranceUnresolved,
     /// A shell has no admissible member or owner.
     TopologyShellUnprojected,
-    /// A standalone source face has no shell owner required by the IR.
-    TopologyFaceOwnerUnprojected,
     /// A face states no loop on an unbounded surface, which no face covers whole.
     TopologyFaceBoundaryUnstated,
+    /// Faces state no surface record. They are not in the document.
+    TopologyFacesNotEmitted,
     /// A framed record has no leading source-name component.
     SourceRecordNameUnresolved,
     /// Integers of the extended entity base have no neutral projection.
@@ -80,6 +86,8 @@ pub(crate) enum AlibreLossCode {
     HistoryDirectionFlagAssumed,
     /// A variable fillet takes its first radius at the start of its edge chain in the stored direction of the edge.
     HistoryVariableFilletDirectionAssumed,
+    /// The blend of a variable fillet does not prove how the radius runs between its two ends.
+    HistoryVariableFilletLawUnproven,
     /// A state of the list is unreadable and gives no feature.
     HistoryStateUnread,
     /// A state stores an index that disagrees with its position in the state list.
@@ -88,6 +96,8 @@ pub(crate) enum AlibreLossCode {
     HistoryHolePositionUnresolved,
     /// The `STEP_DATA` stream holds no Alibre feature history.
     HistoryStreamUnread,
+    /// Statements of the `STEP_DATA` stream of a part do not read, and the history goes on without them.
+    HistoryRecordUnread,
     /// The document profile pairs other than `subType`, and the presentation records of the stream, carry no decoded content in the IR.
     HistoryPresentationUnmapped,
     /// A parameter states an equation that the history does not translate, and keeps its value.
@@ -118,6 +128,8 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberDialectUnverified,
     /// The file beside the assembly is a different document than the one the inclusion references.
     AssemblyMemberDocumentMismatch,
+    /// The reference to a component file differs between the inclusion, the `CONSTITUENTS` stream, and the file, or states an attribute that the decode does not map.
+    AssemblyReferenceMismatch,
     /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it,
     /// or the flexible flag of an inclusion disagrees with the flexible list of the active configuration.
     AssemblyRecordUnreadable,
@@ -146,15 +158,18 @@ impl AlibreLossCode {
             Self::GeometryProceduralSurfaceFieldsUnprojected => {
                 "geometry.procedural-surface-fields-unprojected"
             }
+            Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
+            Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
+            Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::HeaderScaleUnverified => "header.scale-unverified",
             Self::HeaderToleranceUnresolved => "header.tolerance-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
             Self::TopologyShellUnprojected => "topology.shell-unprojected",
-            Self::TopologyFaceOwnerUnprojected => "topology.face-owner-unprojected",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
             Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
@@ -177,10 +192,12 @@ impl AlibreLossCode {
             Self::HistoryVariableFilletDirectionAssumed => {
                 "history.variable-fillet-direction-assumed"
             }
+            Self::HistoryVariableFilletLawUnproven => "history.variable-fillet-law-unproven",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStateIndexMismatch => "history.state-index-mismatch",
             Self::HistoryHolePositionUnresolved => "history.hole-position-unresolved",
             Self::HistoryStreamUnread => "history.stream-unread",
+            Self::HistoryRecordUnread => "history.record-unread",
             Self::HistoryPresentationUnmapped => "history.presentation-unmapped",
             Self::HistoryParameterEquationUnmapped => "history.parameter-equation-unmapped",
             Self::HistorySheetMetalSettingsUnmapped => "history.sheet-metal-settings-unmapped",
@@ -196,6 +213,7 @@ impl AlibreLossCode {
             Self::AssemblyConfigurationUnmapped => "assembly.configuration-unmapped",
             Self::AssemblyMemberDialectUnverified => "assembly.member-dialect-unverified",
             Self::AssemblyMemberDocumentMismatch => "assembly.member-document-mismatch",
+            Self::AssemblyReferenceMismatch => "assembly.reference-mismatch",
             Self::AssemblyRecordUnreadable => "assembly.record-unreadable",
             Self::AssemblyMemberGuidUnmapped => "assembly.member-guid-unmapped",
             Self::AssemblyUnitUnverified => "assembly.unit-unverified",
@@ -210,16 +228,19 @@ impl AlibreLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers | Self::HeaderScaleUnverified => Severity::Blocking,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             Self::ContainerNoncanonical
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
+            | Self::GeometryProceduralCurveUndecoded
+            | Self::GeometryProceduralCurveApproximated
             | Self::GeometryPcurveUndecoded
+            | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryHelixAxisAssumed
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
             | Self::TopologyFaceBoundaryUnstated
             | Self::SourceRecordNameUnresolved
             | Self::SourceRecordExtensionsUnprojected
@@ -241,10 +262,12 @@ impl AlibreLossCode {
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
+            | Self::HistoryVariableFilletLawUnproven
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
             | Self::HistoryStreamUnread
+            | Self::HistoryRecordUnread
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
             | Self::HistorySheetMetalSettingsUnmapped
@@ -260,6 +283,7 @@ impl AlibreLossCode {
             | Self::AssemblyConfigurationUnmapped
             | Self::AssemblyMemberDialectUnverified
             | Self::AssemblyMemberDocumentMismatch
+            | Self::AssemblyReferenceMismatch
             | Self::AssemblyRecordUnreadable
             | Self::AssemblyMemberGuidUnmapped
             | Self::AssemblyUnitUnverified
@@ -276,17 +300,22 @@ impl AlibreLossCode {
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryPcurveUndecoded
+            | Self::GeometryUseCurveIntervalInvalid
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
             | Self::HeaderScaleUnverified => LossTaxonomy::GeometryNotTransferred,
             Self::SourceDialectUnverified | Self::AssemblyMemberDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
             }
+            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
+                LossTaxonomy::ProceduralReduced
+            }
             Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::ContainerNoncanonical | Self::SourceRecordNameUnresolved => {
                 LossTaxonomy::NoncanonicalSourceSyntax
             }
@@ -309,10 +338,12 @@ impl AlibreLossCode {
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
+            | Self::HistoryVariableFilletLawUnproven
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
             | Self::HistoryStreamUnread
+            | Self::HistoryRecordUnread
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
             | Self::HistorySheetMetalSettingsUnmapped => LossTaxonomy::FeatureHistoryRetained,
@@ -332,6 +363,7 @@ impl AlibreLossCode {
             | Self::AssemblyConstraintUnresolved
             | Self::AssemblyConstraintFieldUnmapped => LossTaxonomy::ObjectRecordsUntransferred,
             Self::AssemblyConfigurationUnmapped
+            | Self::AssemblyReferenceMismatch
             | Self::AssemblyUnitUnverified
             | Self::AssemblyMemberToleranceUnmerged => LossTaxonomy::MetadataNotTransferred,
         }
@@ -365,15 +397,18 @@ mod tests {
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
                 "geometry.procedural-surface-fields-unprojected",
+                "geometry.procedural-curve-undecoded",
+                "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
+                "geometry.use-curve-interval-invalid",
                 "geometry.helix-axis-assumed",
                 "header.scale-unverified",
                 "header.tolerance-unresolved",
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
                 "topology.shell-unprojected",
-                "topology.face-owner-unprojected",
                 "topology.face-boundary-unstated",
+                "topology.faces-not-emitted",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
                 "source.kernel-dialect-unverified",
@@ -394,10 +429,12 @@ mod tests {
                 "history.sweep-sketch-unresolved",
                 "history.direction-flag-assumed",
                 "history.variable-fillet-direction-assumed",
+                "history.variable-fillet-law-unproven",
                 "history.state-unread",
                 "history.state-index-mismatch",
                 "history.hole-position-unresolved",
                 "history.stream-unread",
+                "history.record-unread",
                 "history.presentation-unmapped",
                 "history.parameter-equation-unmapped",
                 "history.sheet-metal-settings-unmapped",
@@ -413,6 +450,7 @@ mod tests {
                 "assembly.configuration-unmapped",
                 "assembly.member-dialect-unverified",
                 "assembly.member-document-mismatch",
+                "assembly.reference-mismatch",
                 "assembly.record-unreadable",
                 "assembly.member-guid-unmapped",
                 "assembly.unit-unverified",

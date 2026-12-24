@@ -30,11 +30,12 @@ use crate::nurbs::proc_surface::{
     EmbeddedSkinSurface, EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface,
     EmbeddedSweepSurfaceLayout, EmbeddedVariableBlend, EmbeddedVertexBlend,
     EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData,
-    ProceduralSurfaceCache, SweepLawOrFormula,
+    ProceduralSurfaceCache, SweepLawOrFormula, TaperReference,
 };
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::AttributeTarget;
+use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance};
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, BlendRadiusLaw, BlendSupport, RollingBallConstruction,
     RollingBallRadiusSelector, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
@@ -56,7 +57,10 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex};
+use cadmpeg_ir::topology::{
+    Body, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Sense, Shell,
+    Vertex,
+};
 use cadmpeg_ir::unknown::UnknownRecord;
 
 const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
@@ -152,7 +156,7 @@ fn map_law_formula(
 
 use super::attributes::{
     attribute_chain_color_carrier, attribute_chain_name_with, attribute_owner, collect_attributes,
-    collect_attributes_with, decode_transform, source_attribute_inner, unknown_record_id,
+    decode_transform, source_attribute, unknown_record_id,
 };
 use super::dense::{
     IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks, FLAG_EMPTY_HEAD,
@@ -171,9 +175,11 @@ use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
     subshell_ancestor_shells_dense,
 };
-use super::{id, inherited_attribute_target, AsmBrep, Carriers, Reachable, WireShellTopology};
-use super::{FastMap, FastSet};
-const EPS_EMIT_EMIT_EDGES_E9: f64 = 1.0e-9;
+#[cfg(test)]
+use super::{id, FastSet, Reachable};
+use super::{AsmBrep, Carriers, FastMap, WireShellTopology};
+use cadmpeg_core::graph::follow;
+use std::ops::ControlFlow;
 /// Largest distance, relative to the knot magnitude and at least absolute,
 /// by which a tolerant-coedge interval end may fall outside the knot domain
 /// of its embedded curve and still name that domain end.
@@ -396,10 +402,31 @@ fn emit_carrier_surface_dense(
                     "procedural_surface",
                     brep_key!(i, ":reference")
                 );
+                let geometry = match reference {
+                    TaperReference::Nurbs(curve) => {
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))
+                    }
+                    TaperReference::Helix(helix) => {
+                        let construction = brep_id!(
+                            format,
+                            ProceduralCurveId,
+                            "procedural_curve",
+                            brep_key!(i, ":reference")
+                        );
+                        out.procedural_curves.push((
+                            reference_id.clone(),
+                            ProceduralCurve::new(construction.clone(), *helix),
+                        ));
+                        CurveGeometry::Procedural {
+                            construction,
+                            cache: None,
+                        }
+                    }
+                };
                 out.curves.push(Curve {
                     parameter_range: None,
                     id: reference_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(reference)),
+                    geometry,
                     source_object: None,
                 });
                 let pcurve = pcurve.map(|nurbs| PcurveGeometry::Nurbs { nurbs });
@@ -3322,7 +3349,7 @@ fn emit_carrier_curve_dense(
                             )?, embedded.selector, cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
                                 surface: Some(third_surface),
                                 pcurve: Some(third_pcurve),
-                            }).map_err(|_| "three-surface intersection context is not finite and ordered")?)
+                            }, None).map_err(|_| "three-surface intersection context is not finite and ordered")?)
                     }
                     ProceduralCurveConstruction::SurfaceCurve(family) => {
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
@@ -3673,6 +3700,7 @@ fn emit_silhouette_curve(
                 embedded.silhouette,
                 cast_surface,
                 embedded.light_direction,
+                None,
             ),
         ),
     )
@@ -3901,6 +3929,7 @@ fn emit_projection_curve(
                 embedded.discontinuity_flag,
                 source,
                 embedded.tail,
+                None,
             )
             .map_err(|_| "projection fields are not finite and ordered")?,
         ),
@@ -4364,29 +4393,21 @@ pub(super) fn emit_edges_dense(
             .ref_at(pos, r, 8)
             .filter(|&c| reach.has_index(view, c, R_CURVE));
         let param_range = match (view.double_at(pos, r, 4), view.double_at(pos, r, 6)) {
-            (Some(mut a), Some(mut b)) => {
+            (Some(a), Some(b)) => {
+                let mut range = [a, b];
                 if let Some((c_pos, curve_record)) = curve
                     .and_then(|c| view.pos_of(c))
                     .map(|cp| (cp, records[cp].as_ref()))
                 {
                     if view.kinds[c_pos] == RecordKind::Ellipse {
-                        let sweep = b - a;
-                        let full_period =
-                            (sweep.abs() - std::f64::consts::TAU).abs() < EPS_EMIT_EMIT_EDGES_E9;
-                        if !full_period {
-                            a = a.rem_euclid(std::f64::consts::TAU);
-                            if std::f64::consts::TAU - a < EPS_EMIT_EMIT_EDGES_E9 {
-                                a = 0.0;
-                            }
-                            b = a + sweep;
-                        }
+                        let seam = seam_allowance(IncreasingParameterInterval::TURN);
+                        range = canonical_conic_range(range, seam).unwrap_or(range);
                     } else if view.kinds[c_pos] == RecordKind::Straight {
                         let scale = straight_parameter_scale(curve_record);
-                        a *= scale * LEN_TO_MM;
-                        b *= scale * LEN_TO_MM;
+                        range = range.map(|parameter| parameter * (scale * LEN_TO_MM));
                     }
                 }
-                Some([a, b])
+                Some(range)
             }
             _ => None,
         };
@@ -4435,7 +4456,7 @@ pub(super) fn emit_edges_dense(
         if edge_tolerance(r).is_some() && tolerance.is_none() {
             count_kind(
                 &mut out.stats.other_record_kinds,
-                "tedge-tolerance-unresolved",
+                super::stats::TEDGE_TOLERANCE_UNRESOLVED,
             );
         }
         let tolerant_tail = if tolerance.is_some() {
@@ -4796,10 +4817,7 @@ pub(super) fn emit_faces_dense(
             view.kinds[sp] == RecordKind::Spline && record_reversed(records[sp].as_ref())
         }) ^ surf_pos.is_some_and(|sp| reach.has(sp, R_INWARD_NORMAL));
         if carrier_flipped {
-            sense = match sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            sense = sense.reversed();
         }
         let record_index = u32::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM native record index exceeds the u32 range")
@@ -4879,56 +4897,53 @@ pub(super) fn emit_faces_dense(
     Ok(())
 }
 
-/// Source records and decode settings for emitting shell containers.
-#[derive(Clone, Copy)]
-pub struct ContainerInputs<'a, 'record, R> {
-    /// Container records and records needed by their chains.
-    pub records: &'a [R],
-    /// Source bytes for retained records.
-    pub shell_bytes: Option<&'a [u8]>,
-    /// Records indexed by stable slot.
-    pub by_index: &'a FastMap<i64, &'record Record>,
-    /// Admitted topology slots.
-    pub reach: &'a Reachable,
-    /// Wire and free-vertex members for each shell.
-    pub wire: &'a WireShellTopology,
-    /// Source stream name.
-    pub stream: &'a str,
-    /// Identity format.
-    pub format: IdFormat,
-}
-
-/// Emit bodies, regions, and shells from admitted topology and chain records.
-pub fn emit_containers(
+/// Emit the bodies, regions and shells of `records`, whose shells hold only the
+/// admitted `faces`, and the attributes that these containers and faces own.
+/// `source` is the stream that `records` were framed from.
+pub fn emit_container_rows(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    out: &mut AsmBrep,
-    inputs: &ContainerInputs<'_, '_, impl AsRef<Record>>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let view = RecordTableView::new(Some(ctx), inputs.records)?;
-    let mut reach_bits = ReachableBits::from_reachable(&view, inputs.reach);
+    records: &[impl AsRef<Record>],
+    faces: &[i64],
+    source: &[u8],
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    let view = RecordTableView::new(Some(ctx), records)?;
+    let mut reach = ReachableBits::new(&view, false);
+    for pos in faces.iter().filter_map(|&face| view.pos_of(face)) {
+        reach.insert(pos, R_FACE);
+    }
     let mut visited = VisitedMarks::new(&view);
-    let mut id_cache = IdCache::new(inputs.format, &view);
-    let mut dense = super::dense::DenseEmit {
-        view: &view,
-        reach: &mut reach_bits,
-        visited: &mut visited,
-        id_cache: &mut id_cache,
-    };
-    let subshell_shells = subshell_ancestor_shells_dense(inputs.records, dense.view);
-    emit_containers_dense(
+    let mut id_cache = IdCache::new(format, &view);
+    let subshell_shells = subshell_ancestor_shells_dense(records, &view);
+    let mut out = AsmBrep::default();
+    let region_body_pos = emit_containers_dense(
         ctx,
-        out,
-        inputs.records,
+        &mut out,
+        records,
         ContainerDenseMeta {
-            shell_bytes: inputs.shell_bytes,
+            shell_bytes: Some(source),
             subshell_shells: &subshell_shells,
-            wire: inputs.wire,
-            stream: inputs.stream,
-            format: inputs.format,
+            wire: &WireShellTopology::default(),
+            stream: "",
+            format,
         },
-        &mut dense,
+        &mut super::dense::DenseEmit {
+            view: &view,
+            reach: &mut reach,
+            visited: &mut visited,
+            id_cache: &mut id_cache,
+        },
     )?;
-    Ok(())
+    emit_attributes_dense(
+        &mut out,
+        records,
+        &view,
+        &region_body_pos,
+        &mut reach,
+        &mut id_cache,
+        format,
+    )?;
+    Ok(out)
 }
 
 #[derive(Clone, Copy)]
@@ -5191,6 +5206,9 @@ fn build_attr_target(
     }
 }
 
+/// Emit the attributes of the emitted entities, and those whose owner chain
+/// reaches an emitted entity. An attribute holding a NaN or infinite number
+/// refuses the stream.
 pub(super) fn emit_attributes_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -5260,19 +5278,16 @@ pub(super) fn emit_attributes_dense(
         ) else {
             continue;
         };
-        collect_attributes_with(
+        collect_attributes(
             first,
             &target,
             |idx| view.pos_of(idx).map(|p| records[p].as_ref()),
-            |idx, _| {
-                if let Some(a_pos) = view.pos_of(idx) {
-                    reach.insert(a_pos, R_EMITTED_ATTR)
-                } else {
-                    false
-                }
+            |idx| {
+                view.pos_of(idx)
+                    .is_some_and(|pos| reach.insert(pos, R_EMITTED_ATTR))
             },
             &mut out.attributes,
-            Some(id_cache),
+            id_cache,
             format,
         )?;
     }
@@ -5281,7 +5296,7 @@ pub(super) fn emit_attributes_dense(
         return Ok(());
     }
 
-    let mut chains = super::AttributeChains::default();
+    let mut inherited = FastMap::default();
     for &pos in &view.attribs {
         let canon = view.canon_pos(pos);
         if reach.has(canon, R_EMITTED_ATTR) {
@@ -5292,141 +5307,33 @@ pub(super) fn emit_attributes_dense(
         let Some(owner) = attribute_owner(record) else {
             continue;
         };
-        let target = chains.resolve(owner, |owner| {
-            let pos = view.pos_of(owner).ok_or(None)?;
+        let target = follow(owner, &mut inherited, |owner| {
+            let Some(pos) = view.pos_of(owner) else {
+                return ControlFlow::Break(None);
+            };
             if let Some(kind) = host_kinds[pos] {
-                return build_attr_target(kind, pos, owner, region_body_pos, view, id_cache)
-                    .ok_or(None);
+                return ControlFlow::Break(build_attr_target(
+                    kind,
+                    pos,
+                    owner,
+                    region_body_pos,
+                    view,
+                    id_cache,
+                ));
             }
             if view.flags[pos] & FLAG_ENDS_WITH_ATTRIB == 0 {
-                return Err(None);
+                return ControlFlow::Break(None);
             }
-            Err(attribute_owner(records[pos].as_ref()))
+            attribute_owner(records[pos].as_ref())
+                .map_or(ControlFlow::Break(None), ControlFlow::Continue)
         });
         if let Some(target) = target {
             reach.insert(canon, R_EMITTED_ATTR);
-            out.attributes.push(source_attribute_inner(
-                record,
-                target,
-                Some(id_cache),
-                format,
-            )?);
+            out.attributes
+                .push(source_attribute(record, target, id_cache, format)?);
         }
     }
     Ok(())
-}
-
-/// Emit direct and inherited entity attributes and derive the link, tag, and
-/// timestamp projections. Returns the set of emitted attribute record indices.
-/// An attribute holding a NaN or infinite number refuses the stream.
-pub fn emit_attributes(
-    out: &mut AsmBrep,
-    records: &[impl AsRef<Record>],
-    by_index: &std::collections::HashMap<i64, &Record, impl std::hash::BuildHasher>,
-    reach: &Reachable,
-    format: IdFormat,
-) -> Result<FastSet<i64>, cadmpeg_core::CodecError> {
-    let Reachable {
-        faces: kept_faces,
-        loops: kept_loops,
-        coedges: kept_coedges,
-        edges: kept_edges,
-        vertices: kept_vertices,
-        ..
-    } = reach;
-    let entity_prefix = super::annotations::IdPrefix::of(id(format, 0).as_str());
-    let emitted_bodies: FastSet<i64> = entity_prefix
-        .as_ref()
-        .map(|prefix| {
-            out.bodies
-                .iter()
-                .filter_map(|b| prefix.index(b.id.as_str()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let emitted_shells: FastSet<i64> = entity_prefix
-        .as_ref()
-        .map(|prefix| {
-            out.shells
-                .iter()
-                .filter_map(|s| prefix.index(s.id.as_str()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let emitted_regions: FastMap<i64, BodyId> = entity_prefix
-        .as_ref()
-        .map(|prefix| {
-            out.regions
-                .iter()
-                .filter_map(|r| Some((prefix.index(r.id.as_str())?, r.body.clone())))
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut emitted_attributes = FastSet::default();
-    let mut attribute_targets = FastMap::default();
-    for record in records.iter().map(AsRef::as_ref) {
-        out.mark(super::units::Pass::Attributes, record.index);
-        let index = i64::try_from(record.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
-        })?;
-        let target = match record.head() {
-            "body" if emitted_bodies.contains(&index) => {
-                Some(AttributeTarget::Body(BodyId::from(id(format, index))))
-            }
-            "shell" if emitted_shells.contains(&index) => {
-                Some(AttributeTarget::Shell(ShellId::from(id(format, index))))
-            }
-            "region" | "lump" => emitted_regions
-                .get(&index)
-                .map(|body| AttributeTarget::Body(body.clone())),
-            "face" if kept_faces.contains(&index) => {
-                Some(AttributeTarget::Face(FaceId::from(id(format, index))))
-            }
-            "loop" if kept_loops.contains(&index) => {
-                Some(AttributeTarget::Loop(LoopId::from(id(format, index))))
-            }
-            "coedge" | "tcoedge" if kept_coedges.contains(&index) => {
-                Some(AttributeTarget::Coedge(<CoedgeId>::from(id(format, index))))
-            }
-            "edge" | "tedge" if kept_edges.contains(&index) => {
-                Some(AttributeTarget::Edge(<EdgeId>::from(id(format, index))))
-            }
-            "vertex" | "tvertex" if kept_vertices.contains(&index) => {
-                Some(AttributeTarget::Vertex(<VertexId>::from(id(format, index))))
-            }
-            _ => None,
-        };
-        if let Some(target) = target {
-            collect_attributes(
-                record,
-                &target,
-                by_index,
-                &mut emitted_attributes,
-                &mut out.attributes,
-                format,
-            )?;
-            attribute_targets.insert(index, target);
-        }
-    }
-
-    let mut chains = super::AttributeChains::default();
-    for record in records.iter().map(AsRef::as_ref) {
-        out.mark(super::units::Pass::InheritedAttributes, record.index);
-        let index = i64::try_from(record.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
-        })?;
-        if !record.name.ends_with("-attrib") || emitted_attributes.contains(&index) {
-            continue;
-        }
-        if let Some(target) = attribute_owner(record).and_then(|owner| {
-            inherited_attribute_target(owner, by_index, &attribute_targets, &mut chains)
-        }) {
-            emitted_attributes.insert(index);
-            out.attributes
-                .push(source_attribute_inner(record, target, None, format)?);
-        }
-    }
-    Ok(emitted_attributes)
 }
 
 fn retain_record_dense(
@@ -5478,8 +5385,7 @@ pub(super) fn emit_passthrough_unknowns_dense(
                 && edge_tolerance(r).is_some_and(|value| {
                     cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
                 }))
-            || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0
-            || (view.kinds[pos] == RecordKind::Face && view.ref_at(pos, r, 5).is_none());
+            || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0;
         if keep {
             retain_record_dense(ctx, out, r, canon, reach, bytes, format)?;
         }
@@ -5629,13 +5535,9 @@ pub(super) fn emit_faces(
     let subshell_shells = subshell_ancestor_shells_dense(records, &view);
     let mut surface_out_idx = vec![NONE_POS; view.indices.len()];
     for (idx, surface) in out.surfaces.iter().enumerate() {
-        if let Some(id_prefix) = super::annotations::IdPrefix::of(id(format, 0).as_str()) {
-            if let Some(rec_idx) = id_prefix.index(surface.id.as_str()) {
-                if let Some(pos) = view.pos_of(rec_idx) {
-                    if let Ok(u) = u32::try_from(idx) {
-                        surface_out_idx[pos] = u;
-                    }
-                }
+        for (pos, &index) in view.indices.iter().enumerate() {
+            if surface.id.as_str() == id(format, index).as_str() {
+                surface_out_idx[pos] = u32::try_from(idx).expect("test surface count fits");
             }
         }
     }

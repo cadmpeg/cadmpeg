@@ -477,4 +477,15 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
         recovered.document.geometry.edges[2].carrier,
         ir.geometry.edges[2].carrier
     );
+
+    // The curve recovered for edge 1 is no record of the document, so the
+    // report does not name it.
+    let plan = StepCodec::default()
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap();
+    let losses = &plan.report().losses;
+    assert!(
+        (losses.iter()).all(|loss| !loss.message.contains("cadmpeg:export:curve")),
+        "{losses:#?}"
+    );
 }

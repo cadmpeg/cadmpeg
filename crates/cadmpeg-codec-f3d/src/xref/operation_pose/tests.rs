@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::indexing_slicing)]
 
+mod recorded_container;
+
 use std::collections::BTreeSet;
 
 use super::*;
@@ -381,6 +383,9 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
                 path_record_indices: vec![10],
                 path_ordinal: None,
                 table_version: Some(1),
+                record: None,
+                overruled: false,
+                container_unconfirmed: false,
             },
         )]),
     )
@@ -610,7 +615,7 @@ fn operation_pose_reads_typed_local_tables_without_a_redirections_entry() {
     use std::io::{Cursor, Write};
     for version in [0, 3, 4] {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, options);
         let mut body = frame(2, true);
         body[4..7].copy_from_slice(if version == 0 { b"256" } else { b"bad" });

@@ -1,7 +1,6 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::sheet_metal_rule::{
-    linked_settings_rule, local, rule_values, typed, Types, SETTINGS_GUID,
-};
+use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
+use crate::design::decode::meta::StreamTypes;
 use crate::ids::native_stream;
 use crate::layout::{
     sheet_metal_contour_compact_carrier as carrier_layout,
@@ -15,6 +14,7 @@ use crate::records::feature::sheet_metal::contour::{
     DesignContourFlangeOperation, DesignContourRule, DesignContourTravel,
 };
 use crate::records::identity::Located;
+use crate::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -35,7 +35,7 @@ fn unit_vector(value: Vector3) -> Option<NonzeroVector3> {
 fn slot(
     frame: View<'_>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     guid: &str,
     versions: &[u32],
 ) -> Option<(Located<u32>, usize)> {
@@ -68,7 +68,7 @@ fn slot(
 fn distance_owner(
     scope: &DesignParameterScope,
     sources: &ParameterScopeSources<'_>,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     kind: &str,
 ) -> Option<bool> {
@@ -105,7 +105,7 @@ fn distance_owner(
 fn travel(
     frame: View<'_>,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     end: u64,
 ) -> Option<DesignContourTravel> {
@@ -164,7 +164,7 @@ fn travel(
 fn linked_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     scope: &DesignParameterScope,
     sources: &ParameterScopeSources<'_>,
@@ -186,7 +186,7 @@ fn operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
 ) -> Option<DesignContourFlangeOperation> {
     if scope.kind() != DesignFeatureKind::ContourFlange {
@@ -282,7 +282,7 @@ fn operation(
 pub(super) fn bind(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
     scopes: &mut [DesignParameterScope],
 ) {

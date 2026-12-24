@@ -33,6 +33,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{
@@ -56,12 +57,12 @@ pub(in crate::design_v11) mod class {
     /// `moFromSktEnt3IntSurfIdRep_c`: the same, with two fields more.
     pub(in crate::design_v11) const FROM_SKETCH_ENTITY_3INT: u32 = 83;
     /// `moEndFaceSurfIdRep_c`: a cap, by its end (0 start, 1 end) and region.
-    pub(super) const END_FACE: u32 = 40;
+    pub(in crate::design_v11) const END_FACE: u32 = 40;
     /// `moEndFace3IntSurfIdRep_c`: the same, with a zero field after them;
     /// what a nonzero third field states is not established.
-    pub(super) const END_FACE_3INT: u32 = 81;
+    pub(in crate::design_v11) const END_FACE_3INT: u32 = 81;
     /// `moFilletSurfIdRep_c`: a fillet or chamfer face, by its ordinal.
-    pub(super) const FILLET: u32 = 72;
+    pub(in crate::design_v11) const FILLET: u32 = 72;
     /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
     /// `moWzdHoleSurfIdRep_c`: a face that a Hole Wizard operation makes.
@@ -138,6 +139,8 @@ enum Copies {
     Steps,
     /// The offset faces of a shell.
     Offsets,
+    /// The faces of the bodies that a split parts from the body it divides.
+    Pieces,
 }
 
 impl Copies {
@@ -153,6 +156,7 @@ impl Copies {
             "moCirPattern_c" => Self::Circular,
             "moMoveCopyBody_c" if body_copies(record).is_some_and(|count| count > 0) => Self::Steps,
             "moShell_c" => Self::Offsets,
+            "moSplit_c" => Self::Pieces,
             _ => return None,
         })
     }
@@ -191,6 +195,8 @@ pub(super) struct Names<'a> {
     /// The kind of copy that each feature makes, by its source id, where it
     /// makes copies or offsets of faces.
     copies: HashMap<u32, Copies>,
+    /// The source ids of the features that hold bodies of another document.
+    linked: HashSet<u32>,
     /// The sketch entity that generates a side face, by the producer's source
     /// id and the face's local identifier.
     generators: HashMap<(u32, u32), SketchEntityId>,
@@ -217,8 +223,19 @@ impl<'a> Names<'a> {
                 .or_insert(producer);
         }
         let records = histories.iter().flat_map(|history| &history.features);
-        let copies = records
-            .filter_map(|record| Some((record.source_value()?, Copies::of(record)?)))
+        let copies = unique_index(
+            records.filter_map(|record| Some((record.source_value()?, Copies::of(record)))),
+        )
+        .into_iter()
+        .filter_map(|(source, copies)| Some((source, copies??)))
+        .collect();
+        let linked = histories.iter().flat_map(|history| &history.features);
+        let linked = linked
+            .filter(|record| {
+                let class = record.input_class.as_deref();
+                class.is_some_and(|class| LINKED_CLASSES.contains(&class))
+            })
+            .filter_map(crate::records::Feature::source_value)
             .collect();
         let (faces, bodies) = persistent.maps();
         Self {
@@ -228,6 +245,7 @@ impl<'a> Names<'a> {
             bodies,
             producers,
             copies,
+            linked,
             generators: HashMap::new(),
         }
     }
@@ -445,6 +463,9 @@ impl<'a> Names<'a> {
         };
         depends(feature).then_some(())?;
         if let Some(words) = wrapper_words(code) {
+            if self.linked.contains(&producer) {
+                return linked_face(feature, code, words, fields);
+            }
             let (words, inner) = fields.split_at_checked(words)?;
             let of = Box::new(self.hop(inner, depends)?);
             if let (code::DERIVED | code::SPLIT_LINE, &[index]) = (code, words) {
@@ -467,6 +488,17 @@ impl<'a> Names<'a> {
                     index: None,
                 });
             }
+            if copies == Copies::Pieces {
+                let (code::COPY, &[piece]) = (code, words) else {
+                    return None;
+                };
+                return Some(TopoName::Split {
+                    feature: Some(feature.clone()),
+                    from: of,
+                    piece: Some(piece),
+                    side: None,
+                });
+            }
             return Some(TopoName::Instance {
                 feature: feature.clone(),
                 instance: copies.instance(code, words)?,
@@ -483,6 +515,33 @@ impl<'a> Names<'a> {
         };
         Some(face_name(feature, code, fields, generator))
     }
+}
+
+/// The classes of the features that hold bodies of another document.
+const LINKED_CLASSES: &[&str] = &["moMirrorStock_c", "moSavedExtBody_c", "moStock_c"];
+
+/// The name of a face of a body that `feature` holds from another document,
+/// from the class and fields of its first hop. The wrapped list names features
+/// of that document, so it is the role of the face and names no feature here.
+/// A list can leave out the own words of the first hop, whose count is `words`.
+fn linked_face(feature: &FeatureId, code: u32, words: usize, fields: &[u32]) -> Option<TopoName> {
+    let inner = if matches!(fields, [_, _, _, 0, ..]) {
+        fields
+    } else {
+        fields.get(words..)?
+    };
+    let [_, _, _, 0, ..] = inner else {
+        return None;
+    };
+    let list = inner.iter().map(u32::to_string).collect::<Vec<_>>();
+    let role = format!("{code}:{}", list.join(","));
+    Some(TopoName::Generated {
+        kind: NameKind::Face,
+        feature: feature.clone(),
+        role: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &role).map(GenerationRole::Other),
+        generator: None,
+        index: None,
+    })
 }
 
 /// The name of a face that `feature` produced, from the class and fields of
@@ -586,6 +645,7 @@ mod tests {
             bodies: HashMap::new(),
             producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
             copies: HashMap::new(),
+            linked: HashSet::new(),
             generators: HashMap::new(),
         }
     }
@@ -636,6 +696,7 @@ mod tests {
             (Copies::Circular, 124, &[1, 2], None),
             (Copies::Steps, 53, &[1], Some(vec![1])),
             (Copies::Steps, 56, &[], None),
+            (Copies::Pieces, 59, &[], None),
         ] {
             let mut names = names(&feature, Vec::new());
             let producer = Producer::Feature(copier.clone());
@@ -660,6 +721,12 @@ mod tests {
         assert!(matches!(
             names.face(&wrapped(65, &[]), |_| true),
             Some(TopoName::Generated { role: None, index: None, generator: Some(Generator::Entity(from)), .. })
+                if Some(&*from) == names.face(&of, |_| true).as_ref()
+        ));
+        names.copies.insert(46, Copies::Pieces);
+        assert!(matches!(
+            names.face(&wrapped(53, &[2]), |_| true),
+            Some(TopoName::Split { feature: Some(_), piece: Some(2), side: None, from })
                 if Some(&*from) == names.face(&of, |_| true).as_ref()
         ));
     }
@@ -705,6 +772,7 @@ mod tests {
                 bodies: HashMap::new(),
                 producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
                 copies: HashMap::new(),
+                linked: HashSet::new(),
                 generators: HashMap::new(),
             };
             let table = names.entries(&ir.geometry, &[ir.geometry.bodies[0].id.clone()], |_| true);
@@ -725,6 +793,7 @@ mod tests {
             bodies: HashMap::new(),
             producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
             copies: HashMap::new(),
+            linked: HashSet::new(),
             generators: HashMap::new(),
         };
         let expected = [A, B].map(|list| names.face(&list, |_| true).unwrap());
@@ -751,6 +820,7 @@ mod tests {
             bodies: HashMap::new(),
             producers: HashMap::from([(45, Producer::Feature(feature))]),
             copies: HashMap::new(),
+            linked: HashSet::new(),
             generators: HashMap::from([((45, 5), entity.clone())]),
         };
         let table = names.entries(&ir.geometry, &[ir.geometry.bodies[0].id.clone()], |_| true);
@@ -765,5 +835,40 @@ mod tests {
                 ..
             })
         )));
+    }
+
+    #[test]
+    fn a_face_of_a_linked_body_takes_its_source_list_as_its_role() {
+        let feature = FeatureId::mint("synthetic:test:feature#stock").unwrap();
+        let source = [83, 2886, 1_778_639_348, 0, 4, 0, 1];
+        let bare = linked_face(&feature, 55, 1, &source).unwrap();
+        let with_word = linked_face(&feature, 55, 1, &[&[0][..], &source].concat());
+        assert_eq!(with_word, Some(bare.clone()));
+        let text = format!("{bare:?}");
+        assert!(
+            text.contains("sldprt:55:83,2886,1778639348,0,4,0,1"),
+            "{text}"
+        );
+        assert_eq!(linked_face(&feature, 55, 1, &[0, 7]), None);
+    }
+
+    #[test]
+    fn a_linked_body_joins_no_feature_that_its_source_list_names() {
+        let feature = FeatureId::mint("synthetic:test:feature#stock").unwrap();
+        let list = [55, 45, 1, 0, 83, 45, 2, 0, 4, 0, 1];
+        let mut names = names(&feature, Vec::new());
+        names.linked = HashSet::from([45]);
+        let name = names.face(&list, |_| true).unwrap();
+        // A list of one hop names a face that the feature itself made.
+        let own = names.face(&[74, 45, 1, 0, 5], |_| true);
+        assert_eq!(own, Some(face_name(&feature, 74, &[5], None)));
+        assert!(matches!(
+            name,
+            TopoName::Generated {
+                generator: None,
+                role: Some(GenerationRole::Other(_)),
+                ..
+            }
+        ));
     }
 }

@@ -3,6 +3,7 @@
 
 pub(crate) mod body_recipes;
 pub(crate) mod construction_groups;
+pub(crate) mod datum_inputs;
 pub(crate) mod edge_operands;
 pub(crate) mod entity_selections;
 pub(crate) mod extrude_roles;
@@ -12,6 +13,7 @@ pub(crate) mod face_operands;
 pub(crate) mod face_sources;
 pub(crate) mod fillets;
 pub(crate) mod loft_carriers;
+pub(crate) mod native_profiles;
 pub(crate) mod operand_candidates;
 pub(crate) mod recipe_operands;
 pub(crate) mod recipe_structure;

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plane, cylinder and cone rows of the faces of one historical state.
 
-use super::blend_spine::unique_rows;
+use super::topology_rows::unique_rows;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
 };
 use std::collections::HashMap;
+
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Carrier<'a> {
@@ -17,19 +19,24 @@ pub(crate) enum Carrier<'a> {
 
 /// The face bindings and the plane, cylinder and cone rows of one state.
 pub(crate) struct StateRows<'a> {
-    bindings: HashMap<i64, Option<&'a AsmHistoricalCarrierBinding>>,
-    planes: HashMap<i64, Option<&'a AsmHistoricalPlane>>,
-    cylinders: HashMap<i64, Option<&'a AsmHistoricalCylinder>>,
-    cones: HashMap<i64, Option<&'a AsmHistoricalCone>>,
+    bindings: FastMap<i64, Option<&'a AsmHistoricalCarrierBinding>>,
+    planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
+    cylinders: FastMap<i64, Option<&'a AsmHistoricalCylinder>>,
+    cones: FastMap<i64, Option<&'a AsmHistoricalCone>>,
 }
 
 impl<'a> StateRows<'a> {
     pub(crate) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
-            bindings: unique_rows(&topology.face_surfaces, |row| (row.entity, row)),
-            planes: unique_rows(&topology.surface_planes, |row| (row.surface, row)),
-            cylinders: unique_rows(&topology.surface_cylinders, |row| (row.surface, row)),
-            cones: unique_rows(&topology.surface_cones, |row| (row.surface, row)),
+            bindings: unique_rows(topology.face_surfaces.iter().map(|row| (row.entity, row))),
+            planes: unique_rows(topology.surface_planes.iter().map(|row| (row.surface, row))),
+            cylinders: unique_rows(
+                topology
+                    .surface_cylinders
+                    .iter()
+                    .map(|row| (row.surface, row)),
+            ),
+            cones: unique_rows(topology.surface_cones.iter().map(|row| (row.surface, row))),
         }
     }
 

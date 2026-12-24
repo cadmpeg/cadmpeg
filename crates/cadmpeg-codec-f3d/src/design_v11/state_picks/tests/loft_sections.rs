@@ -18,7 +18,7 @@ use crate::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeIdentityOperandDraft,
 };
 
-fn cube_topology_with_slots() -> Topology {
+pub(super) fn cube_topology_with_slots() -> Topology {
     let mut topo = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
     for (idx, body) in topo.bodies.iter_mut().enumerate() {
         let id = format!("f3d:brep:entity#{}", idx + 1);
@@ -67,7 +67,7 @@ fn cube_topology_with_slots() -> Topology {
     topo
 }
 
-fn edge_identity_operand(record: u32, slot: i64) -> DesignEdgeIdentityOperand {
+pub(super) fn edge_identity_operand(record: u32, slot: i64) -> DesignEdgeIdentityOperand {
     DesignEdgeIdentityOperand::try_new(DesignEdgeIdentityOperandDraft {
         id: format!("{STREAM}:edge-identity#{record}"),
         scope_record_index: SCOPE,
@@ -284,7 +284,7 @@ fn square_face_to_smaller_square_resolves_face_and_preserves_section_order() {
     assert_eq!(marks.len(), 1);
     assert_eq!(
         marks[0].field,
-        "value.sections.0.form.value.picks.value.0.resolved"
+        "value.sections.0.form.picks.value.0.resolved"
     );
 }
 
@@ -661,17 +661,6 @@ fn renaming_native_loft_selections_produces_identical_neutral_operands() {
     );
 }
 
-/// The edges at each vertex.
-fn adjacency_of(ends: &[[VertexId; 2]]) -> HashMap<&VertexId, Vec<usize>> {
-    let mut adjacency = HashMap::<_, Vec<usize>>::new();
-    for (index, edge) in ends.iter().enumerate() {
-        for vertex in edge {
-            adjacency.entry(vertex).or_default().push(index);
-        }
-    }
-    adjacency
-}
-
 #[test]
 fn the_first_branching_vertex_in_pick_order_is_named() {
     let vertex = |name: &str| VertexId::mint(format!("test:model:vertex#{name}")).unwrap();
@@ -684,12 +673,6 @@ fn the_first_branching_vertex_in_pick_order_is_named() {
         edge("d", "f"),
         edge("d", "g"),
     ];
-    assert_eq!(
-        super::super::first_branch(&ends, &adjacency_of(&ends)),
-        Some((&vertex("b"), 3))
-    );
-    assert_eq!(
-        super::super::first_branch(&ends[..2], &adjacency_of(&ends[..2])),
-        None
-    );
+    assert_eq!(super::super::first_branch(&ends), Some((&vertex("b"), 3)));
+    assert_eq!(super::super::first_branch(&ends[..2]), None);
 }

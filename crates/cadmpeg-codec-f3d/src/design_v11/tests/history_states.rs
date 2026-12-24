@@ -573,6 +573,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 peers: BTreeSet::new(),
                 definition: Some(root_def),
                 container_owner: None,
+                root_component: None,
             },
         )]);
 

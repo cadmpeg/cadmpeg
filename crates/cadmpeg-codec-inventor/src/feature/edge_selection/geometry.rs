@@ -402,16 +402,16 @@ pub(super) fn selected(
     names: &HashMap<u32, Option<EdgeName>>,
     schema: u32,
 ) -> HashMap<u32, EdgeGeometry> {
-    let by_index = records
-        .iter()
-        .filter_map(|r| Some((i64::try_from(r.index).ok()?, r)))
-        .collect::<HashMap<_, _>>();
-    let mut matches = HashMap::<(u32, u32), std::collections::HashSet<i64>>::new();
+    let by_index = super::records_by_index(records);
+    let mut matches = super::MatchedOwners::default();
     let mut generated_names = HashMap::<i64, std::collections::HashSet<EdgeName>>::new();
     for record in records {
-        if let Some((source, key, owner, _qualifier)) = matched_qualified(record, schema) {
-            if by_index.get(&owner).is_some_and(|record| is_edge(record)) {
-                matches.entry((source, key)).or_default().insert(owner);
+        if let Some(matched) = matched_qualified(record, schema) {
+            if by_index
+                .get(&matched.2)
+                .is_some_and(|record| is_edge(record))
+            {
+                matches.add(matched, 0);
             }
         }
         if let Some((owner, name, _tail_assumed)) = generated(record, schema) {
@@ -423,9 +423,11 @@ pub(super) fn selected(
         let Some(Some(name)) = names.get(&selector.source) else {
             continue;
         };
-        let Some(owners) = matches.get(&(selector.source, selector.key)) else {
+        let Some(owners) = matches.get(selector.source, selector.key) else {
             continue;
         };
+        let mut owners = owners.keys().copied().collect::<Vec<_>>();
+        owners.sort_unstable();
         let samples = owners
             .iter()
             .map(|owner| {
@@ -440,7 +442,7 @@ pub(super) fn selected(
             continue;
         };
         if let Some(first) = samples.first() {
-            if samples.iter().all(|sample| sample == first) {
+            if samples.iter().all(|sample| first.same_as(sample)) {
                 out.insert(selector.source, first.clone());
             }
         }

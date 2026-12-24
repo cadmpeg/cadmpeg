@@ -428,6 +428,22 @@ Every direct element must be a complete `unit_arr` object, and the array and
 all three selected fields must be unique. A missing, repeated, incomplete,
 non-finite, or conflicting record does not select a coordinate unit system.
 
+When the binary selector names no supported system and no legacy ASCII unit
+record is present, an expanded `UnitSystemDef_L03` section supplies the active
+length scale. Its `string_xar` name table supplies the length unit named by the
+string after `Offset` (`mm`, `cm`, `m`, `in`/`inch`, `ft`/`foot`, or
+`um`/`micron`), and its ten-scalar `double_xar` heap supplies the scale: the
+first scale-offset pair's first value is metres per stored length unit,
+compared as millimetres (`metres * 1000`). When both readings are present and
+disagree beyond a relative tolerance of `1e-9`, the stored heap scale is kept
+as the active scale and the disagreement is reported
+(`geometry.length-unit-assumed` for geometry, and `pmi.length-unit-assumed`
+for PMI lengths), naming both the length name and the stored scale. When only
+one reading is present it selects the scale. Known scales 1, 10, and 25.4
+select mmNs, CGS, and inLbmS; another finite positive scale selects a legacy
+length scale. A missing, non-finite, or non-positive heap value with no known
+length name selects no system.
+
 Unit-definition records can include inactive units. `history_scale` is a version/history array and does not scale coordinates.
 
 ## 2. PSB primitive encoding
@@ -3602,7 +3618,7 @@ a loop inside this segment uses the inscribed polygon. Containment of this
 segment inside another loop uses the circumscribed polygon. A disjoint segment
 loop is an outer region of its planar face.
 
-Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex. A face whose loop polygons are simple and pairwise disjoint, with no containment between them, splits into one region per loop. For a planar face a curved loop edge follows its stored two-chart samples; a line or an edge without samples uses its solved vertex chord. For a solved analytic surface without native pcurve paths or stored two-chart paths, each loop edge samples its solved curve carrier at 24 uniform parameter stations (a line uses its endpoints), maps each station to the surface chart at `1e-6` relative to the surface image, keeps each successive periodic-U station on the branch nearest the previous one, and uses the resulting polygons for the same containment and pairwise-disjoint region rules; a station off the surface or a non-simple polygon leaves the face native. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
+Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex, and an endpoint within the stored-sample tolerance of the arc end matches that end. A face whose loop polygons are simple and pairwise disjoint, with no containment between them and no crossings except shared endpoints, splits into one region per loop. A pair of simple loop polygons that shares a vertex is classified from the unshared vertices and edge midpoints of each loop against the other: the pair is containment when one loop's test points all lie inside the other, and disjoint only when they all lie outside. On a planar face whose loop polygons are simple and non-crossing, the loop with the largest absolute area fixes the outer winding; a same-winding loop enclosed by another same-winding loop is split into its own region only when an opposite-winding loop lies between them. Otherwise the existing loop ordering decides. Each opposite-winding loop belongs to the smallest containing same-winding loop. For a planar face a curved loop edge follows its stored two-chart samples; a line or an edge without samples uses its solved vertex chord. For a solved analytic surface without native pcurve paths or stored two-chart paths, each loop edge samples its solved curve carrier at 24 uniform parameter stations (a line uses its endpoints), maps each station to the surface chart at `1e-6` relative to the surface image, keeps each successive periodic-U station on the branch nearest the previous one, and uses the resulting polygons for the same containment and pairwise-disjoint region rules; a station off the surface or a non-simple polygon leaves the face native. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
 
 A non-visible curve row joins the visible topology graph only when a same-face successor walk from a visible row side reaches a closed cycle that uses it. When a stored successor is absent, the non-visible curve's stored parameter endpoints in that face chart can supply the unique next row incident to the exit endpoint. Its curve, edge, and loop identities use the `NovisGeom` namespace, and it belongs to the component whose visible faces it closes.
 
@@ -3651,9 +3667,11 @@ identifier is reported as `topology.non-body-component`. A component whose faces
 name a quilt or only non-visible or active-datum rows is a non-body component:
 it remains native and its admitted face identifiers are reported as
 `topology.non-body-component`. A face named by a complete `qlt_array` quilt
-geometry chain is also a quilt-owned face: it stays native, its exclusive loop
-curves stay out of the body, and its component is removed from the admitted
-component count before the selected body count is chosen.
+geometry chain is also a quilt-owned face unless its surface row has a row
+owner naming a body: a body-owned face stays with its body, while a remaining
+quilt-owned face stays native, its exclusive loop curves stay out of the body,
+and its component is removed from the admitted component count before the
+selected body count is chosen.
 A component is unowned when none of its faces has a visible row and it is not a
 non-body component; it is not a body, its references remain native, and its
 admitted face identifiers are reported as `topology.unowned-component`. A
@@ -5156,11 +5174,16 @@ When both identifiers materialize as plane surfaces owned by the feature,
 complete, distinct, parallel equations make the class-204 plane the
 section-plane equation; the class-203 plane is the opposite sweep cap.
 
-A blind extent read from this cap pair is measured from the section plane when
-the section normal and the travel follow one model axis, the class-204 cap's
-stored envelope is constant along that axis, and its station equals the station
-of the `gsec3d` section origin. Otherwise the pair states direction and extent
-and leaves the start unstated.
+A section that another record places does not have to have the class-204 cap on
+its plane: an extrusion on both sides of its section has one cap on each side.
+The caps are in model coordinates, so the signed distance of the class-204 cap from the `gsec3d`
+section origin along the section normal, together with the extent, gives the
+interval of the extrusion about the section plane. The distance comes from the
+stored envelope of the cap when that is constant along the travel, and otherwise
+from its plane equation. When the section plane is outside both caps, the start
+of the extrusion is unstated, and the solid still lies between the caps. When the
+section has no placement, or its normal is not parallel to the travel, the pair
+states direction and extent only.
 
 A material creation recipe and its stored feature class must agree: `prot`
 requires class 917, and `cut` requires class 916. A present current modeling
@@ -5728,7 +5751,12 @@ class-`200` side uses including at least one source-linked use. In a class-`79`
 table the sole unlinked side is an owned cylinder; an unlinked class-`29`
 side is an owned cylinder or extrusion. Unique same-feature cap rows with
 complete standard envelopes, one common held axis, and matching transverse
-corners define the ordered direction and distance. When these retained cap
+corners define the ordered direction and distance. A later feature can trim a
+retained cap, so that the transverse corners of the two caps differ. The cap
+stations still define the direction and distance when a source-linked
+nonvisible plane side lies inside both cap envelopes and reaches both
+stations. Without such a side, a class-`29` side that lies inside the caps
+proves only the direction. When these retained cap
 uses are present, an unlinked visible cylinder alone does not establish the
 original sweep extent.
 When a class-`29` table has one linked side and one unlinked cylinder, the
@@ -5762,6 +5790,11 @@ revolution axis produces
 one closed circular edge with one seam vertex; the preceding and following
 faces form its two radial uses. A profile vertex on the axis collapses and
 produces no edge. Each face has one singleton loop for each off-axis endpoint.
+With the material to the left of the directed profile, the loop at the start of
+an entity leaves the section plane against the section normal, and the loop at
+its end leaves along it. The edge of a profile vertex turns about the
+revolution axis, so the sense of its coedges depends on the side of the axis
+that the profile lies on and on the direction of the profile.
 Planar, cylindrical, conical, spherical, and toroidal faces use their analytic
 parameterizations. Boundary pcurves traverse one full azimuth at constant
 axial, polar, or tube parameter; a planar boundary is an exact rational
@@ -5876,14 +5909,18 @@ An agreeing native endpoint pair witnesses the complete projected circle
 pcurve with that interval.
 
 Two partial cylinder domains define a shared straight generator when their
-axis lines and radii agree and exactly one angular boundary of each domain
-contains both edge vertices. A direct eight-slot endpoint chart or a counted
+axis lines and radii agree, exactly one angular boundary of each domain
+contains both edge vertices, and the domains lie on opposite sides of that
+boundary. A direct eight-slot endpoint chart or a counted
 two-row chart supplies two complete parameter paths. At least one path has
 exactly constant `u` and distinct axial endpoints. Each full path stays inside
 its stored domain, maps to the same ordered vertex pair, and has angular
 travel within the angular tolerance and radius-scaled positional tolerance.
 The constant-`u` path fixes the line origin and the cylinder axis fixes its
 direction. The oriented edge interval spans its two vertices.
+A type-`1` boundary curve of a hole follows the same rule, but both of its
+paths can vary within the angular tolerance. The first path then fixes the
+line origin.
 
 A complete plane chart maps solved boundary vertices to cap parameters.
 For a two-circle loop, these parameters match both proved circle intervals,
@@ -5945,7 +5982,7 @@ evaluate to the seam vertex and no native pcurve candidate is present. Other
 periodic carriers and nonmatching endpoint pairs do not establish an edge
 interval by these rules.
 
-Evaluating one closed linear-sweep profile produces one side face per oriented profile entity. A line produces a planar side face, an arc produces a cylindrical side face, and an interpolation spline produces a ruled NURBS side face. Each profile vertex produces an edge parallel to the sweep direction. The exact signed area is the sum of line chord terms and circular-arc sector terms; a NURBS profile contribution is the signed line integral of its evaluated carrier over every nonzero knot span. Its sign selects the cap and side face senses. The two cap loops use the profile edges in opposite directions, and every cap or longitudinal edge has exactly two face uses. Cap-face pcurves are the section entities in the cap plane's `(u,v)` frame: lines remain lines, arcs become exact rational quadratic arcs, and interpolation splines retain their degree, intrinsic knot vector, control points, weights, and orientation. A planar side face uses profile distance and sweep offset as its parameters. A cylindrical side face uses profile angle and sweep offset. A ruled NURBS side face uses the profile's intrinsic parameter as `u` and normalized translation fraction `[0,1]` as `v`; its `u` degree, knot vector, control points, weights, and periodic flag are the profile's, its `v` degree is one with knot vector `[0,0,1,1]`, and each directrix pole is duplicated at the lower and upper cap translations with its weight duplicated. Its cap-edge pcurves hold the sweep offset constant and its longitudinal-edge pcurves hold the profile parameter constant. A multi-profile solid sweep has one outer profile that strictly contains every hole profile. Hole profiles are pairwise disjoint, unnested, and oriented opposite the outer profile.
+Evaluating one closed linear-sweep profile produces one side face per oriented profile entity. A line produces a planar side face, an arc produces a cylindrical side face, and an interpolation spline produces a ruled NURBS side face. Each profile vertex produces an edge parallel to the sweep direction. The exact signed area is the sum of line chord terms and circular-arc sector terms; a NURBS profile contribution is the signed line integral of its evaluated carrier over every nonzero knot span. The material lies to the left of each directed profile entity: the area of the outer profile is positive and the area of a hole profile is negative. The section normal points out of the upper cap and into the lower cap. The normal of a planar or a ruled NURBS side face is the entity direction crossed with the section normal, and points out of the material. The normal of a cylindrical side face points away from its axis, and out of the material only where the arc runs counterclockwise; the face over an arc that runs clockwise is reversed. The two cap loops use the profile edges in opposite directions, and every cap or longitudinal edge has exactly two face uses. Cap-face pcurves are the section entities in the cap plane's `(u,v)` frame: lines remain lines, arcs become exact rational quadratic arcs, and interpolation splines retain their degree, intrinsic knot vector, control points, weights, and orientation. A planar side face uses profile distance and sweep offset as its parameters. A cylindrical side face uses profile angle and sweep offset. A ruled NURBS side face uses the profile's intrinsic parameter as `u` and normalized translation fraction `[0,1]` as `v`; its `u` degree, knot vector, control points, weights, and periodic flag are the profile's, its `v` degree is one with knot vector `[0,0,1,1]`, and each directrix pole is duplicated at the lower and upper cap translations with its weight duplicated. Its cap-edge pcurves hold the sweep offset constant and its longitudinal-edge pcurves hold the profile parameter constant. A multi-profile solid sweep has one outer profile that strictly contains every hole profile. Hole profiles are pairwise disjoint, unnested, and oriented opposite the outer profile. The stored section loops need not wind so: the reader turns a profile whose area has the other sign.
 
 The cap loops produced from the outer profile are outer boundaries, cap loops
 produced from hole profiles are inner boundaries, and every single-loop side
@@ -6184,9 +6221,14 @@ Root feature-definition class `928` selects a shell operation. The feature's
 unique owned dimension of kind `209` stores the positive wall thickness in
 the principal model length unit. The `geoms_affected` surface identifiers
 select the removed faces. Each surface joins its generating feature through
-its surface row and that feature's result-surface roster. Repeated or
-unresolved identifiers retain the native selection. A missing, repeated,
-non-positive, or unread wall dimension leaves thickness unread.
+its surface row and that feature's result-surface roster. A roster whose
+identifiers occur once, but of which only some join, is a partial selection: it
+keeps its source order, names each face through its unique surface row when that
+row's `feat_id` feature precedes the shell, and leaves each other member as a
+native pick of its identifier. A roster that has a repeated identifier, or no
+identifier with a surface row of another feature, stays a native selection. The
+source surfaces of a thicken and of a merge follow the same rule. A missing,
+repeated, non-positive, or unread wall dimension leaves thickness unread.
 
 A shell class-210 result surface can link directly to its preceding surface.
 A related-form class-214 entry of the shell's table with a non-surface entity
@@ -6198,12 +6240,15 @@ preceding surface, and the named surface is the only result surface without a
 link among the producers of the named and the linked surfaces. Otherwise the selection is unread (DE-45). The `geoms_affected` identifiers take
 precedence.
 
-When every such link joins unique planar surfaces with opposite face senses,
-the carrier frame and stored face sense define each preceding outward
-normal. The signed separation along these outward normals gives the wall
-side: negative selects inside and positive selects outside. All magnitudes
-agree with the wall dimension. A missing, conflicting, or nonplanar link
-leaves direction unread.
+When such a link joins two planar surfaces with opposite face senses, the
+carrier frame and stored face sense define the preceding outward normal. The
+signed separation along the outward normal gives the wall side: negative
+selects inside and positive selects outside. At least one link joins planar
+surfaces, and all planar links agree in sign and in magnitude with the wall
+dimension. A link to a curved surface, or to a surface without a placed
+carrier, gives no separation, and the planar links decide. A link without a
+unique preceding or result surface, or a conflict between planar links, leaves
+direction unread.
 
 ### Flat sheet wall form
 
@@ -7420,8 +7465,11 @@ pair selects neutral attributes with matching `ref_id` and `ref_type`.
 datum-reference labels of the first tolerance segment. The corresponding
 `PTC_GTOL_2_DTM_*` fields state the second segment's labels. A hyphen joins
 labels in one common-datum compartment. A circled M or L after a label states
-its maximum- or least-material requirement. `PTC_GTOL_2_TOL_STRING` carries
-the displayed second-segment magnitude and its tolerance-zone symbols.
+its maximum- or least-material requirement. A segment with a label outside this
+grammar has no datum system: its tolerance states `unstated: members`, and the
+decoder counts the label in `pmi.datum-label-unresolved`.
+`PTC_GTOL_2_TOL_STRING` carries the displayed second-segment magnitude and its
+tolerance-zone symbols.
 
 `PTC_GTOL_ALLAROUND_SYMBOL` is a logical attribute. Integer `0` clears the
 all-around symbol and integer `1` enables it for the owning tolerance frame.
@@ -7439,7 +7487,10 @@ lower bound is the nominal minus the lower value and the upper bound is the
 nominal plus the upper value.
 `+- Symmetric` stores a deviation magnitude in `PTC_DIM_TOL_VALUE`.
 `Plus-Minus` stores deviation magnitudes in `PTC_DIM_LOWER_TOL_VALUE` and
-`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. Length values use
+`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. CADIR decision: a
+pair of equal values states no tolerance and stays native, and the deviation of
+a limit is the shortest decimal that gives the limit when it is added to the
+nominal. Length values use
 the model length unit. Angular numeric values use radians; the
 `PTC_DIM_ANGULARDIM_UNIT` field selects the display unit.
 
@@ -7708,6 +7759,14 @@ The `e1` null reference may be omitted, as saved assemblies do.
 
 When `family_name` equals `name`, the row references the child model file
 `<name>.asm` for type `01` or `<name>.prt` for type `02`.
+
+A `NeuAsmSld` section can also carry `ConfigName` attributes keyed by the
+component identifier: each `e3 ConfigName\0 e2 33 <value>\0 <ref_id>
+<ref_type>` record has compact integer owner fields. A row whose `ref_type` is
+`0x027b` names a component-owned attribute; the transfer keeps `name` as the
+occurrence name and records `value` as the occurrence's named configuration.
+The meaning of this attribute and of `ref_type = 0x027b` is open item AS-06,
+and attaching such a value charges `assembly.configuration-name-assumed`.
 
 `e1`, `e2`, and `e3` are the child x, y, and z axes in assembly coordinates.
 They form a right-handed orthonormal frame. `origin` is the child origin in

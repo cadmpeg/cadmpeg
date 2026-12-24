@@ -93,6 +93,34 @@ fn generic_tag_payload_accepts_both_equal_envelope_versions() {
 }
 
 #[test]
+fn a_face_group_of_version_three_states_its_discriminator() {
+    for (word, read) in [
+        (0, Some(0)),
+        (67_109_376, Some(67_109_376)),
+        (i64::from(u32::MAX), Some(u32::MAX)),
+        (-1, None),
+        (i64::from(u32::MAX) + 1, None),
+    ] {
+        let attribute = generic_tag_attribute(
+            AttributeTarget::Face(FaceId::mint("f3d:test:face#1").expect("identity grammar")),
+            (3, 3),
+            1,
+            vec![
+                AttributeValue::Integer(1),
+                AttributeValue::String("2".into()),
+                AttributeValue::Integer(0),
+                AttributeValue::Integer(2),
+                AttributeValue::Integer(307),
+                AttributeValue::Integer(309),
+                AttributeValue::Integer(word),
+            ],
+        );
+        let tags = persistent_subentity_tags(&attribute).unwrap();
+        assert_eq!(tags.first().map(|tag| tag.discriminator), read, "{word}");
+    }
+}
+
+#[test]
 fn generic_tag_payload_rejects_mixed_or_unsupported_envelope_versions() {
     let groups = vec![
         AttributeValue::Integer(7),
@@ -407,19 +435,22 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("97").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![1],
                 ordinal: 0,
             },
             PersistentSubentityTag {
-                id: "tag-dropped".into(),
+                id: "f3d:design:persistent-subentity-tag#3:0".into(),
                 target: target(3),
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("97").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![3],
                 ordinal: 0,
             },
         ],
+        replaced_subentity_tags: Vec::new(),
         creation_timestamps: vec![
             CreationTimestamp {
                 id: "time-retained".into(),
@@ -438,14 +469,30 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
         ordinal_blobs: std::collections::BTreeSet::new(),
     };
 
-    with_context(|ctx| brep.retain_body_keys(ctx, &HashSet::from([10]), false))
-        .expect("retain body graph");
+    let past = with_context(|ctx| {
+        brep.retain_current_bodies(ctx, &HashSet::from([10]), &[10, 20].into(), false)
+    })
+    .expect("retain body graph");
 
     assert_eq!(brep.sketch_curve_links.len(), 1);
     assert_eq!(brep.persistent_design_links.len(), 1);
     assert_eq!(brep.persistent_subentity_tags.len(), 1);
     assert_eq!(brep.creation_timestamps.len(), 1);
     assert_eq!(brep.persistent_subentity_tags[0].id, "tag-retained");
+    let ids = past.iter().map(|tag| tag.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids, ["f3d:design:past-subentity-tag#3:0"]);
+    assert!(past[0].is_past());
+
+    // A current tag with the same name takes the place of a past one.
+    let mut shadowed = past.clone();
+    shadowed[0].design_references = vec![1];
+    brep.add_past_tags(shadowed);
+    assert_eq!(brep.persistent_subentity_tags.len(), 1);
+    let mut partly = past;
+    partly[0].design_references = vec![1, 3];
+    brep.add_past_tags(partly);
+    assert_eq!(brep.persistent_subentity_tags.len(), 2);
+    assert_eq!(brep.persistent_subentity_tags[1].design_references, [3]);
 }
 
 #[test]

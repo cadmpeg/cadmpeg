@@ -4,11 +4,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::history_records::HistoricalFaceSurface;
+use crate::history_records::{
+    same_axis_line, sole_relation_members, AsmHistoricalTopology, HistoricalFaceSurface,
+};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::Witness;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -19,11 +24,12 @@ use super::binding_histories::{
 };
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::states::{
-    bound_scope_history, effective_scope_previous_history_state_id, unique_history_state,
+    effective_scope_previous_history_state_id, histories_of_scope, unique_history_state,
     unique_history_state_pair,
 };
 use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistory};
 use crate::ids::native_stream;
+use crate::records::feature::hole::{DesignHoleConstruction, DesignPlacementFace};
 use crate::records::feature::input_state::{DesignInputEntity, DesignInputState};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::{DesignConstructionOperandGroup, DesignGroupEntity};
@@ -66,13 +72,9 @@ pub(crate) fn bind(
     let mut jobs = Vec::new();
     for (position, scope) in scopes.iter().enumerate() {
         let all = &*histories;
-        let bound = bound_scope_history(&scope.id, scope_histories, all);
-        if bound.is_none() && scope_histories.contains_key(&scope.id) {
-            continue;
-        }
-        let histories = bound.map_or(all, std::slice::from_ref);
+        let histories = histories_of_scope(&scope.id, scope_histories, all);
         let mut read = requests.get(&position).cloned().unwrap_or_default();
-        let first = makes_solid(&scope.kind())
+        let first = joins_bodies(&scope.kind())
             .then(|| effective_scope_previous_history_state_id(scope, histories))
             .flatten();
         if let Some(first) = first {
@@ -238,8 +240,9 @@ fn copied(entity: &DesignInputEntity) -> u64 {
     }
 }
 
-/// Whether a feature of `kind` makes a new body of a join with no body.
-fn makes_solid(kind: &DesignFeatureKind) -> bool {
+/// Whether a feature of `kind` can join a body that it makes, which is a new
+/// body where its input state has none.
+fn joins_bodies(kind: &DesignFeatureKind) -> bool {
     matches!(
         kind,
         DesignFeatureKind::Extrude
@@ -249,11 +252,8 @@ fn makes_solid(kind: &DesignFeatureKind) -> bool {
             | DesignFeatureKind::Loft
             | DesignFeatureKind::SpirePrimitive
             | DesignFeatureKind::CoilPrimitive
-            | DesignFeatureKind::BoxPrimitive
-            | DesignFeatureKind::CylinderPrimitive
-            | DesignFeatureKind::SpherePrimitive
-            | DesignFeatureKind::TorusPrimitive
-    )
+            | DesignFeatureKind::BoundaryFill
+    ) || crate::design::is_solid_primitive(kind)
 }
 
 /// The face of its input state that the stored placement of a Hole selects,
@@ -264,26 +264,26 @@ fn bind_placement_faces(
     scope_histories: &HashMap<String, String>,
 ) {
     for scope in scopes {
-        let bound = bound_scope_history(&scope.id, scope_histories, histories);
-        if bound.is_none() && scope_histories.contains_key(&scope.id) {
+        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        if held.is_empty() {
             continue;
         }
-        let slot = placement_face(scope, bound.map_or(histories, std::slice::from_ref));
+        let face = placement_face(scope, held);
         if let Some(selection) = scope
             .hole_construction_mut()
             .and_then(|construction| construction.face_selection.as_mut())
         {
-            selection.placement_face_slot = slot;
+            selection.placement_face = face;
         }
     }
 }
 
-/// The one plane face of the state before `scope` that holds every entry point
-/// of its Hole, faces against the drilling direction and is updated by the
-/// transition that drills the Hole, where the Hole has a face selection without
-/// a face proof. Entry points are in centimetres and history geometry is in
-/// millimetres.
-fn placement_face(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Option<i64> {
+/// The [`placement_plane`] of `scope`, where its Hole has a face selection
+/// without a face proof.
+fn placement_face(
+    scope: &DesignParameterScope,
+    histories: &[AsmHistory],
+) -> Option<DesignPlacementFace> {
     let construction = scope.hole_construction()?;
     let selection = construction.face_selection.as_ref()?;
     let previous = effective_scope_previous_history_state_id(scope, histories)?;
@@ -297,7 +297,16 @@ fn placement_face(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Opt
     placement_plane(scope, histories)
 }
 
-fn placement_plane(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Option<i64> {
+/// The one plane face of the state before `scope` that holds every entry point
+/// of its Hole, faces against the drilling direction and is updated by the
+/// transition that drills the Hole. Where that transition updates no such face,
+/// the one such face that it replaces: it deletes the face and inserts a plane
+/// face that holds the entry points on the same surface slot. Entry points are
+/// in centimetres and history geometry is in millimetres.
+fn placement_plane(
+    scope: &DesignParameterScope,
+    histories: &[AsmHistory],
+) -> Option<DesignPlacementFace> {
     let construction = scope.hole_construction()?;
     let points = construction.entry_points()?;
     let drilling = scope
@@ -307,31 +316,21 @@ fn placement_plane(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Op
     let state_id = effective_scope_previous_history_state_id(scope, histories)?;
     let (history, state) = unique_history_state(histories, state_id)?;
     let topology = history.topology(state)?;
-    let updated = scope
-        .history_state_id()
-        .and_then(|id| unique_history_state(histories, id))
-        .and_then(|(_, state)| state.transition.as_ref())
-        .map(|transition| &transition.topology.faces.updated)?;
-    let mut found = None;
+    let (result_history, result) = unique_history_state(histories, scope.history_state_id()?)?;
+    let changed = &result.transition.as_ref()?.topology.faces;
+    let mut found = Vec::new();
     for sample in &topology.face_samples {
         let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
             continue;
         };
-        let origin = plane.origin().get();
-        let normal = *plane.frame().axis().as_raw();
-        if !updated.contains(&sample.face) {
+        if !(changed.updated.contains(&sample.face) || changed.deleted.contains(&sample.face)) {
             continue;
         }
-        let on_plane = points.iter().all(|point| {
-            let distance = (point[0].get() * MM_PER_CM - origin.x) * normal.x
-                + (point[1].get() * MM_PER_CM - origin.y) * normal.y
-                + (point[2].get() * MM_PER_CM - origin.z) * normal.z;
-            distance.abs() <= EPS_HOLE_PLACEMENT_MM
-        });
-        if !on_plane {
+        if !holds(plane, &points) {
             continue;
         }
         if let Some([x, y, z]) = drilling {
+            let normal = *plane.frame().axis().as_raw();
             let length = (x * x + y * y + z * z).sqrt();
             let side = if sample.reversed { -1.0 } else { 1.0 };
             let cosine = side * (normal.x * x + normal.y * y + normal.z * z) / length;
@@ -339,11 +338,128 @@ fn placement_plane(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Op
                 continue;
             }
         }
-        if found.replace(sample.face).is_some() {
+        found.push(sample.face);
+    }
+    let updated = found.iter().any(|face| changed.updated.contains(face));
+    if updated {
+        found.retain(|face| changed.updated.contains(face));
+    } else if !found.is_empty() {
+        // Slot numbers are those of one history.
+        if !std::ptr::eq(history, result_history) {
             return None;
         }
+        let after = result_history.topology(result)?;
+        let carriers = after
+            .face_samples
+            .iter()
+            .filter(|sample| changed.inserted.contains(&sample.face))
+            .filter(|sample| {
+                matches!(&sample.surface, HistoricalFaceSurface::Plane(plane) if holds(plane, &points))
+            })
+            .filter_map(|sample| surface_slot(&after, sample.face))
+            .collect::<Vec<_>>();
+        found.retain(|face| {
+            surface_slot(&topology, *face).is_some_and(|slot| carriers.contains(&slot))
+        });
     }
-    found
+    let [slot] = found[..] else {
+        return None;
+    };
+    Some(DesignPlacementFace {
+        slot,
+        drilled: updated
+            && result_history.topology(result).is_some_and(|topology| {
+                drilled(construction, &points, slot, &changed.inserted, &topology)
+            }),
+    })
+}
+
+/// Whether `plane`, in millimetres, holds each of `points`, in centimetres.
+fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
+    let origin = plane.origin().get();
+    let normal = *plane.frame().axis().as_raw();
+    points.iter().all(|point| {
+        let distance = (point[0].get() * MM_PER_CM - origin.x) * normal.x
+            + (point[1].get() * MM_PER_CM - origin.y) * normal.y
+            + (point[2].get() * MM_PER_CM - origin.z) * normal.z;
+        distance.abs() <= EPS_HOLE_PLACEMENT_MM
+    })
+}
+
+/// The surface slot of `face` in the state `topology`.
+fn surface_slot(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
+    let mut bindings = topology.face_surfaces.iter();
+    bindings
+        .find(|binding| binding.entity == face)
+        .map(|binding| binding.carrier)
+}
+
+/// Whether `topology`, the state after a Hole, has the holes of `points` in the
+/// plane `face`: the plane is normal to the hole axis, each cylinder or cone on
+/// an inserted face is about the axis of a point, and for each point such a
+/// face shares an edge with `face`. That edge is on a circle about the point.
+fn drilled(
+    construction: &DesignHoleConstruction,
+    points: &[[FiniteReal; 3]],
+    face: i64,
+    inserted: &[i64],
+    topology: &AsmHistoricalTopology,
+) -> bool {
+    let [x, y, z] = construction.direction.map(FiniteReal::get);
+    let Some(axis) = UnitVector3::normalized(Vector3::new(x, y, z)) else {
+        return false;
+    };
+    let normal = topology
+        .face_samples
+        .iter()
+        .find(|sample| sample.face == face)
+        .and_then(|sample| match &sample.surface {
+            HistoricalFaceSurface::Plane(plane) => Some(*plane.frame().axis().as_raw()),
+            _ => None,
+        });
+    if normal.is_none_or(|normal| {
+        (normal.dot(*axis.as_raw()).abs() - 1.0).abs() > EPS_HOLE_PLACEMENT_AXIS
+    }) {
+        return false;
+    }
+    let face_edges = |face: i64| {
+        let loops = sole_relation_members(&topology.face_loops, face).unwrap_or_default();
+        topology
+            .coedge_topology
+            .iter()
+            .filter(|coedge| loops.contains(&coedge.owner_loop))
+            .map(|coedge| coedge.edge)
+            .collect::<BTreeSet<_>>()
+    };
+    let rims = face_edges(face);
+    let bores = topology
+        .face_samples
+        .iter()
+        .filter(|sample| inserted.contains(&sample.face))
+        .filter_map(|sample| {
+            let (origin, frame) = match &sample.surface {
+                HistoricalFaceSurface::Cylinder(cylinder) => (cylinder.origin(), *cylinder.frame()),
+                HistoricalFaceSurface::Cone(cone) => (cone.origin(), *cone.frame()),
+                _ => return None,
+            };
+            Some((sample.face, (origin.get(), *frame.axis())))
+        })
+        .collect::<Vec<_>>();
+    let entries = points
+        .iter()
+        .map(|point| {
+            let [x, y, z] = point.map(|value| value.get() * MM_PER_CM);
+            (Point3::new(x, y, z), axis)
+        })
+        .collect::<Vec<_>>();
+    bores
+        .iter()
+        .all(|(_, bore)| entries.iter().any(|entry| same_axis_line(*bore, *entry)))
+        && entries.iter().all(|entry| {
+            bores.iter().any(|(bore_face, bore)| {
+                same_axis_line(*bore, *entry) && !face_edges(*bore_face).is_disjoint(&rims)
+            })
+        })
 }
 
 pub(crate) fn bind_direct_hole_start_faces(
@@ -353,14 +469,14 @@ pub(crate) fn bind_direct_hole_start_faces(
     scope_histories: &HashMap<String, String>,
 ) {
     for operand in operands.iter_mut() {
-        operand.placement_face_slot = None;
+        operand.placement_face = None;
     }
     for scope in scopes {
         let Some(position) = direct_hole_operand_position(scope, operands) else {
             continue;
         };
-        let slot = direct_placement_face(scope, &operands[position], histories, scope_histories);
-        operands[position].placement_face_slot = slot;
+        let face = direct_placement_face(scope, &operands[position], histories, scope_histories);
+        operands[position].placement_face = face;
     }
 }
 
@@ -385,9 +501,9 @@ fn direct_hole_operand_position(
 pub(crate) fn direct_hole_start_face(
     scope: &DesignParameterScope,
     operands: &[DesignFaceOperand],
-) -> Option<(u32, i64)> {
+) -> Option<(u32, DesignPlacementFace)> {
     let operand = operands.get(direct_hole_operand_position(scope, operands)?)?;
-    Some((operand.record_index(), operand.placement_face_slot?))
+    Some((operand.record_index(), operand.placement_face?))
 }
 
 fn direct_placement_face(
@@ -395,7 +511,7 @@ fn direct_placement_face(
     operand: &DesignFaceOperand,
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) -> Option<i64> {
+) -> Option<DesignPlacementFace> {
     let construction = scope.hole_construction()?;
     if construction
         .face_selection
@@ -406,15 +522,14 @@ fn direct_placement_face(
     {
         return None;
     }
-    let bound = bound_scope_history(&scope.id, scope_histories, histories);
-    if bound.is_none() && scope_histories.contains_key(&scope.id) {
-        return None;
-    }
-    placement_plane(scope, bound.map_or(histories, std::slice::from_ref))
+    placement_plane(
+        scope,
+        histories_of_scope(&scope.id, scope_histories, histories),
+    )
 }
 
 /// The face slot that the face selection of a Hole names in its input state,
-/// with whether the placement of the Hole supplies it.
+/// with whether the decoder assumes it from the placement of the Hole.
 pub(crate) fn hole_start_face(
     scope: &DesignParameterScope,
     scope_histories: &HashMap<String, String>,
@@ -430,7 +545,7 @@ fn requests(
     scopes: &[DesignParameterScope],
     sources: &Sources<'_>,
     scope_histories: &HashMap<String, String>,
-) -> HashMap<usize, Requests> {
+) -> crate::history_records::fast_map::FastMap<usize, Requests> {
     let positions = scopes
         .iter()
         .enumerate()
@@ -438,7 +553,7 @@ fn requests(
             Some(((native_stream(&scope.id)?, scope.record_index), position))
         })
         .collect::<HashMap<_, _>>();
-    let mut requests = HashMap::<usize, Requests>::new();
+    let mut requests = crate::history_records::fast_map::FastMap::<usize, Requests>::default();
     let mut add = |id: &str, scope: u32, state: Option<i64>, entity, slot: Option<i64>| {
         let position = native_stream(id).and_then(|stream| positions.get(&(stream, scope)));
         let (Some(position), Some(slot)) = (position, slot) else {
@@ -509,7 +624,7 @@ fn requests(
     for (position, scope) in scopes.iter().enumerate() {
         let selected = [
             hole_start_face(scope, scope_histories).map(|(slot, _)| slot),
-            direct_hole_start_face(scope, sources.faces).map(|(_, slot)| slot),
+            direct_hole_start_face(scope, sources.faces).map(|(_, placed)| placed.slot),
         ];
         if let Some(state) = scope.previous_history_state_id() {
             for slot in selected.into_iter().flatten() {

@@ -13,6 +13,8 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 use crate::test_support::{decode, encode, solver_value};
 
+mod joint_frames;
+
 /// Relative agreement of a binary32 attribute with its scaled value.
 const FLOAT_TOLERANCE: f64 = 1e-6;
 
@@ -149,7 +151,7 @@ fn joint_write_matches_after_json_with_offset_and_bound_limit() {
         direct_report
             .losses
             .iter()
-            .any(|loss| loss.message.starts_with("2 joint properties")),
+            .any(|loss| loss.message.starts_with("1 joint properties")),
         "{:#?}",
         direct_report.losses
     );
@@ -282,7 +284,7 @@ fn a_force_limit_of_zero_survives_and_an_unusable_one_is_charged() {
 fn unwritable_motion_limit_and_alignment_are_reported() {
     let (mut ir, _, _) = decode(LAYER).into_parts();
     let joint = joint_feature(&mut ir, "/A/Hinge");
-    joint.alignment = Some(cadmpeg_ir::design::ops::shared::Alignment::Opposed);
+    joint.alignment = Some(cadmpeg_ir::design::ops::shared::Alignment::Nearest);
     let JointKind::Motion { motion, drives, .. } = &mut joint.kind else {
         panic!("motion joint")
     };
@@ -1377,6 +1379,48 @@ fn a_transformed_group_body_reports_its_mass() {
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::UsdLossCode::ExportPhysicsNotWritten.kind()));
+}
+
+/// Moments of inertia about scaled axes keep the rotation of the axes. Those
+/// about axes that no rotation gives are left out, and a loss names them.
+#[test]
+fn moments_about_axes_without_a_rotation_are_reported() {
+    let quarter = |z: f64| {
+        cadmpeg_ir::transform::Transform::affine([
+            [0.0, -2.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, z, 0.0],
+        ])
+        .expect("a transform")
+    };
+    let mut ir = box_with_mass();
+    let moment = cadmpeg_ir::scalar::NonNegativeReal::new(1.0).expect("a moment");
+    ir.model.mass_properties[0].inertia = Some(cadmpeg_ir::physics::PrincipalInertia {
+        moments: [moment; 3],
+        axes: Some(quarter(2.0)),
+    });
+    let not_written = |report: &cadmpeg_ir::report::export::ExportReport| {
+        cadmpeg_test_support::losses::charged_local(&report.losses, "export.physics-not-written")
+            .iter()
+            .any(|note| note.contains("test:usd:mass#box"))
+    };
+    let (text, report) = encode(&ir);
+    assert!(
+        text.contains("quatf physics:principalAxes = (0.70710677, 0, 0, 0.70710677)"),
+        "{text}"
+    );
+    assert!(!not_written(&report));
+
+    ir.model.mass_properties[0]
+        .inertia
+        .as_mut()
+        .expect("the inertia")
+        .axes = Some(quarter(-2.0));
+    let (text, report) = encode(&ir);
+    assert!(text.contains("float physics:mass = 2\n"), "{text}");
+    assert!(!text.contains("physics:diagonalInertia"), "{text}");
+    assert!(!text.contains("physics:principalAxes"), "{text}");
+    assert!(not_written(&report), "{:#?}", report.losses);
 }
 
 /// `LAYER` with its hinge replaced by a generic joint that applies
