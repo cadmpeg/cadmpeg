@@ -33,6 +33,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{
@@ -205,7 +206,7 @@ impl<'a> Names<'a> {
     ) -> Self {
         let mut producers = HashMap::new();
         for record in histories.iter().flat_map(|history| &history.features) {
-            let Some(source) = record.object_value() else {
+            let Some(source) = record.source_value() else {
                 continue;
             };
             let producer = features
@@ -217,9 +218,12 @@ impl<'a> Names<'a> {
                 .or_insert(producer);
         }
         let records = histories.iter().flat_map(|history| &history.features);
-        let copies = records
-            .filter_map(|record| Some((record.source_value()?, Copies::of(record)?)))
-            .collect();
+        let copies = unique_index(
+            records.filter_map(|record| Some((record.source_value()?, Copies::of(record)))),
+        )
+        .into_iter()
+        .filter_map(|(source, copies)| Some((source, copies??)))
+        .collect();
         let (faces, bodies) = persistent.maps();
         Self {
             identities: persistent.faces,

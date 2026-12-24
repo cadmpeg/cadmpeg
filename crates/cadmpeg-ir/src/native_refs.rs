@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The native records that the neutral records of a document name in
 //! `native_ref` (§3.1, Linkage).
+//!
+//! The walks of a whole document read typed fields, so a decode without the
+//! native store and a validation do not serialize the document. `of_record`
+//! reads the serialization of one record, whose type its caller leaves open.
 
 use std::collections::HashSet;
 
@@ -11,16 +15,9 @@ use crate::index::FastBuildHasher;
 use crate::process::setup::{ProgramStep, Step};
 use crate::schema::ArenaRecord;
 
-/// One `native_ref` of a document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NativeRef<'a> {
-    /// The arena of the record that holds the reference.
-    pub(crate) arena: &'static str,
-    /// The id of that record.
-    pub(crate) owner: &'a str,
-    /// The native record that it names.
-    pub(crate) target: &'a Identity,
-}
+mod record;
+
+pub(crate) use record::of_record;
 
 /// The ids of the native records that `model`, `design`, and `process` name
 /// in `native_ref`. A document that omits its other native records keeps
@@ -32,33 +29,31 @@ pub fn targets<'a>(
     process: &'a Process,
 ) -> HashSet<&'a str, FastBuildHasher> {
     let mut targets = HashSet::default();
-    let mut found = |named: NativeRef<'a>| {
-        targets.insert(named.target.as_str());
+    let mut found = |_: &'a str, target: &'a Identity| {
+        targets.insert(target.as_str());
     };
     of_model(model, &mut found);
+    of_views(model, &mut found);
     of_design(design, &mut found);
     of_process(process, &mut found);
     targets
 }
 
-/// Calls `$found` with the `native_ref` of each record of the arenas
-/// `$arena` of `$home`.
+/// Calls `$found` with the id and the `native_ref` of each record of the
+/// arenas `$arena` of `$home`.
 macro_rules! arenas {
     ($home:ident, $found:ident; $($arena:ident),* $(,)?) => {$(
         for record in &$home.$arena {
             if let Some(target) = &record.native_ref {
-                $found(NativeRef {
-                    arena: stringify!($arena),
-                    owner: ArenaRecord::record_identity(record),
-                    target,
-                });
+                $found(ArenaRecord::record_identity(record), target);
             }
         }
     )*};
 }
 
-/// Calls `found` with each `native_ref` of `model`.
-pub(crate) fn of_model<'a>(model: &'a Model, found: &mut dyn FnMut(NativeRef<'a>)) {
+/// Calls `found` with each `native_ref` of `model` and the id of the record
+/// that holds it, those of [`of_views`] excluded.
+pub(crate) fn of_model<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identity)) {
     arenas!(model, found;
         pmi,
         presentation_layers,
@@ -66,25 +61,27 @@ pub(crate) fn of_model<'a>(model: &'a Model, found: &mut dyn FnMut(NativeRef<'a>
         occurrences,
         declared_measures,
         assets,
-        appearance_bindings,
-        drawings,
     );
 }
 
-/// Calls `found` with each `native_ref` of `design`, those of the current
-/// states of a scope and of the link of a feature definition included.
-pub(crate) fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(NativeRef<'a>)) {
+/// Calls `found` with each `native_ref` of the appearance bindings and the
+/// drawings of `model`, which validation holds to rules of their own, and the
+/// id of the record that holds it.
+fn of_views<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identity)) {
+    arenas!(model, found; appearance_bindings, drawings);
+}
+
+/// Calls `found` with each `native_ref` of `design` and the id of the record
+/// that holds it, those of the current states of a scope and of the link of a
+/// feature definition included.
+pub(crate) fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(&'a str, &'a Identity)) {
     for scope in &design.scopes {
         for target in scope
             .current
             .iter()
             .filter_map(|state| state.native_ref.as_ref())
         {
-            found(NativeRef {
-                arena: "scopes",
-                owner: scope.definition.as_str(),
-                target,
-            });
+            found(scope.definition.as_str(), target);
         }
     }
     for (owner, _, definition) in design.feature_definitions() {
@@ -97,11 +94,7 @@ pub(crate) fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(NativeRef<
             _ => None,
         };
         if let Some(target) = link.and_then(|link| link.native_ref.as_ref()) {
-            found(NativeRef {
-                arena: "features",
-                owner,
-                target,
-            });
+            found(owner, target);
         }
     }
     arenas!(design, found;
@@ -121,9 +114,10 @@ pub(crate) fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(NativeRef<
     );
 }
 
-/// Calls `found` with each `native_ref` of `process`, those of the function
-/// steps of a setup and of a program included.
-pub(crate) fn of_process<'a>(process: &'a Process, found: &mut dyn FnMut(NativeRef<'a>)) {
+/// Calls `found` with each `native_ref` of `process` and the id of the record
+/// that holds it, those of the function steps of a setup and of a program
+/// included.
+pub(crate) fn of_process<'a>(process: &'a Process, found: &mut dyn FnMut(&'a str, &'a Identity)) {
     arenas!(process, found; setups, operations, tools, presets, programs);
     for setup in &process.setups {
         let mut pending: Vec<&Step> = setup.steps.iter().collect();
@@ -131,11 +125,7 @@ pub(crate) fn of_process<'a>(process: &'a Process, found: &mut dyn FnMut(NativeR
             match step {
                 Step::Function(function) => {
                     if let Some(target) = &function.native_ref {
-                        found(NativeRef {
-                            arena: "setups",
-                            owner: setup.id.as_str(),
-                            target,
-                        });
+                        found(setup.id.as_str(), target);
                     }
                 }
                 Step::Folder { steps, .. } => pending.extend(steps),
@@ -149,11 +139,7 @@ pub(crate) fn of_process<'a>(process: &'a Process, found: &mut dyn FnMut(NativeR
             match step {
                 ProgramStep::Function(function) => {
                     if let Some(target) = &function.native_ref {
-                        found(NativeRef {
-                            arena: "programs",
-                            owner: program.id.as_str(),
-                            target,
-                        });
+                        found(program.id.as_str(), target);
                     }
                 }
                 ProgramStep::Group { steps, .. } => pending.extend(steps),

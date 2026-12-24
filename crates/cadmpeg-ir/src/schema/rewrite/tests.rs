@@ -2,7 +2,7 @@
 use super::typed::{IdentityMap, RewriteIdentities};
 use super::{arena, identities};
 use crate::ids::PointId;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use serde::ser::SerializeSeq;
@@ -267,7 +267,17 @@ fn full_fidelity_reference_rewrites_without_rewriting_identical_display_text() {
 
 #[test]
 fn a_long_arena_keeps_its_order_and_the_first_refusal() {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_decompressed_bytes_total: 0,
+            max_retained_bytes: 0,
+            max_entities: 0,
+            ..ResourceLimits::service()
+        },
+        ..DecodePolicy::default()
+    };
+    let decode_arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &decode_arena, &policy).unwrap();
     let ids = (0..1000)
         .map(|key| id(&key.to_string()))
         .collect::<Vec<_>>();

@@ -39,4 +39,4 @@ pub mod spreadsheet;
 pub mod units;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

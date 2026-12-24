@@ -359,16 +359,11 @@ impl Feature {
 
     /// The source identity under which the record names one feature object.
     ///
-    /// The reserved `-1` marker names no object, so it takes no part in the
-    /// identity space of feature objects.
+    /// The reserved `-1` marker and the index of a layer name no object, so
+    /// they take no part in the identity space of feature objects.
     pub(crate) fn object_identity(&self) -> Option<FeatureSource> {
         self.source_id
             .filter(|source| *source != FeatureSource::Reserved && self.names_object())
-    }
-
-    /// The value of [`Feature::object_identity`].
-    pub(crate) fn object_value(&self) -> Option<u32> {
-        self.object_identity().and_then(FeatureSource::value)
     }
 
     pub(crate) fn tree_parent_record_id(&self) -> Option<&str> {
@@ -379,9 +374,9 @@ impl Feature {
         self.tree_parent.as_ref().and_then(TreeParent::source_id)
     }
 
-    /// The native identifier of this feature, when it carries a real one.
+    /// The value of [`Feature::object_identity`].
     pub(crate) fn source_value(&self) -> Option<u32> {
-        self.source_id.and_then(FeatureSource::value)
+        self.object_identity().and_then(FeatureSource::value)
     }
 
     /// Whether the record states any of the properties `keys`.
@@ -558,7 +553,7 @@ impl FeatureHistory {
         unique_index(
             self.features
                 .iter()
-                .filter_map(|feature| Some((feature.object_value()?, feature))),
+                .filter_map(|feature| Some((feature.source_value()?, feature))),
         )
     }
 }

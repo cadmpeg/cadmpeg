@@ -37,7 +37,9 @@ enum Task<T> {
 ///
 /// Worker threads rewrite the runs of a long arena, each with its own map
 /// from `map`, so a map finds the collisions of one run only. The records
-/// move through the tasks without a copy.
+/// move through the tasks without a copy, so the result of a task stands also
+/// where `ctx` does not accept its fork. A rewrite charges nesting depth only,
+/// and a fork refuses a depth where `ctx` would.
 pub fn arena<'m, T: RewriteIdentities + Send>(
     ctx: &DecodeContext<'_>,
     records: Vec<T>,

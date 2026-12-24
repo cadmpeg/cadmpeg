@@ -900,7 +900,7 @@ pub(super) fn sheet_metal_rules() -> Vec<SheetMetalRule> {
     ]
 }
 
-pub(super) fn designs() -> Vec<Design> {
+pub(crate) fn designs() -> Vec<Design> {
     vec![
         Design::default(),
         Design {

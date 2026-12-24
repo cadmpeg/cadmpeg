@@ -828,6 +828,32 @@ fn a_repeated_source_id_leaves_the_legacy_principal_planes() {
     );
     assert_eq!(planes.of(&extrusion), None);
 }
+
+#[test]
+fn two_plane_records_with_one_source_id_leave_no_legacy_principal_plane() {
+    let records = [
+        ("front", "2"),
+        ("top", "3"),
+        ("second", "3"),
+        ("right", "4"),
+    ];
+    let mut features = records
+        .into_iter()
+        .zip(0..)
+        .map(|((name, source), ordinal)| feature(name, Some(source), ordinal))
+        .collect::<Vec<_>>();
+    let found = |features: &[crate::records::Feature]| {
+        let planes = PrincipalPlanes::new(features);
+        features
+            .iter()
+            .filter_map(|record| planes.of(record))
+            .count()
+    };
+    assert_eq!(found(&features), 0);
+    features.remove(2);
+    assert_eq!(found(&features), 3);
+}
+
 #[test]
 fn idless_legacy_principal_planes_require_an_exact_bounded_triplet() {
     let front = feature("front", None, 10);

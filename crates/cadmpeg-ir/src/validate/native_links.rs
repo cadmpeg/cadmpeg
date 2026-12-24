@@ -13,20 +13,16 @@ use crate::report::{
 /// (part 10, Scope and linkage). Those of an appearance binding and of a
 /// drawing are findings of the rules of their own checks.
 pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    native_refs::of_model(&ir.model, &mut |named| {
-        if matches!(named.arena, "appearance_bindings" | "drawings") {
-            return;
-        }
-        if !ids.native_record_owns(named.target.as_str()) {
+    native_refs::of_model(&ir.model, &mut |owner, target| {
+        if !ids.native_record_owns(target.as_str()) {
             super::record_finding(
                 findings,
                 Check::NativeLinks,
                 Severity::Error,
-                Some(named.owner),
+                Some(owner),
                 crate::rule!(
                     "native_links.native-ref-does-not-resolve",
-                    "native_ref `{}` does not resolve",
-                    named.target
+                    "native_ref `{target}` does not resolve"
                 ),
             );
         }

@@ -1144,7 +1144,7 @@ fn append_free_edge(
             reference_offset: 0,
         },
     )?;
-    mark_curve_descendants(ir, curve_id, consumed_curves, &mut BTreeSet::new())?;
+    mark_curve_descendants(ir, curve_id, consumed_curves)?;
     let mut restated = vec![edge.id.as_str().to_owned()];
     for vertex in edge.vertices() {
         let point = vertex_point_id(index, vertex)?;
@@ -2356,7 +2356,7 @@ fn brep_entities(
                 },
             )?;
             edge_curve_indices.insert(edge.id.as_str().to_owned(), index);
-            mark_curve_descendants(ir, curve_id, &mut consumed_curve_ids, &mut BTreeSet::new())?;
+            mark_curve_descendants(ir, curve_id, &mut consumed_curve_ids)?;
             Ok(())
         })?;
     }
@@ -3458,7 +3458,7 @@ fn topology_entities(
                     ))
                 })?;
             let geometry = flatten_curve(solved_curve(curve)?)?;
-            mark_curve_descendants(ir, curve_id, &mut consumed_curves, &mut BTreeSet::new())?;
+            mark_curve_descendants(ir, curve_id, &mut consumed_curves)?;
             let mut restated = vec![edge.id.as_str().to_owned()];
             for vertex in edge.vertices() {
                 let point = vertex_point_id(index, vertex)?.as_str().to_owned();
@@ -6999,6 +6999,9 @@ fn vertex_position(records: &impl ModelRecords, vertex_id: &VertexId) -> Option<
         .map(cadmpeg_ir::topology::Point::position)
 }
 
+/// The operation that a composite curve nested past the depth limit refuses.
+const NESTED_COMPOSITE: &str = "IGES writer composite curve";
+
 #[derive(Clone, Copy)]
 struct CurveEntityRequest<'a> {
     version: crate::IgesVersion,
@@ -7134,6 +7137,8 @@ impl CurveEntityEmitter<'_> {
         segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
         sense: Sense,
     ) -> Result<Vec<usize>, CodecError> {
+        let ctx = self.ctx;
+        let _nested = ctx.enter_nested(NESTED_COMPOSITE)?;
         let ordered = if sense == Sense::Forward {
             segments.iter().collect::<Vec<_>>()
         } else {
@@ -7218,6 +7223,7 @@ fn curve_reference_span_inner(
             "IGES composite curve graph contains a cycle at {curve_id}"
         )));
     }
+    let _nested = ctx.enter_nested(NESTED_COMPOSITE)?;
     let result = match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => {
             let mut child_spans = Vec::new();
@@ -7495,7 +7501,7 @@ fn native_construction_curves(
         }
     }
     for curve in curves {
-        mark_curve_descendants(ir, curve, &mut found, &mut BTreeSet::new())?;
+        mark_curve_descendants(ir, curve, &mut found)?;
     }
     Ok(found)
 }
@@ -7614,7 +7620,7 @@ fn append_unowned_curves(
                     (curve.parameter_range, &geometry, form)
                 {
                     append_unbounded_line(entities, &curve.id, line, form, status, version)?;
-                    mark_curve_descendants(ir, &curve.id, consumed, &mut BTreeSet::new())?;
+                    mark_curve_descendants(ir, &curve.id, consumed)?;
                     return Ok(());
                 }
                 let span = curve
@@ -7635,7 +7641,7 @@ fn append_unowned_curves(
                         reference_offset: 0,
                     },
                 )?;
-                mark_curve_descendants(ir, &curve.id, consumed, &mut BTreeSet::new())?;
+                mark_curve_descendants(ir, &curve.id, consumed)?;
                 Ok(())
             },
         )?;
@@ -7752,37 +7758,45 @@ fn append_unbounded_line(
     Ok(index)
 }
 
+/// Adds to `consumed` the curve `curve_id` and the curves that it is composed
+/// of, at any depth.
 fn mark_curve_descendants(
     ir: &CadIr,
     curve_id: &CurveId,
     consumed: &mut BTreeSet<String>,
-    active: &mut BTreeSet<CurveId>,
 ) -> Result<(), CodecError> {
-    if !active.insert(curve_id.clone()) {
-        return Err(CodecError::malformed(format_args!(
-            "IGES composite curve graph contains a cycle at {curve_id}"
-        )));
-    }
-    if !consumed.insert(curve_id.as_str().to_owned()) {
-        active.remove(curve_id);
-        return Ok(());
-    }
-    let curve = ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id == *curve_id)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "IGES curve reference points to missing curve {curve_id}"
-            ))
-        })?;
-    if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
-        for segment in segments {
-            mark_curve_descendants(ir, &segment.curve, consumed, active)?;
+    let mut active = BTreeSet::new();
+    // A curve to enter, or to leave once the curves above it are done.
+    let mut pending = vec![(curve_id, true)];
+    while let Some((curve_id, enters)) = pending.pop() {
+        if !enters {
+            active.remove(curve_id);
+            continue;
+        }
+        if active.contains(curve_id) {
+            return Err(CodecError::malformed(format_args!(
+                "IGES composite curve graph contains a cycle at {curve_id}"
+            )));
+        }
+        if !consumed.insert(curve_id.as_str().to_owned()) {
+            continue;
+        }
+        let curve = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id == *curve_id)
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "IGES curve reference points to missing curve {curve_id}"
+                ))
+            })?;
+        if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
+            active.insert(curve_id);
+            pending.push((curve_id, false));
+            pending.extend(segments.iter().rev().map(|segment| (&segment.curve, true)));
         }
     }
-    active.remove(curve_id);
     Ok(())
 }
 

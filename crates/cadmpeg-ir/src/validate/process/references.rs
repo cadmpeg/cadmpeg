@@ -388,15 +388,14 @@ pub(super) fn check_native_refs(
     ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
-    native_refs::of_process(&records.ir.process, &mut |named| {
-        if !ids.native_record_owns(named.target.as_str()) {
+    native_refs::of_process(&records.ir.process, &mut |owner, target| {
+        if !ids.native_record_owns(target.as_str()) {
             super::error(
                 findings,
-                named.owner,
+                owner,
                 crate::rule!(
                     "process.native-ref-does-not-resolve",
-                    "native_ref `{}` does not resolve",
-                    named.target
+                    "native_ref `{target}` does not resolve"
                 ),
             );
         }

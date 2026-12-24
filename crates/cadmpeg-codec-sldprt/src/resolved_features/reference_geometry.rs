@@ -130,7 +130,7 @@ pub(super) fn reference_planes(
         let mut sources = HashSet::new();
         let mut reference_sources = HashSet::new();
         for feature in &history.features {
-            let Some(source) = feature.object_value() else {
+            let Some(source) = feature.source_value() else {
                 continue;
             };
             sources.insert(source);
@@ -1614,7 +1614,7 @@ pub(crate) fn enrich_history_sketch_block_references(
             |(feature_index, feature)| {
                 let class = feature.input_class.as_deref().unwrap_or_default();
                 Some((
-                    feature.object_value()?,
+                    feature.source_value()?,
                     (feature_index, native_object_class(class)),
                 ))
             },
@@ -2434,7 +2434,7 @@ fn legacy_reference_axis_triads(features: &[crate::records::Feature]) -> Vec<Ref
         features
             .iter()
             .enumerate()
-            .filter_map(|(index, feature)| Some((feature.object_value()?, index))),
+            .filter_map(|(index, feature)| Some((feature.source_value()?, index))),
     );
     let mut triads = Vec::new();
     for first in features {

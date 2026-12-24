@@ -208,18 +208,9 @@ impl Reader<'_> {
             picks::named(seeds)
         } else if let Some(sources) = self.record.properties.get("Seeds") {
             let seeds = sources.split(',').map(str::trim).map(|source| {
-                let record = source.parse::<u32>().ok().and_then(|id| {
-                    let mut matching = context
-                        .read
-                        .histories
-                        .iter()
-                        .filter(|history| history.id == self.record.parent)
-                        .flat_map(|history| &history.features)
-                        .filter(|record| record.source_value() == Some(id));
-                    let first = matching.next()?;
-                    matching.next().is_none().then_some(first)
-                });
-                if let Some(record) = record {
+                let id = source.parse().ok();
+                if let Some(record) = id.and_then(|id| context.read.record_beside(self.record, id))
+                {
                     if let Some(pick) = result(record) {
                         return Some(pick);
                     }
