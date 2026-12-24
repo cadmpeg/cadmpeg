@@ -7385,7 +7385,7 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u16()?;
     let mut ids = Vec::new();
     for _ in 0..n {
-        ids.push(V::from(r.u32()?));
+        ids.push(r.u32()?);
     }
     let k = r.u16()?;
     if k > 4096 {
@@ -7415,7 +7415,9 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
     if r.u32()? > 1 {
         return Err(bad(format!("chain flag at +{}", r.p)));
     }
-    Ok(V::List(ids))
+    let list = ids.iter().copied().map(V::from).collect();
+    r.sketch_chains.push((r.p, ids));
+    Ok(V::List(list))
 }
 
 /// The most zero bytes before a component profile's point.

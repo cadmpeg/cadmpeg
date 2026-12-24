@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::construction::ScalarDimension;
+use std::f64::consts::TAU;
+
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
@@ -18,8 +20,9 @@ use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FiniteVector3;
@@ -221,7 +224,33 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
                 range: Some(IncreasingParameterInterval::new([0.0, along.norm()])?),
             }))
         }
+        Geometry::Arc(arc) => arc_curve(arc),
     }
+}
+
+/// The circle of `arc` with its start at the parameter zero.
+fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
+    let center = arc.center.get();
+    let [first, last] = [arc.start, arc.end].map(|end| end.get().vector_from(center));
+    let radius = first.norm();
+    let normal = arc.normal;
+    let along = first.dot(normal);
+    let across = Vector3::new(
+        (first.x - along * normal.x) / radius,
+        (first.y - along * normal.y) / radius,
+        (first.z - along * normal.z) / radius,
+    );
+    let angle = first.cross(last).dot(normal).atan2(first.dot(last));
+    let turn = if arc.start == arc.end {
+        TAU
+    } else {
+        angle.rem_euclid(TAU)
+    };
+    let circle = CircleCurve::try_new(center, normal, across, radius).ok()?;
+    Some(SpatialCurve::Bounded(BoundedCurve {
+        carrier: InlineCurve::Circle(circle),
+        range: Some(IncreasingParameterInterval::new([0.0, turn])?),
+    }))
 }
 
 /// The parameter that the dimension `kind` names and the quantity it
@@ -257,6 +286,7 @@ impl SketchPlaces<Spatial> for Places<'_> {
         Some(match self.0.get(entity)?.definition() {
             Geometry::Point { .. } => EntityClass::Point,
             Geometry::Line { .. } => EntityClass::Line,
+            Geometry::Arc(_) => EntityClass::Circle,
         })
     }
 }

@@ -17,6 +17,7 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
+use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
@@ -29,6 +30,7 @@ use crate::carchive::reader::WalkedSweepCurve;
 use crate::classification::{classify, makes_curve, FeatureClass};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
+use crate::records;
 use crate::resolved_features::lofts::MIN_SECTIONS;
 
 /// A Boolean explicitly named by the feature's history record.
@@ -241,6 +243,42 @@ pub(super) struct Profiles {
 }
 
 impl Reader<'_> {
+    /// The curves of the sketch `record`, planar or spatial, that the path of
+    /// the sweep names, in the order of the path. An alias `<base><n>` of a sketch names the
+    /// curves of its base.
+    fn stated_chain(&mut self, record: &records::Feature) -> Option<OrderedSelection> {
+        let context = self.context;
+        let record = context.read.repeated(record).unwrap_or(record);
+        let feature = context.features.get(&record.id)?;
+        if !context.precedes(feature, &self.feature.id) {
+            return None;
+        }
+        let chain = context.read.sweep_chain(self.record, record)?;
+        let sketch = self.sketch_of(&record.id);
+        let planar = |curve: &str| {
+            let mut entities = context.entities.iter();
+            let entity = entities.find(|entity| {
+                Some(&entity.sketch) == sketch.as_ref()
+                    && entity.native_ref.as_ref().map(Identity::as_str) == Some(curve)
+            })?;
+            Some(PickTarget::SketchEntity(entity.id.clone()))
+        };
+        let spatial = |curve: &str| {
+            let mut sketches = context.spatial.iter();
+            let sketch = sketches.find(|sketch| sketch.sketch.owner == *feature)?;
+            let mut entities = sketch.entities.iter();
+            let entity = entities
+                .find(|entity| entity.native_ref.as_ref().map(Identity::as_str) == Some(curve))?;
+            Some(PickTarget::SpatialSketchEntity(entity.id.clone()))
+        };
+        let picks = chain.into_iter().map(|curve| {
+            let target = planar(curve).or_else(|| spatial(curve))?;
+            Some(super::super::sketch::pick(target))
+        });
+        let picks = named(picks)?;
+        Some(self.selection(picks))
+    }
+
     /// The curves of the sketch `record` that are no construction, where they
     /// make one chain, in the order of the chain.
     fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
@@ -406,6 +444,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let curve = unsettled
         .filter(|record| makes_curve(record))
         .and_then(|record| reader.chain(&record.id))
+        .or_else(|| reader.stated_chain(unsettled?))
         .or_else(|| reader.sketch_path(&unsettled?.id));
     let path = match (path, curve) {
         (Some(Some(path)), _) | (_, Some(path)) => Some(path),

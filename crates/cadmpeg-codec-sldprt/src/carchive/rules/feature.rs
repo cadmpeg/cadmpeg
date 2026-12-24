@@ -4226,22 +4226,33 @@ fn turn_block_after_zeros(reader: &Reader<'_>, at: usize) -> Res<Option<usize>> 
 }
 
 /// Notes the features of the `section` and the `path` and the `options` of the sweep whose feature
-/// head is `head`, where it has a name. The result is its place in the list of the reader.
+/// head is `head`, where it has a name. The path was read from `path_at` on, and the chains in it
+/// that name curves name the same ones. The result is its place in the list of the reader.
 fn note_sweep(
     reader: &mut Reader<'_>,
     head: &V,
     section: Option<&Ptr>,
-    path: &Ptr,
+    (path, path_at): (&Ptr, usize),
     options: Option<WalkedSweepOptions>,
 ) -> Option<usize> {
     let V::Str(name) = head.get("name") else {
         return None;
     };
     let source = |curve: &Ptr| curve.value().and_then(curve_source);
+    let mut chains = reader
+        .sketch_chains
+        .iter()
+        .filter(|(end, _)| *end > path_at)
+        .map(|(_, chain)| chain);
+    let chain = chains
+        .next()
+        .filter(|first| !first.is_empty() && chains.all(|chain| chain == *first));
+    let chain = chain.cloned();
     reader.sweeps.push(WalkedSweep {
         name: name.clone(),
         section: section.and_then(source),
         path: source(path),
+        chain,
         options,
         curve: WalkedSweepCurve::Unread,
     });
@@ -4364,9 +4375,10 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let section = reader.ptr(None)?;
         reader.expect_bytes(&[1, 0], "sweep u16 1")?;
         reader.ptr(Some(&["moWireContact_c"]))?;
+        let path_at = reader.p;
         let path = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep = note_sweep(reader, &count, Some(&section), &path, options);
+        let sweep = note_sweep(reader, &count, Some(&section), (&path, path_at), options);
         let mark = reader
             .find(&SWEEP_GUIDE_MARK, reader.p, reader.p + SWEEP_GUIDE_REACH)
             .filter(|&mark| {
@@ -4502,9 +4514,10 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     if reader.eq(reader.p, &[1, 0]) && isclass(reader, reader.p + 2, &["moWireContact_c"])? {
         reader.skip(2);
         reader.ptr(Some(&["moWireContact_c"]))?;
+        let path_at = reader.p;
         let profile = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep = note_sweep(reader, &count, None, &profile, options);
+        let sweep = note_sweep(reader, &count, None, (&profile, path_at), options);
         let end = if let Some(mark) =
             reader.find(&SWEEP_GUIDE_MARK, reader.p, reader.p + SWEEP_GUIDE_REACH)
         {
@@ -7253,7 +7266,13 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     let options = contact_at.and_then(|at| sweep_options::after(r, at..end));
     let no_curve = matches!(options, Some((start, _)) if sweep_options::null_curve(r, start, end));
     let options = options.map(|(_, options)| options);
-    let sweep = note_sweep(r, &n, section.copied(), path, options);
+    let sweep = note_sweep(
+        r,
+        &n,
+        section.copied(),
+        (path, contact_at.unwrap_or(end)),
+        options,
+    );
     if no_curve {
         sweep_options::note_curve(r, sweep, &Ptr::Null);
     }

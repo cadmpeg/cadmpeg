@@ -662,6 +662,9 @@ pub(crate) struct WalkedSweepOptions {
     pub(crate) thin: Option<u32>,
     /// The diameter in metres of a generated circular section.
     pub(crate) diameter_m: Option<f64>,
+    /// The curves of the path in its sketch, by their chain identifiers, in
+    /// the order of the path.
+    pub(crate) chain: Option<Vec<u32>>,
 }
 
 /// The values of a cosmetic thread (`moCThreadData_c`) that the walk read.
@@ -974,6 +977,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) plane_objects: LayeredMap<usize, PlaneObject>,
     /// The sweeps read, in stream order.
     pub(crate) sweeps: Vec<WalkedSweep>,
+    /// The curve identifiers of each `moSketchChain_c` read, with the position
+    /// after the object, in stream order.
+    pub(crate) sketch_chains: Vec<(usize, Vec<u32>)>,
     /// Every `moFaceRef_c` object read, in stream order.
     pub(crate) face_refs: Vec<WalkedFaceReference>,
     /// The edge references whose every entry has a list: where the 16-byte marker of each stands,
@@ -1226,6 +1232,7 @@ pub(crate) struct Snapshot {
     sketch_planes: usize,
     plane_objects: LayeredMap<usize, PlaneObject>,
     sweeps: usize,
+    sketch_chains: usize,
     face_refs: usize,
     end_specs: usize,
     edge_refs: usize,
@@ -1315,6 +1322,7 @@ impl<'b> Reader<'b> {
             sketch_planes: Vec::new(),
             plane_objects: LayeredMap::default(),
             sweeps: Vec::new(),
+            sketch_chains: Vec::new(),
             face_refs: Vec::new(),
             end_specs: Vec::new(),
             end_direction: None,
@@ -1453,6 +1461,7 @@ impl<'b> Reader<'b> {
             sketch_planes: self.sketch_planes.len(),
             plane_objects: self.plane_objects.clone(),
             sweeps: self.sweeps.len(),
+            sketch_chains: self.sketch_chains.len(),
             face_refs: self.face_refs.len(),
             end_specs: self.end_specs.len(),
             edge_refs: self.edge_refs.len(),
@@ -1530,6 +1539,7 @@ impl<'b> Reader<'b> {
         self.sketch_planes.truncate(snapshot.sketch_planes);
         self.plane_objects = snapshot.plane_objects;
         self.sweeps.truncate(snapshot.sweeps);
+        self.sketch_chains.truncate(snapshot.sketch_chains);
         self.face_refs.truncate(snapshot.face_refs);
         self.end_specs.truncate(snapshot.end_specs);
         self.edge_refs.truncate(snapshot.edge_refs);
