@@ -5745,10 +5745,7 @@ fn surface_geometry_parameter_scales<'a>(
     ctx: &DecodeContext<'_>,
 ) -> Result<SurfaceScaleStep<'a>, CodecError> {
     let _depth = ctx.enter_nested("step_surface_geometry_scale_walk")?;
-    let mut geometry = geometry;
-    while let SolvedSurfaceGeometry::Transformed(placed) = geometry {
-        geometry = placed.basis();
-    }
+    let geometry = geometry.unplaced();
     let scales = match geometry {
         SolvedSurfaceGeometry::Plane(_) => Some([length_scale, length_scale]),
         SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {

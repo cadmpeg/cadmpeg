@@ -16,17 +16,21 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::UnitVector2;
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
-use super::fit;
 use super::make;
 
 /// A 3-vector.
 pub(super) type V3 = [f64; 3];
+
+/// The chord length that a repeated point of a fit spline takes.
+const CHORD_FLOOR: f64 = 1e-9;
 
 /// A sketch plane frame.
 #[derive(Debug, Clone, Copy)]
@@ -313,14 +317,13 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
             }
         }
         "spline" if fit_spline(curve) => {
-            let pieces = fit::bezier_pieces(&point_list(curve, points)?)?;
-            let (knots, poles) = fit::bezier_chain(&pieces);
-            nurbs_curve(json!({
-                "degree": 3,
-                "knots": knots,
-                "periodic": false,
-                "poles": {"kind": "polynomial", "points": poles.into_iter().map(uv).collect::<Vec<_>>()},
-            }))?
+            let points = point_list(curve, points)?;
+            let chords: Vec<_> = points
+                .windows(2)
+                .map(|pair| distance(pair[0], pair[1]).max(CHORD_FLOOR))
+                .collect();
+            let points: Vec<_> = points.iter().map(|&[u, v]| Point2::new(u, v)).collect();
+            PlanarCurve::Nurbs(PcurveNurbs::natural_cubic(&points, &chords)?)
         }
         "spline"
             if curve.get("control").and_then(Value::as_bool) == Some(true)
@@ -472,6 +475,30 @@ mod tests {
         assert_eq!(radius.get(), 2.0);
         let (start, end) = (start.get(), end.get());
         assert!((start - TAU / 4.0).abs() < 1e-12 && (end - TAU).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_fit_spline_that_repeats_a_point_passes_through_its_points() {
+        let points = sketch_points(&[[0.0, 0.0], [3.0, 4.0], [3.0, 4.0], [6.0, 0.0]]);
+        let record = json!({"type": "spline", "pts": [0, 1, 2, 3]});
+        let Some(PlanarCurve::Nurbs(curve)) = curve_geometry(&record, &points) else {
+            panic!("a fit spline is a spline");
+        };
+        assert_eq!(
+            curve.knots().as_slice(),
+            [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                5.0,
+                5.0 + CHORD_FLOOR,
+                5.0 + CHORD_FLOOR + 5.0,
+                5.0 + CHORD_FLOOR + 5.0,
+                5.0 + CHORD_FLOOR + 5.0,
+                5.0 + CHORD_FLOOR + 5.0
+            ]
+        );
     }
 
     #[test]

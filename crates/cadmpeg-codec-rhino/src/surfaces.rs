@@ -521,7 +521,7 @@ fn read_revolution(
     let turn = RationalArc::circular(angular_interval, parameter_interval)
         .ok_or_else(|| error(reader.position(), "revolution intervals are invalid"))?;
     let child = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let profile = exact_nurbs(ctx, &child, version_offset)?;
+    let profile = exact_nurbs(&child, version_offset)?;
     let geometry = revolution_nurbs(
         &profile,
         from.get(),
@@ -579,8 +579,8 @@ fn read_sum(
     bbox(reader)?;
     let first = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
     let second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let first_nurbs = exact_nurbs(ctx, &first, version_offset)?;
-    let second_nurbs = exact_nurbs(ctx, &second, version_offset)?;
+    let first_nurbs = exact_nurbs(&first, version_offset)?;
+    let second_nurbs = exact_nurbs(&second, version_offset)?;
     let geometry = sum_nurbs(ctx, &first_nurbs, &second_nurbs, basepoint, version_offset)?;
     reader.skip_remaining()?;
     Ok(DecodedSurface::Procedural {

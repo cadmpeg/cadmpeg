@@ -321,18 +321,15 @@ fn hatch_plane_places_and_scales_plane_space_loops_once() {
         ),
     };
     let mut curve = decoded_nurbs(line_nurbs(0.0, 2.0, false));
-    with_expand_bytes(&[], |expand| {
-        transform_decoded_curve(
-            expand.ctx(),
-            &mut curve,
-            hatch_plane_transform(
-                &plane,
-                crate::test_support::millimeter_scale(10.0),
-                "rhino hatch record #test",
-            )
-            .expect("a finite plane states a transform"),
+    transform_decoded_curve(
+        &mut curve,
+        hatch_plane_transform(
+            &plane,
+            crate::test_support::millimeter_scale(10.0),
+            "rhino hatch record #test",
         )
-    })
+        .expect("a finite plane states a transform"),
+    )
     .expect("required invariant");
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = curve.reported_geometry() else {
         panic!("hatch loop must remain NURBS");
@@ -364,10 +361,7 @@ fn instance_line_transform_keeps_component_division_and_collapse_refusal() {
     ])
     .expect("finite affine transform");
     let mut decoded = line();
-    with_expand_bytes(&[], |expand| {
-        transform_decoded_curve(expand.ctx(), &mut decoded, transform)
-    })
-    .expect("transformed line");
+    transform_decoded_curve(&mut decoded, transform).expect("transformed line");
     let CurveGeometry::Solved(SolvedCurveGeometry::Line(transformed_line)) =
         decoded.reported_geometry()
     else {
@@ -377,11 +371,7 @@ fn instance_line_transform_keeps_component_division_and_collapse_refusal() {
         transformed_line.origin().get(),
         Point3::new(6.0, 11.0, 18.0)
     );
-    let delta = Vector3::new(
-        (1.0 + 0.6) * 2.0 + 4.0 - 6.0,
-        (2.0 + 0.8) * 3.0 + 5.0 - 11.0,
-        0.0,
-    );
+    let delta = Vector3::new(0.6 * 2.0, 0.8 * 3.0, 0.0);
     let length = delta.norm();
     assert_eq!(
         [
@@ -401,9 +391,7 @@ fn instance_line_transform_keeps_component_division_and_collapse_refusal() {
     ])
     .expect("finite collapsed transform");
     assert!(matches!(
-        with_expand_bytes(&[], |expand| {
-            transform_decoded_curve(expand.ctx(), &mut collapsed, zero_linear)
-        }),
+        transform_decoded_curve(&mut collapsed, zero_linear),
         Err(ReferenceFailure::Semantic(message))
             if message == "instance line transform collapsed its direction"
     ));
@@ -438,16 +426,12 @@ fn instance_plane_transform_keeps_component_division() {
         [0.0, 0.0, 4.0, 6.0],
     ])
     .expect("finite affine transform");
-    transform_surface(&mut surface, transform).expect("transformed plane");
+    transform_surface(&mut surface.geometry, transform).expect("transformed plane");
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry else {
         panic!("plane remains solved");
     };
     assert_eq!(plane.origin().get(), Point3::new(6.0, 11.0, 18.0));
-    let delta = Vector3::new(
-        (1.0 + 0.6) * 2.0 + 4.0 - 6.0,
-        (2.0 + 0.8) * 3.0 + 5.0 - 11.0,
-        0.0,
-    );
+    let delta = Vector3::new(0.6 * 2.0, 0.8 * 3.0, 0.0);
     let length = delta.norm();
     let reference = plane.frame().reference().as_raw();
     assert_eq!(

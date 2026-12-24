@@ -1763,12 +1763,11 @@ fn settle_collapsed_ends(
     Ok(ends)
 }
 
-fn is_sphere(mut surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> bool {
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    while let SolvedSurfaceGeometry::Transformed(placed) = surface {
-        surface = placed.basis();
-    }
-    matches!(surface, SolvedSurfaceGeometry::Sphere(_))
+fn is_sphere(surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> bool {
+    matches!(
+        surface.unplaced(),
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(_)
+    )
 }
 
 /// The signed angle, at most a quarter turn, from the meridian of a sphere at
@@ -1812,11 +1811,7 @@ fn meridian_turn(
 fn parameter_widths(surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> [Option<f64>; 2] {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     let periods = crate::xt::carrier::offset::solved_surface_periods(surface);
-    let mut basis = surface;
-    while let SolvedSurfaceGeometry::Transformed(placed) = basis {
-        basis = placed.basis();
-    }
-    let SolvedSurfaceGeometry::Nurbs(nurbs) = basis else {
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = surface.unplaced() else {
         return periods;
     };
     let width = |knots: &[f64], degree: u32, count: usize| {

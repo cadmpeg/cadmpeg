@@ -59,7 +59,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::placement::{curve_in_model, surface_in_model};
 use cadmpeg_ir::geometry::{
     blends::BlendRadiusLaw, procedural_curves::ProceduralCurveDefinition,
     procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SolvedCurveGeometry,
@@ -848,7 +847,7 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
         .enumerate()
         .filter_map(|(index, surface)| match &surface.geometry {
             SurfaceGeometry::Solved(solved @ SolvedSurfaceGeometry::Transformed(_)) => {
-                surface_in_model(solved).map(|written| (index, written, None))
+                Some((index, solved.flattened()?.into_owned(), None))
             }
             SurfaceGeometry::Solved(_) => None,
             SurfaceGeometry::Procedural {
@@ -856,7 +855,10 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                 cache: Some(cache),
             } => Some((
                 index,
-                surface_in_model(cache).unwrap_or_else(|| cache.clone()),
+                cache
+                    .flattened()
+                    .unwrap_or(Cow::Borrowed(cache))
+                    .into_owned(),
                 Some(describe::procedural_surface_kind(ir, construction)),
             )),
             SurfaceGeometry::Procedural { cache: None, .. } => None,
@@ -878,9 +880,12 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
         .iter()
         .enumerate()
         .filter_map(|(index, curve)| match &curve.geometry {
-            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Transformed(_)) => {
-                curve_in_model(solved).map(|written| Ok((index, written, None, Vec::new())))
-            }
+            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Transformed(_)) => Some(Ok((
+                index,
+                solved.flattened()?.into_owned(),
+                None,
+                Vec::new(),
+            ))),
             CurveGeometry::Solved(_) => None,
             CurveGeometry::Procedural { cache: Some(_), .. }
                 if chart(&chart_index, &curve.geometry, BlendSupports::Refused).is_some() =>
@@ -891,7 +896,10 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                 construction,
                 cache: Some(cache),
             } => {
-                let written = curve_in_model(cache).unwrap_or_else(|| cache.clone());
+                let written = cache
+                    .flattened()
+                    .unwrap_or(Cow::Borrowed(cache))
+                    .into_owned();
                 let dropped = match intervals.dropped(&curve.id, &written) {
                     Ok(dropped) => dropped,
                     Err(limit) => return Some(Err(limit)),

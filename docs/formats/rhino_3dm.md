@@ -3328,10 +3328,12 @@ polycurve parameter interval. Each segment is endpoint-clamped. Segments of
 lower degree are elevated to the maximum segment degree. At each join, the last
 control point of the accumulated curve and the first control point of the next
 segment move to their midpoint, and a join of two distinct points emits the
-`curve.polycurve-join-gap` warning. The first control point of the next segment
-is then omitted. The appended knots are translated by the difference between the
-accumulated end parameter and the next segment start parameter. The internal
-join has `degree` equal knots. The result has this identity:
+`curve.polycurve-join-gap` warning. Two points are distinct when their distance
+is more than the rounding of the weighted coordinates. The first control point
+of the next segment is then omitted. The appended knots are translated by the
+difference between the accumulated end parameter and the next segment start
+parameter. The internal join has `degree` equal knots. The result has this
+identity:
 
 ```text
 knot count = control-point count + degree + 1

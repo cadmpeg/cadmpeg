@@ -38,7 +38,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::placement::{curve_in_model, surface_in_model};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -771,13 +770,19 @@ impl<'a> Reduction<'a> {
             .surfaces
             .iter()
             .enumerate()
-            .filter_map(|(at, row)| Some((at, surface_in_model(row.geometry.solved()?)?)))
+            .filter_map(|(at, row)| match row.geometry.solved()?.flattened()? {
+                Cow::Owned(written) => Some((at, written)),
+                Cow::Borrowed(_) => None,
+            })
             .collect::<Vec<_>>();
         let curves = geometry
             .curves
             .iter()
             .enumerate()
-            .filter_map(|(at, row)| Some((at, curve_in_model(row.geometry.solved()?)?)))
+            .filter_map(|(at, row)| match row.geometry.solved()?.flattened()? {
+                Cow::Owned(written) => Some((at, written)),
+                Cow::Borrowed(_) => None,
+            })
             .collect::<Vec<_>>();
         if surfaces.is_empty() && curves.is_empty() {
             return;

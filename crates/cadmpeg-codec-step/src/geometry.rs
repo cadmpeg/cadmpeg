@@ -30,37 +30,15 @@ const EPS_OPERATOR_SIMILARITY: f64 = 2.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E12: f64 = 1.0e-12;
 
-/// The affine placements over `surface`, outermost first, and the basis carrier
-/// under them.
-///
-/// `cadmpeg_ir::geometry::PlacedSurface::try_new` refuses a chain past
-/// [`MAX_GEOMETRY_NESTING`](cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING), so
-/// the walk reads at most that many placements. It is iterative, so it costs
-/// no stack.
-fn placed_surface(surface: &SolvedSurfaceGeometry) -> (Vec<&Transform>, &SolvedSurfaceGeometry) {
-    let mut placements = Vec::new();
-    let mut geometry = surface;
-    while let SolvedSurfaceGeometry::Transformed(placed) = geometry {
-        placements.push(placed.transform());
-        geometry = placed.basis();
-    }
-    (placements, geometry)
-}
-
 pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
-    let (placements, basis) = placed_surface(surface);
-    placements
-        .iter()
-        .all(|transform| states_similarity(transform))
-        && match basis {
+    surface.placements().all(states_similarity)
+        && match surface.unplaced() {
             SolvedSurfaceGeometry::Plane(_)
             | SolvedSurfaceGeometry::Cylinder(_)
             | SolvedSurfaceGeometry::Sphere(_)
             | SolvedSurfaceGeometry::Torus(_) => true,
             SolvedSurfaceGeometry::Cone(cone) => cone_is_writable(cone),
             SolvedSurfaceGeometry::Nurbs(n) => valid_nurbs_surface(n),
-            // `placed_surface` ends the walk at the first carrier that is not a
-            // placement, so the basis is never `Transformed`.
             SolvedSurfaceGeometry::Transformed(_)
             | SolvedSurfaceGeometry::Polygonal(_)
             | SolvedSurfaceGeometry::Unknown { .. } => false,
@@ -226,27 +204,9 @@ pub(crate) fn knot_domain(degree: u32, knots: &[f64], count: usize) -> Option<[f
     (start < end).then_some([start, end])
 }
 
-/// The affine placements over `curve`, outermost first, and the basis carrier
-/// under them.
-///
-/// The walk is iterative and bounded exactly as [`placed_surface`] is:
-/// [`leaf_curve_is_supported`] and [`curve`] take their bound here.
-fn placed_curve(curve: &SolvedCurveGeometry) -> (Vec<&Transform>, &SolvedCurveGeometry) {
-    let mut placements = Vec::new();
-    let mut geometry = curve;
-    while let SolvedCurveGeometry::Transformed(placed) = geometry {
-        placements.push(placed.transform());
-        geometry = placed.basis();
-    }
-    (placements, geometry)
-}
-
 fn leaf_curve_is_supported(curve: &SolvedCurveGeometry) -> bool {
-    let (placements, basis) = placed_curve(curve);
-    placements
-        .iter()
-        .all(|transform| states_similarity(transform))
-        && match basis {
+    curve.placements().all(states_similarity)
+        && match curve.unplaced() {
             SolvedCurveGeometry::Line(_)
             | SolvedCurveGeometry::Circle(_)
             | SolvedCurveGeometry::Ellipse(_)
@@ -255,8 +215,6 @@ fn leaf_curve_is_supported(curve: &SolvedCurveGeometry) -> bool {
             | SolvedCurveGeometry::Degenerate(_)
             | SolvedCurveGeometry::Nurbs(_)
             | SolvedCurveGeometry::Polyline(_) => true,
-            // `placed_curve` ends the walk at the first carrier that is not a
-            // placement, so the basis is never `Transformed`.
             SolvedCurveGeometry::Transformed(_)
             | SolvedCurveGeometry::Composite { .. }
             | SolvedCurveGeometry::Unknown { .. } => false,
@@ -693,45 +651,31 @@ pub(crate) fn transformation_operator(e: &mut impl StepEmit, transform: Transfor
     )
 }
 
-/// The carrier whose values [`surface`] writes into the file for `g`.
-///
-/// [`surface`] emits a `Transformed` carrier as a `SURFACE_REPLICA` over the
-/// record of its basis, so the radii and angles in the file are the basis's.
-/// The export census reads them here.
-pub(crate) fn emitted_basis(g: &SolvedSurfaceGeometry) -> &SolvedSurfaceGeometry {
-    let (_, basis) = placed_surface(g);
-    basis
-}
-
 /// Emit an analytic or NURBS surface carrier.
 ///
 /// A placed carrier is written in its own placed record when
-/// [`placement::placed_surface`] can place it, and otherwise as `SURFACE_REPLICA`
-/// records over its basis.
+/// [`SolvedSurfaceGeometry::flattened`] can place it, and otherwise as
+/// `SURFACE_REPLICA` records over its basis.
 pub(crate) fn surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref> {
-    let (placements, basis) = placed_surface(g);
-    if !placements.is_empty() {
-        if let Some(placed) = placement::composed(&placements)
-            .and_then(|transform| placement::placed_surface(transform, basis))
-        {
-            return basis_surface(e, &placed);
-        }
+    if let Some(flattened) = g.flattened() {
+        return basis_surface(e, &flattened);
     }
-    let reference = basis_surface(e, basis)?;
-    emit_replicas(e, reference, &placements, "SURFACE_REPLICA")
+    let reference = basis_surface(e, g.unplaced())?;
+    emit_replicas(e, reference, g.placements(), "SURFACE_REPLICA")
 }
 
 /// Wraps `reference` in one `replica` record for each placement, from the basis
 /// outwards, so each record references the one written for the placement inside
 /// it.
-fn emit_replicas(
+fn emit_replicas<'a>(
     e: &mut impl StepEmit,
     mut reference: Ref,
-    placements: &[&Transform],
+    placements: impl Iterator<Item = &'a Transform>,
     replica: &'static str,
 ) -> Option<Ref> {
-    for transform in placements.iter().rev() {
-        let operator = transformation_operator(e, **transform)?;
+    let placements: Vec<_> = placements.collect();
+    for transform in placements.into_iter().rev() {
+        let operator = transformation_operator(e, *transform)?;
         let inner = reference;
         reference = e.emit_entity(replica, |out| {
             out.push_str("'',");
@@ -743,7 +687,7 @@ fn emit_replicas(
     Some(reference)
 }
 
-/// Emit the basis carrier under a chain of affine placements.
+/// Emit a surface carrier that is not placed.
 fn basis_surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref> {
     Some(match g {
         SolvedSurfaceGeometry::Plane(plane_surface) => {
@@ -886,22 +830,17 @@ fn zero_angle_cone(e: &mut impl StepEmit, cone: &ConeSurface) -> Ref {
 /// Emit an analytic or NURBS 3D curve carrier.
 ///
 /// A placed carrier is written in its own placed record when
-/// [`placement::placed_curve`] can place it, and otherwise as `CURVE_REPLICA`
-/// records over its basis.
+/// [`SolvedCurveGeometry::flattened`] can place it, and otherwise as
+/// `CURVE_REPLICA` records over its basis.
 pub(crate) fn curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
-    let (placements, basis) = placed_curve(g);
-    if !placements.is_empty() {
-        if let Some(placed) = placement::composed(&placements)
-            .and_then(|transform| placement::placed_curve(transform, basis))
-        {
-            return basis_curve(e, &placed);
-        }
+    if let Some(flattened) = g.flattened() {
+        return basis_curve(e, &flattened);
     }
-    let reference = basis_curve(e, basis)?;
-    emit_replicas(e, reference, &placements, "CURVE_REPLICA")
+    let reference = basis_curve(e, g.unplaced())?;
+    emit_replicas(e, reference, g.placements(), "CURVE_REPLICA")
 }
 
-/// Emit the basis carrier under a chain of affine placements.
+/// Emit a curve carrier that is not placed.
 fn basis_curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
     Some(match g {
         SolvedCurveGeometry::Line(line_curve) => {
