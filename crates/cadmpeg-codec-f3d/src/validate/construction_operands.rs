@@ -466,6 +466,12 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 {
                     group.role() == DesignOperandRole::BODIES_A && group.extrude_role().is_none()
                 }
+                None if design::is_solid_primitive(&scope.kind()) => {
+                    matches!(
+                        group.role(),
+                        DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+                    ) && group.extrude_role().is_none()
+                }
                 None if scope.kind()
                     == crate::records::feature::scope::DesignFeatureKind::SurfaceStitch =>
                 {

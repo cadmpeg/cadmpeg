@@ -113,7 +113,7 @@ pub(super) fn exact_solid_primitive(
             }
         }
         "CylinderPrimitive" => {
-            if let Some(prologue) = cylinder_prologue {
+            if let Some(prologue) = &cylinder_prologue {
                 (prologue.operation, prologue.operation_offset, None)
             } else if let Some(operation_offset) =
                 exact_named_solid_primitive_operation(bytes, start)
@@ -400,10 +400,8 @@ fn exact_marked_reference_box_prologue(
     let members_end = [count, BOX_MEMBERS]
         .into_iter()
         .find(|end| names_box_members(*end) == Some(true))?;
-    let transform = rigid_transform_at(bytes, prefix_at(marked_box::MATRIX)?)?;
-    if !right_handed(&transform) {
-        return None;
-    }
+    let transform = rigid_transform_at(bytes, prefix_at(marked_box::MATRIX)?)
+        .filter(SketchPlacementMatrix::is_right_handed)?;
     let operation_offset = prefix_at(marked_box::OPERATION)?;
     Some(ExactBoxPrologue {
         operation: extrude_operation_at(bytes, operation_offset)?,
@@ -477,10 +475,8 @@ fn exact_typed_reference_box_prologue(
     {
         return None;
     }
-    let transform = rigid_transform_at(bytes, at(typed_box::MATRIX)?)?;
-    if !right_handed(&transform) {
-        return None;
-    }
+    let transform = rigid_transform_at(bytes, at(typed_box::MATRIX)?)
+        .filter(SketchPlacementMatrix::is_right_handed)?;
     Some(ExactBoxPrologue {
         operation,
         operation_offset,
@@ -508,24 +504,6 @@ fn is_null_guid_utf16(bytes: &[u8], count_at: usize) -> bool {
         .encode_utf16()
         .zip(text.chunks_exact(2))
         .all(|(unit, stored)| stored == unit.to_le_bytes())
-}
-
-/// Whether the first three columns of a rigid frame form a right-handed basis.
-fn right_handed(transform: &SketchPlacementMatrix) -> bool {
-    let column = |index: usize| {
-        [
-            transform[0][index],
-            transform[1][index],
-            transform[2][index],
-        ]
-    };
-    let (x, y, z) = (column(0), column(1), column(2));
-    let cross = [
-        x[1] * y[2] - x[2] * y[1],
-        x[2] * y[0] - x[0] * y[2],
-        x[0] * y[1] - x[1] * y[0],
-    ];
-    cross[0] * z[0] + cross[1] * z[1] + cross[2] * z[2] > 0.0
 }
 
 fn exact_shifted_cylinder_primitive_prologue(

@@ -196,7 +196,8 @@ fn rim(v: f64, toward_plus_u: bool) -> Piece {
         [0.0, radius, 0.0],
         0.0,
         TAU,
-    );
+    )
+    .expect("arc");
     let ends = [[0.0, v], [TAU, v]];
     let pcurve = if toward_plus_u {
         polyline(ends.to_vec())

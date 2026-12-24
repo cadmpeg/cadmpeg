@@ -2,6 +2,7 @@
 
 use super::super::operand::{Links, ReadProfile};
 use super::super::{preceding_profile_feature_dependencies, ProfileFeatureOrder};
+use crate::design::names::Names;
 use crate::native::{
     LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord,
     RetainedXml,
@@ -141,6 +142,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
     let (ordinals, _) = super::super::feature_ordinals(
         &objects,
         &properties_by_owner,
+        &Names::new(&objects, &properties),
         &HashMap::new(),
         &HashSet::new(),
     )

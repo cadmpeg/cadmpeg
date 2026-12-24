@@ -131,8 +131,7 @@ fn each_output_of_an_archive_holds_the_records_its_definition_reaches() {
                 ..Default::default()
             },
             &mut Vec::new(),
-        )
-        .unwrap();
+        );
         let unscoped = parameters
             .iter()
             .filter(|parameter| parameter.record.contains("parameters.f3d@"))

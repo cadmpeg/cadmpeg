@@ -5,7 +5,7 @@ use super::{
     SurfaceOffsetCurveConstruction, ThreeSurfaceIntersectionCurvePayload,
 };
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use crate::geometry::legacy_cache::CacheContract;
+use crate::geometry::legacy_cache::{CacheContract, LegacyCache};
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use crate::geometry::procedural_curves::{
     DeformableCurveData, DeformableCurveSource, DirectedParameterRange, ProceduralCurveDefinition,
@@ -46,6 +46,22 @@ fn spatial_offset_keeps_its_admitted_unit_reference_direction() {
     .is_err());
 }
 
+#[test]
+fn a_spatial_offset_states_the_tolerance_of_its_solved_cache() {
+    let source = CurveId::mint("synthetic:test:curve#spatial-offset").unwrap();
+    let mut definition = ProceduralCurveDefinition::SpatialOffset(
+        SpatialOffsetCurveConstruction::try_new(source, 2.0, Vector3::new(0.0, 0.0, 1.0), None)
+            .unwrap(),
+    );
+    assert_eq!(definition.legacy_cache(), None);
+    let cache = LegacyCache::try_new(2.5e-6).unwrap();
+    definition.set_legacy_cache(cache).unwrap();
+    let wire = json::to_value(&definition).unwrap();
+    let read = json::from_value::<ProceduralCurveDefinition>(wire).unwrap();
+    assert_eq!(read, definition);
+    assert_eq!(read.legacy_cache(), Some(cache));
+}
+
 fn context(range: [f64; 2]) -> IntcurveSupportContext {
     IntcurveSupportContext::try_new(
         std::array::from_fn(|_| IntcurveSupportSide {
@@ -67,6 +83,7 @@ fn silhouette_unit_light_direction_keeps_the_raw_construction_and_wire() {
         SilhouetteKind::Standard {},
         cast_surface.clone(),
         light,
+        None,
     )
     .unwrap();
     let typed = SilhouetteCurveConstruction::from_unit_direction(
@@ -74,6 +91,7 @@ fn silhouette_unit_light_direction_keeps_the_raw_construction_and_wire() {
         SilhouetteKind::Standard {},
         cast_surface,
         UnitVector3::Z_AXIS,
+        None,
     );
     assert_eq!(raw, typed);
     assert_eq!(json::to_vec(&raw).unwrap(), json::to_vec(&typed).unwrap());
@@ -90,14 +108,23 @@ fn third_ranged_pcurve_requires_a_nonzero_context_interval() {
             ranged.then(|| DirectedParameterRange::new([2.0, -1.0]).unwrap()),
         )),
     };
-    assert!(
-        ThreeSurfaceIntersectionCurvePayload::try_new(context([1.0, 1.0]), 0, third(false)).is_ok()
-    );
-    assert!(
-        ThreeSurfaceIntersectionCurvePayload::try_new(context([1.0, 1.0]), 0, third(true)).is_err()
-    );
+    assert!(ThreeSurfaceIntersectionCurvePayload::try_new(
+        context([1.0, 1.0]),
+        0,
+        third(false),
+        None
+    )
+    .is_ok());
+    assert!(ThreeSurfaceIntersectionCurvePayload::try_new(
+        context([1.0, 1.0]),
+        0,
+        third(true),
+        None
+    )
+    .is_err());
     let valid = ProceduralCurveDefinition::ThreeSurfaceIntersection(
-        ThreeSurfaceIntersectionCurvePayload::try_new(context([0.0, 1.0]), 0, third(true)).unwrap(),
+        ThreeSurfaceIntersectionCurvePayload::try_new(context([0.0, 1.0]), 0, third(true), None)
+            .unwrap(),
     );
     let mut wire = json::to_value(&valid).unwrap();
     assert_eq!(
@@ -120,6 +147,7 @@ fn projection_payload_admits_finite_ordered_source_intervals() {
                 parameter_range: range,
                 role: ProjectionRole::Surf1,
             },
+            None,
         )
     };
     let valid = ProceduralCurveDefinition::Projection(projection([1.0, 1.0]).unwrap());

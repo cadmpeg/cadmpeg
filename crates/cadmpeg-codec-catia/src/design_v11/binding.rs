@@ -67,10 +67,10 @@ fn fields(
                 .transpose()?;
             thin(&mut extrude.output, operands);
             if let Some(ends) = &operands.ends {
-                extrude.span = Some(Span::Between {
-                    start: Box::new(limit(&ends.start, reach)?),
-                    end: Box::new(limit(&ends.end, reach)?),
-                });
+                extrude.span = Some(Span::between(
+                    limit(&ends.start, reach)?,
+                    limit(&ends.end, reach)?,
+                ));
             }
         }
         FeatureOperation::Revolve(revolve) => {

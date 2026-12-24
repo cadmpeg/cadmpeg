@@ -802,7 +802,7 @@ fn source_less_pad_uses_live_arithmetic_without_a_geometry_or_parameter_cache() 
 }
 
 #[test]
-fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_caches() {
+fn arithmetic_rejects_domain_errors_and_incompatible_quantities_despite_caches() {
     let mut ir = authored_design(false);
     for (text, reason) in [
         ("$0 / 0", "division by zero"),
@@ -812,7 +812,47 @@ fn arithmetic_rejects_domain_errors_cycles_and_incompatible_quantities_despite_c
         ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
         expect_bodies_without_history(&ir, reason);
     }
-    ir.design.parameters[1].definition = formula("$0 * 2", &[&ir.design.parameters[0].id]);
+}
+
+/// A spreadsheet cannot hold a cycle. The first parameter of it that has a
+/// stored value is written as that value, and a cycle with no stored value
+/// refuses the history.
+#[test]
+fn a_parameter_that_closes_a_cycle_is_written_as_its_stored_value() {
+    let mut ir = authored_design(false);
+    let ids = [0, 1].map(|index: usize| ir.design.parameters[index].id.clone());
+    ir.design.parameters[0].definition = formula("$0 + 1[mm]", &[&ids[1]]);
+    ir.design.parameters[1].definition = formula("$0 * 2", &[&ids[0]]);
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("parametric FCStd plan");
+    let broken = losses_of(plan.report(), "dependency.cycle-broken");
+    let first = ids.iter().min().unwrap();
+    assert!(
+        matches!(broken.as_slice(), [message] if message.contains(first.as_str())),
+        "{broken:?}"
+    );
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    check_native_redecode(&encoded(&ir));
+    for parameter in &mut ir.design.parameters {
+        if parameter.id == *first {
+            parameter.value = None;
+        }
+    }
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&ir, None))
+        .expect("parametric FCStd plan");
+    let broken = losses_of(plan.report(), "dependency.cycle-broken");
+    let other = ids.iter().max().unwrap();
+    assert!(
+        matches!(broken.as_slice(), [message] if message.contains(other.as_str())),
+        "{broken:?}"
+    );
+    assert!(losses_of(plan.report(), "writer.history-omitted").is_empty());
+    check_native_redecode(&encoded(&ir));
+    for parameter in &mut ir.design.parameters {
+        parameter.value = None;
+    }
     expect_bodies_without_history(&ir, "cyclic reference");
 }
 

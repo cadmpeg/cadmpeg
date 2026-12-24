@@ -96,7 +96,7 @@ pub(super) fn read_controller<'a>(
 fn states_spindle(graph: &Graph<'_>, bit: &ObjectRecord) -> bool {
     ["ShapeType", "ToolBitID"]
         .iter()
-        .any(|name| graph.property(bit, name).is_some())
+        .any(|name| graph.names.property(bit, name).is_some())
 }
 
 /// The direction in which a bit of 1.1 turns. A probe does not turn.

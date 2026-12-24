@@ -83,6 +83,9 @@ pub(crate) enum FreecadLossCode {
     FeatureNativeKindRetained,
     /// A decoded operation operand cannot be stated in the design layer.
     FeatureOperandNotTransferred,
+    /// A draft takes its pull direction from a sketch line or an edge; it is
+    /// read as a pattern reads its axis, which no file shows for a draft.
+    FeatureAxisLineAssumed,
     /// A `Draft` array does not state its copies as occurrences of its base.
     FeatureArrayCopiesUnstated,
     /// The numbers of a `Draft` array do not state the layout of its copies.
@@ -98,6 +101,12 @@ pub(crate) enum FreecadLossCode {
     /// A wall of the `SheetMetal` add-on whose shape is absent or does not
     /// follow from its properties, or whose options have no neutral form.
     FeatureSheetMetalWallNotTransferred,
+    /// A corner relief of the `SheetMetal` add-on whose shape is absent or does
+    /// not follow from its properties, or whose options have no neutral form.
+    FeatureSheetMetalCornerReliefNotTransferred,
+    /// A flat pattern of the `SheetMetal` add-on whose shape is absent or does
+    /// not follow from its properties, or whose options have no neutral form.
+    FeatureSheetMetalFlatPatternNotTransferred,
     /// A removal feature starts from an empty body.
     FeatureRemovalWithoutBase,
     /// A primitive has no admitted local-to-model frame.
@@ -112,6 +121,10 @@ pub(crate) enum FreecadLossCode {
     /// another document or is not decoded, so the form `FreeCAD` solves the
     /// joint in is unknown; the joint keeps the distance as a native option.
     FeatureJointDistanceUnresolved,
+    /// An assembly `Distance` joint names an element whose shape is in
+    /// another document or is not decoded; the joint has the one form that
+    /// the element types allow at the saved positions.
+    FeatureJointDistanceFormAssumed,
     /// An assembly `Distance` joint states a negative separation of two
     /// points, which `FreeCAD`'s solver cannot satisfy; the joint keeps the
     /// distance as a native option.
@@ -278,11 +291,13 @@ impl FreecadLossCode {
             Self::FeatureLinkPlacementUnresolved => "feature.link-placement-unresolved",
             Self::FeatureJointUnresolved => "feature.joint-unresolved",
             Self::FeatureJointDistanceUnresolved => "feature.joint-distance-unresolved",
+            Self::FeatureJointDistanceFormAssumed => "feature.joint-distance-form-assumed",
             Self::FeatureJointDistanceUnsatisfiable => "feature.joint-distance-unsatisfiable",
             Self::FeatureJointValueUnbound => "feature.joint-value-unbound",
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
+            Self::FeatureAxisLineAssumed => "feature.axis-line-assumed",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
             Self::FeatureArrayLayoutUnstated => "feature.array-layout-unstated",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
@@ -290,6 +305,12 @@ impl FreecadLossCode {
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureSheetMetalWallNotTransferred => "feature.sheet-metal-wall-not-transferred",
+            Self::FeatureSheetMetalCornerReliefNotTransferred => {
+                "feature.sheet-metal-corner-relief-not-transferred"
+            }
+            Self::FeatureSheetMetalFlatPatternNotTransferred => {
+                "feature.sheet-metal-flat-pattern-not-transferred"
+            }
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
             Self::ParameterKindUnread => "parameter.kind-unread",
@@ -359,6 +380,8 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureSheetMetalCornerReliefNotTransferred
+            | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::SketchNativeGeometry
@@ -400,10 +423,12 @@ impl FreecadLossCode {
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
+            | Self::FeatureJointDistanceFormAssumed
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
+            | Self::FeatureAxisLineAssumed
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
@@ -473,15 +498,19 @@ impl FreecadLossCode {
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
             | Self::FeatureSheetMetalWallNotTransferred
+            | Self::FeatureSheetMetalCornerReliefNotTransferred
+            | Self::FeatureSheetMetalFlatPatternNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
+            | Self::FeatureJointDistanceFormAssumed
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
+            | Self::FeatureAxisLineAssumed
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
             | Self::FeatureNativeValueOmitted
@@ -610,6 +639,7 @@ mod tests {
                 "feature.cyclic-history",
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
+                "feature.axis-line-assumed",
                 "feature.array-copies-unstated",
                 "feature.array-layout-unstated",
                 "feature.native-value-omitted",
@@ -617,11 +647,14 @@ mod tests {
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.sheet-metal-wall-not-transferred",
+                "feature.sheet-metal-corner-relief-not-transferred",
+                "feature.sheet-metal-flat-pattern-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",
                 "feature.joint-unresolved",
                 "feature.joint-distance-unresolved",
+                "feature.joint-distance-form-assumed",
                 "feature.joint-distance-unsatisfiable",
                 "feature.joint-value-unbound",
                 "feature.joint-flag-unread",

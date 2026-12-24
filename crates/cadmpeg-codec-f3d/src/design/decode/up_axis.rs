@@ -19,6 +19,7 @@ use crate::bytes::{
 };
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
+use crate::layout::asset_settings_v0 as first_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
@@ -220,12 +221,29 @@ fn fixed_offset_pairs(record: &[u8]) -> Option<(Pair, Pair)> {
     stated(pairs).map(|_| pairs)
 }
 
+/// The two pairs of the form of type version 0, when they state an axis. The
+/// unit-system reference of that form directly follows the two zero bytes
+/// after the key.
+fn first_form_pairs(record: &[u8]) -> Option<(Pair, Pair)> {
+    let scale = View::f64s_le_at(record, first_form::SCENE_SCALE)?;
+    (record.get(first_form::ZERO_B..first_form::UNIT_SYSTEM)? == first_form::ZERO_B_VALUE
+        && local_reference_target(record, first_form::UNIT_SYSTEM, false)
+            .is_some_and(|target| target != 0)
+        && same(scale, SCENE_SCALE_VALUE))
+    .then_some(())?;
+    let pairs = (
+        pair_at(record, first_form::FRONT_A)?,
+        pair_at(record, first_form::FRONT_B)?,
+    );
+    stated(pairs).map(|_| pairs)
+}
+
 /// The two stored pairs of the record whose header starts at `at`, when the
 /// record holds the `AssetSettings` key and one choice of reference, slot,
 /// and separator forms puts the scene scale before the scene radius. The
 /// six-byte separator and the long run belong to the forms without a typed
 /// reference. Where that choice states no axis, the offsets of the 494-byte
-/// form supply two pairs that state one.
+/// form or those of the form of type version 0 supply two pairs that state one.
 fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
     let rest = bytes.get(at..)?;
     let record = rest.get(..RECORD_WINDOW).unwrap_or(rest);
@@ -269,6 +287,7 @@ fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
     closed
         .filter(|pairs| stated(*pairs).is_some())
         .or_else(|| fixed_offset_pairs(record))
+        .or_else(|| first_form_pairs(record))
         .or(closed)
 }
 

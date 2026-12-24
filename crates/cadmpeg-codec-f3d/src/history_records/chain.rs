@@ -582,7 +582,20 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
         if self.is_empty() {
             return Ok(());
         }
-        self.apply_inner(family, trusted_sorted)
+        if !ordered_keys(&self.set)
+            || !strictly_sorted(self.removed.iter().copied())
+            || (!trusted_sorted && !ordered_keys(family.as_slice()))
+        {
+            return Err(AsmTransitionError::UnsortedFamily);
+        }
+        replace_key_runs_shared(
+            family,
+            R::key,
+            self.set
+                .chunk_by(|left, right| left.key() == right.key())
+                .map(|rows| (rows[0].key(), rows)),
+            &self.removed,
+        )
     }
 
     fn apply_inner(
@@ -712,16 +725,83 @@ fn replace_key_runs<'a, R: Clone + 'a>(
         family.truncate(write);
         return Ok(());
     }
-    let tail = family.split_off(first);
-    let mut position = 0usize;
+    let mut tail = family.split_off(first).into_iter();
+    let mut position = first;
     for (run, rows) in resized {
-        let rel_start = run.start - first;
-        let rel_end = run.end - first;
-        family.extend_from_slice(&tail[position..rel_start]);
+        let keep = run.start - position;
+        if keep > 0 {
+            family.extend(tail.by_ref().take(keep));
+        }
         family.extend_from_slice(rows);
-        position = rel_end;
+        let drop_count = run.end - run.start;
+        for _ in 0..drop_count {
+            drop(tail.next());
+        }
+        position = run.end;
     }
-    family.extend_from_slice(&tail[position..]);
+    family.extend(tail);
+    Ok(())
+}
+
+/// Apply sorted key-run replacements to a [`SharedVec`]. When uniquely owned,
+/// mutates in place; when shared, builds the replacement vector in one pass
+/// instead of cloning the old buffer before mutating it.
+fn replace_key_runs_shared<'a, R: Clone + 'a>(
+    family: &mut crate::history_records::SharedVec<R>,
+    key: impl Fn(&R) -> i64,
+    set: impl IntoIterator<Item = (i64, &'a [R])>,
+    removed: &[i64],
+) -> Result<(), AsmTransitionError> {
+    if let Some(vec) = family.get_mut_unique() {
+        return replace_key_runs(vec, key, set, removed);
+    }
+    let source = family.as_slice();
+    let mut cursor = 0;
+    let mut set = set.into_iter().peekable();
+    let mut removed = removed.iter().copied().peekable();
+    let mut edits = Vec::new();
+    let mut out_len = source.len();
+    loop {
+        let next_removed = removed.peek().copied();
+        let (target, rows, remove) = match set.peek() {
+            Some(&(target, rows)) if next_removed.is_none_or(|removed| target <= removed) => {
+                set.next();
+                (target, rows, next_removed == Some(target))
+            }
+            _ => match next_removed {
+                Some(target) => (target, &[][..], true),
+                None => break,
+            },
+        };
+        if remove {
+            removed.next();
+        }
+        let start = cursor + gallop_partition_point(&source[cursor..], |row| key(row) < target);
+        cursor = start;
+        while cursor < source.len() && key(&source[cursor]) == target {
+            cursor += 1;
+        }
+        let run = start..cursor;
+        if remove && run.is_empty() {
+            return Err(AsmTransitionError::RemovedRowAbsent);
+        }
+        out_len = out_len
+            .checked_sub(run.len())
+            .and_then(|len| len.checked_add(rows.len()))
+            .ok_or(AsmTransitionError::Allocation)?;
+        edits.push((run, rows));
+    }
+    let mut next = Vec::new();
+    next.try_reserve_exact(out_len)
+        .map_err(|_| AsmTransitionError::Allocation)?;
+    let mut position = 0usize;
+    for (run, rows) in edits {
+        next.extend_from_slice(&source[position..run.start]);
+        next.extend_from_slice(rows);
+        position = run.end;
+    }
+    next.extend_from_slice(&source[position..]);
+    family.replace_vec(next);
     Ok(())
 }
 
@@ -1315,6 +1395,73 @@ impl AsmHistoricalTransition {
         self.apply_topology_inner(topology, true, false)
     }
 
+    /// Applies only the membership and row tables read by body-closure walks
+    /// (and, when `include_retained_markers` is set, the additional marker
+    /// tables checked by `AsmHistoricalTopology::has_retained_rows`).
+    pub(crate) fn apply_topology_for_body_closures(
+        &self,
+        topology: &mut AsmHistoricalTopology,
+        include_retained_markers: bool,
+    ) -> Result<(), AsmTransitionError> {
+        apply_membership_inner(
+            &self.topology.bodies,
+            &mut topology.bodies,
+            &self.records.updated,
+            true,
+        )?;
+        self.rows
+            .body_regions
+            .apply_inner_shared(&mut topology.body_regions, true)?;
+        self.rows
+            .region_shells
+            .apply_inner_shared(&mut topology.region_shells, true)?;
+        self.rows
+            .shell_faces
+            .apply_inner_shared(&mut topology.shell_faces, true)?;
+        self.rows
+            .shell_wire_edges
+            .apply_inner_shared(&mut topology.shell_wire_edges, true)?;
+        self.rows
+            .shell_free_vertices
+            .apply_inner_shared(&mut topology.shell_free_vertices, true)?;
+        self.rows
+            .face_loops
+            .apply_inner_shared(&mut topology.face_loops, true)?;
+        self.rows
+            .loop_coedges
+            .apply_inner_shared(&mut topology.loop_coedges, true)?;
+        self.rows
+            .coedge_topology
+            .apply_inner_shared(&mut topology.coedge_topology, true)?;
+        self.rows
+            .edge_vertices
+            .apply_inner_shared(&mut topology.edge_vertices, true)?;
+        self.rows
+            .face_surfaces
+            .apply_inner_shared(&mut topology.face_surfaces, true)?;
+        self.rows
+            .vertex_points
+            .apply_inner_shared(&mut topology.vertex_points, true)?;
+        self.rows
+            .edge_curves
+            .apply_inner_shared(&mut topology.edge_curves, true)?;
+        self.rows
+            .coedge_pcurves
+            .apply_inner_shared(&mut topology.coedge_pcurves, true)?;
+        if include_retained_markers {
+            self.rows
+                .surface_planes
+                .apply_inner_shared(&mut topology.surface_planes, true)?;
+            self.rows
+                .surface_cylinders
+                .apply_inner_shared(&mut topology.surface_cylinders, true)?;
+            self.rows
+                .curve_axes
+                .apply_inner_shared(&mut topology.curve_axes, true)?;
+        }
+        Ok(())
+    }
+
     fn apply_envelopes_sorted(
         &self,
         face_envelopes: &mut AsmHistoricalEnvelopeCache,
@@ -1510,7 +1657,7 @@ impl AsmHistoricalTransition {
             {
                 return Err(AsmTransitionError::UnsortedFamily);
             }
-            replace_key_runs(
+            replace_key_runs_shared(
                 &mut topology.persistent_subentity_tags,
                 |tag| tag.entity_ref,
                 tags.set
@@ -2101,7 +2248,7 @@ fn reserve_topology_prefix(
     }
     macro_rules! finish_reserve_shared {
         ($field:ident, $idx:expr) => {
-            if peak[$idx] > start[$idx] {
+            if peak[$idx] > start[$idx] && topology.$field.is_unique() {
                 topology.$field.reserve_total(peak[$idx]);
             }
         };
@@ -3482,6 +3629,8 @@ impl FaceCarrierIndex {
         }
     }
 }
+#[cfg(test)]
+mod compact_tests;
 #[cfg(test)]
 mod slot_repeat_tests;
 #[cfg(test)]

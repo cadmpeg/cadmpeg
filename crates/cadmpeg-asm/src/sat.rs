@@ -22,20 +22,11 @@
 
 use std::borrow::Cow;
 
-use crate::kernel_header::KernelHeader;
+use crate::kernel_header::{KernelFamily, KernelHeader};
 use crate::sab::{Record, Token};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
-
-/// The stream branch, from the terminator line ([`asm.md` §7]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Terminator {
-    /// `End-of-ASM-data`.
-    Asm,
-    /// `End-of-ACIS-data`.
-    Acis,
-}
 
 /// A recovered stream value or extent that could not be interpreted as written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,11 +136,11 @@ impl TextHeader {
 
     /// The branch the save format selects ([`asm.md` §7.3]): ASM save formats
     /// have a major version of 100 or more.
-    pub const fn save_format_branch(&self) -> Terminator {
+    pub const fn save_format_branch(&self) -> KernelFamily {
         if self.save_format_version >= FIRST_ASM_SAVE_FORMAT {
-            Terminator::Asm
+            KernelFamily::Asm
         } else {
-            Terminator::Acis
+            KernelFamily::Acis
         }
     }
 
@@ -198,7 +189,7 @@ pub struct TextStream {
     pub unread_stream_layout: bool,
     /// The terminator line that closed the stream, or the branch the save
     /// format selects when the input ends without one.
-    pub terminator: Terminator,
+    pub terminator: KernelFamily,
     /// Whether a terminator line closed the stream.
     pub has_terminator_line: bool,
     /// Framing recovery notes for bytes after the last framed record.
@@ -710,17 +701,17 @@ fn record_error_reason(name: &str, description: &'static str) -> String {
 }
 
 /// Read the header and final branch marker without framing entity records.
-pub fn parse_container(bytes: &[u8]) -> Result<(TextHeader, Terminator), StreamFailure> {
+pub fn parse_container(bytes: &[u8]) -> Result<(TextHeader, KernelFamily), StreamFailure> {
     let mut position = 0;
     let header = parse_header(bytes, &mut position)?;
     let tail = bytes.trim_ascii_end();
-    let marker = tail.rsplit(|byte| is_ws(*byte)).next();
-    let branch = match marker {
-        Some(b"End-of-ASM-data") => Terminator::Asm,
-        Some(b"End-of-ACIS-data") => Terminator::Acis,
+    let branch = tail
+        .rsplit(|byte| is_ws(*byte))
+        .next()
+        .and_then(|marker| std::str::from_utf8(marker).ok())
+        .and_then(KernelFamily::of_end_record)
         // Full parsing reports the missing terminator line.
-        _ => header.save_format_branch(),
-    };
+        .unwrap_or_else(|| header.save_format_branch());
     Ok((header, branch))
 }
 
@@ -728,13 +719,6 @@ fn is_sequence_number(field: &str) -> bool {
     field
         .strip_prefix('-')
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-}
-
-const fn terminator_name(branch: Terminator) -> &'static str {
-    match branch {
-        Terminator::Asm => "ASM",
-        Terminator::Acis => "ACIS",
-    }
 }
 
 /// Parse a text stream into its header and typed record table. Records end at
@@ -862,19 +846,12 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             };
             name = record_name.into_owned();
         }
-        match name.as_str() {
-            "End-of-ASM-data" | "End-of-ACIS-data" => {
-                terminator = Some(if name == "End-of-ASM-data" {
-                    Terminator::Asm
-                } else {
-                    Terminator::Acis
-                });
-                if segments::next_header(bytes, reader.pos, true).is_some() {
-                    continue 'stream;
-                }
-                break 'stream;
+        if let Some(family) = KernelFamily::of_end_record(&name) {
+            terminator = Some(family);
+            if segments::next_header(bytes, reader.pos, true).is_some() {
+                continue 'stream;
             }
-            _ => {}
+            break 'stream;
         }
         // Payload fields until the `#` terminator.
         prims.clear();
@@ -990,7 +967,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                                 "input ends inside record `{name}` before its `#` terminator; \
                              the incomplete record is not read, and the stream is read on \
                              the {} branch its save format selects",
-                                terminator_name(branch)
+                                branch.name()
                             ),
                         );
                         unread = Some(start..bytes.len());
@@ -1003,7 +980,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                         format_args!(
                             "input ends without an End-of-ASM-data or End-of-ACIS-data line; \
                          the stream is read on the {} branch its save format selects",
-                            terminator_name(branch)
+                            branch.name()
                         ),
                     ),
                 }
@@ -2352,7 +2329,7 @@ mod tests {
     }
 
     use super::{
-        bs_curve_block, bs_surface_block, BsKind, Cur, Prim, Terminator, TextStream, TypeFailure,
+        bs_curve_block, bs_surface_block, BsKind, Cur, KernelFamily, Prim, TextStream, TypeFailure,
     };
     use crate::sab::Token;
     use crate::stream_error::{StreamError, StreamFailure};
@@ -2470,7 +2447,7 @@ mod tests {
     #[test]
     fn both_dialect_headers_parse_and_record_their_terminator() {
         let asm = parse(&asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n")).expect("asm stream");
-        assert_eq!(asm.terminator, Terminator::Asm);
+        assert_eq!(asm.terminator, KernelFamily::Asm);
         assert_eq!(asm.header.save_format_version, 23200);
         assert_eq!(asm.header.entity_count, 2);
         assert_eq!(asm.header.flags, 2);
@@ -2504,7 +2481,7 @@ mod tests {
                     Jul 17 14:48:06 2026 \n25.4 1e-06 1.0e-10 \nbody $-1 -1 $-1 $-1 $-1 $-1 \
                     #\nEnd-of-ACIS-data \n";
         let acis = parse(text.as_bytes()).expect("acis stream");
-        assert_eq!(acis.terminator, Terminator::Acis);
+        assert_eq!(acis.terminator, KernelFamily::Acis);
         assert_eq!(acis.header.save_format_version, 700);
         assert!(approx(acis.header.scale().get(), 25.4));
         // No asmheader record: the first record is `body` at index 0.
@@ -2520,11 +2497,9 @@ mod tests {
         .unwrap();
         assert_eq!(stream.records[0].ref_at(0), Some(4_294_967_296));
         let header = kernel_header(&stream.header);
-        for family in [
-            crate::dialect::KernelHeaderRef::TextAsm(&header),
-            crate::dialect::KernelHeaderRef::TextAcis(&header),
-        ] {
-            let classified = crate::dialect::classify(family);
+        for family in [KernelFamily::Asm, KernelFamily::Acis] {
+            let classified =
+                crate::dialect::classify(crate::dialect::KernelHeaderRef::Text(family, &header));
             assert!(!classified
                 .declared()
                 .contains_key(crate::dialect::DECLARED_REFERENCE_WIDTH));
@@ -2650,7 +2625,7 @@ mod tests {
         let incomplete = asm.len() - b"body $-1 -1 ".len();
         let stream = parse(&asm).expect("complete records survive truncation");
         assert_eq!(stream.records.len(), 1);
-        assert_eq!(stream.terminator, Terminator::Asm);
+        assert_eq!(stream.terminator, KernelFamily::Asm);
         assert!(!stream.has_terminator_line);
         assert_eq!(stream.unread, Some(incomplete..asm.len()));
         assert_eq!(stream.framing.len(), 1);
@@ -2660,7 +2635,7 @@ mod tests {
         let header_only = b"700 0 1 0 \n14 cadmpeg-tests 4 ACIS 0 \n-1 1e-06 1e-10 \n";
         let stream = parse(header_only).expect("a header-only stream frames no records");
         assert!(stream.records.is_empty());
-        assert_eq!(stream.terminator, Terminator::Acis);
+        assert_eq!(stream.terminator, KernelFamily::Acis);
         assert_eq!(stream.unread, None);
         assert_eq!(stream.framing.len(), 1);
         assert_eq!(
@@ -3172,7 +3147,7 @@ mod tests {
                     Fri Jul 17 14:48:06 2026 \n1 1e-06 1.0e-10 \nbody $-1 -1 $-1 $-1 $-1 $-1 #\n";
         let stream = parse(text.as_bytes()).expect("complete records frame");
         assert_eq!(stream.records.len(), 1);
-        assert_eq!(stream.terminator, Terminator::Acis);
+        assert_eq!(stream.terminator, KernelFamily::Acis);
         assert!(!stream.has_terminator_line);
         assert_eq!(stream.unread, None);
         assert_eq!(stream.framing.len(), 1);
