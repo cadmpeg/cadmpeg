@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 
 use crate::part21::{Instance, Part21, Value};
+use crate::references::{self, Reference};
 
 /// Millimetres per length unit of the stream.
 pub(crate) const MM_PER_UNIT: f64 = 10.0;
@@ -219,6 +220,10 @@ pub(crate) struct Inclusion {
     pub(crate) path: String,
     /// The GUID of the component document.
     pub(crate) document_id: Option<String>,
+    /// The reference to the component file, where it reads whole.
+    pub(crate) reference: Option<Reference>,
+    /// The attributes of the reference that no record carries.
+    pub(crate) reference_unmapped: Vec<usize>,
     pub(crate) placement: Option<Placement>,
     /// Whether the occurrence is anchored.
     pub(crate) anchored: bool,
@@ -509,6 +514,8 @@ fn inclusion(part: &Part21, record: &Instance) -> Option<Inclusion> {
             .and_then(Value::as_str)
             .filter(|guid| !guid.is_empty())
             .map(str::to_owned),
+        reference: reference.and_then(references::stated),
+        reference_unmapped: reference.map(references::unmapped).unwrap_or_default(),
         placement: record
             .arg(5)
             .and_then(Value::as_ref)

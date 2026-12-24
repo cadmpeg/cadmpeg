@@ -1047,7 +1047,94 @@ fn the_unavailable_reason_names_the_attempts() {
         "{}",
         losses[0]
     );
-    assert_eq!(files.asked.borrow().len(), 4);
+    // The missing document, by which a renamed file can be found.
+    assert!(losses[0].contains(BOX_GUID), "{}", losses[0]);
+    assert_eq!(files.asked.borrow().len(), 6);
+}
+
+#[test]
+fn a_file_of_the_name_that_is_another_document_does_not_hide_the_one_after_it() {
+    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    let files = Beside::with(vec![
+        ("asm_box.AD_PRT".to_owned(), ASM_CYLINDER.to_vec()),
+        ("asm_box.AD_ASM".to_owned(), SUB3.to_vec()),
+        ("asm_box.ad_prt".to_owned(), ASM_BOX.to_vec()),
+    ]);
+    let result = decode_synth(&synth, &files);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberDocumentMismatch),
+        0
+    );
+    assert!(matches!(
+        super::assembly::definition(result.ir(), named(result.ir(), "asm_box<1>")).storage,
+        cadmpeg_ir::products::Storage::File { .. }
+    ));
+    // Without it, the report names the first file that is another document.
+    let files = Beside::with(vec![("asm_box.AD_PRT".to_owned(), ASM_CYLINDER.to_vec())]);
+    let losses = losses_of(
+        &decode_synth(&synth, &files),
+        AlibreLossCode::AssemblyMemberDocumentMismatch,
+    );
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].contains("asm_box.AD_PRT") && losses[0].contains(BOX_GUID),
+        "{}",
+        losses[0]
+    );
+}
+
+#[test]
+fn the_kind_that_a_reference_states_picks_the_first_file_to_open() {
+    let mut files = with_sub3();
+    files
+        .files
+        .push(("sub3.AD_PRT".to_owned(), ASM_BOX.to_vec()));
+    let result = decode_with(super::assembly::TOP_FLEX, &files);
+    assert_eq!(files.asked.borrow()[0], "sub3.AD_ASM");
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::AssemblyMemberDocumentMismatch),
+        0
+    );
+}
+
+#[test]
+fn a_file_of_other_integers_than_its_reference_is_placed_and_reported_once() {
+    // The synthetic references state a part, and `sub3` is an assembly.
+    let guid = super::mate_operands::document(SUB3);
+    let synth = Synth::new(vec![Inc::new("a/sub3", &guid), Inc::new("a/sub3", &guid)]);
+    let result = decode_synth(&synth, &with_sub3());
+    let found = losses_of(&result, AlibreLossCode::AssemblyReferenceMismatch)
+        .into_iter()
+        .filter(|loss| loss.starts_with("component sub3"))
+        .collect::<Vec<_>>();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("references the integers 1 and 1, and the file states 2 and 1"),
+        "{}",
+        found[0]
+    );
+    let ir = result.ir();
+    assert_eq!(
+        named(ir, "sub3<1>").prototype,
+        named(ir, "sub3<2>").prototype
+    );
+}
+
+#[test]
+fn a_constituents_stream_that_names_other_components_is_reported() {
+    // The container is that of `asm_two`, which places a box and a cylinder.
+    let synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    let losses = losses_of(
+        &decode_synth(&synth, &Beside::parts()),
+        AlibreLossCode::AssemblyReferenceMismatch,
+    );
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(
+        losses[0].contains("it holds 2 record(s) that no inclusion references")
+            && losses[0].contains("it lacks 1 reference(s) of the inclusions: asm_box"),
+        "{}",
+        losses[0]
+    );
 }
 
 #[test]

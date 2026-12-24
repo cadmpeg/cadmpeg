@@ -51,13 +51,16 @@ use crate::assembly::{
     DEFAULT_UNITS,
 };
 use crate::configurations;
-use crate::container::{AlibreContainer, DocumentKind, STEP_STREAM};
+use crate::container::{
+    AlibreContainer, DocumentKind, CONSTITUENTS_STREAM, STEP_STREAM, VERSION_STREAM,
+};
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
 use crate::merge::{merge_component, scoped_datums};
 use crate::nested::{answered, Below, Facts, Members, Reached};
 use crate::operands::{self, Elements};
 use crate::part21;
+use crate::references::{self, extensions, Reference, EXTENSIONS};
 
 /// Deepest nesting of subassemblies that one expansion reads. A subassembly
 /// below it stays an external definition.
@@ -73,8 +76,6 @@ const MAX_UNREAD_NAMES: usize = 16;
 /// Most examples that one aggregated loss lists by inclusion.
 // resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 16;
-/// Extensions of the component files, in the order the decode tries them.
-const EXTENSIONS: [&str; 4] = ["AD_PRT", "AD_ASM", "ad_prt", "ad_asm"];
 /// Tolerance of the checks that a placement is a rigid motion: the length of
 /// each axis, the angle between two axes, and the stored third axis.
 const RIGID_TOLERANCE: f64 = 1e-6;
@@ -260,7 +261,21 @@ fn decode_assembly_with_facts<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    losses.extend(container.undecoded_assembly_streams_loss(ctx));
+    let constituents = match container.stream(ctx, CONSTITUENTS_STREAM) {
+        Ok(stream) => references::constituents(stream),
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => None,
+    };
+    let own = own_reference(ctx, container)?;
+    losses.extend(
+        container.undecoded_assembly_streams_loss(
+            ctx,
+            constituents
+                .as_deref()
+                .is_some_and(|records| references::repeats(records, own.as_ref())),
+        ),
+    );
+    losses.extend(reference_losses(&model, constituents.as_deref()));
     losses.extend(model_losses(&model));
     let mut build = Build {
         ir,
@@ -465,6 +480,55 @@ fn more(total: usize) -> String {
     } else {
         String::new()
     }
+}
+
+/// The reference that the `VERSION` stream of a file states for the file.
+fn own_reference<'a>(
+    ctx: &DecodeContext<'a>,
+    container: &AlibreContainer<'a>,
+) -> Result<Option<references::Record>, CodecError> {
+    match container.stream(ctx, VERSION_STREAM) {
+        Ok(stream) => Ok(references::version(stream)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The losses of the references of the inclusions: their difference from the
+/// `CONSTITUENTS` records, and the attributes that the decode does not map.
+fn reference_losses(
+    model: &Assembly,
+    constituents: Option<&[references::Record]>,
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    let stated = model
+        .inclusions
+        .iter()
+        .filter_map(|inclusion| inclusion.reference.as_ref());
+    if let Some(difference) =
+        constituents.and_then(|records| references::difference(records, stated))
+    {
+        losses.push(AlibreLossCode::AssemblyReferenceMismatch.note(format!(
+            "the CONSTITUENTS stream differs from the references of the inclusions, which the decode follows: {difference}"
+        )));
+    }
+    let odd = model
+        .inclusions
+        .iter()
+        .filter(|inclusion| !inclusion.reference_unmapped.is_empty())
+        .collect::<Vec<_>>();
+    if let Some(first) = odd.first() {
+        let ids = odd.iter().map(|inclusion| inclusion.id).collect::<Vec<_>>();
+        losses.push(AlibreLossCode::AssemblyReferenceMismatch.note(format!(
+            "the reference of {} inclusion(s) states attributes that the decode does not map: {}; \
+             that of inclusion #{} states attributes {:?}",
+            odd.len(),
+            numbers(&ids),
+            first.id,
+            first.reference_unmapped
+        )));
+    }
+    losses
 }
 
 /// The inclusion numbers of an aggregated loss, up to the cap.
@@ -690,22 +754,6 @@ fn informative(reasons: &[String]) -> String {
     }
 }
 
-fn open_component<'a>(
-    ctx: &DecodeContext<'a>,
-    anchor: Option<&str>,
-    stem: &str,
-) -> Result<Result<Opened<'a>, String>, CodecError> {
-    let mut reasons = Vec::new();
-    for extension in EXTENSIONS {
-        let name = format!("{stem}.{extension}");
-        match ctx.open_companion(anchor, &name)? {
-            CompanionLoad::Loaded { id, view } => return Ok(Ok(Opened { id, name, view })),
-            CompanionLoad::Unavailable(why) => reasons.push(why),
-        }
-    }
-    Ok(Err(informative(&reasons)))
-}
-
 /// The key of a component in the build: its file stem and document GUID.
 fn definition_key(file: &str, inclusion: &Inclusion) -> (String, String) {
     (
@@ -865,64 +913,94 @@ fn load<'a>(
             return Ok(Loaded::Absent);
         }
     };
-    let opened = match open_component(ctx, anchor, name)? {
-        Ok(opened) => opened,
-        Err(reason) => {
-            losses.push(
-                AlibreLossCode::AssemblyMemberUnavailable
-                    .note(format!("component {name} is not available: {reason}")),
-            );
+    let mut reasons = Vec::new();
+    // The first file of the name that is another document.
+    let mut other = None;
+    for extension in extensions(inclusion.reference.as_ref().map(Reference::kind)) {
+        let file_name = format!("{name}.{extension}");
+        let opened = match ctx.open_companion(anchor, &file_name)? {
+            CompanionLoad::Loaded { id, view } => Opened {
+                id,
+                name: file_name,
+                view,
+            },
+            CompanionLoad::Unavailable(why) => {
+                reasons.push(why);
+                continue;
+            }
+        };
+        let is_root = expansion
+            .root
+            .as_ref()
+            .is_some_and(|root| *root == Sha256Digest::digest(opened.view.window()));
+        if is_root || expansion.stack.contains(&opened.id) {
+            if other.is_some() {
+                continue;
+            }
+            losses.push(AlibreLossCode::AssemblyMemberCycle.note(format!(
+                "component {name} is a file that is already being decoded; the occurrence stays external"
+            )));
             return Ok(Loaded::Absent);
         }
-    };
-    let is_root = expansion
-        .root
-        .as_ref()
-        .is_some_and(|root| *root == Sha256Digest::digest(opened.view.window()));
-    if is_root || expansion.stack.contains(&opened.id) {
-        losses.push(AlibreLossCode::AssemblyMemberCycle.note(format!(
-            "component {name} is a file that is already being decoded; the occurrence stays external"
-        )));
-        return Ok(Loaded::Absent);
-    }
-    let _depth = ctx.enter_nested("decode Alibre component")?;
-    expansion.stack.push(opened.id.clone());
-    expansion.below = None;
-    let result = decode_file(
-        ctx,
-        token,
-        opened.view,
-        &opened.id,
-        inclusion.document_id.as_deref(),
-        expansion,
-        wants_datums,
-    );
-    expansion.stack.pop();
-    match result {
-        Ok(FileDecode::Decoded(decoded, facts)) => Ok(Loaded::Decoded {
-            opened,
-            decoded,
-            facts,
-            below: expansion.below.take().unwrap_or_default(),
-        }),
-        Ok(FileDecode::OtherDocument(actual)) => {
-            losses.push(AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
-                "the file {} beside the assembly is the document {actual}, and the inclusion references the document {}; \
-                 the occurrence stays external",
-                opened.name,
-                inclusion.document_id.as_deref().unwrap_or_default()
-            )));
-            Ok(Loaded::Absent)
-        }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => {
-            losses.push(
-                AlibreLossCode::AssemblyMemberUndecoded
-                    .note(format!("component {name} does not decode: {error}")),
-            );
-            Ok(Loaded::Absent)
+        let _depth = ctx.enter_nested("decode Alibre component")?;
+        expansion.stack.push(opened.id.clone());
+        expansion.below = None;
+        let result = decode_file(
+            ctx,
+            token,
+            opened.view,
+            &opened.id,
+            inclusion.document_id.as_deref(),
+            expansion,
+            wants_datums,
+        );
+        expansion.stack.pop();
+        match result {
+            Ok(FileDecode::Decoded(decoded, facts)) => {
+                let differs = inclusion
+                    .reference
+                    .as_ref()
+                    .zip(facts.reference.as_ref())
+                    .and_then(|(reference, own)| reference.differs(own));
+                if let Some(differs) = differs {
+                    losses.push(AlibreLossCode::AssemblyReferenceMismatch.note(format!(
+                        "component {name}: {differs}; the occurrence places the file as it is"
+                    )));
+                }
+                return Ok(Loaded::Decoded {
+                    opened,
+                    decoded,
+                    facts,
+                    below: expansion.below.take().unwrap_or_default(),
+                });
+            }
+            Ok(FileDecode::OtherDocument(actual)) => {
+                if other.is_none() {
+                    other = Some((opened.name, actual));
+                }
+            }
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => {
+                losses.push(
+                    AlibreLossCode::AssemblyMemberUndecoded
+                        .note(format!("component {name} does not decode: {error}")),
+                );
+                return Ok(Loaded::Absent);
+            }
         }
     }
+    let wanted = inclusion.document_id.as_deref().unwrap_or("of no GUID");
+    losses.push(match other {
+        Some((file_name, actual)) => AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
+            "the file {file_name} beside the assembly is the document {actual}, and the inclusion references the document {wanted}; \
+             the occurrence stays external"
+        )),
+        None => AlibreLossCode::AssemblyMemberUnavailable.note(format!(
+            "component {name} is not available: {}; the inclusion references the document {wanted}",
+            informative(&reasons)
+        )),
+    });
+    Ok(Loaded::Absent)
 }
 
 /// What reading one component file gave.
@@ -951,6 +1029,7 @@ fn decode_file<'a>(
     }
     let mut facts = Facts {
         wants_elements: wants_datums,
+        reference: own_reference(ctx, &container)?,
         ..Facts::default()
     };
     let decoded = match container.kind() {

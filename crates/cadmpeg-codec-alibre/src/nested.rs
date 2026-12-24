@@ -18,6 +18,7 @@ use crate::assembly::Member;
 use crate::configurations::Configurations;
 use crate::merge::{scoped, scoped_datums};
 use crate::operands::Elements;
+use crate::references::Record;
 
 /// The component that a member of an assembly names.
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +124,8 @@ pub(crate) struct Facts {
     pub(crate) elements: Elements,
     /// The configurations of the file, where its feature model reads.
     pub(crate) configurations: Option<Configurations>,
+    /// The reference that the `VERSION` stream of the file states.
+    pub(crate) reference: Option<Record>,
 }
 
 #[cfg(test)]

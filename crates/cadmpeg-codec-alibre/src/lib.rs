@@ -36,6 +36,7 @@ mod operands;
 mod parameter_stream;
 mod part21;
 mod radius_law;
+mod references;
 mod selections;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;

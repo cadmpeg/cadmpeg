@@ -146,11 +146,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-10. Component references and document streams of an assembly
 
-**Question.** How are the records of `CONSTITUENTS` framed, and what do the integers after the document GUID mean?
+**Question.** What does the last integer of a component reference mean, and what does a reference state when the component file changes?
 
-**Known.** `alibre.md` §5.3 gives the text of a record. Each record follows a byte `01` and one more byte, and the text repeats the reference, the second time after `:?/`. The two integers after the document GUID are 1 and 1 for a part and 2 and 1 for a subassembly; the `REPOSITORYVERSIONREFERENCE` states them at attributes 6 and 7. `PROP_DATA`, `VERSION`, and the two cache streams of an assembly are not read.
+**Known.** `alibre.md` §5.3 gives the framing and the fields of `CONSTITUENTS`, of `VERSION`, and of a `REPOSITORYVERSIONREFERENCE`. The three agree in all 16 public assemblies. The integer after the document GUID is 1 for a part, 2 for an assembly, and 7 for the sheet-metal part `smp_box.AD_SMP`. The last integer is 1 everywhere, so no file shows whether it is a version. The decoder finds a component by its file name and its document GUID; it reports a file that is missing with the GUID, a file that is another document, and a file whose integers are not those of the reference. `PROP_DATA` and the two cache streams of an assembly are not read.
 
-**Need.** An assembly that places a part from another drive and a part that is a new version of a stored part, with the framing bytes and the integers compared.
+**Need.** An assembly and a component that was saved again after the assembly, to show whether the document GUID or the last integer changes. An assembly that places a part from another drive, and one that places a sheet-metal part. A component that was renamed in Alibre and one that was renamed in the file system, each with the assembly that places it.
 
 ### ALB-11. Assembly configurations
 
