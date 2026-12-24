@@ -306,7 +306,7 @@ fn filters_system_groups_shadows_and_enums_and_emits_neutral_formulas() {
     ];
     let (ir, losses) = run_cluster_project(&classes, &objects);
     assert!(losses.is_empty(), "unexpected losses: {losses:?}");
-    assert_eq!(ir.design.parameters.len(), 5);
+    assert_eq!(ir.design.parameters.len(), 6);
     assert_eq!(neutral_errors(&ir), Vec::<String>::new());
 
     let sm = param_named(&ir, "SmThickness");

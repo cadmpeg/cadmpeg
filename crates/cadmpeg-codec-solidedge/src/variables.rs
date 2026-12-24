@@ -601,8 +601,13 @@ fn parse_jdim_tail(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<(f64, Option
                 return Some((value, None));
             }
         }
-        let floor = end.saturating_sub(JDIM_TAIL_MAX_BACKSCAN).max(16);
-        let mut scan = end.saturating_sub(6);
+        let floor = end
+            .checked_sub(JDIM_TAIL_MAX_BACKSCAN)
+            .unwrap_or(16)
+            .max(16);
+        let Some(mut scan) = end.checked_sub(6) else {
+            continue;
+        };
         while scan >= floor {
             if bytes[scan..scan + 2] == JDIM_MARKER
                 && matches!(bytes[scan + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
@@ -788,7 +793,11 @@ fn read_u32_vec(
     )
     .map_err(|_| format!("entry {ordinal} {label} count overflows"))?;
     *at += 4;
-    if count > MAX_NM_OWNER_REFS || count > bytes.len().saturating_sub(*at) / 4 {
+    let remaining = bytes
+        .len()
+        .checked_sub(*at)
+        .ok_or_else(|| format!("entry {ordinal} {label} offset out of bounds"))?;
+    if count > MAX_NM_OWNER_REFS || count > remaining / 4 {
         return Err(format!(
             "entry {ordinal} {label} count {count} out of bounds"
         ));
