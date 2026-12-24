@@ -123,7 +123,8 @@ pub(super) fn sole(edges: &BTreeSet<i64>) -> Option<i64> {
 pub(super) fn first_operand(references: &[DesignRecipeReference]) -> &[DesignRecipeReference] {
     let counted = reference_lanes(references)
         .first()
-        .map_or(0, |lane| lane.len());
+        .copied()
+        .map_or(0, <[_]>::len);
     let named = references.chunk_by(same_name).next().map_or(0, <[_]>::len);
     &references[..counted.max(named)]
 }
