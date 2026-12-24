@@ -2033,7 +2033,8 @@ fn walked_end(
 }
 
 /// The face vote `vote` with the face that the archive walk read as `list`, where no surface
-/// selection states it.
+/// selection states it. The surface selection of a face of another document names no face of this
+/// part, so that face is always the walked one.
 fn walked_face(
     mut vote: Termination,
     list: Option<&Vec<u32>>,
@@ -2041,7 +2042,7 @@ fn walked_face(
 ) -> Termination {
     if let (
         Termination::Face {
-            selection: None,
+            selection,
             walked,
             identity,
             ..
@@ -2049,6 +2050,9 @@ fn walked_face(
         Some(list),
     ) = (&mut vote, list)
     {
+        if selection.is_some() && foreign.is_none() {
+            return vote;
+        }
         // Each lane writes the reference at an offset of its own; the list is the face's.
         *identity = format!("{foreign:?}:{list:?}");
         *walked = Some(WalkedFace {
