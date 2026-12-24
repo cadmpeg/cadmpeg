@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::picks::{self, Class};
 use super::{body, error, Site};
-use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
 use crate::design::feature::{BooleanField, Driver, Feature, FeatureOperation, OperationFamily};
 use crate::design::ops::assembly::{
@@ -168,29 +167,6 @@ pub(super) fn check_place_set(
     }
 }
 
-/// The degrees of freedom a motion leaves: (rotation, axis) and
-/// (translation, axis). `None` where the motion's meaning is not
-/// established.
-fn free_axes(motion: &JointMotion) -> Option<BTreeSet<(bool, FrameAxis)>> {
-    const AXES: [FrameAxis; 3] = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
-    let free = match motion {
-        JointMotion::Rigid => BTreeSet::new(),
-        JointMotion::Revolute { axis } => BTreeSet::from([(true, *axis)]),
-        JointMotion::Slider { axis } => BTreeSet::from([(false, *axis)]),
-        JointMotion::Cylindrical { axis } => BTreeSet::from([(true, *axis), (false, *axis)]),
-        JointMotion::Planar { axis } => AXES
-            .iter()
-            .filter(|other| *other != axis)
-            .map(|other| (false, *other))
-            .chain([(true, *axis)])
-            .collect(),
-        JointMotion::Ball => AXES.iter().map(|axis| (true, *axis)).collect(),
-        JointMotion::PinSlot { axis, slide } => BTreeSet::from([(true, *axis), (false, *slide)]),
-        JointMotion::Native(_) => return None,
-    };
-    Some(free)
-}
-
 fn check_bounds<Q: Bound + Clone>(
     site: Site<'_, '_>,
     bounds: &Bounds<Q>,
@@ -232,27 +208,20 @@ pub(super) fn check_joint(
                     );
                 }
             }
-            let free = free_axes(motion);
             let mut named = BTreeSet::new();
             for limit in limits {
-                let (rotation, axis) = match limit {
-                    AxisLimits::Rotation { axis, limits, .. } => {
-                        if let Some(bounds) = limits {
-                            check_bounds(site, bounds, Angle::get, findings);
-                        }
-                        (true, *axis)
-                    }
-                    AxisLimits::Translation { axis, limits, .. } => {
-                        if let Some(bounds) = limits {
-                            check_bounds(site, bounds, Length::get, findings);
-                        }
-                        (false, *axis)
-                    }
-                };
-                if free
-                    .as_ref()
-                    .is_some_and(|free| !free.contains(&(rotation, axis)))
-                {
+                match limit {
+                    AxisLimits::Rotation {
+                        limits: Some(bounds),
+                        ..
+                    } => check_bounds(site, bounds, Angle::get, findings),
+                    AxisLimits::Translation {
+                        limits: Some(bounds),
+                        ..
+                    } => check_bounds(site, bounds, Length::get, findings),
+                    _ => {}
+                }
+                if motion.leaves(limit.freedom()) == Some(false) {
                     error(
                         findings,
                         site.entity,
@@ -262,7 +231,7 @@ pub(super) fn check_joint(
                         ),
                     );
                 }
-                if !named.insert((rotation, axis)) {
+                if !named.insert(limit.freedom()) {
                     error(
                         findings,
                         site.entity,

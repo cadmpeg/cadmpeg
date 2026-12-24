@@ -132,6 +132,15 @@ impl<T: Keyed, O: MemberOrder> Members<T, O> {
 }
 
 impl<T, O> Members<T, O> {
+    /// The list of one member.
+    #[must_use]
+    pub fn one(item: T) -> Self {
+        Self {
+            items: vec![item],
+            order: PhantomData,
+        }
+    }
+
     /// The members, in list order.
     #[must_use]
     pub fn as_slice(&self) -> &[T] {
@@ -211,6 +220,16 @@ pub struct Selection<O: MemberOrder> {
 }
 
 impl<O: MemberOrder> Selection<O> {
+    /// A selection of `pick` alone in the state `at`, with no group record.
+    #[must_use]
+    pub fn one(at: Anchor, pick: Picked) -> Self {
+        Self {
+            at,
+            picks: Picks::Named(Members::one(pick)),
+            native: None,
+        }
+    }
+
     /// A selection of the listed `picks` in the state `at`, with no group
     /// record.
     ///
@@ -458,6 +477,32 @@ struct PickedWire {
     resolution: Option<PickResolution>,
 }
 
+impl Picked {
+    /// A pick of `target` in the definition of the selection's owner, with no
+    /// native name, domain, or cached geometry.
+    #[must_use]
+    pub const fn new(target: PickTarget) -> Self {
+        Self {
+            target,
+            context: None,
+            native: None,
+            domain: None,
+            witness: None,
+            resolved: None,
+            resolution: None,
+        }
+    }
+
+    /// The whole occurrence that `path` reaches from the owner's definition.
+    #[must_use]
+    pub fn component(path: OccurrencePath) -> Self {
+        Self {
+            context: Some(PickContext::Occurrence(path)),
+            ..Self::new(PickTarget::Component)
+        }
+    }
+}
+
 impl From<PickedWire> for Picked {
     fn from(wire: PickedWire) -> Self {
         let PickedWire {
@@ -662,6 +707,21 @@ pub struct DefinitionRef {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct OccurrencePath(pub Vec<PathStep>);
+
+/// The path through occurrences of this document, outermost first, each read
+/// in the configuration it uses.
+impl FromIterator<OccurrenceId> for OccurrencePath {
+    fn from_iter<I: IntoIterator<Item = OccurrenceId>>(path: I) -> Self {
+        Self(
+            path.into_iter()
+                .map(|occurrence| PathStep {
+                    occurrence: StepRef::Occurrence(occurrence),
+                    configuration: None,
+                })
+                .collect(),
+        )
+    }
+}
 
 /// One step of an occurrence path.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

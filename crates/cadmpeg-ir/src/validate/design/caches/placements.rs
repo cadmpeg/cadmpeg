@@ -14,10 +14,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::frames::frame_transform;
 use super::super::records::DesignRecords;
 use super::super::warning;
-use crate::design::construction::PlaneValue;
+use crate::design::construction::{FrameValue, PlaneValue};
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::assembly::{
@@ -153,8 +152,8 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
                 .map(Transform::from)
         }
         TransformStep::FrameToFrame { from, to } => {
-            let from = frame_transform(from.resolved.as_ref()?)?;
-            let to = frame_transform(to.resolved.as_ref()?)?;
+            let from = from.resolved.as_ref()?.to_transform();
+            let to = to.resolved.as_ref()?.to_transform();
             to.compose(from.try_inverse_affine().ok()?).ok()
         }
         TransformStep::Fixed(transform) => Some(*transform),
@@ -182,7 +181,7 @@ fn check_place(
         .placement
         .as_ref()
         .and_then(|placement| placement.resolved.as_ref())
-        .and_then(frame_transform)
+        .map(FrameValue::to_transform)
     else {
         return;
     };
@@ -327,7 +326,7 @@ fn check_containers(index: &DesignRecords<'_>, within: Within, findings: &mut Ve
         else {
             continue;
         };
-        let Some(resolved) = placement.resolved.as_ref().and_then(frame_transform) else {
+        let Some(resolved) = placement.resolved.as_ref().map(FrameValue::to_transform) else {
             continue;
         };
         let mut components = members.iter().filter_map(|member| match member {
