@@ -9,6 +9,7 @@ use super::outputs::CommaList;
 use crate::container::ContainerScan;
 use crate::decode::operation::Edges;
 use crate::feature::rows::agreed_feature_affected_ids;
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
@@ -196,13 +197,11 @@ pub(in super::super) fn generated_entity_refs<R: GeneratedRow>(
             return Ok(None);
         }
     }
-    let mut producers = BTreeMap::new();
-    for row in rows {
-        let (id, feature_id) = row.entity_and_feature();
-        if wanted.contains(&id) {
-            crate::insert_unique(&mut producers, id, feature_id);
-        }
-    }
+    let producers = unique_index(
+        rows.iter()
+            .map(GeneratedRow::entity_and_feature)
+            .filter(|(id, _)| wanted.contains(id)),
+    );
     let mut generated = Vec::new();
     for &id in ids {
         let Some(&Some(feature_id)) = producers.get(&id) else {

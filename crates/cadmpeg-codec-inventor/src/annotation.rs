@@ -627,7 +627,7 @@ fn dimension(
     };
     let nominal = PmiValue::new(nominal, quantity);
     let Tolerance {
-        tolerance: mut stated,
+        mut stated,
         resolved,
         kept,
     } = tolerance(&value, scale);
@@ -897,7 +897,7 @@ fn face_item_faces(scope: &Scope<'_, '_, '_>, item: u32) -> Option<Vec<PmiTarget
 
 /// The tolerance of a value record.
 struct Tolerance {
-    tolerance: Option<DimensionTolerance>,
+    stated: Option<DimensionTolerance>,
     /// The tolerance form is one of the established codes.
     resolved: bool,
     /// The stored lower and upper deviations that state no tolerance zone, or
@@ -954,7 +954,7 @@ fn tolerance(value: &Value, scale: f64) -> Tolerance {
     };
     Tolerance {
         resolved: tolerance.is_some(),
-        tolerance: tolerance.flatten(),
+        stated: tolerance.flatten(),
         kept,
     }
 }

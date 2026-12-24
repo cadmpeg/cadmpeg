@@ -3642,7 +3642,7 @@ fn collect_mesh_outcome(
     use crate::design::decode::mesh::MeshContainerOutcome;
     match outcome {
         MeshContainerOutcome::Joined(body) => {
-            bodies.push(body);
+            bodies.push(*body);
         }
         MeshContainerOutcome::Unjoined { entry_name } => push_loss_vec(
             &mut report.losses,

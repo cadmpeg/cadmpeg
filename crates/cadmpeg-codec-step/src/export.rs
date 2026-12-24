@@ -579,7 +579,7 @@ fn same_style(left: &Appearance, right: &Appearance) -> bool {
 }
 
 /// The colour name that a STEP style of `look` takes from its appearance.
-fn style_name<'a>(look: Look<'a>) -> &'a str {
+fn style_name(look: Look<'_>) -> &str {
     look.appearance
         .and_then(|appearance| appearance.name.as_deref())
         .unwrap_or("")

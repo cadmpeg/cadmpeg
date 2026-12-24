@@ -104,7 +104,7 @@ impl StoredBoundaries {
         let Some((_, uses, table)) = best else {
             return Ok(None);
         };
-        uses.into_boundaries(spine, &positions, &table)
+        Ok(uses.into_boundaries(spine, &positions, &table))
     }
 }
 
@@ -562,7 +562,7 @@ impl RowUses {
         spine: SpineRows,
         positions: &StoredPositions,
         table: &BoundTable<'_>,
-    ) -> Result<Option<StoredBoundaries>, CodecError> {
+    ) -> Option<StoredBoundaries> {
         let open = (0..self.cycles.len())
             .map(|face| self.is_open(face))
             .collect::<Vec<_>>();
@@ -615,7 +615,7 @@ impl RowUses {
         let edge_vertices = split_shared_positions(&faces, &self.ends, positions);
         let edge_samples = table.samples(&spine.edge_rows);
         let topology = StandardTopology::new(&faces, edge_vertices, spine.vertex_points);
-        Ok(topology.map(|topology| StoredBoundaries {
+        topology.map(|topology| StoredBoundaries {
             topology,
             owners: self.owners,
             body_kind,
@@ -634,7 +634,7 @@ impl RowUses {
                 empty_trims: spine.empty_trims,
                 undirected_boundaries,
             },
-        }))
+        })
     }
 
     /// Classifies the body from the uses of each row.

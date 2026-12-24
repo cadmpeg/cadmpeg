@@ -3819,6 +3819,7 @@ impl ListSpread {
 }
 
 /// What a view provider binds to the subelements of its shape.
+#[derive(Clone, Copy)]
 struct ElementBinding<'a> {
     kind: TopologyColorKind,
     appearance: &'a AppearanceId,
