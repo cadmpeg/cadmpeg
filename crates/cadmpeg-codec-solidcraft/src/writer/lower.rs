@@ -648,7 +648,6 @@ mod tests {
     };
     use cadmpeg_ir::design::container::{Rollback, UnorderedKind};
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-    use cadmpeg_ir::design::evaluation::StateBase;
     use cadmpeg_ir::design::expr::{
         parse, Expression, ExpressionDialect, ExpressionToken, Measure, MeasureKind, MeasureTarget,
         Neutral, Node,
