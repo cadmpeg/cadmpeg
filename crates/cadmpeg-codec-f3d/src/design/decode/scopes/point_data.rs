@@ -21,6 +21,8 @@ pub(in crate::design) const POINT_DATA_TYPE_GUID: &str = "69EE2FA7-BCC7-449E-9CA
 /// The base class level of a point-data record, read under one record version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PointDataLevel {
+    /// Byte offset of the first of the two point parameters.
+    parameters_at: usize,
     /// Byte offset of `point3d`'s first coordinate.
     position_at: usize,
     /// Construction rule that produced the point.
@@ -50,6 +52,7 @@ fn point_data_level(
     if version >= 2 {
         cursor = cursor.checked_add(4)?;
     }
+    let parameters_at = cursor;
     cursor = cursor.checked_add(16)?;
     if version >= 1 {
         take_reference(body, &mut cursor)?;
@@ -82,6 +85,7 @@ fn point_data_level(
         );
     }
     Some(PointDataLevel {
+        parameters_at,
         position_at,
         reference_type,
         reference_type_at,
@@ -121,6 +125,18 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
     point_record_indices: impl IntoIterator<Item = &'a u32>,
     stream_types: &HashMap<u64, (&str, u32)>,
 ) -> Option<DesignWorkPointConstruction> {
+    exact_point_data(bytes, records, point_record_indices, stream_types)
+        .map(|(construction, _)| construction)
+}
+
+/// The construction of a point-data record and the byte offset of its two
+/// point parameters.
+pub(super) fn exact_point_data<'a>(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    point_record_indices: impl IntoIterator<Item = &'a u32>,
+    stream_types: &HashMap<u64, (&str, u32)>,
+) -> Option<(DesignWorkPointConstruction, usize)> {
     let mut candidate = None;
     for record_index in point_record_indices {
         for (start, paired) in records.frames(*record_index) {
@@ -178,7 +194,8 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
                         .ok()?,
                     reference_type_offset: u64::try_from(level.reference_type_at).ok()?,
                 };
-                if candidate.replace(construction).is_some() {
+                let located = (construction, level.parameters_at);
+                if candidate.replace(located).is_some() {
                     return None;
                 }
             }
