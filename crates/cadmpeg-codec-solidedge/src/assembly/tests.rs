@@ -1197,3 +1197,58 @@ fn compact_structure_entries_stay_in_step_with_and_without_properties() {
     assert_eq!(found[2].visible, None);
     assert_eq!(count(&result, "assembly.visibility-unread"), 0);
 }
+
+#[test]
+fn moniker_accepts_non_ascii_ansi_with_unicode_extension_and_unc_end_word() {
+    use crate::layout::file_moniker_extension;
+    let mut bytes = vec![0_u8; 12];
+    bytes.extend_from_slice(&file_moniker::CLSID_VALUE);
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    let ansi = b"C:\\dir\\pe\xe7a.par\0";
+    bytes.extend_from_slice(&u32::try_from(ansi.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(ansi);
+    bytes.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+    bytes.extend_from_slice(&0xDEAD_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0_u8; file_moniker_extension::SIZE]);
+    let uni: Vec<u16> = "C:\\dir\\peça.par".encode_utf16().collect();
+    let uni_bytes = u32::try_from(uni.len() * 2).unwrap();
+    bytes.extend_from_slice(&(uni_bytes + 6).to_le_bytes());
+    bytes.extend_from_slice(&uni_bytes.to_le_bytes());
+    bytes.extend_from_slice(&3_u16.to_le_bytes());
+    for unit in uni {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    assert_eq!(
+        link_path(&bytes).as_ref().map(NonBlankString::as_str),
+        Some("C:\\dir\\peça.par")
+    );
+
+    let mut unc = vec![0_u8; 12];
+    unc.extend_from_slice(&file_moniker::CLSID_VALUE);
+    unc.extend_from_slice(&0_u16.to_le_bytes());
+    let unc_path = b"\\\\srv\\share\\a.par\0";
+    unc.extend_from_slice(&u32::try_from(unc_path.len()).unwrap().to_le_bytes());
+    unc.extend_from_slice(unc_path);
+    unc.extend_from_slice(&11_u16.to_le_bytes());
+    assert_eq!(
+        link_path(&unc).as_ref().map(NonBlankString::as_str),
+        Some("\\\\srv\\share\\a.par")
+    );
+}
+
+#[test]
+fn moniker_accepts_relative_up_level_above_one() {
+    let mut bytes = link_stream(["C:\\x\\a.par", "sub\\a.par"], [None, None]);
+    bytes[12 + file_moniker::UP_LEVEL] = 7;
+    let rel_at = 12
+        + bytes[12 + file_moniker::CLSID_VALUE.len()..]
+            .windows(file_moniker::CLSID_VALUE.len())
+            .position(|window| window == file_moniker::CLSID_VALUE)
+            .unwrap()
+        + file_moniker::CLSID_VALUE.len();
+    bytes[rel_at + file_moniker::UP_LEVEL] = 2;
+    assert_eq!(
+        link_path(&bytes).as_ref().map(NonBlankString::as_str),
+        Some("sub\\a.par")
+    );
+}

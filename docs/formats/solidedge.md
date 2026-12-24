@@ -1791,8 +1791,40 @@ reader states the Unicode path when the extension is present and the ANSI path
 otherwise.
 
 A second file moniker of the same layout follows in the stream. Its up-level
-count is `1` and its path is relative to the folder of the assembly
-document. It carries the Unicode extension by the same rule.
+count is at least `1` and its path is relative to the folder of the assembly
+document. It carries the Unicode extension by the same rule. For a UNC path,
+the `u16` word after the ANSI path holds a byte offset smaller than the ANSI
+path byte count instead of `0xFFFF`. The ANSI path can carry non-ASCII
+code-page bytes; when a valid UTF-16LE Unicode extension follows `0xDEAD`, a
+reader uses the Unicode path.
+
+An assembly document also stores a root stream `Attachments`. Its header
+starts with the 16-byte identifier `b09dd8deb645ce11b3070800363a1e02`, a `u32`
+version (`5` up to release 220, `7` from release 221), and four `u32` counts:
+the site record count, the direct occurrence count, the total referenced
+document count, and the total occurrence count. When the site record count is
+`0`, the stream is 72 bytes long for version `5` and 76 bytes long for version
+`7`. When the site record count is nonzero, the header is 48 bytes long and
+precedes one record per site. Each site record stores:
+
+- an absolute file moniker and a `u32` `1`
+- a relative file moniker
+- three `u32` words: the occurrence count for the site, `8`, and the site
+  object identifier
+- a `u32` flags word
+- sixteen `f64` values: a 4×4 row-major homogeneous placement matrix matching
+  the site's occurrence convention (`p` `R` + `t`, translation in metres in
+  row 3, `1` in the last entry)
+- six `f64` values: the axis-aligned bounding box (`min`, then `max`) in
+  metres
+- a `u32` outer length, a `u32` byte length, and the UTF-16LE occurrence name
+- a `u32` `2`, a `u32` byte length, and the UTF-16LE text `References`,
+  followed by per-occurrence reference data
+
+When the Unicode extension size word is `0`, the extension ends immediately
+after that size word. A reader can take a site's document path from
+`Attachments` when the site's `JSite<N>/\x01Ole` stream is absent or
+unreadable.
 
 ### 9.4 Occurrence structure list
 
