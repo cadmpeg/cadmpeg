@@ -1500,9 +1500,10 @@ scalars unchanged and has no geometric effect for own profiles, profiles
 offset on either side of the axis plane, and YZ profiles. The native value
 remains retained without a geometry loss. An open-line thin wall gives no body. The profile is
 the swept section. The start-end value `29` advances the helix along the axis
-direction and `30` advances it against the axis direction. Hand `2` turns opposite to the right-hand rule along the advance
-direction; hand `1` turns with that rule. For hand `2`, four turns about
-axis +Y give -1440 degrees from the start and +1440 degrees from the end. The height is the
+direction and `30` advances it against the axis direction. Hand `2` turns by
+the right-hand rule along the advance direction (`Hand::Right`). Hand `1` is
+assumed to turn opposite to that rule (`Hand::Left`) and charges
+`feature.helix-hand-assumed` (DR-4538). The height is the
 advance along the axis. For constant pitch it equals pitch times revolution count. The
 file stores all three values and does not state which two the user entered.
 The initial helix radius is the distance from the axis to the section.
@@ -1613,13 +1614,14 @@ A `CLSID_JMHolePropData` object stores:
 
 When the threaded flag at offset 80 is `1` and hole type is not `3`, the
 thread specification follows the last counted `JMHoleDataToHole2dUpdateFunc`
-or `JMDimToHoleDataUpdateFunc` name and its counted reference slots, after a
-4-byte gap: three `f64` diameters (major, internal minor, minor), a counted
-UTF-16LE designation, and an optional standard name (`DIN Metric` in
-millimetres, `ANSI Inch` in inches). The decoder states the `CLSID_JHole2d`
-offset-40 bore diameter as the hole diameter when all members agree on a
-positive finite value, and states the thread in `Hole.thread` with the
-internal minor diameter as `minor_diameter`.
+or `JMDimToHoleDataUpdateFunc` name and its counted reference slots: a `u32`
+thread-kind word (`0` internal, `1` external), three `f64` diameters (major,
+internal minor `D1`, external minor `d3`), a counted UTF-16LE designation, and
+an optional standard name (`DIN Metric` in millimetres, `ANSI Inch` in inches).
+The decoder states the `CLSID_JHole2d` offset-40 bore diameter as the hole
+diameter when all members agree on a positive finite value. It requires kind
+`0` (internal) on a tapped hole and states the thread in `Hole.thread` with
+`D1` as `minor_diameter`.
 
 A hole of type `3` can store a counterbore diameter and depth at offsets 20
 and 28, together with the thread depth at offset 92.
@@ -1658,15 +1660,20 @@ In a `CLSID_JMHolePropData` object of type `5`, offset `88` is `0` for a blind
 thread and `1` for a full-length thread. After the counted ASCII name
 `JMThreadParamsToHoleDataUpdateFunc\0`, a `u32` count of `5` precedes five typed
 reference slots (28 bytes for a single slot, 8 bytes for an empty list,
-12 + 20·`n` bytes for a list of `n` items), followed by 4 bytes, then three
-`f64` diameters in millimetres (major, internal minor, and minor), and a
-`u32`-counted UTF-16LE designation with no terminator. After the designation,
-when the constants `1`, `2`, `1`, three `f64`, `1`, 28 zero bytes, a counted
-UTF-16LE prefix, `0`, `3`, `2`, and 12 bytes follow, the next counted UTF-16LE
-string is the standard name (or empty). The decoder emits `FeatureOperation::Thread`
-with the face proxy, edge start proxy (retaining non-edge start object ids in
-`solidedge:thread-start-object`), internal minor diameter in
-`solidedge:thread-internal-minor-diameter`, and direction code in
+12 + 20·`n` bytes for a list of `n` items), followed by a `u32` thread-kind
+word (`0` internal, `1` external), three `f64` diameters (major, internal
+minor `D1`, and external minor `d3`), and a `u32`-counted UTF-16LE designation
+with no terminator. After the designation, when the constants `1`, `2`, `1`,
+three `f64`, `1`, 28 zero bytes, a counted UTF-16LE prefix, `0`, `3`, `2`, and
+12 bytes follow, the next counted UTF-16LE string is the standard name (or
+empty). Diameters are scaled by `25.4` when the standard name contains `Inch`,
+and read in millimetres otherwise. The decoder chooses `minor_diameter` from
+the kind word in one shared parser: `D1` for internal threads (`0`) and `d3`
+for external threads (`1`). It rejects other kind words. The decoder emits
+`FeatureOperation::Thread` with the face proxy, edge start proxy (retaining
+non-edge start object ids in `solidedge:thread-start-object`), `D1` in
+`solidedge:thread-internal-minor-diameter`, `d3` in
+`solidedge:thread-external-minor-diameter`, and direction code in
 `solidedge:thread-direction`. It charges `feature.thread-assumed` because
 pitch, hand, modeled flag, and the direction code remain unread (DR-4527).
 
@@ -4607,8 +4614,13 @@ negative revolved sweep angle):
 
 If the slot names an emitted variable object with a different quantity, value,
 or domain, the decoder keeps the literal value and charges
-`parameters.link-mismatch`. When the slot holds `0` or an unnamed value
-object, the feature keeps its literal value with no loss.
+`parameters.link-mismatch`. On an inline tapped hole, slot `488` matches
+`CLSID_JMHolePropData` offset `12`, which holds either the nominal thread
+diameter or an unrounded tap-drill diameter and does not consistently equal
+`CLSID_JHole2d` offset `40` or `thread.major_diameter`; the link stays on
+`bore.diameter` and charges `parameters.link-mismatch` when the values differ.
+When the slot holds `0` or an unnamed value object, the feature keeps its
+literal value with no loss.
 
 Parameters carry no declared per-parameter unit (`unit` is omitted), because
 value objects store a quantity code and SI value rather than a display unit.

@@ -100,6 +100,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureLoftCutoutAssumed,
     FeatureLoftProxySectionAssumed,
     FeatureHelixCutoutAssumed,
+    FeatureHelixHandAssumed,
     FeatureSpatialSketchAssumed,
     FeatureCurveByTableAssumed,
     FeatureProfileSideAssumed,
@@ -517,6 +518,9 @@ impl SolidEdgeLossCode {
                 "feature.helix-cutout-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeatureHelixHandAssumed => {
+                ("feature.helix-hand-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureSpatialSketchAssumed => (
                 "feature.spatial-sketch-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -1036,6 +1040,7 @@ mod tests {
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
             SolidEdgeLossCode::FeatureHelixCutoutAssumed,
+            SolidEdgeLossCode::FeatureHelixHandAssumed,
             SolidEdgeLossCode::FeatureSpatialSketchAssumed,
             SolidEdgeLossCode::FeatureCurveByTableAssumed,
             SolidEdgeLossCode::SheetMetalTabAssumed,
@@ -1055,6 +1060,10 @@ mod tests {
             (
                 SolidEdgeLossCode::FeatureHelixCutoutAssumed,
                 "feature.helix-cutout-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureHelixHandAssumed,
+                "feature.helix-hand-assumed",
             ),
             (
                 SolidEdgeLossCode::FeatureSpatialSketchAssumed,

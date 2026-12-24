@@ -69,10 +69,10 @@ fn assert_vector(found: [f64; 3], expected: [f64; 3]) {
 }
 
 #[test]
-fn a_negative_rotation_helix_runs_along_the_axis() {
+fn a_right_hand_helix_runs_along_the_axis() {
     let result = helix(&HelixSpec::default());
     let sweep = sweep_of(&result);
-    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Left)));
+    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Right)));
     assert_vector(axis_of(sweep), [0.0, 1.0, 0.0]);
     let frame = sweep
         .helix
@@ -114,6 +114,7 @@ fn a_negative_rotation_helix_runs_along_the_axis() {
     let found = codes(&result);
     assert!(!found.contains(&"feature.kind-unknown".to_owned()));
     assert!(!found.contains(&"feature.extent-unread".to_owned()));
+    assert!(!found.contains(&"feature.helix-hand-assumed".to_owned()));
 }
 
 #[test]
@@ -140,19 +141,21 @@ fn the_end_value_runs_against_the_axis() {
     });
     let sweep = sweep_of(&result);
     assert_vector(axis_of(sweep), [0.0, -1.0, 0.0]);
-    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Left)));
+    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Right)));
+    assert!(!codes(&result).contains(&"feature.helix-hand-assumed".to_owned()));
 }
 
 #[test]
-fn hand_value_one_is_right() {
+fn hand_value_one_is_assumed_left() {
     let result = helix(&HelixSpec {
         hand: 1.0,
         ..HelixSpec::default()
     });
     assert_eq!(
         sweep_of(&result).helix.hand,
-        Some(Dimension::Literal(Hand::Right))
+        Some(Dimension::Literal(Hand::Left))
     );
+    assert!(codes(&result).contains(&"feature.helix-hand-assumed".to_owned()));
 }
 
 #[test]
@@ -765,6 +768,7 @@ fn helix_cutout_and_axis_length_fallback_ignore_non_list_tail() {
     let cutout =
         helix_cutout_with_axis_length("JMHelixCutoutFunction", 0.0, 0.002, 0.0, Some(0.01));
     let sweep = sweep_of(&cutout);
+    assert_eq!(sweep.helix.hand, Some(Dimension::Literal(Hand::Right)));
     assert!(matches!(
         sweep.output.boolean,
         Some(Boolean::Apply {

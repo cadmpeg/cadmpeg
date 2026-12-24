@@ -108,15 +108,11 @@ const HOLE_SIMPLE: u32 = 0;
 const HOLE_COUNTERSINK: u32 = 1;
 const HOLE_COUNTERBORE: u32 = 2;
 const HOLE_TAPPED: u32 = 3;
-/// Millimetres per inch for inch-unit thread tables (§7.2).
-const MM_PER_IN: f64 = 25.4;
 /// Counted update function names preceding the inline thread block (§7.2).
 const HOLE_UPDATE_NAMES: [&[u8]; 2] = [
     b"JMHoleDataToHole2dUpdateFunc\0",
     b"JMDimToHoleDataUpdateFunc\0",
 ];
-/// Gap between the update slots and the three thread diameters (§7.2).
-const THREAD_DIAMETERS_GAP: usize = 4;
 
 /// The set kinds of a round (§7.3).
 const SET_CONSTANT_RADIUS: f64 = 1.0;
@@ -303,37 +299,12 @@ fn last_update_name_end(bytes: &[u8]) -> Option<usize> {
 fn threaded_hole_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
     let bytes = prop.bytes;
     let last_end = last_update_name_end(bytes)?;
-    let count = usize::try_from(View::u32_le_at(bytes, last_end)?).ok()?;
-    let mut at = last_end.checked_add(4)?;
-    for _ in 0..count {
-        at = crate::thread::skip_slot(bytes, at)?;
-    }
-    at = at.checked_add(THREAD_DIAMETERS_GAP)?;
-    let major = View::f64_le_at(bytes, at)?;
-    let internal_minor = View::f64_le_at(bytes, at.checked_add(8)?)?;
-    let minor = View::f64_le_at(bytes, at.checked_add(16)?)?;
-    if !(major.is_finite()
-        && internal_minor.is_finite()
-        && minor.is_finite()
-        && minor > 0.0
-        && internal_minor > 0.0
-        && major > internal_minor)
-    {
+    let parsed = crate::thread::parse_inline_thread(bytes, last_end)?;
+    if parsed.kind != crate::thread::ThreadKind::Internal {
         return None;
     }
-    let (designation, after_designation) =
-        crate::thread::read_utf16_counted(bytes, at.checked_add(24)?)?;
-    if designation.is_empty() {
-        return None;
-    }
-    let standard = crate::thread::parse_standard_after_designation(bytes, after_designation);
-    let scale = if standard.as_deref().is_some_and(|s| s.contains("Inch")) {
-        MM_PER_IN
-    } else {
-        1.0
-    };
-    let designation = NonBlankString::new(designation)?;
-    let standard = match standard.and_then(NonBlankString::new) {
+    let designation = NonBlankString::new(parsed.designation)?;
+    let standard = match parsed.standard.and_then(NonBlankString::new) {
         Some(std_name) => StandardSize {
             standard: std_name,
             kind: None,
@@ -347,11 +318,11 @@ fn threaded_hole_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
             class: None,
         },
     };
-    let major_mm = PositiveLength::new(major * scale).map(Dimension::Literal)?;
-    let minor_mm = PositiveLength::new(internal_minor * scale).map(Dimension::Literal)?;
+    let major_mm = PositiveLength::new(parsed.major_mm).map(Dimension::Literal)?;
+    let minor_mm = PositiveLength::new(parsed.minor_mm).map(Dimension::Literal)?;
     let depth = View::f64_le_at(bytes, hole_prop_data::THREAD_DEPTH)
         .filter(|value| value.is_finite() && *value > 0.0)
-        .and_then(|value| PositiveLength::new(value * scale))
+        .and_then(|value| PositiveLength::new(value * parsed.unit_scale))
         .map(Dimension::Literal);
     Some(ThreadSpec {
         standard: Some(standard),

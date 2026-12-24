@@ -172,7 +172,7 @@ fn helix(
     profile: &Profile,
     cut: bool,
     thin_wall_present: bool,
-) -> Result<(FeatureOperation, TaperSide), String> {
+) -> Result<(FeatureOperation, TaperSide, bool), String> {
     let kind = double_slot(
         cluster,
         types,
@@ -203,10 +203,10 @@ fn helix(
         return Err(format!("the start-end value {from} is not 29 or 30"));
     };
     let hand = double_slot(cluster, types, object, end, helix_options::HAND, "hand")?;
-    let hand = if is(hand, HAND_RIGHT) {
-        Hand::Left
+    let (hand, hand_assumed) = if is(hand, HAND_RIGHT) {
+        (Hand::Right, false)
     } else if is(hand, HAND_LEFT) {
-        Hand::Right
+        (Hand::Left, true)
     } else {
         return Err(format!("the hand value {hand} is not 1 or 2"));
     };
@@ -375,7 +375,7 @@ fn helix(
         native_options,
         source_settings: BTreeMap::new(),
     }));
-    Ok((operation, taper_side))
+    Ok((operation, taper_side, hand_assumed))
 }
 
 /// What the decoder did with the taper side of a helix that reads.
@@ -519,10 +519,15 @@ pub(crate) fn project(
             None => Err("the profile is not a stated sketch".to_owned()),
         };
         match read {
-            Ok((operation, taper_side)) => {
+            Ok((operation, taper_side, hand_assumed)) => {
                 if cut {
                     losses.push(SolidEdgeLossCode::FeatureHelixCutoutAssumed.note(format!(
                         "feature object {object_id:#x}: the helical cutout uses the slots and axis-length height fallback of a helical protrusion with a cut boolean; unstated cutout options could differ"
+                    )));
+                }
+                if hand_assumed {
+                    losses.push(SolidEdgeLossCode::FeatureHelixHandAssumed.note(format!(
+                        "feature object {object_id:#x}: helix hand value 1 is assumed to be left-handed by symmetry with value 2 (right-handed)"
                     )));
                 }
                 match taper_side {
