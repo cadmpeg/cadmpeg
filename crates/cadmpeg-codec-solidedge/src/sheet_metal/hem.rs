@@ -209,6 +209,7 @@ pub(crate) fn project(
                     .first()
                     .map(|rule| rule.id.clone()),
             }),
+            allowance: None,
             native_options,
             source_settings: NativeOptions::new(),
         }));

@@ -449,6 +449,37 @@ fn fragment_fallback_keeps_partial_edges_and_resolves_only_unresolved_members() 
 }
 
 #[test]
+fn fragment_fallback_reads_a_member_beside_a_recipe_without_structure() {
+    let (mut operands, _, boundaries) = fragment_transition_group();
+    operands[0].recipe_program = vec![-1, -1, 2, 0, -1, 1, -1, 0, -1];
+    operands[0].recipe_structure = None;
+    operands[0].clause_edge_slots = vec![104];
+    operands[0].resolved_edge_slot = Some(104);
+    let mut selection_group = group(2, 10);
+    selection_group
+        .try_set_members(
+            [10, 11, 12]
+                .into_iter()
+                .map(|value| crate::records::identity::Located {
+                    value,
+                    offset: u64::from(value) * 11,
+                })
+                .collect(),
+        )
+        .unwrap();
+    let mut selection = partial(&[104, 102], &[operands[2].id.as_str()]);
+    fallback(
+        &mut selection,
+        &selection_group,
+        &operands,
+        &[],
+        &boundaries.iter().map(|b| (b.id.as_str(), b)).collect(),
+        &mut Vec::new(),
+    );
+    assert_eq!(selection.complete(), Some((7, &[104, 102, 105][..])));
+}
+
+#[test]
 fn deleted_recipe_singleton_completes_a_member_with_a_resolved_identity() {
     for (deleted, candidate, admitted) in [(true, false, true), (false, true, false)] {
         for multiple in [false, true] {
