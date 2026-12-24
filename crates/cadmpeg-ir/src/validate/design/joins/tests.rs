@@ -10,7 +10,7 @@ use crate::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
 use crate::design::refs::RecordRef;
 use crate::design::selection::{Anchor, Picks, Selection};
 use crate::document::CadIr;
-use crate::topology::BodyKind;
+use crate::topology::{BodyKind, Unstated};
 use crate::validate::design::fixture::{assert_finding, design_findings, document, set_base};
 
 /// The fixture with its fillet made a solid extrude that states `boolean`.
@@ -96,6 +96,19 @@ fn a_solid_joins_a_body_that_an_earlier_feature_emptied() {
 fn a_solid_does_not_join_a_wire_body_that_holds_a_region() {
     let mut ir = extruding(JOIN);
     wire_input(&mut ir, false);
+    assert_finding(
+        &ir,
+        "an Apply with Join builds a solid whose stored input state holds no solid body; a first solid feature is NewBody",
+    );
+}
+
+#[test]
+fn a_solid_does_not_join_a_body_with_an_unstated_region() {
+    let mut ir = extruding(JOIN);
+    wire_input(&mut ir, true);
+    let content = ir.design.evaluations[0].content.as_mut().unwrap();
+    let body = content.delta.records.bodies.last_mut().unwrap();
+    body.unstated = Some(Unstated::Members);
     assert_finding(
         &ir,
         "an Apply with Join builds a solid whose stored input state holds no solid body; a first solid feature is NewBody",
