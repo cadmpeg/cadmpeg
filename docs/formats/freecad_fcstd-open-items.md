@@ -153,7 +153,7 @@ that identify the side of the travel.
 
 **Conflict.** Both paths can identify the same constraint; their precedence is not established.
 
-**Note.** The neutral projection reports a conflict and retains both native records.
+**Note.** Where both paths store the same expression text, the parameter takes it. Where the texts differ, the neutral projection reports a conflict and retains both native records. No sketch under `corpus/` stores both paths for one constraint.
 
 ## EX-4065. Expression dependencies lacking source reference tokens
 
@@ -163,13 +163,37 @@ that identify the side of the travel.
 
 **Need.** A saved document with expressions referencing `VarSet` or dynamic properties, showing how FreeCAD stores the object and property target tokens in the expression tree.
 
-## EX-4065A. Sketch constraints referencing unplaced curve loci
+## EX-4065A. Sketch constraints at positions that a curve does not store
 
-**Question.** How should a sketch constraint encode a reference to a curve's start, end, or center when the referenced geometry record stores no explicit coordinate for that locus?
+**Question.** Which point does a sketch constraint name at the start or end position of a full circle or ellipse, at the mid position of a line segment, and at the mid position of a parabola?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs:459,465` emits `fcstd/design.sketch-locus-unplaced` when a constraint names a start, end, or center absent from the curve record, and `fcstd/design.sketch-relation-native` when the stored operands have no typed neutral relation.
+**Known.** Positions 1, 2, and 3 are the start, the end, and the center of an open curve or a conic. Stored constraints name the ends of lines and circular arcs and the centers of circles, and their operands agree with the stored coordinates. The ends of bounded ellipses, hyperbolas, and parabolas and of splines have a position from the curve and its bounds. The decoder states the vertex for the mid position of a parabola and emits `fcstd/design.sketch-locus-assumed`. For the other positions it states the curve and emits `fcstd/design.sketch-locus-unplaced`.
 
-**Need.** Saved sketches containing constraints on endpoints or centers of non-line curves (arcs, conics, B-splines, or external geometry), recording which locus selector index identifies each implicit point.
+**Need.** Saved sketches with a constraint at each of these positions, with stored geometry that identifies the point.
+
+## SK-4801. Sketch conics with a normal along -Z
+
+**Question.** Do `AngleXU` and the stored bounds of a sketch conic with normal `-Z` give the points that the specification states, and does a `MajorAngle`, an `AxisAngle`, or a major-axis direction with this normal need the same reflection?
+
+**Known.** With normal `+Z`, the stored ends of each bounded conic are the vertices of the stored sketch shape. For normal `-Z` the decoder measures `AngleXU` from `-X` and reverses the bounds, and reads the other keys as sketch angles with `fcstd/sketch.conic-normal-assumed`.
+
+**Need.** A saved sketch with a bounded conic of each class and normal `-Z`, with its stored shape.
+
+## SK-4801A. External geometry of a sketch
+
+**Question.** Which bits of the external geometry flags mark defining, frozen, detached, and missing geometry, and which carriers does a link to an edge, a vertex, a face, or another sketch store?
+
+**Known.** The decoder reads bit 0 as defining, bit 1 as frozen, and bit 3 as missing. It keeps each stored carrier with its link, and one link can own several carriers. No sketch under `corpus/` stores external geometry past the two axes, so no stored file confirms the bits or the carriers.
+
+**Need.** Saved sketches with external geometry to an edge, a vertex, a face, and another sketch, and one sketch for each flag.
+
+## SK-4801B. Point forms of perpendicular, tangent, and angle constraints
+
+**Question.** Which points and curves does a perpendicular constraint at one point of two curves, a tangent constraint at a spline knot, or an angle at a point of two curves hold?
+
+**Known.** A perpendicular constraint between the ends of a line and an arc holds the ends together and puts the line through the arc center. The other forms stay native with `fcstd/design.sketch-relation-native`. A refraction constraint stays the native relation `fcstd:snells_law` with its three operands and its ratio, because no typed relation states a ratio of refractive indices.
+
+**Need.** Saved sketches with each form, solved, with three operands where the form has them.
 
 ## EX-4065B. Sketch attachment modes without a mapped input role
 

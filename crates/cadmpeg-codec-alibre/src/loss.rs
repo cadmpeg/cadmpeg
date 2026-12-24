@@ -124,6 +124,8 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberDialectUnverified,
     /// The file beside the assembly is a different document than the one the inclusion references.
     AssemblyMemberDocumentMismatch,
+    /// The reference to a component file differs between the inclusion, the `CONSTITUENTS` stream, and the file, or states an attribute that the decode does not map.
+    AssemblyReferenceMismatch,
     /// An assembly record that the reader needs is missing or does not read, and the decode goes on without it,
     /// or the flexible flag of an inclusion disagrees with the flexible list of the active configuration.
     AssemblyRecordUnreadable,
@@ -205,6 +207,7 @@ impl AlibreLossCode {
             Self::AssemblyConfigurationUnmapped => "assembly.configuration-unmapped",
             Self::AssemblyMemberDialectUnverified => "assembly.member-dialect-unverified",
             Self::AssemblyMemberDocumentMismatch => "assembly.member-document-mismatch",
+            Self::AssemblyReferenceMismatch => "assembly.reference-mismatch",
             Self::AssemblyRecordUnreadable => "assembly.record-unreadable",
             Self::AssemblyMemberGuidUnmapped => "assembly.member-guid-unmapped",
             Self::AssemblyUnitUnverified => "assembly.unit-unverified",
@@ -272,6 +275,7 @@ impl AlibreLossCode {
             | Self::AssemblyConfigurationUnmapped
             | Self::AssemblyMemberDialectUnverified
             | Self::AssemblyMemberDocumentMismatch
+            | Self::AssemblyReferenceMismatch
             | Self::AssemblyRecordUnreadable
             | Self::AssemblyMemberGuidUnmapped
             | Self::AssemblyUnitUnverified
@@ -348,6 +352,7 @@ impl AlibreLossCode {
             | Self::AssemblyConstraintUnresolved
             | Self::AssemblyConstraintFieldUnmapped => LossTaxonomy::ObjectRecordsUntransferred,
             Self::AssemblyConfigurationUnmapped
+            | Self::AssemblyReferenceMismatch
             | Self::AssemblyUnitUnverified
             | Self::AssemblyMemberToleranceUnmerged => LossTaxonomy::MetadataNotTransferred,
         }
@@ -432,6 +437,7 @@ mod tests {
                 "assembly.configuration-unmapped",
                 "assembly.member-dialect-unverified",
                 "assembly.member-document-mismatch",
+                "assembly.reference-mismatch",
                 "assembly.record-unreadable",
                 "assembly.member-guid-unmapped",
                 "assembly.unit-unverified",

@@ -171,7 +171,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#159",
+                                "feature": "alibre:m1@step:feature#159",
                                 "kind": "face",
                                 "role": {
                                   "kind": "start"
@@ -215,7 +215,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#216",
+                                "feature": "alibre:m0@step:feature#216",
                                 "kind": "face",
                                 "role": {
                                   "kind": "end"
@@ -319,10 +319,10 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#159",
+                                "feature": "alibre:m1@step:feature#159",
                                 "generator": {
                                   "kind": "sketch_entity",
-                                  "value": "alibre:step:sketch-entity#128"
+                                  "value": "alibre:m1@step:sketch-entity#128"
                                 },
                                 "kind": "face",
                                 "role": {
@@ -367,7 +367,7 @@
                             "value": {
                               "kind": "generated",
                               "value": {
-                                "feature": "alibre:step:feature#218",
+                                "feature": "alibre:m0@step:feature#218",
                                 "index": 65537,
                                 "kind": "face",
                                 "role": {
@@ -7311,7 +7311,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
         "severity": "warning"
       },
       {
@@ -8563,7 +8563,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "b1b8c17035fca13f8dba08ca037dedd8f1a6e9c218b26098488a912dee719e71",
+    "content_digest": "2f092bc418268b5fea456db314849e364265dd69e7cf434f28a5012913904df7",
     "decode_digest": "6a371f3283b1d682938234521183a10af7dba505b1ad955df0917a2b0cc21314",
     "file_digests": {},
     "retained_records": {},
