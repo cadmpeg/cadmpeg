@@ -5124,7 +5124,7 @@ fn decode_pcurves(
                         "C2 child is not a curve",
                     ));
                 };
-                c2_curve_to_nurbs_join(ctx, curve, trim.source_range.start)
+                c2_curve_to_nurbs_join(curve, trim.source_range.start)
             })();
             match decoded {
                 Ok(joined) => {
@@ -5241,7 +5241,6 @@ fn decode_pcurves(
 }
 
 fn c2_curve_to_nurbs_join(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     curve: crate::curves::DecodedCurve,
     offset: usize,
 ) -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
@@ -5275,7 +5274,7 @@ fn c2_curve_to_nurbs_join(
                         "C2 polycurve segment domain is invalid",
                     ));
                 }
-                let mut joined = c2_curve_to_nurbs_join(ctx, child, offset)?;
+                let mut joined = c2_curve_to_nurbs_join(child, offset)?;
                 warnings.append(&mut joined.warnings);
                 segments.push(crate::curves::remap_nurbs_domain(
                     joined.curve,

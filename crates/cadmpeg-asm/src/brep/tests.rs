@@ -878,7 +878,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
 
     let mut emitted = FastSet::default();
     let mut source = Vec::new();
-    let view = RecordTableView::new(None, &[] as &[Record]).expect("record table");
+    let view = RecordTableView::new(None, &[]).expect("record table");
     collect_attributes(
         entity.ref_at(0).expect("chain head"),
         &AttributeTarget::Face(FaceId::mint("test:model:face#0").expect("identity grammar")),
@@ -971,7 +971,7 @@ fn legacy_attribute_chain_uses_second_field_forward_link() {
 
     let mut emitted = FastSet::default();
     let mut source = Vec::new();
-    let view = RecordTableView::new(None, &[] as &[Record]).expect("record table");
+    let view = RecordTableView::new(None, &[]).expect("record table");
     collect_attributes(
         entity.ref_at(0).expect("chain head"),
         &AttributeTarget::Face(FaceId::mint("test:model:face#0").expect("identity grammar")),
@@ -1502,7 +1502,7 @@ fn a_non_finite_attribute_double_is_refused() {
         offset: 0,
         len: 0,
     };
-    let view = RecordTableView::new(None, &[] as &[Record]).expect("record table");
+    let view = RecordTableView::new(None, &[]).expect("record table");
     let error = source_attribute(
         &record,
         AttributeTarget::Document,

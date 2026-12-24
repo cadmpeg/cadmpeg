@@ -203,7 +203,7 @@ impl fmt::Display for AsmLoss<'_> {
                     formatter,
                     edge_ids(edges.iter().map(|edge| &edge.edge)),
                     ", ",
-                    |formatter, id| formatter.write_str(id),
+                    fmt::Formatter::write_str,
                 )
             }
             Self::CurveApproximated(edges) => {
@@ -217,7 +217,7 @@ impl fmt::Display for AsmLoss<'_> {
                     formatter,
                     edge_ids(edges.iter().map(|edge| &edge.edge)),
                     ", ",
-                    |formatter, id| formatter.write_str(id),
+                    fmt::Formatter::write_str,
                 )
             }
             Self::PcurveUndecoded { coedges } => write!(

@@ -873,11 +873,7 @@ fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = with_expand_bytes(&[], |expand| {
-        c2_curve_to_nurbs_join(expand.ctx(), compound, 0)
-    })
-    .expect("merge")
-    .curve;
+    let merged = c2_curve_to_nurbs_join(compound, 0).expect("merge").curve;
     assert_eq!(
         merged.knots().as_slice(),
         vec![10.0, 10.0, 20.0, 40.0, 40.0]
@@ -910,7 +906,7 @@ fn recursive_c2_polycurve_preserves_nested_parent_parameterization() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = with_expand_bytes(&[], |expand| c2_curve_to_nurbs_join(expand.ctx(), outer, 0))
+    let merged = c2_curve_to_nurbs_join(outer, 0)
         .expect("nested merge")
         .curve;
     assert_eq!(merged.knots().as_slice(), vec![5.0, 5.0, 7.0, 9.0, 9.0]);
@@ -942,11 +938,9 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = with_expand_bytes(&[], |expand| {
-        c2_curve_to_nurbs_join(expand.ctx(), compound, 0)
-    })
-    .expect("degree elevation")
-    .curve;
+    let merged = c2_curve_to_nurbs_join(compound, 0)
+        .expect("degree elevation")
+        .curve;
     assert_eq!(merged.degree(), 2);
     assert_eq!(merged.control_points().len(), 5);
     assert_eq!(

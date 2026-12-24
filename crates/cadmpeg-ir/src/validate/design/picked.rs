@@ -219,7 +219,7 @@ fn surface_shape<'a>(
         .solved()?;
     let rigid = geometry
         .placements()
-        .all(|transform| transform.is_proper_rigid());
+        .all(crate::transform::Transform::is_proper_rigid);
     Some((geometry.unplaced(), rigid))
 }
 
