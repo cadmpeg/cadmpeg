@@ -37,7 +37,7 @@ use crate::resolved_features::hole_profile::{
 };
 use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{
-    axial_hole_profile, hole_data, stated_recesses, thread_major_diameter, ProfileGeometry,
+    axial_hole_profile, stated_recesses, thread_major_diameter, ProfileGeometry,
 };
 use crate::resolved_features::transforms::Frame;
 use crate::sole::sole;
@@ -143,11 +143,6 @@ impl Sizes<'_, '_> {
 }
 
 impl<'a> Reader<'a> {
-    /// The data records of `hole` in every lane, merged field by field.
-    fn hole_data(&self, hole: &records::Feature) -> HoleData {
-        hole_data(self.context.read.lane_objects(), hole)
-    }
-
     /// The sketch of the positions and the sketch of the profile of the hole
     /// `hole`, each where one is established.
     fn hole_sketches(&self, hole: &records::Feature) -> [Option<&'a records::Feature>; 2] {
@@ -777,7 +772,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         type_end,
         family,
         designation,
-    } = reader.hole_data(reader.record);
+    } = reader.context.read.hole_data(reader.record);
     let family = family.value();
     let type_end = type_end.value();
     let drawn = profile
@@ -1260,7 +1255,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
                 let [_, sketch] = reader.hole_sketches(hole);
                 let profile = sketch
                     .and_then(|sketch| Some((sketch, hole_profile(context, sketch)?.into_hole())));
-                let family = || reader.hole_data(hole).family.value();
+                let family = || context.read.hole_data(hole).family.value();
                 thread_major_diameter(hole, profile, family)
             })
             .collect::<Vec<_>>();
@@ -1282,7 +1277,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if major_diameter.is_none() {
         reader.unread("the diameter of a thread");
     }
-    let standard = hole.and_then(|hole| reader.hole_data(hole).designation.value());
+    let standard = hole.and_then(|hole| context.read.hole_data(hole).designation.value());
     if standard.is_some() {
         reader.inferred("definition.operation.value.spec.standard");
     }
