@@ -20,7 +20,7 @@ use cadmpeg_core::CodecError;
 
 use crate::appearance::{Appearance, AppearanceBinding};
 use crate::attributes::SourceAttribute;
-use crate::design::evaluation::Cycles;
+use crate::design::state_chain::{ArenaChains, Cycles};
 use crate::drawings::Drawing;
 use crate::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
@@ -3107,8 +3107,9 @@ pub(crate) fn check_state_chain_limit(
 /// Walks every chain of state bases of `design` and `process` under the
 /// state chain ceiling.
 fn admit_state_chains(design: &Design, process: &Process, cycles: Cycles) -> Result<(), String> {
-    let evaluations = crate::design::evaluation::admit_state_chains(&design.evaluations, cycles)?;
-    crate::process::state::admit_state_chains(&process.states, &evaluations, cycles)
+    let evaluations = ArenaChains::of_evaluations(&design.evaluations);
+    evaluations.admit("evaluation", cycles)?;
+    ArenaChains::of_process_states(&process.states, &evaluations).admit("process state", cycles)
 }
 
 impl From<CadIrReadWire> for CadIr {

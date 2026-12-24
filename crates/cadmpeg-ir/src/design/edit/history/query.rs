@@ -7,11 +7,10 @@ use super::{
     currents, Anchor, ContainerOrder, Currents, DependencyEdgeKind, DependencyNode, Dependents,
     EditError, Extent, Graph, History, Step,
 };
-use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::StateBase;
 use crate::design::ids::{ContainerId, EvaluationId, FeatureId, ParameterId};
 use crate::design::refs::{Evaluated, Member, Position};
-use crate::document::Design;
+use crate::design::timeline::Timelines;
 use crate::ids::ProductDefinitionId;
 use crate::CadIr;
 
@@ -85,26 +84,22 @@ impl CadIr {
         let rollback_cutoffs = design
             .containers
             .iter()
-            .filter_map(|container| {
-                let Container::Ordered {
-                    id,
-                    members,
-                    rollback: Some(rollback),
-                    ..
-                } = container
-                else {
-                    return None;
-                };
-                let index = match rollback {
-                    Rollback::End => members.len(),
-                    Rollback::Before(before) => {
-                        members.iter().position(|member| member == before)?
-                    }
-                };
-                Some((id.clone(), index))
-            })
+            .filter_map(|container| Some((container.id().clone(), container.built()?.len())))
             .collect();
-        let timelines = history.timelines(design, &rollback_cutoffs);
+        let index = Timelines::new(design);
+        let mut timelines = BTreeMap::<_, Vec<_>>::new();
+        for scope in &design.scopes {
+            let timeline = index.of(scope);
+            timelines
+                .entry(scope.definition.clone())
+                .or_default()
+                .extend(timeline.features.iter().map(|entry| HistoryEntry {
+                    container: timeline.containers[entry.container].container.id().clone(),
+                    ordinal: entry.ordinal,
+                    feature: entry.feature.clone(),
+                    rolled_back: entry.rolled_back,
+                }));
+        }
         let evaluations = design
             .evaluations
             .iter()
@@ -130,41 +125,6 @@ impl CadIr {
             evaluations,
             timelines,
         })
-    }
-}
-
-impl History {
-    fn timelines(
-        &self,
-        design: &Design,
-        cutoffs: &BTreeMap<ContainerId, usize>,
-    ) -> BTreeMap<ProductDefinitionId, Vec<HistoryEntry>> {
-        let mut timelines = BTreeMap::<_, Vec<_>>::new();
-        for scope in &design.scopes {
-            let timeline = timelines.entry(scope.definition.clone()).or_default();
-            for root in &scope.roots {
-                for member in self.members_under(&Member::Container(root.clone())) {
-                    let Member::Feature(feature) = &member else {
-                        continue;
-                    };
-                    let Some(path) = self.path(&member) else {
-                        continue;
-                    };
-                    let Some(step) = path.last() else { continue };
-                    timeline.push(HistoryEntry {
-                        container: step.container.clone(),
-                        ordinal: step.index,
-                        feature: feature.clone(),
-                        rolled_back: path.iter().any(|step| {
-                            cutoffs
-                                .get(&step.container)
-                                .is_some_and(|&cut| step.index >= cut)
-                        }),
-                    });
-                }
-            }
-        }
-        timelines
     }
 }
 

@@ -116,21 +116,26 @@ impl Container {
         }
     }
 
-    /// The position at the rollback of an ordered container (§5.3). `None` for
-    /// a container with no order, for an unstated rollback, and for a rollback
-    /// that names no member.
+    /// The members that the stated rollback of an ordered container builds.
+    /// `None` for a container with no order, for an unstated rollback, and for
+    /// a rollback that names no member.
+    #[must_use]
+    pub fn built(&self) -> Option<&[Member]> {
+        match self {
+            Self::Ordered {
+                members,
+                rollback: Some(rollback),
+                ..
+            } => rollback.built(members),
+            _ => None,
+        }
+    }
+
+    /// The position at the rollback of an ordered container (§5.3), where
+    /// [`Self::built`] states its members.
     #[must_use]
     pub fn rollback_position(&self) -> Option<Position> {
-        let Self::Ordered {
-            id,
-            members,
-            rollback: Some(rollback),
-            ..
-        } = self
-        else {
-            return None;
-        };
-        Some(Position::after_members(id, rollback.built(members)?))
+        Some(Position::after_members(self.id(), self.built()?))
     }
 }
 
@@ -213,6 +218,26 @@ pub enum Rollback {
 }
 
 impl Rollback {
+    /// The rollback of the ordered container `id` whose first `built` members
+    /// the source builds, and the position of the state there (§5.3). `None`
+    /// for `built` is a source rollback that is not read: the container states
+    /// none, and its state is after the container.
+    #[must_use]
+    pub fn built_through(
+        id: &ContainerId,
+        members: &[Member],
+        built: Option<usize>,
+    ) -> (Option<Self>, Position) {
+        let Some(built) = built else {
+            return (None, Position::After(Member::Container(id.clone())));
+        };
+        let (before, after) = members.split_at(built.min(members.len()));
+        let rollback = after
+            .first()
+            .map_or(Self::End, |next| Self::Before(next.clone()));
+        (Some(rollback), Position::after_members(id, before))
+    }
+
     /// The members that the source builds, of the `members` of the rollback's
     /// container. `None` where the rollback names none of them.
     #[must_use]

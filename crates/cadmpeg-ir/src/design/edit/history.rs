@@ -158,14 +158,9 @@ impl History {
         let (ContainerOrder::Ordered, members) = self.members(step.container.as_str())? else {
             return None;
         };
-        let previous = members
-            .get(..step.index)?
-            .iter()
-            .rev()
-            .find(|member| matches!(member, Member::Feature(_)));
-        Some(previous.map_or_else(
-            || Position::Start(step.container.clone()),
-            |member| Position::After(member.clone()),
+        Some(Position::after_members(
+            &step.container,
+            members.get(..step.index)?,
         ))
     }
 

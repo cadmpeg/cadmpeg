@@ -407,3 +407,47 @@ fn evaluation_fallback_uses_its_scope_and_preserves_explicit_entries() {
         ])
     );
 }
+
+#[test]
+fn each_wanted_evaluation_resolves_once_after_its_base() {
+    let of = |key| StateBase::Evaluation(id("evaluation", key));
+    let mut ir = current_document();
+    // The base of the first chain comes last, 4 and 5 name each other, and
+    // the document holds no base of 6.
+    ir.design.evaluations = vec![
+        evaluation(3, of(2)),
+        evaluation(2, of(1)),
+        evaluation(4, of(5)),
+        evaluation(6, of(9)),
+        evaluation(5, of(4)),
+        evaluation(1, StateBase::Empty),
+    ];
+    let visits = |wanted: &dyn Fn(&Evaluation) -> bool| {
+        let mut visits = Vec::new();
+        ir.evaluation_resolver().resolve_each(
+            &ResourceLimits::default(),
+            wanted,
+            |index, result| visits.push((index, result.is_ok())),
+        );
+        visits
+    };
+    let mut every = visits(&|_| true);
+    assert_eq!(every[..3], [(5, true), (1, true), (0, true)]);
+    every.sort_unstable();
+    assert_eq!(
+        every,
+        [
+            (0, true),
+            (1, true),
+            (2, false),
+            (3, false),
+            (4, false),
+            (5, true)
+        ]
+    );
+    let ends = [id("evaluation", 3), id("evaluation", 1)];
+    assert_eq!(
+        visits(&|evaluation| ends.contains(&evaluation.id)),
+        [(5, true), (0, true)]
+    );
+}

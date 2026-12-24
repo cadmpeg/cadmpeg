@@ -42,6 +42,7 @@ mod configuration;
 mod configured;
 mod eval;
 pub(crate) mod history;
+mod install;
 pub(crate) mod listed;
 mod members;
 mod removal;

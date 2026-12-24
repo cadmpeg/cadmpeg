@@ -414,6 +414,63 @@ fn an_empty_container_rolls_back_to_its_start() {
 }
 
 #[test]
+fn a_placed_record_gives_its_state_to_what_targets_it() {
+    use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
+
+    let mut ir = document();
+    let large = state(Some("large"), after_body());
+    let base = state(Some("base"), after_body());
+    let on = |kind: &str, key: &str| {
+        InstanceTarget::new(match kind {
+            "body" => PmiTarget::Body {
+                body: id("body", key),
+            },
+            _ => PmiTarget::Face {
+                face: id("face", key),
+            },
+        })
+    };
+    let pathed = InstanceTarget {
+        path: Some(path(None)),
+        ..on("body", "cube")
+    };
+    ir.model.pmi[0].targets = vec![
+        on("body", "cube"),
+        on("face", "other"),
+        pathed,
+        target(Some(base.clone())),
+    ];
+    let mesh = |key: &str, body: &str| {
+        Tessellation::new(
+            id("tessellation", key),
+            TessellationMesh::List {
+                vertices: Vec::new(),
+                triangles: Vec::new(),
+            },
+            Vec::new(),
+        )
+        .unwrap()
+        .with_of(Meshed::Body {
+            body: id("body", body),
+            faces: Vec::new(),
+        })
+    };
+    ir.model.tessellations = vec![mesh("a", "cube"), mesh("b", "other")];
+
+    ir.place_targets_in_states(|id| (id == "test:normalize:body#cube").then_some(&large))
+        .unwrap();
+
+    let states: Vec<_> = ir.model.pmi[0]
+        .targets
+        .iter()
+        .map(|target| target.state.clone())
+        .collect();
+    assert_eq!(states, [Some(large.clone()), None, None, Some(base)]);
+    assert_eq!(ir.model.tessellations[0].state, Some(large));
+    assert_eq!(ir.model.tessellations[1].state, None);
+}
+
+#[test]
 fn a_target_into_the_state_none_reads_states_none() {
     let ir = normalized();
     let targets: Vec<Option<StateRef>> = ir.model.pmi[0]

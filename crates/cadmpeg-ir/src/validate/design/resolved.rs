@@ -1224,14 +1224,10 @@ mod multi_scope_tests {
             });
 
             let scope = DesignScope {
-                definition: scope_id.clone(),
                 roots: vec![tl_id],
                 active_configuration: Some(cfg_id.clone()),
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
                 current: ir.design.scopes[0].current.clone(),
-                unproduced: BTreeSet::default(),
-                unstated: None,
+                ..DesignScope::new(scope_id.clone())
             };
             ir.design.scopes.push(scope);
 

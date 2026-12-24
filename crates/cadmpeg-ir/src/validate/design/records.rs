@@ -414,23 +414,17 @@ impl<'a> DesignRecords<'a> {
     pub(in crate::validate) fn rollback_position(
         container: &'a Container,
     ) -> Option<PositionKey<'a>> {
-        let Container::Ordered {
-            id,
-            members,
-            rollback,
-            ..
-        } = container
-        else {
+        let Container::Ordered { id, rollback, .. } = container else {
             return None;
         };
         match rollback {
             None => Some(PositionKey::After(MemberKey::Container(id.as_str()))),
-            Some(rollback) => Some(entering_at(id.as_str(), rollback.built(members)?)),
+            Some(_) => Some(entering_at(id.as_str(), container.built()?)),
         }
     }
 
     /// The configuration and its ancestors through `parent`, nearest first,
-    /// stopping before a configuration already listed; none for the base of
+    /// up to a cycle or a parent the design does not hold; none for the base of
     /// `scope`. `None` where the chain is not known (§5.1, §5.11): one of the
     /// configurations is marked, or the base is read of a marked scope, whose
     /// active configuration may not be stated.
@@ -445,23 +439,11 @@ impl<'a> DesignRecords<'a> {
         if configuration.is_none() && marked {
             return None;
         }
-        let mut chain = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut next = configuration;
-        while let Some(id) = next {
-            let Some(configuration) = self.configurations.get(id).copied() else {
-                break;
-            };
-            if !seen.insert(configuration.id.as_str()) {
-                break;
-            }
-            if configuration.unstated.is_some() {
-                return None;
-            }
-            chain.push(configuration);
-            next = configuration.parent.as_ref().map(ConfigurationId::as_str);
-        }
-        Some(chain)
+        let Some(first) = configuration.and_then(|id| self.configurations.get(id)) else {
+            return Some(Vec::new());
+        };
+        let chain = first.chain(|id| self.configurations.get(id.as_str()).copied());
+        chain.marked().is_none().then_some(chain.levels)
     }
 
     /// The definition an occurrence places.

@@ -7,7 +7,7 @@
 //! the user activates independently of a configuration. A publication is a
 //! named entry point into a scope.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
@@ -102,6 +102,64 @@ impl DesignConfiguration {
         self.overrides == Overrides::default()
             && self.active_arrangements.is_empty()
             && self.materials.is_empty()
+    }
+
+    /// The configuration and those it inherits from through `parent`. `held`
+    /// gives the configuration of an id.
+    pub fn chain<'a>(
+        &'a self,
+        held: impl Fn(&ConfigurationId) -> Option<&'a Self>,
+    ) -> ConfigurationChain<'a> {
+        let mut levels = vec![self];
+        let mut seen = HashSet::new();
+        let mut last = self;
+        let end = loop {
+            let Some(parent) = &last.parent else {
+                break ChainEnd::Base;
+            };
+            seen.insert(&last.id);
+            if seen.contains(parent) {
+                break ChainEnd::Cycle(parent);
+            }
+            let Some(next) = held(parent) else {
+                break ChainEnd::Missing(parent);
+            };
+            levels.push(next);
+            last = next;
+        };
+        ConfigurationChain { levels, end }
+    }
+}
+
+/// A configuration and those it inherits from (§5.11, Resolution).
+#[derive(Debug, Clone)]
+pub struct ConfigurationChain<'a> {
+    /// The configuration, then its parent, and so on.
+    pub levels: Vec<&'a DesignConfiguration>,
+    /// Why the chain has no further level.
+    pub end: ChainEnd<'a>,
+}
+
+/// The end of a [`ConfigurationChain`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainEnd<'a> {
+    /// The last level names no parent.
+    Base,
+    /// The last level names a level of the chain.
+    Cycle(&'a ConfigurationId),
+    /// The last level names a configuration that is not held.
+    Missing(&'a ConfigurationId),
+}
+
+impl<'a> ConfigurationChain<'a> {
+    /// The nearest level that is marked: what resolves through it is not
+    /// known.
+    #[must_use]
+    pub fn marked(&self) -> Option<&'a DesignConfiguration> {
+        self.levels
+            .iter()
+            .copied()
+            .find(|level| level.unstated.is_some())
     }
 }
 
