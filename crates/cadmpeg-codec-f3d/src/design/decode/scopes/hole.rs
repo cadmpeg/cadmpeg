@@ -130,7 +130,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 position_offset: cadmpeg_core::decode::u64_from_index(carrier.position_at),
                 direction,
                 direction_offset: cadmpeg_core::decode::u64_from_index(carrier.direction_at),
-                frame: carrier.placement_frame(bytes, *version, records, stream_types),
+                frame: carrier.placement_frame(bytes, version, records, stream_types),
                 point_parameters,
                 point_parameter_offsets: [
                     cadmpeg_core::decode::u64_from_index(carrier.point_parameters_at),
