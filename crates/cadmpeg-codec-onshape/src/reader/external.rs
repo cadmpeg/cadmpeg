@@ -128,8 +128,8 @@ pub(super) fn resolve<'a>(manifest: &'a Value, instance: &Value) -> Option<&'a s
     let microversion = wanted.microversion.or_else(|| {
         sole_microversion(
             candidates()
-                .map(|(_, entry, _)| entry.microversion)
-                .filter(Option::is_some),
+                .filter_map(|(_, entry, _)| entry.microversion)
+                .map(Some),
         )
     });
     candidates().find_map(|(row, entry, prefix)| {
