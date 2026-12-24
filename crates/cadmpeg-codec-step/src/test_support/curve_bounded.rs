@@ -77,7 +77,10 @@ fn polyhedral_patch(rows: &[[[f64; 2]; 4]]) -> SolvedSurfaceGeometry {
     let axis = |count: usize| {
         let inner = (0..count).map(index_value);
         let last = index_value(count - 1);
-        let knots = std::iter::once(0.0).chain(inner).chain([last]).collect();
+        let knots = std::iter::once(0.0)
+            .chain(inner)
+            .chain([last])
+            .collect::<Vec<_>>();
         NurbsSurfaceAxis::new(1, knots, false)
     };
     SolvedSurfaceGeometry::Nurbs(
