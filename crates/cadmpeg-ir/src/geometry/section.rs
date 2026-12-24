@@ -129,7 +129,9 @@ pub fn plane_cylinder(
         if depth.is_nan() || depth < -limits.contact * radius {
             return None;
         }
-        let half_width = (depth.max(0.0) * (radius + height.abs())).sqrt();
+        // The two factors are ratios, so that no size of a model overflows.
+        let share = depth.max(0.0) / radius * (1.0 + height.abs() / radius);
+        let half_width = radius * share.sqrt();
         return Some(CylinderSection::Rulings {
             middle: origin.translated(normal, height),
             across: axis.cross(normal).scale(half_width),
@@ -442,6 +444,19 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_through_the_axis_cuts_lines_at_the_radius_at_every_scale() {
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        for radius in [1.0e-200, 1.0, 1.0e200] {
+            let axis = (origin, unit(0.0, 0.0, 1.0));
+            let section = plane_cylinder((origin, unit(1.0, 0.0, 0.0)), axis, radius, LIMITS);
+            let Some(CylinderSection::Rulings { middle, across }) = section else {
+                panic!("the plane cuts two lines");
+            };
+            assert_eq!((middle, across.y.abs()), (origin, radius));
+        }
+    }
+
+    #[test]
     fn a_section_of_a_cylinder_lies_on_the_plane_and_the_cylinder() {
         let (origin, axis, radius) = (Point3::new(3.0, -2.0, 8.0), unit(1.0, 2.0, -1.0), 4.0);
         let cylinder = SolvedSurfaceGeometry::Cylinder(
@@ -516,7 +531,9 @@ mod tests {
                 std::f64::consts::FRAC_PI_2,
             ] {
                 for turn in [0.0, 0.9, 2.5] {
-                    // A plane at the half angle from the axis cuts a parabola.
+                    // A plane parallel to a ruling cuts a parabola. The rulings of
+                    // an elliptic cone are at the half angle from the axis only in
+                    // the plane of the reference direction, at the first turn.
                     let tilt = if tilt == 0.6 {
                         std::f64::consts::FRAC_PI_2 - half_angle
                     } else {
@@ -548,7 +565,8 @@ mod tests {
                 }
             }
             assert!(kinds[1] > 0 && kinds[3] > 0, "{kinds:?}");
-            assert_eq!((kinds[0] > 0, kinds[2] > 0), (ratio == 1.0, ratio == 1.0));
+            let circles_and_parabolas = if ratio == 1.0 { [3, 3] } else { [0, 1] };
+            assert_eq!([kinds[0], kinds[2]], circles_and_parabolas);
         }
     }
 
