@@ -30,6 +30,7 @@ use cadmpeg_ir::pmi::{
     PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 
 use crate::design::PmDcParameter;
 use crate::feature::{
@@ -1143,12 +1144,10 @@ fn frame(
         return Ok(Vec::new());
     };
     let mut annotations = Vec::new();
-    let datum_system = if row.frame_reference.is_some() {
-        outcome.datum_systems_unresolved += 1;
+    let references: Option<Vec<DatumReference>> = if row.frame_reference.is_some() {
         None
     } else {
-        let references: Option<Vec<DatumReference>> = row
-            .datums
+        row.datums
             .iter()
             .zip(1_u32..)
             .map(|(datum, precedence)| {
@@ -1158,32 +1157,24 @@ fn frame(
                     modifiers: Vec::new(),
                 })
             })
-            .collect();
-        match references {
-            None => {
-                outcome.datum_systems_unresolved += 1;
-                None
-            }
-            Some(references) if references.is_empty() => None,
-            Some(references) => {
-                let id = datum_system_id(segment, owner_ordinal)?;
-                annotations.push(PmiAnnotation {
-                    unstated: None,
-                    id: id.clone(),
-                    name: None,
-                    visible: None,
-                    targets: Vec::new(),
-                    definition: PmiDefinition::DatumSystem { references },
-                    native_ref: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                });
-                Some(id)
-            }
+            .collect()
+    };
+    let unstated = references.is_none().then_some(Unstated::Members);
+    outcome.datum_systems_unresolved += usize::from(unstated.is_some());
+    let datum_system = match references.filter(|datums| !datums.is_empty()) {
+        None => None,
+        Some(references) => {
+            let id = datum_system_id(segment, owner_ordinal)?;
+            annotations.push(PmiAnnotation::new(
+                id.clone(),
+                Vec::new(),
+                PmiDefinition::DatumSystem { references },
+            ));
+            Some(id)
         }
     };
     annotations.push(PmiAnnotation {
-        unstated: None,
+        unstated,
         id: annotation_id(segment, owner_ordinal)?,
         name: name.map(str::to_owned),
         visible: None,

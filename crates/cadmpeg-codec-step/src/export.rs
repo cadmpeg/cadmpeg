@@ -7,6 +7,7 @@ use std::ops::Deref;
 
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
+use cadmpeg_ir::codec::write::taken_names::TakenNames;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
@@ -960,29 +961,11 @@ fn sanitize_neutral_product_id(raw: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-fn make_unique_id(candidate: String, used: &mut HashSet<String>) -> String {
-    if used.insert(candidate.clone()) {
+fn make_unique_id(candidate: String, used: &mut TakenNames) -> String {
+    if used.take(&candidate) {
         return candidate;
     }
-    let mut suffix = 2_usize;
-    loop {
-        let next = format!("{candidate}-{suffix}");
-        if used.insert(next.clone()) {
-            return next;
-        }
-        suffix += 1;
-    }
-}
-
-fn next_counter_id(counter: &mut usize, used: &mut HashSet<String>) -> String {
-    loop {
-        let index = *counter;
-        *counter += 1;
-        let candidate = format!("product-{index}");
-        if used.insert(candidate.clone()) {
-            return candidate;
-        }
-    }
+    used.take_numbered(&mut 2, |number| format!("{candidate}-{number}"))
 }
 
 /// The meshes of the document by what they display, as indices into the
@@ -1045,7 +1028,7 @@ fn neutral_product_ids(
     root_product: Option<&ProductDefinitionId>,
     shared_products: &HashMap<ProductDefinitionId, ProductDefinitionId>,
 ) -> Vec<String> {
-    let mut used = HashSet::<String>::new();
+    let mut used = TakenNames::default();
     let mut base_ids = HashMap::<&ProductDefinitionId, String>::new();
 
     if let Some(root_id) = root_product {
@@ -1070,8 +1053,8 @@ fn neutral_product_ids(
         }
     }
 
-    let mut counter = 1_usize;
-    let mut variant_counts = HashMap::<&ProductDefinitionId, usize>::new();
+    let mut unnamed = 1;
+    let mut variants = HashMap::<&ProductDefinitionId, u64>::new();
     let mut result = Vec::with_capacity(products.len());
 
     for &product in products {
@@ -1080,11 +1063,11 @@ fn neutral_product_ids(
             if Some(&product.id) == root_product {
                 result.push(base_id.clone());
             } else {
-                let ordinal = variant_counts
-                    .entry(base)
-                    .and_modify(|count| *count += 1)
-                    .or_insert(2);
-                result.push(format!("{base_id}-variant-{ordinal}"));
+                result.push(
+                    used.take_numbered(variants.entry(base).or_insert(2), |number| {
+                        format!("{base_id}-variant-{number}")
+                    }),
+                );
             }
             continue;
         }
@@ -1120,7 +1103,7 @@ fn neutral_product_ids(
                 });
             match candidate {
                 Some(name) => make_unique_id(name, &mut used),
-                None => next_counter_id(&mut counter, &mut used),
+                None => used.take_numbered(&mut unnamed, |number| format!("product-{number}")),
             }
         };
         base_ids.insert(base, id.clone());

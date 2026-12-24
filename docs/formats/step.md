@@ -3185,7 +3185,11 @@ does not add a shape-aspect target. Its subtypes are `ANGULARITY_TOLERANCE`,
 `TOTAL_RUNOUT_TOLERANCE`. A simple instance of one of these subtypes lists the
 four inherited `GEOMETRIC_TOLERANCE` attributes and then `datum_system` as its
 fifth attribute. Another tolerance kind references a datum system only through
-a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. The defined-unit and defined-area-unit
+a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. CADIR
+decision: a `DATUM_SYSTEM` with a compartment whose datum does not transfer is
+given up. A tolerance that names datums and no datum system of the document
+transfers without a datum system, states `unstated: members`, and reports
+`pmi.datum-system-unresolved`. The defined-unit and defined-area-unit
 partials state their unit sizes and area shape, and a modifier aggregate its
 enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in
 any letter case, and another one is a `Native` name.

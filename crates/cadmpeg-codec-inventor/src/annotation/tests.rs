@@ -1047,14 +1047,17 @@ fn version_28_frame_reference_withholds_the_datum_system() {
         &mut outcome,
     )
     .expect("projection");
-    let datum_system = annotations
+    let (datum_system, unstated) = annotations
         .iter()
         .find_map(|annotation| match &annotation.definition {
-            PmiDefinition::GeometricTolerance { datum_system, .. } => Some(datum_system.clone()),
+            PmiDefinition::GeometricTolerance { datum_system, .. } => {
+                Some((datum_system.clone(), annotation.unstated))
+            }
             _ => None,
         })
         .expect("geometric tolerance");
     assert_eq!(datum_system, None);
+    assert_eq!(unstated, Some(cadmpeg_ir::topology::Unstated::Members));
     assert!(has_note(
         &outcome,
         InventorLossCode::PmiDatumSystemUnresolved
