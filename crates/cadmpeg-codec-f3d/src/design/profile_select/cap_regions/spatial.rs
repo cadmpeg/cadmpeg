@@ -16,8 +16,8 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::math::{Point2, Vector3};
 
 use super::{
-    face_outlines_cover_caps, far_caps, polygon_area, unique_state, Cap, CapPlane, Piece,
-    PlaneFrame, PARALLEL_CAP,
+    face_outlines_cover_caps, far_caps, polygon_area, Cap, CapPlane, Piece, PlaneFrame, Step,
+    PARALLEL_CAP,
 };
 use crate::history_records::AsmHistory;
 
@@ -58,23 +58,12 @@ pub(in crate::design::profile_select) fn profiles_agree(
         };
         caps.push(cap);
     }
-    let Some((after, state)) = unique_state(histories, state_ids.0) else {
+    let Some(step) = Step::of(histories, state_ids) else {
         return false;
     };
-    let after = &*after;
-    let Some(transition) = state.transition.as_ref() else {
-        return false;
-    };
-    if transition.previous_state_id != Some(state_ids.1) {
-        return false;
-    }
-    let Some((far, faces)) = far_caps(
-        &frame,
-        after,
-        &transition.topology.faces.inserted,
-        CapPlane::Farthest { reach: None },
-        tolerance,
-    ) else {
+    let inserted = &step.transition.topology.faces.inserted;
+    let farthest = CapPlane::Farthest { reach: None };
+    let Some((far, faces)) = far_caps(&frame, &step.after, inserted, farthest, tolerance) else {
         return false;
     };
     far.abs() > tolerance

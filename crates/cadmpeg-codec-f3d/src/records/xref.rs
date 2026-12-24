@@ -2,6 +2,7 @@
 //! External-reference designs, their references and the placement transform they state.
 
 use super::identity::DesignAffineTransform;
+use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_transform, XrefPlacementTransform, "transform");
@@ -25,49 +26,6 @@ cadmpeg_core::named_optional_field!(
 );
 const EPS_XREF_PLACEMENT_RIGID_E8: f64 = 1.0e-8;
 
-/// The determinant of a finite affine matrix whose linear block is
-/// orthonormal, or `None` when the matrix is not one.
-pub(super) fn orthonormal_determinant(transform: &[[f64; 4]; 4]) -> Option<f64> {
-    if !transform.iter().flatten().all(|value| value.is_finite())
-        || transform[3] != [0.0, 0.0, 0.0, 1.0]
-    {
-        return None;
-    }
-    let columns = [
-        [transform[0][0], transform[1][0], transform[2][0]],
-        [transform[0][1], transform[1][1], transform[2][1]],
-        [transform[0][2], transform[1][2], transform[2][2]],
-    ];
-    for (ordinal, column) in columns.iter().enumerate() {
-        let norm = column.iter().map(|value| value * value).sum::<f64>();
-        if (norm - 1.0).abs() > EPS_XREF_PLACEMENT_RIGID_E8 {
-            return None;
-        }
-        for other in &columns[..ordinal] {
-            let dot = column
-                .iter()
-                .zip(other)
-                .map(|(left, right)| left * right)
-                .sum::<f64>();
-            if dot.abs() > EPS_XREF_PLACEMENT_RIGID_E8 {
-                return None;
-            }
-        }
-    }
-    Some(
-        transform[0][0] * (transform[1][1] * transform[2][2] - transform[1][2] * transform[2][1])
-            - transform[0][1]
-                * (transform[1][0] * transform[2][2] - transform[1][2] * transform[2][0])
-            + transform[0][2]
-                * (transform[1][0] * transform[2][1] - transform[1][1] * transform[2][0]),
-    )
-}
-
-fn valid_xref_placement_transform(transform: &[[f64; 4]; 4]) -> bool {
-    orthonormal_determinant(transform)
-        .is_some_and(|determinant| (determinant - 1.0).abs() <= EPS_XREF_PLACEMENT_RIGID_E8)
-}
-
 /// A finite proper rigid transform from an F3D XREF placement record.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
@@ -83,11 +41,10 @@ impl XrefPlacementTransform {
 impl TryFrom<[[f64; 4]; 4]> for XrefPlacementTransform {
     type Error = String;
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        if valid_xref_placement_transform(&rows) {
-            Ok(Self(DesignAffineTransform::try_from(rows)?))
-        } else {
-            Err("transform must be a finite proper rigid affine matrix".into())
-        }
+        Transform::from_matrix(rows)
+            .and_then(|transform| transform.nearest_rigid(EPS_XREF_PLACEMENT_RIGID_E8))
+            .ok_or("transform must be a finite proper rigid affine matrix")?;
+        Ok(Self(DesignAffineTransform::try_from(rows)?))
     }
 }
 

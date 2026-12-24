@@ -8,7 +8,8 @@ use super::result::FeatureResult;
 use super::{PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, ProjectionIndex};
 use crate::{
     kernel::ActiveCarrierState,
-    rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind},
+    record_issue::{RecordIssue, RecordIssueFamily},
+    rse::{RseInventory, SegmentKind},
 };
 use cadmpeg_asm::sab::{Record, Token};
 #[cfg(test)]
@@ -362,6 +363,51 @@ pub(super) const fn class_chain_matched_schema(schema: u32) -> bool {
     legacy_schema(schema) || schema == 43
 }
 
+/// The records whose entity number no other record has, by that number.
+pub(super) fn records_by_index(records: &[Record]) -> HashMap<i64, &Record> {
+    cadmpeg_core::decode::unique_index(
+        records
+            .iter()
+            .filter_map(|record| Some((i64::try_from(record.index).ok()?, record))),
+    )
+    .into_iter()
+    .filter_map(|(index, record)| Some((index, record?)))
+    .collect()
+}
+
+/// The matching attributes of one owner under one selector pair.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Matched {
+    pub(super) attributes: usize,
+    /// One of them carries a qualifier other than the owner kind's usual one.
+    pub(super) qualifier_assumed: bool,
+}
+
+/// The owners whose matching attributes state each (source, key) pair.
+#[derive(Default)]
+pub(super) struct MatchedOwners(HashMap<(u32, u32), HashMap<i64, Matched>>);
+
+impl MatchedOwners {
+    pub(super) fn add(
+        &mut self,
+        (source, key, owner, qualifier): (u32, u32, i64, i64),
+        usual_qualifier: i64,
+    ) {
+        let matched = self
+            .0
+            .entry((source, key))
+            .or_default()
+            .entry(owner)
+            .or_default();
+        matched.attributes += 1;
+        matched.qualifier_assumed |= qualifier != usual_qualifier;
+    }
+
+    pub(super) fn get(&self, source: u32, key: u32) -> Option<&HashMap<i64, Matched>> {
+        self.0.get(&(source, key))
+    }
+}
+
 /// A matching attribute with its qualifier. The qualifier is not read for
 /// matching: an edge join reads the matching attributes of edge owners and
 /// ignores owners of another kind, and a face join reads those of face owners
@@ -587,9 +633,31 @@ const fn names_joined(schema: u32, has_flange: bool) -> bool {
     schema == 44 || (legacy_schema(schema) && has_flange)
 }
 
+/// Keeps the parse failure of one selector record.
+fn refused(
+    ctx: &DecodeContext<'_>,
+    issues: &mut Vec<RecordIssue>,
+    segment: &crate::rse::SegmentDescriptor<'_>,
+    record: &crate::records::RseRecordFrame<'_>,
+    error: CodecError,
+) -> Result<(), CodecError> {
+    RecordIssue::admit(
+        ctx,
+        issues,
+        RecordIssueFamily::Feature {
+            type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
+        },
+        segment.pair.token.key(),
+        record.ordinal,
+        "admit Inventor PmDc feature issue",
+        error,
+    )
+}
+
 pub(super) fn inventory(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
+    issues: &mut Vec<RecordIssue>,
 ) -> Result<EdgeInventory, CodecError> {
     if ctx.container_only() || ctx.depth() < cadmpeg_core::decode::DecodeDepth::Design {
         return Ok(EdgeInventory::default());
@@ -617,16 +685,10 @@ pub(super) fn inventory(
             continue;
         }
         tokens.insert(segment.pair.token.key().as_str().to_owned());
-        let Some(version) = segment.registry.map(|registry| registry.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version) {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let record_types = unique_index(
@@ -656,12 +718,9 @@ pub(super) fn inventory(
             has_flange |= record.type_id == super::sheet_metal::flange::TYPE;
             sample_geometry |= record.type_id == super::sheet_metal::flange::TYPE
                 && super::sheet_metal::style::prefix_len(version).is_some();
-            if matches!(
-                record.type_id,
-                super::FEATURE_TYPE
-                    | super::RECTANGULAR_PATTERN_FEATURE_TYPE
-                    | super::MIRROR_FEATURE_TYPE
-            ) {
+            if record.type_id == super::FEATURE_TYPE
+                || super::PATTERN_FEATURE_TYPES.contains(&record.type_id)
+            {
                 if let Ok(source) = historical::source(record.payload, version) {
                     record_sources.insert(source);
                 }
@@ -688,8 +747,8 @@ pub(super) fn inventory(
                             face_selectors.push(face);
                         }
                     }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Ok(None) | Err(_) => {}
+                    Ok(None) => {}
+                    Err(error) => refused(ctx, issues, segment, record, error)?,
                 }
                 continue;
             }
@@ -701,8 +760,10 @@ pub(super) fn inventory(
             }
             let stored = match historical::parse(ctx, record.payload, version) {
                 Ok(stored) => stored,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => None,
+                Err(error) => {
+                    refused(ctx, issues, segment, record, error)?;
+                    None
+                }
             };
             if let Some(stored) = stored {
                 if let ([generator], []) =

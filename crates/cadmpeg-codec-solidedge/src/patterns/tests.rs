@@ -4,6 +4,7 @@
 use std::f64::consts::{FRAC_PI_3, FRAC_PI_6, PI, TAU};
 
 use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::design::construction::ConstructionInput;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
@@ -365,6 +366,36 @@ fn mirror_about_x_20() {
     let (origin, normal) = plane_of(&result);
     assert!(near3(origin, [20.0, 0.0, 0.0]));
     assert!(near3(normal, [1.0, 0.0, 0.0]));
+}
+
+/// A mirror can follow only a plane that the navigator lists before it.
+#[test]
+fn a_mirror_names_its_plane_when_the_plane_is_listed_before_it() {
+    for (listed, linked) in [([10, 20, 11], true), ([10, 11, 20], false)] {
+        let result = decode(mirror_document_listing(
+            &MirrorSpec {
+                count: 1,
+                seeds: &[10],
+                plane: Some(([0.020, 0.0, 0.0], [1.0, 0.0, 0.0])),
+            },
+            &listed,
+        ));
+        let PatternLayout::Mirror(MirrorLayout { plane, .. }) = &pattern(&result).layout else {
+            panic!("expected a mirror layout");
+        };
+        let datum = crate::extents::input_selection(
+            std::iter::once(PickTarget::Datum {
+                feature: feature_id(20),
+                part: None,
+            }),
+            "a selection",
+        )
+        .unwrap();
+        let expected = linked.then(|| ConstructionInput::coincident(datum));
+        assert_eq!(plane.inputs, expected.into_iter().collect::<Vec<_>>());
+        let (origin, _) = plane_of(&result);
+        assert!(near3(origin, [20.0, 0.0, 0.0]));
+    }
 }
 
 #[test]

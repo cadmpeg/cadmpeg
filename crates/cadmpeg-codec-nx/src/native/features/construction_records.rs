@@ -4,6 +4,9 @@ use super::block_reference::{BlockReferencePosition, FeatureBlockConstructionRef
 use super::body_scalar_triple::FeatureOperationBodyScalarTriple;
 use super::extrude_32::{FeatureExtrude32Construction, FeatureExtrudePayload32Branch};
 use super::joined_payload::JoinedPayload;
+use super::named_interval::{
+    bit_identical_point_groups, name_intervals, point_name, point_scalars,
+};
 use super::object_frame::DataBlockObjectFrame;
 use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
@@ -14,7 +17,7 @@ use super::surface_allocation::FeatureSurfaceConstructionPayload;
 use super::swp104_branch::FeatureSwp104LeadingBranch;
 use super::{
     construction_payload_frames, format_feature_child_id, format_feature_history_id,
-    offset_data_block_bytes, parse_sketch_point_name, try_visit_feature_history_operation_records,
+    offset_data_block_bytes, try_visit_feature_history_operation_records,
     visit_feature_history_operation_records, FeatureBlockConstruction, FeatureBlockDimension,
     FeatureBlockDimensions, FeatureBlockPayloadNamedRecord, FeatureBlockPayloadPoint,
     FeatureBlockPayloadPointGroup, FeatureBodyReference, FeatureConstructionMember,
@@ -32,26 +35,50 @@ use crate::container::Container;
 use crate::native::om::{ExpressionDeclaration, ParameterFormula};
 use crate::native::segments::SegmentBodyBinding;
 use crate::om::compact::LocatedCompactIndex;
-use crate::om::reference_index::PayloadIndexToken;
+use crate::om::reference_index::{PayloadIndexToken, ReferenceIndexToken};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) struct ResolvedFeaturePayloadReference {
+/// One decoded entry of an ordered reference field: the index of its data
+/// block, with any further value that the field states for it.
+pub(super) trait ReferenceEntry: Copy {
+    fn block_index(self) -> u32;
+}
+
+impl ReferenceEntry for PayloadIndexToken {
+    fn block_index(self) -> u32 {
+        self.value()
+    }
+}
+
+impl<T: Copy> ReferenceEntry for (PayloadIndexToken, T) {
+    fn block_index(self) -> u32 {
+        self.0.value()
+    }
+}
+
+impl<T: Copy> ReferenceEntry for (ReferenceIndexToken, T) {
+    fn block_index(self) -> u32 {
+        self.0.value()
+    }
+}
+
+pub(super) struct ResolvedFeaturePayloadReference<E = PayloadIndexToken> {
     pub(super) section_key: String,
     pub(super) operation_ordinal: usize,
     pub(super) ordinal: usize,
-    pub(super) token: PayloadIndexToken,
+    pub(super) token: E,
     pub(super) data_block: Option<String>,
     pub(super) source_offset: u64,
 }
 
-pub(super) fn resolved_feature_payload_references(
+pub(super) fn resolved_feature_payload_references<E: ReferenceEntry>(
     container: &Container,
     decode: impl Fn(
         crate::om::operation_record::OperationPayload<'_>,
         u64,
-    ) -> Result<Option<Vec<(PayloadIndexToken, u64)>>, CodecError>,
-) -> Result<Vec<ResolvedFeaturePayloadReference>, cadmpeg_core::CodecError> {
+    ) -> Result<Option<Vec<(E, u64)>>, CodecError>,
+) -> Result<Vec<ResolvedFeaturePayloadReference<E>>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
     let mut references = Vec::new();
     try_visit_feature_history_operation_records(
@@ -61,7 +88,7 @@ pub(super) fn resolved_feature_payload_references(
                 return Ok(());
             };
             for (ordinal, (token, source_offset)) in decoded.into_iter().enumerate() {
-                let data_block = unique_offset_data_block_id(&indexed, token.value());
+                let data_block = unique_offset_data_block_id(&indexed, token.block_index());
                 let section_key = section_key.to_owned();
 
                 references.push(ResolvedFeaturePayloadReference {
@@ -1548,41 +1575,25 @@ pub(in crate::native) fn feature_block_payload_named_records(
 ) -> Vec<FeatureBlockPayloadNamedRecord> {
     let mut records = Vec::new();
     for payload in payloads {
-        let mut payload_names = names
-            .iter()
-            .filter(|name| name.construction_payload == payload.id)
-            .collect::<Vec<_>>();
-        payload_names.sort_by_key(|first| first.frame.offset());
-        for (ordinal, name) in payload_names.iter().enumerate() {
-            let end = payload_names
-                .get(ordinal + 1)
-                .map_or(payload.content.byte_len(), |next| next.frame.offset());
-            let mut scalar_fields = scalars
-                .iter()
-                .filter(|scalar| {
-                    scalar.payload.id() == payload.id
-                        && scalar.payload_offset > name.frame.offset()
-                        && scalar.payload_offset < end
-                })
-                .collect::<Vec<_>>();
-            scalar_fields.sort_by_key(|first| first.payload_offset);
-            let id = format!("{}-record-{ordinal}", payload.id);
-            let operation_label = payload.operation_label.clone();
-            let construction_payload = payload.id.clone();
-            let name_field = name.id.clone();
-            let scalar_ids = scalar_fields
+        for (ordinal, interval) in name_intervals(payload, names).enumerate() {
+            let scalar_fields = interval
+                .members(
+                    scalars,
+                    |scalar| scalar.payload.id(),
+                    |scalar| scalar.payload_offset,
+                )
                 .into_iter()
                 .map(|scalar| scalar.id.clone())
                 .collect();
 
             records.push(FeatureBlockPayloadNamedRecord {
-                id,
-                operation_label,
-                construction_payload,
-                name_field,
-                scalar_fields: scalar_ids,
-                payload_start_offset: name.frame.offset(),
-                payload_end_offset: end,
+                id: format!("{}-record-{ordinal}", payload.id),
+                operation_label: payload.operation_label.clone(),
+                construction_payload: payload.id.clone(),
+                name_field: interval.name.id.clone(),
+                scalar_fields,
+                payload_start_offset: interval.name.frame.offset(),
+                payload_end_offset: interval.end,
             });
         }
     }
@@ -1598,26 +1609,26 @@ pub(in crate::native) fn feature_block_payload_points(
     let mut points = Vec::new();
 
     for record in records {
-        let Some(name) = names.iter().rev().find(|name| name.id == record.name_field) else {
+        let Some(name) = point_name(
+            names,
+            &record.name_field,
+            &record.operation_label,
+            &record.construction_payload,
+        ) else {
             continue;
         };
-
-        if parse_sketch_point_name(name.frame.value()).is_none() {
-            continue;
-        }
-        let [first_id, second_id] = record.scalar_fields.as_slice() else {
-            continue;
-        };
-        let Some(first) = scalars.iter().rev().find(|scalar| scalar.id == *first_id) else {
-            continue;
-        };
-        let Some(second) = scalars.iter().rev().find(|scalar| scalar.id == *second_id) else {
+        let Some([first, second]) = point_scalars(
+            scalars,
+            &record.scalar_fields,
+            &record.operation_label,
+            &record.construction_payload,
+        ) else {
             continue;
         };
         let id = format!("{}-point", record.id);
         let operation_label = record.operation_label.clone();
         let named_record = record.id.clone();
-        let name = name.frame.value().to_owned();
+        let name = name.to_owned();
         let first_id = first.id.clone();
         let second_id = second.id.clone();
 
@@ -1637,50 +1648,20 @@ pub(in crate::native) fn feature_block_payload_points(
 pub(in crate::native) fn feature_block_payload_point_groups(
     points: &[FeatureBlockPayloadPoint],
 ) -> Vec<FeatureBlockPayloadPointGroup> {
-    let mut groups = Vec::new();
-
-    for (ordinal, point) in points.iter().enumerate() {
-        if points[..ordinal].iter().any(|candidate| {
-            candidate.operation_label == point.operation_label && candidate.name == point.name
-        }) {
-            continue;
-        }
-        if points
-            .iter()
-            .filter(|candidate| {
-                candidate.operation_label == point.operation_label && candidate.name == point.name
-            })
-            .any(|candidate| {
-                candidate
-                    .coordinates
-                    .iter()
-                    .zip(point.coordinates)
-                    .any(|(first, second)| first.to_bits() != second.to_bits())
-            })
-        {
-            continue;
-        }
-        let mut witnesses = Vec::new();
-        for witness in points.iter().filter(|candidate| {
-            candidate.operation_label == point.operation_label && candidate.name == point.name
-        }) {
-            let id = witness.id.clone();
-
-            witnesses.push(id);
-        }
-        let id = format!("{}-group", point.id);
-        let operation_label = point.operation_label.clone();
-        let name = point.name.clone();
-
-        groups.push(FeatureBlockPayloadPointGroup {
-            id,
-            operation_label,
-            name,
-            points: witnesses,
-            coordinates: point.coordinates,
-        });
-    }
-    groups
+    bit_identical_point_groups(
+        points,
+        |point| (&point.operation_label, &point.name),
+        |point| point.coordinates,
+    )
+    .into_iter()
+    .map(|(point, witnesses)| FeatureBlockPayloadPointGroup {
+        id: format!("{}-group", point.id),
+        operation_label: point.operation_label.clone(),
+        name: point.name.clone(),
+        points: witnesses.iter().map(|witness| witness.id.clone()).collect(),
+        coordinates: point.coordinates,
+    })
+    .collect()
 }
 
 /// Resolve the consecutive three-parameter dimension run of `BLOCK` features.

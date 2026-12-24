@@ -702,8 +702,7 @@ fn cut_selection(
     super::removed_profile_selection(
         &window.sketch,
         resolution,
-        2,
-        1,
+        (2, 1),
         Some(&super::ResolvedProfileSelection::Loops(vec![0])),
     )
     .unwrap()
@@ -759,6 +758,31 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
         F3dLossCode::FeatureProfileCutRegionsAssumed.kind()
     );
     assert!(loss.message.starts_with("1 extrude profile selection(s)"));
+}
+
+/// A reference line has no box, so each opening can hold an island of it.
+#[test]
+fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
+    use crate::loss::F3dLossCode;
+    let mut window = braced_window();
+    window.entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#reference").unwrap(),
+        window.sketch.id.clone(),
+        SketchGeometry::Curve(PlanarCurve::InfiniteLine {
+            through: cadmpeg_ir::units::FinitePoint2::new(Point2::new(100.0, 100.0)).unwrap(),
+            direction: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+        }),
+    ));
+    let work = crate::design::geometry::ProfileGeometryWork::new();
+    assert!(cut_selection(&window, &[0, 1, 2, 3], &work).is_some());
+    work.finish_selection();
+    let codes: Vec<_> = work.losses().into_iter().map(|loss| loss.code).collect();
+    for code in [
+        F3dLossCode::FeatureProfileCutRegionsAssumed,
+        F3dLossCode::FeatureProfileIslandAbsenceAssumed,
+    ] {
+        assert!(codes.contains(&code.kind()), "{codes:?}");
+    }
 }
 
 #[test]
@@ -936,15 +960,8 @@ fn a_far_face_over_material_the_plane_already_held_selects_nothing() {
             profile_work: &work,
             ctx: &ctx,
         };
-        super::cap_profile_selection(
-            &window.sketch,
-            resolution,
-            2,
-            1,
-            None,
-            super::CapPlane::Farthest { reach: None },
-        )
-        .unwrap()
+        let farthest = super::CapPlane::Farthest { reach: None };
+        super::cap_profile_selection(&window.sketch, resolution, (2, 1), None, farthest).unwrap()
     };
     // New material on an empty far plane is the selection.
     assert!(select(plane_faces(&[])).is_some());
@@ -998,17 +1015,17 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
     let current = super::ResolvedProfileSelection::Loops(vec![0]);
     // The reading replaces only a stored profile read as loops.
     assert!(
-        super::removed_regions_beyond_profile(&window.sketch, resolution, 2, 1, None)
+        super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), None)
             .unwrap()
             .is_none()
     );
     assert!(
-        super::removed_profile_selection(&window.sketch, resolution, 2, 1, Some(&current),)
+        super::removed_profile_selection(&window.sketch, resolution, (2, 1), Some(&current),)
             .unwrap()
             .is_none()
     );
     let Some(super::ResolvedProfileSelection::Regions(regions)) =
-        super::removed_regions_beyond_profile(&window.sketch, resolution, 2, 1, Some(&current))
+        super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), Some(&current))
             .unwrap()
     else {
         panic!("the removed opening");
@@ -1020,7 +1037,7 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
         crate::design::profiles::SketchProfileRegion::loops(0, Vec::new()).unwrap(),
     ]);
     let Some(super::ResolvedProfileSelection::Regions(from_region)) =
-        super::removed_regions_beyond_profile(&window.sketch, resolution, 2, 1, Some(&as_region))
+        super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), Some(&as_region))
             .unwrap()
     else {
         panic!("the removed opening from a whole-loop region reading");

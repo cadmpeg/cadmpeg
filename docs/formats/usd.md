@@ -1021,6 +1021,8 @@ This codec reads the region inside the trim loops by the odd winding rule as the
 
 A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. On a `Mesh` prim exported from a tessellation whose triangle group names a B-rep face and has no binding of its own, the triangles of that group join the `materialBind` subset of the material bound to that face; no `GeomSubset` property states the face identity. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
 
+This codec reads the binding for the `preview` purpose: the `material:binding:preview` of a prim or of its ancestors takes priority over each `material:binding`. A preview binding above an instance applies to that instance only, and the prototype keeps its own bindings.
+
 The binding relationship's `bindMaterialAs` metadata is `weakerThanDescendants` (the default) or `strongerThanDescendants`.
 
 ### 15.2 Materials and shaders
@@ -1413,7 +1415,7 @@ A `GeomSubset` child of a `BrepArray` prim with `elementType = "face"` selects f
 
 ### 17.5 Fallback prims
 
-A geometry prim that states `customData = { string brepArray = "N" }` is a fallback of the sibling `BrepArray` prim named `N`: a `Mesh` is a tessellation of its B-reps, and a `NurbsPatch` is a face of them. A reader that reads the B-reps of `N` reads a fallback `Mesh` as their tessellation and does not read a fallback `NurbsPatch`.
+A geometry prim that states `customData = { string brepArray = "N" }` is a fallback of the sibling `BrepArray` prim named `N`: a `Mesh` is a tessellation of its B-reps, and a `NurbsPatch` is a face of them. A reader that reads the B-reps of `N` reads a fallback `Mesh` as their tessellation and does not read a fallback `NurbsPatch`. A constant `primvars:displayColor` of a fallback `Mesh` that differs from the color of its body does not transfer.
 
 ## 18. Given-up records and strict floors
 
