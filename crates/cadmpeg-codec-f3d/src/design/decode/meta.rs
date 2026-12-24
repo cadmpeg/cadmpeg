@@ -616,34 +616,13 @@ pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
-pub(super) fn dynamic_type<'a>(
-    meta: &'a crate::metastream::MetaStream,
-    class_tag: &crate::records::references::DesignClassTag,
-) -> Option<(usize, &'a SegmentTypeData)> {
-    let ordinal = class_tag.as_str().parse::<usize>().ok()?.checked_sub(256)?;
-    Some((ordinal, meta.types.get(ordinal)?))
-}
-
 pub(super) fn record_header_class_tag(
     bytes: &[u8],
     at: usize,
     end: usize,
     expected_entity_id: u64,
 ) -> Option<crate::records::references::DesignClassTag> {
-    let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
-    let indexed_matches = after_tag
-        .checked_add(4)
-        .filter(|entity_end| *entity_end <= end)
-        .and_then(|_| View::u32_le_at(bytes, after_tag))
-        .is_some_and(|entity_id| u64::from(entity_id) == expected_entity_id);
-    let named_matches = after_tag
-        .checked_add(8)
-        .filter(|entity_end| *entity_end <= end)
-        .and_then(|_| View::u64_le_at(bytes, after_tag))
-        == Some(expected_entity_id);
-    if !indexed_matches && !named_matches {
-        return None;
-    }
+    let class_tag = crate::metastream::indexed_header_tag(bytes, at, end, expected_entity_id)?;
     crate::design::decode::text::class_tag_from_view(class_tag).ok()
 }
 
@@ -793,7 +772,7 @@ fn design_primary_frame<'a>(
             "F3D primary record index points to an invalid record header".into(),
         ));
     };
-    let Some((type_ordinal, design_type)) = dynamic_type(meta, &class_tag) else {
+    let Some((type_ordinal, design_type)) = meta.tagged_type(class_tag.as_str()) else {
         return Err(CodecError::Malformed(
             "F3D primary record class tag is outside its type table".into(),
         ));
@@ -811,7 +790,7 @@ fn design_primary_frame<'a>(
                 "F3D secondary record index points to an invalid nested header".into(),
             ));
         };
-        if dynamic_type(meta, &nested_class_tag).is_none() {
+        if meta.tagged_type(nested_class_tag.as_str()).is_none() {
             return Err(CodecError::Malformed(
                 "F3D secondary record header is incompatible with its primary record".into(),
             ));

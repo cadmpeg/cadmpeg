@@ -39,12 +39,12 @@ fn frame_converts_centimetres_and_takes_the_normal_from_u_cross_v() {
     let plane = work_plane(3, [0.0, 0.0, 1.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     let admitted = frame(&plane).expect("orthonormal frame");
     assert_eq!(admitted.origin.get(), Point3::new(0.0, 0.0, 15.0));
-    assert_eq!(admitted.normal.get(), Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(admitted.u_axis.get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(*admitted.normal.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(*admitted.u_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
     let plane = work_plane(3, [2.0, -1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     let admitted = frame(&plane).expect("orthonormal frame");
     assert_eq!(admitted.origin.get(), Point3::new(20.0, -10.0, 0.0));
-    assert_eq!(admitted.normal.get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(*admitted.normal.as_raw(), Vector3::new(1.0, 0.0, 0.0));
 }
 
 #[test]

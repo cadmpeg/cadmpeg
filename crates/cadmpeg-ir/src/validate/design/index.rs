@@ -12,12 +12,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::sketch::{Planar, SketchEntity, Spatial};
 use crate::design::refs::{Member, Position};
 use crate::design::selection::{NativeOwner, OccurrencePath, PickTarget, StepRef};
 use crate::ids::ProductDefinitionId;
+use cadmpeg_core::graph::keyed_cycles;
 
 use super::names::mentioned_features;
 use super::records::{entering_at, DesignRecords, MemberKey, PositionKey};
@@ -150,7 +151,8 @@ impl<'a> DesignIndex<'a> {
 
     /// Each set of features that depend on each other in a cycle.
     pub(super) fn dependency_cycles(&self) -> Vec<Vec<&'a str>> {
-        crate::validate::cycles::cycles(&self.dependencies)
+        let graph = self.dependencies.iter();
+        keyed_cycles(graph.map(|(&feature, needed)| (feature, needed.iter().copied()))).sets
     }
 
     /// The container holding a member and the member's index.
@@ -323,36 +325,6 @@ impl<'a> DesignIndex<'a> {
         Some(entering_at(id.as_str(), members.get(..index)?))
     }
 
-    /// The position whose state a position names (§5.3): for
-    /// `After(Container(c))` of an ordered container `c`, the position at
-    /// `c`'s rollback, which has no state of its own, and the position itself
-    /// where that rollback is unstated; any other position is itself. `None`
-    /// where a rollback names no member of its container.
-    pub(super) fn rollback_position<'p>(
-        &self,
-        mut position: PositionKey<'p>,
-    ) -> Option<PositionKey<'p>>
-    where
-        'a: 'p,
-    {
-        for _ in 0..=self.records.containers.len() {
-            let PositionKey::After(MemberKey::Container(id)) = position else {
-                return Some(position);
-            };
-            let Some(container @ Container::Ordered { .. }) =
-                self.records.containers.get(id).copied()
-            else {
-                return Some(position);
-            };
-            let at = DesignRecords::rollback_position(container)?;
-            if at == position {
-                return Some(at);
-            }
-            position = at;
-        }
-        None
-    }
-
     /// The features the current geometry of a scope depends on: the union
     /// over its current states, or `None` where it lists none.
     pub(super) fn current_features(&self, scope: &'a str) -> Option<Rc<HashSet<&'a str>>> {
@@ -440,14 +412,11 @@ impl<'a> DesignIndex<'a> {
                 Container::Ordered {
                     members, rollback, ..
                 } => {
-                    let end = match rollback {
-                        None | Some(Rollback::End) => members.len(),
-                        Some(Rollback::Before(at)) => members
-                            .iter()
-                            .position(|member| member == at)
-                            .unwrap_or(members.len()),
-                    };
-                    for member in &members[..end] {
+                    let built = rollback
+                        .as_ref()
+                        .and_then(|rollback| rollback.built(members))
+                        .unwrap_or(members);
+                    for member in built {
                         match member {
                             Member::Feature(feature) => {
                                 found.insert(feature.as_str());

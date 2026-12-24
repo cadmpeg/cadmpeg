@@ -5199,6 +5199,11 @@ impl DesignParameterScope {
                 || self.coil_has_ten_reference_compact_prologue())
     }
 
+    /// Whether the feature starts from a state with no body.
+    pub(crate) fn enters_empty_state(&self) -> bool {
+        self.input_states.iter().any(|state| state.empty)
+    }
+
     /// Whether `role` at `scope_reference_ordinal` is the Boolean target group
     /// role of this `CoilPrimitive` or `SpirePrimitive` scope.
     pub(crate) fn coil_target_group_admits(

@@ -1202,6 +1202,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_edge_operands,
         &design.design_sheet_metal_settings,
         &design.asm_histories,
+        &scope_histories,
     );
     crate::history::history_bodies::derived_base_snapshots(
         ctx,
@@ -1377,7 +1378,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             parameters: &prereqs.design_parameters,
             boundaries: &design.asm_face_boundaries,
         },
-        &design.asm_histories,
+        (&design.asm_histories, &scope_histories),
         &mut losses,
     )?;
 
@@ -2956,7 +2957,7 @@ fn extend_related_design_records(
         &design.design_entity_selection_operands,
         &design.design_face_operands,
         &design.design_construction_operand_identities,
-        &design.asm_histories,
+        (&design.asm_histories, &scope_histories),
         &prereqs.design_types,
     );
     profile_losses.extend(

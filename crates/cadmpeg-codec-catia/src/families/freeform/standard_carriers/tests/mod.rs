@@ -96,4 +96,5 @@ fn u32_rolling_ball_jet(explicit_multiplicities: bool) -> Vec<u8> {
 }
 
 mod journal_bind;
+mod offset_charts;
 mod surface_decode;

@@ -6,8 +6,8 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use cadmpeg_core::collections::unique_values;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 
@@ -124,7 +124,7 @@ fn turned(placement: SketchPlacementMatrix, axis: Vector3) -> Vector3 {
 
 impl<'a> Inputs<'a> {
     fn placements(&self) -> Placements<'a> {
-        unique_values(self.placements.iter().filter_map(|placement| {
+        unique_index(self.placements.iter().filter_map(|placement| {
             let key = (native_stream(&placement.id)?, placement.entity_id.suffix());
             Some((key, placement))
         }))
