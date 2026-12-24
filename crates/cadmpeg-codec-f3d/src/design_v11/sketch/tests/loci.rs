@@ -2,6 +2,7 @@
 
 use super::super::{project, Incidence, Sketches};
 use super::*;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 #[test]
 fn a_relation_on_a_line_end_names_a_point_minted_there() {
@@ -45,6 +46,49 @@ fn a_relation_on_a_line_end_names_a_point_minted_there() {
         "{:#?}",
         on.relation
     );
+}
+
+#[test]
+fn a_clockwise_arc_is_stated_counterclockwise_and_its_ends_change_roles() {
+    let mut model = model();
+    let arc = SketchGeometry::arc(
+        Point2::new(0.0, 0.0),
+        Length::new(40.0).unwrap(),
+        Angle::new(0.0).unwrap(),
+        Angle::new(-1.5).unwrap(),
+    );
+    model.entities.push(drawn("arc", arc));
+    model.constraints.push(related(
+        "on",
+        coincident(SketchLocus::Start(eid("arc")), "circle"),
+    ));
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = Sketches::default();
+    project(
+        &scope(&model, &BTreeSet::new(), &[]),
+        &mut features,
+        &mut out,
+        &mut Vec::new(),
+    )
+    .expect("the session admits the evaluation");
+    let named = |id: String| {
+        out.entities
+            .iter()
+            .find(|candidate| candidate.id.as_str() == id)
+            .unwrap()
+    };
+    let EntityDefinition::Free(PlanarCurve::Arc { start, end, .. }) =
+        &named(entity("arc")).definition
+    else {
+        panic!("a free arc");
+    };
+    assert_eq!([start.get(), end.get()], [-1.5, 0.0]);
+    let point = named(format!("{}:start", entity("arc")));
+    let EntityDefinition::Free(PlanarCurve::Point(position)) = &point.definition else {
+        panic!("a point");
+    };
+    assert_eq!(position.get(), Point2::new(40.0, 0.0));
+    assert_eq!(point.roles, vec![role("arc", DefiningRole::End)]);
 }
 
 #[test]

@@ -1221,7 +1221,7 @@ fn inherited_attribute_target<S: std::hash::BuildHasher>(
     chains.resolve(owner, |index| {
         targets.get(&index).cloned().ok_or_else(|| {
             let attribute = by_index.get(&index)?;
-            if !attribute.name.ends_with("-attrib") {
+            if !attribute.is_attribute() {
                 return None;
             }
             attribute_owner(attribute)

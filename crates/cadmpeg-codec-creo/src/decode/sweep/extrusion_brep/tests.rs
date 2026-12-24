@@ -195,8 +195,7 @@ fn concentric_saved_circles_extrude_as_a_ring() {
     let geometries = [(11, circle(1.0)), (12, circle(3.0))];
     let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
     let count = crate::decode::with_service_context(|ctx| {
-        let chains =
-            crate::decode::sketch::geometry::saved_profile_chains(ctx, &sketch_id, &geometries)?;
+        let chains = crate::decode::sketch::geometry::saved_profile_chains(&sketch_id, &geometries);
         assert_eq!(chains.len(), 2);
         let entities = geometries
             .iter()

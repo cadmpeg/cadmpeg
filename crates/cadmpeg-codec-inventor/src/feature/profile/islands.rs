@@ -11,10 +11,11 @@
 
 use std::collections::HashSet;
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::math::Point2;
 
 use super::{
-    containment, distance, encloses, polar, LoopCurve, LoopRegion, ProfileIndex,
+    distance, encloses, polar, ring_nesting, LoopCurve, LoopRegion, ProfileIndex,
     EPS_PROFILE_WIRE_POINT_MM,
 };
 use crate::sketch::read::{CurveUse, ReadSketch};
@@ -54,7 +55,7 @@ impl ProfileIndex<'_> {
                 .collect::<Option<Vec<_>>>()
         };
         let curves = curves?;
-        let contains = containment(&curves)?;
+        let nesting = ring_nesting(&curves)?;
         let mut regions = Vec::new();
         let mut involved = HashSet::new();
         let mut split = false;
@@ -64,19 +65,19 @@ impl ProfileIndex<'_> {
             let inner = selected
                 .iter()
                 .copied()
-                .filter(|ring| *ring != outer && contains[outer][*ring])
+                .filter(|ring| nesting.contains(outer, *ring))
                 .collect::<Vec<_>>();
             let free = (0..count)
                 .filter(|loop_| {
                     !selected_loops.contains(loop_)
-                        && contains[outer][*loop_]
-                        && !inner.iter().any(|ring| contains[*ring][*loop_])
+                        && nesting.contains(outer, *loop_)
+                        && !inner.iter().any(|ring| nesting.contains(*ring, *loop_))
                 })
                 .collect::<Vec<_>>();
             split |= !free.is_empty();
             involved.insert(outer);
             involved.extend(holes.iter().chain(&free).copied());
-            regions.extend(faces_of(&contains, outer, &holes, &free)?);
+            regions.extend(faces_of(&nesting, outer, &holes, &free)?);
         }
         if !split {
             return None;
@@ -122,43 +123,25 @@ fn affects_loops(
             .any(|(outer, _)| encloses(&loops[selected[*outer]], curve.middle()) != Some(false))
 }
 
-/// The faces of one material: the exterior, then each free loop. The members
-/// are the selected holes, then the free loops. A member is a hole of the
-/// innermost face loop that contains it.
+/// The faces of one material: the exterior, then each free loop, each with the
+/// loops next inside it as holes: the selected `holes` before the `free` loops.
 fn faces_of(
-    contains: &[Vec<bool>],
+    nesting: &Nesting,
     outer: usize,
     holes: &[usize],
     free: &[usize],
 ) -> Option<Vec<LoopRegion>> {
-    let nodes = std::iter::once(outer)
-        .chain(free.iter().copied())
-        .collect::<Vec<_>>();
-    let depths = (0..contains.len())
-        .map(|loop_| contains.iter().filter(|row| row[loop_]).count())
-        .collect::<Vec<_>>();
-    let parent = |loop_: usize| {
-        nodes
-            .iter()
-            .copied()
-            .filter(|node| *node != loop_ && contains[*node][loop_])
-            .max_by_key(|node| depths[*node])
-    };
-    let members = holes
-        .iter()
+    std::iter::once(&outer)
         .chain(free)
-        .map(|member| (*member, parent(*member)))
-        .collect::<Vec<_>>();
-    nodes
-        .iter()
-        .map(|node| {
-            let holes = members
+        .map(|face| {
+            let holes = holes
                 .iter()
-                .filter(|(_, parent)| *parent == Some(*node))
-                .map(|(member, _)| u32::try_from(*member).ok())
+                .chain(free)
+                .filter(|member| nesting.parent(**member) == Some(*face))
+                .map(|member| u32::try_from(*member).ok())
                 .collect::<Option<Vec<_>>>()?;
             Some(LoopRegion {
-                outer: u32::try_from(*node).ok()?,
+                outer: u32::try_from(*face).ok()?,
                 holes,
             })
         })

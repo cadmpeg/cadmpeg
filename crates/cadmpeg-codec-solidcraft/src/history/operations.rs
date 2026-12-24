@@ -15,7 +15,8 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::json;
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, InputRole, Relation, ScalarDimension, Subject,
+    kinds, Construction, ConstructionInput, FrameValue, InputRole, Relation, ScalarDimension,
+    Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -46,7 +47,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, NativeOwner, Ordered, PickTarget, PrincipalEntity, Selection, Unordered,
 };
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroReal, PositiveReal, SlopeAngle};
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
@@ -61,9 +64,9 @@ const FULL_TURN_ROUNDING: f64 = 1.0e-9;
 /// How far a draft pull direction may stray from the neutral plane normal
 /// and still count as its pull frame.
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
-/// How small the squared sine between a coil axis and +x may be before the
-/// axis counts as along x, whose start direction is then perpendicular.
-const COIL_AXIS_ALONG_X: f64 = 1.0e-12;
+/// How small the sine between a coil axis and +x may be before the axis
+/// counts as along x, whose start direction is then perpendicular.
+const COIL_AXIS_ALONG_X: f64 = 1.0e-6;
 
 /// The model state an operation reads.
 pub(super) struct Inputs<'i> {
@@ -1002,7 +1005,7 @@ impl Inputs<'_> {
         if record.get("sketch").is_some_and(|sketch| !sketch.is_null()) {
             return None;
         }
-        let axis = unit(sketch::numbers3(record.get("axis")).unwrap_or([0.0, 0.0, 1.0]))?;
+        let axis = make::unit3(sketch::numbers3(record.get("axis")).unwrap_or([0.0, 0.0, 1.0]))?;
         let base = sketch::point(record.get("base"), self.scope)?;
         let size = make::positive(length(self.scope, record.get("section_size"))?)?;
         let diameter = make::positive(length(self.scope, record.get("diameter"))?)?;
@@ -1015,20 +1018,15 @@ impl Inputs<'_> {
             None | Some(Value::Null) => 0.0,
             Some(angle) => self.scope.eval_json(angle, Kind::Angle)?,
         };
-        let along = sketch::dot([1.0, 0.0, 0.0], axis);
-        let x0 = unit([1.0 - axis[0] * along, -axis[1] * along, -axis[2] * along])
-            .filter(|_| {
-                sketch::dot(cross(axis, [1.0, 0.0, 0.0]), cross(axis, [1.0, 0.0, 0.0]))
-                    > COIL_AXIS_ALONG_X
-            })
-            .or_else(|| unit(cross(axis, [0.0, 1.0, 0.0])))?;
-        let turned = cross(axis, x0);
-        let (sin, cos) = (start.portable_sin(), start.portable_cos());
-        let radial = [
-            x0[0] * cos + turned[0] * sin,
-            x0[1] * cos + turned[1] * sin,
-            x0[2] * cos + turned[2] * sin,
-        ];
+        let toward_x = axis.perpendicular_part(Vector3::new(1.0, 0.0, 0.0));
+        let unturned = if toward_x.norm() > COIL_AXIS_ALONG_X {
+            toward_x
+        } else {
+            axis.as_raw().cross(Vector3::new(0.0, 1.0, 0.0))
+        }
+        .unit()?;
+        let turned = axis.as_raw().cross(unturned);
+        let radial = unturned.scale(start.portable_cos()) + turned.scale(start.portable_sin());
         let shape = match record.get("section").and_then(Value::as_str) {
             None | Some("circular") => SectionShape::Circle {
                 diameter: Some(size),
@@ -1049,7 +1047,11 @@ impl Inputs<'_> {
         };
         let output = make::output(record, self.bodies);
         // The helix starts on the frame's x axis.
-        let placed = make::frame(make::frame_of(base, radial, axis)?);
+        let placed = make::frame(FrameValue::from_axes(
+            make::point3(base)?,
+            axis,
+            UnitVector3::normalized(radial)?,
+        )?);
         Some(FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
             section: HelicalSection::Generated {
                 shape,

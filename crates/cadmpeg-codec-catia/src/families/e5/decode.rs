@@ -35,7 +35,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
+    Vertex,
 };
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::AnnotationBuilder;
@@ -1910,18 +1911,15 @@ fn transfer_e5_topology(
             _ => Ok(false),
         };
     }
-    if !emit_e5_faces_loops_coedges(crate::families::e5::decode::EmitE5FacesLoopsCoedgesInputs {
+    emit_e5_faces_loops_coedges(
         ir,
         annotations,
         surface_for_ref,
-        face_shell: &face_shell,
-        edge_ids: &edge_ids,
-        boundary: &boundary,
+        &face_shell,
+        &edge_ids,
+        &boundary,
         admission,
-    })? {
-        return Ok(false);
-    }
-    Ok(true)
+    )
 }
 
 /// The sense that the root record states. A neutral chart that reverses the
@@ -3045,56 +3043,15 @@ fn emit_e5_bodies(
 ///
 /// Returns `false` when the lowering plan is not total for a serialized loop
 /// member.
-struct EmitE5FacesLoopsCoedgesInputs<
-    'input0,
-    'input1,
-    'input2,
-    'input3,
-    'input4,
-    'input5,
-    'input6,
-    'input7,
-    'input8,
-    'input9,
-    'input10,
-    AnnotationAccount,
-> {
-    ir: &'input0 mut CadIr,
-    annotations: &'input1 mut AnnotationBuilder<AnnotationAccount>,
-    surface_for_ref:
-        &'input2 HashMap<u32, (SurfaceId, &'input3 crate::families::e5::records::E5Surface)>,
-    face_shell: &'input4 HashMap<u32, ShellId>,
-    edge_ids: &'input5 HashMap<u32, EdgeId>,
-    boundary: &'input7 E5BoundaryPlan<'input6>,
-    admission: &'input10 mut FamilyEntityAdmission<'input8, 'input9>,
-}
-
 fn emit_e5_faces_loops_coedges(
-    inputs: EmitE5FacesLoopsCoedgesInputs<
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        impl cadmpeg_ir::annotations::AnnotationStorage,
-    >,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    surface_for_ref: &HashMap<u32, (SurfaceId, &crate::families::e5::records::E5Surface)>,
+    face_shell: &HashMap<u32, ShellId>,
+    edge_ids: &HashMap<u32, EdgeId>,
+    boundary: &E5BoundaryPlan<'_>,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    let EmitE5FacesLoopsCoedgesInputs {
-        ir,
-        annotations,
-        surface_for_ref,
-        face_shell,
-        edge_ids,
-        boundary,
-        admission,
-    } = inputs;
-
     let first_coedge = ir.geometry.coedges.len();
     for face_plan in &boundary.faces {
         let face = face_plan.source;
@@ -3196,7 +3153,7 @@ fn emit_e5_faces_loops_coedges(
                     "serialized_loop_member",
                     Exactness::ByteExact,
                 )?;
-                for field in ["owner_loop", "edge", "sense", "pcurves"] {
+                for field in ["owner_loop", "edge", "radial_next", "sense", "pcurves"] {
                     annotations.derived(&id, field)?;
                 }
                 admission.charge()?;
@@ -3225,30 +3182,19 @@ fn e5_pcurve_use(
     boundary: &E5BoundaryPlan<'_>,
     occurrence: (u32, usize),
     member: &E5MemberPlan<'_>,
-) -> Result<Option<cadmpeg_ir::topology::PcurveUse>, cadmpeg_core::CodecError> {
+) -> Result<Option<PcurveUse>, cadmpeg_core::CodecError> {
     let (Some(&reversed), Some(&range)) = (
         boundary.pcurve_use_reversed.get(&occurrence),
         boundary.occurrence_ranges.get(&occurrence),
     ) else {
         return Ok(None);
     };
-    let oriented = if member.orientation.reversed ^ reversed {
-        [range[1], range[0]]
-    } else {
-        range
-    };
-    let Ok(parameter_range) = DirectedParameterRange::new(oriented) else {
-        return Ok(None);
-    };
-    Ok(Some(cadmpeg_ir::topology::PcurveUse {
-        pcurve: crate::resource::compose_u32_id(
-            &cadmpeg_ir::identity_namespace!("catia", "e5", "pcurve"),
-            member.source.pcurve,
-            PcurveId::mint,
-        )?,
-        isoparametric: None,
-        parameter_range: Some(parameter_range),
-    }))
+    let pcurve = crate::resource::compose_u32_id(
+        &cadmpeg_ir::identity_namespace!("catia", "e5", "pcurve"),
+        member.source.pcurve,
+        PcurveId::mint,
+    )?;
+    Ok(PcurveUse::over(pcurve, range, member.orientation.reversed ^ reversed).ok())
 }
 
 /// Whether an edge runs against `native_range`, from the stored parameters of

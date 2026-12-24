@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::construction::PlaneValue;
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
@@ -188,13 +188,11 @@ impl FeatureOrder {
                 Container::Ordered {
                     members, rollback, ..
                 } => {
-                    let before_rollback = match rollback {
-                        None | Some(Rollback::End) => members.len(),
-                        Some(Rollback::Before(at)) => members
-                            .iter()
-                            .position(|member| member == at)
-                            .unwrap_or(members.len()),
-                    };
+                    let before_rollback = rollback
+                        .as_ref()
+                        .and_then(|rollback| rollback.built(members))
+                        .unwrap_or(members)
+                        .len();
                     for (member_index, member) in members.iter().enumerate() {
                         register(member_index, member);
                     }
@@ -334,7 +332,7 @@ impl<'a> Index<'a> {
                     let state_id = scope.history_state_id()?;
                     let previous = records
                         .body_slots
-                        .effective_scope_previous_history_state_id(scope)?;
+                        .previous_state(scope, scope_histories.get(&scope.id))?;
                     if !scope_histories.contains_key(&scope.id) {
                         records
                             .body_slots
@@ -1361,43 +1359,22 @@ impl<'a> Read<'a> {
 
     fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
         use crate::history::face_motion::FaceMotion;
+        use crate::history_records::states::{histories_of_scope, unique_history_state_pair};
         use crate::records::feature::scope::DesignScopePayload;
         let records = self.index.records;
         let current = scope.history_state_id()?;
-        let previous = records.effective_scope_previous_history_state_id(scope)?;
-        let bound = self.index.scope_histories.get(&scope.id);
-        if bound.is_none() && records.body_slots.is_populated() {
+        let scope_histories = &self.index.scope_histories;
+        let previous = records.previous_state(scope, scope_histories)?;
+        if !scope_histories.contains_key(&scope.id) && records.body_slots.is_populated() {
             records
                 .body_slots
-                .unique_history_with_states(current, previous)?;
+                .unique_history_state_pair(current, previous)?;
         }
-        let mut histories = records.histories.iter().filter(|history| {
-            bound.is_none_or(|id| *id == history.id)
-                && history
-                    .states()
-                    .iter()
-                    .filter(|row| row.state_id == current)
-                    .count()
-                    == 1
-                && history
-                    .states()
-                    .iter()
-                    .filter(|row| row.state_id == previous)
-                    .count()
-                    == 1
-        });
-        let history = histories.next()?;
-        if histories.next().is_some() {
-            return None;
-        }
-        let state = history
-            .states()
-            .iter()
-            .find(|row| row.state_id == current)?;
-        let before = history
-            .states()
-            .iter()
-            .find(|row| row.state_id == previous)?;
+        let (history, state, before) = unique_history_state_pair(
+            histories_of_scope(&scope.id, scope_histories, &records.histories),
+            current,
+            previous,
+        )?;
         let motion = match scope.payload() {
             DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
                 super::move_faces::move_face_motion(stored.transform.as_ref())?
@@ -1874,6 +1851,49 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The unit direction of the line that `pick` names: of an origin axis, of
+    /// a sketch line from its start to its end, or from the start to the end of
+    /// a body edge, which is the direction of the edge where it is straight.
+    pub(super) fn line_direction(&self, pick: &Picked) -> Option<Vector3> {
+        if pick.context.is_some() {
+            return None;
+        }
+        match &pick.target {
+            PickTarget::Principal {
+                entity,
+                container: None,
+            } => match entity {
+                PrincipalEntity::XAxis => Some(UnitVector3::X_AXIS.into()),
+                PrincipalEntity::YAxis => Some(UnitVector3::Y_AXIS.into()),
+                PrincipalEntity::ZAxis => Some(UnitVector3::Z_AXIS.into()),
+                _ => None,
+            },
+            PickTarget::SketchEntity(id) => {
+                let entity = self
+                    .planar_entities
+                    .iter()
+                    .find(|entity| &entity.id == id)?;
+                let curve = match &entity.definition {
+                    EntityDefinition::Free(curve) => Some(curve),
+                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+                }?;
+                let PlanarCurve::Line { start, end } = curve else {
+                    return None;
+                };
+                let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+                let (start, end) = (start.get(), end.get());
+                (frame.x_axis.as_raw().scale(end.u - start.u)
+                    + frame.y_axis.as_raw().scale(end.v - start.v))
+                .unit()
+            }
+            _ => {
+                let [start, end] = pick.witness.as_ref()?.endpoints?;
+                let (start, end) = (start.get(), end.get());
+                end.vector_from(start).unit()
+            }
+        }
+    }
+
     /// The origin entity whose entity identity is `identity` in the stream of
     /// `scope`, either from the sole origin of a single-component stream or
     /// from the origin uniquely paired with `scope`'s own component in a
@@ -2056,7 +2076,7 @@ impl<'a> Read<'a> {
             .entity(scope, record)
             .filter(|selection| selection.secondary().is_none())?;
         if let Some(plane) = self.work_plane(scope, selection) {
-            return super::datum::work_plane(plane);
+            return super::datum::work_plane(plane, &self.tolerances);
         }
         let OriginEntity::Plane(ordinal) = self.origin_entity(scope, selection.primary_identity)?
         else {
@@ -2560,6 +2580,7 @@ mod tests {
     use crate::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
     };
+    use cadmpeg_ir::design::container::Rollback;
     use cadmpeg_ir::design::selection::Picks;
 
     /// An Extrude whose preceding history state holds the face in slot 7.
@@ -2699,6 +2720,64 @@ mod tests {
             };
             assert!(members.as_slice()[0].resolved.is_none());
             assert_eq!(selection.at, Anchor::Input);
+        });
+    }
+
+    #[test]
+    fn a_sketch_line_runs_from_its_start_to_its_end_in_the_plane_of_its_sketch() {
+        use cadmpeg_ir::design::construction::Construction;
+        use cadmpeg_ir::design::evaluation::EvaluationStatus;
+        use cadmpeg_ir::design::ops::sketch::{Sketch, SketchSolve};
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::units::FinitePoint2;
+
+        let sketch = SketchId::mint("f3d:model:sketch#1").unwrap();
+        let line = SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap();
+        let mut document = Document::new([scope(DesignFeatureKind::Revolve)]);
+        document.sketches.records = vec![Sketch {
+            id: sketch.clone(),
+            owner: FeatureId::mint("f3d:model:feature#sketch").unwrap(),
+            name: None,
+            plane: SketchPlane::Placed(Box::new(Construction::new(
+                Vec::new(),
+                Some(FrameValue {
+                    origin: FinitePoint3::ZERO,
+                    x_axis: UnitVector3::Y_AXIS,
+                    y_axis: UnitVector3::Z_AXIS,
+                    z_axis: UnitVector3::X_AXIS,
+                }),
+            ))),
+            origin: None,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            loops: Vec::new(),
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        }];
+        document.sketches.entities = vec![SketchEntity {
+            id: line.clone(),
+            sketch,
+            definition: EntityDefinition::Free(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(3.0, 5.0)).unwrap(),
+                end: FinitePoint2::new(Point2::new(3.0, 1.0)).unwrap(),
+            }),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: None,
+        }];
+        with_read(&document, &BTreeSet::new(), |read| {
+            let pick = named(PickTarget::SketchEntity(line.clone()), 1);
+            assert_eq!(
+                read.line_direction(&pick),
+                Some(Vector3::new(0.0, 0.0, -1.0))
+            );
         });
     }
 

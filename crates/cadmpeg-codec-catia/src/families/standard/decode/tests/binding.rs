@@ -693,7 +693,7 @@ fn standard_emission_reverses_face_pcurve_range() {
             pcurve
                 .parameter_range
                 .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
-            reversed.then_some([1.0, 0.0])
+            Some(if reversed { [1.0, 0.0] } else { [0.0, 1.0] })
         );
     }
 }
@@ -812,35 +812,36 @@ fn standard_plane_circle_pcurve_preserves_contained_carrier() {
         )
         .expect("valid CircleCurve fixture"),
     ));
-    let start = Point3::new(radius, 0.0, 0.0);
-    let end = Point3::new(0.0, radius, 0.0);
-    let (geometry, range) = standard_pcurve_geometry(
-        &surface,
-        &support,
-        start,
-        end,
-        None,
-        Some(&carrier),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
-    .expect("contained plane circle pcurve");
-    let mapped = range.map(|parameter| {
-        let uv = cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &geometry,
-            parameter,
-        )
-        .expect("plane circle pcurve endpoint");
-        cadmpeg_ir::eval::decode::surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+    let ends = [Point3::new(radius, 0.0, 0.0), Point3::new(0.0, radius, 0.0)];
+    for [start, end] in [ends, [ends[1], ends[0]]] {
+        let (geometry, range) = standard_pcurve_geometry(
             &surface,
-            uv.u,
-            uv.v,
+            &support,
+            start,
+            end,
+            None,
+            Some(&carrier),
+            &mut crate::nurbs::LaneRefusals::new(),
         )
-        .expect("plane circle surface endpoint")
-    });
-    assert!(mapped[0].distance(start) <= 1.0e-9);
-    assert!(mapped[1].distance(end) <= 1.0e-9);
+        .expect("contained plane circle pcurve");
+        let mapped = range.map(|parameter| {
+            let uv = cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &geometry,
+                parameter,
+            )
+            .expect("plane circle pcurve endpoint");
+            cadmpeg_ir::eval::decode::surface_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &surface,
+                uv.u,
+                uv.v,
+            )
+            .expect("plane circle surface endpoint")
+        });
+        assert!(mapped[0].distance(start) <= 1.0e-9);
+        assert!(mapped[1].distance(end) <= 1.0e-9);
+    }
 }
 
 #[test]

@@ -583,15 +583,21 @@ impl ProfileEntity {
         }))
     }
 
+    /// The entity run from its end to its start.
+    fn turned(self) -> Self {
+        Self {
+            reversed: !self.reversed,
+            start: self.end,
+            end: self.start,
+            geometry: self.geometry,
+        }
+    }
+
     pub(in super::super) fn geometry(&self) -> &ProfileGeometry {
         &self.geometry
     }
     pub(super) fn reversed(&self) -> bool {
         self.reversed
-    }
-    fn reverse(&mut self) {
-        self.reversed = !self.reversed;
-        std::mem::swap(&mut self.start, &mut self.end);
     }
     pub(in super::super) fn start(&self) -> [f64; 2] {
         let point = self.start.get();
@@ -610,15 +616,6 @@ pub(in super::super) struct ValidatedProfile {
 }
 
 impl ValidatedProfile {
-    /// Traverses the profile in the opposite direction.
-    fn reverse(&mut self) {
-        self.entities.reverse();
-        for entity in &mut self.entities {
-            entity.reverse();
-        }
-        self.area = self.area.negated();
-    }
-
     #[cfg(test)]
     fn new(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -720,6 +717,19 @@ impl ValidatedProfile {
             }
         }
         Ok(extrusion_profile_signed_area(ctx, &entities)?.map(|area| Self { entities, area }))
+    }
+
+    /// The profile run the other way round.
+    fn turned(self) -> Self {
+        Self {
+            entities: self
+                .entities
+                .into_iter()
+                .rev()
+                .map(ProfileEntity::turned)
+                .collect(),
+            area: self.area.negated(),
+        }
     }
 
     pub(in super::super) fn entities(&self) -> &ExtrusionProfile {
@@ -1975,9 +1985,9 @@ fn inner_profiles_nest(
 
 /// Order a profile set as one outer profile followed by its holes, when no
 /// two segments meet away from their shared endpoints, exactly one profile
-/// contains the others, and no hole contains another. A hole that winds with
-/// the outer profile is reversed, because the direction of a saved section
-/// curve does not state which side of it has material.
+/// contains the others, and no hole contains another. A stored profile starts
+/// along its first curve, so its winding tells nothing: a hole that winds as
+/// the outer profile does is turned.
 ///
 /// Validation that stops at a local cap returns `None` and records the cap in
 /// `refusal`.
@@ -2103,14 +2113,21 @@ fn order_validated_profiles(
         };
         validated.push(profile);
     }
-    let mut profiles = validated;
-    profiles.swap(0, outer);
-    let outer_positive = profiles[0].area().is_sign_positive();
-    for hole in &mut profiles[1..] {
-        if hole.area().is_sign_positive() == outer_positive {
-            hole.reverse();
+    let winds = |profile: &ValidatedProfile| profile.area().is_sign_positive();
+    validated.swap(0, outer);
+    let mut validated = validated.into_iter();
+    let Some(outer) = validated.next() else {
+        return Ok(None);
+    };
+    let against = !winds(&outer);
+    let holes = validated.map(|hole| {
+        if winds(&hole) == against {
+            hole
+        } else {
+            hole.turned()
         }
-    }
+    });
+    let profiles = std::iter::once(outer).chain(holes).collect();
     Ok(Some(profiles))
 }
 

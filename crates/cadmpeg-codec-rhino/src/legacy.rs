@@ -2053,20 +2053,8 @@ fn append_legacy_brep(
                     } else {
                         Sense::Forward
                     },
-                    pcurves: vec![PcurveUse {
-                        pcurve: pcurve_id,
-                        isoparametric: None,
-                        parameter_range: Some(
-                            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                                if face_reversed {
-                                    [pcurve_domain[1], pcurve_domain[0]]
-                                } else {
-                                    pcurve_domain
-                                },
-                            )
-                            .map_err(CodecError::malformed)?,
-                        ),
-                    }],
+                    pcurves: vec![PcurveUse::over(pcurve_id, pcurve_domain, face_reversed)
+                        .map_err(CodecError::malformed)?],
                     use_curve: None,
                 });
                 global_trim += 1;

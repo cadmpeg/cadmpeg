@@ -88,7 +88,7 @@ fn a_linear_annotation_with_an_ellipse_radius_mask_states_that_radius() {
         crate::design::dimensions::annotation_ellipse_radius_definition(
             frame,
             entity,
-            (&parameter(kind, unit, centimetres), &parameter_id),
+            super::driving(&parameter(kind, unit, centimetres), &parameter_id),
             tolerance,
         )
     };
@@ -107,6 +107,19 @@ fn a_linear_annotation_with_an_ellipse_radius_mask_states_that_radius() {
     assert!(matches!(
         state(&minor, &ellipse, "Linear Dimension-2", 0.2),
         Some(SketchConstraintDefinition::MinorRadius { entity, .. }) if entity == *ellipse.id()
+    ));
+    // The literal of a driven dimension can differ from the solved radius.
+    assert!(matches!(
+        crate::design::dimensions::annotation_ellipse_radius_definition(
+            &major,
+            &ellipse,
+            crate::design::dimensions::MeasuredParameter {
+                value: 0.4,
+                ..super::driving(&parameter("Linear Dimension-2", "mm", 0.2), &parameter_id)
+            },
+            0.0,
+        ),
+        Some(SketchConstraintDefinition::MajorRadius { .. })
     ));
     assert!(state(&major, &ellipse, "Linear Dimension-2", 0.2).is_none());
     assert!(state(&minor, &ellipse, "Linear Dimension-2", 0.4).is_none());

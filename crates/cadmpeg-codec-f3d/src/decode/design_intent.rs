@@ -1196,6 +1196,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_edge_operands,
         &design.design_sheet_metal_settings,
         &design.asm_histories,
+        &scope_histories,
     );
     crate::history::history_bodies::derived_base_snapshots(
         ctx,
@@ -1363,7 +1364,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             parameters: &prereqs.design_parameters,
             boundaries: &design.asm_face_boundaries,
         },
-        &design.asm_histories,
+        (&design.asm_histories, &scope_histories),
         &mut losses,
     )?;
 
@@ -1762,7 +1763,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
-    let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let trimmed =
+        crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
     let selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
@@ -1773,7 +1775,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             bodies: &design.design_body_recipe_operands,
             sketches: &sketches.planar,
             entities: &sketches.entities,
-            arrangements: &arrangements,
+            trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
@@ -1829,7 +1831,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             spatial_sketches: &sketches.spatial,
             entities: &sketches.entities,
-            arrangements: &arrangements,
+            trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
@@ -2301,6 +2303,11 @@ fn extend_related_design_records(
         &design.design_record_headers,
         &prereqs.design_parameter_owners,
         &prereqs.construction_recipes,
+    )?;
+    crate::design::decode::scopes::mirror::bind_mirror_combine(
+        scan,
+        &mut design.design_parameter_scopes,
+        &prereqs.design_types,
     )?;
     design.design_extrude_selection_groups =
         crate::design::decode::operands::extrude_selections::decode_extrude_selection_groups(
@@ -2890,7 +2897,7 @@ fn extend_related_design_records(
         &design.design_entity_selection_operands,
         &design.design_face_operands,
         &design.design_construction_operand_identities,
-        &design.asm_histories,
+        (&design.asm_histories, &scope_histories),
         &prereqs.design_types,
     );
     profile_losses.extend(

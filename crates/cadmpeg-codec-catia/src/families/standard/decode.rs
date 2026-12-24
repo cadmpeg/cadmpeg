@@ -53,8 +53,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, Point, Region, Sense,
-    Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point,
+    Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -5663,14 +5663,15 @@ fn emit_standard_topology(
                 format_args!("{face_index}:{loop_index}"),
                 LoopId::mint,
             )?;
-            let mut coedges = Vec::new();
-            for ordinal in 0..boundary.coedges().len() {
-                coedges.push(standard_id(
-                    "coedge",
-                    format_args!("{face_index}:{loop_index}:{ordinal}"),
-                    CoedgeId::mint,
-                )?);
-            }
+            let coedges = (0..boundary.coedges().len())
+                .map(|ordinal| {
+                    standard_id(
+                        "coedge",
+                        format_args!("{face_index}:{loop_index}:{ordinal}"),
+                        CoedgeId::mint,
+                    )
+                })
+                .collect::<Result<_, _>>()?;
             let ring = cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new())
                 .map_err(CodecError::malformed)?;
             let coedge_ids = ring.coedges();
@@ -5821,18 +5822,7 @@ fn emit_standard_topology(
                     annotations.derived(&id, "pcurves")?;
                 }
                 let pcurve_use = pcurve_id
-                    .map(|(pcurve, range)| {
-                        edge_use
-                            .reversed
-                            .then_some([range[1], range[0]])
-                            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
-                            .transpose()
-                            .map(|parameter_range| cadmpeg_ir::topology::PcurveUse {
-                                pcurve,
-                                isoparametric: None,
-                                parameter_range,
-                            })
-                    })
+                    .map(|(pcurve, range)| PcurveUse::over(pcurve, range, edge_use.reversed))
                     .transpose()
                     .map_err(cadmpeg_core::CodecError::malformed)?;
                 let pcurves: Vec<_> = pcurve_use.into_iter().collect();

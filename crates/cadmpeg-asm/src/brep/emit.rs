@@ -5412,7 +5412,7 @@ pub fn emit_attributes(
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
-        if !record.name.ends_with("-attrib") || emitted_attributes.contains(&index) {
+        if !record.is_attribute() || emitted_attributes.contains(&index) {
             continue;
         }
         if let Some(target) = attribute_owner(record).and_then(|owner| {

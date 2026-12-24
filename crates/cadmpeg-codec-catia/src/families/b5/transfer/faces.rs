@@ -9,8 +9,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Face, FaceLoops, Loop, Region, Sense, Shell,
+    radial_rings, Body, BodyKind, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -527,22 +528,14 @@ pub(super) fn emit_faces(
                 let mut coedge_pcurves = Vec::new();
                 if let Some((pcurve, parameter_range)) = pcurve_uses.get(&(loop_.object_id, member))
                 {
-                    let directed = if orientation.members[member].pcurve_reversed {
-                        match cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                            [parameter_range[1].get(), parameter_range[0].get()],
-                        ) {
-                            Ok(range) => Some(range),
-                            Err(_) => return Ok(false),
-                        }
-                    } else {
-                        None
-                    };
-                    let pcurve_id = pcurve.clone();
-                    coedge_pcurves.push(cadmpeg_ir::topology::PcurveUse {
-                        pcurve: pcurve_id,
-                        isoparametric: None,
-                        parameter_range: directed,
-                    });
+                    coedge_pcurves.push(
+                        PcurveUse::over(
+                            pcurve.clone(),
+                            parameter_range.map(FiniteReal::get),
+                            orientation.members[member].pcurve_reversed,
+                        )
+                        .map_err(CodecError::malformed)?,
+                    );
                 }
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {
