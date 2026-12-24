@@ -7,19 +7,33 @@ use serde::{Deserialize, Serialize};
 cadmpeg_core::named_optional_field!(deserialize_extended, Located<bool>, "extended");
 cadmpeg_core::named_optional_field!(deserialize_depth_owner, Located<u32>, "depth_owner");
 
+/// One entry of the curve list of a `Rib` or `Web` scope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignRibCurve {
+    /// The record index of the sketch curve.
+    pub(crate) curve: Located<u64>,
+    /// The flag byte of the entry (DR-1250).
+    pub(crate) flag: Located<bool>,
+}
+
+rewrite_native_record!(DesignRibCurve, []; { curve, flag });
+
 /// The prefix of a `Rib` or `Web` scope: its profile, its wall controls, the
 /// owner records of its values, and the body it joins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignRibOperation {
-    /// The record index of the first profile sketch curve.
-    pub(crate) first_curve: Located<u64>,
+    /// The listed profile sketch curves.
+    pub(crate) curves: Vec<DesignRibCurve>,
     /// The profile groups, one per curve chain.
     pub(crate) profile_groups: Vec<Located<u32>>,
     /// The wall grows toward the other side of the curves.
     pub(crate) flipped: Located<bool>,
     /// The thickness lies equally on both sides of the profile.
     pub(crate) symmetric: Located<bool>,
+    /// Wall-control bytes 0, 2, and 4 (DR-1250).
+    pub(crate) wall_controls: [Located<bool>; 3],
     /// A `Web` extends the open ends of its curves until they meet material.
     #[serde(
         default,
@@ -43,10 +57,11 @@ pub(crate) struct DesignRibOperation {
 }
 
 rewrite_native_record!(DesignRibOperation, []; {
-    first_curve,
+    curves,
     profile_groups,
     flipped,
     symmetric,
+    wall_controls,
     extended,
     depth_owner,
     draft_owner,

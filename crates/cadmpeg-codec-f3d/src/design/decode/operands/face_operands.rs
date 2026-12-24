@@ -252,9 +252,11 @@ pub(crate) fn decode_face_operands(
             == Some(DesignFeatureFamily::Mirror)
             && group.role() == DesignOperandRole::ROLE_0X5;
         let is_pattern_face_seed = crate::design::is_pattern_face_seed_group(&scope.kind(), group);
-        let is_bend_stationary = scope.kind()
-            == crate::records::feature::scope::DesignFeatureKind::Bend
-            && group.role() == DesignOperandRole::ROLE_0X10;
+        let is_bend_stationary = matches!(
+            scope.kind(),
+            crate::records::feature::scope::DesignFeatureKind::Bend
+                | crate::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
+        ) && group.role() == DesignOperandRole::ROLE_0X10;
         let is_split_face_operand = scope.kind()
             == crate::records::feature::scope::DesignFeatureKind::SplitFace
             && matches!(

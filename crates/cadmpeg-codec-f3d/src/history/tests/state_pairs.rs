@@ -11,6 +11,7 @@
 )]
 
 mod base_feature_history;
+mod consumed_states;
 mod edge_recipe_faces;
 mod treatment;
 
@@ -273,6 +274,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             &[],
             Default::default(),
             &histories,
+            &[],
             &mut Vec::new(),
         )
     };
@@ -337,6 +339,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             std::slice::from_ref(&operand),
             Default::default(),
             &histories,
+            &[],
             &mut Vec::new(),
         )
     };
@@ -432,6 +435,7 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
         &[],
         Default::default(),
         &histories,
+        &[],
         &mut Vec::new(),
     );
     assert_eq!(bindings.len(), 2);
@@ -1920,6 +1924,7 @@ fn edge_recipe_scope_binding_with_peer(
             tags: &tags,
         },
         &histories,
+        &[],
         &mut notes,
     );
     (bindings, notes)
