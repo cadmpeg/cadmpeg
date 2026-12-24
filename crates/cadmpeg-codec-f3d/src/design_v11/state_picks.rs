@@ -16,8 +16,9 @@ use crate::history_records::fast_map::FastMap;
 use cadmpeg_core::CodecError;
 
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
@@ -1218,7 +1219,7 @@ fn resolve_sketch_derivation_picks(
         let Picks::Named(members) = &mut source.picks else {
             return false;
         };
-        let stored = states.anchored_states(feature_id, &source.at);
+        let stored = states.of_feature(feature_id).anchored(&source.at);
         let mut picks = members.as_slice().to_vec();
         let mut changed = false;
         let mut assumed = false;
@@ -2362,6 +2363,12 @@ impl PosKey {
     }
 }
 
+impl From<&Position> for PosKey {
+    fn from(position: &Position) -> Self {
+        Self::of(position)
+    }
+}
+
 const PAGE_WORDS: usize = 64;
 const PAGE_BITS: usize = PAGE_WORDS * 64;
 
@@ -3274,15 +3281,16 @@ struct ScopeStates<'a> {
     owned_features: FastSet<FeatureId>,
     /// Entering position of each feature in an ordered container of this scope.
     entering: FastMap<FeatureId, PosKey>,
-    /// Rollback position of each ordered container in this scope.
-    rollbacks: FastMap<ContainerId, PosKey>,
+    /// Rollback position of each ordered container of this scope that states
+    /// a rollback, `None` where the rollback names no member.
+    rollbacks: FastMap<ContainerId, Option<PosKey>>,
     /// Ordering of features across the scope's containers.
     order: super::read::FeatureOrder,
     /// Configurations of this scope (`vec![None]` if unconfigured).
     configurations: Vec<Option<ConfigurationId>>,
     active_configuration: Option<ConfigurationId>,
-    /// Precomputed statelessness `(feature, config_index) -> bool`.
-    stateless: FastMap<(FeatureId, usize), bool>,
+    /// Each feature that is stateless in a configuration, by index.
+    stateless: FastSet<(FeatureId, usize)>,
     /// Stored current-state extents keyed by `CurrentState.at`.
     extents: FastMap<PosKey, LiveState>,
     /// Union of all current-state extents + unproduced bodies (for `Anchor::Current`).
@@ -3294,11 +3302,11 @@ struct ScopeStates<'a> {
 struct ScopeMeta {
     owned_features: FastSet<FeatureId>,
     entering: FastMap<FeatureId, PosKey>,
-    rollbacks: FastMap<ContainerId, PosKey>,
+    rollbacks: FastMap<ContainerId, Option<PosKey>>,
     order: super::read::FeatureOrder,
     configurations: Vec<Option<ConfigurationId>>,
     active_configuration: Option<ConfigurationId>,
-    stateless: FastMap<(FeatureId, usize), bool>,
+    stateless: FastSet<(FeatureId, usize)>,
 }
 
 impl ScopeMeta {
@@ -3335,21 +3343,19 @@ impl ScopeMeta {
                     rollback,
                     ..
                 } => {
-                    if let Some(pos) = container_rollback_position(id, members, rollback.as_ref()) {
-                        rollbacks.insert(id.clone(), pos);
+                    if rollback.is_some() {
+                        let at = container.rollback_position().as_ref().map(PosKey::of);
+                        rollbacks.insert(id.clone(), at);
                     }
-                    let mut prev_pos = PosKey::Start(id.clone());
+                    let mut before = PosKey::Start(id.clone());
                     for member in members {
                         match member {
                             Member::Feature(fid) => {
                                 owned_features.insert(fid.clone());
-                                entering.insert(fid.clone(), prev_pos);
-                                prev_pos = PosKey::AfterFeature(fid.clone());
+                                entering.entry(fid.clone()).or_insert(before);
+                                before = PosKey::AfterFeature(fid.clone());
                             }
-                            Member::Container(child) => {
-                                stack.push(child);
-                                prev_pos = PosKey::AfterContainer(child.clone());
-                            }
+                            Member::Container(child) => stack.push(child),
                         }
                     }
                 }
@@ -3383,11 +3389,11 @@ impl ScopeMeta {
         };
         let active_configuration = scope.active_configuration.clone();
 
-        let mut stateless = FastMap::default();
+        let mut stateless = FastSet::default();
         for fid in &owned_features {
             for (cidx, config) in scope_configs.iter().enumerate() {
                 if ir.is_stateless(fid, config.as_ref()) == Ok(true) {
-                    stateless.insert((fid.clone(), cidx), true);
+                    stateless.insert((fid.clone(), cidx));
                 }
             }
         }
@@ -3582,95 +3588,11 @@ impl<'a> ScopeStates<'a> {
         self.order.precedes(target, holder)
     }
 
-    fn rollback_position(&self, mut pos: PosKey) -> PosKey {
-        for _ in 0..=self.rollbacks.len() {
-            let PosKey::AfterContainer(ref cid) = pos else {
-                return pos;
-            };
-            let Some(at) = self.rollbacks.get(cid) else {
-                return pos;
-            };
-            if *at == pos {
-                return pos;
-            }
-            pos = at.clone();
+    fn of_feature<'s>(&'s self, feature: &'s FeatureId) -> FeatureStates<'s, 'a> {
+        FeatureStates {
+            states: self,
+            feature,
         }
-        pos
-    }
-
-    fn effective_position(&self, mut pos: PosKey, config_index: usize) -> PosKey {
-        for _ in 0..=self.owned_features.len() {
-            pos = self.rollback_position(pos);
-            let PosKey::AfterFeature(ref fid) = pos else {
-                return pos;
-            };
-            if !self
-                .stateless
-                .get(&(fid.clone(), config_index))
-                .copied()
-                .unwrap_or(false)
-            {
-                return pos;
-            }
-            let Some(entering) = self.entering.get(fid) else {
-                return pos;
-            };
-            pos = entering.clone();
-        }
-        pos
-    }
-
-    /// Whether `anchor` of a selection of `feature` names a state of the scope
-    /// that the document does not store where `anchored_states` finds none,
-    /// matching `cadmpeg-ir`'s `names_unstored_state` rule (§5.8).
-    fn names_unstored(&self, feature: &FeatureId, anchor: &Anchor) -> bool {
-        match anchor {
-            Anchor::Native(_) => false,
-            Anchor::Current => self.current_union.is_none(),
-            Anchor::Pinned(_) => true,
-            Anchor::Input => self.entering.contains_key(feature),
-        }
-    }
-
-    /// All stored states at `anchor` for `feature`, matching `cadmpeg-ir`'s
-    /// `anchored_states` rule (§5.4, §5.8).
-    fn anchored_states(&self, feature: &FeatureId, anchor: &Anchor) -> Vec<&LiveState> {
-        let raw_position = match anchor {
-            Anchor::Current => return self.current_union.as_ref().into_iter().collect(),
-            Anchor::Native(_) => return Vec::new(),
-            Anchor::Pinned(position) => PosKey::of(position),
-            Anchor::Input => match self.entering.get(feature) {
-                Some(pos) => pos.clone(),
-                None => return Vec::new(),
-            },
-        };
-        let position = self.rollback_position(raw_position);
-        if let Some(extent) = self.extents.get(&position) {
-            return vec![extent];
-        }
-        let mut stored = Vec::new();
-        let mut seen_extent = false;
-        for (cidx, config) in self.configurations.iter().enumerate() {
-            let effective = self.effective_position(position.clone(), cidx);
-            if *config == self.active_configuration {
-                let matched_extent = self.extents.get(&effective).or_else(|| {
-                    self.extents.iter().find_map(|(at, live)| {
-                        (self.effective_position(at.clone(), cidx) == effective).then_some(live)
-                    })
-                });
-                if let Some(extent) = matched_extent {
-                    if !seen_extent {
-                        seen_extent = true;
-                        stored.push(extent);
-                    }
-                    continue;
-                }
-            }
-            if let Some(evals) = self.evaluations.get(&(effective, config.clone())) {
-                stored.extend(evals.iter());
-            }
-        }
-        stored
     }
 
     /// The number of distinct entities of `kind` at `slot` in the states `stored`.
@@ -3884,29 +3806,79 @@ fn clear_members<O: MemberOrder>(members: &mut Members<Picked, O>) -> usize {
     }
 }
 
-fn container_rollback_position(
-    id: &ContainerId,
-    members: &[Member],
-    rollback: Option<&Rollback>,
-) -> Option<PosKey> {
-    let prefix = match rollback {
-        None => return None,
-        Some(Rollback::End) => members,
-        Some(Rollback::Before(marker)) => {
-            let at = members.iter().position(|member| member == marker)?;
-            &members[..at]
+/// The states of a scope that the anchors of the selections of `feature` name.
+struct FeatureStates<'s, 'a> {
+    states: &'s ScopeStates<'a>,
+    feature: &'s FeatureId,
+}
+
+impl<'p, 's> AnchoredStates<'p> for FeatureStates<'s, '_> {
+    type Position = PosKey;
+    /// An index of [`ScopeStates::configurations`].
+    type Configuration = usize;
+    type State = &'s LiveState;
+
+    fn entering(&self) -> Option<PosKey> {
+        self.states.entering.get(self.feature).cloned()
+    }
+
+    fn rollback_position(&self, position: PosKey) -> Option<PosKey> {
+        let PosKey::AfterContainer(id) = &position else {
+            return Some(position);
+        };
+        match self.states.rollbacks.get(id) {
+            Some(at) => at.clone(),
+            None => Some(position),
         }
-    };
-    Some(
-        prefix
+    }
+
+    fn before_stateless(&self, position: &PosKey, configuration: usize) -> Option<PosKey> {
+        let PosKey::AfterFeature(id) = position else {
+            return None;
+        };
+        self.states.stateless.get(&(id.clone(), configuration))?;
+        self.states.entering.get(id).cloned()
+    }
+
+    fn configurations(&self) -> impl Iterator<Item = usize> {
+        0..self.states.configurations.len()
+    }
+
+    fn is_active(&self, configuration: usize) -> bool {
+        self.states.configurations[configuration] == self.states.active_configuration
+    }
+
+    fn has_current_geometry(&self) -> bool {
+        self.states.current_union.is_some()
+    }
+
+    fn current_geometry(&self) -> Option<&'s LiveState> {
+        self.states.current_union.as_ref()
+    }
+
+    fn current_at(&self, position: &PosKey) -> Option<&'s LiveState> {
+        self.states.extents.get(position)
+    }
+
+    fn current_states(&self) -> impl Iterator<Item = (PosKey, &'s LiveState)> {
+        self.states
+            .extents
             .iter()
-            .rev()
-            .find_map(|member| match member {
-                Member::Feature(fid) => Some(PosKey::AfterFeature(fid.clone())),
-                Member::Container(_) => None,
-            })
-            .unwrap_or_else(|| PosKey::Start(id.clone())),
-    )
+            .map(|(at, state)| (at.clone(), state))
+    }
+
+    fn evaluations(
+        &self,
+        position: &PosKey,
+        configuration: usize,
+    ) -> impl Iterator<Item = &'s LiveState> {
+        let configuration = self.states.configurations[configuration].clone();
+        self.states
+            .evaluations
+            .get(&(position.clone(), configuration))
+            .into_iter()
+            .flatten()
+    }
 }
 
 fn parse_entity_slot(id: &str) -> Option<i64> {
@@ -4384,7 +4356,7 @@ impl FeatureWalker<'_, '_> {
         expected: ExpectedKind,
         selection: &Selection<O>,
     ) {
-        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
         let mut seen = HashSet::new();
         let record_pick = |pick: &Picked,
                            seen: &mut HashSet<u32>,
@@ -4853,10 +4825,11 @@ impl FeatureWalker<'_, '_> {
     ) -> Option<(Vec<EntityRef>, Exactness)> {
         let source = crate::history::face_resolution::historical_brep_source(&tail.history);
         let after = tail.after.as_ref().map(|feature| {
-            self.states.anchored_states(
-                self.feature,
-                &Anchor::Pinned(Position::After(Member::Feature(feature.clone()))),
-            )
+            self.states
+                .of_feature(self.feature)
+                .anchored(&Anchor::Pinned(Position::After(Member::Feature(
+                    feature.clone(),
+                ))))
         });
         let body = self.states.match_slot(
             after.as_deref().unwrap_or(stored),
@@ -5210,8 +5183,13 @@ impl FeatureWalker<'_, '_> {
         expected: ExpectedKind,
         asm_slot_direct: bool,
     ) {
-        let stored = self.states.anchored_states(self.feature, &selection.at);
-        if stored.is_empty() && self.states.names_unstored(self.feature, &selection.at) {
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
+        if stored.is_empty()
+            && self
+                .states
+                .of_feature(self.feature)
+                .names_unstored(&selection.at)
+        {
             self.unstored_selection(at, selection);
             if expected == ExpectedKind::Body && self.identities.is_some() && !asm_slot_direct {
                 if let Picks::Named(members) = &mut selection.picks {
@@ -5308,7 +5286,7 @@ impl FeatureWalker<'_, '_> {
         else {
             return;
         };
-        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
         let mut picks = members.as_slice().to_vec();
         let mut new_marks = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
@@ -5345,7 +5323,7 @@ impl FeatureWalker<'_, '_> {
         if let Picks::Named(members) = &mut selection.picks {
             if let Some(creator) = self.tail_creator(members.as_slice()) {
                 selection.at = Anchor::Pinned(Position::After(Member::Feature(creator)));
-                let stored = self.states.anchored_states(self.feature, &selection.at);
+                let stored = self.states.of_feature(self.feature).anchored(&selection.at);
                 self.resolve_members(
                     &stored,
                     &format!("value.{at}.picks.value"),
@@ -5482,7 +5460,7 @@ impl FeatureWalker<'_, '_> {
         let expected_origin = expected_parent.origin().get();
         let expected_normal = Vector3::from(*expected_parent.frame().axis());
         let sin_angular = self.angular_tolerance.portable_sin();
-        let stored = self.states.anchored_states(self.feature, &picks.at);
+        let stored = self.states.of_feature(self.feature).anchored(&picks.at);
         let key = (self.stream, self.scope_record_index, record);
         let matched_entity = if stored.is_empty() {
             None
@@ -6581,9 +6559,13 @@ impl FeatureWalker<'_, '_> {
             ));
             return;
         }
-        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
         if stored.is_empty() {
-            if self.states.names_unstored(self.feature, &selection.at) {
+            if self
+                .states
+                .of_feature(self.feature)
+                .names_unstored(&selection.at)
+            {
                 self.unstored_selection(at, selection);
             } else {
                 self.loft_losses.push((

@@ -3,6 +3,7 @@
 
 use super::archive::HistoricalRecordArchive;
 use super::fast_map::{FastBuildHasher, FastMap, SlotHasher};
+use cadmpeg_asm::history::content::payload;
 use cadmpeg_asm::sab::{Record, Token};
 use std::hash::Hasher;
 
@@ -27,40 +28,6 @@ impl TailRecord {
             _ => false,
         }
     }
-}
-
-pub(crate) fn same_content(before: &Record, after: &Record) -> bool {
-    if before.name != after.name {
-        return false;
-    }
-    let (before, after) = (payload(before), payload(after));
-    match (before.split_first(), after.split_first()) {
-        (Some((Token::Ref(_), before)), Some((Token::Ref(_), after))) => before == after,
-        _ => before == after,
-    }
-}
-
-/// The payload fields of `record`. The first retained snapshot record keeps
-/// the entity name chain that the `End-of-ASM-History-Section` chain wraps
-/// at the start of its tokens; its fields follow the terminal identifier.
-pub(crate) fn payload(record: &Record) -> &[Token] {
-    let mut rest = record.name.as_str();
-    for (index, token) in record.tokens.iter().enumerate() {
-        match token {
-            Token::SubIdent(part) => {
-                let Some(tail) = rest
-                    .strip_prefix(part.as_str())
-                    .and_then(|suffix| suffix.strip_prefix('-'))
-                else {
-                    break;
-                };
-                rest = tail;
-            }
-            Token::Ident(part) if rest == part => return &record.tokens[index + 1..],
-            _ => break,
-        }
-    }
-    &record.tokens
 }
 
 /// The archive maps each revision to its stable entity index. Tail comparisons
@@ -91,7 +58,7 @@ pub(crate) fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRec
                     revision,
                     TailRecord {
                         tokens: record.tokens.len(),
-                        attribute: record.name.ends_with("-attrib"),
+                        attribute: record.is_attribute(),
                         shape: shape(record).map(Box::new),
                         content,
                     },
@@ -124,7 +91,7 @@ pub(crate) fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRec
                     revision,
                     TailRecord {
                         tokens: record.tokens.len(),
-                        attribute: record.name.ends_with("-attrib"),
+                        attribute: record.is_attribute(),
                         shape: shape(record).map(Box::new),
                         content,
                     },

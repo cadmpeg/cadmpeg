@@ -323,8 +323,11 @@ fn bind_one(
     else {
         return Ok(Vec::new());
     };
-    let histories =
-        super::histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = crate::history_records::states::histories_of_scope(
+        &scope.id,
+        resolution.scope_histories,
+        resolution.histories,
+    );
     let Some((history, state, previous_state)) =
         crate::history_records::states::unique_history_state_pair(
             histories,
