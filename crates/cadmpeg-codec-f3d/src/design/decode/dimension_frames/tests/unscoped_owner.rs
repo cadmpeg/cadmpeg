@@ -56,6 +56,7 @@ fn frames(owner: impl Fn(u64) -> DesignParameterOwner) -> Vec<(Option<u32>, u32,
         };
         super::super::decode_dimension_annotation_frames(&inputs, &entities)
             .unwrap()
+            .0
             .iter()
             .map(|frame| {
                 (
