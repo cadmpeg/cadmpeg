@@ -21,10 +21,12 @@ fn feature_id(name: &str) -> FeatureId {
 }
 
 fn stated_in(operation: &Operation, container: Option<&ContainerId>, first: bool) -> Stated {
-    let place = container.map_or(Place::Unordered, |container| Place::Body {
-        container,
-        before: &[],
-        first,
+    let place = container.map_or(Place::Unordered { container: None }, |container| {
+        Place::Body {
+            container,
+            before: &[],
+            first,
+        }
     });
     design(operation, place, NativeOptions::new()).unwrap()
 }
@@ -57,7 +59,13 @@ fn a_sketch_is_typed_and_its_unread_entities_mark_the_feature() {
         id: sketch.clone(),
         feature: feature_id("sketch"),
         native_ref: "catia:outer:design-object#sketch".to_owned(),
+        compact: true,
         frame: None,
+        curves: Vec::new(),
+        splines: Vec::new(),
+        projections: Vec::new(),
+        unstated_constraints: false,
+        unread_entities: true,
     })));
     assert_eq!(stated.operation, FeatureOperation::Sketch(sketch));
     assert_eq!(stated.unstated, Some(Unstated::Members));
@@ -310,7 +318,7 @@ fn parents_name_the_features_that_precede_and_the_objects_that_do_not() {
         )
     );
     assert_eq!(
-        parents(Place::Unordered),
+        parents(Place::Unordered { container: None }),
         (Anchor::Current, vec![feature(&earlier), feature(&outside)])
     );
 }

@@ -1170,8 +1170,9 @@ pub(crate) fn decimal(stored: f64, canonical: fn(f64) -> f64) -> String {
 /// A `FreeCAD` formula of the kind `stated` as a neutral tree where every
 /// construct translates and its quantity is `kind`, or any quantity where
 /// `kind` is `None`, and as the source's tokens with each path that resolves
-/// to a parameter otherwise. A reference to a property that is no parameter
-/// stays the source's text, with a loss.
+/// to a parameter otherwise. A reference to a property that is no parameter,
+/// and a path of a bound expression that names nothing, stays the source's
+/// text, with a loss.
 fn translated(
     parameter: &StoredParameter,
     text: &str,
@@ -1205,7 +1206,12 @@ fn translated(
                 Target::Property(_) | Target::Outside => {
                     dropped.push(&text[path.span.clone()]);
                 }
-                Target::Unresolved => {}
+                // A bound expression states a name that reads nothing.
+                Target::Unresolved => {
+                    if property(parameter, "expression_native_ref").is_some() {
+                        dropped.push(&text[path.span.clone()]);
+                    }
+                }
             },
             Reference::Range(range) => {
                 let addresses = range

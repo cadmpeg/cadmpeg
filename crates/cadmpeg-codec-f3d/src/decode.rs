@@ -1088,7 +1088,7 @@ fn report_design_projection_gaps(
             &mut report.losses,
             F3dLossCode::HistoryOnlyBodyOmitted,
             format_args!(
-                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`.",
+                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`; the appearance, physical material and display name of its body-presentation record stay native with it.",
                 gaps.history_only_body_bindings
             ),
         );
@@ -2977,13 +2977,18 @@ pub(crate) fn start_standalone<'h>(
     token: NativeToken,
     scan: &ContainerScan<'_>,
     buffers: &mut container::ProjectionBuffers<'_, 'h>,
+    full_native: bool,
 ) -> Result<StandalonePrepared<'h>, CodecError> {
     let mut decoded = standalone(
         std::mem::take(&mut buffers.solved),
         ctx,
         token,
         scan,
-        NativeCompact::Standalone,
+        if full_native {
+            NativeCompact::Off
+        } else {
+            NativeCompact::Standalone
+        },
     )?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
     decoded.records.compact_histories(
@@ -3007,19 +3012,22 @@ pub(crate) fn finish_standalone(
     token: NativeToken,
     source_image: &[u8],
     prepared: StandalonePrepared<'_>,
+    full_native: bool,
 ) -> Result<Decoded, CodecError> {
     let StandalonePrepared {
         decoded,
         body_tails,
         histories,
     } = prepared;
+    let pre_compact: Option<PreCompactHook> =
+        (!full_native).then_some(compact_root_source_backed_for_states);
     let mut decoded = project_document(
         ctx,
         token,
         decoded,
         body_tails,
         crate::design_v11::states::HistorySource::Standalone(&histories),
-        Some(compact_root_source_backed_for_states),
+        pre_compact,
     )?;
     drop(histories);
     decoded.clear_projection_inputs();
@@ -3029,7 +3037,9 @@ pub(crate) fn finish_standalone(
     {
         decoded.retain_image(source_image)?;
     }
-    compact_source_backed_native(token, &mut decoded.ir, &mut decoded.source_fidelity);
+    if !full_native {
+        compact_source_backed_native(token, &mut decoded.ir, &mut decoded.source_fidelity);
+    }
     Ok(decoded.into_decoded())
 }
 
@@ -3105,7 +3115,7 @@ fn standalone(
         ctx,
         token,
         &mut decoded.ir,
-        &decoded.joints,
+        &mut decoded.joints,
         operations,
         &mut decoded.body.losses,
     )?;

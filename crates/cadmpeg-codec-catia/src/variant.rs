@@ -17,7 +17,7 @@ pub(crate) enum Variant {
     FbbOnly,
     /// No nested `V5_CFV2`; the outer preamble carries `a9 03` record families.
     ZeroEntity,
-    /// A nested `V5_CFV2` with no FBB spine whose topology lives in the object
+    /// A nested `V5_CFV2` with no admitted FBB spine whose topology lives in the object
     /// stream (`b5 03` grammar).
     FloatPackedInnerNoFbb,
     /// A coherent E5 (`E5 0D 03`) record stream carries the geometry.
@@ -25,6 +25,8 @@ pub(crate) enum Variant {
     /// A nested `V5_CFV2` whose directory catalogues no BREP body. The freeform
     /// route decodes the contiguous inner body before the directory.
     InnerNoDirectory,
+    /// The outer stream declares its containers, and no stream holds geometry.
+    NoGeometryStore,
     /// None of the decodable families' invariants held.
     Unknown,
 }
@@ -52,6 +54,9 @@ impl Variant {
             Variant::InnerNoDirectory => {
                 "nested V5_CFV2 with no BREP-body directory (contiguous inner body): freeform \
                  carrier decode supported"
+            }
+            Variant::NoGeometryStore => {
+                "declared containers without a geometry store: design metadata decode supported"
             }
             Variant::Unknown => "unrecognized storage layout",
         }
