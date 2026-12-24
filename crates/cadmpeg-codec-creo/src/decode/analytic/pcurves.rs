@@ -1594,8 +1594,10 @@ pub(in crate::decode) fn linear_pcurve_carrier(
     } else {
         return None;
     };
-    let at = f64::midpoint(start[coordinate], end[coordinate]);
-    let curve = Isoline::of(surface, fixed, at)?.curve(start[1 - coordinate])?;
+    // The first stored value as it is: a mean with a second one that differs by
+    // rounding tilts a circle that the file states exactly.
+    let isoline = Isoline::of(surface, fixed, start[coordinate])?;
+    let curve = isoline.curve(start[1 - coordinate])?;
     Some(CurveGeometry::Solved(curve.geometry))
 }
 
