@@ -4,15 +4,20 @@
 use std::fmt::Write as _;
 use std::io::Cursor;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, PlanarCurve, SketchEntity, SketchLoop, SketchPlane,
 };
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::scalar::{Angle, Length};
 
 use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{archive_entries, assert_valid_document};
@@ -353,6 +358,58 @@ fn a_recorded_text_profile_is_a_sketch_for_each_step_that_takes_it() {
             "{text}"
         );
     }
+    // The sketch keeps each stored scalar of the text.
+    let text = &ir.design.sketches[0];
+    assert_eq!(text.id.as_str(), "fcstd:design:sketch#ShapeString");
+    let options = &text.native_options;
+    let words = |value: &str| {
+        NativeOption::Text(Dimension::Literal(
+            NonBlankString::new(value).expect("a text"),
+        ))
+    };
+    let flag = |value| NativeOption::Bool(Dimension::Literal(value));
+    let number = |value| NativeOption::Integer(Dimension::Literal(value));
+    for (name, value) in [
+        ("String", words("Oi")),
+        (
+            "FontFile",
+            words("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        ),
+        (
+            "Tracking",
+            NativeOption::Length(Dimension::Literal(Length::new(0.0).expect("a length"))),
+        ),
+        (
+            "ObliqueAngle",
+            NativeOption::Angle(Dimension::Literal(Angle::new(0.0).expect("an angle"))),
+        ),
+        ("Justification", number(6)),
+        ("JustificationReference", number(0)),
+        ("KeepLeftMargin", flag(false)),
+        ("ScaleToSize", flag(true)),
+        ("MakeFace", flag(true)),
+        ("Fuse", flag(false)),
+        ("Proxy.class", words("ShapeString")),
+        ("Proxy.module", words("draftobjects.shapestring")),
+    ] {
+        let key = CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), name).expect("a name");
+        assert_eq!(options.get(&key), Some(&value), "{name}");
+    }
+    let size = options
+        .get(&cadmpeg_ir::codec_name!("fcstd:Size"))
+        .expect("the size");
+    assert!(
+        matches!(size, NativeOption::Length(Dimension::Parameter(id))
+            if id.as_str() == "fcstd:design:parameter#ShapeString:Size"),
+        "{size:?}"
+    );
+    // A value that an option cannot hold is named.
+    for note in messages(&result, FreecadLossCode::FeatureNativeValueOmitted) {
+        for name in ["String", "FontFile", "Size", "Tracking"] {
+            assert!(!note.contains(&format!(" {name}")), "{note}");
+        }
+    }
+
     let FeatureOperation::Extrude(pad) = operation(ir, "Pad") else {
         panic!("the pad is an extrusion");
     };

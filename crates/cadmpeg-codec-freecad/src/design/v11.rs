@@ -307,7 +307,7 @@ pub(crate) fn project(
         containers: &containers,
     };
     let mut texts = text_outlines::read(ctx, ir, &source, &history, losses)?;
-    let sketches = sketches::project(&scope, &mut texts, &mut features, losses)?;
+    let mut sketches = sketches::project(&scope, &mut texts, &mut features, losses)?;
     let stated_features = features
         .iter()
         .map(|feature| feature.id.clone())
@@ -380,6 +380,7 @@ pub(crate) fn project(
     }
     native_values::project(
         &mut features,
+        &mut sketches.sketches,
         &history.features,
         &parameters,
         &document.read.parameters,

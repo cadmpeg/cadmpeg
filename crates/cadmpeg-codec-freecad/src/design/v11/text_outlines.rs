@@ -176,7 +176,7 @@ pub(super) fn read(
                 .map(|consumer| (consumer.clone(), id.clone())),
         );
         losses.push(FreecadLossCode::DesignTextOutlineAsCurves.note(format!(
-            "text {} is stated as the curves of its stored outline; its String, FontFile, Size, and Tracking stay in its native record, and it is not editable as text",
+            "text {} is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch",
             text.object
         )));
     }

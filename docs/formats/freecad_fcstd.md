@@ -1222,8 +1222,11 @@ and that precedes that feature in the same Body, is a `Sketch` feature. The sket
 each face loop as an entry of `loops`, and each face as one `SketchLoopRegion` with its holes. The
 regions are the profile of the feature. The names `H_Axis`, `V_Axis`, and `N_Axis` in a link to
 the text select the X, Y, and Z axes of the sketch frame. The decoder does not read the font file.
-`design.text-outline-as-curves` reports that the text is not editable as text; `String`,
-`FontFile`, `Size`, and `Tracking` stay in the native record.
+The stored scalars of the text, such as `String`, `FontFile`, `Size`, and `Tracking`, and the Proxy
+`class` and `module` are native options `fcstd:<name>` of the sketch, as they are of a native
+operation; `Size` names its design parameter. A value that an option cannot hold emits
+`feature.native-value-omitted` with its name. `design.text-outline-as-curves` reports that the text
+is not editable as text.
 
 The stored shape makes a sketch when these conditions are true:
 

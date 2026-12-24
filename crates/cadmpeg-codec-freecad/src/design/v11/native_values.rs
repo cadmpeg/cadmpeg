@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Values of operations that remain native in the design layer.
+//! Values of operations that remain native in the design layer, and of texts
+//! that it states as sketches.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::sketch::Sketch;
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -20,8 +22,12 @@ use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
+/// States the readable scalars of each source feature with no operation of its
+/// own as native options: on its `Native` operation, or on the sketch that
+/// states its outline. A value that the options cannot hold is charged by name.
 pub(super) fn project(
     features: &mut [Feature],
+    sketches: &mut [Sketch],
     read: &BTreeMap<&FeatureId, &ReadFeature>,
     parameters: &[DesignParameter],
     stored_parameters: &[StoredParameter],
@@ -44,6 +50,10 @@ pub(super) fn project(
         .iter()
         .filter_map(|parameter| Some((parameter.owner.as_ref()?, parameter.name.as_str())))
         .collect::<BTreeSet<_>>();
+    let mut sketches = sketches
+        .iter_mut()
+        .map(|sketch| (sketch.id.clone(), &mut sketch.native_options))
+        .collect::<BTreeMap<SketchId, _>>();
     for feature in features {
         let Some(source_feature) = read.get(&feature.id).copied() else {
             continue;
@@ -51,9 +61,17 @@ pub(super) fn project(
         let refine = feature.definition.refine;
         let fuzzy_stated = feature.definition.fuzzy_tolerance.is_some();
         let suppressed = feature.suppressed.clone();
-        let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation
-        else {
-            continue;
+        let native_options = match &mut feature.definition.operation {
+            FeatureOperation::Native { native_options, .. } => native_options,
+            FeatureOperation::Sketch(id)
+                if matches!(source_feature.operation, ReadOperation::Native(_)) =>
+            {
+                let Some(native_options) = sketches.get_mut(id) else {
+                    continue;
+                };
+                &mut **native_options
+            }
+            _ => continue,
         };
         if let Some(proxy) = source.property(&source_feature.object, "Proxy") {
             for value in proxy.values() {
