@@ -136,6 +136,8 @@ fn check_repeated_owners(placements: usize) {
         stack: vec!["root.f3d".to_owned()],
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),
+        unresolved: std::collections::BTreeSet::new(),
+        external: Vec::new(),
         scene_sources: &mut crate::scene::Sources::new(),
         operation_poses: std::collections::BTreeMap::new(),
         operation_protected: std::collections::BTreeSet::new(),
