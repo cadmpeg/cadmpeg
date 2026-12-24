@@ -40,6 +40,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{HashMap, HashSet};
 
+mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;

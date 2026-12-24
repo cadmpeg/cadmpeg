@@ -205,8 +205,10 @@ fn stale_copy_references_are_not_occurrences() {
         vec![occurrence_id(20), occurrence_id(21), occurrence_id(22)]
     );
     assert_eq!(component_pattern(&result).instances.len(), 2);
-    // The repeated copy, the stale reference 23 and the stale clone 24.
-    assert_eq!(count(&result, "assembly.pattern-unread"), 3);
+    // The repeated copy.
+    assert_eq!(count(&result, "assembly.pattern-unread"), 1);
+    // The stale reference 23 and the stale clone 24.
+    assert_eq!(count(&result, "assembly.pattern-copy-excluded"), 2);
 }
 
 #[test]
@@ -264,6 +266,34 @@ fn pattern_whose_layout_object_is_not_a_pattern_states_nothing() {
         .iter()
         .all(|scope| scope.roots.is_empty()));
     assert_eq!(result.ir().model.occurrences.len(), 3);
+}
+
+#[test]
+fn a_pattern_that_does_not_read_keeps_every_copy_reference() {
+    let pattern = linear_spec([3, 1]);
+    let mut references = references(&[0.0, 0.04, 0.08, 0.12]);
+    for spec in references.iter_mut().skip(1) {
+        spec.role = 0x40;
+    }
+    // The copies 21 and 22 state one index, and no copy names the reference
+    // 23. A pattern that reads leaves out 22 and 23.
+    for (layout, stated) in [(None, vec![20, 21]), (Some(20), vec![20, 21, 22, 23])] {
+        let result = decode_copies(&pattern, &references, &[(1, 0, 21), (1, 0, 22)], layout);
+        let ids: Vec<_> = result
+            .ir()
+            .model
+            .occurrences
+            .iter()
+            .map(|occurrence| occurrence.id.clone())
+            .collect();
+        let stated: Vec<_> = stated.into_iter().map(occurrence_id).collect();
+        assert_eq!(ids, stated, "{layout:?}");
+        assert_eq!(
+            count(&result, "assembly.pattern-copy-excluded"),
+            references.len() - ids.len(),
+            "{layout:?}"
+        );
+    }
 }
 
 #[test]

@@ -21,7 +21,7 @@ fn to_target(reversed: bool) -> Form {
 
 /// `document` with the work plane of record 40 at `z` mm, which the operand
 /// records 131 and 141 select.
-fn with_plane(mut document: Document, z: f64) -> Document {
+pub(super) fn with_plane(mut document: Document, z: f64) -> Document {
     let mut plane = work_plane(40);
     plane.with_work_plane_transform(
         [
@@ -106,10 +106,10 @@ fn a_target_behind_an_offset_start_reverses_the_direction() {
     assert!(unread.stated().noted(ASSUMED));
 }
 
-/// The offset of a start at a selected face or plane.
+/// The offset of a start at a selected face.
 fn start_offset(stated: &Stated) -> Option<Dimension<Length>> {
     let Some(ExtrudeOrigin::Faces { offset, .. }) = &extrude(stated).origin else {
-        panic!("expected a selected start")
+        panic!("expected a start face")
     };
     offset.clone()
 }
@@ -140,15 +140,15 @@ fn a_selected_start_face_starts_the_travel() {
     }
 }
 
-/// Turn the work plane that [`with_plane`] added about the x axis, so that its
-/// normal is (0, -`sin`, `cos`).
-fn turn_plane(document: &mut Document, z: f64, [sin, cos]: [f64; 2]) {
+/// Turn the work plane that [`with_plane`] added at `z` about the x axis, so that
+/// its normal is -Z.
+fn turn_plane(document: &mut Document, z: f64) {
     let plane = document.records.design_parameter_scopes.last_mut().unwrap();
     plane.with_work_plane_transform(
         [
             [1.0, 0.0, 0.0, 0.0],
-            [0.0, cos, -sin, 0.0],
-            [0.0, sin, cos, z / 10.0],
+            [0.0, -1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, z / 10.0],
             [0.0, 0.0, 0.0, 1.0],
         ]
         .try_into()
@@ -156,66 +156,30 @@ fn turn_plane(document: &mut Document, z: f64, [sin, cos]: [f64; 2]) {
     );
 }
 
-/// The offset 2 of a start plane at z 5 runs along the normal of the plane for
-/// both directions of a distance. An offset along an inclined plane is charged.
-#[test]
-fn the_offset_of_a_start_plane_runs_along_its_normal() {
-    const CHARGE: F3dLossCode = F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed;
-    let form = Form {
-        start: DesignExtrudeStart::FromFace,
-        ..DISTANCE
-    };
-    let stated = |normal: [f64; 2], distance: f64| {
-        let start = faces(1, 130, 131, DesignExtrudeFaceRole::Start);
-        let mut document = with_plane(over_face(form, UP, false), 5.0).groups([start]);
-        turn_plane(&mut document, 5.0, normal);
-        let document = length(document, "ProfileOffset", 2.0);
-        length(document, "AlongDistance", distance).stated()
-    };
-    for (cos, distance, back, origin) in [
-        (1.0, 6.0, false, parameter(0)),
-        (1.0, -6.0, true, negated(0)),
-        (-1.0, 6.0, false, negated(0)),
-        (-1.0, -6.0, true, parameter(0)),
-    ] {
-        let stated = stated([0.0, cos], distance);
-        assert_eq!(reversed(&stated), Some(back), "{cos} {distance}");
-        assert_eq!(start_offset(&stated), Some(origin), "{cos} {distance}");
-        assert!(!stated.noted(CHARGE), "{cos} {distance}");
-    }
-    let inclined = stated([0.6, 0.8], 6.0);
-    let Some(Dimension::Literal(offset)) = start_offset(&inclined) else {
-        panic!("expected a literal offset")
-    };
-    assert!((offset.get() - 2.5).abs() < 1e-9);
-    assert!(inclined.noted(CHARGE));
-}
-
 /// A start plane at z 5 with the offset 2 along its normal, which is +Z or, where
-/// it is turned, -Z. The target face at `z` gives the direction, and the neutral
-/// start offset runs along that direction. A plane of another component has no
-/// known normal in the frame of the profile, and its offset stays along the
-/// direction of the byte.
+/// it is turned, -Z. The target face at `z` gives the direction, and the start is
+/// the moved plane for both directions. A plane of another component has no known
+/// normal in the frame of the profile, and its offset is charged.
 #[test]
 fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
     let form = Form {
         start: DesignExtrudeStart::FromFace,
         ..to_target(false)
     };
-    for (z, turned, other, expected, origin) in [
-        (-10.0, false, false, true, negated(0)),
-        (12.0, false, false, false, parameter(0)),
-        (6.0, false, false, true, negated(0)),
-        (-10.0, true, false, true, parameter(0)),
-        (4.0, true, false, false, negated(0)),
-        (-10.0, false, true, false, parameter(0)),
+    for (z, turned, other, expected, height) in [
+        (-10.0, false, false, true, 7.0),
+        (12.0, false, false, false, 7.0),
+        (6.0, false, false, true, 7.0),
+        (-10.0, true, false, true, 3.0),
+        (4.0, true, false, false, 3.0),
+        (-10.0, false, true, false, 7.0),
     ] {
         let mut document = with_plane(over_face_at(z, form, UP, false), 5.0).groups([
             faces(1, 130, 131, DesignExtrudeFaceRole::Start),
             end(2, 120, 121),
         ]);
         if turned {
-            turn_plane(&mut document, 5.0, [0.0, -1.0]);
+            turn_plane(&mut document, 5.0);
         }
         if other {
             let plane = document.records.design_parameter_scopes.last_mut().unwrap();
@@ -225,7 +189,11 @@ fn a_start_plane_keeps_its_offset_when_the_target_turns_the_direction() {
         let case = format!("{z} {turned} {other}");
         assert_eq!(reversed(&stated), Some(expected), "{case}");
         assert_eq!(stated.noted(ASSUMED), other, "{case}");
-        assert_eq!(start_offset(&stated), Some(origin), "{case}");
+        let Some(ExtrudeOrigin::Plane(plane)) = &extrude(&stated).origin else {
+            panic!("expected a start plane")
+        };
+        let start = plane.resolved.as_ref().unwrap().origin.get().z;
+        assert!((start - height).abs() < 1e-9, "{case}");
         assert_eq!(
             stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed),
             other,
@@ -251,6 +219,36 @@ fn a_start_face_of_a_face_profile_keeps_its_offset() {
     assert!(!stated.noted(ASSUMED));
     assert_eq!(start_offset(&stated), Some(negated(0)));
     assert!(!stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed));
+}
+
+/// A start plane and a target plane with offsets along their normals are read
+/// against the normal of a body face that is the profile.
+#[test]
+fn the_offsets_of_planes_take_the_normal_of_a_face_profile() {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..to_target(false)
+    };
+    for (down, charged) in [(false, false), (true, true)] {
+        let document = with_plane(over_face(form, UP, false), 5.0).groups([
+            faces(1, 130, 131, DesignExtrudeFaceRole::Start),
+            end(2, 120, 121),
+        ]);
+        let stated = length(of_face(document, down, 28), "ProfileOffset", 2.0).stated();
+        assert!(matches!(
+            extrude(&stated).origin,
+            Some(ExtrudeOrigin::Plane(_))
+        ));
+        assert!(!stated.noted(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed));
+        let document =
+            with_plane(over_face(to_target(false), UP, false), 5.0).groups([end(1, 130, 131)]);
+        let stated = length(of_face(document, down, 28), "Side1Offset", 2.0).stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed),
+            charged,
+            "{down}"
+        );
+    }
 }
 
 /// A target that is no plane parallel to the profile plane, one in the start
@@ -378,7 +376,8 @@ fn naming_space(component: u64) -> DesignComponentNamingSpace {
 /// The span runs between the two target planes. The first target ends it where
 /// the start lies between them, and the farther one where both lie on one side of
 /// the start. A set reversal against the direction from the second target to the
-/// first is charged, and so are offsets that change the order of the targets.
+/// first is charged, and so are offsets that change the order of the targets. The
+/// sign of a face offset is charged with the direction.
 #[test]
 fn two_target_planes_give_the_direction() {
     for (first, second, offset, stored, expected, first_ends, assumed) in [
@@ -391,6 +390,7 @@ fn two_target_planes_give_the_direction() {
         (-7.0, 12.0, 0.0, true, true, true, false),
         (12.0, 5.0, 0.0, false, false, true, false),
         (5.0, 12.0, 0.0, false, false, false, false),
+        (5.0, 12.0, 1.0, false, false, false, false),
         (-5.0, -12.0, 0.0, false, true, false, false),
         (12.0, 12.0, 0.0, false, false, true, true),
     ] {
@@ -409,6 +409,11 @@ fn two_target_planes_give_the_direction() {
             let case = format!("{first} {second} {offset} {stored}");
             assert_eq!(reversed(&stated), Some(expected), "{case}");
             assert_eq!(stated.noted(ASSUMED), assumed, "{case}");
+            assert_eq!(
+                stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed),
+                assumed && offset != 0.0,
+                "{case}"
+            );
             let (start, end) = limits(&stated);
             let (face, plane) = if first_ends {
                 (end, start)
@@ -583,6 +588,31 @@ fn an_inclined_target_gives_the_direction_where_the_whole_profile_meets_it() {
                 "{z} {x} {stored}"
             );
             assert_eq!(stated.noted(ASSUMED), expected.is_none(), "{z} {x}");
+        }
+    }
+}
+
+/// The offset 1 of an inclined target face counts along the direction that the
+/// place of the face gives.
+#[test]
+fn the_offset_of_an_inclined_target_counts_along_its_direction() {
+    let inclined = Vector3::new(0.6, 0.0, 0.8);
+    for (z, turned, expected) in [
+        (8.0, false, parameter(0)),
+        (8.0, true, negated(0)),
+        (-8.0, false, negated(0)),
+        (-8.0, true, parameter(0)),
+    ] {
+        let document = over_face_at(z, to_target(false), inclined, turned);
+        let document = with_circle(document, [0.0, 0.0]).groups([end(1, 120, 121)]);
+        let stated = length(document, "Side1Offset", 1.0).stated();
+        assert_eq!(
+            target(limits(&stated).1).1,
+            Some(&LimitOffset::Distance(expected)),
+            "{z} {turned}"
+        );
+        for code in [ASSUMED, F3dLossCode::FeatureExtrudeTargetOffsetAssumed] {
+            assert!(!stated.noted(code), "{z} {turned}");
         }
     }
 }
