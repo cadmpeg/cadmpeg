@@ -1223,6 +1223,33 @@ fn a_side_of_zero_does_not_take_the_angle_of_the_other_side() {
     }
 }
 
+/// An expression that the decoder does not evaluate stays the first side.
+#[test]
+fn a_two_sided_turn_keeps_a_first_side_whose_value_is_not_read() {
+    let mut part = part(
+        r#"<Dimension Name="D1">"turn" * 2</Dimension><Dimension Name="D2">30deg</Dimension>"#,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    state_end_condition(&mut part, "TwoSided");
+    let (revolve, unread) = part.revolve("Revolve1");
+    let Some(Span::Between { start, end }) = revolve.span else {
+        panic!("{:?}", revolve.span)
+    };
+    let parameter = |limit: &Limit<Angle>| match limit {
+        Limit::Amount(Dimension::Parameter(id)) => id.as_str().to_owned(),
+        limit => panic!("{limit:?}"),
+    };
+    assert!(parameter(&end).ends_with(":0"));
+    assert!(parameter(&start).ends_with(":1"));
+    assert!(!unread
+        .iter()
+        .any(|note| note.contains("the angle of a revolve")));
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveSenseAssumed)
+        .is_some());
+}
+
 #[test]
 fn a_symmetric_turn_is_not_stated_one_sided() {
     let mut part = part(

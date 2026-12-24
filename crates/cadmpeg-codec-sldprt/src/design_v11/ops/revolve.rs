@@ -309,8 +309,9 @@ impl<'a> Reader<'a> {
     /// never that of the second side. A first side of zero leaves the turn of
     /// the second, which has the same sense.
     fn first_side(&mut self, sensed: bool) -> Box<Limit<Angle>> {
-        let positive = |name| self.value(name, &ANGLE, PositiveAngle::new)?.0;
-        if ["Angle", "D1"].into_iter().find_map(positive).is_some() {
+        // An expression whose value is not read can still hold a turn.
+        let turns = |name| self.value(name, &ANGLE, PositiveAngle::new).is_some();
+        if ["Angle", "D1"].into_iter().any(turns) {
             if let Some(Span::Between { end, .. }) = self.turn(sensed) {
                 return end;
             }
