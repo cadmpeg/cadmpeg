@@ -720,7 +720,8 @@ fn placement<'a>(
     }
     let base = OriginPlane::along(normal).ok_or(TILTED)?;
     let offset = dot(origin, base.axes()[2]);
-    if matches!(picked, Some(Pick::Unread)) && offset.abs() <= tolerance {
+    let free = construction.inputs.is_empty() && construction.after.is_empty();
+    if (free || matches!(picked, Some(Pick::Unread))) && offset.abs() <= tolerance {
         return Ok((
             Placement::Origin(base),
             Frame::new(base.axes(), frame, origin),

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `Extrude` of a source that stores a shape for each object and keeps
-//! its objects in a group (the `FreeCAD` Part workbench).
+//! The `Extrude` of a source that stores a shape for each object, keeps its
+//! objects in a group, and places a sketch by its frame alone (the `FreeCAD`
+//! Part workbench).
 
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
@@ -156,4 +157,21 @@ fn an_extrude_in_a_group_is_written_after_its_sketch() {
         "{:#?}",
         report.losses
     );
+}
+
+#[test]
+fn a_sketch_with_no_support_lies_on_the_origin_plane_of_its_frame() {
+    let mut ir = plate();
+    let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+        panic!("a placed sketch");
+    };
+    plane.inputs.clear();
+    let (report, decoded) = write(&ir);
+    assert_eq!(
+        kinds(&decoded),
+        ["sketch", "extrude"],
+        "{:#?}",
+        report.losses
+    );
+    assert!(loss(&report, "f3d/writer.sketch-support-substituted").is_empty());
 }
