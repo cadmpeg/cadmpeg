@@ -20,7 +20,7 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 mod direct_points;
 mod relation_geometry;
 
@@ -1141,6 +1141,31 @@ fn dynamic_point_line_relation_disambiguates_marker_scoped_lines_by_distance() {
             parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         })
     );
+}
+
+#[test]
+fn a_chain_of_linked_markers_is_followed_to_its_end() {
+    let id = |index: usize| format!("marker-{index}");
+    let count = 1_000;
+    let markers = (0..count)
+        .map(|index| {
+            let mut linked = marker(&id(index), 0, 10, SketchInputKind::LineOrCircle, None);
+            // The last marker links back to the first.
+            linked.links = marker_links(0, &[(0, id((index + 1) % count).as_str())]);
+            linked
+        })
+        .collect::<Vec<_>>();
+    let markers_by_id = markers
+        .iter()
+        .map(|marker| (marker.id(), marker))
+        .collect::<HashMap<_, _>>();
+
+    let mut reached = HashSet::new();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    super::collect_marker_identity_ids(&ctx, markers[0].id(), &markers_by_id, &mut reached)
+        .expect("a long chain takes one nesting level");
+
+    assert_eq!(reached.len(), count);
 }
 
 #[test]

@@ -52,6 +52,31 @@ fn settings_wire_couples_version_arity_and_source_identity() {
 }
 
 #[test]
+fn settings_wire_repeats_the_name_and_the_reliefs_of_the_rule() {
+    use super::DesignSheetMetalSettings;
+    let wire = cadmpeg_core::json!({
+        "id": "f3d:Design1/BulkStream.dat:design-sheet-metal-settings#20",
+        "record_index": 50, "byte_offset": 20, "paired_byte_offset": 100, "mask": 0,
+        "inputs": {"version": "v2", "slots": [null, null, null, null, null, null, null]},
+        "rule_record_index": 51, "presentation_record_index": 52,
+        "owner_record_index": 53, "context_record_index": 54,
+        "rule_name": "Alloy (mm)",
+        "rule_reliefs": {
+            "three_bend_shape": 3, "three_bend_radius": 0.125, "depth": 0.0625,
+            "remnant": 0.25, "shape": 0, "width": 0.13, "two_bend_placement": 0,
+            "two_bend_shape": 3, "two_bend_size": 0.5, "gap": 0.07, "gap_assumed": true,
+        },
+    });
+    let record: DesignSheetMetalSettings = json::from_value(wire.clone()).unwrap();
+    assert_eq!(json::to_value(&record).unwrap(), wire);
+    for field in ["rule_name", "rule_reliefs"] {
+        let mut null = wire.clone();
+        null[field] = serde_json::Value::Null;
+        assert!(json::from_value::<DesignSheetMetalSettings>(null).is_err());
+    }
+}
+
+#[test]
 fn settings_wire_requires_its_mask_and_references_each_present_slot() {
     use super::DesignSheetMetalSettings;
     let wire = cadmpeg_core::json!({
