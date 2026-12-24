@@ -19,6 +19,8 @@ fn a_solved_axis_record_takes_precedence_over_an_extended_frame() {
             origin_offset: 29,
             direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
             direction_offset: 53,
+            entity_kind: None,
+            record_length: None,
         },
         axis_record_index,
         selection_record_index: axis_record_index + 3,
@@ -67,6 +69,8 @@ fn circular_pattern_axis_reads_the_spacing_direction_frame() {
                 )
                 .unwrap(),
                 direction_offset: 49,
+                entity_kind: Some(7),
+                record_length: Some(221),
             }
         )
     );
@@ -80,6 +84,46 @@ fn circular_pattern_axis_reads_the_spacing_direction_frame() {
     assert!(parse(&face_kind, 221).is_none());
     let extent = rectangular_pattern_direction_frame(8, [0.0, 2.0, 0.0]);
     assert!(parse(&extent, 220).is_none());
+}
+
+/// Entity kind 6 is a face, 9 a circular edge, and 11 a sketch circle or arc.
+#[test]
+fn a_face_or_a_circular_curve_states_the_axis_of_the_spacing_frame() {
+    use crate::records::feature::patterns::DesignCircularPatternAxis;
+    let mut bytes = spacing_direction_frame();
+    let parse = |bytes: &[u8]| {
+        super::super::exact_extended_circular_pattern_axis(bytes, 0, 221, 20, 23, 10)
+    };
+    let Some(DesignCircularPatternAxis::Inline {
+        origin,
+        origin_offset,
+        direction,
+        direction_offset,
+        ..
+    }) = parse(&bytes)
+    else {
+        panic!("inline axis expected")
+    };
+    for (kind, admitted) in [(6, true), (9, true), (11, true), (5, false), (12, false)] {
+        bytes[89] = kind;
+        assert_eq!(
+            parse(&bytes),
+            admitted.then_some(DesignCircularPatternAxis::Inline {
+                origin,
+                origin_offset,
+                direction,
+                direction_offset,
+                entity_kind: Some(u32::from(kind)),
+                record_length: Some(221),
+            })
+        );
+        assert!(
+            super::super::exact_rectangular_pattern_direction(&bytes, 0, 221, 20, 23, 10).is_none()
+        );
+    }
+    bytes[89] = 9;
+    bytes[93] = 1;
+    assert!(parse(&bytes).is_none());
 }
 
 #[test]
@@ -97,6 +141,8 @@ fn circular_axis_control_seven_reads_the_unpadded_direction_frame() {
                 origin_offset: 25,
                 direction: cadmpeg_ir::units::UnitVector3::Y_AXIS,
                 direction_offset: 49,
+                entity_kind: Some(7),
+                record_length: Some(220),
             }
         )
     );
@@ -314,6 +360,21 @@ fn circular_pattern_payload_reads_its_suppressed_instance_keys() {
     }
 }
 
+/// `axis` as a record of `length` bytes stores it.
+fn with_record_length(
+    mut axis: crate::records::feature::patterns::DesignCircularPatternAxis,
+    length: u32,
+) -> crate::records::feature::patterns::DesignCircularPatternAxis {
+    let crate::records::feature::patterns::DesignCircularPatternAxis::Inline {
+        record_length, ..
+    } = &mut axis
+    else {
+        panic!("inline axis expected")
+    };
+    *record_length = Some(length);
+    axis
+}
+
 #[test]
 fn circular_pattern_axis_reads_linked_spacing_frame() {
     let mut bytes = spacing_direction_frame();
@@ -334,7 +395,7 @@ fn circular_pattern_axis_reads_linked_spacing_frame() {
         10,
     )
     .unwrap();
-    assert_eq!(axis, expected);
+    assert_eq!(axis, with_record_length(expected, 241));
     assert!(
         super::super::exact_rectangular_pattern_direction(&bytes, 0, 241, 20, 23, 10).is_none()
     );
@@ -363,7 +424,7 @@ fn a_linked_solved_axis_record_states_the_axis_of_its_plain_form() {
     push_marked_reference(&mut links, 60);
     push_marked_reference(&mut links, 70);
     linked.splice(108..110, links);
-    assert_eq!(read(&linked, 215), Some(expected));
+    assert_eq!(read(&linked, 215), Some(with_record_length(expected, 215)));
 
     for offset in [108, 113, 119, 124, 130, 134, 149, 179, 192, 204] {
         let mut broken = linked.clone();
