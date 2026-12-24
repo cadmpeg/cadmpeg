@@ -1020,6 +1020,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_record_headers,
         &design.design_placement_constructions,
     )?;
+    crate::design::decode::placement_construction::joint_origins::bind(
+        &mut design.design_parameter_scopes,
+        &design.design_placement_constructions,
+    );
     if placements.unparsed != 0 {
         push_loss_vec(
             &mut losses,
@@ -1738,11 +1742,22 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &sketches.entities,
         ),
     );
+    let group_places = crate::design::decode::operands::limit_places::read(
+        scan,
+        &design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+    )?;
+    let withdrawn = crate::history::extrude_target::other_component::withdraw(
+        &mut design.design_face_operands,
+        &design.design_construction_operand_groups,
+        &group_places.limits,
+    );
     let (targets, target_losses) = crate::history::extrude_target::bind(
         &extrusions,
         &sketches.planar,
         &mut crate::history::extrude_target::Inputs {
             groups: &design.design_construction_operand_groups,
+            places: &group_places.limits,
             operands: &mut design.design_face_operands,
             own_names: &mut own_names,
             histories: &design.asm_histories,
@@ -1779,11 +1794,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
         &scope_histories,
     );
-    let group_places = crate::design::decode::operands::limit_places::read(
-        scan,
-        &design.design_parameter_scopes,
-        &design.design_construction_operand_groups,
-    )?;
     let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
@@ -1791,6 +1801,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             groups: &design.design_construction_operand_groups,
             places: &group_places.limits,
+            withdrawn: &withdrawn,
             naming_spaces: &prereqs.design_component_naming_spaces,
             scopes: &design.design_parameter_scopes,
             timelines,
@@ -1802,7 +1813,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     let trimmed =
         crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
-    let selected = crate::history::swept_selections::read(
+    let mut selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
         &crate::history::swept_selections::Sources {
@@ -1816,6 +1827,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
+    selected.drop_faces(|group| {
+        crate::history::extrude_target::other_component::is_elsewhere(group, &group_places.limits)
+    });
     losses.extend(
         crate::design::decode::operands::sketch_profiles::sketchless_profile_selection_losses(
             scan,
@@ -1884,6 +1898,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     crate::history::input_states::bind_direct_hole_start_faces(
         &design.design_parameter_scopes,
         &mut design.design_face_operands,
+        &design.asm_histories,
+        &scope_histories,
+    );
+    crate::history::silhouette_cut::bind(
+        &mut design.design_parameter_scopes,
         &design.asm_histories,
         &scope_histories,
     );

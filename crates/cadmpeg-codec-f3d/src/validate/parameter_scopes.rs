@@ -54,7 +54,7 @@ pub(super) fn extrude_limit_faces_hold<'a>(
             && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
             && matches!(group.members(), [member] if member.value == limit.record_index)
             && group.frame.auxiliary_records.len() == 2
-            && limit.own.keys != limit.target.keys
+            && !limit.own.is_same_occurrence(&limit.target)
             && limit.face.entity == DesignGroupEntity::Face
     })
 }
@@ -1723,7 +1723,14 @@ pub(super) fn validate_parameter_scopes(
                             == assembly.byte_offset().checked_add(25)
                 })
             });
-            inline || assembly_operand || single_operand_assembly
+            let placement = design::decode::placement_construction::joint_origins::solved_frame(
+                scope,
+                &native.design_placement_constructions,
+            );
+            inline
+                || assembly_operand
+                || single_operand_assembly
+                || placement.as_ref() == Some(origin)
         });
         let work_point_link = valid_work_point_construction(ctx, scope, native_stream)?;
         let work_plane_link = valid_work_plane_construction(ctx, scope, native_stream);

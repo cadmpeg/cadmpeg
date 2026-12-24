@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bind the Extrude terminations that select a face of another component.
+//! Bind the Extrude terminations that select a face of another component, or of
+//! another occurrence of the same component.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
-use super::{changed_faces, crosses_travel, exact_plane, profile_frame, sole, transitions};
+use super::{
+    changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole, transitions,
+};
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
+use crate::history::body_closures::stable_ref;
 use crate::history::combine_tools::component_of_context;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::face_recipe::own_name::named_faces;
@@ -34,6 +38,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     /// The two components of each group that selects in another component.
     pub(crate) places: &'a HashMap<String, LimitPlaces>,
+    /// The faces that [`withdraw`] took from operands.
+    pub(crate) withdrawn: &'a Withdrawn,
     pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) timelines: &'a [DesignFeatureTimeline],
@@ -47,12 +53,72 @@ pub(crate) struct Inputs<'a> {
 /// Extrude scope.
 pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
 
+/// By operand, the one face of the state before the Extrude that the operand
+/// selected in the occurrence of the Extrude.
+pub(crate) type Withdrawn = HashMap<String, i64>;
+
 /// The authored position of each scope, by its stream and record.
 type Ordinals<'a> = HashMap<(&'a str, u32), u64>;
 
-/// The face of another component that each termination group of `extrusions`
-/// selects, where no reference of its recipe names a face of the history of the
-/// Extrude. The operand of such a face keeps no face of that history.
+/// Whether `group` selects in another occurrence of the component that the
+/// Extrude works in. A face that its recipe names in the history of the Extrude
+/// then has another place than in the occurrence of the Extrude.
+pub(crate) fn is_elsewhere(group: &str, places: &HashMap<String, LimitPlaces>) -> bool {
+    places.get(group).is_some_and(LimitPlaces::same_component)
+}
+
+/// Clear the faces that operands select in the occurrence of the Extrude for a
+/// group that selects elsewhere, before a rule charges or uses them. The body
+/// holds the same faces in each occurrence, so [`bind`] can place them.
+pub(crate) fn withdraw(
+    operands: &mut [DesignFaceOperand],
+    groups: &[DesignConstructionOperandGroup],
+    places: &HashMap<String, LimitPlaces>,
+) -> Withdrawn {
+    let mut withdrawn = Withdrawn::new();
+    for group in groups
+        .iter()
+        .filter(|group| is_elsewhere(&group.id, places))
+    {
+        for operand in operands
+            .iter_mut()
+            .filter(|operand| selects_for(operand, group))
+        {
+            let selected = match operand.resolved_face_slots[..] {
+                [slot] => Some(slot),
+                [] => operand
+                    .resolved_active_face
+                    .as_ref()
+                    .and_then(|face| stable_ref(face.as_str())),
+                _ => None,
+            };
+            if let Some(slot) = selected {
+                withdrawn.insert(operand.id.clone(), slot);
+            }
+            clear(operand);
+        }
+    }
+    withdrawn
+}
+
+/// Clear the face that `operand` selects.
+fn clear(operand: &mut DesignFaceOperand) {
+    operand.resolved_face_slots.clear();
+    operand.resolved_active_face = None;
+}
+
+/// Whether `operand` is a member of `group`.
+fn selects_for(operand: &DesignFaceOperand, group: &DesignConstructionOperandGroup) -> bool {
+    operand.scope_record_index == group.scope_record_index
+        && operand.group_record_index() == Some(group.record_index)
+        && native_stream(&operand.id) == native_stream(&group.id)
+}
+
+/// The face in another occurrence that each termination group of `extrusions`
+/// selects. A face of another component is read where no reference of its recipe
+/// names a face of the history of the Extrude. The operand of such a face keeps
+/// no face of that history, and neither does one that selects in another
+/// occurrence of the component of the Extrude.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
@@ -79,17 +145,17 @@ pub(crate) fn bind(
             ) else {
                 continue;
             };
-            let Some(operand) = sole(operands.iter_mut().filter(|operand| {
-                operand.scope_record_index == group.scope_record_index
-                    && operand.group_record_index() == Some(group.record_index)
-                    && native_stream(&operand.id) == native_stream(&group.id)
-            })) else {
+            let members = operands
+                .iter_mut()
+                .filter(|operand| selects_for(operand, group));
+            let Some(operand) = sole(members) else {
                 continue;
             };
             let face = inputs.face(extrusion, (group, places, *offset), operand, &ordinals)?;
+            if face.is_some() || places.same_component() {
+                clear(operand);
+            }
             if let Some(face) = face {
-                operand.resolved_face_slots.clear();
-                operand.resolved_active_face = None;
                 found.push((extrusion.scope.id.clone(), face));
             }
         }
@@ -117,12 +183,26 @@ impl Inputs<'_> {
         operand: &DesignFaceOperand,
         ordinals: &Ordinals<'_>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
-        if operand
+        let names_own_face = operand
             .recipe_references
             .iter()
-            .any(|reference| !effective_faces(reference).is_empty())
-        {
+            .any(|reference| !effective_faces(reference).is_empty());
+        if names_own_face && !places.same_component() {
             return Ok(None);
+        }
+        if places.same_component() {
+            let withdrawn = self.withdrawn.get(&operand.id).copied();
+            let state =
+                extrude_selection_state(extrusion.scope, self.scope_histories, self.histories);
+            if let Some(state) = state {
+                let history = &self.histories[state.history];
+                let entered = (history, &history.states()[state.previous]);
+                let limit = (group, places, offset);
+                let face = self.face_in(entered, extrusion, limit, (operand, withdrawn))?;
+                if face.is_some() {
+                    return Ok(face);
+                }
+            }
         }
         let entered = component_of_context(
             native_stream(&group.id),
@@ -135,15 +215,28 @@ impl Inputs<'_> {
                 history,
                 self.entered_state(extrusion.scope, history, ordinals)?,
             ))
-        })
-        .and_then(|(history, state)| {
-            Some((
-                historical_brep_source(&history.id)?,
-                state.state_id,
-                history.topology(state)?,
-            ))
         });
-        let Some((brep_source, state_id, topology)) = entered else {
+        match entered {
+            Some(entered) => {
+                self.face_in(entered, extrusion, (group, places, offset), (operand, None))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// The face that `operand` selects in `state` of `history`. `withdrawn` is
+    /// the face of this state that the operand selected in the occurrence of
+    /// the Extrude.
+    fn face_in(
+        &self,
+        (history, state): (&AsmHistory, &AsmDeltaState),
+        extrusion: &Extrusion<'_>,
+        (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, f64),
+        (operand, withdrawn): (&DesignFaceOperand, Option<i64>),
+    ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
+        let Some((brep_source, topology)) =
+            historical_brep_source(&history.id).zip(history.topology(state))
+        else {
             return Ok(None);
         };
         let mut named_operand = operand.clone();
@@ -154,19 +247,37 @@ impl Inputs<'_> {
         let named = named_faces(&named_operand, &topology);
         let placement = places.target.place.placement_in(&places.own.place);
         let caps = self.caps(extrusion);
-        let confirmed = sole(named.iter().copied().filter(|slot| {
+        let candidates = if named.is_empty() {
+            withdrawn.into_iter().collect()
+        } else {
+            named.clone()
+        };
+        let confirmed = sole(candidates.iter().copied().filter(|slot| {
             exact_plane(&topology, *slot)
                 .zip(placement)
                 .is_some_and(|(plane, placement)| self.ends_at(&caps, plane, placement, offset))
         }));
         let slot = confirmed
+            .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))
             .or_else(|| sole(named.iter().copied()))
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
                 FaceRecipeIndex::new(&topology)
                     .resolve_own_name(&named_operand, &topology, &work)
                     .ok()?
-            });
+            })
+            .or_else(|| {
+                if !places.same_component() {
+                    return None;
+                }
+                let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+                let closest = FaceRecipeIndex::new(&topology)
+                    .closest_named_faces(&named_operand, &named, &work)
+                    .ok()?;
+                let tolerances = (self.linear_tolerance, self.angular_tolerance);
+                equal_target(&closest, &BTreeSet::new(), &topology, tolerances)
+            })
+            .or(withdrawn);
         let sample = slot.and_then(|slot| {
             topology
                 .face_samples
@@ -182,7 +293,7 @@ impl Inputs<'_> {
             own: places.own.place.clone(),
             target: places.target.place.clone(),
             brep_source: brep_source.to_owned(),
-            state_id,
+            state_id: state.state_id,
             face: crate::history::input_states::face(sample),
             by_own_name: confirmed.is_none(),
         }))

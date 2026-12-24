@@ -854,7 +854,7 @@ fn extent(
                         .flatten()
                         .any(|group| other_component::is_placed_by_name(group, source)) =>
                 {
-                    Some("between its two target planes, of which one is in another component and no stored cap confirms it at the stored placements")
+                    Some("between its two target planes, of which one is in another occurrence and no stored cap confirms it at the stored placements")
                 }
                 Some(_) => None,
             };
@@ -916,7 +916,7 @@ fn extent(
                         .end()
                         .is_some_and(|group| other_component::is_placed_by_name(group, source)) =>
                 {
-                    Some("to its target in another component, which no stored cap confirms at the stored placements")
+                    Some("to its target in another occurrence, which no stored cap confirms at the stored placements")
                 }
                 Some(_) => None,
             };
@@ -1117,7 +1117,7 @@ fn keep_offset(
 /// and the profile normal, where they are not perpendicular.
 fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     const EPS_FACING: f64 = 1e-9;
-    let outward = source.read.outward(source.scope, group)?.unit()?;
+    let outward = Vector3::from(source.read.face_plane(source.scope, group)?.normal);
     let normal: Vector3 = source.read.profile_normal(source.scope)?;
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
