@@ -345,7 +345,7 @@ impl Inputs<'_> {
         )
     }
 
-    fn in_stream(&self, stream: &str) -> impl Iterator<Item = &DesignParameterScope> {
+    fn in_stream<'s>(&'s self, stream: &'s str) -> impl Iterator<Item = &'s DesignParameterScope> {
         self.scopes
             .iter()
             .filter(move |scope| native_stream(&scope.id) == Some(stream))
