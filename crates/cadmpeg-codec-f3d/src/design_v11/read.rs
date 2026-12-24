@@ -2544,7 +2544,6 @@ pub(super) fn selects_together(selected: &DesignGroupSelection) -> bool {
     !selected.slots.is_empty() && own.collect::<BTreeSet<_>>() != together.collect()
 }
 
-/// The lowercased component UUID of `scope`'s owning component, if it names one.
 /// The model-space place of `point` of the plane of `frame`.
 fn in_frame(frame: &FrameValue, point: Point2) -> Point3 {
     let (x, y) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
@@ -2556,6 +2555,7 @@ fn in_frame(frame: &FrameValue, point: Point2) -> Point3 {
     )
 }
 
+/// The lowercased component UUID of `scope`'s owning component, if it names one.
 fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
     let crate::records::feature::owner::DesignScopeOwner::Component(id) =
         scope.product_owner.as_ref()?
