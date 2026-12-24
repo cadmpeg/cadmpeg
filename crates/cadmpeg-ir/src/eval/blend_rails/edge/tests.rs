@@ -60,3 +60,26 @@ fn a_point_before_the_start_of_an_arc_has_a_negative_position() {
     assert!((before.point[0] - (AROUND - 1.0)).abs() < 1.0e-9);
     assert!((before.point[1] - 2.0).abs() < 1.0e-9);
 }
+
+/// The points of a circle beside the arc, at each degree from `from` to `to`.
+fn rail(from: u16, to: u16) -> Vec<Point3> {
+    (from..=to)
+        .map(|degree| turned(AROUND - 1.0, f64::from(degree).to_radians(), 0.0))
+        .collect()
+}
+
+#[test]
+fn an_arc_runs_where_the_rails_cover_it() {
+    let edge = arc(FRAC_PI_2, PI).unwrap();
+    let length = |rails: &[&[Point3]]| edge.section_beside(rails).map(|arc| arc.length());
+    let (before, own, other) = (rail(0, 90), rail(90, 180), rail(180, 450));
+    for (rails, sweep) in [
+        ([&before[..], &own[..]], FRAC_PI_2),
+        ([&own[..], &before[..]], FRAC_PI_2),
+        ([&before[..], &other[..]], 1.5 * PI),
+    ] {
+        assert!((length(&rails).unwrap() - AROUND * sweep).abs() < 1.0e-9);
+    }
+    let both = length(&[&own[..], &other[..]]);
+    assert_eq!(both.unwrap_err(), Unproven::BothArcs);
+}
