@@ -15561,7 +15561,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `carrier_reference` | `u64` | little | spec | It stores an eight-byte nullable carrier reference and then a nested sequence of its base type |
+| 0 | 8 | `carrier_reference` | `u64` | little | spec | It stores an eight-byte nullable carrier reference and then a nested sequence |
 | 8 | 4 | `class_tag_length` | `u32` | little | derived | The nested header follows the eight-byte carrier reference. · value `3` |
 | 12 | 3 | `class_tag` | `bytes[3]` | little | derived | The class tag follows the four-byte `u32 3`. |
 | 15 | 4 | `record_index` | `u32` | little | derived | The record index follows the three-byte class tag. |
