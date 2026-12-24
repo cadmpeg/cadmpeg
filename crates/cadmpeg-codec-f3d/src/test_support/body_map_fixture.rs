@@ -123,7 +123,7 @@ pub(crate) fn f3d_with_breps_design_and_assets(
     meta: &[u8],
     assets: &[(&str, &[u8])],
 ) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     for (name, payload) in assets {
@@ -279,7 +279,7 @@ fn empty_model_maps_archive(
     let meta = design_metastream_with_records(&types, &records);
     let bytes = f3d_with_breps_and_design(&[("BREP.snapshot.smb", snapshot)], &bulk, &meta);
     let mut zip = zip::ZipWriter::new_append(Cursor::new(bytes)).unwrap();
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     zip.start_file("RedirectionsStream.dat", stored).unwrap();
     zip.write_all(super::assembly_fixture::redirections_json("root.f3d", targets).as_bytes())
         .unwrap();

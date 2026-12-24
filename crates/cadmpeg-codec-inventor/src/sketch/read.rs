@@ -6,21 +6,20 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::{FrameValue, ScalarDimension};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
     SketchConstraint as DesignConstraint, SketchRelation,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::regions::ArrangedEntity;
-use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, PickTarget, Picked, Picks};
+use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::stated_relation::StoredOperand;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -44,7 +43,7 @@ pub(crate) struct ReadCurve {
 
 impl ReadCurve {
     pub(crate) fn geometric(planar: PlanarCurve) -> Self {
-        let ends = planar_ends(&planar);
+        let ends = planar.ends().map(|ends| ends.map(|end| [end.u, end.v]));
         Self {
             planar: Some(planar),
             native_kind: None,
@@ -376,59 +375,6 @@ pub(crate) fn frame_from_vectors(
     )
 }
 
-/// The start and end of a line, circular arc, elliptical arc, or clamped open spline.
-pub(crate) fn planar_ends(curve: &PlanarCurve) -> Option<[[f64; 2]; 2]> {
-    match curve {
-        PlanarCurve::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let at = |angle: f64| {
-                let (sin, cos) = angle.portable_sin_cos();
-                [center.u + radius.get() * cos, center.v + radius.get() * sin]
-            };
-            Some([at(start.get()), at(end.get())])
-        }
-        PlanarCurve::Ellipse {
-            center,
-            major,
-            radii,
-            range: Some(bounds),
-        } => {
-            let [major_u, major_v] = major.get();
-            Some(bounds.map(|angle| {
-                let (sin, cos) = angle.get().portable_sin_cos();
-                let along = radii[0].get() * cos;
-                let across = radii[1].get() * sin;
-                [
-                    center.u + along * major_u - across * major_v,
-                    center.v + along * major_v + across * major_u,
-                ]
-            }))
-        }
-        PlanarCurve::Nurbs(curve) if !curve.periodic() => {
-            let knots = curve.knots().as_slice();
-            let degree = usize::try_from(curve.degree()).ok()?;
-            if knots.first() != knots.get(degree)
-                || knots.last() != knots.get(knots.len().checked_sub(degree.checked_add(1)?)?)
-            {
-                return None;
-            }
-            let [start, end] = match curve.pole_rows() {
-                PcurveNurbsPoles::Polynomial { points } => [points.first()?, points.last()?],
-                PcurveNurbsPoles::Rational { points } => {
-                    [&points.first()?.point, &points.last()?.point]
-                }
-            };
-            Some([[start.u, start.v], [end.u, end.v]])
-        }
-        _ => None,
-    }
-}
-
 /// The design constraint read from `pending`, using `entities` for a native
 /// operand's record. `kinds` are the quantities of the parameters read with
 /// it, and `numbers` their cached values.
@@ -625,7 +571,8 @@ fn design_relation(
             for operand in operands {
                 stated.push(match recorded_entity(operand, entities, sketch) {
                     Some(entity) => entity,
-                    None => model_operand(operand),
+                    None => stored_operand(operand)
+                        .unresolved(cadmpeg_ir::codec_id!("inventor"), &Anchor::Input),
                 });
             }
             for id in named {
@@ -636,7 +583,7 @@ fn design_relation(
             }
             let values = parameter
                 .as_ref()
-                .and_then(|id| scalar_parameter(id, *kinds.get(id)?))
+                .and_then(|id| ScalarDimension::bound(id.clone(), *kinds.get(id)?))
                 .into_iter()
                 .collect();
             SketchRelation::Native {
@@ -672,33 +619,15 @@ fn recorded_entity(
     }
 }
 
-/// A model operand for a record this sketch does not hold. The pick names the
-/// record, or the object index when the operand names no record.
-fn model_operand(operand: &NativeOperand) -> Operand<Planar> {
-    let value = match operand
-        .record
-        .as_ref()
-        .and_then(|text| cadmpeg_core::text::NonBlankString::new(text.clone()))
-    {
-        Some(text) => NativeNameValue::Text(text),
-        None => NativeNameValue::Integers(vec![i64::from(operand.index)]),
-    };
-    let pick = cadmpeg_core::text::CodecId::new("inventor").map(|codec| Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
-        native: Some(NativeName { codec, value }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    });
-    Operand::Model(Box::new(OrderedSelection {
-        at: Anchor::Input,
-        picks: pick
-            .and_then(|pick| Members::new(vec![pick]).ok())
-            .map_or(Picks::Unread, Picks::Named),
-        native: None,
-    }))
+/// `operand` as its record stores it.
+fn stored_operand(operand: &NativeOperand) -> StoredOperand<'_> {
+    StoredOperand {
+        kind: &operand.kind,
+        field: Some(&operand.field),
+        role: None,
+        index: Some(operand.index),
+        record: operand.record.as_deref(),
+    }
 }
 
 /// Native options read from a native decision: each operand's kind, field and
@@ -715,51 +644,20 @@ fn relation_options(decision: &RelationDecision) -> NativeOptions {
     else {
         return options;
     };
-    let Some(codec) = cadmpeg_core::text::CodecId::new("inventor") else {
-        return options;
-    };
-    for (position, operand) in operands.iter().enumerate() {
-        let text = |value: &cadmpeg_core::text::NonBlankString| {
-            NativeOption::Text(Dimension::Literal(value.clone()))
-        };
-        for (name, value) in [
-            ("kind", text(&operand.kind)),
-            ("field", text(&operand.field)),
-        ] {
-            if let Some(key) = CodecName::new(&codec, &format!("operand.{position}.{name}")) {
-                options.insert(key, value);
-            }
-        }
-        if let Some(key) = CodecName::new(&codec, &format!("operand.{position}.index")) {
-            options.insert(
-                key,
-                NativeOption::Integer(Dimension::Literal(i64::from(operand.index))),
-            );
-        }
-    }
+    let codec = cadmpeg_ir::codec_id!("inventor");
+    options.extend(StoredOperand::options(
+        &codec,
+        operands.iter().map(stored_operand),
+    ));
     for (name, value) in [
         ("native_state", *native_state),
         ("native_flags", *native_flags),
     ] {
-        if let Some((key, value)) = value.and_then(|value| native_integer(&codec, name, value)) {
-            options.insert(key, value);
+        if let Some((name, value)) = CodecName::new(&codec, name).zip(value) {
+            options.insert(name, NativeOption::unsigned(value));
         }
     }
     options
-}
-
-fn native_integer(
-    codec: &cadmpeg_core::text::CodecId,
-    name: &str,
-    value: u64,
-) -> Option<(CodecName, NativeOption)> {
-    let value = match i64::try_from(value) {
-        Ok(value) => NativeOption::Integer(Dimension::Literal(value)),
-        Err(_) => NativeOption::Text(Dimension::Literal(cadmpeg_core::text::NonBlankString::new(
-            value.to_string(),
-        )?)),
-    };
-    Some((CodecName::new(codec, name)?, value))
 }
 
 fn constraint_loss(
@@ -786,7 +684,7 @@ fn constraint_loss(
     };
     let missing_parameter = match parameter {
         Some(parameter) => match kinds.get(parameter) {
-            Some(quantity) => scalar_parameter(parameter, *quantity).is_none(),
+            Some(quantity) => ScalarDimension::bound(parameter.clone(), *quantity).is_none(),
             None => true,
         },
         None => false,
@@ -852,26 +750,11 @@ fn verified_angle_sector(
     })
 }
 
-fn scalar_parameter(
-    id: &ParameterId,
-    quantity: Quantity,
-) -> Option<cadmpeg_ir::design::construction::ScalarDimension> {
-    use cadmpeg_ir::design::construction::ScalarDimension;
-    if quantity == Quantity::LENGTH {
-        Some(ScalarDimension::Length(Dimension::Parameter(id.clone())))
-    } else if quantity == Quantity::ANGLE {
-        Some(ScalarDimension::Angle(Dimension::Parameter(id.clone())))
-    } else if quantity == Quantity::REAL {
-        Some(ScalarDimension::Ratio(Dimension::Parameter(id.clone())))
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::design::construction::ScalarDimension;
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_ir::design::units::Quantity;
 
     fn sketch() -> SketchId {

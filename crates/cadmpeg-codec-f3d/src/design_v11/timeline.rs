@@ -366,10 +366,7 @@ fn folders(
     runs.sort_by_key(|folder| (folder.first, std::cmp::Reverse(folder.last)));
     let mut folders = Vec::<Folder>::with_capacity(runs.len());
     for folder in runs {
-        if folders
-            .iter()
-            .any(|kept| kept.last >= folder.first && kept.last < folder.last)
-        {
+        if folders.iter().any(|kept| kept.crosses(&folder)) {
             losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                 "timeline {id}: the group run {}..={} crosses another group run; it stands in no folder",
                 folder.first, folder.last

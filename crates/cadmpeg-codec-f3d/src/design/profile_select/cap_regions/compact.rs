@@ -3,10 +3,10 @@
 
 use super::super::ResolvedProfileSelection;
 use super::{
-    changed_planes_with_gaps, covered_regions, distance, face_cap_indexed, intervals_cover,
-    oriented_loops_indexed, outlines_agree, parallel_plane, parallel_plane_indexed, sample_regions,
-    Agreement, Cap, CapPlane, HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame,
-    PlaneSides, Step, PARALLEL_CAP, SIDE_OFFSET, STRAIGHT_CARRIER,
+    changed_planes_with_gaps, covered_regions, distance, face_cap, intervals_cover, oriented_loops,
+    outlines_agree, parallel_plane, sample_regions, Agreement, Cap, CapPlane,
+    HistoricalTopologyIndex, ParallelPlane, Piece, PlaneFrame, PlaneSides, Step, PARALLEL_CAP,
+    SIDE_OFFSET, STRAIGHT_CARRIER,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
@@ -78,10 +78,8 @@ pub(in crate::design::profile_select) fn selection_agrees(
     ] {
         let index = HistoricalTopologyIndex::new(topology);
         for face in faces {
-            match parallel_plane_indexed(&index, *face, frame.normal) {
-                ParallelPlane::At(_)
-                    if face_cap_indexed(&frame, &index, *face, tolerance).is_none() =>
-                {
+            match parallel_plane(&index, *face, frame.normal) {
+                ParallelPlane::At(_) if face_cap(&frame, &index, *face, tolerance).is_none() => {
                     return Ok(false)
                 }
                 ParallelPlane::Unreadable => return Ok(false),
@@ -311,14 +309,14 @@ fn deleted_sides(
     let index = HistoricalTopologyIndex::new(before);
     for face in faces {
         if !matches!(
-            parallel_plane_indexed(&index, *face, frame.normal),
+            parallel_plane(&index, *face, frame.normal),
             ParallelPlane::Elsewhere
         ) {
             continue;
         }
         let (Some(carrier), Some(loops)) = (
             SideCarrier::of(before, *face),
-            oriented_loops_indexed(&index, *face),
+            oriented_loops(&index, *face),
         ) else {
             continue;
         };
@@ -355,7 +353,7 @@ fn inserted_sides_agree(
         let Some(binding) = after.face_surfaces.iter().find(|row| row.entity == *face) else {
             return false;
         };
-        if let ParallelPlane::At(point) = parallel_plane_indexed(&index, *face, frame.normal) {
+        if let ParallelPlane::At(point) = parallel_plane(&index, *face, frame.normal) {
             let height = frame.height(point);
             if height < travel.0 - tolerance || height > travel.1 + tolerance {
                 return false;
@@ -365,7 +363,7 @@ fn inserted_sides_agree(
         if !lateral_carrier_agrees(after, binding.carrier, frame, outline, tolerance) {
             return false;
         }
-        let Some(loops) = oriented_loops_indexed(&index, *face) else {
+        let Some(loops) = oriented_loops(&index, *face) else {
             return false;
         };
         let mut low = f64::INFINITY;
@@ -924,9 +922,10 @@ fn edge_height_is_bounded(
     if (frame.height(start) - frame.height(end)).abs() > tolerance {
         return false;
     }
+    let index = HistoricalTopologyIndex::new(topology);
     topology.coedge_topology.iter().filter(|row| row.edge == edge).any(|row| {
         topology.face_loops.iter().filter(|face| face.member_refs.contains(&row.owner_loop)).any(|face| {
-            matches!(parallel_plane(topology, face.owner_ref, frame.normal), ParallelPlane::At(point)
+            matches!(parallel_plane(&index, face.owner_ref, frame.normal), ParallelPlane::At(point)
                 if (frame.height(point) - frame.height(start)).abs() <= tolerance)
         })
     })
@@ -978,13 +977,13 @@ fn plane_material(
     let index = HistoricalTopologyIndex::new(topology);
     let mut caps = Vec::new();
     for face in &topology.faces {
-        let point = match parallel_plane_indexed(&index, *face, frame.normal) {
+        let point = match parallel_plane(&index, *face, frame.normal) {
             ParallelPlane::At(point) => point,
             ParallelPlane::Elsewhere => continue,
             ParallelPlane::Unreadable => return None,
         };
         if (frame.height(point) - offset).abs() <= tolerance {
-            caps.push(face_cap_indexed(frame, &index, *face, tolerance)?);
+            caps.push(face_cap(frame, &index, *face, tolerance)?);
         }
     }
     Some(caps)
@@ -1138,8 +1137,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     for topology in [before, after] {
         let index = HistoricalTopologyIndex::new(topology);
         for face in &topology.faces {
-            let ParallelPlane::At(point) = parallel_plane_indexed(&index, *face, frame.normal)
-            else {
+            let ParallelPlane::At(point) = parallel_plane(&index, *face, frame.normal) else {
                 continue;
             };
             let offset = frame.height(point);

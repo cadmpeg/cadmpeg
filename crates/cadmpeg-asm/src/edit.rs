@@ -898,20 +898,17 @@ impl AsmEditSet {
         radii: [f64; 2],
     ) -> Result<(), CodecError> {
         let record_bytes = record.bytes_in(bytes)?;
-        let layout =
-            crate::nurbs::proc_curve::rolling_ball_patch_layout(record_bytes, self.ref_width)
-                .transpose()?
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "spline record {} lacks a writable rolling-ball radius pair",
-                        record.index
-                    ))
-                })?;
+        let offsets = crate::nurbs::blend::rolling_ball_radii_offsets(record_bytes, self.ref_width)
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "spline record {} lacks a writable rolling-ball radius pair",
+                    record.index
+                ))
+            })?;
         Self::patch_f64_payloads(
             bytes,
             record.offset,
-            layout
-                .radii
+            offsets
                 .into_iter()
                 .zip(radii)
                 .map(|(offset, radius)| (offset, radius / LEN_TO_MM)),

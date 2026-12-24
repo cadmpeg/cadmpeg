@@ -83,10 +83,7 @@ fn members() -> Vec<DesignEdgeOperand> {
 
 fn assign(operands: &[DesignEdgeOperand]) -> Option<Vec<i64>> {
     let operands = operands.iter().collect::<Vec<_>>();
-    crate::test_support::with_decode_context(|ctx| {
-        first_side_pair_edge_group_assignment(&operands, ctx)
-    })
-    .unwrap()
+    first_side_pair_edge_group_assignment(&operands)
 }
 
 /// Binds a group whose members are `operands`, in order, under `selection`.
@@ -191,24 +188,20 @@ fn treatment_group_charges_the_first_side_pair_assumption() {
         )
         .unwrap();
     let mut losses = Vec::new();
-    let selection = crate::test_support::with_decode_context(|ctx| {
-        crate::design::edge_resolve::treatment_group(
-            &selection_group,
-            EdgeTreatmentInputs {
-                groups: std::slice::from_ref(&selection_group),
-                operands: &operands,
-                identity_operands: &[],
-                vertex_operands: &[],
-                histories: &[],
-                previous_state_id: Some(7),
-                treatment_radius: None,
-            },
-            None,
-            ctx,
-            &mut losses,
-        )
-    })
-    .unwrap();
+    let selection = crate::design::edge_resolve::treatment_group(
+        &selection_group,
+        EdgeTreatmentInputs {
+            groups: std::slice::from_ref(&selection_group),
+            operands: &operands,
+            identity_operands: &[],
+            vertex_operands: &[],
+            histories: &[],
+            previous_state_id: Some(7),
+            treatment_radius: None,
+        },
+        None,
+        &mut losses,
+    );
     assert_eq!(selection.complete(), Some((7, &[10, 11, 12][..])));
     assert_eq!(
         losses,
@@ -245,10 +238,7 @@ fn primary_side_changed_group_resolves_unique_two_ref_pairs() {
         two_reference_operand(12, [&[10, 12], &[10, 12, 99]], &[10, 11, 12]),
     ];
     let refs = operands.iter().collect::<Vec<_>>();
-    let assigned = crate::test_support::with_decode_context(|ctx| {
-        crate::design::edge_resolve::primary_side_changed_group_assignment(&refs, ctx)
-    })
-    .unwrap();
+    let assigned = crate::design::edge_resolve::primary_side_changed_group_assignment(&refs);
     assert_eq!(assigned, Some(vec![10, 11, 12]));
 }
 
@@ -259,10 +249,7 @@ fn primary_side_changed_group_rejects_symmetric_two_ref_pairs() {
         two_reference_operand(12, [&[11, 12], &[11, 12]], &[11, 12]),
     ];
     let refs = operands.iter().collect::<Vec<_>>();
-    let assigned = crate::test_support::with_decode_context(|ctx| {
-        crate::design::edge_resolve::primary_side_changed_group_assignment(&refs, ctx)
-    })
-    .unwrap();
+    let assigned = crate::design::edge_resolve::primary_side_changed_group_assignment(&refs);
     assert_eq!(assigned, None);
 }
 
@@ -399,24 +386,20 @@ fn partial_side_payload_marks_complete_and_partial_neighbor_selections_assumed()
         assert!(super::super::side_neighbor_assumed(&tail));
         let selection_group = group(2, 10);
         let mut losses = Vec::new();
-        let selection = crate::test_support::with_decode_context(|ctx| {
-            super::super::treatment_group(
-                &selection_group,
-                EdgeTreatmentInputs {
-                    groups: std::slice::from_ref(&selection_group),
-                    operands: std::slice::from_ref(&operand),
-                    identity_operands: &[],
-                    vertex_operands: &[],
-                    histories: &[],
-                    previous_state_id: Some(7),
-                    treatment_radius: None,
-                },
-                None,
-                ctx,
-                &mut losses,
-            )
-        })
-        .unwrap();
+        let selection = super::super::treatment_group(
+            &selection_group,
+            EdgeTreatmentInputs {
+                groups: std::slice::from_ref(&selection_group),
+                operands: std::slice::from_ref(&operand),
+                identity_operands: &[],
+                vertex_operands: &[],
+                histories: &[],
+                previous_state_id: Some(7),
+                treatment_radius: None,
+            },
+            None,
+            &mut losses,
+        );
         assert_eq!(selection.complete(), Some((7, &[10][..])));
         assert_eq!(losses.len(), 1);
         assert!(super::super::side_neighbor_assumed(&operand));
@@ -431,24 +414,20 @@ fn partial_side_payload_marks_complete_and_partial_neighbor_selections_assumed()
         members[1].offset += 11;
         partial_group.try_set_members(members).unwrap();
         let missing = three_reference_operand(11, [&[30], &[31], &[]]);
-        let partial = crate::test_support::with_decode_context(|ctx| {
-            super::super::treatment_group(
-                &partial_group,
-                EdgeTreatmentInputs {
-                    groups: std::slice::from_ref(&partial_group),
-                    operands: &[operand.clone(), missing.clone()],
-                    identity_operands: &[],
-                    vertex_operands: &[],
-                    histories: &[],
-                    previous_state_id: Some(7),
-                    treatment_radius: None,
-                },
-                None,
-                ctx,
-                &mut losses,
-            )
-        })
-        .unwrap();
+        let partial = super::super::treatment_group(
+            &partial_group,
+            EdgeTreatmentInputs {
+                groups: std::slice::from_ref(&partial_group),
+                operands: &[operand.clone(), missing.clone()],
+                identity_operands: &[],
+                vertex_operands: &[],
+                histories: &[],
+                previous_state_id: Some(7),
+                treatment_radius: None,
+            },
+            None,
+            &mut losses,
+        );
         assert_eq!(
             partial,
             super::super::GroupEdges::State {

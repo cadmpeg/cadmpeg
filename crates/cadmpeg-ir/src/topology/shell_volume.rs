@@ -5,6 +5,10 @@ use cadmpeg_core::convert::f64_from_index;
 
 use crate::math::{Point2, Point3};
 
+/// A volume of at most this part of the largest volumes that its triangles can
+/// have is rounding.
+const FLAT_PART: f64 = 1.0e-9;
+
 /// The faces of one closed shell, for the sign and the size of the volume
 /// they enclose. A face counts as the triangles between a point of its
 /// surface and the segments of its sampled rings.
@@ -14,6 +18,10 @@ pub struct ShellVolume {
     /// a model origin far from it.
     origin: Option<Point3>,
     six_volume: f64,
+    /// The sum that `six_volume` would have if every triangle stood at a right
+    /// angle to the line to its inside point. The volumes themselves give no
+    /// scale: on a flat ring each of them is rounding.
+    six_volume_bound: f64,
 }
 
 impl ShellVolume {
@@ -39,9 +47,17 @@ impl ShellVolume {
                 let next = ring[(index + 1) % ring.len()];
                 let turn = point.vector_from(origin).cross(next.vector_from(origin));
                 self.six_volume += apex.dot(turn);
+                self.six_volume_bound += apex.norm() * turn.norm();
             }
         }
         Some(())
+    }
+
+    /// Whether the faces enclose nothing beyond the rounding of the sum, as two
+    /// faces on one ring do that have no inside points.
+    #[must_use]
+    pub fn is_flat(&self) -> bool {
+        self.six_volume.abs() <= FLAT_PART * self.six_volume_bound
     }
 
     /// The enclosed volume: positive where the rings run counterclockwise
@@ -111,6 +127,29 @@ mod tests {
     #[test]
     fn a_face_without_an_inside_point_is_flat_at_the_mean_of_its_ring() {
         assert!((between(Some(3.0), None) - 4.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn two_faces_on_one_ring_are_flat_without_inside_points() {
+        let corners = [[0.1, 0.2], [7.7, 0.4], [9.1, 8.3], [4.3, 9.7], [0.6, 6.1]];
+        let warped = [0.3, 5.5, 2.9, 4.1, 1.7];
+        let slanted = corners.map(|[x, y]| 0.3 * x - 0.7 * y + 0.1);
+        for heights in [warped, slanted] {
+            let ring: Vec<_> = corners
+                .iter()
+                .zip(heights)
+                .map(|(&[x, y], z)| Point3::new(x, y, z))
+                .collect();
+            let mut volume = ShellVolume::default();
+            volume.add_face(std::slice::from_ref(&ring), None).unwrap();
+            volume.add_face(&[turned(ring)], None).unwrap();
+            assert!(volume.is_flat(), "{volume:?}");
+        }
+        let mut volume = ShellVolume::default();
+        let above = |z| Some(Point3::new(0.0, 0.0, z));
+        volume.add_face(&[square()], above(1.0e-3)).unwrap();
+        volume.add_face(&[turned(square())], above(0.0)).unwrap();
+        assert!(!volume.is_flat());
     }
 
     #[test]

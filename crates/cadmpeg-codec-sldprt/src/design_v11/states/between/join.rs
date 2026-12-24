@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 
-use super::{stateless, Unread};
+use super::Unread;
 use crate::records::{FeatureHistory, FeatureInputLane, ObjectId};
 use crate::rollback::{MarkChain, MarkRecord};
 
@@ -92,7 +92,7 @@ impl<'a> FeatureIndex<'a> {
             features,
             by_object,
             imported,
-            stateless: features.iter().map(stateless).collect(),
+            stateless: features.iter().map(Feature::is_stateless).collect(),
         }
     }
 

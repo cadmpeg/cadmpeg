@@ -38,6 +38,7 @@ use super::StageOutcome;
 
 mod annotations;
 mod aspects;
+mod datum_references;
 mod datum_targets;
 pub(crate) mod dimensions;
 mod frames;
@@ -765,12 +766,25 @@ pub(super) fn decode(
                 )
             })
         })?
-        .and_then(|id| {
-            annotations
-                .get(id)
-                .map(|index| &ir.model.pmi[index.get()].id)
-        })
-        .cloned();
+        .map(pmi_id)
+        .or_else(|| {
+            let (references, records) = datum_references::listed(
+                datum_system_parameter(record)?,
+                exchange,
+                &annotations,
+                &aspects,
+            )?;
+            typed.extend(records);
+            let system = PmiId::from(ids::presentation(kind!("datum-system"), id));
+            let draft = AnnotationDraft {
+                name: None,
+                targets: Vec::new(),
+                visible: None,
+                definition: PmiDefinition::DatumSystem { references },
+            };
+            ir.model.pmi.push(draft.annotation(system.clone()));
+            Some(system)
+        });
         let datums_unread = names_datums && datum_system.is_none();
         let targets = tolerance_targets(
             id,
@@ -1930,6 +1944,17 @@ fn tolerance_modifiers(
         for value in &partial.parameters {
             modifier_values(value, &mut modifiers, ctx)?;
         }
+    }
+    if let Some(word) =
+        named_parameter(record, "MODIFIED_GEOMETRIC_TOLERANCE", 0).and_then(ValueExt::enumeration)
+    {
+        let words = pmi_words::limit_condition(word).unwrap_or(std::slice::from_ref(&word));
+        modifiers.extend(
+            words
+                .iter()
+                .copied()
+                .filter_map(pmi_words::tolerance_modifier),
+        );
     }
     if tolerance_target(record)
         .and_then(|target| exchange.records().get(target))

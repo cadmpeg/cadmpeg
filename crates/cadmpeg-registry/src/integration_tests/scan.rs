@@ -134,7 +134,7 @@ fn scan_registry_pvz_detection_uses_listing_without_expansion() {
 #[cfg(any(feature = "fcstd", feature = "pvz"))]
 fn scan_compressed_listing_without_payload(name: &str, xml: &[u8], format: &str) {
     let source = compressed_listing(name, xml);
-    for source_bytes in [ScanLimits::default().source_bytes, 96] {
+    for source_bytes in [ScanLimits::default().source_bytes, 128] {
         let scan = crate::scan_design(
             View::over_retained(&source),
             ScanLimits {
@@ -170,4 +170,34 @@ fn scan_registry_prefixed_zip_detection_keeps_payload_unexpanded() {
     assert_eq!(scan.format.as_deref(), Some("fcstd"));
     assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
     assert!(scan.census.is_none());
+}
+
+#[test]
+fn a_zip_scan_knows_a_format_by_the_names_of_its_members() {
+    for (compiled, names, format) in [
+        (cfg!(feature = "edrawings"), &["eModel"][..], "edrawings"),
+        (
+            cfg!(feature = "solidcraft"),
+            &["document.json", "container.json"],
+            "solidcraft",
+        ),
+        (cfg!(feature = "step"), &["ISO-10303.p21"], "step"),
+        (cfg!(feature = "usd"), &["layers/root.usdc"], "usd"),
+        (cfg!(feature = "f3d"), &["Breps.BlobParts/a.smbh"], "f3d"),
+        (true, &["document.json"], ""),
+        (true, &["container.json", "readme.txt"], ""),
+    ] {
+        if !compiled {
+            continue;
+        }
+        let members: Vec<(&str, &[u8])> =
+            names.iter().map(|name| (*name, &b"payload"[..])).collect();
+        let source = cadmpeg_test_support::zip_fixture::stored_archive(&members);
+        let expected = (!format.is_empty()).then_some(format);
+        assert_eq!(
+            scan_with_defaults(&source).format.as_deref(),
+            expected,
+            "{names:?}"
+        );
+    }
 }

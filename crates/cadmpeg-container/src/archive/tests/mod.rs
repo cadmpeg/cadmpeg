@@ -6,7 +6,7 @@ use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
 
-use super::{ArchiveSnapshot, EntryRecord, PhysicalSpan, ZipCompression, ZipSpanRole};
+use super::{ArchiveSnapshot, EntryRecord, MemberPath, PhysicalSpan, ZipCompression, ZipSpanRole};
 
 #[test]
 fn indexed_names_preserve_cp437_and_utf8_identity() {
@@ -172,7 +172,9 @@ fn empty_zip_ledger_covers_its_end_record() {
 fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
     let signature = *b"PK\x07\x08";
     let mut bytes = vec![0_u8; 42];
+    bytes[..4].copy_from_slice(&super::records::LocalHeader::SIGNATURE);
     bytes[30..34].copy_from_slice(&signature);
+    let header = super::records::LocalHeader::read(&bytes).expect("local header");
     let entry = EntryRecord {
         name: "empty".to_owned(),
         compression: ZipCompression::Stored,
@@ -193,7 +195,7 @@ fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
         unreadable_range: None,
     };
     assert_eq!(
-        super::parse_data_descriptor(&bytes, &entry, 42)
+        super::parse_data_descriptor(&bytes, &entry, &header, 42)
             .expect("unsigned descriptor matches its central record"),
         42
     );
@@ -201,7 +203,7 @@ fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
     bytes.extend_from_slice(&[0; 4]);
     bytes[34..38].copy_from_slice(&signature);
     assert_eq!(
-        super::parse_data_descriptor(&bytes, &entry, 46)
+        super::parse_data_descriptor(&bytes, &entry, &header, 46)
             .expect("signed descriptor matches its central record"),
         46
     );
@@ -628,6 +630,64 @@ fn snapshot_opens_entries_from_a_nonzero_root_view() {
             );
         }
     }
+}
+
+#[test]
+fn a_member_name_is_a_file_a_folder_or_unsafe() {
+    for name in ["a", "a/b.txt", "C:x", "..a/b..", "a b/\u{6c34}"] {
+        assert_eq!(MemberPath::of(name), MemberPath::File, "{name:?}");
+    }
+    for name in ["a/", "a/b/"] {
+        assert_eq!(MemberPath::of(name), MemberPath::Folder, "{name:?}");
+    }
+    for name in [
+        "", "/", "/a", "a//b", "a//", ".", "./a", "a/.", "..", "../a", "a/../b", "a/..", "a\\b",
+        "a\0b",
+    ] {
+        assert_eq!(MemberPath::of(name), MemberPath::Unsafe, "{name:?}");
+    }
+}
+
+/// The evidence of a member is its stored bytes, and the declaration of a
+/// member whose frame bounds none. Both are at their place in the archive.
+#[test]
+fn the_evidence_of_a_member_is_its_stored_bytes_or_its_declaration() {
+    let mut bytes = b"prefix".to_vec();
+    let start = bytes.len();
+    bytes.extend_from_slice(&zip_fixture::stored_archive(&[
+        ("folder/", b""),
+        ("member", b"payload"),
+    ]));
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+        .expect("outer bytes fit root policy");
+    let nested = root.child(start, bytes.len()).expect("archive child range");
+    let snapshot = ArchiveSnapshot::new(&ctx, nested).expect("nested archive snapshots");
+    let member = snapshot.entry("member").expect("entry exists").clone();
+    assert!(!member.is_folder());
+    assert!(snapshot.entry("folder/").expect("entry exists").is_folder());
+    let stored = member.stored(nested).expect("bounded payload");
+    assert_eq!(stored.window(), b"payload");
+    assert_eq!(
+        member.evidence(nested).expect("evidence").start(),
+        stored.start()
+    );
+
+    let central = snapshot
+        .entry("member")
+        .expect("entry exists")
+        .central_start;
+    let unframed = EntryRecord {
+        data_start: None,
+        ..member
+    };
+    assert!(unframed.stored(nested).is_err());
+    let declaration = unframed.evidence(nested).expect("evidence");
+    assert_eq!(
+        declaration.start(),
+        start + usize::try_from(central).expect("offset")
+    );
+    assert!(declaration.window().starts_with(b"PK\x01\x02"));
 }
 
 #[test]

@@ -8,28 +8,34 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::{
     evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
 };
 use cadmpeg_ir::design::configuration::DesignConfiguration;
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension as Value;
+use cadmpeg_ir::design::edit::{ConfiguredFeature, EditError};
 use cadmpeg_ir::design::expr::{Expression, Node};
-use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureOperation};
+use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::shared::Span;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Sketch as DesignSketch};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOption};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, LoopNesting};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::topology::BodyKind;
@@ -47,6 +53,9 @@ mod tests;
 /// Millimetres to metres.
 const METRES_PER_MILLIMETRE: f64 = 0.001;
 
+/// Why the tree writes nothing that a parameter with no value decides.
+const NO_VALUE: &str = "a parameter it needs has no value";
+
 /// The name of the written configuration of a design that names none.
 const DEFAULT_CONFIGURATION: &str = "Default";
 
@@ -59,40 +68,72 @@ pub(in crate::writer) struct Plan<'a> {
     /// Whether the tree writes a feature whose state the design does not
     /// state, so that the configuration takes the stale mark.
     pub(in crate::writer) stale: bool,
+    /// Each feature of the root scope, in its order.
+    rows: Vec<Row<'a>>,
     losses: Losses<'a>,
+}
+
+/// What became of a feature of the design.
+struct Row<'a> {
+    feature: &'a DesignFeature,
+    /// The name of the feature in the tree, where the tree writes it.
+    name: Option<String>,
+    /// Whether the geometry of the design holds a result of the feature.
+    held: bool,
 }
 
 impl<'a> Plan<'a> {
     /// The plan of the root scope of `ir`.
     pub(in crate::writer) fn of(ir: &'a CadIr) -> Self {
-        let scope = root_scope(ir);
-        let mut plan = Self::empty(ir, scope);
-        let steps = scope.map_or_else(Vec::new, |scope| steps(ir, scope));
+        let Some(scope) = ir.root_scope() else {
+            return Self::empty(ir, None);
+        };
+        let states = match states_in_force(ir, scope) {
+            Ok(states) => states,
+            Err(error) => {
+                return Self::none(
+                    ir,
+                    &format!("its state in the active configuration does not resolve: {error}"),
+                );
+            }
+        };
+        let mut plan = Self::empty(ir, Some(scope));
+        let steps = steps(ir, scope, states);
         let mut sketches = BTreeMap::new();
         for (at, step) in steps.iter().enumerate() {
-            if let Err(reason) = plan.write(ir, &steps, at, &mut sketches) {
-                plan.losses.features.push((&step.feature.id, reason));
-            }
+            let name = match plan.write(ir, &steps, at, &mut sketches) {
+                Ok(name) => Some(name),
+                Err(reason) => {
+                    plan.losses.features.push((&step.feature.id, reason));
+                    None
+                }
+            };
+            plan.rows.push(step.row(ir, name));
         }
         plan
     }
 
     /// The plan that writes no feature, because `reason`.
     pub(in crate::writer) fn none(ir: &'a CadIr, reason: &str) -> Self {
-        let scope = root_scope(ir);
+        let scope = ir.root_scope();
         let mut plan = Self::empty(ir, scope);
-        plan.losses.features.extend(
-            scope
-                .map_or_else(Vec::new, |scope| steps(ir, scope))
-                .iter()
-                .map(|step| (&step.feature.id, reason.to_owned())),
-        );
+        for step in scope.map_or_else(Vec::new, |scope| steps(ir, scope, BTreeMap::new())) {
+            let feature = step.feature;
+            plan.losses.features.push((&feature.id, reason.to_owned()));
+            plan.rows.push(step.row(ir, None));
+        }
         plan
     }
 
-    fn empty(ir: &'a CadIr, scope: Option<&DesignScope>) -> Self {
+    fn empty(ir: &'a CadIr, scope: Option<&'a DesignScope>) -> Self {
         let configuration = scope.and_then(|scope| active_configuration(ir, scope));
         let mut losses = Losses::default();
+        if let Some(scope) = scope {
+            losses.written.insert(scope.definition.as_str());
+            losses
+                .written
+                .extend(scope.roots.iter().map(ContainerId::as_str));
+        }
         if let Some(configuration) = configuration {
             losses.written.insert(configuration.id.as_str());
             if configuration.comment.is_some() {
@@ -113,35 +154,39 @@ impl<'a> Plan<'a> {
             features: Vec::new(),
             configuration: configuration_name(ir),
             stale: false,
+            rows: Vec::new(),
             losses,
         }
     }
 
-    /// Write the feature of `steps[at]`, or say why the tree writes none of
-    /// it. `sketches` holds the written sketches.
+    /// Write the feature of `steps[at]` and return its name in the tree, or
+    /// say why the tree writes none of it. `sketches` holds the written
+    /// sketches.
     fn write(
         &mut self,
         ir: &'a CadIr,
         steps: &[Step<'a>],
         at: usize,
         sketches: &mut BTreeMap<&'a SketchId, WrittenSketch<'a>>,
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
+        let step = &steps[at];
         let Step {
             feature, barred, ..
-        } = &steps[at];
+        } = step;
+        let definition = step.definition();
         if let Some(barred) = barred {
             return Err((*barred).to_owned());
         }
         if feature.unstated.is_some() {
             return Err("it has unread operands".into());
         }
-        if resolve(ir, feature.suppressed.as_ref())?.unwrap_or(false) {
+        if step.suppressed(ir).ok_or(NO_VALUE)? {
             return Err("it is suppressed".into());
         }
         if feature.placement.is_some()
-            || feature.definition.assembly.is_some()
-            || feature.definition.fuzzy_tolerance.is_some()
-            || feature.definition.refine == Some(true)
+            || definition.assembly.is_some()
+            || definition.fuzzy_tolerance.is_some()
+            || definition.refine == Some(true)
         {
             return Err("it states a placement, an assembly context or a result cleanup".into());
         }
@@ -151,7 +196,7 @@ impl<'a> Plan<'a> {
                     .map_err(|_| "the feature count exceeds the identifier space")?,
             )
             .ok_or("the feature count exceeds the identifier space")?;
-        match &feature.definition.operation {
+        let name = match &definition.operation {
             FeatureOperation::Sketch(sketch) => {
                 let sketch = ir
                     .design
@@ -172,15 +217,17 @@ impl<'a> Plan<'a> {
                 );
                 let name = self.losses.name(&feature.id, feature.name.as_deref(), id);
                 self.features.push(Feature::Sketch(super::sketch::Sketch {
-                    name,
+                    name: name.clone(),
                     ..written.sketch
                 }));
+                name
             }
             FeatureOperation::Extrude(extrude) => {
                 let (sketch, state) = extrudable(ir, steps, at, extrude, sketches)?;
                 let depth = depth(ir, extrude)?;
+                let name = self.losses.name(&feature.id, feature.name.as_deref(), id);
                 let extrusion = Extrusion {
-                    name: self.losses.name(&feature.id, feature.name.as_deref(), id),
+                    name: name.clone(),
                     feature_id: id,
                     sketch_id: sketch.feature_id,
                     depth: depth.abs() * METRES_PER_MILLIMETRE,
@@ -189,19 +236,19 @@ impl<'a> Plan<'a> {
                 self.extrusion(ir, feature, extrude, state);
                 self.absorb(sketch);
                 self.features.push(Feature::Extrusion(extrusion));
+                name
             }
             _ => return Err("its operation has no native form here".into()),
-        }
-        let Step { unordered, .. } = steps[at];
+        };
         self.losses.written.insert(feature.id.as_str());
         self.losses.bind_flag(ir, feature.suppressed.as_ref());
-        if unordered {
+        if step.unordered {
             self.losses.field(
                 &feature.id,
                 "its place, which the tree gives and the design does not",
             );
         }
-        Ok(())
+        Ok(name)
     }
 
     /// Charge what the tree does not hold of a written sketch.
@@ -242,7 +289,7 @@ impl<'a> Plan<'a> {
         &mut self,
         ir: &'a CadIr,
         feature: &'a DesignFeature,
-        extrude: &'a Extrude,
+        extrude: &Extrude,
         state: State,
     ) {
         let losses = &mut self.losses;
@@ -274,6 +321,37 @@ impl<'a> Plan<'a> {
         }
     }
 
+    /// What became of each feature of `ir` in a part whose tree holds the
+    /// current bodies as the features `stored`, each the result of every
+    /// feature that the tree does not write.
+    pub(in crate::writer) fn lowering(
+        &self,
+        ir: &CadIr,
+        stored: Vec<NonBlankString>,
+    ) -> Result<LoweringReport, CodecError> {
+        let frozen = self
+            .rows
+            .iter()
+            .filter(|row| row.held && row.name.is_none())
+            .map(|row| row.feature.id.clone())
+            .collect::<Vec<_>>();
+        let cut = frozen
+            .first()
+            .cloned()
+            .filter(|_| !stored.is_empty())
+            .map(|trigger| FreezeCut {
+                targets: stored,
+                trigger,
+                frozen,
+                downstream: Vec::new(),
+            });
+        let rows = self.rows.iter().map(|row| {
+            let targets = row.name.as_deref().map(NonBlankString::new);
+            (row.feature, targets.map(|name| name.into_iter().collect()))
+        });
+        lowering_report(ir, rows, cut)
+    }
+
     /// The losses of the records of `ir` the plan does not write.
     pub(in crate::writer) fn losses(&self, ir: &CadIr) -> Vec<LossNote> {
         self.losses.notes(ir)
@@ -289,20 +367,6 @@ struct WrittenSketch<'a> {
     closed: Option<Arrangement>,
 }
 
-/// The design scope of the root definition: the document's one scope, or the
-/// scope whose definition no occurrence places.
-fn root_scope(ir: &CadIr) -> Option<&DesignScope> {
-    if let [scope] = ir.design.scopes.as_slice() {
-        return Some(scope);
-    }
-    ir.design.scopes.iter().find(|scope| {
-        ir.model
-            .occurrences
-            .iter()
-            .all(|occurrence| occurrence.prototype != scope.definition)
-    })
-}
-
 fn active_configuration<'a>(ir: &'a CadIr, scope: &DesignScope) -> Option<&'a DesignConfiguration> {
     let id = scope.active_configuration.as_ref()?;
     ir.design
@@ -313,7 +377,7 @@ fn active_configuration<'a>(ir: &'a CadIr, scope: &DesignScope) -> Option<&'a De
 
 /// The name of the active configuration of the root scope.
 pub(in crate::writer) fn configuration_name(ir: &CadIr) -> String {
-    root_scope(ir)
+    ir.root_scope()
         .and_then(|scope| active_configuration(ir, scope))
         .and_then(|configuration| configuration.name.as_ref())
         .map_or_else(
@@ -322,133 +386,147 @@ pub(in crate::writer) fn configuration_name(ir: &CadIr) -> String {
         )
 }
 
+/// What holds of each feature of `scope` in its active configuration.
+fn states_in_force(
+    ir: &CadIr,
+    scope: &DesignScope,
+) -> Result<BTreeMap<FeatureId, ConfiguredFeature>, EditError> {
+    match ir.configured_feature_states(&scope.definition, scope.active_configuration.as_ref()) {
+        // A marked scope with nothing in force over its base.
+        Err(EditError::Unstated(_))
+            if scope.active_configuration.is_none() && scope.active_arrangements.is_empty() =>
+        {
+            Ok(BTreeMap::new())
+        }
+        states => states,
+    }
+}
+
 /// A feature at its place in the scope's order.
 struct Step<'a> {
     feature: &'a DesignFeature,
-    /// The ordered container that holds the feature, and the containers about
-    /// it.
+    /// What the active configuration states of the feature.
+    state: ConfiguredFeature,
+    /// The containers about the feature.
     containers: Vec<&'a ContainerId>,
     /// Whether the design states no place for the feature among the others.
     unordered: bool,
     /// Whether the rollback of a container that holds the feature is stated.
     rollback: bool,
-    /// Why the tree writes no feature at this place.
+    /// Whether the feature lies after a stated rollback.
+    rolled_back: bool,
+    /// Why the tree writes no feature at the place.
     barred: Option<&'static str>,
 }
 
-/// The features of `scope`: those of its unordered roots, then those of each
-/// ordered root.
-fn steps<'a>(ir: &'a CadIr, scope: &'a DesignScope) -> Vec<Step<'a>> {
-    struct Walk<'a> {
-        containers: BTreeMap<&'a ContainerId, &'a Container>,
-        features: BTreeMap<&'a FeatureId, &'a DesignFeature>,
-        visited: BTreeSet<&'a ContainerId>,
-        steps: Vec<Step<'a>>,
+impl<'a> Step<'a> {
+    /// The definition of the feature in the active configuration.
+    fn definition(&self) -> &FeatureDefinition {
+        self.state
+            .definition
+            .as_ref()
+            .unwrap_or(&self.feature.definition)
     }
-    #[derive(Clone)]
-    struct Place<'a> {
-        containers: Vec<&'a ContainerId>,
-        unordered: bool,
-        rollback: bool,
-        barred: Option<&'static str>,
-    }
-    impl<'a> Walk<'a> {
-        fn container(&mut self, id: &'a ContainerId, about: &Place<'a>) {
-            let Some(container) = self.containers.get(id).copied() else {
-                return;
-            };
-            if !self.visited.insert(id) {
-                return;
-            }
-            let mut place = about.clone();
-            place.containers.push(id);
-            match container {
-                Container::Ordered {
-                    members,
-                    rollback,
-                    placement,
-                    ..
-                } => {
-                    place.rollback &= rollback.is_some();
-                    if placement.is_some() {
-                        place.barred = Some("its container is placed");
-                    }
-                    for member in members {
-                        if matches!(rollback, Some(Rollback::Before(before)) if before == member) {
-                            place.barred = Some("it lies after the rollback bar");
-                        }
-                        self.member(member, &place);
-                    }
-                }
-                Container::Unordered { members, .. } => {
-                    place.unordered |= members.len() > 1;
-                    for member in members {
-                        self.member(member, &place);
-                    }
-                }
-                Container::Unstated { members, .. } => {
-                    place.barred = Some("the order of its container is not stated");
-                    for member in members {
-                        self.member(member, &place);
-                    }
-                }
-            }
-        }
 
-        fn member(&mut self, member: &'a Member, place: &Place<'a>) {
-            match member {
-                Member::Container(id) => self.container(id, place),
-                Member::Feature(id) => {
-                    if let Some(feature) = self.features.get(id).copied() {
-                        let place = place.clone();
-                        self.steps.push(Step {
-                            feature,
-                            containers: place.containers,
-                            unordered: place.unordered,
-                            rollback: place.rollback,
-                            barred: place.barred,
-                        });
-                    }
-                }
-            }
+    /// Whether the active configuration suppresses the feature: `None` where
+    /// a parameter with no value decides it.
+    fn suppressed(&self, ir: &CadIr) -> Option<bool> {
+        self.state.suppressed.or_else(|| {
+            self.feature
+                .suppressed
+                .as_ref()
+                .map_or(Some(false), |own| ir.dimension_value(own).ok().flatten())
+        })
+    }
+
+    /// What became of the feature, which the tree calls `name`.
+    fn row(&self, ir: &CadIr, name: Option<String>) -> Row<'a> {
+        Row {
+            feature: self.feature,
+            name,
+            held: !self.rolled_back && !self.is_stateless(ir),
         }
     }
-    let mut walk = Walk {
-        containers: ir
-            .design
-            .containers
-            .iter()
-            .map(|container| (container.id(), container))
-            .collect(),
-        features: ir
-            .design
-            .features
-            .iter()
-            .map(|feature| (&feature.id, feature))
-            .collect(),
-        visited: BTreeSet::new(),
-        steps: Vec::new(),
-    };
-    let (ordered, unordered): (Vec<_>, Vec<_>) = scope
-        .roots
-        .iter()
-        .partition(|root| matches!(walk.containers.get(root), Some(Container::Ordered { .. })));
-    for (at, root) in unordered
-        .iter()
-        .map(|root| (1, *root))
-        .chain(ordered.iter().copied().enumerate())
-    {
-        walk.container(
-            root,
-            &Place {
-                containers: Vec::new(),
-                unordered: at > 0,
-                rollback: true,
-                barred: None,
-            },
-        );
+
+    /// Whether the feature changes no body there.
+    fn is_stateless(&self, ir: &CadIr) -> bool {
+        self.suppressed(ir) == Some(true) || self.definition().operation.cannot_change_state()
     }
-    walk.steps
+}
+
+/// The features of `scope`, each with its entry of `states`: those of its
+/// unordered roots, then those of each ordered root.
+fn steps<'a>(
+    ir: &'a CadIr,
+    scope: &'a DesignScope,
+    mut states: BTreeMap<FeatureId, ConfiguredFeature>,
+) -> Vec<Step<'a>> {
+    let features = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| (&feature.id, feature))
+        .collect::<BTreeMap<_, _>>();
+    let timeline = Timelines::new(&ir.design).of(scope);
+    let ordered = |container: &Container| matches!(container, Container::Ordered { .. });
+    let main = timeline
+        .containers
+        .iter()
+        .find(|held| held.parent.is_none() && ordered(held.container))
+        .map(|held| held.container.id());
+    let mut steps = Vec::new();
+    for placed in &timeline.features {
+        let Some(&feature) = features.get(placed.feature) else {
+            continue;
+        };
+        let about = timeline.around(placed).collect::<Vec<_>>();
+        let Some((root, _)) = about.last() else {
+            continue;
+        };
+        steps.push((
+            ordered(root),
+            Step {
+                feature,
+                state: states.remove(&feature.id).unwrap_or(ConfiguredFeature {
+                    suppressed: None,
+                    definition: None,
+                }),
+                containers: about.iter().map(|(container, _)| container.id()).collect(),
+                unordered: main != Some(root.id())
+                    || about.iter().any(|(container, _)| {
+                        matches!(container, Container::Unordered { members, .. } if members.len() > 1)
+                    }),
+                rollback: about.iter().all(|(container, _)| {
+                    !matches!(container, Container::Ordered { rollback: None, .. })
+                }),
+                rolled_back: placed.rolled_back,
+                barred: about
+                    .iter()
+                    .find_map(|(container, member)| bar(container, *member)),
+            },
+        ));
+    }
+    steps.sort_by_key(|(ordered, _)| *ordered);
+    steps.into_iter().map(|(_, step)| step).collect()
+}
+
+/// Why the tree writes no feature in the member `member` of `container`.
+fn bar(container: &Container, member: usize) -> Option<&'static str> {
+    if matches!(container, Container::Unstated { .. }) {
+        Some("the order of its container is not stated")
+    } else if container.built().is_some_and(|built| member >= built.len()) {
+        Some("it lies after the rollback bar")
+    } else if matches!(
+        container,
+        Container::Ordered {
+            placement: Some(_),
+            ..
+        }
+    ) {
+        Some("its container is placed")
+    } else {
+        None
+    }
 }
 
 /// What the design states of the state after an extrusion.
@@ -479,10 +557,9 @@ fn extrudable<'s, 'a>(
     {
         return Err("it does not make a new solid body".into());
     }
-    if extrude.draft.is_some()
-        || extrude.fit.is_some()
-        || extrude.sheet_cut.is_some()
-        || !matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane))
+    if extrude
+        .options()
+        .any(|option| option != ExtrudeOption::Outside)
         || !matches!(
             extrude.loops,
             None | Some(LoopNesting::Alternate | LoopNesting::EveryLevel)
@@ -497,13 +574,13 @@ fn extrudable<'s, 'a>(
     }
     blind(extrude)?;
     let sketch = whole_sketch(ir, extrude, sketches)?;
-    let scope = root_scope(ir).ok_or("the document holds no design scope")?;
-    if let Some(other) = steps.iter().find(|other| {
-        !std::ptr::eq(*other, step)
-            && !ir
-                .is_stateless(&other.feature.id, scope.active_configuration.as_ref())
-                .unwrap_or(false)
-    }) {
+    let scope = ir
+        .root_scope()
+        .ok_or("the document holds no design scope")?;
+    if let Some(other) = steps
+        .iter()
+        .find(|other| !std::ptr::eq(*other, step) && !other.is_stateless(ir))
+    {
         return Err(format!(
             "feature {} also makes the part's body, and the tree writes one extrusion as the \
              whole of it",
@@ -556,27 +633,15 @@ fn whole_sketch<'s, 'a>(
     extrude: &Extrude,
     sketches: &'s BTreeMap<&SketchId, WrittenSketch<'a>>,
 ) -> Result<&'s WrittenSketch<'a>, String> {
-    let Picks::Named(picks) = &extrude.profile.picks else {
+    if !matches!(extrude.profile.picks, Picks::Named(_)) {
         return Err("it names no profile".into());
-    };
+    }
     if !matches!(extrude.profile.at, Anchor::Input) {
         return Err("it picks its profile in another context".into());
     }
-    let sketch = picks
-        .as_slice()
-        .first()
-        .and_then(|picked| match &picked.target {
-            PickTarget::Sketch(sketch)
-            | PickTarget::SketchRegion { sketch, .. }
-            | PickTarget::SketchLoopRegion { sketch, .. } => Some(sketch),
-            PickTarget::SketchEntity(picked) => ir
-                .design
-                .sketch_entities
-                .iter()
-                .find(|entity| &entity.id == picked)
-                .map(|entity| &entity.sketch),
-            _ => None,
-        })
+    let sketch = extrude
+        .profile
+        .sketch(&ir.design.sketch_entities)
         .ok_or("its profile is no sketch")?;
     let written = sketches
         .get(sketch)
@@ -600,14 +665,11 @@ fn whole_sketch<'s, 'a>(
 /// The amount of a one-sided blind span, and whether it lies against the
 /// direction.
 fn blind(extrude: &Extrude) -> Result<(&Value<cadmpeg_ir::scalar::Length>, bool), String> {
-    match &extrude.span {
-        Some(Span::Between { start, end }) => match (start.as_ref(), end.as_ref()) {
-            (Limit::AtOrigin, Limit::Amount(amount)) => Ok((amount, false)),
-            (Limit::Amount(amount), Limit::AtOrigin) => Ok((amount, true)),
-            _ => Err("its span is not blind and one-sided".into()),
-        },
-        _ => Err("its span is not blind and one-sided".into()),
-    }
+    extrude
+        .span
+        .as_ref()
+        .and_then(Span::one_sided)
+        .ok_or_else(|| "its span is not blind and one-sided".into())
 }
 
 /// The signed depth of a blind extrusion, in millimetres.
@@ -626,14 +688,10 @@ fn depth(ir: &CadIr, extrude: &Extrude) -> Result<f64, String> {
 /// normal.
 fn against(ir: &CadIr, extrude: &Extrude) -> Result<bool, String> {
     let (_, against) = blind(extrude)?;
-    let reversed = match &extrude.direction {
-        None => false,
-        Some(ExtrudeDirection::ProfileNormal { reversed }) => {
-            resolve(ir, reversed.as_ref())?.unwrap_or(false)
-        }
-        Some(_) => return Err("it runs along no profile normal".into()),
-    };
-    Ok(against ^ reversed)
+    let reversed = extrude
+        .normal_reversal()
+        .ok_or("it runs along no profile normal")?;
+    Ok(against ^ resolve(ir, Some(&reversed))?.unwrap_or(false))
 }
 
 /// The value of a dimension: `None` for none, a refusal for one with no value.
@@ -645,7 +703,7 @@ fn resolve<T: Clone + serde::de::DeserializeOwned>(
         .map(|dimension| {
             ir.dimension_value(dimension)
                 .map_err(|error| error.to_string())?
-                .ok_or_else(|| "a parameter it needs has no value".to_owned())
+                .ok_or_else(|| NO_VALUE.to_owned())
         })
         .transpose()
 }
@@ -830,7 +888,8 @@ fn is_literal(parameter: &DesignParameter) -> bool {
     }
 }
 
-/// The losses of the design records of `ir` outside `named`, one per arena.
+/// The losses of the design records of `ir` outside `named`, one for each arena
+/// that the tree has a form for.
 fn unwritten_records(ir: &CadIr, named: &BTreeSet<&str>) -> Vec<LossNote> {
     fn ids<'a, T: ArenaRecord>(records: &'a [T], named: &BTreeSet<&str>) -> Vec<&'a str> {
         records
@@ -841,25 +900,14 @@ fn unwritten_records(ir: &CadIr, named: &BTreeSet<&str>) -> Vec<LossNote> {
     }
     let design = &ir.design;
     let mut arenas = vec![
+        ("scope", ids(&design.scopes, named)),
+        ("container", ids(&design.containers, named)),
         ("feature", ids(&design.features, named)),
         ("sketch", ids(&design.sketches, named)),
         ("sketch entity", ids(&design.sketch_entities, named)),
         ("sketch constraint", ids(&design.sketch_constraints, named)),
-        ("spatial sketch", ids(&design.spatial_sketches, named)),
-        (
-            "spatial sketch entity",
-            ids(&design.spatial_sketch_entities, named),
-        ),
-        (
-            "spatial sketch constraint",
-            ids(&design.spatial_sketch_constraints, named),
-        ),
         ("parameter", ids(&design.parameters, named)),
-        ("spreadsheet", ids(&design.spreadsheets, named)),
-        ("sheet-metal rule", ids(&design.sheet_metal_rules, named)),
         ("configuration", ids(&design.configurations, named)),
-        ("arrangement", ids(&design.arrangements, named)),
-        ("evaluation", ids(&design.evaluations, named)),
     ];
     arenas.retain(|(_, ids)| !ids.is_empty());
     arenas

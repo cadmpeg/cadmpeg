@@ -152,6 +152,11 @@ impl<'a> StateLookup<'a> {
         self.names.get(name).copied().flatten()
     }
 
+    /// The index in `history` of the state `id` that it holds once.
+    pub(crate) fn state(&self, history: usize, id: i64) -> Option<usize> {
+        self.histories.get(history)?.state(id)
+    }
+
     pub(crate) fn previous(&self, history: Option<usize>, id: i64) -> Option<i64> {
         let h = match history {
             Some(h) => h,

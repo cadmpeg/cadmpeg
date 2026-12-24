@@ -320,7 +320,8 @@ fn numerical_0922b_pcurve_retains_finite_seed_when_step_overflows() {
             &id,
             &pcurve,
             Point3::new(1e200, 0., 0.),
-            0.
+            0.,
+            COINCIDENCE_TOLERANCE,
         )
         .expect("compute the mapped pcurve closest"),
         Some((1e200, 0.))
@@ -386,6 +387,7 @@ fn the_mapped_pcurve_search_halves_a_step_whose_point_overflows() {
         &parabola,
         target,
         1e152,
+        COINCIDENCE_TOLERANCE,
     )
     .expect("compute the mapped pcurve closest")
     .unwrap();
@@ -477,6 +479,7 @@ fn certified_pcurve_endpoint_does_not_repeat_tangents_or_seed_searches() {
         &pcurve,
         Point3::new(0.0, 0.0, 1.0),
         0.0,
+        COINCIDENCE_TOLERANCE,
     )
     .unwrap()
     .unwrap();

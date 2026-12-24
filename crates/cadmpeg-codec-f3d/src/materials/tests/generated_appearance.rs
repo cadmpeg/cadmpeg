@@ -358,7 +358,7 @@ fn synthetic_rgba_protein_zip(
     appearances: &[(&str, &str, [f64; 4])],
     materials: &[(&str, &str, &str, &str, f64)],
 ) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut records: Vec<Vec<u8>> = Vec::new();
     for (guid, name, rgba) in appearances {
         let mut rec = Vec::new();
@@ -518,7 +518,7 @@ fn synthetic_rgba_f3d(
         &records,
     );
 
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let smbh = crate::test_support::smbh_geometry_fixture::synthetic_two_body_smbh([42, 43]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);

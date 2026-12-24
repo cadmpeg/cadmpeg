@@ -7,9 +7,10 @@
 
 use super::{coordinate, number, rows, Mapping, Report};
 use crate::loss::OnshapeLossCode;
+use cadmpeg_ir::math::period::nearest_turn;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 /// How far an end point of a curve can lie from its solved end point, in metres.
 const SOLVED_END_TOLERANCE_M: f64 = 1e-9;
@@ -227,9 +228,9 @@ fn arc(
     let axis = coordinate(listed, "yDir")?.atan2(coordinate(listed, "xDir")?);
     let angle = |[px, py]: [f64; 2]| sense * ((py - y).atan2(px - x) - axis);
     let before = coordinate(entity, "startParam")?;
-    let first = nearest_turn(angle(start), before);
+    let first = nearest_turn(angle(start), before, TAU);
     let span = coordinate(row, "endParameter")? - coordinate(row, "startParameter")?;
-    let sweep = nearest_turn(angle(end) - first, span);
+    let sweep = nearest_turn(angle(end) - first, span, TAU);
     Ok(Changes {
         entity: vec![("startParam", first), ("endParam", first + sweep)],
         geometry: vec![
@@ -239,11 +240,6 @@ fn arc(
         ],
         ..Changes::default()
     })
-}
-
-/// The angle that equals `angle` up to whole turns and lies nearest `reference`.
-fn nearest_turn(angle: f64, reference: f64) -> f64 {
-    reference + (angle - reference + PI).rem_euclid(TAU) - PI
 }
 
 /// An elliptical arc. The solved sketch states no radii, so the listed radii

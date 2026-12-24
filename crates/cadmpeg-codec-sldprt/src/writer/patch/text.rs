@@ -12,8 +12,8 @@ use cadmpeg_ir::document::Design;
 
 use super::{Patcher, Unwritable};
 use crate::design_v11::parameters::LITERAL_UNITS;
+use crate::equation::{self, quoted};
 use crate::history::literals::{dimension_display, parse_parameter_literal};
-use crate::history::parameters::expression_identifier_tokens;
 
 /// The text of an edited expression, before the value it has is known.
 #[derive(Debug, Clone)]
@@ -118,15 +118,15 @@ impl Patcher<'_> {
             Some(owner) => format!("{name}@{owner}"),
             None => name.as_str().to_owned(),
         };
-        Ok(format!("\"{}\"", name.replace('"', "\"\"")))
+        Ok(quoted(&name))
     }
 }
 
 /// Whether the source text `text` is one name.
 fn is_one_name(text: &str) -> bool {
-    expression_identifier_tokens(text).is_some_and(|tokens| {
-        matches!(tokens.as_slice(), [name] if !name.is_syntax() && name.raw() == text.trim())
-    })
+    equation::names(text).is_some_and(
+        |names| matches!(names.as_slice(), [name] if &text[name.at.clone()] == text.trim()),
+    )
 }
 
 /// The name of the feature that owns `parameter`.

@@ -610,13 +610,9 @@ pub(crate) fn project_with_states(
             ctx.charge_entities(1, "project F3D v11 design scope")?;
             ir.design.scopes.push(DesignScope {
                 active_configuration: scoped_configurations.active.get(&definition).cloned(),
-                definition,
                 roots: projected.roots(),
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
-                current: Vec::new(),
                 unproduced: spans.remove(&prefix).unwrap_or_default().bodies,
-                unstated: None,
+                ..DesignScope::new(definition)
             });
             ir.design.containers.extend(projected.containers);
             ir.design.features.extend(projected.features);
@@ -843,13 +839,10 @@ pub(crate) fn project_with_states(
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),
-            definition: definition.clone(),
             roots: projected.roots(),
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
             current,
             unproduced,
-            unstated: None,
+            ..DesignScope::new(definition.clone())
         });
         let first_container = ir.design.containers.len();
         ir.design.containers.extend(projected.containers);
@@ -1009,16 +1002,18 @@ pub(crate) fn project_with_states(
                 states::project(ctx, token, ir, (records, walk), &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            let mut cleared = state_picks::resolve_with_head_consumed(
+            let mut cleared = state_picks::resolve(
                 ir,
                 records,
-                &root.definition,
-                &state_picks::Inputs {
-                    scope_histories: walk.scope_histories,
-                    body_tails: &body_tails,
-                    bound_move_faces: &bound_move_faces,
+                &state_picks::ScopePickRequest {
+                    scope_definition: &root.definition,
+                    inputs: state_picks::Inputs {
+                        scope_histories: walk.scope_histories,
+                        body_tails: &body_tails,
+                        bound_move_faces: &bound_move_faces,
+                    },
+                    head_consumed: &projection.head_consumed,
                 },
-                &projection.head_consumed,
                 &mut marks,
                 losses,
             )?;
@@ -1367,16 +1362,10 @@ fn unread_scope(
         if index == 0 && first_reason.is_none() {
             continue;
         }
-        let Container::Ordered {
-            members, rollback, ..
-        } = container
-        else {
+        let Container::Ordered { members, .. } = container else {
             continue;
         };
-        let built = rollback
-            .as_ref()
-            .and_then(|rollback| rollback.built(members))
-            .unwrap_or(members);
+        let built = container.built().unwrap_or(members);
         let mut features = built.iter().filter_map(|member| {
             let Member::Feature(feature) = member else {
                 return None;
@@ -1545,14 +1534,8 @@ fn settle_projected_components(
                 .collect(),
         ));
         ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
             roots: projected.roots(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
+            ..DesignScope::new(definition.clone())
         });
         ir.design.features.append(&mut projected.features);
         ir.design.containers.append(&mut projected.containers);
@@ -1769,16 +1752,7 @@ fn project_parameter_only_scopes(
     )?;
     ir.design
         .scopes
-        .extend(scoped.into_iter().map(|definition| DesignScope {
-            active_configuration: None,
-            definition,
-            roots: Vec::new(),
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
-        }));
+        .extend(scoped.into_iter().map(DesignScope::new));
     ir.design.parameters.extend(projected);
     Ok(())
 }
@@ -1884,18 +1858,12 @@ fn restrict_group_spans(
     probe.design.scopes = scopes
         .values()
         .map(|(definition, projected)| DesignScope {
-            definition: definition.clone(),
             roots: projected
                 .containers
                 .iter()
                 .map(|container| container.id().clone())
                 .collect(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
+            ..DesignScope::new(definition.clone())
         })
         .collect();
     for (prefix, (_, projected)) in scopes {

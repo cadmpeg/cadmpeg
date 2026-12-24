@@ -7,7 +7,7 @@
 //! does not read stays unresolved and adds `sheet-metal.base-tab-unread`.
 //! Stored lengths are metres; the design states millimetres.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -20,7 +20,6 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSpec, NormalSide, Relief, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -382,30 +381,6 @@ pub(crate) fn project_rule<'a>(
         ))),
     }
     Ok(())
-}
-
-/// State the design scope that a sheet-metal rule names, when no feature
-/// timeline states it.
-pub(crate) fn complete_scope(ir: &mut CadIr) {
-    let design = &mut ir.design;
-    for rule in &design.sheet_metal_rules {
-        if design
-            .scopes
-            .iter()
-            .all(|scope| scope.definition != rule.scope)
-        {
-            design.scopes.push(DesignScope {
-                definition: rule.scope.clone(),
-                roots: Vec::new(),
-                active_configuration: None,
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
-                current: Vec::new(),
-                unproduced: BTreeSet::new(),
-                unstated: Some(cadmpeg_ir::topology::Unstated::Members),
-            });
-        }
-    }
 }
 
 fn wall(

@@ -8,6 +8,7 @@ use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 
@@ -20,9 +21,9 @@ use crate::history_records::{
 };
 
 use super::{
-    changed_planes, face_cap, face_cap_reading, face_outlines_cover_caps, oriented_loops,
-    oriented_loops_indexed, outlines_agree, polygon_area, sample_regions, trimmed_selection,
-    Agreement, HistoricalTopologyIndex, PlaneFrame, Sampled,
+    changed_planes, face_outlines_cover_caps, oriented_loops, outlines_agree, polygon_area,
+    sample_regions, trimmed_selection, Agreement, Cap, HistoricalTopologyIndex, PlaneFrame,
+    Sampled,
 };
 use crate::design::profile_select::ResolvedProfileSelection;
 use crate::design::profiles::SketchProfileRegion;
@@ -42,6 +43,34 @@ fn xy_frame() -> PlaneFrame {
 
 fn slot(index: usize) -> i64 {
     i64::try_from(index).unwrap()
+}
+
+fn face_cap(
+    frame: &PlaneFrame,
+    topology: &AsmHistoricalTopology,
+    face: i64,
+    tolerance: f64,
+) -> Option<Cap> {
+    super::face_cap(
+        frame,
+        &HistoricalTopologyIndex::new(topology),
+        face,
+        tolerance,
+    )
+}
+
+fn face_cap_reading(
+    frame: &PlaneFrame,
+    topology: &AsmHistoricalTopology,
+    face: i64,
+    tolerance: f64,
+) -> Option<Cap> {
+    super::face_cap_reading(
+        frame,
+        &HistoricalTopologyIndex::new(topology),
+        face,
+        tolerance,
+    )
 }
 
 /// A topology whose cap face has one loop of `edges`, each `(start, end)`
@@ -154,7 +183,7 @@ fn a_loop_that_does_not_close_proves_no_cap() {
 }
 
 #[test]
-fn the_indexed_loops_of_a_face_are_the_loops_its_rows_give() {
+fn a_face_has_loops_only_when_each_of_its_rows_is_the_only_one() {
     let square = || loop_topology(&unit_square_corners(), &[(1, 0), (1, 2), (2, 3), (3, 0)]);
     let open = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 1)]);
     let mut two_points = square();
@@ -178,23 +207,25 @@ fn the_indexed_loops_of_a_face_are_the_loops_its_rows_give() {
         start_vertex: 502,
         end_vertex: 503,
     });
-    for topology in [
-        square(),
+    let edges = |topology: &AsmHistoricalTopology, face| {
+        oriented_loops(&HistoricalTopologyIndex::new(topology), face).map(|loops| {
+            loops
+                .into_iter()
+                .map(|steps| steps.into_iter().map(|(edge, _, _)| edge).collect())
+                .collect::<Vec<Vec<i64>>>()
+        })
+    };
+    assert_eq!(edges(&square(), CAP), Some(vec![vec![400, 401, 402, 403]]));
+    assert_eq!(edges(&square(), CAP + 1), None);
+    for ambiguous in [
         open,
         two_points,
         two_positions,
         two_loop_rows,
         two_edge_rows,
     ] {
-        let index = HistoricalTopologyIndex::new(&topology);
-        for face in [CAP, CAP + 1] {
-            assert_eq!(
-                oriented_loops_indexed(&index, face),
-                oriented_loops(&topology, face)
-            );
-        }
+        assert_eq!(edges(&ambiguous, CAP), None);
     }
-    assert!(oriented_loops(&square(), CAP).is_some());
 }
 
 /// The unit square cap with edge 2, from corner 2 to corner 3, stripped of
@@ -1465,7 +1496,7 @@ fn scan_bands_include_the_seam_and_the_edge_between_groups() {
     for v in [-1.0, -0.0, 0.0, 0.5, 1.0, 2.0] {
         for u in [-1.0, 0.0, 0.5, 1.0, 2.0] {
             let point = Point2::new(u, v);
-            assert_eq!(scan.contains(point), super::point_in_polygon(point, &ring));
+            assert_eq!(scan.contains(point), encloses(ring.iter().copied(), point));
         }
     }
     assert!(scan.contains(Point2::new(0.5, 0.0)));
