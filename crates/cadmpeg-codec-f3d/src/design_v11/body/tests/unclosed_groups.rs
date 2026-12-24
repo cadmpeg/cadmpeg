@@ -6,6 +6,18 @@ use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignSweepConstruction;
 use crate::records::feature::scope::DesignSweepScope;
 
+/// `scope` with the ordered references `records`, where the groups at
+/// `unclosed` do not close.
+pub(in crate::design_v11) fn with_unclosed(
+    scope: DesignParameterScope,
+    records: &[u32],
+    unclosed: &[u32],
+) -> DesignParameterScope {
+    let mut scope = referring(scope, records);
+    scope.unclosed_construction_operand_groups = unclosed.to_vec();
+    scope
+}
+
 #[test]
 fn an_operation_keeps_the_groups_that_close_and_names_the_others_once() {
     for unclosed in [&[][..], &[104, 102, 104]] {

@@ -9,8 +9,9 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, SlopeAngle};
 
+use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
-    entity, group, names, noted_with, picks, reference, scope, with_unclosed, Document, Stated,
+    entity, group, names, noted_with, picks, reference, scope, Document, Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::{

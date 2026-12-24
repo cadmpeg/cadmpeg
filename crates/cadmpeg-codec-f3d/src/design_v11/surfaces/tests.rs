@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
     assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, picks, reference,
-    referring, scope, with_unclosed, work_plane, Document, Stated, SCOPE, STREAM,
+    referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{

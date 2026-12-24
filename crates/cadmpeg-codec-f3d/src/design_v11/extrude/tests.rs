@@ -18,9 +18,10 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::Exactness;
 
 use super::*;
+use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
-    datum, entity, face_operand, group, names, picks, reference, scope, state, with_unclosed,
-    work_plane, Document, Stated, STREAM,
+    datum, entity, face_operand, group, names, picks, reference, scope, state, work_plane,
+    Document, Stated, STREAM,
 };
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::path_features::pipe::BODY_GUID;
