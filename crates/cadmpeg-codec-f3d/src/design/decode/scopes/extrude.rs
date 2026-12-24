@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 mod compact_through_all;
+pub(crate) mod legacy_tail;
 pub(crate) mod place_words;
 pub(crate) mod side_controls;
 pub(crate) mod through_all;
@@ -12,8 +13,8 @@ pub(crate) mod walls;
 use super::legacy_class_397;
 use super::legacy_class_415;
 use super::prologue_fields::{
-    extrude_start_at, flag_byte_at, reference_slots_end, u32_pair_at, unit_normal_at, FieldOffsets,
-    Fields,
+    extrude_start_at, flag_byte_at, member_slots_end, reference_slots_end, u32_pair_at,
+    unit_normal_at, FieldOffsets, Fields,
 };
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
@@ -351,6 +352,9 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     .or_else(|| {
         exact_opaque_distance_extrude_prologue(bytes, start, reference_count_at, reference_members)
     })
+    .map(|prologue| {
+        legacy_tail::with_symmetric_tail(prologue, bytes, reference_count_at, reference_members)
+    })
 }
 
 pub(super) fn extrude_prologue_loss(
@@ -595,19 +599,7 @@ fn exact_compact_shifted_extrude_prologue(
             return None;
         }
         unit_normal_at(bytes, normal_offset)?;
-        let mut cursor = normal_offset.checked_add(24)?;
-        for _ in 0..7 {
-            match bytes.get(cursor)? {
-                0 => cursor = cursor.checked_add(1)?,
-                1 => {
-                    if !reference_members.contains(&marked_record_reference(bytes, cursor)?) {
-                        return None;
-                    }
-                    cursor = cursor.checked_add(11)?;
-                }
-                _ => return None,
-            }
-        }
+        let cursor = member_slots_end(bytes, normal_offset.checked_add(24)?, reference_members)?;
         if cursor.checked_add(
             compact_extrude_extent::REFERENCE_COUNT - compact_extrude_extent::FIRST_SIDE_EXTENT,
         )? != reference_count_at
@@ -2246,6 +2238,14 @@ pub(crate) fn exact_extrude_extent(
     }
 }
 
+/// The offsets of the two side extents after three and after four present
+/// reference slots of the shifted legacy prologue.
+const COMPACT_LANE: (usize, usize) = (106, 110);
+const WIDENED_LANE: (usize, usize) = (
+    offset_lane::FIRST_SIDE_EXTENT,
+    offset_lane::SECOND_SIDE_EXTENT,
+);
+
 fn exact_legacy_shifted_extrude_prologue(
     bytes: &[u8],
     start: usize,
@@ -2378,19 +2378,25 @@ fn exact_legacy_shifted_extrude_prologue(
                 262 if bytes.get(operation_offset.checked_add(extrude_fields::START_SUPPORT)?)
                     == Some(&1) =>
                 {
-                    (
-                        offset_lane::FIRST_SIDE_EXTENT,
-                        offset_lane::SECOND_SIDE_EXTENT,
-                    )
+                    WIDENED_LANE
                 }
-                252 | 262 | 263 | 692 => (106, 110),
-                272 | 276 | 283 => (
-                    offset_lane::FIRST_SIDE_EXTENT,
-                    offset_lane::SECOND_SIDE_EXTENT,
-                ),
+                252 | 262 | 263 | 692 => COMPACT_LANE,
+                272 | 276 | 283 => WIDENED_LANE,
                 294 => (116, 129),
                 _ => return None,
             };
+            // The first-side extent follows the seventh slot, so the slots
+            // select the lane where they read.
+            let slots_end = member_slots_end(
+                bytes,
+                operation_offset.checked_add(extrude_fields::LEN)?,
+                reference_members,
+            )
+            .and_then(|end| end.checked_sub(start)?.checked_sub(field_shift));
+            let (first_offset, second_offset) = [COMPACT_LANE, WIDENED_LANE]
+                .into_iter()
+                .find(|(first, _)| slots_end == Some(*first) && *first != first_offset)
+                .unwrap_or((first_offset, second_offset));
             candidate(
                 start.checked_add(first_offset + field_shift)?,
                 start.checked_add(second_offset + field_shift)?,
@@ -2414,6 +2420,7 @@ fn exact_legacy_shifted_extrude_prologue(
             u64_from_index(side_extent_discriminator_offsets[1]),
         ],
         extent: Some(extent),
+        distance_tail: None,
         direction_face_extend_offsets: [
             u64_from_index(first_extent_offset),
             u64_from_index(second_extent_offset),

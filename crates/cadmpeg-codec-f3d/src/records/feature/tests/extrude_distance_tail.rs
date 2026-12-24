@@ -47,3 +47,35 @@ fn a_measurement_word_must_agree_with_the_extent() {
     ))
     .is_ok());
 }
+
+#[test]
+fn a_legacy_shifted_tail_round_trips_and_needs_a_symmetric_distance() {
+    let stored = |extent: &str, measurement: &str| {
+        serde_json::from_str::<DesignExtrudePrologue>(&format!(
+            r#"{{"layout":"legacy_shifted","operation":"cut","operation_offset":27,"direction_face_extend_values":[3,2],"side_extent_discriminators":[1,0],"side_extent_discriminator_offsets":[106,110],"extent":"{extent}","distance_tail":{{"target_option":0,"target_option_offset":115,"measurement":"{measurement}","measurement_offset":131}},"direction_face_extend_offsets":[31,35],"direction_reversed":false,"direction_reversed_offset":39,"solid_operation":true,"solid_operation_offset":40,"start":"profile_plane","start_offset":41}}"#
+        ))
+    };
+    let prologue = stored("symmetric_distance", "each_side").unwrap();
+    assert_eq!(
+        prologue.distance_tail(),
+        Some(DesignExtrudeDistanceTail {
+            target_option: 0,
+            target_option_offset: 115,
+            measurement: DesignExtrudeMeasurement::EachSide,
+            measurement_offset: 131,
+        })
+    );
+    let again: DesignExtrudePrologue =
+        serde_json::from_str(&json::to_string(&prologue).unwrap()).unwrap();
+    assert_eq!(again, prologue);
+    for (extent, measurement) in [
+        ("symmetric_distance", "sided"),
+        ("one_sided_distance", "sided"),
+        ("one_sided_distance", "each_side"),
+    ] {
+        assert!(
+            stored(extent, measurement).is_err(),
+            "{extent} {measurement}"
+        );
+    }
+}

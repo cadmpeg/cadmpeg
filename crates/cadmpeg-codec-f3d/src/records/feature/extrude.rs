@@ -240,7 +240,11 @@ impl DesignExtrudeTargetWords {
     }
 }
 
-/// Fields after a distance first side in the current reference-aware layout.
+/// The nonzero target option of a distance first side that is not an opaque
+/// word.
+const STATED_TARGET_OPTION: u32 = 1;
+
+/// Fields after a distance first side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignExtrudeDistanceTail {
     /// Target option at first-side offset 9.
@@ -456,6 +460,13 @@ pub(crate) enum DesignExtrudePrologue {
         /// Decoded extent form.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extent: Option<DesignExtrudeExtent>,
+        /// Target option and measurement of a symmetric distance.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance_tail"
+        )]
+        distance_tail: Option<DesignExtrudeDistanceTail>,
         /// Byte offsets parallel to `direction_face_extend_values`.
         #[serde(alias = "extent_discriminator_offsets")]
         direction_face_extend_offsets: [u64; 2],
@@ -610,6 +621,13 @@ enum DesignExtrudePrologueWire {
         /// Decoded extent form.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extent: Option<DesignExtrudeExtent>,
+        /// Target option and measurement of a symmetric distance.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_distance_tail"
+        )]
+        distance_tail: Option<DesignExtrudeDistanceTail>,
         /// Byte offsets parallel to `direction_face_extend_values`.
         #[serde(alias = "extent_discriminator_offsets")]
         direction_face_extend_offsets: [u64; 2],
@@ -626,6 +644,23 @@ enum DesignExtrudePrologueWire {
         /// Byte offset of `start`.
         start_offset: u64,
     },
+}
+
+/// The distance tail of a legacy shifted prologue, which only a symmetric
+/// distance stores.
+fn symmetric_tail(
+    extent: Option<DesignExtrudeExtent>,
+    tail: Option<DesignExtrudeDistanceTail>,
+) -> Result<Option<DesignExtrudeDistanceTail>, String> {
+    let agrees = tail.is_none_or(|tail| {
+        extent == Some(DesignExtrudeExtent::SymmetricDistance)
+            && tail.measurement != DesignExtrudeMeasurement::Sided
+    });
+    if agrees {
+        Ok(tail)
+    } else {
+        Err("an Extrude measurement word disagrees with its extent".into())
+    }
 }
 
 impl TryFrom<DesignExtrudePrologueWire> for DesignExtrudePrologue {
@@ -656,11 +691,11 @@ impl TryFrom<DesignExtrudePrologueWire> for DesignExtrudePrologue {
                 Self::ReferenceAware { reference, operation, operation_offset, direction_face_extend_values, side_extent_discriminators, side_extent_discriminator_offsets, first_side_target_ordinal, distance_tail, opaque_distance_word, extent, direction_face_extend_offsets, direction_reversed, direction_reversed_offset, solid_operation, solid_operation_offset, start, start_offset }
             }
             DesignExtrudePrologueWire::ShiftedReferenceAware { operation, operation_offset, direction_face_extend_values, side_extent_discriminators, side_extent_discriminator_offsets, extent, direction_face_extend_offsets, direction_reversed, direction_reversed_offset, solid_operation, solid_operation_offset, start, start_offset } => Self::ShiftedReferenceAware { operation, operation_offset, direction_face_extend_values, side_extent_discriminators, side_extent_discriminator_offsets, extent, direction_face_extend_offsets, direction_reversed, direction_reversed_offset, solid_operation, solid_operation_offset, start, start_offset },
-            DesignExtrudePrologueWire::LegacyShifted { operation_prefix_marker, operation_prefix_marker_offset, operation, operation_offset, direction_face_extend_values, side_extent_discriminators, side_extent_discriminator_offsets, extent, direction_face_extend_offsets, direction_reversed, direction_reversed_offset, solid_operation, solid_operation_offset, start, start_offset } => Self::LegacyShifted { operation_prefix_marker_offset: match (operation_prefix_marker, operation_prefix_marker_offset) {
+            DesignExtrudePrologueWire::LegacyShifted { operation_prefix_marker, operation_prefix_marker_offset, operation, operation_offset, direction_face_extend_values, side_extent_discriminators, side_extent_discriminator_offsets, extent, distance_tail, direction_face_extend_offsets, direction_reversed, direction_reversed_offset, solid_operation, solid_operation_offset, start, start_offset } => Self::LegacyShifted { operation_prefix_marker_offset: match (operation_prefix_marker, operation_prefix_marker_offset) {
                 (None, None) => None,
                 (Some(1), Some(offset)) => Some(offset),
                 _ => return Err("operation_prefix_marker must be 1 and occur with operation_prefix_marker_offset".into()),
-            }, operation, operation_offset, direction_face_extend_values, side_extent_discriminators, side_extent_discriminator_offsets, extent, direction_face_extend_offsets, direction_reversed, direction_reversed_offset, solid_operation, solid_operation_offset, start, start_offset },
+            }, operation, operation_offset, direction_face_extend_values, side_extent_discriminators, side_extent_discriminator_offsets, extent, distance_tail: symmetric_tail(extent, distance_tail)?, direction_face_extend_offsets, direction_reversed, direction_reversed_offset, solid_operation, solid_operation_offset, start, start_offset },
         })
     }
 }
@@ -763,6 +798,7 @@ impl From<DesignExtrudePrologue> for DesignExtrudePrologueWire {
                 side_extent_discriminators,
                 side_extent_discriminator_offsets,
                 extent,
+                distance_tail,
                 direction_face_extend_offsets,
                 direction_reversed,
                 direction_reversed_offset,
@@ -779,6 +815,7 @@ impl From<DesignExtrudePrologue> for DesignExtrudePrologueWire {
                 side_extent_discriminators,
                 side_extent_discriminator_offsets,
                 extent,
+                distance_tail,
                 direction_face_extend_offsets,
                 direction_reversed,
                 direction_reversed_offset,
@@ -883,10 +920,9 @@ impl DesignExtrudePrologue {
     /// Target option and measurement of a distance first side.
     pub(crate) fn distance_tail(self) -> Option<DesignExtrudeDistanceTail> {
         match self {
-            Self::ReferenceAware { distance_tail, .. } => distance_tail,
-            Self::LegacyDistance { .. }
-            | Self::ShiftedReferenceAware { .. }
-            | Self::LegacyShifted { .. } => None,
+            Self::ReferenceAware { distance_tail, .. }
+            | Self::LegacyShifted { distance_tail, .. } => distance_tail,
+            Self::LegacyDistance { .. } | Self::ShiftedReferenceAware { .. } => None,
         }
     }
 
@@ -896,6 +932,15 @@ impl DesignExtrudePrologue {
                 opaque_distance_word,
                 ..
             } => opaque_distance_word,
+            Self::LegacyShifted {
+                distance_tail: Some(tail),
+                ..
+            } if tail.target_option != STATED_TARGET_OPTION => {
+                Some(DesignExtrudeOpaqueDistanceWord {
+                    value: NonZeroU32::new(tail.target_option)?,
+                    byte_offset: tail.target_option_offset,
+                })
+            }
             _ => None,
         }
     }

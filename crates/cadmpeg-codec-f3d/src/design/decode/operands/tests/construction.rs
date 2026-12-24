@@ -82,6 +82,7 @@ fn legacy_extrude_group_accepts_its_independent_empty_tail_record() {
             side_extent_discriminators: [2, 0],
             side_extent_discriminator_offsets: [116, 268],
             extent: Some(DesignExtrudeExtent::OneSidedToFace),
+            distance_tail: None,
             direction_face_extend_offsets: [31, 35],
             direction_reversed: false,
             direction_reversed_offset: 39,

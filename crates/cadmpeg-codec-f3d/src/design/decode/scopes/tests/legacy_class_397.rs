@@ -77,6 +77,7 @@ fn legacy_class_397_symmetric_extrude_scope_decodes_473_byte_frame() {
             side_extent_discriminators: [1, 1],
             side_extent_discriminator_offsets: [126, 139],
             extent: Some(DesignExtrudeExtent::SymmetricDistance),
+            distance_tail: None,
             direction_face_extend_offsets: [31, 35],
             direction_reversed: false,
             direction_reversed_offset: 39,
