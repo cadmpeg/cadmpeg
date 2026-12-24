@@ -337,6 +337,11 @@ cadmpeg_core::named_optional_field!(
     "chamfer_sets"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_chamfer_specification,
+    super::chamfer_set::DesignChamferSpecification,
+    "chamfer_specification"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_extrude_prologue,
     DesignExtrudePrologue,
     "extrude_prologue"
@@ -893,7 +898,7 @@ impl ScopePayloadCompleteness for crate::records::feature::hole::DesignHoleScope
 
 impl ScopePayloadCompleteness for super::chamfer_set::DesignChamferScope {
     fn is_uninterpreted(&self) -> bool {
-        self.fixed.is_none() && self.sets.is_none()
+        self.fixed.is_none() && self.sets.is_none() && self.specification.is_none()
     }
 }
 
@@ -1873,6 +1878,13 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_chamfer_sets"
     )]
     chamfer_sets: Option<super::chamfer_set::DesignChamferSetList>,
+    /// Specification that the prefix of a Chamfer scope stores in place of a set list.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_chamfer_specification"
+    )]
+    chamfer_specification: Option<super::chamfer_set::DesignChamferSpecification>,
     /// Path-feature construction and Sweep sketch profile.
     #[serde(flatten)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2837,9 +2849,12 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if wire.fillet_sets.is_some() {
             present.push("fillet_sets");
         }
-        // A chamfer scope keeps its fixed lanes beside its set list, so both
-        // fields are one payload family.
-        if wire.fixed_chamfer_parameters.is_some() || wire.chamfer_sets.is_some() {
+        // A chamfer scope keeps its fixed lanes beside its set list or its
+        // specification, so the three fields are one payload family.
+        if wire.fixed_chamfer_parameters.is_some()
+            || wire.chamfer_sets.is_some()
+            || wire.chamfer_specification.is_some()
+        {
             present.push("chamfer");
         }
         if wire.combine_operation.is_some() || wire.combine_named_tail.is_some() {
@@ -2927,6 +2942,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 DesignScopePayload::Chamfer(super::chamfer_set::DesignChamferScope {
                     fixed: wire.fixed_chamfer_parameters.take(),
                     sets: wire.chamfer_sets.take(),
+                    specification: wire.chamfer_specification.take(),
                 })
             }
             DesignFeatureKind::Combine => DesignScopePayload::Combine(DesignCombineScope {
@@ -3288,6 +3304,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.fillet_sets.is_some()
             || wire.fixed_chamfer_parameters.is_some()
             || wire.chamfer_sets.is_some()
+            || wire.chamfer_specification.is_some()
             || wire.combine_operation.is_some()
             || wire.combine_named_tail.is_some()
             || wire.split_face_operation.is_some()
@@ -3713,6 +3730,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             fillet_sets: None,
             fixed_chamfer_parameters: None,
             chamfer_sets: None,
+            chamfer_specification: None,
             path_feature: None,
             combine_operation: None,
             combine_named_tail: None,
@@ -3867,6 +3885,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::Chamfer(value) => {
                 wire.fixed_chamfer_parameters = value.fixed;
                 wire.chamfer_sets = value.sets;
+                wire.chamfer_specification = value.specification;
             }
             DesignScopePayload::Combine(value) => {
                 wire.combine_operation = value.operation;
@@ -4881,6 +4900,15 @@ impl DesignParameterScope {
     pub(crate) fn chamfer_sets(&self) -> Option<&super::chamfer_set::DesignChamferSetList> {
         match &self.payload {
             DesignScopePayload::Chamfer(value) => value.sets.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn chamfer_specification(
+        &self,
+    ) -> Option<&super::chamfer_set::DesignChamferSpecification> {
+        match &self.payload {
+            DesignScopePayload::Chamfer(value) => value.specification.as_ref(),
             _ => None,
         }
     }

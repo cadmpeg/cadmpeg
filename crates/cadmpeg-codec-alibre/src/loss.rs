@@ -98,10 +98,16 @@ pub(crate) enum AlibreLossCode {
     HistoryStreamUnread,
     /// Statements of the `STEP_DATA` stream of a part do not read, and the history goes on without them.
     HistoryRecordUnread,
+    /// Records of the `STEP_DATA` stream refer to instance numbers that no statement that reads states.
+    HistoryReferenceMissing,
     /// The document profile pairs other than `subType`, and the presentation records of the stream, carry no decoded content in the IR.
     HistoryPresentationUnmapped,
     /// A parameter states an equation that the history does not translate, and keeps its value.
     HistoryParameterEquationUnmapped,
+    /// A parameter states an equation beyond a name, or a name divided by a number, that the history reads as ordinary arithmetic, or states two texts of which the first is read.
+    HistoryParameterEquationAssumed,
+    /// A `DOUBLEPARAMETER` holds a unit code other than the ones of a length and a unitless real, and is read as a length.
+    HistoryParameterUnitAssumed,
     /// Sheet-metal settings of the part that the rule does not state or maps only as a native option.
     HistorySheetMetalSettingsUnmapped,
     /// A component file of an assembly is not available beside the assembly.
@@ -198,8 +204,11 @@ impl AlibreLossCode {
             Self::HistoryHolePositionUnresolved => "history.hole-position-unresolved",
             Self::HistoryStreamUnread => "history.stream-unread",
             Self::HistoryRecordUnread => "history.record-unread",
+            Self::HistoryReferenceMissing => "history.reference-missing",
             Self::HistoryPresentationUnmapped => "history.presentation-unmapped",
             Self::HistoryParameterEquationUnmapped => "history.parameter-equation-unmapped",
+            Self::HistoryParameterEquationAssumed => "history.parameter-equation-assumed",
+            Self::HistoryParameterUnitAssumed => "history.parameter-unit-assumed",
             Self::HistorySheetMetalSettingsUnmapped => "history.sheet-metal-settings-unmapped",
             Self::AssemblyMemberUnavailable => "assembly.member-unavailable",
             Self::AssemblyMemberUndecoded => "assembly.member-undecoded",
@@ -268,8 +277,11 @@ impl AlibreLossCode {
             | Self::HistoryHolePositionUnresolved
             | Self::HistoryStreamUnread
             | Self::HistoryRecordUnread
+            | Self::HistoryReferenceMissing
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
+            | Self::HistoryParameterEquationAssumed
+            | Self::HistoryParameterUnitAssumed
             | Self::HistorySheetMetalSettingsUnmapped
             | Self::AssemblyMemberUnavailable
             | Self::AssemblyMemberUndecoded
@@ -344,8 +356,11 @@ impl AlibreLossCode {
             | Self::HistoryHolePositionUnresolved
             | Self::HistoryStreamUnread
             | Self::HistoryRecordUnread
+            | Self::HistoryReferenceMissing
             | Self::HistoryPresentationUnmapped
             | Self::HistoryParameterEquationUnmapped
+            | Self::HistoryParameterEquationAssumed
+            | Self::HistoryParameterUnitAssumed
             | Self::HistorySheetMetalSettingsUnmapped => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyMemberUnavailable
             | Self::AssemblyMemberUndecoded
@@ -435,8 +450,11 @@ mod tests {
                 "history.hole-position-unresolved",
                 "history.stream-unread",
                 "history.record-unread",
+                "history.reference-missing",
                 "history.presentation-unmapped",
                 "history.parameter-equation-unmapped",
+                "history.parameter-equation-assumed",
+                "history.parameter-unit-assumed",
                 "history.sheet-metal-settings-unmapped",
                 "assembly.member-unavailable",
                 "assembly.member-undecoded",

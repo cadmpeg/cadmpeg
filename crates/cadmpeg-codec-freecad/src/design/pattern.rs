@@ -116,7 +116,18 @@ pub(super) enum ReadStage {
 pub(super) enum ReadLayout {
     Single(ReadStage),
     /// A multi-transform.
-    Stages(Vec<ReadStage>),
+    Stages(Vec<ReadMember>),
+}
+
+/// One transformation that a multi-transform lists: an object with its own
+/// properties.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ReadMember {
+    /// The identity that the object's parameters are read under.
+    pub(super) feature: FeatureId,
+    /// The object's name.
+    pub(super) name: String,
+    pub(super) stage: ReadStage,
 }
 
 /// What a pattern repeats, which `TransformMode` selects.
@@ -250,7 +261,11 @@ pub(super) fn read(
             let object = required!(sources.references.objects.get(target));
             let owned = required!(sources.references.properties_by_owner.get(target));
             match required!(read_layout(ctx, &object.type_name, owned, links, sources)?) {
-                ReadLayout::Single(stage) => stages.push(stage),
+                ReadLayout::Single(stage) => stages.push(ReadMember {
+                    feature: super::feature_id(object)?,
+                    name: object.name().clone(),
+                    stage,
+                }),
                 ReadLayout::Stages(_) => return Ok(None),
             }
         }

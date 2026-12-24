@@ -47,11 +47,12 @@ use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
     OriginClassification, OriginEntity,
 };
+use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
-use crate::records::entity_header::SegmentType;
+use crate::records::entity_header::{SegmentType, SegmentTypeData};
 use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, partly_captured_owners,
@@ -1016,6 +1017,21 @@ impl<'a> Read<'a> {
         *self.index.entities.get(&key)?
     }
 
+    /// The one type registration of `record` in the bulk stream entry
+    /// `stream`, where the stream's type table lists it under exactly one type.
+    pub(super) fn sole_type(&self, stream: &str, record: u32) -> Option<&'a SegmentTypeData> {
+        let mut types = self.index.design_types.iter().filter(|design_type| {
+            native_stream(design_type.id()).is_some_and(|scope| {
+                crate::design::decode::meta::meta_scope_matches_bulk(scope, stream)
+            }) && design_type
+                .entities
+                .values()
+                .any(|entity| *entity == u64::from(record))
+        });
+        let design_type = types.next()?;
+        types.next().is_none().then_some(&**design_type)
+    }
+
     /// Whether the operand record of `scope` at `record` is read, as a face, a
     /// body recipe or an entity selection.
     pub(super) fn is_typed(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
@@ -1158,13 +1174,15 @@ impl<'a> Read<'a> {
         // The numbers of a selection that names a design object belong to the
         // Design stream. The history numbers its entities on its own, so an
         // edge with one of these numbers has no relation to the object. One
-        // number that names a sketch curve can be meant as that of an edge.
+        // number of an identity record of no known type that names a sketch
+        // curve can be meant as that of an edge.
         let witness = match &target {
             None => self.witness(scope, record),
             Some(PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_))
                 if self.is_one_number(scope, record) =>
             {
                 self.witness(scope, record)
+                    .filter(|_| !self.identifies_a_design_record(scope, record))
             }
             Some(PickTarget::Native { .. }) => self.face_witness(scope, record),
             Some(_) => None,
@@ -1185,8 +1203,29 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// Whether the type of the identity record of the selection of `scope` at
+    /// `record` makes its number that of a Design record.
+    fn identifies_a_design_record(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        let stream = native_stream(&scope.id)
+            .and_then(|stream| stream.strip_prefix("f3d:"))
+            .and_then(crate::ids::decode_identity_key_component);
+        self.entity(scope, record)
+            .zip(stream)
+            .and_then(|(selection, stream)| {
+                self.sole_type(&stream, selection.identity_record_index())
+            })
+            .is_some_and(|identity| {
+                identity.version == 0
+                    && identity
+                        .type_guid
+                        .as_str()
+                        .eq_ignore_ascii_case(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
+            })
+    }
+
     /// The operands of `scope` whose one number names a design object and an
-    /// entity of the state before the feature.
+    /// entity of the state before the feature, and whose identity record has
+    /// no type that says which of them it is.
     pub(super) fn design_or_body_operands(&self, scope: &'a DesignParameterScope) -> BTreeSet<u32> {
         let members = self.groups(scope).iter().flat_map(|group| group.members());
         let members = members.map(|member| member.value);
@@ -1196,6 +1235,7 @@ impl<'a> Read<'a> {
                 self.is_one_number(scope, *record)
                     && self.target(scope, *record).is_some()
                     && self.witness(scope, *record).is_some()
+                    && !self.identifies_a_design_record(scope, *record)
             })
             .collect()
     }
@@ -2407,6 +2447,20 @@ impl<'a> Read<'a> {
         entities.get(held.ok()?)
     }
 
+    /// What the resolvers show that `scope` selects. A text selection picks its
+    /// text alone, so no other part of the Sketch replaces it.
+    pub(super) fn resolved_profile(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSelectedProfile> {
+        let profile = scope.swept_selection.as_ref()?.profile.as_ref()?;
+        let replaces_text = !matches!(profile, DesignSelectedProfile::Entities(_))
+            && self
+                .profile_operands(scope)
+                .any(|operand| operand.text_record_index.is_some());
+        (!replaces_text).then_some(profile)
+    }
+
     /// The profile of an extrusion or a revolution that its records and the
     /// states of the design show together. A part of a sketch has an exactness
     /// of its own.
@@ -2414,8 +2468,8 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<(OrderedSelection, Option<Exactness>)> {
+        let profile = self.resolved_profile(scope)?;
         let selected = scope.swept_selection.as_ref()?;
-        let profile = selected.profile.as_ref()?;
         let exactness = match profile {
             DesignSelectedProfile::Sketch(_) => None,
             _ if selected.inferred => Some(Exactness::Inferred),
@@ -2711,13 +2765,7 @@ impl<'a> Read<'a> {
     ) -> Option<Selection<O>> {
         let sketch = operand
             .or(group.sketch_profile.as_ref())
-            .filter(|profile| {
-                group
-                    .members()
-                    .iter()
-                    .map(|member| member.value)
-                    .eq([profile.record_index])
-            })
+            .filter(|profile| group.holds_only(profile.record_index))
             .and_then(|profile| self.sketch_profile(scope, profile));
         match sketch {
             Some(selection) => Some(selection),
@@ -2746,6 +2794,77 @@ impl<'a> Read<'a> {
                     .or_else(|| self.group_selection(scope, group))
             }
         }
+    }
+
+    /// The sketch-profile operands that `scope` and its groups hold, and those
+    /// of its source pairs.
+    pub(super) fn profile_operands(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> impl Iterator<Item = &'a DesignSketchProfileOperand> {
+        let grouped = self
+            .groups(scope)
+            .iter()
+            .filter_map(|group| group.sketch_profile.as_ref())
+            .collect::<Vec<_>>();
+        let sources = self.face_sources(scope);
+        scope
+            .sketch_profiles()
+            .chain(grouped)
+            .chain(sources.into_iter().filter_map(|(_, profile)| profile))
+    }
+
+    /// Whether `scope` holds curve selections, or a sketch-profile operand with
+    /// an unread selection record.
+    pub(super) fn selects_part_of_sketch(&self, scope: &'a DesignParameterScope) -> bool {
+        let stream = native_stream(&scope.id);
+        self.profile_operands(scope)
+            .any(|operand| operand.selection_unread)
+            || self
+                .index
+                .records
+                .design_profile_curve_selections
+                .iter()
+                .any(|selection| {
+                    native_stream(&selection.id) == stream
+                        && selection.scope_record_index == scope.record_index
+                })
+    }
+
+    /// The planar Sketch that `profile` of `stream` selects in.
+    pub(super) fn profile_sketch(
+        &self,
+        stream: &str,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<SketchId> {
+        match self.within(stream, profile.entity_id.suffix())? {
+            PickTarget::Native {
+                within: Some(NativeOwner::Sketch(sketch)),
+            } => Some(sketch),
+            _ => None,
+        }
+    }
+
+    /// The Sketch text that the text selection of `profile` names, or why the
+    /// Sketch states no such entity. `None` for another selection.
+    pub(super) fn profile_text(
+        &self,
+        stream: &str,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<Result<PickTarget, &'static str>> {
+        let record = profile.text_record_index?;
+        let mut texts = self.index.records.sketch_texts.iter().filter(|text| {
+            text.record_index == record
+                && native_stream(&text.id) == Some(stream)
+                && u64::from(text.owner_reference) == profile.entity_id.suffix()
+        });
+        let (Some(text), None) = (texts.next(), texts.next()) else {
+            return Some(Err("which is no one read text of the Sketch"));
+        };
+        Some(
+            self.sketch_entity(&text.id)
+                .ok_or("whose stored orientation or style no neutral Sketch entity states"),
+        )
     }
 
     /// A native pick of the Extrude operand `profile`, where it selects a part
@@ -2783,6 +2902,15 @@ impl<'a> Read<'a> {
         let NativeOwner::Sketch(sketch) = &within else {
             return None;
         };
+        if profile.text_record_index.is_some() {
+            let target = match self.profile_text(stream, profile) {
+                Some(Ok(text)) => text,
+                _ => PickTarget::Native {
+                    within: Some(within.clone()),
+                },
+            };
+            return selections::selection(vec![named(target, profile.record_index)]).ok();
+        }
         if profile.region_selection.is_none() {
             let whole = PickTarget::Sketch(sketch.clone());
             return selections::selection(vec![named(whole, profile.record_index)]).ok();
