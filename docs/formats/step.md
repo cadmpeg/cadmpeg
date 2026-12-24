@@ -2081,6 +2081,14 @@ face with no `FACE_OUTER_BOUND` follows the same rule, and a single
 `PLANE`, the region to the left of one bound that runs clockwise about `n` is
 not finite, so that bound set is not a face.
 
+CADIR decision: the frame of a `SPHERICAL_SURFACE` states the parameters of
+the sphere and not its points. The writer places a sphere that one face uses,
+and no construction, on the axis of the circle of the face's first bound, when
+each bound lies on one circle of latitude of some axis through the center, no
+bound has a pcurve, and none of the circles has the sphere's axis. A bound then
+goes round the sphere, and its direction states which side of the circle the
+face covers.
+
 An `ADVANCED_FACE` in an advanced BREP retains the nonempty `FACE.bounds`
 cardinality. A whole spherical face can have a `VERTEX_LOOP` at a pole. A
 whole ring-torus face can have one seam loop: two closed edges meet at one
