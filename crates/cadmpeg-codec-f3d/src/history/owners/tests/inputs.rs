@@ -167,6 +167,7 @@ impl Document {
             reference_type: 10,
             vertex_input: Some(sketch_point()),
             plane: None,
+            edge: None,
         }];
         if let DesignScopePayloadMut::Hole(slot) = self.scope(record).payload_mut() {
             slot.point = Some(hole);
