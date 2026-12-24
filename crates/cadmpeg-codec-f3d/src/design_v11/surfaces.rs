@@ -474,7 +474,7 @@ fn selected_direction(
 }
 
 /// A trim of the bodies of the first group by the members of the second. The
-/// cell table numbers the pieces that it removes.
+/// scope lists the pieces of each region that it removes.
 pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     let groups = source.read.groups(source.scope);
     let (target, tool) = match groups {
@@ -508,7 +508,7 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
         tools,
         extend: None,
     });
-    let kept = removed(&targets, source);
+    let kept = removed(source);
     if kept.is_none() {
         source.unstated("the removed pieces");
     }
@@ -524,32 +524,23 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     }))
 }
 
-/// The cells that the trim removes. A cell of one target is a piece of it.
-fn removed(targets: &SetSelection, source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
-    let table = source.read.trim_cells(source.scope)?;
-    let count = table.trailing_value;
-    let entries = table.cell_entries();
-    if u32::try_from(entries.len()).ok()? >= count {
+/// The pieces that the trim removes. Each is one of the numbered pieces of the
+/// face that its recipe names. A trim removes at least one piece, so an empty
+/// list is unread.
+fn removed(source: &Source<'_>) -> Option<Kept<Dimension<bool>>> {
+    let operation = source.read.trim_cells(source.scope)?;
+    if operation.removed_pieces.is_empty() {
         return None;
     }
-    let target = match &targets.picks {
-        Picks::Named(members) => match members.as_slice() {
-            [target] => target.target.clone(),
-            _ => PickTarget::Native { within: None },
-        },
-        _ => PickTarget::Native { within: None },
-    };
-    let mut pieces = BTreeSet::new();
-    let picks = entries
+    let picks = operation
+        .removed_pieces
         .iter()
-        .map(|entry| {
-            let index = u32::try_from(entry.ordinal)
-                .ok()?
-                .checked_sub(1)
-                .filter(|index| *index < count && pieces.insert(*index))?;
+        .map(|piece| {
+            let index = piece.number.get().checked_sub(1)?;
+            let fragment = Fragment::of(index, piece.partition?.piece_count);
             Some(Picked {
-                domain: Some(PickDomain::Fragment(Fragment::of(index, count))),
-                ..read::named(target.clone(), entry.record_index)
+                domain: Some(PickDomain::Fragment(fragment)),
+                ..read::named(PickTarget::Native { within: None }, piece.record_index)
             })
         })
         .collect::<Option<Vec<_>>>()?;
