@@ -134,6 +134,11 @@ pub(crate) fn bind_sketch_profiles(
             };
             profiles.push(profile);
         }
+        losses.extend(
+            profiles
+                .iter()
+                .filter_map(DesignSketchProfileOperand::member_kind_assumption_loss),
+        );
         let is_extrude = design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude);
         if profiles.iter().any(|profile| profile.sketch_absent) {
             if is_extrude {

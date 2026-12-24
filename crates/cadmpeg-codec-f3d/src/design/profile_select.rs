@@ -7779,6 +7779,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         };
         if let Some(profile) = resolved {
             losses.extend(profile.flags_assumption_loss());
+            losses.extend(profile.member_kind_assumption_loss());
             group.sketch_profile = Some(profile);
         }
     }
@@ -8307,7 +8308,13 @@ pub(crate) fn bind_face_source_profiles(
             items.push((stream, owner, operand));
         }
     }
-    bind_planar_selection_operands(ctx, profile_work, &items, resolution)
+    let mut bound = bind_planar_selection_operands(ctx, profile_work, &items, resolution)?;
+    bound.losses.extend(
+        items
+            .iter()
+            .filter_map(|(_, _, operand)| operand.member_kind_assumption_loss()),
+    );
+    Ok(bound)
 }
 
 /// Bind the planar sketch-profile selections owned by each matching scope (or its
