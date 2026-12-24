@@ -443,11 +443,21 @@ fn split_face_with_a_separate_status_record_reads_the_recipe_of_its_second_recor
         program: vec![0, -1, 4],
     };
     let meta = metadata_for(&fixture);
-    let (operands, _) =
+    let (operands, losses) =
         decode_with_scanned_header(&fixture, &meta, Some(DesignOperandRole::ROLE_0X10), 0);
     let [operand] = operands.as_slice() else {
         panic!("one split face operand");
     };
+    let [loss] = losses.as_slice() else {
+        panic!("one indexed-frame assumption");
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FeatureSplitFaceIndexedOperandAssumed.kind()
+    );
+    assert!(loss
+        .message
+        .contains("does not apply to an operand with a separate status record"));
     assert_eq!(operand.recipe_record_index(), 102);
     assert_eq!(operand.recipe_program, fixture.program);
     assert_eq!(operand.next_record_index, 103);

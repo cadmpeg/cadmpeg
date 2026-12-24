@@ -3,7 +3,9 @@
 
 use crate::design::decode::operands::face_operand_frames::{parse_face_operand, FaceOperandFrame};
 use crate::design::decode::operands::recipe_operands::parse_edge_operand;
-use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
+use crate::design::decode::operands::sketch_profiles::{
+    bind_sketch_profiles, parse_sketch_profile,
+};
 use crate::design::decode::operands::tail_marker::nested_record_delta;
 use crate::design::test_support::{indexed_record_offsets_for_test, with_test_decode_context};
 use crate::records::decal::DesignRecordHeader;
@@ -11,6 +13,7 @@ use crate::records::entity_header::{
     DesignEntityHeader, DesignEntityRegistration, SketchHeaderReferences, DESIGN_MODULE_SKETCH,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::identity::ReferenceRun;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_marked_reference};
@@ -23,14 +26,14 @@ const MEMBER: u32 = 100;
 const MARKER: u32 = 900;
 
 /// The end of a member body, its paired header, and record `N + 1`.
-fn close_member(bytes: &mut Vec<u8>, marker: u32) {
+fn close_member(bytes: &mut Vec<u8>, member: u32, marker: u32) {
     push_marked_reference(bytes, marker);
     bytes.extend_from_slice(&[1, 0, 0]);
-    push_marked_reference(bytes, MEMBER + 1);
+    push_marked_reference(bytes, member + 1);
     bytes.push(0);
     push_marked_reference(bytes, SCOPE);
-    indexed_header(bytes, *b"271", MEMBER);
-    indexed_header(bytes, *b"375", MEMBER + 1);
+    indexed_header(bytes, *b"271", member);
+    indexed_header(bytes, *b"375", member + 1);
 }
 
 /// The marker record and the header that ends it.
@@ -88,7 +91,7 @@ fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record()
     let build = |payload: &[u8]| {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"311", MEMBER);
-        close_member(&mut bytes, MARKER);
+        close_member(&mut bytes, MEMBER, MARKER);
         let own = recipe_record(
             &mut bytes,
             MEMBER + 2,
@@ -174,7 +177,7 @@ fn a_separate_status_record_can_hold_properties_references_and_a_status_word() {
     ] {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"311", MEMBER);
-        close_member(&mut bytes, MARKER);
+        close_member(&mut bytes, MEMBER, MARKER);
         indexed_header(&mut bytes, *b"289", MEMBER + 2);
         marker_record(&mut bytes, &payload);
         let delta =
@@ -187,7 +190,7 @@ fn a_separate_status_record_can_hold_properties_references_and_a_status_word() {
 fn a_face_member_with_a_separate_marker_reads_its_first_recipe_record() {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"311", MEMBER);
-    close_member(&mut bytes, MARKER);
+    close_member(&mut bytes, MEMBER, MARKER);
     let recipes = [2, 3].map(|delta| {
         recipe_record(
             &mut bytes,
@@ -226,48 +229,59 @@ fn a_face_member_with_a_separate_marker_reads_its_first_recipe_record() {
     assert_eq!(operand.next_record_index, MEMBER + 3);
 }
 
-#[test]
-fn a_sketch_profile_with_a_94_byte_tail_reads_its_regions_after_a_separate_marker() {
-    let build = |marker: u32, payload: &[u8]| {
-        let mut bytes = Vec::new();
-        indexed_header(&mut bytes, *b"306", MEMBER);
-        bytes.extend_from_slice(&[0; 10]);
-        push_marked_reference(&mut bytes, MEMBER + 2);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_utf16(&mut bytes, "e72ed0d8-58b4-4b8e-800d-5eaeea9c0c4b");
-        lp_utf16(&mut bytes, "172");
-        let tail_at = bytes.len();
-        for word in [1u32, 0, 1] {
-            bytes.extend_from_slice(&word.to_le_bytes());
+/// What record `N + 2` of a sketch-profile operand holds.
+#[derive(Clone, Copy)]
+enum Selected {
+    /// One region of one entry of the kind.
+    Region(u32),
+    Text,
+}
+
+/// Append a sketch-profile operand of Sketch 172 with a 94-byte tail.
+fn profile_member(bytes: &mut Vec<u8>, member: u32, marker: u32, selected: Selected) {
+    indexed_header(bytes, *b"306", member);
+    bytes.extend_from_slice(&[0; 10]);
+    push_marked_reference(bytes, member + 2);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    lp_utf16(bytes, "e72ed0d8-58b4-4b8e-800d-5eaeea9c0c4b");
+    lp_utf16(bytes, "172");
+    let tail_at = bytes.len();
+    for word in [1u32, 0, 1] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    push_marked_reference(bytes, 500);
+    bytes.extend_from_slice(&0x0000_0041_0000_0000u64.to_le_bytes());
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&5u32.to_le_bytes());
+    bytes.extend_from_slice(&0.0f64.to_le_bytes());
+    bytes.extend_from_slice(&5u32.to_le_bytes());
+    close_member(bytes, member, marker);
+    // Without the two headers that `close_member` appends.
+    assert_eq!(bytes.len() - 22 - tail_at, 94);
+    indexed_header(bytes, *b"449", member + 2);
+    bytes.extend_from_slice(&[0; 10]);
+    match selected {
+        Selected::Region(kind) => {
+            push_marked_reference(bytes, member);
+            for word in [1u32, 1, 1, kind, 81] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0; 12]);
+            for word in [0u32, 1, 1] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[0; 8]);
+            bytes.push(1);
+            bytes.extend_from_slice(&0u32.to_le_bytes());
         }
-        push_marked_reference(&mut bytes, 500);
-        bytes.extend_from_slice(&0x0000_0041_0000_0000u64.to_le_bytes());
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&5u32.to_le_bytes());
-        bytes.extend_from_slice(&0.0f64.to_le_bytes());
-        bytes.extend_from_slice(&5u32.to_le_bytes());
-        close_member(&mut bytes, marker);
-        // Without the two headers that `close_member` appends.
-        assert_eq!(bytes.len() - 22 - tail_at, 94);
-        indexed_header(&mut bytes, *b"449", MEMBER + 2);
-        bytes.extend_from_slice(&[0; 10]);
-        push_marked_reference(&mut bytes, MEMBER);
-        for word in [1u32, 1, 1, 3, 81] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        bytes.extend_from_slice(&[0; 12]);
-        for word in [0u32, 1, 1] {
-            bytes.extend_from_slice(&word.to_le_bytes());
-        }
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.push(1);
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        indexed_header(&mut bytes, *b"283", MEMBER + 2);
-        marker_record(&mut bytes, payload);
-        bytes
-    };
-    let entity = DesignEntityHeader {
-        id: format!("{STREAM}:entity#172"),
+        Selected::Text => bytes.extend_from_slice(&700u64.to_le_bytes()),
+    }
+    indexed_header(bytes, *b"283", member + 2);
+}
+
+fn sketch_entity(stream: &str) -> DesignEntityHeader {
+    DesignEntityHeader {
+        id: format!("{stream}:entity#172"),
         byte_offset: 1000,
         entity_id: "0_172".to_owned().try_into().expect("valid entity ID"),
         class_tag: "269".to_owned().try_into().unwrap(),
@@ -279,22 +293,93 @@ fn a_sketch_profile_with_a_94_byte_tail_reads_its_regions_after_a_separate_marke
                 record_reference_offset: 1010,
                 references: Vec::new(),
             }),
-            crate::records::identity::ReferenceRun::unlocated(Vec::new()),
+            ReferenceRun::unlocated(Vec::new()),
         )
         .expect("valid module registration"),
+    }
+}
+
+#[test]
+fn a_sketch_profile_with_a_94_byte_tail_reads_its_selection_after_a_separate_marker() {
+    let entity = sketch_entity(STREAM);
+    let parse = |marker, payload: &[u8], selected| {
+        let mut bytes = Vec::new();
+        profile_member(&mut bytes, MEMBER, marker, selected);
+        marker_record(&mut bytes, payload);
+        parse_sketch_profile(&bytes, STREAM, 1, &header(), std::slice::from_ref(&entity))
     };
-    let parse = |bytes: &[u8]| {
-        parse_sketch_profile(bytes, STREAM, 1, &header(), std::slice::from_ref(&entity))
-    };
-    let profile = parse(&build(MARKER, &[0; 18])).expect("profile with a separate marker");
+    let profile =
+        parse(MARKER, &[0; 18], Selected::Region(3)).expect("profile with a separate marker");
     assert_eq!(profile.entity_id.suffix(), 172);
     let selection = profile.region_selection.expect("selected region");
     assert_eq!(selection.record_index, MEMBER + 2);
     assert_eq!(selection.regions[0].members[0].curve_primary_id.get(), 81);
 
+    let text = parse(MARKER, &[0; 18], Selected::Text).expect("text selection");
+    assert!(text.region_selection.is_none());
+
+    // A region selection that does not read selects no whole Sketch.
+    assert!(parse(MARKER, &[0; 18], Selected::Region(9)).is_none());
     // The selection index is taken by the marker, or no marker is stored.
-    assert!(parse(&build(MEMBER + 2, &[0; 18])).is_none());
-    assert!(parse(&build(MARKER, &[1; 18])).is_none());
+    assert!(parse(MEMBER + 2, &[0; 18], Selected::Region(3)).is_none());
+    assert!(parse(MARKER, &[1; 18], Selected::Region(3)).is_none());
+}
+
+#[test]
+fn one_unread_region_selection_leaves_the_profile_of_the_extrude_unread() {
+    const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+    let bind = |selections: &[Selected]| {
+        let mut bytes = Vec::new();
+        let mut headers = Vec::new();
+        for (member, selected) in [100u32, 200].into_iter().zip(selections) {
+            headers.push(DesignRecordHeader {
+                id: format!("{STREAM}:design-record-header#{}", bytes.len()),
+                byte_offset: u64_from_index(bytes.len()),
+                class_tag: "306".to_owned().try_into().unwrap(),
+                record_index: member,
+            });
+            profile_member(&mut bytes, member, MARKER, *selected);
+        }
+        marker_record(&mut bytes, &[0; 18]);
+        let mut scope = DesignParameterScope::empty(
+            &format!("{STREAM}:design-parameter-scope#1"),
+            DesignFeatureKind::Extrude,
+            1,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.reference_members = ReferenceRun::unlocated(
+                    headers.iter().map(|header| header.record_index).collect(),
+                );
+                draft.layout_fixture_references();
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let archive = crate::test_support::body_reference_tail_fixture::archive(&bytes, &[]);
+        let mut texts = Vec::new();
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            bind_sketch_profiles(
+                scan,
+                std::slice::from_mut(&mut scope),
+                &headers,
+                &[sketch_entity(STREAM)],
+                &mut texts,
+            )
+            .unwrap()
+        });
+        (
+            scope.extrude_profile().map(|profile| profile.record_index),
+            scope.extrude_native_profiles().map(<[_]>::len),
+            texts.len(),
+        )
+    };
+    assert_eq!(bind(&[Selected::Region(3)]), (Some(100), None, 0));
+    assert_eq!(bind(&[Selected::Text]), (Some(100), None, 1));
+    assert_eq!(bind(&[Selected::Region(9)]), (None, None, 0));
+    let both = [Selected::Region(3), Selected::Region(3)];
+    assert_eq!(bind(&both), (None, Some(2), 0));
+    let one_unread = [Selected::Region(3), Selected::Region(9)];
+    assert_eq!(bind(&one_unread), (None, None, 0));
 }
 
 #[test]
@@ -303,7 +388,7 @@ fn a_curve_member_with_a_separate_status_record_takes_no_later_recipe() {
     let build = |kind: ConstructionRecipeKind, next_index: u32| {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"306", MEMBER);
-        close_member(&mut bytes, MARKER);
+        close_member(&mut bytes, MEMBER, MARKER);
         indexed_header(&mut bytes, *b"449", MEMBER + 2);
         bytes.extend_from_slice(&[0; 10]);
         indexed_header(&mut bytes, *b"304", next_index);

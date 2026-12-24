@@ -130,6 +130,7 @@ pub(crate) fn decode_face_operands(
         scope_index.insert(key, scope);
     }
     let mut split_face_frames = HashMap::new();
+    let mut separate_status_frames = HashSet::new();
     let mut indexed_split_face_streams = HashSet::new();
     for scope in scopes.iter().filter(|scope| {
         matches!(
@@ -170,6 +171,8 @@ pub(crate) fn decode_face_operands(
             });
             if ordinary {
                 split_face_frames.insert((stream, frame.header.record_index), frame);
+            } else {
+                separate_status_frames.insert((stream, frame.header.record_index));
             }
         }
     }
@@ -643,8 +646,13 @@ pub(crate) fn decode_face_operands(
             (scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
                 && !split_face_frames.contains_key(&(stream, record_index)))
             .then(|| {
+                let envelope = if separate_status_frames.contains(&(stream, record_index)) {
+                    "does not apply to an operand with a separate status record"
+                } else {
+                    "is unavailable"
+                };
                 crate::loss::F3dLossCode::FeatureSplitFaceIndexedOperandAssumed.note(format!(
-                    "SplitFace scope {} assumes the indexed headers bound face operand {record_index}; its registered envelope is unavailable.",
+                    "SplitFace scope {} assumes the indexed headers bound face operand {record_index}; its registered envelope {envelope}.",
                     scope.id,
                 ))
             })

@@ -3,7 +3,7 @@
 
 use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::indexed_operand_headers;
-use super::operand_candidates::sketch_profile_text_picks;
+use super::operand_candidates::{sketch_profile_text_picks, sketch_profile_text_target};
 use super::tail_marker::{
     nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,
 };
@@ -96,6 +96,7 @@ pub(crate) fn bind_sketch_profiles(
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut profiles = Vec::new();
+        let mut unread = false;
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
             if scope.emboss_operand_construction().is_some() && ordinal != 1 {
                 continue;
@@ -117,7 +118,15 @@ pub(crate) fn bind_sketch_profiles(
             let Some(profile) = profile else {
                 continue;
             };
+            if lacks_selection(bytes, &profile) {
+                unread = true;
+                break;
+            }
             profiles.push(profile);
+        }
+        // The other operands alone would state a part of the profile.
+        if unread {
+            continue;
         }
         let is_extrude = design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude);
         if profiles.iter().any(|profile| profile.sketch_absent) {
@@ -224,7 +233,27 @@ pub(in crate::design) fn parse_sketch_profile(
         &OnceCell::new(),
         &OnceCell::new(),
     )
+    .filter(|profile| !lacks_selection(bytes, profile))
 }
+
+/// Whether `profile` has a separate status record and a selection record that
+/// holds no readable region or text selection. A profile without a selection
+/// states its whole Sketch, which such a record does not select.
+fn lacks_selection(bytes: &[u8], profile: &DesignSketchProfileOperand) -> bool {
+    profile.region_selection.is_none()
+        && usize::try_from(profile.byte_offset())
+            .ok()
+            .and_then(|start| sketch_profile_selection_delta(bytes, start, profile.record_index))
+            == Some(NESTED_WITHOUT_MARKER)
+        && sketch_profile_text_target(
+            bytes,
+            profile.record_index,
+            profile.paired_byte_offset(),
+            NESTED_WITHOUT_MARKER,
+        )
+        .is_none()
+}
+
 type EntityIndex<'a> = (
     HashMap<(&'a str, u64), Option<&'a str>>,
     HashMap<&'a str, Option<&'a str>>,
