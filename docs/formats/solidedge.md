@@ -161,6 +161,73 @@ little-endian `u32` UTF-16 code-unit count followed by that many UTF-16LE
 code units. The labels list the available styles and do not select the
 document units.
 
+### 2.3 Material
+
+The root stream whose name is the code unit `0x0005` followed by
+`K4teagxwOttdbfkuIaamtae3Ie` holds the material of a part or sheet-metal
+document as an OLE property set (MS-OLEPS). All integers are little-endian.
+The stream starts with a 48-byte header.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u16` byte-order mark `0xFFFE` |
+| 28 | GUID format identifier of the first section |
+| 44 | `u32` offset of the first section in the stream |
+
+The format identifier is `cc024fca-6eb5-11ce-8aa2-08003601e988`.
+The section starts with an 8-byte header: its `u32` byte length and a `u32`
+property count. One 8-byte entry for each property follows: the `u32` property identifier
+and the `u32` offset of its value from the start of the section. A value starts with a `u32`
+type. Type `31` is a text: a `u32` count of UTF-16LE code units, which includes
+the final NUL code unit, and the code units. Type `5` is an `f64`.
+
+| Property | Name in the property dictionary | Type |
+| ---: | --- | --- |
+| 3 | `Material` | text |
+| 20 | `Face Style` | text |
+| 21 | `Fill Style` | text |
+| 22 | `Virtual Style` | text |
+| 24 | `Coef. of Thermal Exp` | `f64` |
+| 25 | `Thermal Conductivity` | `f64` |
+| 26 | `Specific Heat` | `f64` |
+| 27 | `Modulus of Elasticity` | `f64` |
+| 28 | `Poisson's Ratio` | `f64` |
+| 29 | `Yield Stress` | `f64` |
+| 30 | `Ultimate Stress` | `f64` |
+| 31 | `Elongation` | `f64` |
+
+Property 3 is the material name. An empty name selects no material. A document
+can store property 3 only. The dictionary can omit the names of properties 20
+to 31; the identifiers do not change. The property set stores no density.
+
+The density of the part is index 2 of the variable table (§15.1), in kilograms
+per cubic metre. The value `0` states no density. An older document has no
+variable table and states no density.
+
+`PartsLiteData` (§12.2) can store the mass and the volume of the part as named
+variables. A variable record is a `u32` zero word, a `u32` identifier, a `u32`
+name count `n`, a name of `n` UTF-16LE code units without a NUL code unit, a
+`u32` unit type and an `f64` value. The variable `Mass` has the unit type `3`
+and is in kilograms. The variable `Volume` has the unit type `56` and is in
+cubic metres. The mass divided by the volume is the density.
+
+The decoder states the material and the density on each design body of the
+document (§12.1), and on the root product definition when no body has the
+design role. Properties 20 to 31 stay attributes of the material with their
+stored values, and `material.property-untyped` names those that are not empty
+or zero. The units of properties 24 to 31 are open in
+[DR-4420](solidedge-open-items.md#dr-4420-units-of-the-material-properties).
+
+When the document stores one mass and one volume and their quotient differs
+from the density of the variable table by more than one part in 10^6, the
+decoder states the density of the variable table and charges
+`material.density-disagrees`. This reading assumes that the mass and the volume
+are out of date. A named material without a positive density, or a variable
+table that does not read, charges `material.density-unread`. A property set
+that does not read charges `material.record-unread`. A property 20 to 31 that
+does not read, or one that has a value in a document that names no material,
+charges `material.property-unread`.
+
 ## 3. PSM object storage
 
 ### 3.1 Objects, clusters and space maps
@@ -3321,7 +3388,7 @@ record. The indices are:
 
 | Index | Variable |
 | ---: | --- |
-| 2 | density |
+| 2 | density in kilograms per cubic metre (§2.3) |
 | 3 | accuracy |
 | 4 | material thickness |
 | 5 | bend radius |

@@ -50,6 +50,86 @@ source = "spec"
 anchor = "| 12 | `u32` record count `N` | |"
 
 [[record]]
+name = "material_set_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/material.rs"
+section = "2.3"
+anchor = "The stream starts with a 48-byte header."
+size = 48
+
+[[record.field]]
+name = "byte_order"
+offset = 0
+type = "u16"
+value = 0xfffe
+source = "spec"
+anchor = "| 0 | `u16` byte-order mark `0xFFFE` |"
+
+[[record.gap]]
+offset = 2
+size = 26
+note = "Version, system identifier, class identifier and section count of the property-set stream."
+
+[[record.field]]
+name = "format_identifier"
+offset = 28
+type = "bytes[16]"
+value = [0xca, 0x4f, 0x02, 0xcc, 0xb5, 0x6e, 0xce, 0x11, 0x8a, 0xa2, 0x08, 0x00, 0x36, 0x01, 0xe9, 0x88]
+source = "spec"
+anchor = "| 28 | GUID format identifier of the first section |"
+
+[[record.field]]
+name = "section_offset"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "| 44 | `u32` offset of the first section in the stream |"
+
+[[record]]
+name = "material_section_header"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/material.rs"
+section = "2.3"
+anchor = "The section starts with an 8-byte header"
+size = 8
+
+[[record.field]]
+name = "size"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "its `u32` byte length and a `u32`"
+
+[[record.field]]
+name = "count"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "property count"
+
+[[record]]
+name = "material_property_entry"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/material.rs"
+section = "2.3"
+anchor = "8-byte entry for each property follows"
+size = 8
+
+[[record.field]]
+name = "id"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the `u32` property identifier"
+
+[[record.field]]
+name = "value_offset"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the `u32` offset of its value"
+
+[[record]]
 name = "space_map_header"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/psm.rs"

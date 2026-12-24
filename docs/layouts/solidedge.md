@@ -22,6 +22,47 @@ Parsed by:
 | 8 | 4 | `index` | `u32` | little | spec | \| 8 \| `u32` set index \| \| |
 | 12 | 4 | `count` | `u32` | little | spec | \| 12 \| `u32` record count `N` \| \| |
 
+## `material_set_header`
+
+Spec §2.3 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/material.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `byte_order` | `u16` | little | spec | \| 0 \| `u16` byte-order mark `0xFFFE` \| · value `65534` |
+| 28 | 16 | `format_identifier` | `bytes[16]` | little | spec | \| 28 \| GUID format identifier of the first section \| · value `[202, 79, 2, 204, 181, 110, 206, 17, 138, 162, 8, 0, 54, 1, 233, 136]` |
+| 44 | 4 | `section_offset` | `u32` | little | spec | \| 44 \| `u32` offset of the first section in the stream \| |
+
+Unstated regions:
+
+- `2..28` (26 B): Version, system identifier, class identifier and section count of the property-set stream.
+
+## `material_section_header`
+
+Spec §2.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/material.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `size` | `u32` | little | spec | its `u32` byte length and a `u32` |
+| 4 | 4 | `count` | `u32` | little | spec | property count |
+
+## `material_property_entry`
+
+Spec §2.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/material.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `id` | `u32` | little | spec | the `u32` property identifier |
+| 4 | 4 | `value_offset` | `u32` | little | spec | the `u32` offset of its value |
+
 ## `space_map_header`
 
 Spec §3.1 · layout: byte offsets · size: 12 B

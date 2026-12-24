@@ -1417,7 +1417,8 @@ pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
         record[0..4].copy_from_slice(&key.to_le_bytes());
         record[4..8].copy_from_slice(&index.to_le_bytes());
         record[8..12].copy_from_slice(&(1000 + index).to_le_bytes());
-        record[12..14].copy_from_slice(&1_u16.to_le_bytes());
+        let unit: u16 = if index == 2 { 16 } else { 1 };
+        record[12..14].copy_from_slice(&unit.to_le_bytes());
         record[16..24].copy_from_slice(&value.to_le_bytes());
         bytes.extend_from_slice(&record);
     }

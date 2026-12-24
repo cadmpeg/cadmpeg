@@ -559,3 +559,21 @@ with a draft angle. Save an intersection curve between selected faces of two
 surfaces in place of all their faces, and one whose intersection has two
 separate runs. Sweep a protrusion along one run and along part of a run.
 Compare the slots, the proxy records and the construction bodies.
+
+### DR-4420. Units of the material properties
+
+**Question.** In which units does the material property set store the thermal
+and mechanical properties, and which appearance does the face style select?
+
+**Known.** §2.3 gives the identifiers, names and types of the properties.
+Properties 24 to 31 are `f64` values without a unit type. A document can store
+the value zero in all of them for a named material. The decoder keeps the
+values as attributes of the material and charges `material.property-untyped`.
+Property 20 is the name of a face style. The decoder does not bind that name to
+a colour.
+
+**Need.** Save one part with a material whose thermal conductivity, specific
+heat, modulus of elasticity, yield stress, ultimate stress and elongation are
+known in stated units, and copies with one property changed. Save a part whose
+material has a face style with a known colour, and a copy with another face
+style. Compare the property set with the style records.
