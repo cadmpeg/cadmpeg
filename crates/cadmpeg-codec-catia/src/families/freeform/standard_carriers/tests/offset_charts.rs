@@ -111,7 +111,8 @@ fn a_cone_offset_moves_each_point_along_the_normal_of_the_support() {
     let mut cone = Vec::new();
     scalars(&mut cone, &[0.0, 0.0, 0.0]);
     scalars(&mut cone, &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
-    scalars(&mut cone, &[half_angle, 0.0, 0.0, TAU, 2.0, 10.0]);
+    let radial_angle = FRAC_PI_2 - half_angle;
+    scalars(&mut cone, &[radial_angle, 0.0, 0.0, TAU, 2.0, 10.0]);
     scalars(&mut cone, &[angular_scale, 1.0, 0.0, 0.0, TAU]);
     let cone = b2_frame(0x29, 0x05, &cone);
     let (sine, cosine) = half_angle.sin_cos();

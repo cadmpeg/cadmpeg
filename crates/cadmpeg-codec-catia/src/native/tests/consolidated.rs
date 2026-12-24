@@ -1597,15 +1597,15 @@ fn consolidated_cone_deserialization_rejects_combined_frame_and_chart_defects() 
     );
     for (field, value) in [
         ("direction_y", cadmpeg_core::json!([1.0, 0.0, 0.0])),
-        ("axis", cadmpeg_core::json!([0.0, 0.0, -1.0])),
-        ("half_angle", cadmpeg_core::json!(0.0)),
+        ("axis", cadmpeg_core::json!([1.0, 0.0, 0.0])),
+        ("radial_angle", cadmpeg_core::json!(0.0)),
         (
-            "half_angle",
+            "radial_angle",
             cadmpeg_core::json!(std::f64::consts::FRAC_PI_2),
         ),
         ("angular_range", cadmpeg_core::json!([-10.0, -9.0])),
         ("angular_domain", cadmpeg_core::json!([0.0, 1.0])),
-        ("slant_range", cadmpeg_core::json!([-1.0, 1.0])),
+        ("slant_range", cadmpeg_core::json!([-5.0, 1.0])),
     ] {
         let mut invalid = valid.clone();
         invalid[field] = value;
