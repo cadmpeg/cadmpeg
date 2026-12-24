@@ -154,10 +154,10 @@ fn direction_carrier(
         position,
         direction,
         reference_type,
-        frame: decoded.frame(bytes, *version, |record| {
+        frame: decoded.frame(bytes, version, |record| {
             Some((
                 *records.offsets(record).first()?,
-                *types.get(&u64::from(record))?,
+                types.get(u64::from(record))?,
             ))
         }),
         selection: records

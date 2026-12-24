@@ -191,10 +191,10 @@ pub(super) fn direction(
             carrier_record_index: carrier,
             selector_record_index,
             vector,
-            frame: decoded.frame(bytes, *version, |record| {
+            frame: decoded.frame(bytes, version, |record| {
                 Some((
                     *records.offsets(record).first()?,
-                    *types.get(&u64::from(record))?,
+                    types.get(u64::from(record))?,
                 ))
             }),
             selection: records
