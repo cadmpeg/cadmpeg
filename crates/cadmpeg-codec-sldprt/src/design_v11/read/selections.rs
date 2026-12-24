@@ -385,6 +385,31 @@ impl Read<'_> {
             .collect()
     }
 
+    /// The one value, in metres, that the lanes hold for the length dimension
+    /// `name` of `record`.
+    pub(in crate::design_v11) fn stored_length(
+        &self,
+        record: &records::Feature,
+        name: &str,
+    ) -> Option<f64> {
+        let mut values = self.lanes.iter().flat_map(|lane| {
+            let named = |scalar: &&records::FeatureInputScalar| {
+                let mut names = lane.names.iter();
+                names.any(|held| held.id == scalar.name && held.value == name)
+            };
+            let owned = |scalar: &&records::FeatureInputScalar| {
+                scalar.feature_ref.as_deref() == Some(record.id.as_str())
+                    && scalar.archive_class == Some(records::ArchiveParameterClass::Length)
+            };
+            let scalars = lane.scalars.iter().filter(owned).filter(named);
+            scalars.filter_map(|scalar| Some(scalar.value?.get()))
+        });
+        let first = values.next()?;
+        values
+            .all(|value| value.to_bits() == first.to_bits())
+            .then_some(first)
+    }
+
     /// The lane that holds the edge vectors of `record`, and those vectors.
     fn owned_edges(
         &self,

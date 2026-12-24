@@ -2,6 +2,7 @@
 //! The reading of an extrusion whose limit face has lost its witness.
 
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::selection::Members;
 
 use super::*;

@@ -4,8 +4,7 @@
 use super::edge_operands::edge_recipe_terminal_delta;
 use super::entity_selections::parse_entity_selection_frame;
 use super::recipe_structure::{
-    edge_recipe_local_topology_references, edge_recipe_structure_within,
-    surface_patch_recipe_structure, RECIPE_SIDE_SEARCH_WORK,
+    edge_recipe_local_topology_references, edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
 use super::tail_marker::{nested_record, NESTED_AFTER_MARKER};
 use crate::bytes::lp_ascii_filtered_view;
@@ -250,15 +249,11 @@ pub(super) fn parse_edge_operand(
         Ok(structure) => structure,
         Err(error) => return Some(Err(error)),
     };
-    let surface_patch_recipe_structure =
-        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch {
-            surface_patch_recipe_structure(
-                &parsed.recipe_program,
-                crate::records::dimensions::reference_lanes(&parsed.recipe_references).len(),
-            )
-        } else {
-            None
-        };
+    let surface_patch_recipe_structure = super::edge_operands::two_clause_recipe_structure(
+        &scope.kind(),
+        &parsed.recipe_program,
+        &parsed.recipe_references,
+    );
     let local_topology_references = recipe_structure.as_ref().and_then(|structure| {
         edge_recipe_local_topology_references(
             structure,

@@ -116,6 +116,43 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
         ]
     );
 }
+
+/// The archive walk corrects one extrusion class to another, and no other class.
+#[test]
+fn a_walked_extrusion_class_replaces_a_bound_one() {
+    let record = |ordinal: u32, source: &str, class: &str| {
+        let mut record = feature("boss", Some(source), ordinal);
+        record.input_class = Some(class.into());
+        record
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            record(0, "10", "moBossThin_c"),
+            record(1, "11", "moBossThin_c"),
+            record(2, "12", "moBossThin_c"),
+        ],
+    }];
+    let walked = [(10, "moICE_c"), (11, "moRefPlane_c")];
+    let walked = walked.map(|(source, class)| (source, class.to_owned()));
+    let design = DesignClasses {
+        scene: HashMap::new(),
+        walked: HashMap::from(walked),
+        configured: HashMap::new(),
+    };
+    enrich_design_classes(&mut histories, &design);
+    let features = histories[0].features.iter();
+    let bound = features.map(|feature| feature.input_class.as_deref().unwrap());
+    assert_eq!(
+        bound.collect::<Vec<_>>(),
+        ["moICE_c", "moBossThin_c", "moBossThin_c"]
+    );
+}
+
 /// A `Config-N` class of a record's own object goes before the class of a sibling of its type
 /// token, so a sibling that has a class does not keep the streams from being read.
 #[test]

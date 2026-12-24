@@ -336,6 +336,22 @@ fn consecutive_reference_run(prefix: &[u8], at: usize) -> Option<(u32, u32, usiz
     Some((count, first, end))
 }
 
+/// The form word of the standard selector-bearing recipe prefix.
+const STANDARD_PREFIX_FORM: u32 = 3;
+
+/// Whether `prefix` has the standard form and stores one Design reference for
+/// each of its operands.
+pub(crate) fn one_reference_per_operand(
+    prefix: &[u8],
+    references: &[crate::records::dimensions::DesignRecipeReference],
+) -> bool {
+    View::u32_le_at(prefix, 14) == Some(STANDARD_PREFIX_FORM)
+        && crate::records::dimensions::reference_lanes(references).len() == references.len()
+        && references
+            .windows(2)
+            .all(|pair| pair[0].selector_offset != pair[1].selector_offset)
+}
+
 pub(crate) fn decode_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
@@ -360,7 +376,7 @@ pub(crate) fn decode_recipe_references(
     }
     match View::u32_le_at(prefix, 14) {
         Some(2) => decode_paired_recipe_references(prefix, prefix_offset),
-        Some(3) => decode_standard_recipe_references(prefix, prefix_offset),
+        Some(STANDARD_PREFIX_FORM) => decode_standard_recipe_references(prefix, prefix_offset),
         Some(group_count) if group_count >= 4 => usize::try_from(group_count)
             .ok()
             .map_or_else(Vec::new, |group_count| {
