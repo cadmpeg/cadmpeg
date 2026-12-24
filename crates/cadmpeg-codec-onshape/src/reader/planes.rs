@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
+use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use super::history::{History, OffsetPlane, Staged};
@@ -143,10 +146,11 @@ fn helix_plane(
         return Ok(None);
     };
     let frame = sketch::SketchFrame::from_json(&sketch::stored_attachment(&stored)?)?;
-    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    if 1.0 - dot(frame.normal, tangent).abs() > HELIX_TANGENT_TOLERANCE
-        || dot(topology::sub(frame.origin, end), frame.normal).abs() > HELIX_PLANE_TOLERANCE_MM
-    {
+    let square_at_end = point_normal(frame.origin, frame.normal)
+        .zip(point_normal(end, tangent))
+        .and_then(|(plane, end)| parallel::planes(plane, end, HELIX_TANGENT_SINE))
+        .is_some_and(|(_, apart)| apart.abs() <= HELIX_PLANE_TOLERANCE_MM);
+    if !square_at_end {
         return Ok(None);
     }
     Ok(Some(OffsetPlane {
@@ -157,31 +161,36 @@ fn helix_plane(
 }
 
 /// The stored curve of a helix is a fitted spline, so its end tangent differs from the
-/// analytic tangent by the fitting error. The bound is on one minus the absolute cosine.
-const HELIX_TANGENT_TOLERANCE: f64 = 1e-6;
+/// analytic tangent by the fitting error. This is the sine of the angle whose cosine is
+/// `1 - 1e-6`.
+const HELIX_TANGENT_SINE: f64 = 1.414_213_208_819_660_2e-3;
 const HELIX_PLANE_TOLERANCE_MM: f64 = 1e-3;
-const SUPPORT_NORMAL_TOLERANCE: f64 = 1e-9;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const SUPPORT_NORMAL_SINE: f64 = 4.472_135_953_881_546e-5;
 const SUPPORT_OFFSET_TOLERANCE_MM: f64 = 1e-6;
+
+/// The plane through `origin` square to `normal`, or `None` where the normal has no length.
+fn point_normal(origin: [f64; 3], normal: [f64; 3]) -> Option<(Point3, UnitVector3)> {
+    Some((origin.into(), UnitVector3::normalized(normal.into())?))
+}
 
 /// The support frame of an offset plane on a planar face. The stored normal of a sketch on
 /// the offset plane is the support normal when the plane lies at the signed offset along it
 /// from the face. The sketch's stored x axis can be rotated in the plane, so it is only the
 /// assumed in-plane axis of the support.
 fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<Value> {
-    let unproven = || Refusal::form(FACE_ORIENTATION_UNPROVEN);
     let frame = sketch::stored_attachment(stored)?;
     let read = |row: &Value, key: &str| {
         topology::vector(row.get(key).ok_or("an attachment datum is missing")?, 1.0)
     };
     let (origin, normal) = (read(&frame, "origin")?, read(&frame, "normal")?);
     let (face_origin, face_normal) = (read(support, "origin")?, read(support, "normal")?);
-    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    if (dot(normal, face_normal).abs() - 1.0).abs() > SUPPORT_NORMAL_TOLERANCE {
-        return Err(unproven());
-    }
-    let along = dot(topology::sub(origin, face_origin), normal);
-    if (along - distance).abs() > SUPPORT_OFFSET_TOLERANCE_MM {
-        return Err(unproven());
+    let on_face = point_normal(origin, normal)
+        .zip(point_normal(face_origin, face_normal))
+        .and_then(|(plane, face)| parallel::planes(plane, face, SUPPORT_NORMAL_SINE))
+        .is_some_and(|(_, face_at)| (face_at + distance).abs() <= SUPPORT_OFFSET_TOLERANCE_MM);
+    if !on_face {
+        return Err(Refusal::form(FACE_ORIENTATION_UNPROVEN));
     }
     Ok(json!({
         "origin": topology::point(face_origin),

@@ -15,6 +15,7 @@ type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 mod mixed_nodes;
+pub(super) mod own_name;
 
 // resource-cap: MAX_FACE_RECIPE_MATCH_WORK = 4
 pub(super) const MAX_FACE_RECIPE_MATCH_WORK: usize = 1 << 22;
@@ -582,6 +583,17 @@ impl FaceRecipeIndex {
         let mut kept = named.into_iter().filter(|face| any.contains(face));
         let face = kept.next()?;
         kept.next().is_none().then_some(face)
+    }
+
+    /// Whether the nodes of the recipe of `operand` bind the complete boundary,
+    /// or one complete loop, of `face` and of no other face.
+    pub(super) fn binds_face(&self, operand: &DesignFaceOperand, face: i64) -> bool {
+        self.resolve(operand) == Some(face)
+            || self.resolve_every_name(operand) == Some(face)
+            || self.resolve_loop(operand) == Some(face)
+            || self
+                .resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+                .is_ok_and(|bound| bound == Some(face))
     }
 
     pub(super) fn resolve_loop(&self, operand: &DesignFaceOperand) -> Option<i64> {

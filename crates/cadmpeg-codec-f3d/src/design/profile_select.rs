@@ -8,6 +8,7 @@ use crate::design::sketches::{SketchGeometry, SpatialSketchGeometry};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::planar::segment::point_chord_distance;
 
 use crate::container::ContainerScan;
 use crate::design::decode::operands::entity_selections::entity_selection_matches_curve;
@@ -16,10 +17,11 @@ use crate::design::decode::operands::sketch_profiles::{
 };
 use crate::design::geometry::{
     arrangement_region_containing_points, historical_member_points_in_state, point_in_polygon,
-    point_on_sketch_entity, point_segment_distance, profile_loops_are_independent,
-    project_to_sketch, region_containing_points, ProfileGeometryWork,
+    point_on_sketch_curve, profile_loops_are_independent, project_to_sketch,
+    region_containing_points, ProfileGeometryWork,
 };
 use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
+use crate::history_records::states::histories_of_scope;
 use crate::ids::native_stream;
 use crate::records::{
     decal::DesignRecordHeader,
@@ -204,19 +206,6 @@ impl<'a> ExtrudeProfileResolution<'a> {
             profile_work: self.profile_work,
             ctx: self.ctx,
         }
-    }
-}
-
-fn histories_for_scope<'a>(
-    scope_id: &str,
-    scope_histories: &HashMap<String, String>,
-    histories: &'a [crate::history_records::AsmHistory],
-) -> &'a [crate::history_records::AsmHistory] {
-    if scope_histories.contains_key(scope_id) {
-        crate::history_records::states::bound_scope_history(scope_id, scope_histories, histories)
-            .map_or(&[], std::slice::from_ref)
-    } else {
-        histories
     }
 }
 
@@ -515,8 +504,7 @@ fn own_ring_profile(
     resolution: &ExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     let work = resolution.profile_work.with_isolated_flags();
-    let histories =
-        histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
     let scoped = ExtrudeProfileResolution {
         profile_work: &work,
         ..*resolution
@@ -643,11 +631,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 unresolved_profile_group = scope
                     .extrude_native_profiles()
                     .is_some_and(composable_sketch_profiles);
-                let scoped_histories = histories_for_scope(
-                    &scope.id,
-                    resolution.scope_histories,
-                    resolution.histories,
-                );
+                let scoped_histories =
+                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
                 let scoped_resolution = resolution.scoped(scoped_histories);
                 let effective_previous_history_state_id =
                     crate::history_records::states::effective_scope_previous_history_state_id(
@@ -771,13 +756,21 @@ fn bind_one_extrude_profile_selection_indexed(
                             break 'feature_edit;
                         }
                     }
-                    if let Some(selection) = historical_face_profile_selection(
-                        &matching_groups,
-                        members,
-                        effective_previous_history_state_id,
-                        scoped_histories,
-                        &mut curved_face_note,
-                    )? {
+                    let sketch_selected = typed_group.is_some_and(|group| {
+                        selects_sketch_curves(group, curve_resolution.profile_curves)
+                    });
+                    let faces = if sketch_selected {
+                        None
+                    } else {
+                        historical_face_profile_selection(
+                            &matching_groups,
+                            members,
+                            effective_previous_history_state_id,
+                            scoped_histories,
+                            &mut curved_face_note,
+                        )?
+                    };
+                    if let Some(selection) = faces {
                         *profile = ProfileRef::Planar(selection);
                     } else if let Some(states) = scope
                         .history_state_id()
@@ -1288,18 +1281,8 @@ fn bind_one_extrude_profile_selection_indexed(
                                             || selection.has_secondary_identity()
                                     })
                                 }
-                                (
-                                    Some(exp),
-                                    _,
-                                    ProfileRef::Planar(PlanarProfileRef::SketchRegions {
-                                        sketch: cand_sketch,
-                                        regions,
-                                    }),
-                                ) => {
-                                    let cand_slice = regions.as_slice();
-                                    cand_sketch == sketch_id
-                                        && cand_slice.len() == exp.len()
-                                        && exp.iter().all(|region| cand_slice.contains(region))
+                                (Some(explicit), _, merged) => {
+                                    selects_explicit_regions(merged, sketch_id, explicit)
                                 }
                                 _ => false,
                             };
@@ -1552,22 +1535,16 @@ fn bind_one_extrude_profile_selection_indexed(
                     crate::design::profiles::SketchProfileRegion::Trimmed {
                         outer_boundary,
                         hole_boundaries,
-                    } => {
-                        let holes = hole_boundaries
-                            .iter()
-                            .map(|hole| hole.to_vec())
-                            .collect::<Vec<_>>();
-                        resolution
-                            .profile_work
-                            .trimmed_sketch_region(
-                                sketch,
-                                resolution.entities,
-                                outer_boundary,
-                                &holes,
-                                resolution.linear_tolerance,
-                            )
-                            .is_none()
-                    }
+                    } => resolution
+                        .profile_work
+                        .trimmed_sketch_region(
+                            sketch,
+                            resolution.entities,
+                            outer_boundary,
+                            hole_boundaries,
+                            resolution.linear_tolerance,
+                        )
+                        .is_none(),
                     crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
                 })
             }
@@ -1585,11 +1562,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 scope.history_state_id(),
                 cap_regions::after_state_cap_offsets(travel),
             ) {
-                let histories = histories_for_scope(
-                    &scope.id,
-                    resolution.scope_histories,
-                    resolution.histories,
-                );
+                let histories =
+                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
                 let required = scope
                     .extrude_profile()
                     .and_then(|operand| {
@@ -1722,7 +1696,7 @@ fn bind_one_extrude_profile_selection_indexed(
         }
         if to_distance_info.is_none() && is_to_termination {
             let scoped_histories =
-                histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
             let previous =
                 crate::history_records::states::effective_scope_previous_history_state_id(
                     scope,
@@ -2115,6 +2089,21 @@ fn resolve_entity_selection_profile(
     }
 }
 
+/// Whether a member of the profile group `group` is a selection of Sketch
+/// curves. The tracking identities of the Extrude name no face for such a
+/// group.
+fn selects_sketch_curves(
+    group: &DesignConstructionOperandGroup,
+    profile_curves: &[crate::records::topology::entity_selection::DesignProfileCurveSelection],
+) -> bool {
+    let stream = native_stream(&group.id);
+    profile_curves.iter().any(|selection| {
+        selection.scope_record_index == group.scope_record_index
+            && selection.group_record_index == group.record_index
+            && native_stream(&selection.id) == stream
+    })
+}
+
 fn historical_face_profile_selection(
     groups: &[&DesignExtrudeSelectionGroup],
     members: &[DesignExtrudeSelectionMember],
@@ -2427,6 +2416,27 @@ fn compose_same_sketch_profile_group(
 pub(in crate::design) enum ResolvedProfileSelection {
     Loops(Vec<u32>),
     Regions(Vec<crate::design::profiles::SketchProfileRegion>),
+}
+
+/// Whether `merged` selects the regions `explicit` of `sketch`, in any order.
+fn selects_explicit_regions(
+    merged: &crate::design::profiles::ProfileRef,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+    explicit: &[crate::design::profiles::SketchProfileRegion],
+) -> bool {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions {
+        sketch: merged_sketch,
+        regions,
+    }) = merged
+    else {
+        return false;
+    };
+    let regions = regions.as_slice();
+    merged_sketch == sketch
+        && regions.len() == explicit.len()
+        && explicit.iter().all(|region| regions.contains(region))
 }
 
 fn merge_resolved_profile_selections(
@@ -2946,7 +2956,11 @@ pub(in crate::design) fn resolve_historical_faces_to_sketch(
                                     )
                                 );
                                 (is_circle_or_arc || face_verts.len() >= 3)
-                                    && point_on_sketch_entity(p2, e, resolution.linear_tolerance)
+                                    && point_on_sketch_curve(
+                                        p2,
+                                        &e.geometry,
+                                        resolution.linear_tolerance,
+                                    )
                             })
                     });
                     if on_prof {
@@ -3581,7 +3595,7 @@ fn transition_profile_selection_step(
                                 SketchGeometry::Curve(PlanarCurve::Circle { .. })
                             ) && inserted_plane_pts
                                 .iter()
-                                .any(|&p2| point_on_sketch_entity(p2, e, tolerance))
+                                .any(|&p2| point_on_sketch_curve(p2, &e.geometry, tolerance))
                         })
                 });
             if is_matched_circle {
@@ -3657,7 +3671,7 @@ fn transition_profile_selection_step(
                                 SketchGeometry::Curve(PlanarCurve::Circle { .. })
                             ) && proj_pts
                                 .iter()
-                                .filter(|&&p2| point_on_sketch_entity(p2, e, tolerance))
+                                .filter(|&&p2| point_on_sketch_curve(p2, &e.geometry, tolerance))
                                 .count()
                                 >= 2
                         })
@@ -4449,7 +4463,7 @@ fn spatial_polyline_profile_containing_points(
                 point_in_polygon(point, &polygon)
                     || polygon.iter().enumerate().any(|(index, start)| {
                         let end = polygon[(index + 1) % polygon.len()];
-                        point_segment_distance(point, (*start, end)) <= tolerance
+                        point_chord_distance(point, (*start, end)) <= tolerance
                     })
             })
         {
@@ -5278,7 +5292,7 @@ pub(in crate::design) fn selection_containing_points(
         for point in &projected {
             let mut on_boundary = false;
             for &entity in profile_entities.iter().flatten() {
-                if point_on_sketch_entity(*point, entity, tolerance) {
+                if point_on_sketch_curve(*point, &entity.geometry, tolerance) {
                     on_boundary = true;
                     break;
                 }
@@ -5294,7 +5308,7 @@ pub(in crate::design) fn selection_containing_points(
                 matches!(
                     &entity.geometry,
                     SketchGeometry::Curve(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
-                ) && point_on_sketch_entity(p0, entity, tolerance)
+                ) && point_on_sketch_curve(p0, &entity.geometry, tolerance)
             });
             if !on_curve {
                 matches = false;
@@ -5304,8 +5318,8 @@ pub(in crate::design) fn selection_containing_points(
             let p0 = unique_projected[0];
             let p1 = unique_projected[1];
             let on_single_entity = profile_entities.iter().flatten().any(|entity| {
-                let on_both = point_on_sketch_entity(p0, entity, tolerance)
-                    && point_on_sketch_entity(p1, entity, tolerance);
+                let on_both = point_on_sketch_curve(p0, &entity.geometry, tolerance)
+                    && point_on_sketch_curve(p1, &entity.geometry, tolerance);
                 if !on_both {
                     return false;
                 }
@@ -5331,7 +5345,7 @@ pub(in crate::design) fn selection_containing_points(
                     ) {
                         unique_projected
                             .iter()
-                            .any(|&pt| point_on_sketch_entity(pt, entity, tolerance))
+                            .any(|&pt| point_on_sketch_curve(pt, &entity.geometry, tolerance))
                     } else {
                         true
                     }

@@ -1211,6 +1211,45 @@ pub(crate) fn instance_bakes_mesh_subd_and_normals_without_changing_subd_metadat
 }
 
 #[test]
+fn a_mirrored_instance_keeps_each_triangle_on_the_side_of_its_normals() {
+    let archive = ArchiveVersion::V5;
+    let mesh_id = [0x54; 16];
+    let definition_id = [0x65; 16];
+    let mirrored = [
+        [-1.0, 0.0, 0.0, 5.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut scan = scan_with_objects(&[
+        object_record_with_payload(archive, 0x20, MESH_CLASS, &mesh_payload()),
+        object_record_with_payload(
+            archive,
+            0x1000,
+            INSTANCE_REFERENCE_CLASS,
+            &instance_reference_payload(definition_id, mirrored),
+        ),
+    ]);
+    set_identity(&mut scan, 0, mesh_id, "mesh", None, true);
+    set_identity(&mut scan, 1, [0x76; 16], "reference", None, true);
+    install_definitions(
+        &mut scan,
+        vec![static_definition(definition_id, &[mesh_id])],
+    );
+
+    let result = crate::decode::decode_for_test(&scan);
+    let mesh = &result.ir().model.tessellations[0];
+    let vertices = mesh.vertices();
+    let corner = |at| vertices[usize::try_from(at).expect("a vertex index")].get();
+    let [first, second, third] = mesh.triangles()[0].map(corner);
+    let outside = second.vector_from(first).cross(third.vector_from(first));
+    assert_eq!(second.vector_from(first).norm(), 1.0);
+    for normal in mesh.vertex_normals() {
+        assert!(outside.dot(normal.get()) > 0.0);
+    }
+}
+
+#[test]
 fn failed_instance_expansion_retains_inflated_member_mesh_budget() {
     let archive = ArchiveVersion::V5;
     let mesh_id = [0x54; 16];

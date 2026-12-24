@@ -16,8 +16,9 @@ use crate::history_records::fast_map::FastMap;
 use cadmpeg_core::CodecError;
 
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
@@ -65,11 +66,12 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
+use crate::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 mod body_identity;
 mod consumed_slots;
@@ -358,6 +360,7 @@ pub(crate) fn walk_batch_with_base(
             request.inputs.scope_histories,
             request.head_consumed,
         );
+        let copy_sources = body_identity::copy_sources(records, request.head_consumed);
         let needs_sketch_derivation = !(slots.sketch_derivations.is_empty()
             && slots.sketch_derivation_candidates.is_empty()
             && slots.sketch_derivation_entities.is_empty());
@@ -367,6 +370,7 @@ pub(crate) fn walk_batch_with_base(
             tails: &tails,
             identities: &identities,
             identity_creators: &identity_creators,
+            copy_sources: &copy_sources,
             consumed_slots: &consumed_slots,
             prefix: &prefix,
             scope_histories: request.inputs.scope_histories,
@@ -526,6 +530,7 @@ struct ScopeWalkEnv<'a, 'b> {
     tails: &'a TailBodies<'a>,
     identities: &'a body_identity::Bodies,
     identity_creators: &'a body_identity::Creators,
+    copy_sources: &'a body_identity::CopySources<'a>,
     consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
     prefix: &'a str,
     scope_histories: &'a HashMap<String, String>,
@@ -562,6 +567,7 @@ fn walk_feature_in_scope(
         )
         .then_some(env.identities),
         identity_creators: env.identity_creators,
+        copy_sources: env.copy_sources.get(native_ref),
         consumed_slots: env.consumed_slots,
         assumed_consumed: std::cell::RefCell::default(),
         assumed_identity: std::cell::Cell::new(false),
@@ -577,6 +583,8 @@ fn walk_feature_in_scope(
         datum_element: false,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
+        assumed_datum_input: std::cell::Cell::new(false),
+        ranked_datum_input: std::cell::Cell::new(false),
         offset_parent: OffsetParentState::Unchanged,
         linear_tolerance: env.linear_tolerance,
         angular_tolerance: env.angular_tolerance,
@@ -605,6 +613,7 @@ fn walk_feature_in_scope(
             feature.id
         )));
     }
+    walker.note_datum_inputs(losses);
     if walker.unstored > 0 {
         losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
             "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
@@ -631,7 +640,7 @@ fn walk_feature_in_scope(
     }
     if walker.assumed_identity.get() {
         losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-            "feature {}: its stored Design link or body browser node is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
+            "feature {}: its stored Design link, body browser node or source body suffix is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
             feature.id
         )));
     }
@@ -729,6 +738,7 @@ fn resolve_inner(
         scope_histories,
         head_consumed,
     );
+    let copy_sources = body_identity::copy_sources(records, head_consumed);
     let scopes_by_id: FastMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -767,6 +777,7 @@ fn resolve_inner(
             )
             .then_some(&identities),
             identity_creators: &identity_creators,
+            copy_sources: copy_sources.get(native_ref),
             consumed_slots: &consumed_slots,
             assumed_consumed: std::cell::RefCell::default(),
             assumed_identity: std::cell::Cell::new(false),
@@ -782,6 +793,8 @@ fn resolve_inner(
             datum_element: false,
             assumed_datum: std::cell::Cell::new(false),
             assumed_datum_face: std::cell::Cell::new(false),
+            assumed_datum_input: std::cell::Cell::new(false),
+            ranked_datum_input: std::cell::Cell::new(false),
             offset_parent: OffsetParentState::Unchanged,
             linear_tolerance,
             angular_tolerance,
@@ -810,6 +823,7 @@ fn resolve_inner(
                 feature.id
             )));
         }
+        walker.note_datum_inputs(losses);
         if walker.unstored > 0 {
             losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
                 "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
@@ -836,7 +850,7 @@ fn resolve_inner(
         }
         if walker.assumed_identity.get() {
             losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-                "feature {}: its stored Design link or body browser node is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
+                "feature {}: its stored Design link, body browser node or source body suffix is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
                 feature.id
             )));
         }
@@ -1205,7 +1219,7 @@ fn resolve_sketch_derivation_picks(
         let Picks::Named(members) = &mut source.picks else {
             return false;
         };
-        let stored = states.anchored_states(feature_id, &source.at);
+        let stored = states.of_feature(feature_id).anchored(&source.at);
         let mut picks = members.as_slice().to_vec();
         let mut changed = false;
         let mut assumed = false;
@@ -1616,6 +1630,9 @@ type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 
 /// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
+    /// The entity that each datum input names in agreement with the stored
+    /// geometry of its datum.
+    datum_inputs: HashMap<OperandKey<'a>, &'a DesignDatumEntity>,
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     /// Every body operand whose design link and agreeing face clauses name two
@@ -1737,7 +1754,7 @@ impl<'a> OperandSlots<'a> {
         scope_histories: &HashMap<String, String>,
         losses: &mut Vec<LossNote>,
     ) -> Self {
-        let bodies = unique_values(records.design_body_recipe_operands.iter().filter_map(
+        let bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
             |operand| {
                 let stream = native_stream(&operand.id)?;
                 if operand.resolved_body_slot.is_none() && operand.resolved_face_slot.is_none() {
@@ -1763,22 +1780,19 @@ impl<'a> OperandSlots<'a> {
             })
             .collect();
 
-        let component_bodies = unique_values(
-            records
-                .design_body_recipe_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    let body = operand.component_body.as_ref()?;
-                    Some((
-                        (stream, operand.scope_record_index, operand.record_index()),
-                        (body.brep_source.as_str(), body.slot),
-                    ))
-                }),
-        );
+        let component_bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
+            |operand| {
+                let stream = native_stream(&operand.id)?;
+                let body = operand.component_body.as_ref()?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    (body.brep_source.as_str(), body.slot),
+                ))
+            },
+        ));
 
         let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
-            unique_values(records.design_face_operands.iter().filter_map(|operand| {
+            unique_index(records.design_face_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 (!operand.resolved_face_slots.is_empty()).then_some((
                     (stream, operand.scope_record_index, operand.record_index()),
@@ -1942,7 +1956,7 @@ impl<'a> OperandSlots<'a> {
         }
 
         let mut edges = group_edges;
-        for (key, slots) in unique_values(records.design_edge_identity_operands.iter().filter_map(
+        for (key, slots) in unique_index(records.design_edge_identity_operands.iter().filter_map(
             |operand| {
                 let stream = native_stream(&operand.id)?;
                 let slots = match operand.resolved_edge_slot {
@@ -1973,25 +1987,23 @@ impl<'a> OperandSlots<'a> {
                     .push(operand);
             }
         }
-        for (key, slot) in
-            unique_values(records.design_edge_operands.iter().filter_map(|operand| {
-                let stream = native_stream(&operand.id)?;
-                let key = (stream, operand.scope_record_index, operand.record_index());
-                if matches!(
-                    member_unresolved.get(&key).map(|entry| entry.reason),
-                    Some(DesignUnresolvedMemberReason::ConflictingIdentities)
-                ) {
-                    return None;
-                }
-                Some((
-                    key,
-                    (
-                        crate::design::edge_resolve::resolved_edge_operand(operand)?,
-                        crate::design::edge_resolve::side_neighbor_assumed(operand),
-                    ),
-                ))
-            }))
-        {
+        for (key, slot) in unique_index(records.design_edge_operands.iter().filter_map(|operand| {
+            let stream = native_stream(&operand.id)?;
+            let key = (stream, operand.scope_record_index, operand.record_index());
+            if matches!(
+                member_unresolved.get(&key).map(|entry| entry.reason),
+                Some(DesignUnresolvedMemberReason::ConflictingIdentities)
+            ) {
+                return None;
+            }
+            Some((
+                key,
+                (
+                    crate::design::edge_resolve::resolved_edge_operand(operand)?,
+                    crate::design::edge_resolve::side_neighbor_assumed(operand),
+                ),
+            ))
+        })) {
             if let Some((_, true)) = slot {
                 for operand in assumptions.get(&key).into_iter().flatten() {
                     crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
@@ -2008,7 +2020,7 @@ impl<'a> OperandSlots<'a> {
         }
         let mut edge_sources = HashMap::new();
         for (key, source) in
-            unique_values(records.design_edge_operands.iter().filter_map(|operand| {
+            unique_index(records.design_edge_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 let key = (stream, operand.scope_record_index, operand.record_index());
                 if matches!(
@@ -2023,18 +2035,15 @@ impl<'a> OperandSlots<'a> {
         {
             edge_sources.insert(key, source);
         }
-        for (key, slot) in unique_values(
-            records
-                .design_entity_selection_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    Some((
-                        (stream, operand.scope_record_index, operand.record_index()),
-                        operand.resolved_edge_slot?,
-                    ))
-                }),
-        ) {
+        for (key, slot) in unique_index(records.design_entity_selection_operands.iter().filter_map(
+            |operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    operand.resolved_edge_slot?,
+                ))
+            },
+        )) {
             edges
                 .entry(key)
                 .or_insert(slot.map(|slot| (vec![slot], false)));
@@ -2100,7 +2109,7 @@ impl<'a> OperandSlots<'a> {
                 }
             }
         }
-        let vertices = unique_values(vertex_entries);
+        let vertices = unique_index(vertex_entries);
         let vertex_operands = records
             .design_edge_treatment_vertex_operands
             .iter()
@@ -2115,7 +2124,7 @@ impl<'a> OperandSlots<'a> {
             .collect();
 
         let changed_reference_candidates =
-            unique_values(records.design_edge_operands.iter().filter_map(|operand| {
+            unique_index(records.design_edge_operands.iter().filter_map(|operand| {
                 Some((
                     (
                         native_stream(&operand.id)?,
@@ -2127,7 +2136,21 @@ impl<'a> OperandSlots<'a> {
                     )?,
                 ))
             }));
+        let datum_inputs = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| Some((native_stream(&scope.id)?, scope)))
+            .flat_map(|(stream, scope)| {
+                scope.datum_inputs.iter().filter_map(move |input| {
+                    Some((
+                        (stream, scope.record_index, input.record_index),
+                        input.entity.as_ref()?,
+                    ))
+                })
+            })
+            .collect();
         Self {
+            datum_inputs,
             datum_face_candidates,
             bodies,
             disputed_bodies,
@@ -2315,6 +2338,12 @@ impl PosKey {
             Position::After(Member::Feature(id)) => Self::AfterFeature(id.clone()),
             Position::After(Member::Container(id)) => Self::AfterContainer(id.clone()),
         }
+    }
+}
+
+impl From<&Position> for PosKey {
+    fn from(position: &Position) -> Self {
+        Self::of(position)
     }
 }
 
@@ -3031,7 +3060,7 @@ impl<'a> TopoIndex<'a> {
             })?;
         let mut curve = self.inline_curve(topo.curve.as_ref()?.as_str())?;
         if !forward {
-            reverse_inline_curve(&mut curve);
+            curve.reverse_parameterization()?;
         }
         Some(curve)
     }
@@ -3152,11 +3181,11 @@ impl<'a> TopoIndex<'a> {
                 };
             let curve = local_curve
                 .and_then(|curve_id| self.inline_curve(curve_id))
-                .map(|mut c| {
+                .and_then(|mut curve| {
                     if !forward {
-                        reverse_inline_curve(&mut c);
+                        curve.reverse_parameterization()?;
                     }
-                    c
+                    Some(curve)
                 })
                 .or_else(|| self.edge_inline_curve(edge_id, forward));
             if let Some(curve) = curve {
@@ -3230,15 +3259,16 @@ struct ScopeStates<'a> {
     owned_features: FastSet<FeatureId>,
     /// Entering position of each feature in an ordered container of this scope.
     entering: FastMap<FeatureId, PosKey>,
-    /// Rollback position of each ordered container in this scope.
-    rollbacks: FastMap<ContainerId, PosKey>,
+    /// Rollback position of each ordered container of this scope that states
+    /// a rollback, `None` where the rollback names no member.
+    rollbacks: FastMap<ContainerId, Option<PosKey>>,
     /// Ordering of features across the scope's containers.
     order: super::read::FeatureOrder,
     /// Configurations of this scope (`vec![None]` if unconfigured).
     configurations: Vec<Option<ConfigurationId>>,
     active_configuration: Option<ConfigurationId>,
-    /// Precomputed statelessness `(feature, config_index) -> bool`.
-    stateless: FastMap<(FeatureId, usize), bool>,
+    /// Each feature that is stateless in a configuration, by index.
+    stateless: FastSet<(FeatureId, usize)>,
     /// Stored current-state extents keyed by `CurrentState.at`.
     extents: FastMap<PosKey, LiveState>,
     /// Union of all current-state extents + unproduced bodies (for `Anchor::Current`).
@@ -3250,11 +3280,11 @@ struct ScopeStates<'a> {
 struct ScopeMeta {
     owned_features: FastSet<FeatureId>,
     entering: FastMap<FeatureId, PosKey>,
-    rollbacks: FastMap<ContainerId, PosKey>,
+    rollbacks: FastMap<ContainerId, Option<PosKey>>,
     order: super::read::FeatureOrder,
     configurations: Vec<Option<ConfigurationId>>,
     active_configuration: Option<ConfigurationId>,
-    stateless: FastMap<(FeatureId, usize), bool>,
+    stateless: FastSet<(FeatureId, usize)>,
 }
 
 impl ScopeMeta {
@@ -3291,21 +3321,19 @@ impl ScopeMeta {
                     rollback,
                     ..
                 } => {
-                    if let Some(pos) = container_rollback_position(id, members, rollback.as_ref()) {
-                        rollbacks.insert(id.clone(), pos);
+                    if rollback.is_some() {
+                        let at = container.rollback_position().as_ref().map(PosKey::of);
+                        rollbacks.insert(id.clone(), at);
                     }
-                    let mut prev_pos = PosKey::Start(id.clone());
+                    let mut before = PosKey::Start(id.clone());
                     for member in members {
                         match member {
                             Member::Feature(fid) => {
                                 owned_features.insert(fid.clone());
-                                entering.insert(fid.clone(), prev_pos);
-                                prev_pos = PosKey::AfterFeature(fid.clone());
+                                entering.entry(fid.clone()).or_insert(before);
+                                before = PosKey::AfterFeature(fid.clone());
                             }
-                            Member::Container(child) => {
-                                stack.push(child);
-                                prev_pos = PosKey::AfterContainer(child.clone());
-                            }
+                            Member::Container(child) => stack.push(child),
                         }
                     }
                 }
@@ -3339,11 +3367,11 @@ impl ScopeMeta {
         };
         let active_configuration = scope.active_configuration.clone();
 
-        let mut stateless = FastMap::default();
+        let mut stateless = FastSet::default();
         for fid in &owned_features {
             for (cidx, config) in scope_configs.iter().enumerate() {
                 if ir.is_stateless(fid, config.as_ref()) == Ok(true) {
-                    stateless.insert((fid.clone(), cidx), true);
+                    stateless.insert((fid.clone(), cidx));
                 }
             }
         }
@@ -3538,95 +3566,11 @@ impl<'a> ScopeStates<'a> {
         self.order.precedes(target, holder)
     }
 
-    fn rollback_position(&self, mut pos: PosKey) -> PosKey {
-        for _ in 0..=self.rollbacks.len() {
-            let PosKey::AfterContainer(ref cid) = pos else {
-                return pos;
-            };
-            let Some(at) = self.rollbacks.get(cid) else {
-                return pos;
-            };
-            if *at == pos {
-                return pos;
-            }
-            pos = at.clone();
+    fn of_feature<'s>(&'s self, feature: &'s FeatureId) -> FeatureStates<'s, 'a> {
+        FeatureStates {
+            states: self,
+            feature,
         }
-        pos
-    }
-
-    fn effective_position(&self, mut pos: PosKey, config_index: usize) -> PosKey {
-        for _ in 0..=self.owned_features.len() {
-            pos = self.rollback_position(pos);
-            let PosKey::AfterFeature(ref fid) = pos else {
-                return pos;
-            };
-            if !self
-                .stateless
-                .get(&(fid.clone(), config_index))
-                .copied()
-                .unwrap_or(false)
-            {
-                return pos;
-            }
-            let Some(entering) = self.entering.get(fid) else {
-                return pos;
-            };
-            pos = entering.clone();
-        }
-        pos
-    }
-
-    /// Whether `anchor` of a selection of `feature` names a state of the scope
-    /// that the document does not store where `anchored_states` finds none,
-    /// matching `cadmpeg-ir`'s `names_unstored_state` rule (§5.8).
-    fn names_unstored(&self, feature: &FeatureId, anchor: &Anchor) -> bool {
-        match anchor {
-            Anchor::Native(_) => false,
-            Anchor::Current => self.current_union.is_none(),
-            Anchor::Pinned(_) => true,
-            Anchor::Input => self.entering.contains_key(feature),
-        }
-    }
-
-    /// All stored states at `anchor` for `feature`, matching `cadmpeg-ir`'s
-    /// `anchored_states` rule (§5.4, §5.8).
-    fn anchored_states(&self, feature: &FeatureId, anchor: &Anchor) -> Vec<&LiveState> {
-        let raw_position = match anchor {
-            Anchor::Current => return self.current_union.as_ref().into_iter().collect(),
-            Anchor::Native(_) => return Vec::new(),
-            Anchor::Pinned(position) => PosKey::of(position),
-            Anchor::Input => match self.entering.get(feature) {
-                Some(pos) => pos.clone(),
-                None => return Vec::new(),
-            },
-        };
-        let position = self.rollback_position(raw_position);
-        if let Some(extent) = self.extents.get(&position) {
-            return vec![extent];
-        }
-        let mut stored = Vec::new();
-        let mut seen_extent = false;
-        for (cidx, config) in self.configurations.iter().enumerate() {
-            let effective = self.effective_position(position.clone(), cidx);
-            if *config == self.active_configuration {
-                let matched_extent = self.extents.get(&effective).or_else(|| {
-                    self.extents.iter().find_map(|(at, live)| {
-                        (self.effective_position(at.clone(), cidx) == effective).then_some(live)
-                    })
-                });
-                if let Some(extent) = matched_extent {
-                    if !seen_extent {
-                        seen_extent = true;
-                        stored.push(extent);
-                    }
-                    continue;
-                }
-            }
-            if let Some(evals) = self.evaluations.get(&(effective, config.clone())) {
-                stored.extend(evals.iter());
-            }
-        }
-        stored
     }
 
     /// The number of distinct entities of `kind` at `slot` in the states `stored`.
@@ -3840,29 +3784,79 @@ fn clear_members<O: MemberOrder>(members: &mut Members<Picked, O>) -> usize {
     }
 }
 
-fn container_rollback_position(
-    id: &ContainerId,
-    members: &[Member],
-    rollback: Option<&Rollback>,
-) -> Option<PosKey> {
-    let prefix = match rollback {
-        None => return None,
-        Some(Rollback::End) => members,
-        Some(Rollback::Before(marker)) => {
-            let at = members.iter().position(|member| member == marker)?;
-            &members[..at]
+/// The states of a scope that the anchors of the selections of `feature` name.
+struct FeatureStates<'s, 'a> {
+    states: &'s ScopeStates<'a>,
+    feature: &'s FeatureId,
+}
+
+impl<'p, 's> AnchoredStates<'p> for FeatureStates<'s, '_> {
+    type Position = PosKey;
+    /// An index of [`ScopeStates::configurations`].
+    type Configuration = usize;
+    type State = &'s LiveState;
+
+    fn entering(&self) -> Option<PosKey> {
+        self.states.entering.get(self.feature).cloned()
+    }
+
+    fn rollback_position(&self, position: PosKey) -> Option<PosKey> {
+        let PosKey::AfterContainer(id) = &position else {
+            return Some(position);
+        };
+        match self.states.rollbacks.get(id) {
+            Some(at) => at.clone(),
+            None => Some(position),
         }
-    };
-    Some(
-        prefix
+    }
+
+    fn before_stateless(&self, position: &PosKey, configuration: usize) -> Option<PosKey> {
+        let PosKey::AfterFeature(id) = position else {
+            return None;
+        };
+        self.states.stateless.get(&(id.clone(), configuration))?;
+        self.states.entering.get(id).cloned()
+    }
+
+    fn configurations(&self) -> impl Iterator<Item = usize> {
+        0..self.states.configurations.len()
+    }
+
+    fn is_active(&self, configuration: usize) -> bool {
+        self.states.configurations[configuration] == self.states.active_configuration
+    }
+
+    fn has_current_geometry(&self) -> bool {
+        self.states.current_union.is_some()
+    }
+
+    fn current_geometry(&self) -> Option<&'s LiveState> {
+        self.states.current_union.as_ref()
+    }
+
+    fn current_at(&self, position: &PosKey) -> Option<&'s LiveState> {
+        self.states.extents.get(position)
+    }
+
+    fn current_states(&self) -> impl Iterator<Item = (PosKey, &'s LiveState)> {
+        self.states
+            .extents
             .iter()
-            .rev()
-            .find_map(|member| match member {
-                Member::Feature(fid) => Some(PosKey::AfterFeature(fid.clone())),
-                Member::Container(_) => None,
-            })
-            .unwrap_or_else(|| PosKey::Start(id.clone())),
-    )
+            .map(|(at, state)| (at.clone(), state))
+    }
+
+    fn evaluations(
+        &self,
+        position: &PosKey,
+        configuration: usize,
+    ) -> impl Iterator<Item = &'s LiveState> {
+        let configuration = self.states.configurations[configuration].clone();
+        self.states
+            .evaluations
+            .get(&(position.clone(), configuration))
+            .into_iter()
+            .flatten()
+    }
 }
 
 fn parse_entity_slot(id: &str) -> Option<i64> {
@@ -4290,6 +4284,8 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     identities: Option<&'a body_identity::Bodies>,
     identity_creators: &'a body_identity::Creators,
+    /// The bodies that the source suffixes of a body paste name.
+    copy_sources: Option<&'a BTreeMap<u64, BodyId>>,
     consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
     /// The slots that a pick leaves out because they are assumed to belong to
     /// a consumed body.
@@ -4312,6 +4308,8 @@ struct FeatureWalker<'a, 'b> {
     datum_element: bool,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
+    assumed_datum_input: std::cell::Cell<bool>,
+    ranked_datum_input: std::cell::Cell<bool>,
     offset_parent: OffsetParentState,
     linear_tolerance: f64,
     angular_tolerance: f64,
@@ -4336,7 +4334,7 @@ impl FeatureWalker<'_, '_> {
         expected: ExpectedKind,
         selection: &Selection<O>,
     ) {
-        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
         let mut seen = HashSet::new();
         let record_pick = |pick: &Picked,
                            seen: &mut HashSet<u32>,
@@ -4483,9 +4481,19 @@ impl FeatureWalker<'_, '_> {
         expected: ExpectedKind,
         asm_slot_direct: bool,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
+        if let Some(found) = self
+            .datum_element
+            .then(|| self.resolve_datum_input(stored, pick, false))
+            .flatten()
+        {
+            return Some(found);
+        }
         if let Some(found) = self.resolve_pick_entity_slots(stored, pick, expected, asm_slot_direct)
         {
             return Some(found);
+        }
+        if self.datum_element {
+            return self.resolve_datum_input(stored, pick, true);
         }
         if expected != ExpectedKind::Body
             || asm_slot_direct
@@ -4511,6 +4519,75 @@ impl FeatureWalker<'_, '_> {
         let body = body_identity::bound(body, &self.states.pool, stored)?;
         self.assumed_identity.set(true);
         Some((vec![EntityRef::Body(body)], Exactness::Inferred))
+    }
+
+    /// The entity that the datum input of `pick` names in agreement with the
+    /// stored geometry of its datum, where every stored input state holds it
+    /// and `ranked` states whether other named entities agree or cannot be
+    /// compared with that geometry.
+    fn resolve_datum_input(
+        &self,
+        stored: &[&LiveState],
+        pick: &Picked,
+        ranked: bool,
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        if pick.resolved.is_some()
+            || pick.context.is_some()
+            || pick.target != (PickTarget::Native { within: None })
+        {
+            return None;
+        }
+        let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+            return None;
+        };
+        let &[value] = values.as_slice() else {
+            return None;
+        };
+        let record = u32::try_from(value).ok()?;
+        let held = self
+            .slots
+            .datum_inputs
+            .get(&(self.stream, self.scope_record_index, record))
+            .filter(|held| held.ranked == ranked)?;
+        let entity = self.states.match_slot(
+            stored,
+            self.prefix,
+            held.brep_source.as_deref(),
+            match held.kind {
+                DesignDatumEntityKind::Edge => EntityKind::Edge,
+                DesignDatumEntityKind::Face => EntityKind::Face,
+                DesignDatumEntityKind::Vertex => EntityKind::Vertex,
+            },
+            held.slot,
+        )?;
+        if ranked {
+            self.ranked_datum_input.set(true);
+        } else {
+            self.assumed_datum_input.set(true);
+        }
+        Some((vec![entity], Exactness::Inferred))
+    }
+
+    /// Charges the readings of datum inputs that agree with the stored
+    /// geometry of the datum.
+    fn note_datum_inputs(&self, losses: &mut Vec<LossNote>) {
+        for (read, reading) in [
+            (
+                &self.assumed_datum_input,
+                "a datum input is assumed to select the one entity of the input state that carries the names of its topology recipe and agrees with the stored geometry of the datum",
+            ),
+            (
+                &self.ranked_datum_input,
+                "several entities of the input state carry the names of the topology recipe of a datum input and agree with the stored geometry of the datum or cannot be compared with it; the input is assumed to select the one that agrees and whose neighbours carry the most names of the recipe",
+            ),
+        ] {
+            if read.get() {
+                losses.push(
+                    F3dLossCode::FeatureDatumRecipeAssumed
+                        .note(format!("feature {}: {reading}", self.feature)),
+                );
+            }
+        }
     }
 
     fn resolve_pick_entity_slots(
@@ -4726,10 +4803,11 @@ impl FeatureWalker<'_, '_> {
     ) -> Option<(Vec<EntityRef>, Exactness)> {
         let source = crate::history::face_resolution::historical_brep_source(&tail.history);
         let after = tail.after.as_ref().map(|feature| {
-            self.states.anchored_states(
-                self.feature,
-                &Anchor::Pinned(Position::After(Member::Feature(feature.clone()))),
-            )
+            self.states
+                .of_feature(self.feature)
+                .anchored(&Anchor::Pinned(Position::After(Member::Feature(
+                    feature.clone(),
+                ))))
         });
         let body = self.states.match_slot(
             after.as_deref().unwrap_or(stored),
@@ -4781,21 +4859,26 @@ impl FeatureWalker<'_, '_> {
                         self.identity_creators
                             .get(&(self.stream.to_owned(), record))
                     })
-                    .filter(|creator| self.states.precedes(creator, self.feature));
+                    .filter(|creator| self.states.precedes(&creator.feature, self.feature));
                 if let Some(creator) = creator {
                     pick.target = PickTarget::Entity(TopoName::Generated {
                         kind: NameKind::Body,
-                        feature: creator.clone(),
+                        feature: creator.feature.clone(),
                         role: None,
                         generator: None,
                         index: None,
                     });
                     pick.resolution = None;
-                    self.assumed_identity.set(true);
+                    let exactness = if creator.confirmed {
+                        Exactness::Derived
+                    } else {
+                        self.assumed_identity.set(true);
+                        Exactness::Inferred
+                    };
                     new_marks.push(Mark {
                         feature: self.feature.clone(),
                         field: format!("{path_prefix}.{index}.target"),
-                        exactness: Exactness::Inferred,
+                        exactness,
                     });
                     any = true;
                     continue;
@@ -5069,8 +5152,13 @@ impl FeatureWalker<'_, '_> {
         expected: ExpectedKind,
         asm_slot_direct: bool,
     ) {
-        let stored = self.states.anchored_states(self.feature, &selection.at);
-        if stored.is_empty() && self.states.names_unstored(self.feature, &selection.at) {
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
+        if stored.is_empty()
+            && self
+                .states
+                .of_feature(self.feature)
+                .names_unstored(&selection.at)
+        {
             self.unstored_selection(at, selection);
             if expected == ExpectedKind::Body && self.identities.is_some() && !asm_slot_direct {
                 if let Picks::Named(members) = &mut selection.picks {
@@ -5160,6 +5248,41 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
+    /// Resolves the picks of a body paste, which name body entity suffixes and
+    /// no operand records, to the bodies that every stored input state holds.
+    fn copied_bodies<O: MemberOrder>(&mut self, at: &str, selection: &mut Selection<O>) {
+        let (Some(sources), Picks::Named(members)) = (self.copy_sources, &mut selection.picks)
+        else {
+            return;
+        };
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
+        let mut picks = members.as_slice().to_vec();
+        let mut new_marks = Vec::new();
+        for (index, pick) in picks.iter_mut().enumerate() {
+            let body = integer_native_record(pick)
+                .and_then(|suffix| sources.get(&u64::from(suffix)))
+                .and_then(|body| body_identity::bound(body, &self.states.pool, &stored));
+            let Some(body) = body else {
+                continue;
+            };
+            pick.resolved = Some(vec![EntityRef::Body(body)]);
+            new_marks.push(Mark {
+                feature: self.feature.clone(),
+                field: format!("value.{at}.picks.value.{index}.resolved"),
+                exactness: Exactness::Inferred,
+            });
+        }
+        if new_marks.is_empty() {
+            return;
+        }
+        if let Ok(rebuilt) = Members::new(picks) {
+            *members = rebuilt;
+            self.changed = true;
+            self.assumed_identity.set(true);
+            self.marks.extend(new_marks);
+        }
+    }
+
     /// Settles a selection whose anchor names a state that the document does
     /// not store. Where each pick is a body browser node that binds its body
     /// in the state after one creating feature, the selection is pinned to
@@ -5169,7 +5292,7 @@ impl FeatureWalker<'_, '_> {
         if let Picks::Named(members) = &mut selection.picks {
             if let Some(creator) = self.tail_creator(members.as_slice()) {
                 selection.at = Anchor::Pinned(Position::After(Member::Feature(creator)));
-                let stored = self.states.anchored_states(self.feature, &selection.at);
+                let stored = self.states.of_feature(self.feature).anchored(&selection.at);
                 self.resolve_members(
                     &stored,
                     &format!("value.{at}.picks.value"),
@@ -5306,7 +5429,7 @@ impl FeatureWalker<'_, '_> {
         let expected_origin = expected_parent.origin().get();
         let expected_normal = Vector3::from(*expected_parent.frame().axis());
         let sin_angular = self.angular_tolerance.portable_sin();
-        let stored = self.states.anchored_states(self.feature, &picks.at);
+        let stored = self.states.of_feature(self.feature).anchored(&picks.at);
         let key = (self.stream, self.scope_record_index, record);
         let matched_entity = if stored.is_empty() {
             None
@@ -5454,22 +5577,23 @@ impl FeatureWalker<'_, '_> {
 
     fn native_options(&mut self, options: &mut NativeOptions) {
         for (key, option) in options.iter_mut() {
-            let at = format!("native_options.{}.value", key.as_str());
+            let at = format!("native_options.{}", key.as_str());
             self.native_option(&at, option);
         }
     }
 
     fn native_option(&mut self, at: &str, option: &mut NativeOption) {
+        let at = format!("{at}.value");
         match option {
             NativeOption::Selection(selection) => {
-                self.selection(at, selection, ExpectedKind::Any);
+                self.selection(&at, selection, ExpectedKind::Any);
             }
             NativeOption::OrderedSelection(selection) => {
-                self.selection(at, selection, ExpectedKind::Any);
+                self.selection(&at, selection, ExpectedKind::Any);
             }
             NativeOption::List(items) => {
                 for (index, item) in items.iter_mut().enumerate() {
-                    self.native_option(&format!("{at}.value.{index}"), item);
+                    self.native_option(&format!("{at}.{index}"), item);
                 }
             }
             _ => {}
@@ -5518,53 +5642,47 @@ impl FeatureWalker<'_, '_> {
     }
 
     fn implicit_section(&mut self, at: &str, section: &mut ImplicitSection) {
+        let line = format!("{at}.value.mode.value");
+        let circle = format!("{at}.value.value");
         match section {
             ImplicitSection::Line { mode, .. } => match mode {
                 LineMode::TwoGuides { first, second } => {
-                    self.selection(&format!("{at}.mode.first"), first, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.second"), second, ExpectedKind::Any);
+                    self.selection(&format!("{line}.first"), first, ExpectedKind::Any);
+                    self.selection(&format!("{line}.second"), second, ExpectedKind::Any);
                 }
                 LineMode::Middle { guide, middle } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.middle"), middle, ExpectedKind::Any);
+                    self.selection(&format!("{line}.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{line}.middle"), middle, ExpectedKind::Any);
                 }
                 LineMode::Surface {
                     guide, reference, ..
                 } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{line}.guide"), guide, ExpectedKind::Any);
                     if let FaceReference::Faces(faces) = reference {
-                        self.selection(
-                            &format!("{at}.mode.reference.value"),
-                            faces,
-                            ExpectedKind::Face,
-                        );
+                        self.selection(&format!("{line}.reference"), faces, ExpectedKind::Face);
                     }
                 }
                 LineMode::Direction {
                     guide, direction, ..
                 } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
-                    self.construction(
-                        &format!("{at}.mode.direction"),
-                        direction,
-                        ExpectedKind::Any,
-                    );
+                    self.selection(&format!("{line}.guide"), guide, ExpectedKind::Any);
+                    self.construction(&format!("{line}.direction"), direction, ExpectedKind::Any);
                 }
                 LineMode::TangentTo { guide, surface } => {
-                    self.selection(&format!("{at}.mode.guide"), guide, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{line}.guide"), guide, ExpectedKind::Any);
+                    self.selection(&format!("{line}.surface"), surface, ExpectedKind::Face);
                 }
                 LineMode::TwoTangents { first, second } => {
-                    self.selection(&format!("{at}.mode.first"), first, ExpectedKind::Face);
-                    self.selection(&format!("{at}.mode.second"), second, ExpectedKind::Face);
+                    self.selection(&format!("{line}.first"), first, ExpectedKind::Face);
+                    self.selection(&format!("{line}.second"), second, ExpectedKind::Face);
                 }
                 _ => {}
             },
-            ImplicitSection::Circle(circle) => match circle {
+            ImplicitSection::Circle(mode) => match mode {
                 CircleMode::ThreeGuides { guides } => {
                     for (index, guide) in guides.iter_mut().enumerate() {
                         self.selection(
-                            &format!("{at}.mode.guides.{index}"),
+                            &format!("{circle}.guides.{index}"),
                             guide,
                             ExpectedKind::Any,
                         );
@@ -5573,7 +5691,7 @@ impl FeatureWalker<'_, '_> {
                 CircleMode::TwoGuidesRadius { guides, .. } => {
                     for (index, guide) in guides.iter_mut().enumerate() {
                         self.selection(
-                            &format!("{at}.mode.guides.{index}"),
+                            &format!("{circle}.guides.{index}"),
                             guide,
                             ExpectedKind::Any,
                         );
@@ -5582,40 +5700,40 @@ impl FeatureWalker<'_, '_> {
                 CircleMode::CenterAngles {
                     center, reference, ..
                 } => {
-                    self.selection(&format!("{at}.mode.center"), center, ExpectedKind::Any);
-                    self.selection(
-                        &format!("{at}.mode.reference"),
-                        reference,
-                        ExpectedKind::Any,
-                    );
+                    self.selection(&format!("{circle}.center"), center, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.reference"), reference, ExpectedKind::Any);
                 }
                 CircleMode::CenterRadius { center, .. } => {
-                    self.selection(&format!("{at}.mode.center"), center, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.center"), center, ExpectedKind::Any);
                 }
                 CircleMode::TangentTwoGuides {
                     passing,
                     limit,
                     surface,
                 } => {
-                    self.selection(&format!("{at}.mode.passing"), passing, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.limit"), limit, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{circle}.passing"), passing, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.limit"), limit, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.surface"), surface, ExpectedKind::Face);
                 }
                 CircleMode::TangentGuideRadius {
                     passing, surface, ..
                 } => {
-                    self.selection(&format!("{at}.mode.passing"), passing, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{circle}.passing"), passing, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.surface"), surface, ExpectedKind::Face);
                 }
                 CircleMode::TangentLimitRadius { limit, surface, .. } => {
-                    self.selection(&format!("{at}.mode.limit"), limit, ExpectedKind::Any);
-                    self.selection(&format!("{at}.mode.surface"), surface, ExpectedKind::Face);
+                    self.selection(&format!("{circle}.limit"), limit, ExpectedKind::Any);
+                    self.selection(&format!("{circle}.surface"), surface, ExpectedKind::Face);
                 }
                 CircleMode::Native(_) => {}
             },
             ImplicitSection::Conic { guides, .. } => {
                 for (index, guide) in guides.iter_mut().enumerate() {
-                    self.selection(&format!("{at}.guides.{index}"), guide, ExpectedKind::Any);
+                    self.selection(
+                        &format!("{at}.value.guides.{index}"),
+                        guide,
+                        ExpectedKind::Any,
+                    );
                 }
             }
             ImplicitSection::Native(_) => {}
@@ -5713,10 +5831,10 @@ impl FeatureWalker<'_, '_> {
                 );
                 match &mut sweep.helix.start {
                     Some(HelixStart::Point(point)) => {
-                        self.construction("helix.start.value", point, ExpectedKind::Any);
+                        self.construction("helix.start", point, ExpectedKind::Any);
                     }
                     Some(HelixStart::Circle(circle)) => {
-                        self.selection("helix.start.value", circle, ExpectedKind::Edge);
+                        self.selection("helix.start", circle, ExpectedKind::Edge);
                     }
                     _ => {}
                 }
@@ -5844,7 +5962,7 @@ impl FeatureWalker<'_, '_> {
                             for (name, side) in [("first", first), ("second", second)] {
                                 if let RoundSide::Faces(faces) = side {
                                     self.selection(
-                                        &format!("sets.{index}.{name}.value"),
+                                        &format!("sets.{index}.{name}"),
                                         faces,
                                         ExpectedKind::Face,
                                     );
@@ -5875,7 +5993,7 @@ impl FeatureWalker<'_, '_> {
             FeatureOperation::Hole(hole) => {
                 match &mut hole.positions {
                     HolePositions::Points { points, .. } => {
-                        self.selection("positions.points", points, ExpectedKind::Any);
+                        self.selection("positions.value.points", points, ExpectedKind::Any);
                     }
                     HolePositions::Placed(placed) => {
                         for (index, point) in placed.iter_mut().enumerate() {
@@ -5887,10 +6005,10 @@ impl FeatureWalker<'_, '_> {
                         }
                     }
                     HolePositions::PointsAndPlaced { points, placed, .. } => {
-                        self.selection("positions.points", points, ExpectedKind::Any);
+                        self.selection("positions.value.points", points, ExpectedKind::Any);
                         for (index, point) in placed.iter_mut().enumerate() {
                             self.construction(
-                                &format!("positions.placed.{index}"),
+                                &format!("positions.value.placed.{index}"),
                                 point,
                                 ExpectedKind::Any,
                             );
@@ -6010,10 +6128,10 @@ impl FeatureWalker<'_, '_> {
                                 self.selection("mode.tools.tools", tools, ExpectedKind::Any);
                             }
                             SplitTool::Plane(plane) => {
-                                self.construction("mode.tools.value", plane, ExpectedKind::Face);
+                                self.construction("mode.tools", plane, ExpectedKind::Face);
                             }
                             SplitTool::Silhouette(direction) => {
-                                self.construction("mode.tools.value", direction, ExpectedKind::Any);
+                                self.construction("mode.tools", direction, ExpectedKind::Any);
                             }
                         }
                         if let Some(Kept::Pieces { keep, remove }) = kept {
@@ -6035,6 +6153,10 @@ impl FeatureWalker<'_, '_> {
                 self.selection("bodies", &mut delete.bodies, ExpectedKind::Body);
                 self.native_options(&mut delete.native_options);
             }
+            FeatureOperation::ReverseBodies(reverse) => {
+                self.selection("bodies", &mut reverse.bodies, ExpectedKind::Body);
+                self.native_options(&mut reverse.native_options);
+            }
             FeatureOperation::DeleteFaces(delete) => {
                 self.selection("faces", &mut delete.faces, ExpectedKind::Face);
                 self.native_options(&mut delete.native_options);
@@ -6050,14 +6172,14 @@ impl FeatureWalker<'_, '_> {
                     match step {
                         TransformStep::Translate { direction, .. } => {
                             self.construction(
-                                &format!("transformation.steps.{index}.direction"),
+                                &format!("transformation.steps.{index}.value.direction"),
                                 direction,
                                 ExpectedKind::Any,
                             );
                         }
                         TransformStep::Rotate { axis, .. } => {
                             self.construction(
-                                &format!("transformation.steps.{index}.axis"),
+                                &format!("transformation.steps.{index}.value.axis"),
                                 axis,
                                 ExpectedKind::Any,
                             );
@@ -6067,7 +6189,7 @@ impl FeatureWalker<'_, '_> {
                             ..
                         } => {
                             self.construction(
-                                &format!("transformation.steps.{index}.center.value"),
+                                &format!("transformation.steps.{index}.value.center"),
                                 point,
                                 ExpectedKind::Any,
                             );
@@ -6100,7 +6222,7 @@ impl FeatureWalker<'_, '_> {
                         self.selection("seeds.bodies", bodies, ExpectedKind::Body);
                     }
                     PatternSeeds::Faces(faces) => {
-                        self.selection("seeds.value", faces, ExpectedKind::Face);
+                        self.selection("seeds", faces, ExpectedKind::Face);
                     }
                     PatternSeeds::Features { .. } => {}
                 }
@@ -6185,7 +6307,7 @@ impl FeatureWalker<'_, '_> {
                 self.native_options(&mut sweep.native_options);
             }
             FeatureOperation::Extract(extract) => {
-                self.selection("source", &mut extract.source, ExpectedKind::Any);
+                self.copied_bodies("source", &mut extract.source);
                 self.native_options(&mut extract.native_options);
             }
             FeatureOperation::BoundaryFill(fill) => {
@@ -6228,9 +6350,9 @@ impl FeatureWalker<'_, '_> {
                     SheetMetalKind::ApplyRule {
                         bodies: Some(bodies),
                         ..
-                    } => self.selection("kind.bodies", bodies, ExpectedKind::Body),
+                    } => self.selection("kind.value.bodies", bodies, ExpectedKind::Body),
                     SheetMetalKind::Wall { profile, .. } => {
-                        self.profile("kind.profile", profile, ExpectedKind::Face);
+                        self.profile("kind.value.profile", profile, ExpectedKind::Face);
                     }
                     SheetMetalKind::Flange(flange) => {
                         self.selection("kind.value.edges", &mut flange.edges, ExpectedKind::Edge);
@@ -6246,12 +6368,16 @@ impl FeatureWalker<'_, '_> {
                         self.selection("kind.value.edges", &mut hem.edges, ExpectedKind::Edge);
                     }
                     SheetMetalKind::Bend { line, .. } => {
-                        self.selection("kind.line", line, ExpectedKind::Edge);
+                        self.selection("kind.value.line", line, ExpectedKind::Edge);
                     }
                     SheetMetalKind::Unfold {
                         fixed: Some(fixed), ..
                     } => {
                         self.selection("kind.fixed", fixed, ExpectedKind::Face);
+                    }
+                    SheetMetalKind::Convert(convert) => {
+                        self.selection("kind.value.body", &mut convert.body, ExpectedKind::Body);
+                        self.selection("kind.value.fixed", &mut convert.fixed, ExpectedKind::Face);
                     }
                     _ => {}
                 }
@@ -6331,7 +6457,7 @@ impl FeatureWalker<'_, '_> {
     fn loft_section(&mut self, at: &str, section: &mut Section) {
         match &mut section.form {
             SectionForm::Profile(selection) => {
-                self.loft_profile_selection(&format!("{at}.form.value"), selection);
+                self.loft_profile_selection(&format!("{at}.form"), selection);
             }
             SectionForm::Placed { profile, placement } => {
                 self.loft_profile_selection(&format!("{at}.form.profile"), profile);
@@ -6373,9 +6499,13 @@ impl FeatureWalker<'_, '_> {
             ));
             return;
         }
-        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
         if stored.is_empty() {
-            if self.states.names_unstored(self.feature, &selection.at) {
+            if self
+                .states
+                .of_feature(self.feature)
+                .names_unstored(&selection.at)
+            {
                 self.unstored_selection(at, selection);
             } else {
                 self.loft_losses.push((
@@ -6757,9 +6887,9 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
         if let Some([a, b]) = witness.endpoints {
             witness.endpoints = Some([b, a]);
         }
-        for curve in &mut witness.curves {
-            reverse_inline_curve(curve);
-        }
+        witness
+            .curves
+            .retain_mut(|curve| curve.reverse_parameterization().is_some());
     }
     if let Some(endpoints) = endpoints {
         witness.endpoints = Some(endpoints);
@@ -6771,17 +6901,6 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
         if let Some(curve) = inline_curve {
             witness.curves.push(curve);
         }
-    }
-}
-
-fn reverse_inline_curve(curve: &mut InlineCurve) {
-    match curve {
-        InlineCurve::Line(line) => line.reverse_parameterization(),
-        InlineCurve::Circle(circle) => circle.reverse_parameterization(),
-        InlineCurve::Ellipse(ellipse) => ellipse.reverse_parameterization(),
-        InlineCurve::Nurbs(nurbs) => nurbs.reverse_parameterization(),
-        InlineCurve::Transformed { basis, .. } => reverse_inline_curve(basis),
-        InlineCurve::Parabola(_) | InlineCurve::Hyperbola(_) | InlineCurve::Polyline(_) => {}
     }
 }
 

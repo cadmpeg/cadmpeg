@@ -105,7 +105,7 @@ fn surface_id_rep() -> Vec<u8> {
 /// read.
 fn read_tail(bytes: &[u8], known: HashMap<u32, Arc<str>>) -> (bool, usize, Vec<(u32, u16)>) {
     read_with_classes(bytes, known, 0, None, |reader| {
-        let found = identity_tail(reader);
+        let found = identity_tail(reader).expect("the walk goes on");
         (found, reader.p, reader.chamfer_identity_tails.clone())
     })
 }

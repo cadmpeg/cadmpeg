@@ -258,6 +258,19 @@ fn numerical_audit_parameter_reflection_preserves_shifted_endpoints() {
 }
 
 #[test]
+fn reflected_knots_include_exterior_knots_and_canonical_zero() {
+    let knots = [1e16 - 2.0, 1e16, 1e16 + 2.0, 1e16 + 4.0];
+    assert_eq!(super::reflected_knots(&knots, [1e16, 1e16 + 2.0]), knots);
+    for knots in [[-0.0, 1.0], [0.0, 1.0]] {
+        let reflected = super::reflected_knots(&knots, [0.0, 1.0]);
+        assert_eq!(reflected[0].to_bits(), 0.0_f64.to_bits());
+    }
+    // `0.1 + 0.3` has a rounding error, which the reflected bounds do not get.
+    assert_eq!(super::reflected_knots(&[0.1, 0.3], [0.1, 0.3]), [0.1, 0.3]);
+    assert!(super::reflected_knots(&[f64::NAN], [0.0, 1.0])[0].is_nan());
+}
+
+#[test]
 fn numerical_audit_product_quotient_preserves_representable_results() {
     let finite = |value: f64| FiniteReal::new(value).unwrap();
     assert_eq!(

@@ -6,7 +6,7 @@
 //! parameter records decode scalar bodies. Relation evaluation resolves
 //! assignments and recognizes exact cylindrical helix programs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::bytes::{find_from as find, find_in};
@@ -7181,7 +7181,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                 result.push(row);
             }
         }
-        let mut neighbors = BTreeMap::<u32, Option<CurveTopologyRow>>::new();
+        let mut neighbors = HashMap::<u32, Option<CurveTopologyRow>>::new();
         let mut incoming = BTreeMap::<(NonZeroU32, u32), usize>::new();
         let mut starts = std::collections::BTreeSet::new();
         let mut first_new = 0;
@@ -7204,7 +7204,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                             .or_default() += 1;
                     }
                 }
-                crate::insert_unique(&mut neighbors, topology.id, topology);
+                cadmpeg_core::decode::extend_unique(&mut neighbors, [(topology.id, topology)]);
             }
             for &(start, end, anchored) in &segments {
                 if !anchored || starts.contains(&start) {
@@ -7409,7 +7409,7 @@ fn framed_segment_with_topology(
     payload: &[u8],
     namespace_start: usize,
     (start, end): (usize, usize),
-    neighbors: &BTreeMap<u32, Option<CurveTopologyRow>>,
+    neighbors: &HashMap<u32, Option<CurveTopologyRow>>,
     incoming: &BTreeMap<(NonZeroU32, u32), usize>,
 ) -> Option<FramedRow> {
     let segment = payload.get(start..end)?;

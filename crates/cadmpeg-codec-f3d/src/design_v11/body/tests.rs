@@ -1002,6 +1002,7 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
         outward_offset: 0,
         wall_slots: None,
         prefix_flag: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let document =
@@ -1084,6 +1085,7 @@ fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
             ),
         }),
         prefix_flag: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let stated = Document::new([scope])
@@ -1285,6 +1287,10 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                     unusable_faces: Vec::new(),
                 },
             ),
+            combine: Some(Located {
+                value: owned,
+                offset: 0,
+            }),
         });
         let stated = Document::new([scope, plane.clone()])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
@@ -1297,6 +1303,9 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };
+        assert!(
+            matches!(&pattern.seeds, PatternSeeds::Bodies { join, .. } if *join == Some(owned))
+        );
         let PatternLayout::Mirror(mirror) = &pattern.layout else {
             panic!("expected a mirror layout")
         };
@@ -1466,6 +1475,42 @@ fn reordered_path_settings_stay_native() {
             "f3d:path_total_extent",
         ]
     );
+}
+
+#[test]
+fn a_new_body_sweep_with_a_body_group_names_the_group() {
+    use crate::records::feature::extrude::DesignExtrudeOperation;
+    use crate::records::feature::path_features::DesignSweepConstruction;
+    use crate::records::feature::scope::DesignSweepScope;
+    let mut scope = scope(DesignFeatureKind::Sweep);
+    let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
+        panic!("sweep scope")
+    };
+    *slot = Some(DesignSweepScope {
+        construction: Some(DesignSweepConstruction {
+            profile_scaling: None,
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: 0,
+            values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, 0.0]).to_vec(),
+            record_indexes: (30..36).collect(),
+            value_offsets: Vec::new(),
+            orientation: None,
+            solid_flag: None,
+        }),
+        sweep_profile: None,
+    });
+    let groups = [
+        group(0, 100, &[101], DesignOperandRole::PROFILE),
+        group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
+        group(2, 104, &[105], DesignOperandRole::BODIES_A),
+    ];
+    let stated = Document::new([scope]).groups(groups).stated();
+    assert!(stated.marked && stated.lost("the bodies of a new body"));
+    assert!(!stated.lost("the target bodies"));
+    let FeatureOperation::Sweep(sweep) = stated.operation else {
+        panic!("expected a sweep")
+    };
+    assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
 }
 
 #[test]
