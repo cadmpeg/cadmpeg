@@ -261,7 +261,7 @@ struct StreamScopeContext<'a> {
     bytes: &'a [u8],
     stream: &'a str,
     records: &'a IndexedRecordOffsets,
-    stream_types: &'a HashMap<u64, (&'a str, u32)>,
+    stream_types: &'a crate::design::decode::meta::StreamTypes<'a>,
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
     operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,

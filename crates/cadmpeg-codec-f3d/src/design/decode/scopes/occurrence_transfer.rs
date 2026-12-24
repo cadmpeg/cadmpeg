@@ -331,7 +331,7 @@ pub(super) fn exact_occurrence_transfer(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignOccurrenceTransfer> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
@@ -426,7 +426,7 @@ pub(crate) fn occurrence_transfer_intent(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent> {
     use crate::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
@@ -692,7 +692,7 @@ struct RelationTargets {
 fn relation_targets(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     index: u32,
     expected_scope: Option<u32>,
     admit_marked_gap: bool,
@@ -755,7 +755,7 @@ fn relation_targets(
 fn carrier_components(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     occurrence_record_index: u32,
     relation_at: usize,
     component_limit: usize,
@@ -796,7 +796,7 @@ fn carrier_components(
 fn component_owner(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     collection: u64,
     scope_at: usize,
 ) -> Option<DesignPasteOwner> {
@@ -839,7 +839,7 @@ fn component_owner(
 fn cut_source_owner_component(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     prefix: &PastePrefix,
     occurrence_record_index: u32,
     target_relation: &RelationTargets,
@@ -942,7 +942,7 @@ mod tests;
 fn cut_source_world_placement(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     scope: &DesignParameterScope,
     index: u32,
 ) -> Option<SketchPlacementMatrix> {

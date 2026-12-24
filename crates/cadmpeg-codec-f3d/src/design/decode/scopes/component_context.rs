@@ -21,7 +21,7 @@ use crate::records::feature::occurrence_transfer::{
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
-type Types<'a> = HashMap<u64, (&'a str, u32)>;
+type Types<'a> = crate::design::decode::meta::StreamTypes<'a>;
 
 /// The type versions whose layouts [`owners`] reads.
 const CONTEXT_VERSION: u32 = 2;

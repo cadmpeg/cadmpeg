@@ -140,10 +140,10 @@ fn carried_names(
             return Err(BudgetExhausted);
         }
         for (ordinal, name) in names.iter().enumerate() {
-            if tag.token == name.token
+            if tag.token.as_ref() == name.token
                 && tag.token_integer == name.token_integer
                 && tag.discriminator == name.discriminator
-                && tag.design_references == name.design_references
+                && tag.design_references.as_ref() == name.design_references.as_slice()
             {
                 carried.entry(tag.entity_ref).or_default().insert(ordinal);
             }
