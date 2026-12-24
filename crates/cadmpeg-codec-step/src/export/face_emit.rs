@@ -184,10 +184,8 @@ impl<'a> ModelTables<'a> {
                 .get(surface)
                 .and_then(|surface| surface.geometry.solved())
                 .map(SolvedSurfaceGeometry::unplaced);
-            let definition = self
-                .procedural_surfaces
-                .get(surface)
-                .map(|procedural| procedural.definition());
+            let source = self.procedural_surfaces.get(surface).copied();
+            let definition = source.map(ProceduralSurface::definition);
             let over = match definition {
                 Some(ProceduralSurfaceDefinition::Subset(subset)) => {
                     of_part = true;
@@ -207,11 +205,16 @@ impl<'a> ModelTables<'a> {
                 continue;
             }
             let stated = definition.is_some_and(|definition| {
-                will_emit_procedural_surface(solved, definition, &self.procedural_surfaces)
-                    && !matches!(
-                        definition,
-                        ProceduralSurfaceDefinition::DegenerateTorus { .. }
-                    )
+                will_emit_procedural_surface(
+                    &self.model_index,
+                    solved,
+                    definition,
+                    source,
+                    &self.procedural_surfaces,
+                ) && !matches!(
+                    definition,
+                    ProceduralSurfaceDefinition::DegenerateTorus { .. }
+                )
             });
             let Some(solved) = solved.filter(|_| !stated) else {
                 break;

@@ -21,7 +21,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, LayerId, OccurrenceId,
@@ -321,7 +321,7 @@ fn write_step_outcome_inner(
     let mut redrawn = redrawn_pcurves(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
         &ir,
-        writes_solved_form,
+        |_, definition| !states_construction(None, definition, &FastMap::default()),
     )?;
     let undrawn = undrawn_message("STEP", &redrawn.undrawn);
     let ir = if undrawn.is_some() || !redrawn.subsets.is_empty() {
@@ -6462,27 +6462,10 @@ fn is_neutral_extrusion(payload: &ExtrusionSurfaceConstruction) -> bool {
         && payload.revision_form().is_none()
 }
 
-/// Whether an extrusion or a revolution on `surface` is written as the solved
-/// carrier of the surface. Without one, a source extrusion is written in the
-/// chart the model evaluates, or not at all.
-fn writes_solved_form(surface: &Surface, definition: &ProceduralSurfaceDefinition) -> bool {
-    match definition {
-        ProceduralSurfaceDefinition::Extrusion(payload) => {
-            !is_neutral_extrusion(payload)
-                && !matches!(
-                    surface.geometry.solved(),
-                    None | Some(SolvedSurfaceGeometry::Unknown { .. })
-                )
-        }
-        _ => true,
-    }
-}
-
 /// Whether `Builder::emit_procedural_surface` states `definition`, over the
-/// carrier's `solved` geometry, as a STEP construction. A replica under a
-/// transform that is not a similarity has no `SURFACE_REPLICA`; the solved
-/// carrier is written in its place, or the face is left out as on an
-/// unsupported surface.
+/// carrier's `solved` geometry, as a STEP construction. A source extrusion is a
+/// STEP sweep when it has no solved carrier, which has its own chart, and its
+/// directrix can be stated in the chart the model evaluator uses.
 fn will_emit_procedural_surface<'ir>(
     index: &ModelIndex<'ir>,
     solved: Option<&SolvedSurfaceGeometry>,
@@ -6490,21 +6473,30 @@ fn will_emit_procedural_surface<'ir>(
     source: Option<&'ir ProceduralSurface>,
     procedural_surfaces: &FastMap<&str, &ProceduralSurface>,
 ) -> bool {
+    states_construction(solved, definition, procedural_surfaces)
+        || (matches!(definition, ProceduralSurfaceDefinition::Extrusion(_))
+            && matches!(solved, None | Some(SolvedSurfaceGeometry::Unknown { .. }))
+            && source.is_some_and(|source| {
+                approximation::linear_sweep_directrix(index, source).is_some()
+            }))
+}
+
+/// Whether `definition`, over the carrier's `solved` geometry, has a STEP
+/// construction in its own parameters. A replica under a
+/// transform that is not a similarity has no `SURFACE_REPLICA`; the solved
+/// carrier is written in its place, or the face is left out as on an
+/// unsupported surface.
+fn states_construction(
+    solved: Option<&SolvedSurfaceGeometry>,
+    definition: &ProceduralSurfaceDefinition,
+    procedural_surfaces: &FastMap<&str, &ProceduralSurface>,
+) -> bool {
     match definition {
         ProceduralSurfaceDefinition::LinearSweep(_)
         | ProceduralSurfaceDefinition::AxisRevolution(_)
         | ProceduralSurfaceDefinition::ParallelOffset(_)
         | ProceduralSurfaceDefinition::Subset(_) => true,
-        ProceduralSurfaceDefinition::Extrusion(payload) => {
-            // A source extrusion is a STEP sweep when it has no solved carrier,
-            // which has its own chart, and its directrix can be stated in the
-            // chart the model evaluator uses.
-            is_neutral_extrusion(payload)
-                || (matches!(solved, None | Some(SolvedSurfaceGeometry::Unknown { .. }))
-                    && source.is_some_and(|source| {
-                        approximation::linear_sweep_directrix(index, source).is_some()
-                    }))
-        }
+        ProceduralSurfaceDefinition::Extrusion(payload) => is_neutral_extrusion(payload),
         ProceduralSurfaceDefinition::Offset(payload) => {
             // The linear extension continues a B-spline support past its knot
             // rectangle, so it states nothing on a linear sweep.
