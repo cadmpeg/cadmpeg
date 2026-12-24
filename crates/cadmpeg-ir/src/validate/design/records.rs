@@ -14,7 +14,7 @@ use crate::design::configuration::{Arrangement, DesignConfiguration, FeatureStat
 use crate::design::container::Container;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use crate::design::ids::{ConfigurationId, FeatureId};
+use crate::design::ids::FeatureId;
 use crate::design::ops::assembly::{named_occurrences, Namer};
 use crate::design::ops::sketch::{
     Planar, Sketch, SketchConstraint, SketchEntity, Spatial, SpatialSketch,

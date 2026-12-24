@@ -235,7 +235,7 @@ impl CadIr {
                     EvaluationStatus::Stale;
             }
         }
-        self.remove_records(&leaving);
+        self.drop_current_records(&leaving);
         for exchange in exchanges {
             self.install(scope, scope_at, exchange);
         }

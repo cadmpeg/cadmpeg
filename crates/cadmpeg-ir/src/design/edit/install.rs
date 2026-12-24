@@ -46,7 +46,7 @@ impl CadIr {
     /// Returns [`EditError`] where the references of a record cannot be read.
     pub fn retire_bodies(&mut self, bodies: &BTreeSet<BodyId>) -> Result<(), EditError> {
         let leaving = self.reached_only_by(bodies)?;
-        self.remove_records(&leaving);
+        self.drop_current_records(&leaving);
         Ok(())
     }
 
@@ -77,7 +77,7 @@ impl CadIr {
 
     /// Removes the records `leaving` from the current geometry, their names,
     /// and the listings of the bodies among them.
-    pub(super) fn remove_records(&mut self, leaving: &BTreeSet<String>) {
+    pub(super) fn drop_current_records(&mut self, leaving: &BTreeSet<String>) {
         if leaving.is_empty() {
             return;
         }

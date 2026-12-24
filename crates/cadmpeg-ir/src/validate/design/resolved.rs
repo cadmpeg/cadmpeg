@@ -1172,7 +1172,6 @@ mod multi_scope_tests {
     };
     use crate::validate::design::records::DesignRecords;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn resolved_states_parallel_bottoms_matches_serial_on_multi_scope_refusals() {

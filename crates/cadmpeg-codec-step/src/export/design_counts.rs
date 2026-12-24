@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A STEP loss counts design records, which a CADIR JSON rewrite keeps.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::ids::ConfigurationId;
