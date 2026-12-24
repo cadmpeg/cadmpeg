@@ -15,7 +15,7 @@ use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::UnitVector2;
@@ -296,19 +296,18 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         }
         "ellipse" => {
             let (centre, major) = (at("c")?, at("m")?);
-            let semi_major = distance(centre, major);
-            let semi_minor = curve.get("r")?.as_f64()?;
-            let (major_radius, minor_radius, major_angle) = if semi_major >= semi_minor {
-                (semi_major, semi_minor, angle_of(centre, major))
-            } else {
-                (semi_minor, semi_major, angle_of(centre, major) + TAU / 4.0)
-            };
+            let axes = EllipseAxes {
+                angle: angle_of(centre, major),
+                radii: [distance(centre, major), curve.get("r")?.as_f64()?],
+                range: None,
+            }
+            .major_first();
             PlanarCurve::Ellipse {
                 center: make::point2(centre)?,
-                major: UnitVector2::new([major_angle.portable_cos(), major_angle.portable_sin()])?,
+                major: UnitVector2::new([axes.angle.portable_cos(), axes.angle.portable_sin()])?,
                 radii: [
-                    PositiveLength::new(major_radius)?,
-                    PositiveLength::new(minor_radius)?,
+                    PositiveLength::new(axes.radii[0])?,
+                    PositiveLength::new(axes.radii[1])?,
                 ],
                 range: None,
             }

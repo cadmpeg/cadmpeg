@@ -4,7 +4,7 @@
 //!
 //! Within one arc of the patch's angular direction, the NURBS parameter is
 //! `s = middle + half / tan(half / 2) · tan(φ / 2)`, with `φ` the angle from
-//! the arc's middle direction ([`ArcAxis::parameter`]). A point at `x` along
+//! the arc's middle direction ([`RationalArc::parameter`]). A point at `x` along
 //! that direction and `y` across it, at the distance `ρ` from the axis, has
 //! `tan(φ / 2) = y / (ρ + x)`. At the height `z`, `ρ = r + k z`, with `r` the
 //! radius at height zero and `k` the slope, which is zero on a cylinder. For
@@ -22,7 +22,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::{index_f64, ArcAxis, Spline};
+use super::{conic_arcs, Spline};
 
 /// The local parameter, as a fraction of a piece, within which the edge
 /// meets the boundary of an arc where it is cut.
@@ -406,15 +406,13 @@ impl Projection {
         angles: [f64; 2],
         reversed: bool,
     ) -> Result<Spline, String> {
-        let axis = &ArcAxis::new(angles[0], angles[1], false)?;
-        let breaks = (1..axis.spans)
-            .map(|index| Ok(axis.lo + 2.0 * axis.half * index_f64(index)?))
-            .collect::<Result<Vec<_>, String>>()?;
+        let arcs = conic_arcs(angles, false)?;
+        let joints = arcs.joints().collect::<Vec<_>>();
+        let breaks = joints.get(1..joints.len() - 1).unwrap_or_default();
         let mut built = Built {
             radius: self.radius,
             slope: self.slope,
             tolerance: self.tolerance,
-            axis,
             joined: None,
             count: 0,
         };
@@ -458,7 +456,7 @@ impl Projection {
             for (poles, domain) in parts {
                 let [x, y, ..] = value(&poles, 0.5);
                 let middle = piece.start + wrapped(y.atan2(x) - piece.start);
-                let span = axis.span_start(middle);
+                let span = arcs.span_at(middle);
                 built.add(&poles, domain, span, 0)?;
             }
         }
@@ -468,28 +466,27 @@ impl Projection {
 }
 
 /// The pcurve of a projected edge as its pieces are added.
-struct Built<'a> {
+struct Built {
     radius: f64,
     slope: f64,
     tolerance: f64,
-    axis: &'a ArcAxis,
     joined: Option<Spline>,
     count: usize,
 }
 
-impl Built<'_> {
+impl Built {
     /// Appends the pcurve of the edge piece `poles` over `domain`, which
-    /// lies in the arc that starts at `span`, halved until its weights are
+    /// lies in the arc over the angles `span`, halved until its weights are
     /// positive.
     fn add(
         &mut self,
         poles: &[[f64; 4]],
         domain: [f64; 2],
-        span: f64,
+        span: [f64; 2],
         depth: usize,
     ) -> Result<(), String> {
-        let axis = self.axis;
-        let middle = span + axis.half;
+        let half = (span[1] - span[0]) / 2.0;
+        let middle = span[0] + half;
         let (cos, sin) = (middle.portable_cos(), middle.portable_sin());
         let denominator = poles
             .iter()
@@ -512,9 +509,9 @@ impl Built<'_> {
                 );
             }
             let (left, right) = split(poles, 0.5);
-            let half = f64::midpoint(domain[0], domain[1]);
-            self.add(&left, [domain[0], half], span, depth + 1)?;
-            return self.add(&right, [half, domain[1]], span, depth + 1);
+            let cut = f64::midpoint(domain[0], domain[1]);
+            self.add(&left, [domain[0], cut], span, depth + 1)?;
+            return self.add(&right, [cut, domain[1]], span, depth + 1);
         }
         if self.count >= MAX_PROJECTED_PIECES {
             return Err(format!(
@@ -523,8 +520,8 @@ impl Built<'_> {
             ));
         }
         self.count += 1;
-        let tangent = (axis.half / 2.0).portable_tan();
-        let scale = axis.half / tangent;
+        let tangent = (half / 2.0).portable_tan();
+        let scale = half / tangent;
         let numerator = poles
             .iter()
             .zip(&denominator)
@@ -543,7 +540,7 @@ impl Built<'_> {
             let edge = value(poles, fraction);
             let patch = value(&pcurve, fraction);
             let (along, height) = (patch[0] / patch[3], patch[1] / patch[3]);
-            let ratio = (along - span) / axis.half - 1.0;
+            let ratio = (along - span[0]) / half - 1.0;
             if ratio.abs() > 1.0 + SPAN_SLACK {
                 return Err(format!(
                     "the projected pcurve leaves its arc at the edge parameter {}",

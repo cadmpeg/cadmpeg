@@ -889,7 +889,7 @@ const CIRCLE_UV_TOLERANCE: f64 = 1.0e-12;
 
 #[test]
 fn quarter_arcs_evaluate_the_circle_at_the_mapped_angle() {
-    use super::{quarter_arc_poles, PcurveParameters};
+    use super::{quarter_arcs, PcurveParameters};
     use cadmpeg_ir::math::Point2;
 
     let center = [0.5, -2.0];
@@ -897,20 +897,20 @@ fn quarter_arcs_evaluate_the_circle_at_the_mapped_angle() {
     let radius = 3.0;
     let quarter = std::f64::consts::FRAC_PI_2;
     for start in [0.0, -quarter, 3.0 * quarter] {
-        let (points, weights): (Vec<Point2>, Vec<f64>) = quarter_arc_poles(
-            center,
-            axes.map(|axis| axis.map(|value| radius * value)),
-            start,
-            4,
-        )
-        .into_iter()
-        .map(|([u, v], weight)| (Point2::new(u, v), weight))
-        .unzip();
+        let arcs = quarter_arcs(start, 4).expect("four quarter arcs");
+        let [cosine, sine] = axes.map(|axis| axis.map(|value| radius * value));
+        let (points, weights): (Vec<Point2>, Vec<f64>) = arcs
+            .poles()
+            .map(|pole| {
+                let [u, v] = pole.on(center, cosine, sine);
+                (Point2::new(u, v), pole.weight.get())
+            })
+            .unzip();
         let knots: Vec<f64> = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
             .into_iter()
             .map(|index| start + index * quarter)
             .collect();
-        let parameters = PcurveParameters::QuarterArcs { start, arcs: 4 };
+        let parameters = PcurveParameters::QuarterArcs(arcs);
         for step in 0..=16_u8 {
             let angle = start + std::f64::consts::TAU * f64::from(step) / 16.0;
             let expected = [
@@ -973,18 +973,22 @@ fn written_pcurve_uv(
 
 #[test]
 fn quarter_arcs_evaluate_a_skew_harmonic_curve_at_the_mapped_angle() {
-    use super::{quarter_arc_poles, PcurveParameters};
+    use super::{quarter_arcs, PcurveParameters};
 
     let center = [1.5, 0.25];
     let axes = [[2.0, 0.5], [-0.3, 0.7]];
     let quarter = std::f64::consts::FRAC_PI_2;
     for start in [0.0, -quarter, 2.0 * quarter] {
-        let poles = quarter_arc_poles(center, axes, start, 4);
+        let arcs = quarter_arcs(start, 4).expect("four quarter arcs");
+        let poles: Vec<_> = arcs
+            .poles()
+            .map(|pole| (pole.on(center, axes[0], axes[1]), pole.weight.get()))
+            .collect();
         let knots: Vec<f64> = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
             .into_iter()
             .map(|index| start + index * quarter)
             .collect();
-        let parameters = PcurveParameters::QuarterArcs { start, arcs: 4 };
+        let parameters = PcurveParameters::QuarterArcs(arcs);
         for step in 0..=16_u8 {
             let angle = start + std::f64::consts::TAU * f64::from(step) / 16.0;
             let expected = [

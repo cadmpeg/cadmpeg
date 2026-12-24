@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Procedural curve embedded types, decoders, resolving-ref walkers, and writer-facing patch layouts.
 
+use crate::analytic;
 use crate::kernel_header::RefWidth;
 use crate::nurbs::blend::{
     decode_optional_rolling_ball_surface, decode_rolling_ball_side, optional_rolling_ball_surface,
@@ -23,22 +24,16 @@ use crate::nurbs::reader::{
 use crate::nurbs::subtypes::{
     find_owned_intcurve_subtype, find_owned_subtype_marker, subtype_span,
 };
-use crate::nurbs::support_chart::{cone_axis_reversed, cone_is_circular_cylinder, SupportChart};
+use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{Cur, SubtypeTable};
 use crate::sab::Token;
 use cadmpeg_ir::eval::nurbs_domain_knots;
-use cadmpeg_ir::geometry::analytic::{
-    ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
-};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, pcurve::PcurveNurbs, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{
-    Angle, NonNegativeLength, NonZeroLength, PositiveI64, PositiveLength, PositiveReal,
-};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::PositiveI64;
 
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-12;
 /// Least sine of the angle between a helix major and minor vector that span a
@@ -2399,90 +2394,18 @@ pub(crate) fn exact_line_nurbs(start: Point3, end: Point3, domain: [f64; 2]) -> 
     .ok()
 }
 
-/// Build an exact degree-2 rational NURBS arc for `C(theta) = center + cos(theta)*major + sin(theta)*minor`
-/// as `theta` sweeps linearly from `theta0` to `theta1` over `[domain[0], domain[1]]`.
-pub(crate) fn exact_conic_arc_nurbs(
-    center: Point3,
-    major: Vector3,
-    minor: Vector3,
-    theta0: f64,
-    theta1: f64,
-    domain: [f64; 2],
-) -> Option<NurbsCurve> {
-    const EPS_CONIC_ARC_MIN: f64 = 1.0e-12;
-    if !(domain[0].is_finite()
-        && domain[1].is_finite()
-        && domain[0] < domain[1]
-        && theta0.is_finite()
-        && theta1.is_finite())
-    {
+/// Most quarter turns that a recovered conic edge covers.
+const CONIC_EDGE_QUARTER_TURNS: u32 = 16;
+/// Largest sweep, in radians, that states no arc.
+const EMPTY_CONIC_ARC: f64 = 1.0e-12;
+
+/// The arc from `angles[0]` to `angles[1]` over `domain`, for a conic edge
+/// recovered from its support.
+pub(crate) fn conic_edge_arc(angles: [f64; 2], domain: [f64; 2]) -> Option<RationalArc> {
+    if (angles[1] - angles[0]).abs() <= EMPTY_CONIC_ARC {
         return None;
     }
-    let delta = theta1 - theta0;
-    if !delta.is_finite() || delta.abs() <= EPS_CONIC_ARC_MIN {
-        return None;
-    }
-    let spans = (1_usize..=16).find(|&k| {
-        f64::from(u32::try_from(k).unwrap_or(16)) * std::f64::consts::FRAC_PI_2
-            >= delta.abs() - EPS_CONIC_ARC_MIN
-    })?;
-    let span_angle = delta / f64::from(u32::try_from(spans).ok()?);
-    let half_angle = 0.5 * span_angle;
-    let w_mid = cadmpeg_ir::scalar::NonZeroReal::new(half_angle.cos())?;
-    let w_end = cadmpeg_ir::scalar::NonZeroReal::ONE;
-    let eval = |angle: f64| {
-        let (s, c) = angle.sin_cos();
-        Point3::new(
-            center.x + c * major.x + s * minor.x,
-            center.y + c * major.y + s * minor.y,
-            center.z + c * major.z + s * minor.z,
-        )
-    };
-    let mut poles = Vec::with_capacity(2 * spans + 1);
-    let mut knots = Vec::with_capacity(2 * spans + 4);
-    knots.push(domain[0]);
-    knots.push(domain[0]);
-    knots.push(domain[0]);
-    poles.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
-        point: eval(theta0),
-        weight: w_end,
-    });
-    let span_count = f64::from(u32::try_from(spans).ok()?);
-    for k in 0..spans {
-        let a = theta0 + span_angle * f64::from(u32::try_from(k).ok()?);
-        let b = theta0 + span_angle * f64::from(u32::try_from(k + 1).ok()?);
-        let mid = 0.5 * (a + b);
-        let (sm, cm) = mid.sin_cos();
-        let inv_w = 1.0 / w_mid.get();
-        poles.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
-            point: Point3::new(
-                center.x + (cm * major.x + sm * minor.x) * inv_w,
-                center.y + (cm * major.y + sm * minor.y) * inv_w,
-                center.z + (cm * major.z + sm * minor.z) * inv_w,
-            ),
-            weight: w_mid,
-        });
-        poles.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
-            point: eval(b),
-            weight: w_end,
-        });
-        let knot = if k + 1 == spans {
-            domain[1]
-        } else {
-            domain[0]
-                + (domain[1] - domain[0]) * (f64::from(u32::try_from(k + 1).ok()?) / span_count)
-        };
-        knots.push(knot);
-        knots.push(knot);
-    }
-    knots.push(domain[1]);
-    NurbsCurve::new(
-        2,
-        knots,
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points: poles },
-        false,
-    )
-    .ok()
+    RationalArc::circular(angles, domain).filter(|arc| arc.spans() <= CONIC_EDGE_QUARTER_TURNS)
 }
 
 /// Exact 3D curve of a linear 2-pole pcurve along an analytic surface (plane
@@ -2540,7 +2463,9 @@ pub(crate) fn analytic_surface_isoline_along(
                 );
                 let major = Vector3::new(r * ref_dir.x, r * ref_dir.y, r * ref_dir.z);
                 let minor = Vector3::new(r * v_dir.x, r * v_dir.y, r * v_dir.z);
-                exact_conic_arc_nurbs(center, major, minor, start.u, end.u, domain)
+                conic_edge_arc([start.u, end.u], domain)?
+                    .curve(center, major, minor)
+                    .ok()
             } else {
                 None
             }
@@ -2577,7 +2502,9 @@ pub(crate) fn analytic_surface_isoline_along(
                     lr * ratio * v_dir.y,
                     lr * ratio * v_dir.z,
                 );
-                exact_conic_arc_nurbs(center, major, minor, start.u, end.u, domain)
+                conic_edge_arc([start.u, end.u], domain)?
+                    .curve(center, major, minor)
+                    .ok()
             } else {
                 None
             }
@@ -2596,7 +2523,9 @@ pub(crate) fn analytic_surface_isoline_along(
                     r * (cu * ref_dir.z + su * v_dir.z),
                 );
                 let minor = Vector3::new(r * axis.x, r * axis.y, r * axis.z);
-                exact_conic_arc_nurbs(center, radial, minor, start.v, end.v, domain)
+                conic_edge_arc([start.v, end.v], domain)?
+                    .curve(center, radial, minor)
+                    .ok()
             } else if agree(start.v, end.v, std::f64::consts::PI) {
                 let (sv, cv) = start.v.sin_cos();
                 let ring_r = r * cv;
@@ -2608,7 +2537,9 @@ pub(crate) fn analytic_surface_isoline_along(
                 let major =
                     Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
                 let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
-                exact_conic_arc_nurbs(ring_center, major, minor, start.u, end.u, domain)
+                conic_edge_arc([start.u, end.u], domain)?
+                    .curve(ring_center, major, minor)
+                    .ok()
             } else {
                 None
             }
@@ -2648,7 +2579,9 @@ pub(crate) fn analytic_surface_isoline_along(
                     minor_r * radial_unit.z,
                 );
                 let minor = Vector3::new(minor_r * axis.x, minor_r * axis.y, minor_r * axis.z);
-                exact_conic_arc_nurbs(tube_center, major, minor, v0, v1, domain)
+                conic_edge_arc([v0, v1], domain)?
+                    .curve(tube_center, major, minor)
+                    .ok()
             } else if agree(v0, v1, std::f64::consts::TAU) {
                 let (sv, cv) = v0.sin_cos();
                 let ring_r = major_r + minor_r * cv;
@@ -2660,7 +2593,9 @@ pub(crate) fn analytic_surface_isoline_along(
                 let major =
                     Vector3::new(ring_r * ref_dir.x, ring_r * ref_dir.y, ring_r * ref_dir.z);
                 let minor = Vector3::new(ring_r * v_dir.x, ring_r * v_dir.y, ring_r * v_dir.z);
-                exact_conic_arc_nurbs(ring_center, major, minor, u0, u1, domain)
+                conic_edge_arc([u0, u1], domain)?
+                    .curve(ring_center, major, minor)
+                    .ok()
             } else {
                 None
             }
@@ -3452,16 +3387,6 @@ pub(super) fn embedded_surface_with_ranges(cur: &mut Cur<'_>) -> Option<Embedded
     embedded_surface_fields(cur, true)
 }
 
-fn admitted_placement(
-    point: Point3,
-    axis: UnitVector3,
-    reference: UnitVector3,
-) -> Option<(FinitePoint3, OrthonormalFrame3)> {
-    let frame = OrthonormalFrame3::from_units(axis, reference)?;
-    let point = FinitePoint3::new(point)?;
-    Some((point, frame))
-}
-
 /// Skip one cone interval bound: `TRUE` and a `DOUBLE`, or a bare `FALSE`.
 fn skip_cone_bound(cur: &mut Cur<'_>) -> Option<()> {
     if cur.take_bool()? {
@@ -3478,97 +3403,53 @@ pub(crate) fn analytic_support(
     kind: &str,
     cur: &mut Cur<'_>,
 ) -> Option<(SurfaceGeometry, SupportChart)> {
-    let point = cur.take_position()?;
-    let point = Point3::new(
-        point[0] * LEN_TO_MM,
-        point[1] * LEN_TO_MM,
-        point[2] * LEN_TO_MM,
-    );
-    match kind {
+    let origin = cur.take_position()?;
+    let (surface, chart) = match kind {
         "plane" => {
-            let normal = normalized(cur.take_vector3()?)?;
+            let normal = cur.take_vector3()?;
             let reference = cur.take_vector3()?;
-            let u_axis = normalized(reference)?;
-            let scale = reference[0].hypot(reference[1]).hypot(reference[2]);
-            let chart = SupportChart::plane(cur.take_bool()?, scale)?;
-            let (origin, frame) = admitted_placement(point, normal, u_axis)?;
-            Some((
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(PlaneSurface::new(
-                    origin, frame,
-                ))),
-                chart,
-            ))
+            let scale = Vector3::from(reference).norm();
+            (
+                analytic::plane(origin, normal, reference)?,
+                SupportChart::plane(cur.take_bool()?, scale)?,
+            )
         }
         "cone" => {
-            let native_axis = normalized(cur.take_vector3()?)?;
+            let axis = cur.take_vector3()?;
             let major = cur.take_vector3()?;
-            let radius = major[0].hypot(major[1]).hypot(major[2]) * LEN_TO_MM;
-            let ref_direction = normalized(major)?;
             let ratio = cur.take_f64()?;
             skip_cone_bound(cur)?;
             skip_cone_bound(cur)?;
             let sine = cur.take_f64()?;
             let cosine = cur.take_f64()?;
             let u_scale = cur.take_f64()?;
-            let chart = SupportChart::cone(sine, cosine, ratio, u_scale, cur.take_bool()?)?;
-            let surface = if cone_is_circular_cylinder(sine, ratio) {
-                let (origin, frame) = admitted_placement(point, native_axis, ref_direction)?;
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(CylinderSurface::new(
-                    origin,
-                    frame,
-                    PositiveLength::new(radius)?,
-                )))
-            } else {
-                let axis = if cone_axis_reversed(sine, cosine, ratio) {
-                    native_axis.negated()
-                } else {
-                    native_axis
-                };
-                let (origin, frame) = admitted_placement(point, axis, ref_direction)?;
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(ConeSurface::new(
-                    origin,
-                    frame,
-                    NonNegativeLength::new(radius)?,
-                    PositiveReal::new(ratio)?,
-                    Angle::new(sine.abs().atan2(cosine.abs()))?,
-                )))
-            };
-            Some((surface, chart))
+            (
+                analytic::cone(origin, axis, major, ratio, [sine, cosine])?,
+                SupportChart::cone(sine, cosine, ratio, u_scale, cur.take_bool()?)?,
+            )
         }
         "sphere" => {
-            let radius = cur.take_f64()? * LEN_TO_MM;
-            let ref_direction = normalized(cur.take_vector3()?)?;
-            let axis = normalized(cur.take_vector3()?)?;
-            let chart = SupportChart::sphere(radius, cur.take_bool()?);
-            let (center, frame) = admitted_placement(point, axis, ref_direction)?;
-            Some((
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(SphereSurface::new(
-                    center,
-                    frame,
-                    NonZeroLength::new(radius)?,
-                ))),
-                chart,
-            ))
+            let radius = cur.take_f64()?;
+            let reference = cur.take_vector3()?;
+            let axis = cur.take_vector3()?;
+            (
+                analytic::sphere(origin, axis, reference, radius)?,
+                SupportChart::sphere(radius, cur.take_bool()?),
+            )
         }
         "torus" => {
-            let axis = normalized(cur.take_vector3()?)?;
-            let major_radius = cur.take_f64()? * LEN_TO_MM;
-            let minor_radius = cur.take_f64()? * LEN_TO_MM;
-            let ref_direction = normalized(cur.take_vector3()?)?;
-            let chart = SupportChart::torus(major_radius, minor_radius, cur.take_bool()?);
-            let (center, frame) = admitted_placement(point, axis, ref_direction)?;
-            Some((
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(TorusSurface::new(
-                    center,
-                    frame,
-                    PositiveLength::new(major_radius.abs())?,
-                    NonZeroLength::new(minor_radius)?,
-                ))),
-                chart,
-            ))
+            let axis = cur.take_vector3()?;
+            let major_radius = cur.take_f64()?;
+            let minor_radius = cur.take_f64()?;
+            let reference = cur.take_vector3()?;
+            (
+                analytic::torus(origin, axis, reference, major_radius, minor_radius)?,
+                SupportChart::torus(major_radius, minor_radius, cur.take_bool()?),
+            )
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some((SurfaceGeometry::Solved(surface), chart))
 }
 
 fn embedded_surface_fields(cur: &mut Cur<'_>, preserve_ranges: bool) -> Option<EmbeddedSupport> {

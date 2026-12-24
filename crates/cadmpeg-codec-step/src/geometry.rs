@@ -10,15 +10,17 @@ use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::{
     analytic::ConeSurface,
-    nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3},
+    nurbs::{
+        arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
+    },
     pcurve::PcurveGeometry,
     placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{DirectionAboveEpsilon, UnitVector3};
 
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
@@ -143,9 +145,6 @@ pub(crate) fn elliptical_cone_net(
     cone: &ConeSurface,
     extent: &ConeNetExtent,
 ) -> Option<NurbsSurface> {
-    const QUARTERS: u32 = 4;
-    const CORNER: f64 = std::f64::consts::SQRT_2;
-    const CORNER_WEIGHT: f64 = std::f64::consts::FRAC_1_SQRT_2;
     /// A section radius within rounding of zero states the apex, not a side.
     const APEX_RADIUS_ROUNDING: f64 = 1.0e-9;
     let [low, high] = extent.heights;
@@ -177,42 +176,30 @@ pub(crate) fn elliptical_cone_net(
     if low_side * high_side < 0 {
         return None;
     }
-    let corner_weight = NonZeroReal::new(CORNER_WEIGHT)?;
-    let unit_weight = NonZeroReal::new(1.0)?;
-    let mut rows = Vec::new();
-    for index in 0..=(2 * QUARTERS) {
-        let angle = f64::from(index).mul_add(PI / 4.0, extent.start);
-        let (sin, cos) = angle.portable_sin_cos();
-        let (reach, weight) = if index % 2 == 1 {
-            (CORNER, corner_weight)
-        } else {
-            (1.0, unit_weight)
-        };
-        let direction = Vector3::new(
-            reference.x.mul_add(cos, transverse.x * ratio * sin),
-            reference.y.mul_add(cos, transverse.y * ratio * sin),
-            reference.z.mul_add(cos, transverse.z * ratio * sin),
-        );
-        let mut row = Vec::with_capacity(2);
-        for height in extent.heights {
-            let point = origin
-                .translated(axis, height)
-                .translated(direction, reach * section_radius(height));
-            row.push(WeightedPole3 {
-                point: FinitePoint3::new(point)?,
-                weight,
-            });
-        }
-        rows.push(row);
-    }
-    let mut knots = Vec::new();
-    for (quarter, multiplicity) in (0_u32..).zip([3_u32, 2, 2, 2, 3]) {
-        for _ in 0..multiplicity {
-            knots.push(f64::from(quarter).mul_add(PI / 2.0, extent.start));
-        }
-    }
+    let turn = [extent.start, extent.start + TAU];
+    let turn = RationalArc::circular(turn, turn)?;
+    let sections = extent.heights.map(|height| {
+        let radius = section_radius(height);
+        let center = origin.translated(axis, height);
+        (
+            [center.x, center.y, center.z],
+            <[f64; 3]>::from(reference.scale(radius)),
+            <[f64; 3]>::from(transverse.scale(ratio * radius)),
+        )
+    });
+    let rows = turn
+        .poles()
+        .map(|pole| {
+            sections
+                .map(|(center, x, y)| WeightedPole3 {
+                    point: Point3::from(pole.on(center, x, y)),
+                    weight: pole.weight,
+                })
+                .to_vec()
+        })
+        .collect();
     NurbsSurface::new(
-        NurbsSurfaceAxis::new(2, knots, true),
+        NurbsSurfaceAxis::new(2, turn.knots(), true),
         // One degree-1 span needs both end knots twice.
         NurbsSurfaceAxis::new(1, vec![low, low, high, high], false),
         NurbsPoleGrid::Rational { rows },

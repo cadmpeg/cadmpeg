@@ -17,7 +17,7 @@
 //! omitted, and its sense compares the form's normal with the carrier's.
 
 use cadmpeg_ir::math::array::cross;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
@@ -368,35 +368,22 @@ pub(super) fn edge_carrier(
         }
         Curve::Ellipse { frame, radii } => {
             let axis = frame_axis(frame);
-            // The neutral ellipse turns from its major direction.
-            let (major, minor_direction, major_radius, minor_radius, shift) =
-                if radii[0] >= radii[1] {
-                    (frame.x_axis, frame.y_axis, radii[0], radii[1], 0.0)
-                } else {
-                    (
-                        frame.y_axis,
-                        scale(frame.x_axis, -1.0),
-                        radii[1],
-                        radii[0],
-                        FRAC_PI_2,
-                    )
-                };
+            let (ellipse, shift) = EllipseCurve::try_from_semiaxes(
+                point(frame.origin),
+                vector(axis),
+                vector(frame.x_axis),
+                *radii,
+            )?;
             if form.is_none() {
-                let ellipse = EllipseCurve::try_new(
-                    point(frame.origin),
-                    vector(axis),
-                    vector(major),
-                    major_radius,
-                    minor_radius,
-                )?;
                 return Ok(carrier(
                     SolvedCurveGeometry::Ellipse(ellipse),
-                    [edge.interval[0] - shift, edge.interval[1] - shift],
+                    edge.interval.map(|end| end + shift),
                 ));
             }
             let middle = middle().ok_or("an ellipse's NURBS form does not evaluate")?;
-            let radii = [major_radius, minor_radius];
-            let start = angle(sub(ends[0], frame.origin), major, minor_direction, radii);
+            let major: V3 = (*ellipse.frame().reference().as_raw()).into();
+            let radii = [ellipse.major_radius().get(), ellipse.minor_radius().get()];
+            let start = angle(sub(ends[0], frame.origin), major, cross(axis, major), radii);
             let plane = Turn {
                 axis,
                 reference: major,
@@ -412,8 +399,8 @@ pub(super) fn edge_carrier(
                 point(frame.origin),
                 vector(axis),
                 vector(major),
-                major_radius,
-                minor_radius,
+                radii[0],
+                radii[1],
             )?;
             Ok(carrier(
                 SolvedCurveGeometry::Ellipse(ellipse),

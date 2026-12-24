@@ -8,6 +8,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
+use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
@@ -4064,7 +4065,7 @@ struct BrepCarrierInput<'a> {
 
 struct BrepCarrierDraft {
     staged: BrepDraft,
-    c3: HashMap<usize, cadmpeg_ir::ids::CurveId>,
+    c3: HashMap<usize, StagedBrepCurve>,
     surfaces: HashMap<usize, StagedBrepSurface>,
     child_cause: Option<String>,
 }
@@ -4072,6 +4073,13 @@ struct BrepCarrierDraft {
 struct StagedBrepSurface {
     id: cadmpeg_ir::ids::SurfaceId,
     plane_parameterization: Option<crate::surfaces::PlaneParameterization>,
+    chart: ArcChart,
+}
+
+struct StagedBrepCurve {
+    id: cadmpeg_ir::ids::CurveId,
+    /// The arcs along the parameter of the curve.
+    arcs: CoordinateArcs,
 }
 
 struct BrepStageContext<'a> {
@@ -4242,6 +4250,7 @@ fn stage_brep_carriers(
                     &curve,
                     format_args!("C3 slot {index}"),
                 )?;
+                let arcs = curve.arcs();
                 let id = match stage_curve_tree_indexed(
                     &mut staged,
                     curve,
@@ -4260,7 +4269,7 @@ fn stage_brep_carriers(
                     }
                 };
 
-                c3.insert(index, id);
+                c3.insert(index, StagedBrepCurve { id, arcs });
             }
             Ok(_) => {
                 child_cause = Some(format!("C3 slot {index} is not a curve"));
@@ -4323,6 +4332,7 @@ fn stage_brep_carriers(
                     StagedBrepSurface {
                         id,
                         plane_parameterization,
+                        chart: ArcChart::default(),
                     },
                 );
             }
@@ -4332,32 +4342,36 @@ fn stage_brep_carriers(
                         geometry,
                         definition,
                     },
-            }) => match stage_brep_procedural_surface(
-                &mut procedural_admission,
-                &mut staged,
-                index,
-                geometry,
-                definition,
-                &BrepStageContext {
-                    ctx: expand.ctx(),
-                    key,
-                    association,
-                },
-            ) {
-                Ok(id) => {
-                    surfaces.insert(
-                        index,
-                        StagedBrepSurface {
-                            id,
-                            plane_parameterization: None,
-                        },
-                    );
+            }) => {
+                let chart = definition.chart();
+                match stage_brep_procedural_surface(
+                    &mut procedural_admission,
+                    &mut staged,
+                    index,
+                    geometry,
+                    definition,
+                    &BrepStageContext {
+                        ctx: expand.ctx(),
+                        key,
+                        association,
+                    },
+                ) {
+                    Ok(id) => {
+                        surfaces.insert(
+                            index,
+                            StagedBrepSurface {
+                                id,
+                                plane_parameterization: None,
+                                chart,
+                            },
+                        );
+                    }
+                    Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+                    Err(error) => {
+                        child_cause = Some(format!("surface slot {index}: {error}"));
+                    }
                 }
-                Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
-                Err(error) => {
-                    child_cause = Some(format!("surface slot {index}: {error}"));
-                }
-            },
+            }
             Ok(_) => {
                 child_cause = Some(format!("surface slot {index} is not a surface"));
             }
@@ -4503,12 +4517,16 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
                     .then(index),
             ))
         }?;
-        let curve = c3.get(&resolved.edges[index].curve).cloned();
+        let curve = c3.get(&resolved.edges[index].curve);
+        let range = edge_param_range(edge, curve.map(|curve| &curve.arcs));
         let vertices = edge_vertices(edge, &resolved.edges[index]);
         staged.draft.geometry_mut().edges.push(Edge {
             id: id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(curve, Some(edge_param_range(edge)))
-                .map_err(crate::curves::GeometryError::unpositioned)?,
+            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
+                curve.map(|curve| curve.id.clone()),
+                Some(range),
+            )
+            .map_err(crate::curves::GeometryError::unpositioned)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertex_ids[vertices[0]].clone(),
                 vertex_ids[vertices[1]].clone(),
@@ -4909,8 +4927,11 @@ fn scale_plane_pcurves(
     Ok(())
 }
 
-fn edge_param_range(edge: &crate::brep::RawBrepEdge) -> [f64; 2] {
-    edge.proxy_domain.0.get()
+fn edge_param_range(edge: &crate::brep::RawBrepEdge, arcs: Option<&CoordinateArcs>) -> [f64; 2] {
+    edge.proxy_domain
+        .0
+        .get()
+        .map(|parameter| arcs.map_or(parameter, |arcs| arcs.spline_parameter(parameter)))
 }
 
 fn edge_vertices(
@@ -5177,12 +5198,12 @@ fn decode_pcurves(
                 }
             }
         };
-        let plane_parameterization = resolved
+        let surface = resolved
             .loops
             .get(trim_refs.loop_index)
             .and_then(|loop_record| resolved.faces.get(loop_record.face))
-            .and_then(|face| surfaces.get(&face.surface))
-            .and_then(|surface| surface.plane_parameterization);
+            .and_then(|face| surfaces.get(&face.surface));
+        let plane_parameterization = surface.and_then(|surface| surface.plane_parameterization);
         let map_point = |point: FinitePoint3| {
             let point = point.get();
             let point = Point2::new(point.x, point.y);
@@ -5237,6 +5258,19 @@ fn decode_pcurves(
                 ));
                 continue;
             }
+        };
+        let nurbs = match surface {
+            Some(surface) => surface
+                .chart
+                .restate(ctx, nurbs, trim.proxy_domain.0.get())
+                .map_err(cadmpeg_core::CodecError::from)?,
+            None => Some(nurbs),
+        };
+        let Some(nurbs) = nurbs else {
+            warnings.push(format_args!(
+                "trim {index} C2 has no finite image on its surface"
+            ));
+            continue;
         };
 
         values.push(Pcurve {
@@ -5660,10 +5694,7 @@ fn transform_decoded_curve(
             }
             Ok(())
         }
-        crate::curves::DecodedCurve::Leaf {
-            geometry,
-            warnings: _,
-        } => {
+        crate::curves::DecodedCurve::Leaf { geometry, .. } => {
             let source = std::mem::replace(
                 geometry,
                 CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),

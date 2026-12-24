@@ -62,12 +62,17 @@ impl<'a, T> ArenaMap<'a, T> {
         id: impl Fn(&'a T) -> &'a str,
     ) -> Self {
         let mut map = Self::from_slice(items, &id);
+        map.replace(overrides, id);
+        map
+    }
+
+    /// Replaces the record of each id in `overrides` that the map holds.
+    pub(super) fn replace(&mut self, overrides: &'a [T], id: impl Fn(&'a T) -> &'a str) {
         for item in overrides {
-            if let Some(entry) = map.0.get_mut(id(item)) {
+            if let Some(entry) = self.0.get_mut(id(item)) {
                 entry.1 = item;
             }
         }
-        map
     }
 
     pub(super) fn from_slice_with_extras(

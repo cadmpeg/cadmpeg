@@ -1131,18 +1131,7 @@ pub(super) fn decode(
             continue;
         }
         let record_scale = unit_scales.length([id]).get();
-        let parameter_offset = if curve_kind == LeafCurveEntity::Ellipse {
-            let first_radius = named_parameter(record, "ELLIPSE", 2).and_then(Value::number);
-            let second_radius = named_parameter(record, "ELLIPSE", 3).and_then(Value::number);
-            first_radius
-                .zip(second_radius)
-                .filter(|(first, second)| first.is_finite() && second.is_finite())
-                .and_then(|(first, second)| {
-                    (first < second).then_some(-std::f64::consts::FRAC_PI_2)
-                })
-        } else {
-            None
-        };
+        let mut parameter_offset = 0.0;
         let mut rejected = None;
         let geometry = match curve_kind {
             LeafCurveEntity::Line => named_parameter(record, "LINE", 1)
@@ -1177,35 +1166,17 @@ pub(super) fn decode(
                 .zip(named_parameter(record, "ELLIPSE", 3).and_then(Value::number))
                 .and_then(
                     |(((center, axis, reference_direction), first_radius), second_radius)| {
-                        let first_radius = first_radius * record_scale;
-                        let second_radius = second_radius * record_scale;
-                        let (major_direction, major_radius, minor_radius) =
-                            if first_radius >= second_radius {
-                                (*reference_direction.as_raw(), first_radius, second_radius)
-                            } else {
-                                // STEP ELLIPSE stores two ordered semiaxes;
-                                // neither position is required to be the
-                                // longer one. The IR ellipse is canonicalized
-                                // around its semi-major direction.
-                                (
-                                    axis.as_raw().cross(*reference_direction.as_raw()),
-                                    second_radius,
-                                    first_radius,
-                                )
-                            };
-                        let major_direction = UnitVector3::new(major_direction)?;
-                        let frame = OrthonormalFrame3::from_units(axis, major_direction)?;
-                        let major_radius = PositiveLength::new(major_radius)?;
-                        let minor_radius = PositiveLength::new(minor_radius)?;
-                        cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
-                            center,
-                            frame,
-                            major_radius,
-                            minor_radius,
-                        )
-                        .ok()
-                        .map(SolvedCurveGeometry::Ellipse)
-                        .map(CurveGeometry::Solved)
+                        let frame = OrthonormalFrame3::from_units(axis, reference_direction)?;
+                        let radii = [
+                            PositiveLength::new(first_radius * record_scale)?,
+                            PositiveLength::new(second_radius * record_scale)?,
+                        ];
+                        let (ellipse, shift) =
+                            cadmpeg_ir::geometry::analytic::EllipseCurve::from_semiaxes(
+                                center, frame, radii,
+                            );
+                        parameter_offset = shift;
+                        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)))
                     },
                 ),
             LeafCurveEntity::Parabola => named_parameter(record, "PARABOLA", 1)
@@ -1256,8 +1227,8 @@ pub(super) fn decode(
             }
         };
         if let Some(geometry) = geometry {
-            if let Some(offset) = parameter_offset {
-                curve_parameter_offsets.insert(id, offset);
+            if parameter_offset != 0.0 {
+                curve_parameter_offsets.insert(id, parameter_offset);
             }
             ir.geometry.curves.push(Curve {
                 parameter_range: None,

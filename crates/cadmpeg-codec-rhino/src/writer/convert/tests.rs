@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, HyperbolaCurve, 
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::super::exact::ArcAxis;
+use super::super::exact::conic_arcs;
 use super::curve_nurbs;
 
 /// Relative distance within which a conic and its NURBS form agree at a
@@ -33,8 +33,8 @@ fn assert_nurbs_equals(curve: &SolvedCurveGeometry, range: [f64; 2], map: impl F
 }
 
 fn arc_map(range: [f64; 2], hyperbolic: bool) -> impl Fn(f64) -> f64 {
-    let axis = ArcAxis::new(range[0], range[1], hyperbolic).expect("the range has arcs");
-    move |value| axis.parameter(value)
+    let arcs = conic_arcs(range, hyperbolic).expect("the range has arcs");
+    move |value| arcs.parameter(value)
 }
 
 #[test]
