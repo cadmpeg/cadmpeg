@@ -55,7 +55,7 @@ macro_rules! geometric {
     };
 }
 
-mod counted_incidence;
+pub(super) mod counted_incidence;
 mod curve_pieces;
 mod detached_curves;
 pub(super) mod loop_nesting;
@@ -141,15 +141,12 @@ pub(crate) struct ProfileGeometryWork {
     cap_outline_assumed_selections: Cell<usize>,
     cap_carrier_assumed: Cell<bool>,
     cap_carrier_assumed_selections: Cell<usize>,
-    spatial_transition_assumed: Cell<bool>,
-    spatial_transition_assumed_selections: Cell<usize>,
     shortest_loop_assumed: Cell<bool>,
     shortest_loop_assumed_selections: Cell<usize>,
     hole_boundary_inferred_selections: Cell<usize>,
     region_hole_inferred_selections: Cell<usize>,
     crossing_runs_assumed: Cell<bool>,
     crossing_runs_assumed_selections: Cell<usize>,
-    unresolved_profile_groups: Cell<usize>,
     composed_profile_groups: Cell<usize>,
     body_circle_rings_assumed_selections: Cell<usize>,
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
@@ -215,7 +212,7 @@ fn keep_build<T, S: std::hash::BuildHasher>(
 }
 
 /// The number of flags a search sets for the open selection.
-const SEARCH_FLAGS: usize = 13;
+const SEARCH_FLAGS: usize = 12;
 
 /// The addresses of a sketch and of its entity slice, the slice length, and
 /// the bits of a tolerance.
@@ -399,7 +396,7 @@ pub(super) struct ProfileForks {
 
 pub(super) struct SelectionWork {
     join_envelope_limit: Option<usize>,
-    counts: [usize; 25],
+    counts: [usize; 23],
     arrangement: usize,
     crossing: usize,
     /// The builds that `arrangement` counts, with the work of each.
@@ -449,7 +446,7 @@ impl ProfileGeometryWork {
         })
     }
 
-    fn counters(&self) -> [&Cell<usize>; 25] {
+    fn counters(&self) -> [&Cell<usize>; 23] {
         [
             &self.crossing_run_skipped_selections,
             &self.arrangement_skipped_selections,
@@ -468,12 +465,10 @@ impl ProfileGeometryWork {
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
-            &self.spatial_transition_assumed_selections,
             &self.shortest_loop_assumed_selections,
             &self.hole_boundary_inferred_selections,
             &self.region_hole_inferred_selections,
             &self.crossing_runs_assumed_selections,
-            &self.unresolved_profile_groups,
             &self.composed_profile_groups,
             &self.body_circle_rings_assumed_selections,
         ]
@@ -617,15 +612,12 @@ impl ProfileGeometryWork {
             cap_outline_assumed_selections: Cell::new(0),
             cap_carrier_assumed: Cell::new(false),
             cap_carrier_assumed_selections: Cell::new(0),
-            spatial_transition_assumed: Cell::new(false),
-            spatial_transition_assumed_selections: Cell::new(0),
             shortest_loop_assumed: Cell::new(false),
             shortest_loop_assumed_selections: Cell::new(0),
             hole_boundary_inferred_selections: Cell::new(0),
             region_hole_inferred_selections: Cell::new(0),
             crossing_runs_assumed: Cell::new(false),
             crossing_runs_assumed_selections: Cell::new(0),
-            unresolved_profile_groups: Cell::new(0),
             composed_profile_groups: Cell::new(0),
             body_circle_rings_assumed_selections: Cell::new(0),
             sampled_regions: RefCell::new(Vec::new()),
@@ -643,12 +635,6 @@ impl ProfileGeometryWork {
         id: &cadmpeg_ir::design::ids::SketchEntityId,
     ) -> Option<&'a crate::design::sketches::SketchEntity> {
         entities.get(self.entity_position(entities, id)?)
-    }
-
-    /// A same-sketch extrude profile group did not resolve to one selection.
-    pub(crate) fn note_unresolved_profile_group(&self) {
-        self.unresolved_profile_groups
-            .set(self.unresolved_profile_groups.get() + 1);
     }
 
     /// A same-sketch extrude profile group composed its operand regions as their union.
@@ -1068,7 +1054,6 @@ impl ProfileGeometryWork {
             &self.polyline_side_assumed,
             &self.cap_outline_assumed,
             &self.cap_carrier_assumed,
-            &self.spatial_transition_assumed,
         ]
     }
 
@@ -1179,6 +1164,37 @@ impl ProfileGeometryWork {
         self.shortest_loop_assumed.set(flags[13]);
     }
 
+    /// The counts of closed selections for the two assumptions on coincident
+    /// curves that [`Self::coincident_losses`] reports.
+    pub(crate) fn coincident_selections(&self) -> [usize; 2] {
+        [
+            self.coincident_direction_assumed_selections.get(),
+            self.coincident_circle_piece_assumed_selections.get(),
+        ]
+    }
+
+    /// One loss that names `feature` for each assumption on coincident curves
+    /// that a selection closed after the counts `before` made.
+    pub(crate) fn coincident_losses(
+        &self,
+        before: [usize; 2],
+        feature: &cadmpeg_ir::design::ids::FeatureId,
+    ) -> Vec<LossNote> {
+        let [direction, circle_piece] = self.coincident_selections();
+        let mut losses = Vec::new();
+        if direction != before[0] {
+            losses.push(F3dLossCode::FeatureProfileCoincidentDirectionAssumed.note(format!(
+                "Feature {feature} selects a profile that depends on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124)."
+            )));
+        }
+        if circle_piece != before[1] {
+            losses.push(F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.note(format!(
+                "Feature {feature} selects a profile through a member of a circle whose coincident twin has a member with the same words, where the piece count exceeds the nodes of the member-list partition by one. The reading adds a node at angle pi and takes a piece that this node does not bound; the cause and position of the extra piece are open (DR-500)."
+            )));
+        }
+        losses
+    }
+
     /// The number of assumptions that the closed selections made.
     pub(crate) fn assumptions(&self) -> usize {
         [
@@ -1195,7 +1211,6 @@ impl ProfileGeometryWork {
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
-            &self.spatial_transition_assumed_selections,
             &self.shortest_loop_assumed_selections,
             &self.hole_boundary_inferred_selections,
             &self.region_hole_inferred_selections,
@@ -1221,7 +1236,7 @@ impl ProfileGeometryWork {
 
     /// Each flag that the open selection can set, with the count of closed
     /// selections that set it.
-    fn selection_flags(&self) -> [(&Cell<bool>, &Cell<usize>); 20] {
+    fn selection_flags(&self) -> [(&Cell<bool>, &Cell<usize>); 19] {
         [
             (
                 &self.crossing_run_skipped,
@@ -1294,10 +1309,6 @@ impl ProfileGeometryWork {
             (
                 &self.cap_carrier_assumed,
                 &self.cap_carrier_assumed_selections,
-            ),
-            (
-                &self.spatial_transition_assumed,
-                &self.spatial_transition_assumed_selections,
             ),
             (
                 &self.shortest_loop_assumed,
@@ -1412,19 +1423,14 @@ impl ProfileGeometryWork {
         self.cap_carrier_assumed.set(true);
     }
 
-    /// Record that the open selection stated the stored spatial profiles of a
-    /// spatial Sketch frame that the Extrude transition did not certify.
-    pub(crate) fn note_spatial_transition_assumed(&self) {
-        self.spatial_transition_assumed.set(true);
-    }
-
     /// Record that the open selection took the loop with the fewest curves for
     /// a picked curve that several profile loops use.
     pub(crate) fn note_shortest_loop_assumed(&self) {
         self.shortest_loop_assumed.set(true);
     }
 
-    /// One loss for each cap that made a closed selection skip a search.
+    /// One loss for each cap that made a closed selection skip a search, and
+    /// for each assumption that no loss of [`Self::coincident_losses`] names.
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
         if let Some(limit) = self.join_envelope_limit.get() {
@@ -1462,12 +1468,6 @@ impl ProfileGeometryWork {
                 "{flags} extrude profile selection(s) joined stored loops to atomic faces by reading each entry's first operand as a traversal flag; that reading is assumed (DR-124), and the listed entry order was not checked."
             )));
         }
-        let coincident = self.coincident_direction_assumed_selections.get();
-        if coincident != 0 {
-            losses.push(F3dLossCode::FeatureProfileCoincidentDirectionAssumed.note(format!(
-                "{coincident} extrude profile selection(s) depended on the member flags of an edge of coincident curves: a selected ring has such an edge, or a ring with such an edge has the curves of a member list. The reading accepts such an edge when one distinct member that names one of its curves has that curve's traversal direction, and it checks no flag of the edge's other members; which curve's direction sets the flag is open (DR-124)."
-            )));
-        }
         let cut_assumed = self.cut_regions_assumed_selections.get();
         if cut_assumed != 0 {
             losses.push(F3dLossCode::FeatureProfileCutRegionsAssumed.note(format!(
@@ -1498,12 +1498,6 @@ impl ProfileGeometryWork {
                 "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis. When both sides fit, the faces of each ring on the two sides are mirror images about the axis within the linear tolerance, and the Revolve turns fully, so both sides give one body; the choice of side is not stored (DR-1076)."
             )));
         }
-        let coincident_circle = self.coincident_circle_piece_assumed_selections.get();
-        if coincident_circle != 0 {
-            losses.push(F3dLossCode::FeatureProfileCoincidentCirclePieceAssumed.note(format!(
-                "{coincident_circle} extrude profile selection(s) read a member of a circle whose coincident twin has a member with the same words, where the piece count exceeds the nodes of the member-list partition by one. The reading adds a node at angle pi and takes a piece that this node does not bound; the cause and position of the extra piece are open (DR-500)."
-            )));
-        }
         let island_absence = self.island_absence_assumed_selections.get();
         if island_absence != 0 {
             losses.push(F3dLossCode::FeatureProfileIslandAbsenceAssumed.note(format!(
@@ -1526,12 +1520,6 @@ impl ProfileGeometryWork {
         if cap_carrier != 0 {
             losses.push(F3dLossCode::FeatureProfileCapCarrierAssumed.note(format!(
                 "{cap_carrier} extrude profile selection(s) were read from an end cap with an edge whose carrier is not proven. The reading assumes, from the edge's end points and interior sample, that the edge is the straight line between its ends, or the circular arc through its ends and the sample."
-            )));
-        }
-        let spatial_transition = self.spatial_transition_assumed_selections.get();
-        if spatial_transition != 0 {
-            losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
-                "{spatial_transition} extrude profile selection(s) stated the spatial profiles that the stored selection of a spatial Sketch frame names, or the one profile of the Sketch. The Extrude transition did not certify the stored spatial selection: its far caps were not compared with the union of the profiles (DR-780)."
             )));
         }
         let shortest_loop = self.shortest_loop_assumed_selections.get();
@@ -1562,12 +1550,6 @@ impl ProfileGeometryWork {
         if crossing_runs != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingRunsAssumed.note(format!(
                 "{crossing_runs} profile selection(s) count consecutive pieces of a curve across a pruned interior crossing as one member use. The reading assumes that this crossing preserves the stored member multiplicity."
-            )));
-        }
-        let unresolved_groups = self.unresolved_profile_groups.get();
-        if unresolved_groups != 0 {
-            losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
-                "{unresolved_groups} extrude profile group(s) remain native because their sketch-profile regions did not resolve to one selection."
             )));
         }
         let composed_groups = self.composed_profile_groups.get();
@@ -6152,22 +6134,30 @@ fn sketch_geometry_speed_bound(
     }
 }
 
+/// The point of a line, a circle or an arc at `parameter`: a line runs from 0
+/// at its start to 1 at its end, the others by the angle.
+pub(super) fn line_or_arc_point(curve: &PlanarCurve, parameter: f64) -> Option<Point2> {
+    match curve {
+        PlanarCurve::Line { start, end } => Some(Point2::new(
+            start.u + parameter * (end.u - start.u),
+            start.v + parameter * (end.v - start.v),
+        )),
+        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
+            Some(Point2::new(
+                center.u + radius.get() * parameter.cos(),
+                center.v + radius.get() * parameter.sin(),
+            ))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn sketch_geometry_point(
     geometry: &crate::design::sketches::SketchGeometry,
     parameter: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Point2>, CodecError> {
     Ok(match geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => Some(Point2::new(
-            start.u + parameter * (end.u - start.u),
-            start.v + parameter * (end.v - start.v),
-        )),
-        SketchGeometry::Curve(
-            PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-        ) => Some(Point2::new(
-            center.u + radius.get() * parameter.cos(),
-            center.v + radius.get() * parameter.sin(),
-        )),
         SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
             let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
@@ -6180,7 +6170,8 @@ pub(super) fn sketch_geometry_point(
             ))?
             .map(Point2::from)
         }
-        _ => None,
+        SketchGeometry::Curve(curve) => line_or_arc_point(curve, parameter),
+        SketchGeometry::Text(_) => None,
     })
 }
 

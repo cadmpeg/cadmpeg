@@ -158,10 +158,10 @@ fn decal_image(
         "name_class_tag": "279", "name_record_index": 18, "name_byte_offset": 130,
         "name_frame_length": 41, "asset_name": "mark.png", "asset_name_offset": 155,
         "placement": {
-            "byte_offset": 0, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
+            "byte_offset": 0, "class_tag": "267", "type_version": 7, "vertex_count": 3, "ordinal": 1,
             "u_axis": [2.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0],
             "flag_bytes": cadmpeg_ir::native::bytes::NativeBytes::from(flags),
-            "reference_separator": 1, "normal_gap": gap, "normal": normal,
+            "scalar_separator": 1, "reference_separator": 1, "normal_gap": gap, "normal": normal,
             "origin": [1.0, 2.0, 3.0], "image_name": "mark", "triangle_index_count": 3
         }
     });
@@ -258,6 +258,11 @@ fn a_decal_notes_a_frame_that_its_layout_does_not_settle() {
     ] {
         assert!(!settled.noted(code) && tilted.noted(code));
     }
+    assert!(settled.inexact().is_empty());
+    let [(placement, Exactness::Inferred)] = &tilted.inexact()[..] else {
+        panic!("one inferred field")
+    };
+    assert!(placement["frame"]["resolved"].is_object());
 }
 
 #[test]

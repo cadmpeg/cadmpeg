@@ -50,31 +50,33 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 /// The group parse of a scope reference. A record that the stream's type table
-/// registers with the point-data type is a point-data record and not a group;
-/// any other record, registered or not, is parsed.
+/// registers with the point-data type is a point-data record and not a group.
+/// A record of the placement-construction type starts with its placement, whose
+/// zero words can pass for the fields of an empty group, so it is no unclosed
+/// group. Any other record, registered or not, is parsed.
 pub(super) fn reference_group_parse(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record_index: u32,
     parse: impl FnOnce() -> ConstructionOperandGroupParse,
 ) -> ConstructionOperandGroupParse {
-    if is_point_data_record(stream_types, record_index) {
-        ConstructionOperandGroupParse::NotAGroup
-    } else {
-        parse()
-    }
-}
+    use crate::design::decode::{placement_construction, scopes::point_data};
 
-fn is_point_data_record(
-    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
-    record_index: u32,
-) -> bool {
-    stream_types
-        .get(&u64::from(record_index))
-        .is_some_and(|(type_guid, _)| {
-            type_guid.eq_ignore_ascii_case(
-                crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID,
-            )
-        })
+    let registered = |expected: &str| {
+        stream_types
+            .get(&u64::from(record_index))
+            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(expected))
+    };
+    if registered(point_data::POINT_DATA_TYPE_GUID) {
+        return ConstructionOperandGroupParse::NotAGroup;
+    }
+    match parse() {
+        ConstructionOperandGroupParse::Unclosed
+            if registered(placement_construction::TYPE_GUID) =>
+        {
+            ConstructionOperandGroupParse::NotAGroup
+        }
+        read => read,
+    }
 }
 
 /// Decode counted construction-operand groups named by feature scopes.

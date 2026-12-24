@@ -123,7 +123,7 @@ fn objects<'a>(
         .unwrap()
 }
 
-fn no_ids() -> super::Persistent<'static> {
+pub(super) fn no_ids() -> super::Persistent<'static> {
     super::Persistent {
         faces: &[],
         wrapped: &[],

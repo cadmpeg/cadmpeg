@@ -441,17 +441,25 @@ candidate has one of these exact anchors:
 
 For the first anchor, the candidate starts at the second `01`; the final
 `04` is the first metadata tag. For the second anchor, the candidate starts at
-its first `01`, and `MODEL` is the first metadata value. The two anchors can
-identify the same candidate. Exactly one complete roster follows the anchors
+its first `01`, and `MODEL` is the first metadata value. A third anchor is a
+lane-state header `01 lane_state_count_plus_one:u8 lane_state[lane_state_count]`
+with `lane_state_count >= 2` and every state byte `00` or `01`, followed by
+`01 occurrence_count_plus_one:u8` and one occurrence marker. Its candidate
+starts at the `01 metadata_count_plus_one:u8` header of the metadata table that
+ends at the lane-state header. The third anchor applies only when the other
+two locate no complete roster. The anchors can identify the same candidate.
+Exactly one complete roster follows the anchors
 in the bounded entry. Its component roster has this grammar:
 
 ```text
 01 metadata_count_plus_one:u8
 metadata[metadata_count]
-01 03 occurrence_lane_form:u8 00
+01 lane_state_count_plus_one:u8
+occurrence_lane_form:u8 occurrence_lane_flag[lane_state_count - 1]
 01 occurrence_count_plus_one:u8
 occurrence_marker[occurrence_count]
-01 02 ff ff ff ff
+01 reference_count_plus_one:u8
+reference[reference_count + 3]
 01 prototype_count_plus_one:u8
 prototype[prototype_count]
 01 occurrence_count_plus_one:u8
@@ -465,17 +473,23 @@ uuid_index:u8[occurrence_count]
 Each `metadata` and `prototype` is `04 record_len:u8`, followed by
 `record_len - 2` non-control UTF-8 bytes and a zero terminator; `record_len`
 counts its own length byte, the string bytes, and the terminator. The first
-metadata value is nonempty. Its text does not identify a component. The
-`occurrence_lane_form` is `00` or `01`. Each
-`occurrence_marker` is `31` or `39`; the marker and its source offset are
-retained with the corresponding occurrence. The form and marker bytes delimit
-the occurrence lane but do not assign hierarchy, placement, or state. Each
+metadata value is nonempty. Its text does not identify a component.
+`lane_state_count` is at least 2. The `occurrence_lane_form` and each
+`occurrence_lane_flag` are `00` or `01`; the base lane state is one flag `00`.
+Each `occurrence_marker` is `31`, `39`, or `3a`; the marker and its source
+offset are retained with the corresponding occurrence. The form, flag, and
+marker bytes delimit the occurrence lane but do not assign hierarchy,
+placement, or state. Each `reference` is a nullable compact index: `ff`, one
+byte in `00..7f`, or `80..fe, low:u8`. The references have no assigned role. Each
 occurrence index is one-based and lies in `1..=prototype_count`. Occurrence
 order and repeated indices preserve distinct uses of the same named prototype.
 The roster does not assign hierarchy or a placement transform.
 
-Each `uuid` uses string tag `03` and the same length framing, and contains 36
-lowercase hexadecimal UUID characters with hyphens at positions 8, 13, 18, and 23. Each UUID index is one-based and lies in `1..=uuid_count`. It associates
+Each `uuid` uses string tag `03` and the same length framing. Its text is a
+canonical UUID of 36 lowercase hexadecimal characters with hyphens at
+positions 8, 13, 18, and 23, or a persistent NX identifier: printable ASCII
+text that contains `.`, such as `host.GenuineInt.1.0.2.3`. A placement
+identity frame carries the same text. Each UUID index is one-based and lies in `1..=uuid_count`. It associates
 the corresponding occurrence ordinal with the UUID table independently of the
 prototype index.
 
@@ -644,8 +658,11 @@ A placement UUID that occurs once in the FastLoad UUID table selects the
 FastLoad uses that reference that table entry. When every selected use names
 one prototype and the number of uses equals the number of placements with
 that UUID, each of these placements places that prototype. Placements of
-distinct child parts can share one UUID. The FastLoad prototype and the
-part-reference child agree for every placement that both select.
+distinct child parts can share one UUID. The part-reference child of a
+placement can differ from the external file of the FastLoad prototype that the
+same placement places. That placement places the FastLoad prototype. The decoder
+keeps the part-reference child of each placement that no FastLoad prototype
+selects, and charges `assembly.placement-order-contradicted`.
 
 ### 2.4 Legacy CFB envelope
 

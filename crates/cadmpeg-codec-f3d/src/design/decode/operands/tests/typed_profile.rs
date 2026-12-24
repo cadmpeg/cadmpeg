@@ -742,7 +742,7 @@ fn compact_profile_chain_with_a_sketch_scope_is_not_sketchless() {
 fn sketchless_selection_of_another_asset_names_its_asset_guid() {
     let note = super::super::sketch_profiles::sketchless_profile_selection_loss(
         100,
-        80,
+        "extrude-80",
         "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
         Some("12345678-1234-1234-1234-123456789abc"),
     );
@@ -752,7 +752,7 @@ fn sketchless_selection_of_another_asset_names_its_asset_guid() {
     );
     assert_eq!(
         note.message,
-        "Profile selection record 100 of Extrude scope record 80 has a chain record that names no Sketch; its asset GUID aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee is not the Design's asset GUID, and the profile stays native."
+        "Feature extrude-80: profile selection record 100 has a chain record that names no Sketch; its asset GUID aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee is not the Design's asset GUID, and the profile stays native."
     );
 }
 
@@ -760,7 +760,7 @@ fn sketchless_selection_of_another_asset_names_its_asset_guid() {
 fn sketchless_selection_of_the_design_asset_names_no_sketch() {
     let note = super::super::sketch_profiles::sketchless_profile_selection_loss(
         100,
-        80,
+        "extrude-80",
         "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
         Some("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"),
     );
@@ -770,7 +770,7 @@ fn sketchless_selection_of_the_design_asset_names_no_sketch() {
     );
     assert_eq!(
         note.message,
-        "Profile selection record 100 of Extrude scope record 80 has a chain record that names no Sketch, and the profile stays native."
+        "Feature extrude-80: profile selection record 100 has a chain record that names no Sketch, and the profile stays native."
     );
 }
 
@@ -912,6 +912,7 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
                     );
                     assert_eq!(losses.len(), expected, "{kind:?}, {native}, {role:?}");
                     if let Some(loss) = losses.first() {
+                        assert!(loss.message.contains(extrusion.feature.as_str()));
                         assert_eq!(
                             loss.code.local_code(),
                             "feature.extrude-profile-sketch-absent"

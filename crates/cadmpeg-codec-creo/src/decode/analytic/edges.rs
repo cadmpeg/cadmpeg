@@ -16,7 +16,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::super::surfaces::intersection_resolve::curve_contains_points;
 
 use super::planes::valid_positive_nurbs_curve;
-use super::vertices::{finite_model_point, model_points_agree};
+use super::vertices::{finite_model_point, model_points_agree_within};
 use crate::vecmath::dot;
 
 macro_rules! require_some {
@@ -731,6 +731,16 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
     range: [f64; 2],
     points: [[f64; 3]; 2],
 ) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
+    orient_periodic_conic_edge_carrier_within(ctx, geometry, range, points, EPS_AGREE)
+}
+
+pub(in crate::decode) fn orient_periodic_conic_edge_carrier_within(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    geometry: &mut CurveGeometry,
+    range: [f64; 2],
+    points: [[f64; 3]; 2],
+    tolerance: f64,
+) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
     let start = require_some!(cadmpeg_ir::eval::finite_or_refusal(
         cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
             ctx, geometry, range[0],
@@ -741,8 +751,8 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
         return Ok(None);
     };
     match [
-        model_points_agree(start, first),
-        model_points_agree(start, second),
+        model_points_agree_within(start, first, tolerance),
+        model_points_agree_within(start, second, tolerance),
     ] {
         [true, _] => Ok(Some(range)),
         [false, true] => {

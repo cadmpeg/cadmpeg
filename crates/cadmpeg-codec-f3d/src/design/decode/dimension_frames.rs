@@ -888,23 +888,56 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
 pub(crate) struct RecipeTags<'a> {
     by_reference: crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
     discriminated: HashSet<&'a str>,
+    /// The tags of the bodies outside the current model, if any.
+    past: Option<Box<RecipeTags<'a>>>,
 }
 
 impl<'a> RecipeTags<'a> {
     pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
-        let mut index = Self {
+        let of = |discriminated: HashSet<&'a str>| Self {
             by_reference: crate::history_records::fast_map::FastMap::default(),
-            discriminated: crate::records::sketch_links::discriminated_attributes(tags),
+            discriminated,
+            past: None,
         };
+        let mut index = of(crate::records::sketch_links::discriminated_attributes(tags));
         for tag in tags {
-            for &id in &tag.design_references {
-                let group = index.by_reference.entry(id).or_default();
-                if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
-                    group.push(tag);
-                }
+            if tag.is_past() {
+                let discriminated = &index.discriminated;
+                index
+                    .past
+                    .get_or_insert_with(|| Box::new(of(discriminated.clone())))
+                    .insert(tag);
+            } else {
+                index.insert(tag);
             }
         }
         index
+    }
+
+    /// Index the tags of the bodies outside the current model in `tags`, and
+    /// `replaced`, for [`Self::bind_answer`].
+    pub(crate) fn of_past_bodies(
+        tags: &'a [PersistentSubentityTag],
+        replaced: &'a [PersistentSubentityTag],
+    ) -> Self {
+        let mut index = Self {
+            by_reference: crate::history_records::fast_map::FastMap::default(),
+            discriminated: HashSet::new(),
+            past: None,
+        };
+        for tag in tags.iter().filter(|tag| tag.is_past()).chain(replaced) {
+            index.insert(tag);
+        }
+        index
+    }
+
+    fn insert(&mut self, tag: &'a PersistentSubentityTag) {
+        for &id in &tag.design_references {
+            let group = self.by_reference.entry(id).or_default();
+            if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
+                group.push(tag);
+            }
+        }
     }
 
     fn matching(&self, id: i64) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
@@ -944,16 +977,62 @@ impl<'a> RecipeTags<'a> {
         faces
     }
 
+    /// The tags that answer the recipe operand `owner` with the prefix `names`
+    /// and the recipe reference `recipe`: those of the current bodies, or
+    /// those of the bodies outside the current model where only they answer.
+    /// The names answer before the recipe reference alone does.
+    pub(crate) fn answering<'t>(
+        &'t self,
+        owner: &str,
+        names: &[crate::records::dimensions::DesignRecipeReference],
+        recipe: Option<i64>,
+    ) -> &'t Self {
+        let Some(past) = &self.past else {
+            return self;
+        };
+        let owned =
+            |tag: &PersistentSubentityTag| crate::ids::same_native_occurrence(&tag.id, owner);
+        let named = |tags: &Self| {
+            names.iter().any(|name| {
+                tags.matching(name.design_reference)
+                    .any(|tag| owned(tag) && is_named(tag, name))
+            })
+        };
+        let joined = |tags: &Self| {
+            recipe.is_some_and(|id| {
+                tags.matching(id).any(|tag| {
+                    owned(tag)
+                        && matches!(tag.target, cadmpeg_ir::attributes::AttributeTarget::Face(_))
+                })
+            })
+        };
+        if !named(self) && (named(past) || !joined(self) && joined(past)) {
+            past
+        } else {
+            self
+        }
+    }
+
+    /// Bind `reference` of `owner` to the tags of the current bodies and of
+    /// the bodies outside the current model.
     pub(crate) fn bind(
         &self,
         reference: &mut crate::records::dimensions::DesignRecipeReference,
         owner: &str,
     ) {
-        bind_recipe_reference_candidates(
-            reference,
-            self.matching(reference.design_reference),
-            Some(owner),
-        );
+        let id = reference.design_reference;
+        let past = self.past.iter().flat_map(|past| past.matching(id));
+        bind_recipe_reference_candidates(reference, self.matching(id).chain(past), Some(owner));
+    }
+
+    /// Bind `reference` of `owner` to the tags that [`Self::answering`] gives.
+    pub(crate) fn bind_answer(
+        &self,
+        reference: &mut crate::records::dimensions::DesignRecipeReference,
+        owner: &str,
+    ) {
+        let id = reference.design_reference;
+        bind_recipe_reference_candidates(reference, self.matching(id), Some(owner));
     }
 }
 
@@ -973,6 +1052,17 @@ pub(crate) fn bind_dimension_recipe_reference_candidates(
     }
 }
 
+/// Whether `tag` carries the token and the Design reference of `name`.
+fn is_named(
+    tag: &PersistentSubentityTag,
+    name: &crate::records::dimensions::DesignRecipeReference,
+) -> bool {
+    tag.token.as_str() == name.token
+        && tag.token_integer == name.token_integer
+        && tag.discriminator == name.discriminator
+        && tag.design_references.contains(&name.design_reference)
+}
+
 pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference: &mut crate::records::dimensions::DesignRecipeReference,
     tags: impl IntoIterator<Item = &'a PersistentSubentityTag>,
@@ -984,13 +1074,13 @@ pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference.candidate_edges.clear();
     reference.alternate_selector_faces.clear();
     reference.alternate_selector_edges.clear();
-    for tag in tags.into_iter().filter(|tag| {
-        tag.token.as_str() == reference.token
-            && tag.token_integer == reference.token_integer
-            && tag.discriminator == reference.discriminator
-            && tag.design_references.contains(&reference.design_reference)
-            && owner_id.is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id))
-    }) {
+    for tag in tags {
+        let named = is_named(tag, reference)
+            && owner_id
+                .is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id));
+        if !named {
+            continue;
+        }
         let matching_selector = tag.selector == reference.selector;
         match (&tag.target, matching_selector) {
             (AttributeTarget::Face(face), true) => reference.candidate_faces.push(face.clone()),
@@ -1554,9 +1644,9 @@ pub(crate) fn annotation_can_follow_parameter(
 
 /// Decode paired `EntityGenesis` dimensional frames carrying annotation data
 /// and a direct backlink to the governed parameter owner. The second value is
-/// the number of frames of each stream scope that are read after a parameter
-/// only because a Position scope without ordered references does not end the
-/// interval (f3d-open-items.md DR-4471).
+/// the number of frames of each stream scope that are read after a parameter or
+/// before an owner without a scope only because a Position scope without
+/// ordered references does not limit the interval (f3d-open-items.md DR-4471).
 pub(crate) fn decode_dimension_annotation_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -1584,8 +1674,7 @@ pub(crate) fn decode_dimension_annotation_frames(
         .filter_map(|header| Some((native_stream(&header.id)?, header.record_index)))
         .collect();
     let mut out = Vec::new();
-    let mut past_a_position = BTreeMap::new();
-    let mut decoded_offsets = HashSet::new();
+    let mut decoded = BTreeMap::new();
     let mut streams = Vec::new();
     let mut by_stream = HashMap::new();
     let mut offsets = HashMap::new();
@@ -1640,7 +1729,7 @@ pub(crate) fn decode_dimension_annotation_frames(
                 continue;
             };
 
-            intervals.push((start, end, Some(companion.record_index()), false));
+            intervals.push((start, end, Some(companion.record_index()), None));
         }
         for interval in scopes.iter().filter_map(|scope| {
             if native_stream(&scope.id) != Some(stream) {
@@ -1648,7 +1737,7 @@ pub(crate) fn decode_dimension_annotation_frames(
             }
             let end = usize::try_from(*ends.get(&(stream, scope.record_index))?).ok()?;
             let start = usize::try_from(scope.byte_offset()).ok()?;
-            (start < end).then_some((start, end, None, false))
+            (start < end).then_some((start, end, None, None))
         }) {
             intervals.push(interval);
         }
@@ -1657,10 +1746,16 @@ pub(crate) fn decode_dimension_annotation_frames(
                 && annotation_can_follow_parameter(parameter, owners, &stored_records)
         }) {
             if let Some(interval) = bounds.after_record(stream, parameter.byte_offset()) {
-                intervals.push((interval.0, interval.1, None, true));
+                intervals.push((interval.0, interval.1, None, Some(Anchor::Start)));
             }
         }
-        for (start, end, containing_companion_record_index, after_parameter) in intervals {
+        intervals.extend(
+            bounds
+                .before_unscoped_owners(owners)
+                .filter(|(owner_stream, _)| *owner_stream == stream)
+                .map(|(_, (start, end))| (start, end, None, Some(Anchor::End))),
+        );
+        for (start, end, containing_companion_record_index, anchor) in intervals {
             let scan_end = end
                 .checked_add(11)
                 .map_or(bytes.len(), |limit| limit.min(bytes.len()));
@@ -1698,16 +1793,19 @@ pub(crate) fn decode_dimension_annotation_frames(
                         ));
                     };
                     position = paired_at + 1;
-                    let key = (stream, frame.byte_offset());
-                    if !decoded_offsets.contains(&key) {
-                        decoded_offsets.insert(key);
-                        let before = u64_from_index(start)..frame.byte_offset();
-                        if after_parameter && bounds.passes_a_position(stream, before) {
-                            *past_a_position.entry(stream.to_owned()).or_default() += 1;
-                        }
-
-                        out.push(frame);
-                    }
+                    let to_anchor = match anchor {
+                        Some(Anchor::Start) => u64_from_index(start)..frame.byte_offset(),
+                        Some(Anchor::End) => frame.byte_offset()..u64_from_index(end),
+                        None => 0..0,
+                    };
+                    let past_a_position = bounds.first_position(stream, to_anchor).is_some();
+                    decoded
+                        .entry((stream, frame.byte_offset()))
+                        .and_modify(|held| *held &= past_a_position)
+                        .or_insert_with(|| {
+                            out.push(frame);
+                            past_a_position
+                        });
                 } else {
                     position = at + 1;
                 }
@@ -1715,7 +1813,18 @@ pub(crate) fn decode_dimension_annotation_frames(
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut past_a_position = BTreeMap::new();
+    for ((stream, _), _) in decoded.into_iter().filter(|(_, assumed)| *assumed) {
+        *past_a_position.entry(stream.to_owned()).or_default() += 1;
+    }
     Ok((out, past_a_position))
+}
+
+/// The end of a frame interval at the record that the interval belongs to.
+#[derive(Debug, Clone, Copy)]
+enum Anchor {
+    Start,
+    End,
 }
 
 /// The property block of a dimension frame after its operands at `at`: the
@@ -2371,6 +2480,28 @@ impl<'a> CompanionBounds<'a> {
         Some((start, *offsets.get(next)?))
     }
 
+    /// The bytes before each parameter owner without a scope, from the owner,
+    /// parameter, or scope record before it, past the scopes of `passed_scopes`,
+    /// with the stream of the owner.
+    pub(crate) fn before_unscoped_owners(
+        &self,
+        owners: &'a [DesignParameterOwner],
+    ) -> impl Iterator<Item = (&'a str, (usize, usize))> + '_ {
+        owners
+            .iter()
+            .filter(|owner| owner.is_unscoped())
+            .filter_map(|owner| {
+                let stream = native_stream(owner.id())?;
+                let end = usize::try_from(owner.byte_offset()).ok()?;
+                let offsets = self.record_offsets.get(stream)?;
+                let before = offsets
+                    .partition_point(|&offset| offset < end)
+                    .checked_sub(1);
+                let start = before.map_or(0, |last| offsets[last] + 1);
+                Some((stream, (start, end)))
+            })
+    }
+
     /// The byte interval `companion` owns: from its payload to the next owner,
     /// parameter, or scope record, or to the next reference member of a scope
     /// other than the companion's owning scope. The interval passes the
@@ -2421,12 +2552,15 @@ impl<'a> CompanionBounds<'a> {
             .is_some_and(|passed| holds_an_offset(passed, interval))
     }
 
-    /// Whether a Position scope of `stream` without ordered references starts
-    /// in `interval`.
-    pub(super) fn passes_a_position(&self, stream: &str, interval: Range<u64>) -> bool {
-        self.passed_scopes
-            .get(stream)
-            .is_some_and(|passed| holds_an_offset(passed, interval))
+    /// The offset of the first Position scope of `stream` without ordered
+    /// references that starts in `interval`.
+    pub(super) fn first_position(&self, stream: &str, interval: Range<u64>) -> Option<u64> {
+        let passed = self.passed_scopes.get(stream)?;
+        let first = passed.partition_point(|&offset| u64_from_index(offset) < interval.start);
+        passed
+            .get(first)
+            .map(|&offset| u64_from_index(offset))
+            .filter(|&offset| offset < interval.end)
     }
 }
 

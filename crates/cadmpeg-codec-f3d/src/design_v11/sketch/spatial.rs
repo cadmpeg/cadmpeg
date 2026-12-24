@@ -20,7 +20,7 @@ use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -242,19 +242,41 @@ fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
                 .map(|(circle, range)| bounded(circle, Some(range)))
                 .ok_or("arc")
         }
+        Geometry::Ellipse {
+            center,
+            normal,
+            reference_direction,
+            radii,
+            range,
+        } => {
+            let ellipse = OrthonormalFrame3::from_units(*normal, *reference_direction)
+                .map(|frame| InlineCurve::Ellipse(EllipseCurve::new(*center, frame, *radii)))
+                .ok_or("ellipse")?;
+            let Some([start, end]) = range else {
+                return Ok(bounded(ellipse, None));
+            };
+            let (start, end) = (start.get(), end.get());
+            let end = if end <= start { end + TAU } else { end };
+            IncreasingParameterInterval::new([start, end])
+                .map(|range| bounded(ellipse, Some(range)))
+                .ok_or("ellipse")
+        }
         Geometry::Nurbs { curve } => Ok(bounded(InlineCurve::Nurbs(curve.clone()), None)),
         Geometry::NurbsSurface { .. } => Err("nurbs_surface"),
+        Geometry::Native { kind } => Err(*kind),
     }
 }
 
-/// The class of `geometry`, `None` for a surface.
+/// The class of `geometry`, `None` for a surface and for a curve of another
+/// kind that the sketch keeps by name.
 const fn class(geometry: &Geometry) -> Option<EntityClass> {
     match geometry {
         Geometry::Point { .. } => Some(EntityClass::Point),
         Geometry::Line { .. } => Some(EntityClass::Line),
         Geometry::Circle { .. } | Geometry::Arc { .. } => Some(EntityClass::Circle),
+        Geometry::Ellipse { .. } => Some(EntityClass::Ellipse),
         Geometry::Nurbs { .. } => Some(EntityClass::Curve),
-        Geometry::NurbsSurface { .. } => None,
+        Geometry::NurbsSurface { .. } | Geometry::Native { .. } => None,
     }
 }
 

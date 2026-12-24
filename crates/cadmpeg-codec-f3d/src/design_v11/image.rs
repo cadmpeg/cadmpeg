@@ -18,6 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use crate::design::features::{composed_name_loss, stored_name};
@@ -180,10 +181,17 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
             AssetContent::Embedded { data } => pixel_size(data.as_bytes()),
             AssetContent::External { .. } => None,
         };
-        place(placement, pixels, source)
+        place(
+            placement,
+            stored.placement_layout_is_assumed(),
+            pixels,
+            source,
+        )
     });
     if placement.is_none() {
         source.unstated("the placement");
+    } else if stored.placement_layout_is_assumed() {
+        source.mark("value.placement", Exactness::Inferred);
     }
     Some(FeatureOperation::Decal(Box::new(Decal {
         image: image.id.clone(),
@@ -198,14 +206,15 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
 
 fn place(
     stored: &DesignDecalPlacement,
+    layout_is_assumed: bool,
     pixels: Option<[u32; 2]>,
     source: &mut Source<'_>,
 ) -> Option<DecalPlacement> {
     let [u, v, normal] = [stored.u_axis, stored.v_axis, stored.normal].map(Vector3::from);
-    if !stored.has_stated_layout() {
+    if layout_is_assumed {
         source.assume(
             F3dLossCode::DecalPlacementLayoutAssumed,
-            "the frame is read at the one position that closes the placement record (DR-484)",
+            "the record does not state type version 7 with its stored layout, and the frame is read in the first known layout that closes the record (DR-484)",
         );
     }
     if !stored.normal_is_parallel_to_axes() {

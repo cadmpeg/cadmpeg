@@ -337,10 +337,84 @@ fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
         .into_iter()
         .map(|value| (0, value.to_owned()))
         .collect::<Vec<_>>();
+        let own = super::super::StoredAppearance::read(&strings, |_| None);
         assert_eq!(
-            super::super::own_appearances(&strings, &nodes, entity),
+            super::super::own_appearances(&strings, &nodes, own.as_ref(), entity),
             expected,
             "{library} {entity}"
+        );
+    }
+}
+
+/// The appearance entry with which a record ends gives the appearance of the
+/// body of the record, also when a browser node that the record names is that
+/// of another body. That body keeps its assumed appearance.
+#[test]
+fn an_appearance_entry_sets_the_appearance_of_the_body_of_its_record() {
+    use super::super::occurrences::OwnAppearance::{Assumed, Set, Unclear};
+    use super::super::{AppearanceOrigin, StoredAppearance};
+    use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
+
+    const NODE: &str = "1b5e92d0-eade-40d5-ab4d-35af2eb411b4";
+    const VISUAL: &str = "674E6024-4294-4322-B572-A88F64F0DA77";
+    const USER_LIBRARY: &str = "user/a/library.adsklib";
+    let nodes = std::collections::HashMap::from([(NODE.to_owned(), 985)]);
+    for (library, origin, is_entry, set, own) in [
+        (
+            APPEARANCE_LIBRARY_ID,
+            AppearanceOrigin::Set,
+            true,
+            vec![985, 986],
+            vec![(986, Set), (985, Assumed)],
+        ),
+        (
+            APPEARANCE_LIBRARY_ID,
+            AppearanceOrigin::Set,
+            false,
+            vec![985],
+            vec![(986, Assumed), (985, Assumed)],
+        ),
+        (
+            USER_LIBRARY,
+            AppearanceOrigin::Set,
+            true,
+            vec![986],
+            vec![(986, Set)],
+        ),
+        (
+            USER_LIBRARY,
+            AppearanceOrigin::Material,
+            true,
+            Vec::new(),
+            vec![(986, Unclear)],
+        ),
+    ] {
+        let strings = [
+            PHYSICAL_MATERIAL_LIBRARY_ID,
+            "PrismMaterial-018",
+            NODE,
+            VISUAL,
+            library,
+            "Prism-090",
+        ]
+        .map(|value| (0, value.to_owned()));
+        let stored = StoredAppearance {
+            visual: 3,
+            origin,
+            is_entry,
+        };
+        let named = super::super::body_record_appearances(&strings, &nodes, Some(&stored), 986);
+        assert!(named.iter().all(|(_, visual)| &**visual == VISUAL));
+        let named = named.into_iter().map(|(entity, _)| entity);
+        assert_eq!(
+            named.collect::<Vec<_>>(),
+            set,
+            "{library} {origin:?} {is_entry}"
+        );
+        assert_eq!(
+            super::super::own_appearances(&strings, &nodes, Some(&stored), 986),
+            own,
+            "{library} {origin:?} {is_entry}"
         );
     }
 }

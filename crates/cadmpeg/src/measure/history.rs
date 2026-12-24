@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::anyhow;
 use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
 use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -213,6 +214,13 @@ fn evaluation_state(
     let document_bodies = loaded.ir.geometry.bodies.len();
     let poses = resolved.poses().clone();
     install_only(&mut loaded.ir, &scope, resolved);
+    // The rollback states which occurrences exist in the current state, not in
+    // the installed one.
+    for container in &mut loaded.ir.design.containers {
+        if let Container::Ordered { rollback, .. } = container {
+            *rollback = None;
+        }
+    }
     let state_bodies = loaded.ir.geometry.bodies.len();
     if let Some(config) = &configuration {
         materialize_occurrences(&mut loaded.ir, &scope, config)?;

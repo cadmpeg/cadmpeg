@@ -327,6 +327,9 @@ pub(crate) enum CreoLossCode {
     TocScanCapped,
     /// Component occurrences reference model files the decode does not open.
     AssemblyComponentsExternal,
+    /// A component occurrence takes a `ConfigName` attribute as its prototype
+    /// family-table configuration name.
+    AssemblyConfigurationNameAssumed,
     /// The component table closes with a row count other than its declared
     /// count.
     AssemblyMemberTableIncomplete,
@@ -519,6 +522,7 @@ impl CreoLossCode {
             Self::CurveExpressionTextCapped => "curve-expression.text-capped",
             Self::TocScanCapped => "container.toc-scan-capped",
             Self::AssemblyComponentsExternal => "assembly.components-external",
+            Self::AssemblyConfigurationNameAssumed => "assembly.configuration-name-assumed",
             Self::AssemblyMemberTableIncomplete => "assembly.member-table-incomplete",
             Self::AssemblyMemberTableUnread => "assembly.member-table-unread",
             Self::AssemblyMemberReferenceUnresolved => "assembly.member-reference-unresolved",
@@ -683,6 +687,7 @@ impl CreoLossCode {
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyMemberReferenceUnresolved
             | Self::AssemblyConstraintsNotTransferred
+            | Self::AssemblyConfigurationNameAssumed
             | Self::DesignParameterReferenceAsText
             | Self::DesignParameterKindUnresolved
             | Self::TopologyFaceBoundaryUnstated
@@ -850,9 +855,9 @@ impl CreoLossCode {
             Self::DesignParameterReferenceAsText | Self::DesignParameterKindUnresolved => {
                 LossTaxonomy::ParametricRecordOmitted
             }
-            Self::NonVisibleCarrierVisibilityNotStated | Self::GeneralToleranceUnresolved => {
-                LossTaxonomy::MetadataNotTransferred
-            }
+            Self::NonVisibleCarrierVisibilityNotStated
+            | Self::GeneralToleranceUnresolved
+            | Self::AssemblyConfigurationNameAssumed => LossTaxonomy::MetadataNotTransferred,
             Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyConstraintsNotTransferred => {
@@ -1063,6 +1068,7 @@ mod tests {
                 "curve-expression.text-capped",
                 "container.toc-scan-capped",
                 "assembly.components-external",
+                "assembly.configuration-name-assumed",
                 "assembly.member-table-incomplete",
                 "assembly.member-table-unread",
                 "assembly.member-reference-unresolved",

@@ -9,9 +9,9 @@ use crate::nurbs::blend::{
 use crate::nurbs::core::{curve_block, surface_block};
 use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_curve::{
-    embedded_base_curve_resolving_refs, embedded_support, embedded_surface,
-    embedded_surface_with_ranges, optional_embedded_surface_with_bounds, optional_helix_revision,
-    EmbeddedSupport,
+    embedded_base_curve_resolving_refs, embedded_cacheless_helix, embedded_support,
+    embedded_surface, embedded_surface_with_ranges, optional_embedded_surface_with_bounds,
+    optional_helix_revision, EmbeddedSupport,
 };
 use crate::nurbs::reader::{decode_nullable, millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
@@ -22,6 +22,7 @@ use cadmpeg_ir::geometry::blends::{BlendCrossSection, RollingBallSide, RollingBa
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::revision_forms::{
     RevisionCacheForm, RevisionSurfaceParameterization, VariableBlendCache,
 };
@@ -166,6 +167,15 @@ pub enum EmbeddedTSplineSubtransform {
     },
 }
 
+/// The reference curve of a taper surface.
+#[derive(Clone)]
+pub enum TaperReference {
+    /// A curve block or the solved cache of an embedded intcurve.
+    Nurbs(NurbsCurve),
+    /// An embedded `helix_int_cur` that stores no cache.
+    Helix(Box<ProceduralCurveDefinition>),
+}
+
 /// Source-native procedural semantics before embedded geometry is assigned IR ids.
 #[derive(Clone)]
 pub enum DecodedProceduralSurfaceDefinition {
@@ -194,7 +204,7 @@ pub enum DecodedProceduralSurfaceDefinition {
         /// Embedded base surface.
         support: SurfaceGeometry,
         /// Embedded reference curve.
-        reference: NurbsCurve,
+        reference: TaperReference,
         /// Embedded UV curve, absent for `nullbs`.
         pcurve: Option<PcurveNurbs>,
         /// Native taper parameter.
@@ -3663,6 +3673,19 @@ fn revision_sweep_sur(
     )))
 }
 
+/// The reference curve field of a revision-gated taper.
+fn taper_reference(cur: &mut Cur<'_>, table: &SubtypeTable) -> Option<TaperReference> {
+    let start = cur.pos();
+    if let Some(curve) = embedded_base_curve_resolving_refs(cur, table) {
+        return Some(TaperReference::Nurbs(curve));
+    }
+    cur.set_pos(start);
+    let definition = embedded_cacheless_helix(cur, table)?
+        .into_definition()
+        .ok()?;
+    Some(TaperReference::Helix(Box::new(definition)))
+}
+
 fn taper_spl_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
@@ -3703,7 +3726,7 @@ fn taper_spl_sur(
             Err(error) => return Some(Err(error)),
         };
         let support = support.into_surface()?;
-        let reference = embedded_base_curve_resolving_refs(&mut cur, table)?;
+        let reference = taper_reference(&mut cur, table)?;
         let reference_endpoints = [
             cur.take_optional_range_value()?.value(),
             cur.take_optional_range_value()?.value(),
@@ -3803,7 +3826,7 @@ fn taper_spl_sur(
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::Taper {
             support,
-            reference,
+            reference: TaperReference::Nurbs(reference),
             pcurve,
             parameter,
             taper,

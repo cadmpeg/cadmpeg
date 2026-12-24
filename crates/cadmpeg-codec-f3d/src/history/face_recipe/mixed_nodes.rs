@@ -28,7 +28,8 @@ struct MixedSide {
     edge_ordinals: Vec<i32>,
 }
 
-/// One boundary-edge node inside a counted bounded-face recipe.
+/// One boundary-edge node inside a counted bounded-face recipe. A `-1` after a
+/// face ordinal or the side count can also be `0`.
 #[derive(Clone)]
 enum MixedNode {
     /// `[-1, -1, 2, f0, -1, f1, -1, side_count, -1, sides...]`
@@ -266,7 +267,7 @@ fn parse_mixed_nodes(
                 });
                 stack.push((next, tail));
             }
-            [edge_ord, -1, 2, f0, -1, f1, -1, sc, -1, tail @ ..] if *edge_ord >= -1 => {
+            [edge_ord, -1, 2, f0, -1 | 0, f1, -1 | 0, sc, -1 | 0, tail @ ..] if *edge_ord >= -1 => {
                 let side_count = match sc {
                     1 => 1,
                     2 => 2,
@@ -296,7 +297,7 @@ fn parse_mixed_nodes(
                     stack.push((next, tail));
                 }
             }
-            [edge_ord, -1, 1, f0, -1, sc, -1, tail @ ..] if *edge_ord >= 0 => {
+            [edge_ord, -1, 1, f0, -1 | 0, sc, -1 | 0, tail @ ..] if *edge_ord >= 0 => {
                 let side_count = match sc {
                     1 => 1,
                     2 => 2,

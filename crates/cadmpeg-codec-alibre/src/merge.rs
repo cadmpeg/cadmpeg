@@ -12,11 +12,13 @@
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::member::rescoped;
 use cadmpeg_ir::ids::{is_valid_identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
+use crate::assembly::Datums;
 use crate::dialect::registry_ids::FORMAT;
 
 /// The kind of a component file's `File` definition, after its scope.
@@ -82,6 +84,26 @@ pub(crate) fn scoped(key: &str, text: &str) -> Option<String> {
     is_valid_identity(text)
         .then(|| Keyed { key, root: None }.rescope(text))
         .flatten()
+}
+
+/// The connectors of a component file with the names of their faces as they
+/// read in the assembly when the file merges under `key`. A name holds the
+/// feature that made the face, whose identity moves with the file.
+pub(crate) fn scoped_datums(
+    ctx: &DecodeContext<'_>,
+    key: &str,
+    datums: Datums,
+) -> Result<Datums, CodecError> {
+    let keyed = Keyed { key, root: None };
+    let mut out = Datums::new();
+    for (signature, mut datum) in datums {
+        datum.name = match datum.name {
+            Some(name) => Some(rescoped(ctx, &name, &|id| keyed.rescope(id))?),
+            None => None,
+        };
+        out.insert(signature, datum);
+    }
+    Ok(out)
 }
 
 /// What a merged component leaves for the assembly to place.

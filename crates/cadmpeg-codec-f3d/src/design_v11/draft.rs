@@ -50,7 +50,7 @@ pub(super) fn draft(
     if let Some(flags) = flags {
         faces = expanded(faces, flags.tangent_chain, &mut native_options);
     }
-    let anchor = anchor(parting.as_ref(), source);
+    let anchor = anchor(flags.is_some(), parting.as_ref(), source);
     let flipped = flags.is_some_and(|flags| flags.flipped);
     let mut fixed = None;
     let angle = match (stored, &parting) {
@@ -135,8 +135,14 @@ pub(super) fn draft(
 }
 
 /// The groups that fix the draft. Two anchor groups, one of them a plane, are
-/// the pull plane and the parting tool of the legacy operand layout.
-fn anchor<'a>(controls: Option<&DesignDraftParting>, source: &Source<'a>) -> Anchor<'a> {
+/// the pull plane and the parting tool of the legacy operand layout. A prologue
+/// that is not read does not say which of the two one group is, where the other
+/// can be a group that does not close.
+fn anchor<'a>(
+    prologue_read: bool,
+    controls: Option<&DesignDraftParting>,
+    source: &Source<'a>,
+) -> Anchor<'a> {
     let groups = source.read.groups(source.scope);
     let named = |record: u32| {
         groups
@@ -171,7 +177,12 @@ fn anchor<'a>(controls: Option<&DesignDraftParting>, source: &Source<'a>) -> Anc
             pull: named(controls.pull.value),
             tool: named(controls.tool.value),
         },
-        (None, [group]) => Anchor::Neutral(Some(*group)),
+        (None, [group]) => {
+            let ambiguous = !prologue_read
+                && !source.scope.unclosed_construction_operand_groups.is_empty()
+                && source.group(DesignOperandRole::ROLE_0X10).is_some();
+            Anchor::Neutral((!ambiguous).then_some(*group))
+        }
         (None, _) => Anchor::Neutral(None),
     }
 }

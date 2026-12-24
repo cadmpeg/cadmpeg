@@ -24,7 +24,7 @@ pub(crate) const CONSTITUENTS_STREAM: &str = "CONSTITUENTS";
 pub(crate) const AUTOGRAPH_STREAM: &str = "AUTOGRAPH_DATA";
 const GLOBAL_CACHE_STREAM: &str = "GLOBAL_PARAMETER_DATA_CACHE";
 const PROPERTIES_STREAM: &str = "PROP_DATA";
-const VERSION_STREAM: &str = "VERSION";
+pub(crate) const VERSION_STREAM: &str = "VERSION";
 
 /// `head` followed by zero bytes up to `N` bytes.
 const fn padded<const N: usize>(head: &[u8]) -> [u8; N] {
@@ -188,17 +188,20 @@ impl<'a> AlibreContainer<'a> {
 
     /// The loss naming the streams of an assembly whose content the IR does
     /// not carry: every stream but `STEP_DATA`, which the assembly reader
-    /// decodes, and the streams in a known empty form.
+    /// decodes, `CONSTITUENTS` where `constituents_read` states that it reads,
+    /// and the streams in a known empty form.
     pub(crate) fn undecoded_assembly_streams_loss(
         &self,
         ctx: &DecodeContext<'a>,
+        constituents_read: bool,
     ) -> Option<LossNote> {
-        let names = self.unread_streams(ctx, |name| name.eq_ignore_ascii_case(STEP_STREAM));
+        let names = self.unread_streams(ctx, |name| {
+            name.eq_ignore_ascii_case(STEP_STREAM)
+                || (constituents_read && name.eq_ignore_ascii_case(CONSTITUENTS_STREAM))
+        });
         (!names.is_empty()).then(|| {
-            AlibreLossCode::SourceStreamsUndecoded.note(format!(
-                "streams without a decoder: {}; the component references of CONSTITUENTS repeat those of STEP_DATA",
-                names.join(", ")
-            ))
+            AlibreLossCode::SourceStreamsUndecoded
+                .note(format!("streams without a decoder: {}", names.join(", ")))
         })
     }
 
