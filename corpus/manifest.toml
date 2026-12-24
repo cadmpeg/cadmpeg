@@ -3850,6 +3850,18 @@ sha256 = "219f5281149e2df22adfd9fd50986f584c95752e673ca21ac13d51a025530329"
 notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box, then a two-sided New Body Extrude of a 10 x 10 mm rectangle on its top face: side one 3 mm along +Z, side two to the bottom face of the box. The new body spans z 0 to z 13, 1300 mm³."
 
 [[file]]
+filename = "f3d/extrude_sketch_redefined.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "d339550ebb4c60160aeea480ae30d95b15f2c77656cf2a9821b98a42be519408"
+notes = "CC0 Fusion API save. A radius 5 mm circle on the XY plane, extruded 10 mm as a new body, then the Sketch redefined onto a construction plane with normal -Z. The body spans z -10 to z 0, 785.398163 mm³."
+
+[[file]]
 filename = "f3d/extrude_to_moved_component.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -142,6 +142,10 @@ Built through the Fusion API in Fusion `2706.1.17`. `extrude_distance_then_face.
 
 Built through the Fusion API in Fusion `2706.1.17`. In `extrude_to_moved_component.f3d`, component `A` holds a `40 × 30 × 10 mm` box and stands `7 mm` above the root component by a captured position. Component `B` holds a one-sided New Body Extrude of a `20 × 15 mm` rectangle on its `XY` plane that ends at the bottom face of the box. The new body spans `z = 0..7 mm` and has `2100 mm³`. A later Hole cuts the box in `A`.
 
+### Extrude of a redefined Sketch
+
+Built through the Fusion API in Fusion `2706.1.17`. In `extrude_sketch_redefined.f3d`, an Extrude makes a `10 mm` rod from a radius-`5 mm` circle on the `XY` plane. The Sketch is then redefined onto a construction plane with normal `−Z`, without a new pick of the profile. The rod spans `z = −10..0 mm` and has `785.398 mm³`.
+
 ### Tapered Cuts
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` contains a radius-`4 mm` circle at `(20, 15) mm`. `Extrude2` cuts that circle through all of the block with a taper angle. The API read the edges and the volume at the end of the timeline.
