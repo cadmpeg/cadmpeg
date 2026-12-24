@@ -36,8 +36,11 @@ const PROP_TYPE_THREAD: u32 = 5;
 const THREAD_MARKER: &[u8] = b"JMThreadParamsToHoleDataUpdateFunc\0";
 /// Slot count expected after [`THREAD_MARKER`].
 const MARKER_SLOTS: u32 = 5;
-/// Bytes between the end of the five marker slots and the three thread diameters.
-const DIAMETERS_GAP: usize = 4;
+/// Thread-kind word preceding the three inline thread diameters (§7.2).
+const THREAD_INTERNAL: u32 = 0;
+const THREAD_EXTERNAL: u32 = 1;
+/// Millimetres per inch for inch-unit thread tables (§7.2).
+const MM_PER_IN: f64 = 25.4;
 /// Byte offsets after the end of `JMThreadFunction\0` (§7.2).
 const PROP_SLOT: usize = 60;
 const FACE_SLOT: usize = 88;
@@ -51,16 +54,29 @@ const DEPTH_MODE_FULL: u32 = 1;
 /// Printable ASCII code-unit range accepted in thread strings.
 const ASCII_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThreadKind {
+    Internal,
+    External,
+}
+
+pub(crate) struct InlineThread {
+    pub(crate) kind: ThreadKind,
+    pub(crate) major_mm: f64,
+    pub(crate) minor_mm: f64,
+    pub(crate) internal_minor_mm: f64,
+    pub(crate) external_minor_mm: f64,
+    pub(crate) designation: String,
+    pub(crate) standard: Option<String>,
+    pub(crate) unit_scale: f64,
+}
+
 struct ParsedProp {
-    major_mm: f64,
-    internal_minor_mm: f64,
-    minor_mm: f64,
-    designation: String,
-    standard: Option<String>,
+    thread: InlineThread,
     depth_mode: Option<u32>,
 }
 
-pub(crate) fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
+fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
     let tag = View::u32_le_at(bytes, at)?;
     let second = View::u32_le_at(bytes, at.checked_add(4)?)?;
     if tag == TAG_ONE && (second == MARK_REF || second == MARK_ALT) {
@@ -84,7 +100,7 @@ pub(crate) fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
     None
 }
 
-pub(crate) fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     let units = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let start = at.checked_add(4)?;
     let byte_len = units.checked_mul(2)?;
@@ -103,10 +119,7 @@ pub(crate) fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usi
     Some((text, end))
 }
 
-pub(crate) fn parse_standard_after_designation(
-    bytes: &[u8],
-    after_designation: usize,
-) -> Option<String> {
+fn parse_standard_after_designation(bytes: &[u8], after_designation: usize) -> Option<String> {
     let mut at = after_designation;
     for expected in [1_u32, 2, 1] {
         if View::u32_le_at(bytes, at)? != expected {
@@ -137,28 +150,34 @@ pub(crate) fn parse_standard_after_designation(
     (!standard.is_empty()).then_some(standard)
 }
 
-fn parse_hole_prop_thread(bytes: &[u8]) -> Option<ParsedProp> {
-    if View::u32_le_at(bytes, hole_prop_data::HOLE_TYPE)? != PROP_TYPE_THREAD {
-        return None;
-    }
-    let marker_end = counted_name_end(bytes, THREAD_MARKER)?;
-    if View::u32_le_at(bytes, marker_end)? != MARKER_SLOTS {
-        return None;
-    }
+/// Parse the inline thread block following a counted update function name
+/// inside `CLSID_JMHolePropData` (§7.2).
+///
+/// The `u32` kind word immediately after the reference slots selects the
+/// thread's physical minor diameter: `0` (internal) selects the second value
+/// (`D1`) and `1` (external) selects the third value (`d3`).
+pub(crate) fn parse_inline_thread(bytes: &[u8], marker_end: usize) -> Option<InlineThread> {
+    let slot_count = usize::try_from(View::u32_le_at(bytes, marker_end)?).ok()?;
     let mut at = marker_end.checked_add(4)?;
-    for _ in 0..MARKER_SLOTS {
+    for _ in 0..slot_count {
         at = skip_slot(bytes, at)?;
     }
-    at = at.checked_add(DIAMETERS_GAP)?;
-    let major_mm = View::f64_le_at(bytes, at)?;
-    let internal_minor_mm = View::f64_le_at(bytes, at.checked_add(8)?)?;
-    let minor_mm = View::f64_le_at(bytes, at.checked_add(16)?)?;
-    if !(major_mm.is_finite()
-        && internal_minor_mm.is_finite()
-        && minor_mm.is_finite()
-        && minor_mm > 0.0
-        && major_mm > minor_mm
-        && internal_minor_mm > 0.0)
+    let kind = match View::u32_le_at(bytes, at)? {
+        THREAD_INTERNAL => ThreadKind::Internal,
+        THREAD_EXTERNAL => ThreadKind::External,
+        _ => return None,
+    };
+    at = at.checked_add(4)?;
+    let major = View::f64_le_at(bytes, at)?;
+    let internal_minor = View::f64_le_at(bytes, at.checked_add(8)?)?;
+    let external_minor = View::f64_le_at(bytes, at.checked_add(16)?)?;
+    if !(major.is_finite()
+        && internal_minor.is_finite()
+        && external_minor.is_finite()
+        && internal_minor > 0.0
+        && external_minor > 0.0
+        && major > internal_minor
+        && major > external_minor)
     {
         return None;
     }
@@ -167,15 +186,41 @@ fn parse_hole_prop_thread(bytes: &[u8]) -> Option<ParsedProp> {
         return None;
     }
     let standard = parse_standard_after_designation(bytes, after_designation);
-    let depth_mode = View::u32_le_at(bytes, DEPTH_MODE_OFFSET);
-    Some(ParsedProp {
+    let unit_scale = if standard.as_deref().is_some_and(|s| s.contains("Inch")) {
+        MM_PER_IN
+    } else {
+        1.0
+    };
+    let major_mm = major * unit_scale;
+    let internal_minor_mm = internal_minor * unit_scale;
+    let external_minor_mm = external_minor * unit_scale;
+    let minor_mm = match kind {
+        ThreadKind::Internal => internal_minor_mm,
+        ThreadKind::External => external_minor_mm,
+    };
+    Some(InlineThread {
+        kind,
         major_mm,
-        internal_minor_mm,
         minor_mm,
+        internal_minor_mm,
+        external_minor_mm,
         designation,
         standard,
-        depth_mode,
+        unit_scale,
     })
+}
+
+fn parse_hole_prop_thread(bytes: &[u8]) -> Option<ParsedProp> {
+    if View::u32_le_at(bytes, hole_prop_data::HOLE_TYPE)? != PROP_TYPE_THREAD {
+        return None;
+    }
+    let marker_end = counted_name_end(bytes, THREAD_MARKER)?;
+    if View::u32_le_at(bytes, marker_end)? != MARKER_SLOTS {
+        return None;
+    }
+    let thread = parse_inline_thread(bytes, marker_end)?;
+    let depth_mode = View::u32_le_at(bytes, DEPTH_MODE_OFFSET);
+    Some(ParsedProp { thread, depth_mode })
 }
 
 fn double_value(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
@@ -212,7 +257,13 @@ fn read_thread(
     let key = |name| CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name);
     if let (Some(name), Some(value)) = (
         key("thread-internal-minor-diameter"),
-        FiniteReal::new(parsed.internal_minor_mm),
+        FiniteReal::new(parsed.thread.internal_minor_mm),
+    ) {
+        native_options.insert(name, NativeOption::Real(Dimension::Literal(value)));
+    }
+    if let (Some(name), Some(value)) = (
+        key("thread-external-minor-diameter"),
+        FiniteReal::new(parsed.thread.external_minor_mm),
     ) {
         native_options.insert(name, NativeOption::Real(Dimension::Literal(value)));
     }
@@ -264,8 +315,8 @@ fn read_thread(
     };
 
     let designation =
-        NonBlankString::new(parsed.designation).ok_or("thread designation is blank")?;
-    let standard = match parsed.standard.and_then(NonBlankString::new) {
+        NonBlankString::new(parsed.thread.designation).ok_or("thread designation is blank")?;
+    let standard = match parsed.thread.standard.and_then(NonBlankString::new) {
         Some(std_name) => StandardSize {
             standard: std_name,
             kind: None,
@@ -281,8 +332,8 @@ fn read_thread(
     };
     let spec = ThreadSpec {
         standard: Some(standard),
-        major_diameter: PositiveLength::new(parsed.major_mm).map(Dimension::Literal),
-        minor_diameter: PositiveLength::new(parsed.minor_mm).map(Dimension::Literal),
+        major_diameter: PositiveLength::new(parsed.thread.major_mm).map(Dimension::Literal),
+        minor_diameter: PositiveLength::new(parsed.thread.minor_mm).map(Dimension::Literal),
         pitch_diameter: None,
         pitch: None,
         hand: None,
@@ -394,9 +445,10 @@ mod tests {
 
     fn prop_object(
         depth_mode: u32,
+        kind_code: u32,
         major: f64,
         d1: f64,
-        minor: f64,
+        d3: f64,
         designation: &str,
         standard: &str,
     ) -> Vec<u8> {
@@ -409,10 +461,10 @@ mod tests {
         for _ in 0..MARKER_SLOTS {
             bytes.extend(one_slot(0));
         }
-        bytes.extend([0_u8; DIAMETERS_GAP]);
+        bytes.extend(kind_code.to_le_bytes());
         bytes.extend(major.to_le_bytes());
         bytes.extend(d1.to_le_bytes());
-        bytes.extend(minor.to_le_bytes());
+        bytes.extend(d3.to_le_bytes());
         bytes.extend(utf16_counted(designation));
         for word in [1_u32, 2, 1] {
             bytes.extend(word.to_le_bytes());
@@ -470,12 +522,23 @@ mod tests {
 
     #[test]
     fn blind_thread_reads_diameters_standard_and_length() {
-        let prop = prop_object(DEPTH_MODE_BLIND, 6.0, 4.917, 4.773, "M6", "ISO Test");
+        let prop = prop_object(
+            DEPTH_MODE_BLIND,
+            THREAD_EXTERNAL,
+            6.0,
+            4.917,
+            4.773,
+            "M6",
+            "ISO Test",
+        );
         let parsed = parse_hole_prop_thread(&prop).unwrap();
-        assert_eq!(parsed.designation, "M6");
-        assert_eq!(parsed.standard.as_deref(), Some("ISO Test"));
-        assert!((parsed.major_mm - 6.0).abs() < 1e-9);
-        assert!((parsed.minor_mm - 4.773).abs() < 1e-9);
+        assert_eq!(parsed.thread.kind, ThreadKind::External);
+        assert_eq!(parsed.thread.designation, "M6");
+        assert_eq!(parsed.thread.standard.as_deref(), Some("ISO Test"));
+        assert!((parsed.thread.major_mm - 6.0).abs() < 1e-9);
+        assert!((parsed.thread.minor_mm - 4.773).abs() < 1e-9);
+        assert!((parsed.thread.internal_minor_mm - 4.917).abs() < 1e-9);
+        assert!((parsed.thread.external_minor_mm - 4.773).abs() < 1e-9);
 
         let classes = ["CLSID_JMPart", PROP_DATA_CLASS, PROXY_CLASS, DOUBLE_CLASS];
         let objects = [
@@ -563,14 +626,91 @@ mod tests {
                 PositiveLength::new(12.0).unwrap()
             )))
         );
+        assert_eq!(
+            thread.spec.minor_diameter,
+            Some(Dimension::Literal(PositiveLength::new(4.773).unwrap()))
+        );
+        assert_eq!(
+            thread.native_options.get(
+                &CodecName::new(
+                    &cadmpeg_ir::codec_id!("solidedge"),
+                    "thread-internal-minor-diameter"
+                )
+                .unwrap()
+            ),
+            Some(&NativeOption::Real(Dimension::Literal(
+                FiniteReal::new(4.917).unwrap()
+            )))
+        );
+        assert_eq!(
+            thread.native_options.get(
+                &CodecName::new(
+                    &cadmpeg_ir::codec_id!("solidedge"),
+                    "thread-external-minor-diameter"
+                )
+                .unwrap()
+            ),
+            Some(&NativeOption::Real(Dimension::Literal(
+                FiniteReal::new(4.773).unwrap()
+            )))
+        );
         assert!(losses
             .iter()
             .any(|loss| loss.code.local_code() == "feature.thread-assumed"));
     }
 
     #[test]
+    fn internal_thread_selects_internal_minor_diameter() {
+        let prop = prop_object(
+            DEPTH_MODE_FULL,
+            THREAD_INTERNAL,
+            4.5,
+            3.959,
+            3.887,
+            "M4.5 x 0.5",
+            "ISO Metric",
+        );
+        let parsed = parse_hole_prop_thread(&prop).unwrap();
+        assert_eq!(parsed.thread.kind, ThreadKind::Internal);
+        assert!((parsed.thread.major_mm - 4.5).abs() < 1e-9);
+        assert!((parsed.thread.minor_mm - 3.959).abs() < 1e-9);
+        assert!((parsed.thread.external_minor_mm - 3.887).abs() < 1e-9);
+    }
+
+    #[test]
+    fn unknown_thread_kind_word_is_rejected() {
+        let prop = prop_object(DEPTH_MODE_FULL, 2, 8.0, 6.647, 6.466, "M8", "ISO Metric");
+        assert!(parse_hole_prop_thread(&prop).is_none());
+    }
+
+    #[test]
+    fn inch_standard_scales_inline_thread_diameters() {
+        let prop = prop_object(
+            DEPTH_MODE_BLIND,
+            THREAD_INTERNAL,
+            0.4375,
+            0.3834,
+            0.3762,
+            "7/16-20 UNF",
+            "ANSI Inch",
+        );
+        let parsed = parse_hole_prop_thread(&prop).unwrap();
+        assert!((parsed.thread.major_mm - 11.1125).abs() < 1e-9);
+        assert!((parsed.thread.minor_mm - 9.73836).abs() < 1e-9);
+        assert!((parsed.thread.external_minor_mm - 9.55548).abs() < 1e-9);
+    }
+
+    #[test]
     fn full_thread_with_empty_standard_uses_designation_and_full_length() {
-        let prop = prop_object(DEPTH_MODE_FULL, 8.0, 6.647, 6.466, "M8", "");
+        let prop = prop_object(
+            DEPTH_MODE_FULL,
+            THREAD_EXTERNAL,
+            8.0,
+            6.647,
+            6.466,
+            "M8",
+            "",
+        );
         let classes = ["CLSID_JMPart", PROP_DATA_CLASS, PROXY_CLASS, DOUBLE_CLASS];
         let objects = [
             TestObject {
@@ -615,7 +755,15 @@ mod tests {
 
     #[test]
     fn invalid_marker_count_rejects_hole_prop_thread() {
-        let mut prop = prop_object(DEPTH_MODE_FULL, 8.0, 6.647, 6.466, "M8", "ISO Test");
+        let mut prop = prop_object(
+            DEPTH_MODE_FULL,
+            THREAD_EXTERNAL,
+            8.0,
+            6.647,
+            6.466,
+            "M8",
+            "ISO Test",
+        );
         let end = counted_name_end(&prop, THREAD_MARKER).unwrap();
         prop[end..end + 4].copy_from_slice(&4_u32.to_le_bytes());
         assert!(parse_hole_prop_thread(&prop).is_none());

@@ -750,7 +750,7 @@ bytes, operand entries and trailing value block.
 
 **Question.** Where does a `JMThreadFunction` store thread pitch, hand, modeled flag, and the meaning of its direction `Double Value Object`?
 
-**Known.** Section 7.2 states the face, start, depth, and `CLSID_JMHolePropData` (type `5`) slots of `JMThreadFunction`, including major, internal minor, and minor diameters, designation, optional standard name, and blind/full mode word at offset `88`. The decoder emits `FeatureOperation::Thread` and charges `feature.thread-assumed`. All observed direction objects hold `29.0`, and no consistent pitch offset holds across all observed objects.
+**Known.** Section 7.2 states the face, start, depth, and `CLSID_JMHolePropData` (type `5`) slots of `JMThreadFunction`, including the `u32` thread-kind word (`0` internal, `1` external) that selects `D1` or `d3` as `minor_diameter`, major, internal minor, and external minor diameters, designation, optional standard name, and blind/full mode word at offset `88`. The decoder emits `FeatureOperation::Thread` and charges `feature.thread-assumed`. All observed direction objects hold `29.0`, and no consistent pitch offset holds across all observed objects.
 
 **Need.** Save paired parts changing only thread pitch, left/right hand, physical vs cosmetic thread, and thread direction. Compare the `JMThreadFunction` slots and `CLSID_JMHolePropData` tail.
 
@@ -833,3 +833,11 @@ bytes, operand entries and trailing value block.
 **Known.** Section 7.2 states that `CLSID_JMHolePropData` offsets `12`, `20`, `28`, and `72` stay in metres even in inch documents, whereas the offset-92 thread depth and inline thread triple (`major`, `internal_minor`, `minor`) follow the thread table unit (`DIN Metric` in millimetres, `ANSI Inch` in inches). The offset-88 mode word differs (`0` vs `1`) across saved parts and does not reliably separate unit conventions on its own. The decoder scales by `25.4` when the standard string contains `Inch` and keeps `1.0` otherwise, and states offset 92 with the same scale as a blind length with `feature.thread-depth-assumed`.
 
 **Need.** Save paired metric and inch parts with tapped holes in both solid and sheet-metal documents, varying thread size, standard, blind vs full thread depth, and cosmetic thread display. Compare offset 80, offset 88, offset 92, and the inline thread block.
+
+### DR-4538. Helix hand value `1`
+
+**Question.** Does helix hand value `1` at name end + `268` produce a left-handed helix (`Hand::Left`) in saved solid bodies?
+
+**Known.** Section 6.5 states that hand value `2` produces a right-handed helix (`Hand::Right`) along the advance direction for both start-end values (`29` and `30`), confirmed against helical edges and surfaces of saved solid bodies. Hand value `1` has not been observed in a saved body; the decoder maps it to `Hand::Left` by symmetry and charges `feature.helix-hand-assumed`.
+
+**Need.** Save paired helical protrusion parts with identical axis, profile, start-end, height, pitch, and turns, setting hand to `2` in one copy and `1` in the other. Compare the hand slot and the rotation sense of the solid helical edges.

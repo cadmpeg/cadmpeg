@@ -1195,12 +1195,11 @@ fn push_utf16_counted(out: &mut Vec<u8>, text: &str) {
 
 fn threaded_hole_doc(
     threaded: u32,
+    kind_code: u32,
     prop_diam_m: f64,
     bore_diam_m: f64,
     triple: [f64; 3],
-    designation: &str,
-    prefix: &str,
-    standard: &str,
+    (designation, prefix, standard): (&str, &str, &str),
 ) -> DecodeResult {
     use crate::test_support::{
         feature_with_groups, part_body_with_profile, profile_2d_body, profile_body, slot_object,
@@ -1232,7 +1231,7 @@ fn threaded_hole_doc(
     prop.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
     prop.extend_from_slice(&400_u32.to_le_bytes());
     prop.extend_from_slice(&[0_u8; 16]);
-    prop.extend_from_slice(&0_u32.to_le_bytes());
+    prop.extend_from_slice(&kind_code.to_le_bytes());
     for value in triple {
         prop.extend_from_slice(&value.to_le_bytes());
     }
@@ -1294,7 +1293,14 @@ fn threaded_hole_doc(
 fn threaded_hole_flag_states_bore_diameter_and_inline_thread() {
     #[allow(clippy::approx_constant)]
     let metric_triple = [4.0, 3.242, 3.141];
-    let metric = threaded_hole_doc(1, 0.004, 0.003_242, metric_triple, "M4", "M", "DIN Metric");
+    let metric = threaded_hole_doc(
+        1,
+        0,
+        0.004,
+        0.003_242,
+        metric_triple,
+        ("M4", "M", "DIN Metric"),
+    );
     let h = hole(&metric);
     assert!(near(mm(bore(h).diameter.as_ref()), 3.242));
     let thread = h.thread.as_ref().expect("metric thread");
@@ -1312,12 +1318,11 @@ fn threaded_hole_flag_states_bore_diameter_and_inline_thread() {
 
     let inch = threaded_hole_doc(
         1,
+        0,
         0.009_921_875,
         0.009_921_2,
         [0.4375, 0.3834, 0.3762],
-        "7/16-20 UNF",
-        "UNF",
-        "ANSI Inch",
+        ("7/16-20 UNF", "UNF", "ANSI Inch"),
     );
     let h_in = hole(&inch);
     assert!(near(mm(bore(h_in).diameter.as_ref()), 9.9212));
@@ -1335,15 +1340,25 @@ fn threaded_hole_flag_states_bore_diameter_and_inline_thread() {
 
     let stale = threaded_hole_doc(
         0,
+        0,
         0.0036,
         0.0036,
         [0.25, 0.169, 0.159],
-        "M.25",
-        "M",
-        "DIN Metric",
+        ("M.25", "M", "DIN Metric"),
     );
     assert_eq!(hole(&stale).thread, None);
     assert!(near(mm(bore(hole(&stale)).diameter.as_ref()), 3.6));
+
+    let external = threaded_hole_doc(
+        1,
+        1,
+        0.004,
+        0.003_242,
+        metric_triple,
+        ("M4", "M", "DIN Metric"),
+    );
+    assert_eq!(hole(&external).thread, None);
+    assert!(codes(&external).contains(&"feature.thread-unread".to_owned()));
 }
 
 #[test]
