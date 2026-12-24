@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, LayerId, OccurrenceId,
@@ -318,7 +318,7 @@ fn write_step_outcome_inner(
     let mut redrawn = redrawn_pcurves(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
         &ir,
-        |_, definition| !will_emit_procedural_surface(None, definition, &FastMap::default()),
+        writes_solved_form,
     )?;
     let undrawn = undrawn_message("STEP", &redrawn.undrawn);
     let ir = if undrawn.is_some() {
@@ -6722,6 +6722,22 @@ fn is_neutral_extrusion(payload: &ExtrusionSurfaceConstruction) -> bool {
     payload.parameter_interval().is_none()
         && payload.native_position().is_none()
         && payload.revision_form().is_none()
+}
+
+/// Whether an extrusion or a revolution on `surface` is written as the solved
+/// carrier of the surface. Without one, a source extrusion is written in the
+/// chart the model evaluates, or not at all.
+fn writes_solved_form(surface: &Surface, definition: &ProceduralSurfaceDefinition) -> bool {
+    match definition {
+        ProceduralSurfaceDefinition::Extrusion(payload) => {
+            !is_neutral_extrusion(payload)
+                && !matches!(
+                    surface.geometry.solved(),
+                    None | Some(SolvedSurfaceGeometry::Unknown { .. })
+                )
+        }
+        _ => true,
+    }
 }
 
 /// Whether `Builder::emit_procedural_surface` states `definition`, over the
