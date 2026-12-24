@@ -52,8 +52,5 @@ fn faces_sharing_an_edge_form_one_component() {
     let closed = |row| vec![vec![(row, false)]];
     let topology = topology(&[closed(0), closed(1), closed(0)], &[[0, 0], [1, 1]], 2)
         .expect("closed edge rows");
-    assert_eq!(
-        topology.face_components().expect("face components"),
-        [vec![0, 2], vec![1]]
-    );
+    assert_eq!(topology.face_components(), [vec![0, 2], vec![1]]);
 }

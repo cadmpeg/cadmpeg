@@ -39,6 +39,7 @@ pub(crate) mod omissions;
 mod operations;
 pub(crate) mod outputs;
 mod parameters;
+mod partial_operands;
 pub(crate) mod sheet_metal;
 mod sketches;
 pub(crate) mod step_effects;

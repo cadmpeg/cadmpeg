@@ -70,7 +70,7 @@ fn relation(
 fn component_owner(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     collection: u64,
 ) -> Option<DesignPasteOwner> {
     if !types.get(&collection)?.0.eq_ignore_ascii_case(OWNER_TYPE) {
@@ -394,7 +394,7 @@ pub(super) fn exact_occurrence_transfer(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignOccurrenceTransfer> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let (shift, is_cut, identity) = match (scope.kind_name(), scope.frame_length()) {
@@ -551,7 +551,7 @@ pub(crate) fn occurrence_transfer_intent(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<crate::records::feature::occurrence_transfer::DesignOccurrenceTransferIntent> {
     use crate::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
@@ -907,7 +907,7 @@ struct RelationTargets {
 fn relation_targets(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     index: u32,
     expected_scope: Option<u32>,
     admit_marked_gap: bool,
@@ -971,7 +971,7 @@ struct CarrierComponent {
 fn occurrence_carrier_component(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     occurrence_record_index: u32,
     relation_at: usize,
     scope_at: usize,
@@ -1025,7 +1025,7 @@ fn occurrence_carrier_component(
 fn component_owner_partial(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     collection: u64,
     scope_at: usize,
 ) -> Option<DesignPasteOwner> {
@@ -1068,7 +1068,7 @@ fn component_owner_partial(
 fn cut_source_owner_component(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     prefix: &CutPastePrefix,
     occurrence_record_index: u32,
     target_relation: &RelationTargets,
@@ -1170,7 +1170,7 @@ mod tests;
 fn cut_source_world_placement(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &std::collections::HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     scope: &DesignParameterScope,
     index: u32,
 ) -> Option<SketchPlacementMatrix> {

@@ -223,7 +223,7 @@ fn mirror_plane_supplied_by_a_work_plane_keeps_its_native_reference() {
     let feature = mirror_node(&projected, &native);
     assert!(matches!(
         projected.operations.get(&feature.record),
-        Some(Operation::MirrorBodies { plane: Some(_), .. })
+        Some(Operation::MirrorBodies { plane, .. }) if plane.record == supplied.planes[0].id()
     ));
     let plane = projected
         .nodes
@@ -243,7 +243,7 @@ fn mirror_plane_without_a_proving_reference_has_no_plane_dependency() {
     let feature = mirror_node(&projected, &native);
     assert!(matches!(
         projected.operations.get(&feature.record),
-        Some(Operation::MirrorBodies { plane: Some(_), .. })
+        Some(Operation::MirrorBodies { plane, .. }) if plane.record == fixture.planes[0].id()
     ));
 }
 
@@ -261,7 +261,7 @@ fn mirror_plane_supplied_by_an_unplaced_or_later_work_plane_stays_native() {
         let feature = mirror_node(&projected, &native);
         assert!(matches!(
             projected.operations.get(&feature.record),
-            Some(Operation::MirrorBodies { plane: Some(_), .. })
+            Some(Operation::MirrorBodies { plane, .. }) if plane.record == fixture.planes[0].id()
         ));
         assert!(projected.mirror_losses.is_empty());
     }

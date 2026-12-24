@@ -71,21 +71,55 @@ pub(super) fn bodies_touching(
     queries: &[&[i64]],
 ) -> Option<Vec<Vec<i64>>> {
     let mut touched = vec![Vec::new(); queries.len()];
-    let mut queried = crate::history_records::fast_map::FastMap::<i64, Vec<usize>>::default();
-    for (query, entities) in queries.iter().enumerate() {
-        for &entity in *entities {
-            queried.entry(entity).or_default().push(query);
-        }
-    }
-    BodyClosures::new(topology).walk(&topology.bodies, |body, entity| {
-        if let Some(matches) = queried.get(&entity) {
-            for &query in matches {
-                if touched[query].last() != Some(&body) {
-                    touched[query].push(body);
-                }
+    let cap: usize = queries.iter().map(|entities| entities.len()).sum();
+    if queries.len() <= 32 {
+        let mut queried =
+            crate::history_records::fast_map::FastMap::<i64, u32>::with_capacity_and_hasher(
+                cap,
+                std::hash::BuildHasherDefault::default(),
+            );
+        for (query, entities) in queries.iter().enumerate() {
+            let bit = 1_u32 << query;
+            for &entity in *entities {
+                *queried.entry(entity).or_default() |= bit;
             }
         }
-    })?;
+        BodyClosures::new(topology).walk(&topology.bodies, |body, entity| {
+            if let Some(&mask) = queried.get(&entity) {
+                let mut bits = mask;
+                while bits != 0 {
+                    if let Ok(query) = usize::try_from(bits.trailing_zeros()) {
+                        if let Some(list) = touched.get_mut(query) {
+                            if list.last() != Some(&body) {
+                                list.push(body);
+                            }
+                        }
+                    }
+                    bits &= bits - 1;
+                }
+            }
+        })?;
+    } else {
+        let mut queried =
+            crate::history_records::fast_map::FastMap::<i64, Vec<usize>>::with_capacity_and_hasher(
+                cap,
+                std::hash::BuildHasherDefault::default(),
+            );
+        for (query, entities) in queries.iter().enumerate() {
+            for &entity in *entities {
+                queried.entry(entity).or_default().push(query);
+            }
+        }
+        BodyClosures::new(topology).walk(&topology.bodies, |body, entity| {
+            if let Some(matches) = queried.get(&entity) {
+                for &query in matches {
+                    if touched[query].last() != Some(&body) {
+                        touched[query].push(body);
+                    }
+                }
+            }
+        })?;
+    }
     for bodies in &mut touched {
         bodies.sort_unstable();
         bodies.dedup();

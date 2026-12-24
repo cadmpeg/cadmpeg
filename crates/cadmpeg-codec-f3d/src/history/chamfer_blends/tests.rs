@@ -41,13 +41,9 @@ fn line_at(topology: &mut AsmHistoricalTopology, edge: i64, at: Point3, directio
         origin: at,
         direction,
     });
-    topology.edge_samples.push(AsmHistoricalEdgeSample {
-        bounds: None,
-        edge,
-        interior: at,
-        tangent: Some(direction),
-        carrier: None,
-    });
+    topology
+        .edge_samples
+        .push(AsmHistoricalEdgeSample::compact(edge, at, Some(direction)));
 }
 
 fn plane(topology: &mut AsmHistoricalTopology, surface: i64, origin: Point3, normal: Vector3) {

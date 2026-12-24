@@ -458,16 +458,39 @@ fn a_coil_support_names_its_one_registered_origin_plane() {
     use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 
-    for (identity, secondary, second_origin, expected) in [
-        (43, false, false, Some(PrincipalEntity::XyPlane)),
-        (44, false, false, Some(PrincipalEntity::XzPlane)),
-        (45, false, false, Some(PrincipalEntity::YzPlane)),
-        (40, false, false, None),
-        (99, false, false, None),
-        (43, true, false, None),
-        (43, false, true, None),
+    // Each frame is given by the images of its x, y and z axes and its origin.
+    let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let down = [0.0, 0.0, -1.0];
+    let on_xy = ([x, y, z], [1.0, 2.0, 0.0]);
+    let above_xy = ([x, y, z], [1.0, 2.0, 3.0]);
+    let on_xz = ([x, down, y], [1.0, 0.0, 3.0]);
+    let under_xy = ([y, x, down], [1.0, 2.0, 0.0]);
+    let on_yz = ([y, z, x], [0.0, 2.0, 3.0]);
+    let (xy, xz, yz) = (
+        PrincipalEntity::XyPlane,
+        PrincipalEntity::XzPlane,
+        PrincipalEntity::YzPlane,
+    );
+    for (identity, secondary, second_origin, (axes, origin), expected) in [
+        (43, false, false, on_xy, Some((xy, true))),
+        (43, false, false, under_xy, Some((xy, true))),
+        (44, false, false, on_xz, Some((xz, true))),
+        (45, false, false, on_yz, Some((yz, true))),
+        (43, false, false, above_xy, Some((xy, false))),
+        (43, false, false, on_xz, Some((xy, false))),
+        (44, false, false, on_xy, Some((xz, false))),
+        (45, false, false, on_xz, Some((yz, false))),
+        (40, false, false, on_xy, None),
+        (99, false, false, on_xy, None),
+        (43, true, false, on_xy, None),
+        (43, false, true, on_xy, None),
     ] {
         let mut stored = stored();
+        let row = |row: usize| [axes[0][row], axes[1][row], axes[2][row], origin[row]];
+        stored.transform.as_mut().unwrap().transform =
+            [row(0), row(1), row(2), [0.0, 0.0, 0.0, 1.0]]
+                .try_into()
+                .unwrap();
         stored.placement = Some(DesignCoilPlacement {
             selection_record_index: 100,
             selection_record_byte_offset: 0,
@@ -515,7 +538,7 @@ fn a_coil_support_names_its_one_registered_origin_plane() {
         let placement = &swept(&stated).helix.placement;
         assert_eq!(
             placement.resolved.as_ref().unwrap().origin.get(),
-            Point3::new(10.0, 20.0, 30.0)
+            Point3::new(origin[0] * 10.0, origin[1] * 10.0, origin[2] * 10.0)
         );
         let [input] = placement.inputs.as_slice() else {
             panic!("expected one support")
@@ -531,7 +554,7 @@ fn a_coil_support_names_its_one_registered_origin_plane() {
         };
         assert!(pick.native.is_some());
         match expected {
-            Some(entity) => assert_eq!(
+            Some((entity, _)) => assert_eq!(
                 pick.target,
                 PickTarget::Principal {
                     entity,
@@ -548,7 +571,7 @@ fn a_coil_support_names_its_one_registered_origin_plane() {
                 .losses
                 .iter()
                 .any(|loss| loss.code == F3dLossCode::CoilSupportSelectionAssumed.kind()),
-            expected.is_some()
+            expected.is_some_and(|(_, agrees)| !agrees)
         );
     }
 }

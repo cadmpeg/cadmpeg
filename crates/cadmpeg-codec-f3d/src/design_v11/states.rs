@@ -117,7 +117,7 @@ use crate::design::components::HistoryPairOwner;
 use crate::geometry_admission::Note;
 use crate::history::face_resolution::historical_brep_source;
 use crate::history::stored_states::{self, Blob, Read, Want};
-use crate::history_records::fast_map::FastMap;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -680,7 +680,7 @@ fn creates<'a>(
     ir: &'a CadIr,
     feature: &FeatureId,
     configuration: Option<&ConfigurationId>,
-    placed: &mut HashSet<&'a OccurrenceId>,
+    placed: &mut FastSet<&'a OccurrenceId>,
 ) -> bool {
     let Ok(definition) = ir.feature_definition_in(feature, configuration) else {
         return false;
@@ -789,7 +789,7 @@ impl Entry<'_> {
 /// The item to which the document links each other of the `items`.
 fn linking_items<'t>(
     tails: &Tails<'t>,
-    items: &HashSet<(&'t str, u64)>,
+    items: &FastSet<(&'t str, u64)>,
 ) -> HashMap<(&'t str, u64), u64> {
     let mut linking = HashMap::new();
     for &(stream, item) in items {
@@ -816,7 +816,7 @@ fn linking_items<'t>(
 fn linked(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
-    items: &HashSet<(&str, u64)>,
+    items: &FastSet<(&str, u64)>,
     linking: &HashMap<(&str, u64), u64>,
     histories: &[History<'_>],
 ) -> Vec<(u64, Kind)> {
@@ -2607,9 +2607,9 @@ impl<'r> Reader<'r, '_> {
             .items
             .values()
             .map(|(stream, record)| (stream.as_str(), *record))
-            .collect::<HashSet<_>>();
+            .collect::<FastSet<_>>();
         let linking = linking_items(self.tails, &items);
-        let mut placed_by = HashSet::new();
+        let mut placed_by = FastSet::default();
         for (position, member) in built.iter().enumerate() {
             match self.entry(member, position, &histories, configuration)? {
                 Some(mut entry) => {
@@ -3075,7 +3075,7 @@ impl<'r> Reader<'r, '_> {
                 ir,
                 fidelity,
                 shared_ids,
-                carried: HashMap::new(),
+                carried: FastMap::default(),
                 digests: digests.clone(),
             }));
             let read = history.blob.with_blob(|blob| {
@@ -3478,15 +3478,19 @@ impl<'r> Reader<'r, '_> {
                     ))));
                     previous.push((target, std::mem::take(&mut walk.steps.first)));
                     unnamed.push(walk.steps.unnamed);
-                    consumed.push(
-                        owners
-                            .owners
-                            .iter()
-                            .filter_map(|(key, owner)| {
-                                Some((walk.read.head_consumed.get(key)?, owner))
-                            })
-                            .collect::<crate::history_records::fast_map::FastMap<_, _>>(),
-                    );
+                    consumed.push({
+                        let mut map =
+                            crate::history_records::fast_map::FastMap::with_capacity_and_hasher(
+                                owners.owners.len().min(walk.read.head_consumed.len()),
+                                std::hash::BuildHasherDefault::default(),
+                            );
+                        for (key, owner) in &owners.owners {
+                            if let Some(value) = walk.read.head_consumed.get(key) {
+                                map.insert(value, owner);
+                            }
+                        }
+                        map
+                    });
                 }
                 Err(reason) => {
                     changes.push(Err(reason.as_str()));
@@ -3947,7 +3951,7 @@ struct Carrying<'r, 'c> {
     ir: &'r CadIr,
     carried: &'c mut Vec<UnknownRecord>,
     /// The position in `carried` of the first record with each id.
-    positions: HashMap<String, usize>,
+    positions: FastMap<String, usize>,
     shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
 }
@@ -3959,7 +3963,10 @@ impl<'r, 'c> Carrying<'r, 'c> {
         shared_ids: &'r SharedDocumentIds,
         digests: DigestCache,
     ) -> Self {
-        let mut positions = HashMap::new();
+        let mut positions = FastMap::with_capacity_and_hasher(
+            carried.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
         for (at, unknown) in carried.iter().enumerate() {
             positions
                 .entry(unknown.id().as_str().to_owned())
@@ -4212,7 +4219,7 @@ struct CarryStop<'r, 'c, 'task> {
     fidelity: &'r SourceFidelity,
     shared_ids: &'r SharedDocumentIds,
     /// The first record with each id that an earlier step carries.
-    carried: HashMap<String, UnknownRecord>,
+    carried: FastMap<String, UnknownRecord>,
     digests: DigestCache,
 }
 

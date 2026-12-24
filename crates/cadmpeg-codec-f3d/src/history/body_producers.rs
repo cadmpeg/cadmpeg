@@ -609,7 +609,7 @@ fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Opti
                     .map(|transition| transition.topology.bodies.inserted.clone()),
             )
         })
-        .collect();
+        .collect::<crate::history_records::fast_map::FastMap<_, _>>();
     match chain.outputs(&outputs)?.as_slice() {
         [slot] => Some(*slot),
         _ => None,
