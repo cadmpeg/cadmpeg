@@ -27,6 +27,8 @@ const LOCAL_REFERENCE_LEN: usize = 11;
 const ONE_EPOCH: usize = 4 + 4 + 8;
 /// The history-state identity between the ordered reference table and the kind.
 const STATE_LEN: usize = 4;
+/// The kind of the context of a derive.
+const CONTEXT_KIND: &str = "DerivedContext";
 /// The most code units of a kind.
 const KIND_UNITS: usize = 256;
 /// `ONE_EPOCH` and the second evaluation epoch.
@@ -95,22 +97,24 @@ impl<'a> ItemTails<'a> {
             .items()
             .iter()
             .filter_map(|item| {
-                let flags = self.flags(item.value)?;
+                let (flags, preceding) = self.flags(item.value)?;
                 Some(DesignTimelineItemTail {
                     record_index: item.value,
                     flags,
                     parameter_owner_record_indices: self.parameter_owners(item.value),
                     unlinked_derive: self.registers(item.value, CONTEXT_TYPE_GUID)
-                        && self.links_nothing(item.value, flags.state_offset),
+                        && View::u32_le_at(self.bytes, preceding) == Some(u32::MAX)
+                        && self.context_links_nothing(item.value, flags.state_offset),
                 })
             })
             .collect()
     }
 
     /// Whether the associated-reference list before the state bytes at
-    /// `state` of `item` is empty: the ordinal, the zero word and the label
-    /// after an LP-UTF16 kind, and a zero count.
-    fn links_nothing(&self, item: u64, state: u64) -> bool {
+    /// `state` of the derive context `item` is empty: a null history-state
+    /// identity, the kind, the ordinal, the zero word, the label, and a zero
+    /// count.
+    fn context_links_nothing(&self, item: u64, state: u64) -> bool {
         let Some(&(start, _)) = self.frames.get(&item) else {
             return false;
         };
@@ -122,8 +126,14 @@ impl<'a> ItemTails<'a> {
         };
         View::u32_le_at(self.bytes, count) == Some(0)
             && (start..count)
-                .filter_map(|at| lp_utf16_bounded_view_no_control(self.bytes, at, 1..=KIND_UNITS))
-                .any(|(_, kind_end)| self.count_at(kind_end) == Some(count))
+                .filter(|at| View::u32_le_at(self.bytes, *at) == Some(u32::MAX))
+                .filter_map(|at| {
+                    let kind = at.checked_add(STATE_LEN)?;
+                    lp_utf16_bounded_view_no_control(self.bytes, kind, 1..=KIND_UNITS)
+                })
+                .any(|(kind, kind_end)| {
+                    kind.chars().eq(CONTEXT_KIND.chars()) && self.count_at(kind_end) == Some(count)
+                })
     }
 
     /// The offset of the associated count in the tail after the kind that
@@ -164,9 +174,10 @@ impl<'a> ItemTails<'a> {
         }
     }
 
-    /// The state of the only tail form that fits the end of the record. A
-    /// record that fits two forms states nothing.
-    fn flags(&self, item: u64) -> Option<DesignScopeTailFlags> {
+    /// The state of the only tail form that fits the end of the record, and
+    /// the offset of its preceding history-state identity. A record that fits
+    /// two forms states nothing.
+    fn flags(&self, item: u64) -> Option<(DesignScopeTailFlags, usize)> {
         let (start, end) = *self.frames.get(&item)?;
         let mut state = None;
         for slot in [1, LOCAL_REFERENCE_LEN] {
@@ -214,14 +225,15 @@ impl<'a> ItemTails<'a> {
     }
 
     /// The state of a tail of `form` with its companion reference at
-    /// `companion` and its no-result flag at `lanes`.
+    /// `companion` and its no-result flag at `lanes`, and the offset of its
+    /// preceding history-state identity.
     fn state(
         &self,
         start: usize,
         lanes: usize,
         companion: usize,
         form: ResultsForm,
-    ) -> Option<DesignScopeTailFlags> {
+    ) -> Option<(DesignScopeTailFlags, usize)> {
         let preceding = companion.checked_sub(form.preceding_to_companion)?;
         let slot = preceding.checked_sub(form.slot)?;
         match form.slot {
@@ -242,7 +254,7 @@ impl<'a> ItemTails<'a> {
         if !no_result && stored != [0; 3] {
             return None;
         }
-        Some(DesignScopeTailFlags {
+        let flags = DesignScopeTailFlags {
             suppression: [stored[0] != 0, stored[1] != 0],
             unevaluated: stored[2] != 0,
             wide_state: stored
@@ -254,7 +266,8 @@ impl<'a> ItemTails<'a> {
             rolled_back: bit(lanes + 1)?,
             no_result_offset: u64_from_index(lanes),
             envelope_offset: None,
-        })
+        };
+        Some((flags, preceding))
     }
 
     /// Whether an eleven-byte local reference at `at` names a record of type
