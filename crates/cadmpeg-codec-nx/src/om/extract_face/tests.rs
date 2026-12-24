@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::ExtractFaceEnvelope;
 use crate::om::operation_record::OperationPayload;
+use crate::test_support::test_bytes::with_byte;
 
 fn prefix() -> Vec<u8> {
     let mut bytes = vec![3, 0, 0, 1, 0];
@@ -35,9 +36,7 @@ fn extract_face_prefix_preserves_duplicate_order_zero_endpoints_and_utf8_width()
             assert!(read(&bytes[..end]).is_none(), "end={end}");
         }
         for (at, value) in [(0, 0), (32, 0), (32, 255), (bytes.len() - 2, 255)] {
-            let mut invalid = bytes.clone();
-            invalid[at] = value;
-            assert!(read(&invalid).is_none());
+            assert!(read(&with_byte(&bytes, at, value)).is_none());
         }
         assert!(
             ExtractFaceEnvelope::read(OperationPayload::new(&bytes, 0, "ENLARGE").unwrap())

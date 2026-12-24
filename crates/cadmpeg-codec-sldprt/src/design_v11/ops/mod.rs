@@ -12,6 +12,7 @@ pub(super) mod revolve;
 mod sizes;
 pub(super) mod source;
 mod surface;
+mod sweep_witness;
 mod swept;
 mod thread;
 
@@ -21,10 +22,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::break_corner;
 use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
 use super::typed::listed;
@@ -54,10 +57,16 @@ pub(super) struct Out {
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
+    /// The body splits taken to keep every piece.
+    split_pieces: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
     chamfer_orders: Vec<FeatureId>,
+    /// The chamfers of several edges whose reference faces follow that of one.
+    chamfer_references: Vec<FeatureId>,
+    /// The chamfers whose reference face rests on the flag byte of their edge.
+    chamfer_flags: Vec<FeatureId>,
     /// The chamfers whose edges are the edge references of their mark
     /// records.
     chamfer_record_edges: Vec<FeatureId>,
@@ -95,6 +104,9 @@ pub(super) struct Out {
     /// The linear and mirror patterns whose seeds no copy face names, so the
     /// copy identities name them.
     copied_seeds: Vec<FeatureId>,
+    /// The features whose object names their bodies beside the stored
+    /// identifiers or paths of bodies.
+    named_bodies: Vec<FeatureId>,
     /// The patterns whose copy faces name a producer that no single earlier
     /// history record carries, so the roster omits that entry.
     partly_named_seeds: Vec<FeatureId>,
@@ -201,6 +213,13 @@ impl Out {
                  the roster can lack seeds and can name features that are not seeds (DI-41)"
             )));
         }
+        for feature in &self.named_bodies {
+            notes.push(SldprtLossCode::DesignBodySelectionAssumed.note(format!(
+                "{feature}: the object names the bodies by faces of them, and these are stated; the \
+                 feature-local body identifiers or paths that it also stores are taken to name the \
+                 same bodies, and are kept as the native text of the selection"
+            )));
+        }
         for feature in &self.partly_named_seeds {
             notes.push(SldprtLossCode::DesignPatternSeedsPartlyNamed.note(format!(
                 "{feature}: a copy face names a producer that no single earlier history record \
@@ -256,6 +275,15 @@ impl Out {
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
+        if !self.split_pieces.is_empty() {
+            let features = self.split_pieces.iter();
+            notes.push(SldprtLossCode::DesignSplitPiecesAssumed.note(format!(
+                "no field that states whether a body split consumes a piece is known; {} body \
+                 splits are taken to keep every piece: {}",
+                self.split_pieces.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
                 "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
@@ -293,6 +321,25 @@ impl Out {
                     listed(features.map(|feature| feature.as_str().to_owned()))
                 )),
             );
+        }
+        if !self.chamfer_flags.is_empty() {
+            let features = self.chamfer_flags.iter();
+            notes.push(SldprtLossCode::FeatureChamferReferenceAssumed.note(format!(
+                "{} chamfers take their reference face by the flag byte before their edge, \
+                 which no stored point of their dimension confirms: {}",
+                self.chamfer_flags.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.chamfer_references.is_empty() {
+            let features = self.chamfer_references.iter();
+            notes.push(SldprtLossCode::FeatureChamferReferenceAssumed.note(format!(
+                "{} chamfers of several edges state the reference face of one edge; every other \
+                 edge is taken to have its reference face on the same side of the selected or \
+                 shared face: {}",
+                self.chamfer_references.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
         }
         if !self.chamfer_record_edges.is_empty() {
             let features = self.chamfer_record_edges.iter();
@@ -456,6 +503,20 @@ impl Reader<'_> {
     }
 }
 
+/// A point on the axis of a cylinder, cone or torus, and the axis direction.
+fn axis_of_surface(
+    surface: &SolvedSurfaceGeometry,
+) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
+    match surface {
+        SolvedSurfaceGeometry::Cylinder(cylinder) => {
+            Some((cylinder.origin().get(), *cylinder.frame().axis()))
+        }
+        SolvedSurfaceGeometry::Cone(cone) => Some((cone.origin().get(), *cone.frame().axis())),
+        SolvedSurfaceGeometry::Torus(torus) => Some((torus.center().get(), *torus.frame().axis())),
+        _ => None,
+    }
+}
+
 /// State the operation of each `Unresolved` feature whose record a reader
 /// reads, and mark the feature where an operand stays unread.
 pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
@@ -540,6 +601,42 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         }
     }
     out
+}
+
+/// What the records of the break corners of `features` state.
+pub(super) fn break_corners(
+    features: &[Feature],
+    context: &Context<'_>,
+    out: &mut Out,
+) -> break_corner::Stated {
+    let mut stated = break_corner::Stated::default();
+    let geometry_hole_profiles = std::collections::HashMap::new();
+    for feature in features {
+        let Some(record) = context
+            .read
+            .record(feature)
+            .filter(|record| record.input_class.as_deref() == Some(break_corner::CLASS))
+        else {
+            continue;
+        };
+        let reader = Reader {
+            feature,
+            record,
+            context,
+            geometry_hole_profiles: &geometry_hole_profiles,
+            body: true,
+            out,
+        };
+        match dressup::break_corner(reader) {
+            Ok(operation) => {
+                stated.operations.insert(feature.id.clone(), operation);
+            }
+            Err(reason) => {
+                stated.missing.insert(feature.id.clone(), reason);
+            }
+        }
+    }
+    stated
 }
 
 /// Preserve the ordering of features named in an untyped operation's native paths.

@@ -18,7 +18,8 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
 use crate::records::entity_header::{
-    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, SegmentType, SegmentTypeData,
+    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, DesignTimelineItemTail, SegmentType,
+    SegmentTypeData,
 };
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
@@ -30,7 +31,7 @@ mod history_states;
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const GROUND: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 
-fn timeline(stream: &str, source_ordinal: u32, items: &[u64]) -> DesignFeatureTimeline {
+pub(super) fn timeline(stream: &str, source_ordinal: u32, items: &[u64]) -> DesignFeatureTimeline {
     let byte_offset = 100 * u64::from(source_ordinal);
     DesignFeatureTimeline::try_new(
         crate::ids::native_design_feature_timeline_id_in_stream(stream, byte_offset),
@@ -329,6 +330,15 @@ fn component_document(
     (ir, ids, owners)
 }
 
+/// The id of the component of each feature of `ir`.
+fn components(ir: &cadmpeg_ir::CadIr) -> Vec<Option<&str>> {
+    ir.design
+        .features
+        .iter()
+        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
+        .collect()
+}
+
 fn file_definition(id: &str) -> ProductDefinition {
     ProductDefinition::new(
         ProductDefinitionId::mint(id).unwrap(),
@@ -493,14 +503,8 @@ fn a_feature_names_a_component_the_scope_reaches_through_an_occurrence() {
         &BTreeSet::new(),
         &mut Vec::new(),
     );
-    let components = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
-        .collect::<Vec<_>>();
     assert_eq!(
-        components,
+        components(&ir),
         [Some(scope.as_str()), Some(placed.as_str()), None]
     );
 }
@@ -668,6 +672,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
                 owner_reference_offset: 0,
                 copy_sources: Vec::new(),
                 owner_timeline_name: None,
+                moved_bodies: Vec::new(),
             });
         }
         record
@@ -682,13 +687,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
         &unstated,
         &mut losses,
     );
-    let components = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
-        .collect::<Vec<_>>();
-    assert_eq!(components, [Some(owner), None, None, None]);
+    assert_eq!(components(&ir), [Some(owner), None, None, None]);
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
     };
@@ -737,14 +736,8 @@ fn a_component_named_in_one_round_widens_the_span_of_the_next() {
         &BTreeSet::new(),
         &mut Vec::new(),
     );
-    let components = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
-        .collect::<Vec<_>>();
     assert_eq!(
-        components,
+        components(&ir),
         [
             Some(scope.as_str()),
             Some(embedded.as_str()),

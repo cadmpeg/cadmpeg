@@ -1872,40 +1872,47 @@ fn parse_parameter(
     })
 }
 
-fn expression_header(
+/// Decodes an expression record: the expression header, the fields that `kind`
+/// reads, and nothing after them.
+fn parse_expression(
     source: View<'_>,
-) -> Result<(Cursor<'_>, u32, u16, PmDcReference), CodecError> {
+    version: u8,
+    record: &str,
+    kind: impl FnOnce(&mut Cursor<'_>) -> Result<PmDcExpressionKind, CodecError>,
+) -> Result<PmDcExpressionPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("expression header value")?;
     let header_id = cursor.u16("expression header id")?;
     let unit = cursor.reference("expression unit reference")?;
-    Ok((cursor, header_value, header_id, unit))
+    let kind = kind(&mut cursor)?;
+    cursor.finish(record)?;
+    Ok(PmDcExpressionPayload {
+        save_version_major: version,
+        header_value,
+        header_id,
+        unit,
+        kind,
+    })
 }
 
 fn parse_value_expression(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcExpressionPayload, CodecError> {
-    let (mut cursor, header_value, header_id, unit) = expression_header(source)?;
-    let value = cursor.f64("literal expression value")?;
-    let value_type = cursor.u16("literal expression value type")?;
-    // Segment major versions with class-offset words store no value state.
-    let state = if crate::pmdc::class_offsets::stores_class_offsets(version) {
-        0
-    } else {
-        cursor.u32("literal expression state")?
-    };
-    cursor.finish("literal expression")?;
-    Ok(PmDcExpressionPayload {
-        save_version_major: version,
-        header_value,
-        header_id,
-        unit,
-        kind: PmDcExpressionKind::Value {
+    parse_expression(source, version, "literal expression", |cursor| {
+        let value = cursor.f64("literal expression value")?;
+        let value_type = cursor.u16("literal expression value type")?;
+        // Segment major versions with class-offset words store no value state.
+        let state = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+            0
+        } else {
+            cursor.u32("literal expression state")?
+        };
+        Ok(PmDcExpressionKind::Value {
             value,
             value_type,
             state,
-        },
+        })
     })
 }
 
@@ -1913,16 +1920,15 @@ fn parse_reference_expression(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcExpressionPayload, CodecError> {
-    let (mut cursor, header_value, header_id, unit) = expression_header(source)?;
-    let operand = cursor.reference("parameter-reference expression operand")?;
-    cursor.finish("parameter-reference expression")?;
-    Ok(PmDcExpressionPayload {
-        save_version_major: version,
-        header_value,
-        header_id,
-        unit,
-        kind: PmDcExpressionKind::ParameterReference { operand },
-    })
+    parse_expression(
+        source,
+        version,
+        "parameter-reference expression",
+        |cursor| {
+            let operand = cursor.reference("parameter-reference expression operand")?;
+            Ok(PmDcExpressionKind::ParameterReference { operand })
+        },
+    )
 }
 
 fn parse_unary_expression(
@@ -1930,15 +1936,9 @@ fn parse_unary_expression(
     version: u8,
     operation: PmDcUnaryOperation,
 ) -> Result<PmDcExpressionPayload, CodecError> {
-    let (mut cursor, header_value, header_id, unit) = expression_header(source)?;
-    let operand = cursor.reference("unary expression operand")?;
-    cursor.finish("unary expression")?;
-    Ok(PmDcExpressionPayload {
-        save_version_major: version,
-        header_value,
-        header_id,
-        unit,
-        kind: PmDcExpressionKind::Unary { operation, operand },
+    parse_expression(source, version, "unary expression", |cursor| {
+        let operand = cursor.reference("unary expression operand")?;
+        Ok(PmDcExpressionKind::Unary { operation, operand })
     })
 }
 
@@ -1946,19 +1946,13 @@ fn parse_function_expression(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcExpressionPayload, CodecError> {
-    let (mut cursor, header_value, header_id, unit) = expression_header(source)?;
-    let arguments = crate::pmdc::reference_list(&mut cursor, 2, "function expression arguments")?;
-    let function = cursor.u32("function expression function")?;
-    cursor.finish("function expression")?;
-    Ok(PmDcExpressionPayload {
-        save_version_major: version,
-        header_value,
-        header_id,
-        unit,
-        kind: PmDcExpressionKind::Function {
+    parse_expression(source, version, "function expression", |cursor| {
+        let arguments = crate::pmdc::reference_list(cursor, 2, "function expression arguments")?;
+        let function = cursor.u32("function expression function")?;
+        Ok(PmDcExpressionKind::Function {
             function,
             arguments,
-        },
+        })
     })
 }
 
@@ -1977,20 +1971,14 @@ fn parse_binary_expression(
     version: u8,
     operation: PmDcBinaryOperation,
 ) -> Result<PmDcExpressionPayload, CodecError> {
-    let (mut cursor, header_value, header_id, unit) = expression_header(source)?;
-    let left = cursor.reference("binary expression left operand")?;
-    let right = cursor.reference("binary expression right operand")?;
-    cursor.finish("binary expression")?;
-    Ok(PmDcExpressionPayload {
-        save_version_major: version,
-        header_value,
-        header_id,
-        unit,
-        kind: PmDcExpressionKind::Binary {
+    parse_expression(source, version, "binary expression", |cursor| {
+        let left = cursor.reference("binary expression left operand")?;
+        let right = cursor.reference("binary expression right operand")?;
+        Ok(PmDcExpressionKind::Binary {
             operation,
             left,
             right,
-        },
+        })
     })
 }
 
@@ -2343,13 +2331,15 @@ mod tests {
     use crate::loss::InventorLossCode;
     use crate::pmdc::{PmDcContentHeader, PmDcPairedReferenceList, PmDcReference};
     use crate::record_identity::Located;
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
+    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
+    use crate::test_support::test_fixtures::with_first_record;
     use crate::test_support::test_fixtures::{
         acis_sphere_kernel_stream, primary_envelope_fixture_with,
         primary_envelope_fixture_with_design_version, EnvelopeDeclarations,
     };
+    use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
-    use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::design::ids::ParameterId;
@@ -2395,25 +2385,14 @@ mod tests {
         policy: DecodePolicy,
         declarations: EnvelopeDeclarations,
     ) -> Result<DesignInventory, CodecError> {
-        let bytes = primary_envelope_fixture_with(declarations);
-        let payload = payload.to_vec();
-        let arena = DecodeArena::new();
-        let (setup_ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("envelope view");
-        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-        let segment = &mut container.rse.segments[0];
-        segment.kind = kind;
-        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-            panic!("framed bulk fixture");
-        };
-        let RecordFrameState::Framed(table) = &mut bulk.records else {
-            panic!("framed record fixture");
-        };
-        table.records[0].type_id = type_id;
-        table.records[0].payload = View::over_retained(&payload);
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-        inventory(&ctx, &container.rse)
+        with_first_record(
+            &primary_envelope_fixture_with(declarations),
+            type_id,
+            payload,
+            policy,
+            |segment| segment.kind = kind,
+            inventory,
+        )
     }
 
     #[test]
@@ -2591,21 +2570,10 @@ mod tests {
 
     #[test]
     fn pmdc_design_issue_refuses_entity_limit_before_push() {
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        assert!(matches!(
-            inventory_with_record(EXPRESSION_REFERENCE_TYPE, &[], policy),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit Inventor PmDc design issue"
-        ));
-        assert_eq!(
-            inventory_with_record(EXPRESSION_REFERENCE_TYPE, &[], DecodePolicy::service())
-                .expect("build the record inventory")
-                .issues
-                .len(),
-            1
-        );
+        assert_issue_refused_before_push("admit Inventor PmDc design issue", |policy| {
+            inventory_with_record(EXPRESSION_REFERENCE_TYPE, &[], policy)
+                .map(|found| found.issues.len())
+        });
     }
 
     #[test]
@@ -3253,6 +3221,13 @@ mod tests {
     }
 
     fn project_inventory(inventory: &DesignInventory) -> super::ParameterProjection {
+        project_inventory_display(inventory, &DocumentDisplayUnits::default())
+    }
+
+    pub(super) fn project_inventory_display(
+        inventory: &DesignInventory,
+        display: &DocumentDisplayUnits,
+    ) -> super::ParameterProjection {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("empty fixture view");
@@ -3261,7 +3236,7 @@ mod tests {
             &ctx,
             inventory,
             &document_scopes(&[("ratio", 3)]),
-            &DocumentDisplayUnits::default(),
+            display,
             &mut admitted_entities,
         )
         .expect("fixture projects")

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Piecewise parametric spline projection.
 
-use super::geometry::{resolve_transform, source_object, DeclaredInterval, WireProjectionOutcome};
+use super::geometry::{entry_transform, source_object, DeclaredInterval, WireProjectionOutcome};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
@@ -360,13 +360,12 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,
@@ -801,13 +800,12 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,

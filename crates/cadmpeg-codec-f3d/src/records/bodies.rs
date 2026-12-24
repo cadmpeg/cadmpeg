@@ -392,7 +392,8 @@ pub(crate) struct DesignBodyBinding {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) selector_ordinal: bool,
     /// The record indices of the `Combine`, Remove, and join `Extrude` scopes
-    /// that consume the pair's history-only body, ascending.
+    /// that consume the pair's history-only body, and of the timeline items
+    /// that own such a Remove scope, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
 }
@@ -520,7 +521,8 @@ pub(crate) struct DesignBodyBindingWire {
     /// The selectors of the pair's blob's body maps are read as ordinals.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) selector_ordinal: bool,
-    /// The record indices of the scopes that consume the history-only body.
+    /// The record indices of the scopes that consume the history-only body,
+    /// and of the timeline items that own them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumers: Vec<u64>,
 }
@@ -785,7 +787,7 @@ impl From<BodyVisibility> for BodyVisibilityWire {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::serde_erase::json;
 
     use super::{DesignBodyBinding, DesignBodyBindingWire, DesignBodyBounds, DesignBodyBoundsWire};
@@ -865,41 +867,12 @@ mod tests {
     #[test]
     fn body_bounds_native_retained_limit_refuses_before_binding_ids_clone() {
         let bounds = bounds_fixture();
-        let needed = json::to_vec(&bounds).unwrap().len();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-        let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        super::BODY_BOUNDS_CLONE_COUNT.with(|count| count.set(0));
-        let error = namespace
-            .set_arena(
-                &limited,
-                "design_body_bounds",
-                std::slice::from_ref(&bounds),
-            )
-            .unwrap_err();
-        super::BODY_BOUNDS_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-        assert!(matches!(
-            cadmpeg_core::CodecError::from(error),
-            cadmpeg_core::CodecError::ResourceLimit(limit)
-                if limit.dimension == ResourceDimension::RetainedBytes
-                    && limit.operation == "serialize native record"
-        ));
-
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(
-                &service,
-                "design_body_bounds",
-                std::slice::from_ref(&bounds),
-            )
-            .unwrap();
-        assert_eq!(
-            json::to_value(&namespace.arenas()["design_body_bounds"][0]).unwrap(),
-            json::to_value(&bounds).unwrap()
+        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+            &bounds,
+            "design_body_bounds",
+            &super::BODY_BOUNDS_CLONE_COUNT,
         );
+        assert_eq!(stored, json::to_value(&bounds).unwrap());
     }
 
     #[test]
@@ -915,41 +888,12 @@ mod tests {
     #[test]
     fn body_binding_native_retained_limit_refuses_before_stream_clone() {
         let binding = binding_fixture();
-        let needed = json::to_vec(&binding).unwrap().len();
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-        let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        super::BODY_BINDING_CLONE_COUNT.with(|count| count.set(0));
-        let error = namespace
-            .set_arena(
-                &limited,
-                "design_body_bindings",
-                std::slice::from_ref(&binding),
-            )
-            .unwrap_err();
-        super::BODY_BINDING_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-        assert!(matches!(
-            cadmpeg_core::CodecError::from(error),
-            cadmpeg_core::CodecError::ResourceLimit(limit)
-                if limit.dimension == ResourceDimension::RetainedBytes
-                    && limit.operation == "serialize native record"
-        ));
-
-        let (service, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        namespace
-            .set_arena(
-                &service,
-                "design_body_bindings",
-                std::slice::from_ref(&binding),
-            )
-            .unwrap();
-        assert_eq!(
-            json::to_value(&namespace.arenas()["design_body_bindings"][0]).unwrap(),
-            json::to_value(&binding).unwrap()
+        let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+            &binding,
+            "design_body_bindings",
+            &super::BODY_BINDING_CLONE_COUNT,
         );
+        assert_eq!(stored, json::to_value(&binding).unwrap());
     }
     #[test]
     fn body_member_rejects_unbound_native_identity() {

@@ -18,9 +18,12 @@ cadmpeg-ir.workspace = true
 cadmpeg-parasolid.workspace = true
 
 [dev-dependencies]
+cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
+cadmpeg-asm = { workspace = true, features = ["test-support"] }
+cadmpeg-test-features.workspace = true
 flate2.workspace = true
 cadmpeg-codec-step.workspace = true
-cadmpeg-measure.workspace = true
+cadmpeg-measure = { workspace = true, features = ["test-support"] }
 cadmpeg-test-support.workspace = true
 
 [lints]

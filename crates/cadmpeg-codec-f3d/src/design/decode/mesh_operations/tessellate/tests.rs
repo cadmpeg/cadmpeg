@@ -1,11 +1,5 @@
 use super::*;
-
-fn reference(target: u32) -> [u8; 11] {
-    let mut bytes = [0; 11];
-    bytes[0] = 1;
-    bytes[1..5].copy_from_slice(&target.to_le_bytes());
-    bytes
-}
+use crate::test_support::mesh_feature::reference;
 
 fn scope(owners: [u32; 4], operands: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0; 21];
@@ -89,6 +83,21 @@ fn tessellate_scope_reports_a_changed_tail_byte() {
     bytes[prefix::LEN + 11 + 2] = 7;
     let parsed = read(&bytes).unwrap();
     assert_eq!(parsed.deviations, [("tessellate-tail-byte:2", 7)]);
+}
+
+#[test]
+fn tessellate_scope_reads_the_quad_flag() {
+    let mut bytes = scope([30, 31, 32, 33], &[40]);
+    assert_eq!(read(&bytes).unwrap().quads, Some(false));
+    bytes[prefix::LEN + 11] = 0;
+    let parsed = read(&bytes).unwrap();
+    assert_eq!(parsed.quads, Some(true));
+    assert_eq!(parsed.refinement, Some(1));
+    assert!(parsed.deviations.is_empty());
+    bytes[prefix::LEN + 11] = 2;
+    let parsed = read(&bytes).unwrap();
+    assert_eq!(parsed.quads, None);
+    assert_eq!(parsed.deviations, [("tessellate-tail-byte:0", 2)]);
 }
 
 #[test]

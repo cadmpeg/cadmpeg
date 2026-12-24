@@ -73,7 +73,7 @@ pub(super) fn resolve<'a>(manifest: &'a Value, instance: &Value) -> Option<&'a s
     };
     let supplied = supplied_microversion(manifest, instance, identity);
     entries(manifest).find_map(|(entry, prefix)| {
-        let (entry_key, stated) = if entry.get("versionId").is_some() {
+        let (entry_key, stated) = if nonempty(entry, "versionId").is_some() {
             ("versionId", nonempty(instance, "documentVersion"))
         } else {
             (
@@ -93,6 +93,48 @@ pub(super) fn resolve<'a>(manifest: &'a Value, instance: &Value) -> Option<&'a s
             && configuration(entry).as_ref() == Some(&config))
         .then_some(prefix)
     })
+}
+
+pub(super) fn unresolved(manifest: &Value, instance: &Value) -> String {
+    let candidate = entries(manifest).max_by_key(|(entry, _)| {
+        ["documentId", "elementId"]
+            .iter()
+            .filter(|key| nonempty(entry, key) == nonempty(instance, key))
+            .count()
+    });
+    let Some((entry, _)) = candidate else {
+        return "no linked Part Studio was captured".into();
+    };
+    let mut fields = Vec::new();
+    for (captured, requested) in [("documentId", "documentId"), ("elementId", "elementId")] {
+        if nonempty(entry, captured) != nonempty(instance, requested) {
+            fields.push(requested);
+        }
+    }
+    if nonempty(entry, "versionId").is_some() {
+        if nonempty(entry, "versionId") != nonempty(instance, "documentVersion") {
+            fields.push("documentVersion");
+        }
+    } else if nonempty(instance, "documentMicroversion")
+        .is_some_and(|v| nonempty(entry, "microversionId") != Some(v))
+    {
+        fields.push("documentMicroversion");
+    }
+    if nonempty(entry, "versionId").is_some()
+        && nonempty(instance, "documentMicroversion").is_some_and(|value| {
+            nonempty(entry, "microversionId").is_some_and(|captured| captured != value)
+        })
+    {
+        fields.push("documentMicroversion");
+    }
+    if configuration(entry) != configuration(instance) {
+        fields.push("configuration");
+    }
+    if fields.is_empty() {
+        "the linked identity matches but its final body cannot bind".into()
+    } else {
+        format!("the linked reference differs in {}", fields.join(", "))
+    }
 }
 
 /// The microversion that the external reference entries supply for an
@@ -141,6 +183,20 @@ mod tests {
         manifest["external"][0]["fetched"] = json!("external/0");
         manifest["external_format"] = json!(0);
         assert_eq!(resolve(&manifest, &instance), None);
+    }
+
+    #[test]
+    fn empty_version_uses_the_stated_microversion() {
+        let manifest = json!({"external_format":1,"external":[{"documentId":"doc","elementId":"studio","versionId":"","microversionId":"snapshot","fetched":"external/0"}]});
+        let mut instance =
+            json!({"documentId":"doc","elementId":"studio","documentMicroversion":"snapshot"});
+        assert_eq!(resolve(&manifest, &instance), Some("external/0"));
+        for field in ["documentId", "elementId", "documentMicroversion"] {
+            let saved = instance[field].clone();
+            instance[field] = json!("different");
+            assert_eq!(resolve(&manifest, &instance), None, "{field}");
+            instance[field] = saved;
+        }
     }
 
     #[test]

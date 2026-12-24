@@ -316,3 +316,7 @@ loop, and `topology.face-boundary-unstated` names it.
 A synthetic text BRep test covers a cylinder face whose one wire uses a seam edge forward and
 reversed with two equal parameter-space curves. The reader keeps the face with its loop and
 coedges, and `topology.zero-area-seam-face` names it.
+
+A second synthetic test covers that wire form on an open edge of a trimmed cylinder, as the only
+face of a reversed inner shell. The face is omitted from the STEP export, and the outer shell is
+written as a closed solid.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
@@ -87,13 +88,9 @@ fn the_source_image_is_untyped_model_content_while_it_holds_an_undecoded_copious
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
     let copious = |form, parameters: &str| {
-        owned_test_file(&[OwnedTestEntity {
-            entity_type: 106,
-            form,
-            label: "COPIOUS".into(),
-            status: "00000000",
-            parameters: parameters.into(),
-        }])
+        owned_test_file(&[OwnedTestEntity::new(
+            106, form, "COPIOUS", "00000000", parameters,
+        )])
     };
     let model = vec![cadmpeg_core::decode::ArenaClass::Model];
     for (bytes, depth, untyped) in [
@@ -138,12 +135,7 @@ fn the_source_image_is_untyped_model_content_while_it_holds_an_undecoded_copious
 
 #[test]
 fn decode_reports_a_transformation_chain_over_its_projection_limit() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(transform_chain_overflow_file(65)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(transform_chain_overflow_file(65));
 
     assert!(
         decoded.report().losses.iter().any(|loss| loss
@@ -156,12 +148,7 @@ fn decode_reports_a_transformation_chain_over_its_projection_limit() {
 
 #[test]
 fn transfer_ledger_reports_an_unprojected_native_only_direction() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(direction_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(direction_file());
 
     assert!(result
         .report()
@@ -220,12 +207,7 @@ fn container_and_semantic_decode_retain_an_unknown_flag_three_name_without_geome
 #[test]
 fn semantic_decode_applies_delegated_nmi_factor() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,3,3Hnmi,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_with_global(global)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(point_file_with_global(global));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
     let point = &result.ir().geometry.points[0].position().get();
@@ -267,9 +249,7 @@ fn post_terminate_records_follow_the_declared_dialect() {
 
     let mut v4_bytes = point_file_with_global(global_v4);
     v4_bytes.extend_from_slice(b"transport padding\r\n");
-    let v4 = IgesCodec
-        .decode(&mut Cursor::new(v4_bytes), &DecodeOptions::default())
-        .unwrap();
+    let v4 = decode(v4_bytes);
     assert_eq!(
         v4.report()
             .losses
@@ -281,9 +261,7 @@ fn post_terminate_records_follow_the_declared_dialect() {
 
     let mut v5_bytes = point_file_with_global(global_v5);
     v5_bytes.extend_from_slice(b"transport padding\r\n");
-    let v5 = IgesCodec
-        .decode(&mut Cursor::new(v5_bytes), &DecodeOptions::default())
-        .unwrap();
+    let v5 = decode(v5_bytes);
     assert!(v5
         .report()
         .losses
@@ -303,12 +281,7 @@ fn decode_publishes_global_minimum_resolution_to_neutral_tolerance() {
             0.0254,
         ),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(point_file_with_global(global)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(point_file_with_global(global));
         assert_eq!(result.ir().tolerances.linear.get(), expected);
         assert_eq!(
             result.ir().tolerances.angular.get(),
@@ -533,27 +506,9 @@ fn early_parse_drop_preserves_exact_loss_and_note_order() {
     // - D1, D3: Line curves (support of Type 118 ruled surface D5)
     // - D5: Type 118 ruled surface with dangling transform pointer D99 (graph::losses + ProjectionInvalid or PointerUnresolved)
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "L1".into(),
-            status: "00010000",
-            parameters: "110,0,0,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "L2".into(),
-            status: "00010000",
-            parameters: "110,0,1,0,1,1,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 118,
-            form: 0,
-            label: "RULED".into(),
-            status: "00000000",
-            parameters: "118,1,3,0,0,0,0,0;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "L1", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "L2", "00010000", "110,0,1,0,1,1,0;"),
+        OwnedTestEntity::new(118, 0, "RULED", "00000000", "118,1,3,0,0,0,0,0;"),
     ]);
     // Patch D5's transform field (second card? No, first card cols 48..56) to dangling D99.
     let mut patched = bytes;
@@ -564,9 +519,7 @@ fn early_parse_drop_preserves_exact_loss_and_note_order() {
         .expect("D5 card");
     patched[d5_start + 48..d5_start + 56].copy_from_slice(b"      99");
 
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(patched), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(patched);
 
     // mark_supports ran before ir.finalize() and tagged L1/L2 as Support.
     assert!(decoded.ir().geometry.curves.iter().all(|curve| curve

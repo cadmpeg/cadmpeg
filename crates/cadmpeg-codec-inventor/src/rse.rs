@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `RSe` storage navigation and stable governing types.
 
+use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{btree_map, BTreeMap, HashMap};
 
 use cadmpeg_container::compound::{
@@ -32,7 +33,7 @@ impl StorageBand {
         if !prefix.eq_ignore_ascii_case("V") {
             return None;
         }
-        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        if !is_decimal_digits(digits) {
             return None;
         }
         digits.parse().ok().map(Self)
@@ -1204,12 +1205,7 @@ pub(crate) fn segment_stream_child(path: &str) -> Option<(SegmentStorage, &str)>
 
 /// The band of an `RSeStorage/V<n>` storage path.
 pub(crate) fn band_storage(path: &str) -> Option<StorageBand> {
-    let mut components = path.split('/');
-    let storage = components.next()?;
-    let band = components.next()?;
-    (storage.eq_ignore_ascii_case("RSeStorage") && components.next().is_none())
-        .then(|| StorageBand::parse(band))
-        .flatten()
+    direct_rse_child(path).and_then(StorageBand::parse)
 }
 
 pub(crate) fn direct_rse_child(path: &str) -> Option<&str> {
@@ -1349,11 +1345,14 @@ pub(crate) fn bulk_record_part<'b>(
 
 #[cfg(test)]
 mod tests {
+    use cadmpeg_test_support::bytes::push_lp;
     mod compression;
     mod references;
     mod storage;
 
     use std::io::Write as _;
+
+    use cadmpeg_test_support::bytes::push_lp_utf16;
 
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
@@ -1362,7 +1361,8 @@ mod tests {
 
     use super::{
         parse_bulk_stream, parse_meta_stream, segment_stream_child, MetaCursor,
-        MetaStreamDeclaration, RseInventory, SegmentKind, SegmentMetaState, SegmentToken,
+        MetaStreamDeclaration, RseInventory, SegmentKind, SegmentMeta, SegmentMetaState,
+        SegmentToken,
     };
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::CodecError;
@@ -1527,7 +1527,7 @@ mod tests {
     #[test]
     fn metadata_utf8_field_decodes() {
         let mut bytes = Vec::new();
-        push_bytes(&mut bytes, "é".as_bytes());
+        push_lp(&mut bytes, "é".as_bytes());
         let arena = DecodeArena::new();
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("metadata field fits service policy");
@@ -1542,7 +1542,7 @@ mod tests {
     #[test]
     fn metadata_utf16_field_decodes() {
         let mut bytes = Vec::new();
-        push_utf16(&mut bytes, "€");
+        push_lp_utf16(&mut bytes, "€");
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
             .expect("metadata field fits service policy");
@@ -1554,60 +1554,53 @@ mod tests {
         );
     }
 
-    #[test]
-    fn meta_stream_v8_frames_header_and_exact_zlib_body() {
-        let bytes = meta_fixture(false);
+    /// Runs `check` on the metadata that the stream `bytes` parses to.
+    #[track_caller]
+    fn with_parsed_meta(bytes: &[u8], check: impl FnOnce(&SegmentMeta<'_>)) {
         let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+        let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
             .expect("synthetic metadata stream fits policy");
         let SegmentMetaState::Parsed(meta) =
             parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
         else {
-            panic!("version-eight metadata state")
+            panic!("parsed metadata state")
         };
-        assert_eq!(meta.declared.version, 8);
-        assert_eq!(meta.header_values, [1, 0, 2, 0, 3, 0, 4, 0]);
-        assert_eq!(meta.display_name, "PmBRepSegment");
-        assert_eq!(meta.segment_id, [0x5a; 16]);
-        assert_eq!(meta.state_words, [5, 6, 7]);
-        assert_eq!(meta.tables.blocks.len(), 2);
-        assert_eq!(meta.tables.types.len(), 1);
+        check(&meta);
+    }
+
+    #[test]
+    fn meta_stream_v8_frames_header_and_exact_zlib_body() {
+        with_parsed_meta(&meta_fixture(false), |meta| {
+            assert_eq!(meta.declared.version, 8);
+            assert_eq!(meta.header_values, [1, 0, 2, 0, 3, 0, 4, 0]);
+            assert_eq!(meta.display_name, "PmBRepSegment");
+            assert_eq!(meta.segment_id, [0x5a; 16]);
+            assert_eq!(meta.state_words, [5, 6, 7]);
+            assert_eq!(meta.tables.blocks.len(), 2);
+            assert_eq!(meta.tables.types.len(), 1);
+        });
     }
 
     #[test]
     fn meta_stream_v5_frames_a_value_before_each_timestamp() {
-        let bytes = meta_v5_fixture();
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic metadata stream fits policy");
-        let SegmentMetaState::Parsed(meta) =
-            parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
-        else {
-            panic!("version-five metadata state")
-        };
-        assert_eq!(meta.declared.version, 5);
-        assert_eq!(meta.state_words, [5, 6, 7]);
-        assert_eq!(meta.created, "created");
-        assert_eq!(meta.modified, "modified");
-        assert_eq!(meta.tables.blocks.len(), 2);
+        with_parsed_meta(&meta_v5_fixture(), |meta| {
+            assert_eq!(meta.declared.version, 5);
+            assert_eq!(meta.state_words, [5, 6, 7]);
+            assert_eq!(meta.created, "created");
+            assert_eq!(meta.modified, "modified");
+            assert_eq!(meta.tables.blocks.len(), 2);
+        });
     }
 
     #[test]
     fn meta_stream_v6_frames_a_value_before_each_timestamp() {
-        let bytes = meta_v6_fixture();
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic metadata stream fits policy");
-        let SegmentMetaState::Parsed(meta) =
-            parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
-        else {
-            panic!("version-six metadata state")
-        };
-        assert_eq!(meta.declared.version, 6);
-        assert_eq!(meta.state_words, [5, 6, 7]);
-        assert_eq!(meta.created, "created");
-        assert_eq!(meta.modified, "modified");
-        assert_eq!(meta.tables.blocks.len(), 2);
+        with_parsed_meta(&meta_v6_fixture(), |meta| {
+            assert_eq!(meta.declared.version, 6);
+            assert_eq!(meta.state_words, [5, 6, 7]);
+            assert_eq!(meta.created, "created");
+            assert_eq!(meta.modified, "modified");
+            assert_eq!(meta.tables.blocks.len(), 2);
+        });
     }
 
     #[test]
@@ -1744,20 +1737,20 @@ mod tests {
 
     fn stamped_meta_fixture(version: u16, marker: &[u8]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_bytes(&mut bytes, marker);
+        push_lp(&mut bytes, marker);
         bytes.extend_from_slice(&version.to_le_bytes());
         for value in 1_u32..=4 {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        push_utf16(&mut bytes, "PmBRepSegment");
+        push_lp_utf16(&mut bytes, "PmBRepSegment");
         bytes.extend_from_slice(&[0x5a; 16]);
         for value in 5_u32..=7 {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&8_u32.to_le_bytes());
-        push_bytes(&mut bytes, b"created");
+        push_lp(&mut bytes, b"created");
         bytes.extend_from_slice(&9_u32.to_le_bytes());
-        push_bytes(&mut bytes, b"modified");
+        push_lp(&mut bytes, b"modified");
         bytes.push(1);
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
         encoder
@@ -1773,18 +1766,18 @@ mod tests {
 
     fn meta_fixture_with_body(suffix: bool, body: &[u8]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_bytes(&mut bytes, b"RSe Meta Stream Version 8");
+        push_lp(&mut bytes, b"RSe Meta Stream Version 8");
         bytes.extend_from_slice(&8_u16.to_le_bytes());
         for value in 1_u32..=4 {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        push_utf16(&mut bytes, "PmBRepSegment");
+        push_lp_utf16(&mut bytes, "PmBRepSegment");
         bytes.extend_from_slice(&[0x5a; 16]);
         for value in 5_u32..=7 {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        push_bytes(&mut bytes, b"created");
-        push_bytes(&mut bytes, b"modified");
+        push_lp(&mut bytes, b"created");
+        push_lp(&mut bytes, b"modified");
         bytes.push(1);
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(body).expect("write synthetic zlib body");
@@ -1807,22 +1800,5 @@ mod tests {
             bytes.push(0);
         }
         bytes
-    }
-
-    fn push_bytes(output: &mut Vec<u8>, value: &[u8]) {
-        output.extend_from_slice(
-            &(u32::try_from(value.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        output.extend_from_slice(value);
-    }
-
-    fn push_utf16(output: &mut Vec<u8>, value: &str) {
-        let units = value.encode_utf16().collect::<Vec<_>>();
-        output.extend_from_slice(
-            &(u32::try_from(units.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        for unit in units {
-            output.extend_from_slice(&unit.to_le_bytes());
-        }
     }
 }

@@ -1,27 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly identity keys, repeated records, mate scope and malformed frames.
-use crate::test_support::{assembly::*, read_bytes, Charge, Report};
+use crate::test_support::{assembly::*, Charge, Report};
 use cadmpeg_core::json;
-use serde_json::Value;
-use std::path::Path;
 
-fn decode(bytes: &[u8]) -> (crate::reader::Model, Report) {
-    let mut report = Report::default();
-    let model = read_bytes(Path::new("synthetic.onshape-bundle"), bytes, &mut report).unwrap();
-    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir).unwrap();
-    assert!(
-        !validation
-            .findings
-            .iter()
-            .any(|finding| finding.severity == cadmpeg_ir::report::Severity::Error),
-        "{:?}",
-        validation.findings
-    );
-    (model, report)
-}
-fn read(definition: Value) -> (crate::reader::Model, Report) {
-    decode(&bundle(definition))
-}
 fn count(report: &Report, code: &str, detail: &str, charge: Charge) -> usize {
     report
         .losses()
@@ -530,4 +511,142 @@ fn a_part_of_another_microversion_names_it_as_an_unread_external_target() {
         external.unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
+}
+
+#[test]
+fn stored_mate_limits_keep_bounds_and_source_parameters() {
+    use cadmpeg_ir::design::ops::shared::JointKind;
+    for (kind, enabled, names, expected, unresolved) in [
+        (
+            "REVOLUTE",
+            true,
+            vec![("limitAxialZMin", false), ("limitAxialZMax", false)],
+            2,
+            false,
+        ),
+        (
+            "SLIDER",
+            true,
+            vec![("limitZMin", true), ("limitZMax", false)],
+            1,
+            false,
+        ),
+        (
+            "CYLINDRICAL",
+            true,
+            vec![("limitZMin", false), ("limitAxialZMax", false)],
+            2,
+            false,
+        ),
+        (
+            "PLANAR",
+            true,
+            vec![
+                ("limitXMin", false),
+                ("limitYMax", false),
+                ("limitAxialZMax", false),
+            ],
+            3,
+            false,
+        ),
+        (
+            "PIN_SLOT",
+            true,
+            vec![("limitXMin", false), ("limitAxialZMax", false)],
+            2,
+            false,
+        ),
+        ("REVOLUTE", false, vec![("limitAxialZMin", false)], 0, false),
+        (
+            "REVOLUTE",
+            true,
+            vec![("limitXMin", false), ("limitYMax", false)],
+            0,
+            false,
+        ),
+        (
+            "BALL",
+            true,
+            vec![("limitEulerConeAngleMax", false)],
+            0,
+            true,
+        ),
+    ] {
+        let mut parameters = vec![
+            json!({"btType":"BTMParameterBoolean-144", "parameterId":"limitsEnabled", "value":enabled}),
+        ];
+        for (name, is_null) in names {
+            let angle = name.contains("Axial") || name.contains("Angle");
+            let value = if name == "limitXMin" { 0.0 } else { 0.5 };
+            parameters.push(json!({"btType":"BTMParameterNullableQuantity-807", "parameterId":name,
+                "isNull":is_null, "nullValue": if name.ends_with("Min") {"No minimum"} else {"No maximum"},
+                "expression":format!("{value}*{}", if angle {"rad"} else {"mm"}), "value":value, "units":""}));
+        }
+        let mut source = definition();
+        source["rootAssembly"]["features"] = json!([mate("limited", kind)]);
+        let bytes = edited(source, |members| {
+            members["assemblies/assembly/features.json"]["features"] =
+                json!([{"featureId":"limited","parameters":parameters}]);
+        });
+        let (model, report) = decode(&bytes);
+        assert_eq!(
+            count(
+                &report,
+                "onshape/assembly.mate-limits-unresolved",
+                "",
+                Charge::Any
+            ),
+            usize::from(unresolved),
+            "{kind}"
+        );
+        assert_eq!(
+            count(
+                &report,
+                "onshape/assembly.mate-limits-assumed",
+                "",
+                Charge::Any
+            ),
+            usize::from(expected != 0),
+            "{kind}"
+        );
+        let joints = joint_features(&model.ir);
+        let JointKind::Motion { limits, .. } = &joint_of(joints[0]).kind else {
+            panic!()
+        };
+        assert_eq!(model.ir.design.parameters.len(), expected, "{kind}");
+        assert_eq!(limits.is_empty(), expected == 0, "{kind}");
+    }
+}
+
+#[test]
+fn empty_mate_limits_and_connector_query_state_no_quantity() {
+    let mut source = definition();
+    let mut native = mate("empty", "PLANAR");
+    native["featureData"]["mateLimits"] = json!({});
+    source["rootAssembly"]["features"] = json!([native]);
+    let bytes = edited(source, |members| {
+        members["assemblies/assembly/features.json"]["features"] = json!([{
+            "featureId":"empty", "parameters":[
+                {"parameterId":"mateType","value":"PLANAR"},
+                {"parameterId":"mateConnectorsQuery","queries":[]}
+            ]
+        }]);
+    });
+    let (model, report) = decode(&bytes);
+    assert_eq!(
+        count(
+            &report,
+            "onshape/assembly.mate-limits-unresolved",
+            "",
+            Charge::Any
+        ),
+        0
+    );
+    let joints = joint_features(&model.ir);
+    let cadmpeg_ir::design::ops::shared::JointKind::Motion { limits, .. } =
+        &joint_of(joints[0]).kind
+    else {
+        panic!()
+    };
+    assert!(limits.is_empty());
 }

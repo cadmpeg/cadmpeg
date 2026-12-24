@@ -104,6 +104,28 @@ fn analytic_pcurves_preserve_angular_parameterization() {
     assert!((polar_nurbs.v - 4.0).abs() < 1.0e-12);
 }
 
+/// Asserts that `hyperbolic`, a form that reaches `(cosh t, MAX sinh t)`, has
+/// its point near `t = 0`, where only the tangent overflows.
+#[track_caller]
+fn assert_point_outlives_the_tangent(hyperbolic: &PcurveGeometry) {
+    let point = crate::eval::decode::pcurve_uv(
+        crate::eval::admission::EvaluationAdmission::Standard,
+        hyperbolic,
+        1.0e-7,
+    )
+    .unwrap();
+    assert!((point.u - 1.0).abs() < 1.0e-12);
+    assert!(point.v.is_finite() && point.v > 1.0e300);
+    assert!(matches!(
+        pcurve_tangent(
+            crate::eval::admission::EvaluationAdmission::Standard,
+            hyperbolic,
+            1.0e-7
+        ),
+        Err(EvaluationFailure::NonFinite(_))
+    ));
+}
+
 #[test]
 fn hyperbola_pcurve_keeps_its_point_when_only_the_tangent_overflows() {
     let hyperbola = PcurveGeometry::Hyperbola(
@@ -116,22 +138,7 @@ fn hyperbola_pcurve_keeps_its_point_when_only_the_tangent_overflows() {
         )
         .unwrap(),
     );
-    let point = crate::eval::decode::pcurve_uv(
-        crate::eval::admission::EvaluationAdmission::Standard,
-        &hyperbola,
-        1.0e-7,
-    )
-    .unwrap();
-    assert!((point.u - 1.0).abs() < 1.0e-12);
-    assert!(point.v.is_finite() && point.v > 1.0e300);
-    assert!(matches!(
-        pcurve_tangent(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &hyperbola,
-            1.0e-7
-        ),
-        Err(EvaluationFailure::NonFinite(_))
-    ));
+    assert_point_outlives_the_tangent(&hyperbola);
 }
 
 #[test]
@@ -144,22 +151,7 @@ fn hyperbolic_pcurve_keeps_its_point_when_only_the_tangent_overflows() {
         )
         .unwrap(),
     );
-    let point = crate::eval::decode::pcurve_uv(
-        crate::eval::admission::EvaluationAdmission::Standard,
-        &hyperbolic,
-        1.0e-7,
-    )
-    .unwrap();
-    assert!((point.u - 1.0).abs() < 1.0e-12);
-    assert!(point.v.is_finite() && point.v > 1.0e300);
-    assert!(matches!(
-        pcurve_tangent(
-            crate::eval::admission::EvaluationAdmission::Standard,
-            &hyperbolic,
-            1.0e-7
-        ),
-        Err(EvaluationFailure::NonFinite(_))
-    ));
+    assert_point_outlives_the_tangent(&hyperbolic);
 }
 
 #[test]

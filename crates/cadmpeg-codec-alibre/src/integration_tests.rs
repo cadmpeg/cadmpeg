@@ -4,6 +4,9 @@
 //! The expected volumes and boxes follow from the design values below, which
 //! are lengths in millimetres.
 
+use cadmpeg_measure::test_support::round_trip::measured;
+use cadmpeg_test_support::decode::primary_dialect;
+use cadmpeg_test_support::losses::loss_kinds;
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 use std::io::Cursor;
@@ -15,7 +18,7 @@ use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions, DecodeResult};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_measure::report::BodyMeasures;
 use cadmpeg_measure::value::{BoxValue, Quantity};
-use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection, SurfaceKind};
+use cadmpeg_measure::SurfaceKind;
 
 use crate::loss::AlibreLossCode;
 use crate::AlibreCodec;
@@ -23,6 +26,7 @@ use crate::AlibreCodec;
 mod dimension_annotations;
 mod history;
 mod kernel_dialect;
+mod radius_law;
 mod robustness;
 mod selections;
 mod step_twins;
@@ -124,38 +128,8 @@ fn decode(bytes: &[u8]) -> DecodeResult {
         .unwrap()
 }
 
-fn loss_kinds(result: &DecodeResult) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    result
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.code.clone())
-        .collect()
-}
-
-fn primary_dialect(result: &DecodeResult) -> &str {
-    result
-        .ir()
-        .source
-        .as_ref()
-        .and_then(|source| source.dialect())
-        .map(|matched| matched.dialect().as_str())
-        .unwrap()
-}
-
 fn measured_body(ir: &cadmpeg_ir::CadIr) -> BodyMeasures {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let input = MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
-    let report = Measurer::new(input, MeasureOptions::default())
-        .measure(&ctx, &Selection::default())
-        .unwrap();
-    ctx.finish_session().unwrap();
+    let report = measured("one body", ir).unwrap();
     let [body] = report.bodies().as_slice() else {
         panic!("one body row");
     };

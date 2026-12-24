@@ -1284,7 +1284,7 @@ fn native_source(
             ))
         })
         .collect::<Option<Vec<_>>>()?;
-    selection(at, picked)
+    Selection::named(at.clone(), picked).ok()
 }
 
 /// How a link reads the object it names.
@@ -1321,7 +1321,7 @@ fn picks(
             picked.push(pick_link(targets, object, Some(sub), reading)?);
         }
     }
-    selection(&anchor(targets, holder, links)?, picked)
+    Selection::named(anchor(targets, holder, links)?, picked).ok()
 }
 
 /// The pick of the object `object`, or of its subelement `sub`, as `reading`
@@ -1401,15 +1401,6 @@ fn pick_link(
         PickTarget::FeatureResult(feature.clone())
     };
     Some(pick(target, None))
-}
-
-/// The selection of `picked`, in order. `None` where it repeats a pick.
-fn selection(at: &Anchor, picked: Vec<Picked>) -> Option<OrderedSelection> {
-    Some(Selection {
-        at: at.clone(),
-        picks: Picks::Named(Members::new(picked).ok()?),
-        native: None,
-    })
 }
 
 pub(super) fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
@@ -1635,7 +1626,7 @@ fn support_links(scope: &Scope<'_>, object: &str) -> Vec<(String, Vec<String>)> 
 impl Targets {
     /// Whether `target` is a plane: of an origin, of the frame of a sketch, or
     /// a datum plane.
-    fn is_plane(&self, target: &PickTarget) -> bool {
+    pub(super) fn is_plane(&self, target: &PickTarget) -> bool {
         match target {
             PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
                 matches!(

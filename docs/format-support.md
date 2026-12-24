@@ -405,6 +405,7 @@ See [`formats/siemens_nx.md`](formats/siemens_nx.md), [`formats/siemens_nx-cover
 | `catia:zero-entity`               | L1                     | none  |
 | `catia:float-packed-inner-no-fbb` | L1                     | none  |
 | `catia:inner-no-directory`        | L1                     | none  |
+| `catia:no-geometry-store`         | detected               | none  |
 | `catia:unknown`                   | unclassified-recovered | none  |
 
 <!-- /generated: dialects catia -->
@@ -416,8 +417,8 @@ Exact geometry and connected B-rep topology on standard-nested and FBB-only layo
 - **Container and versions (Partial):** Decodes outer and nested `V5_CFV2` containers, reconstructs logical streams, inventories `FINJPL` blocks, extracts saved-by CATIA release metadata and document references, and classifies all six storage layouts.
 - **Geometry and topology (Partial):** Standard-nested, FBB-only, reference-closed E5, and float-packed B5 graphs emit connected B-rep topology with analytic and NURBS carriers, constant-offset, extrusion, revolution, and rolling-ball procedural surfaces (with bounded sample-checked spline fitting where needed for export). Zero-entity streams emit face-local carriers and native topology registries; inner-without-directory layouts transfer A8/B2 carriers. Incomplete endpoint quotients decline atomically to disconnected geometry.
 - **Design intent (Partial):** Transfers closed scalar formula graphs (`LENGTH`, `ANGLE`, `Real`, `Integer`), standalone principal reference planes, and legacy named scalars. Sketches, remaining feature families, and configurations remain open.
-- **Presentation and metadata (Partial):** Transfers summary JPEG previews and retains framed visualization value blocks; materials and appearances remain open.
-- **Tessellation and product structure:** None.
+- **Presentation and metadata (Partial):** Transfers summary JPEG previews, the names and the visibility of bodies, the display colors of faces, bodies, and design records, and material names with their density. Line styles, other display properties, and textures remain open.
+- **Tessellation and product structure (Partial):** A complete standard face run emits a display tessellation from a unique indexed visualization-point table, with triangle groups in trim-record order and feature edges from edge-table polylines. Faces key to a transferred body when one standard face-ordinal group matches the run. Face meshes outside that chain remain open. A product object graph transfers the root product, the sub-assemblies that the document stores, and each component instance with its component document and placement. The part number of an external component is the number that its instance recorded at insertion, under a loss. Products without that graph remain open.
 - **Write:** None.
 
 See [`formats/catia.md`](formats/catia.md), [`formats/catia-coverage.md`](formats/catia-coverage.md), and [`formats/catia-open-items.md`](formats/catia-open-items.md).
@@ -638,7 +639,7 @@ Connected neutral B-rep from the container model cache, body and face appearance
 
 ### Write and round trip
 
-- **Native write:** An unedited design replays its retained source image byte for byte. Supported parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Synthesis writes `solidcraft/87` (container or plain JSON) from neutral CADIR. `export.lowering` lists editable, frozen, and omitted features and identifies severed links at freeze boundaries (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
+- **Native write:** An unedited design replays its retained source image byte for byte. Supported parameter-expression edits patch the retained `params` record (repacking a container without its stale `cache/`, reporting `solidcraft/cache.model-stale`). Synthesis writes `solidcraft/87` (container or plain JSON) from neutral CADIR. It leaves out suppressed occurrences, components that only suppressed occurrences reach, and the `Joint` and `Place` features that use them (`solidcraft/writer.suppressed-*`). The kept history becomes STEP imports (`solidcraft/writer.history-step-fallback`) when a kept feature needs an omitted feature or has an unread target after one, or when an omitted feature can change a kept body. `export.lowering` lists editable, frozen, and omitted features and identifies severed links at freeze boundaries (see [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md)).
 - **Round trip (Verified):** Edited and generated designs re-decode cleanly and are verified against `solidcraft-cli` ([`scripts/verify-solidcraft-cli.py`](../scripts/verify-solidcraft-cli.py), [`formats/solidcraft-profile.json`](formats/solidcraft-profile.json)).
 
 See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-coverage.md`](formats/solidcraft-coverage.md), and [`formats/solidcraft-open-items.md`](formats/solidcraft-open-items.md).
@@ -792,6 +793,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:topology.edge-interval-off-chart` | Intersection-chart edge trim limits use closest chart points to off-chart vertices on both supports, with edge tolerance covering vertex distance. |
 | `xt:topology.edge-interval-dropped` | Edge trim limits fail to bind under any reading; curve retained without a parameter range. |
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |
+| `xt:topology.faces-not-emitted` | Stream holds `FACE` records and emits no face; the loss gives their count and the reason. |
 | `xt:kernel.schema-fields-assumed` | Stream schema lacks field lists and frames with a nearby schema's field lists. |
 | `xt:kernel.schema-base-unestablished` | Text stream stops at a schema base with no established field lists. |
 | `xt:kernel.text-reading-assumed` | Text stream token read with an assumed encoding. |

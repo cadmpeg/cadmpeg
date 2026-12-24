@@ -2,12 +2,16 @@
 //! STEP boundary-representation ownership and orientation decoding.
 
 use crate::ids::{key_word, kind};
+use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use super::geometry::curve_carrier_record;
-use super::{source_numeric_id, RecordExt, ValueExt};
+use super::{
+    entity_type, inherited_attribute, last_reference, listed_pcurves, record_values,
+    source_numeric_id, RecordExt, ValueExt,
+};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -489,7 +493,7 @@ pub(super) fn decode(
     };
     let mut losses: Vec<LossNote> = Vec::new();
     for (&id, record) in exchange.records() {
-        let Some(name) = most_specific(record, &["ORIENTED_OPEN_SHELL", "ORIENTED_CLOSED_SHELL"])
+        let Some(name) = entity_type(record, &["ORIENTED_OPEN_SHELL", "ORIENTED_CLOSED_SHELL"])
         else {
             continue;
         };
@@ -988,7 +992,7 @@ pub(super) fn decode(
         "ADVANCED_BREP_SHAPE_REPRESENTATION",
         "GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION",
     ]) {
-        let Some(representation_type) = most_specific(
+        let Some(representation_type) = entity_type(
             record,
             &[
                 "ADVANCED_BREP_SHAPE_REPRESENTATION",
@@ -1011,7 +1015,7 @@ pub(super) fn decode(
         "ADVANCED_BREP_SHAPE_REPRESENTATION",
         "SHAPE_REPRESENTATION",
     ]) {
-        if most_specific(
+        if entity_type(
             record,
             &[
                 "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
@@ -1056,48 +1060,48 @@ pub(super) fn decode(
     Ok(result)
 }
 
+/// Each geometric set among the items of `representation`, with its members.
+fn geometric_sets<'a>(
+    representation: &'a RawRecord,
+    exchange: &'a Exchange,
+) -> Option<impl Iterator<Item = (u64, &'a [Value])>> {
+    let set_ids = representation_item_values(representation)?;
+    Some(
+        set_ids
+            .iter()
+            .filter_map(Value::reference)
+            .filter_map(|set_id| {
+                let set = exchange.records().get(set_id)?;
+                let set_type = entity_type(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"])?;
+                Some((set_id, named_reference_values(set, set_type, 1)?))
+            }),
+    )
+}
+
+fn has_carrier(carrier_index: &CarrierIndex, id: u64) -> bool {
+    carrier_index.points.contains_key(&id)
+        || carrier_index.curves.contains_key(&id)
+        || carrier_index.surfaces.contains_key(&id)
+}
+
 fn geometric_set_omissions(
     representation: &RawRecord,
     exchange: &Exchange,
     carrier_index: &CarrierIndex,
 ) -> std::vec::Vec<u64> {
-    let Some(set_ids) = representation_item_values(representation) else {
+    let Some(sets) = geometric_sets(representation, exchange) else {
         return Vec::new();
     };
-    let mut omitted = Vec::new();
-    for set_id in set_ids.iter().filter_map(Value::reference) {
-        let Some(set) = exchange.records().get(set_id) else {
-            continue;
-        };
-        let Some(set_type) = most_specific(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"]) else {
-            continue;
-        };
-        let Some(members) = named_reference_values(set, set_type, 1) else {
-            continue;
-        };
-        for member in members.iter().filter_map(Value::reference) {
-            if !carrier_index.points.contains_key(&member)
-                && !carrier_index.curves.contains_key(&member)
-                && !carrier_index.surfaces.contains_key(&member)
-            {
-                omitted.push(member);
-            }
-        }
-    }
-    omitted
+    sets.flat_map(|(_, members)| members.iter().filter_map(Value::reference))
+        .filter(|&member| !has_carrier(carrier_index, member))
+        .collect()
 }
 
 struct OmittedMembers<'a>(&'a [u64]);
 
 impl std::fmt::Display for OmittedMembers<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, member) in self.0.iter().enumerate() {
-            if index > 0 {
-                f.write_str(", ")?;
-            }
-            write!(f, "#{member}")?;
-        }
-        Ok(())
+        write_separated(f, self.0, ", ", |f, member| write!(f, "#{member}"))
     }
 }
 
@@ -1274,6 +1278,38 @@ fn note_failure(failure: &mut Option<BuildFailure>, record_id: u64, carrier_kind
     });
 }
 
+/// Builds each member that the `entity` wireframe model lists. `build` takes a
+/// member and whether the model lists more than one.
+fn build_wire_members(
+    id: u64,
+    exchange: &Exchange,
+    entity: &str,
+    mut build: impl FnMut(u64, bool) -> Result<Option<Built>, CodecError>,
+) -> Result<BuildOutcome, CodecError> {
+    let members = exchange
+        .records()
+        .get(id)
+        .and_then(|model| named_reference_values(model, entity, 1));
+    let Some(members) = members else {
+        return Ok(BuildOutcome::Partial {
+            built: Vec::new(),
+            failures: BuildFailures {
+                omitted: Vec::new(),
+                first: None,
+            },
+        });
+    };
+    let scoped = members.len() > 1;
+    let mut outcome = BuildOutcome::Built(Vec::new());
+    for member in members.iter().filter_map(Value::reference) {
+        match build(member, scoped)? {
+            Some(value) => outcome.push(value),
+            None => outcome.fail(member, None),
+        }
+    }
+    Ok(outcome)
+}
+
 fn build_wire(
     id: u64,
     exchange: &Exchange,
@@ -1282,45 +1318,19 @@ fn build_wire(
     point_positions: &CarrierIndex,
     losses: &mut Vec<LossNote>,
 ) -> Result<BuildOutcome, CodecError> {
-    let Some(model) = exchange.records().get(id) else {
-        return Ok(BuildOutcome::Partial {
-            built: Vec::new(),
-            failures: BuildFailures {
-                omitted: Vec::new(),
-                first: None,
-            },
-        });
-    };
-    let Some(sets) = named_reference_values(model, "EDGE_BASED_WIREFRAME_MODEL", 1) else {
-        return Ok(BuildOutcome::Partial {
-            built: Vec::new(),
-            failures: BuildFailures {
-                omitted: Vec::new(),
-                first: None,
-            },
-        });
-    };
-    let scoped = sets.len() > 1;
-    let mut outcome = BuildOutcome::Built(Vec::new());
-    for set_id in sets.iter().filter_map(Value::reference) {
-        match build_wire_set(
-            id,
-            set_id,
-            exchange,
-            WireSources {
+    build_wire_members(
+        id,
+        exchange,
+        "EDGE_BASED_WIREFRAME_MODEL",
+        |set_id, scoped| {
+            let sources = WireSources {
                 vdefs,
                 edefs,
                 point_positions,
-            },
-            scoped,
-            losses,
-        ) {
-            Ok(Some(value)) => outcome.push(value),
-            Ok(None) => outcome.fail(set_id, None),
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(outcome)
+            };
+            build_wire_set(id, set_id, exchange, sources, scoped, losses)
+        },
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -1352,8 +1362,7 @@ fn build_wire_set(
     let Some(set) = exchange.records().get(set_id) else {
         return Ok(None);
     };
-    let Some(set_type) = most_specific(set, &["CONNECTED_EDGE_SUB_SET", "CONNECTED_EDGE_SET"])
-    else {
+    let Some(set_type) = entity_type(set, &["CONNECTED_EDGE_SUB_SET", "CONNECTED_EDGE_SET"]) else {
         return Ok(None);
     };
     let Some(used_edges) = connected_set_members(set, set_type) else {
@@ -1503,48 +1512,23 @@ fn build_shell_wire(
     scope_root: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<BuildOutcome, CodecError> {
-    let Some(model) = exchange.records().get(id) else {
-        return Ok(BuildOutcome::Partial {
-            built: Vec::new(),
-            failures: BuildFailures {
-                omitted: Vec::new(),
-                first: None,
-            },
-        });
-    };
-    let Some(shell_ids) = named_reference_values(model, "SHELL_BASED_WIREFRAME_MODEL", 1) else {
-        return Ok(BuildOutcome::Partial {
-            built: Vec::new(),
-            failures: BuildFailures {
-                omitted: Vec::new(),
-                first: None,
-            },
-        });
-    };
-    let scoped = shell_ids.len() > 1;
-    let mut outcome = BuildOutcome::Built(Vec::new());
-    for shell_id in shell_ids.iter().filter_map(Value::reference) {
-        match build_shell_wire_set(
-            id,
-            shell_id,
-            exchange,
-            WireSources {
+    build_wire_members(
+        id,
+        exchange,
+        "SHELL_BASED_WIREFRAME_MODEL",
+        |shell_id, scoped| {
+            let sources = WireSources {
                 vdefs,
                 edefs,
                 point_positions,
-            },
-            WireScope {
+            };
+            let scope = WireScope {
                 scoped,
                 root: scope_root,
-            },
-            losses,
-        ) {
-            Ok(Some(value)) => outcome.push(value),
-            Ok(None) => outcome.fail(shell_id, None),
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(outcome)
+            };
+            build_shell_wire_set(id, shell_id, exchange, sources, scope, losses)
+        },
+    )
 }
 
 fn build_shell_wire_set(
@@ -1778,26 +1762,16 @@ fn mark_standalone_geometric_set(
     carrier_index: &CarrierIndex,
     typed: &mut Claims,
 ) -> bool {
-    let Some(set_ids) = representation_item_values(representation) else {
+    let Some(sets) = geometric_sets(representation, exchange) else {
         return false;
     };
     let mut decoded = false;
-    for set_id in set_ids.iter().filter_map(ValueExt::reference) {
-        let Some(set) = exchange.records().get(set_id) else {
-            continue;
-        };
-        let Some(set_type) = most_specific(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"]) else {
-            continue;
-        };
-        let Some(items) = named_reference_values(set, set_type, 1) else {
-            continue;
-        };
-        let has_decoded_member = items.iter().filter_map(ValueExt::reference).any(|item| {
-            carrier_index.points.contains_key(&item)
-                || carrier_index.curves.contains_key(&item)
-                || carrier_index.surfaces.contains_key(&item)
-        });
-        if has_decoded_member {
+    for (set_id, items) in sets {
+        if items
+            .iter()
+            .filter_map(ValueExt::reference)
+            .any(|item| has_carrier(carrier_index, item))
+        {
             typed.insert(set_id);
             decoded = true;
         }
@@ -1844,7 +1818,7 @@ fn build_geometric_set(
             )));
             continue;
         };
-        let Some(set_type) = most_specific(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"]) else {
+        let Some(set_type) = entity_type(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"]) else {
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #{id} skipped non-set member #{set_id}"
             )));
@@ -2522,7 +2496,7 @@ fn edge_defs(
     // A coedge reads its orientation from the source record and needs only
     // its edge element here. Resolve oriented nodes themselves when a parent
     // chain or a connected wire set uses them as edges.
-    for (_, record) in exchange.entities_any(&["ORIENTED_EDGE", "SEAM_EDGE"]) {
+    for (_, record) in exchange.entities_any(&ORIENTED_EDGE_NAMES) {
         if let Some(element) = oriented_edge_reference(record) {
             drop(edge_def_for(
                 element,
@@ -2535,8 +2509,7 @@ fn edge_defs(
         }
     }
     for (_, record) in exchange.entities_any(&["CONNECTED_EDGE_SET", "CONNECTED_EDGE_SUB_SET"]) {
-        let Some(set_type) =
-            most_specific(record, &["CONNECTED_EDGE_SUB_SET", "CONNECTED_EDGE_SET"])
+        let Some(set_type) = entity_type(record, &["CONNECTED_EDGE_SUB_SET", "CONNECTED_EDGE_SET"])
         else {
             continue;
         };
@@ -2578,7 +2551,7 @@ fn edge_def_for(
         return Ok(None);
     }
     let result = if let Some(record) = exchange.records().get(id) {
-        match most_specific(
+        match entity_type(
             record,
             &[
                 "EDGE_CURVE",
@@ -2589,8 +2562,8 @@ fn edge_def_for(
             ],
         ) {
             Some("EDGE_CURVE") => edge_vertices(record)
-                .zip(edge_geometry(record))
-                .zip(edge_same_sense(record))
+                .zip(named_reference(record, "EDGE_CURVE", 3, 0))
+                .zip(named_logical(record, "EDGE_CURVE", 4))
                 .map(|(((start, end), curve), same)| EdgeDef::Curve {
                     start,
                     end,
@@ -2677,7 +2650,7 @@ fn edge_curve_id_reported(
     carrier.map(|curve| CurveId::from(ids::data(kind!("curve"), curve)))
 }
 fn oriented_def(record: &RawRecord) -> Option<OrientedDef> {
-    most_specific(record, &["ORIENTED_EDGE", "SEAM_EDGE"])?;
+    entity_type(record, &ORIENTED_EDGE_NAMES)?;
     let edge = oriented_edge_reference(record)?;
     let forward = oriented_edge_forward(record)?;
     let kind = if record.partial("SEAM_EDGE").is_some() {
@@ -2706,21 +2679,8 @@ fn subedge_parent(record: &RawRecord) -> Option<u64> {
     }
     record
         .partial("SUBEDGE")
-        .and_then(|partial| {
-            partial
-                .parameters
-                .iter()
-                .rev()
-                .find_map(ValueExt::reference)
-        })
-        .or_else(|| {
-            record
-                .partials
-                .iter()
-                .flat_map(|partial| partial.parameters.iter())
-                .filter_map(ValueExt::reference)
-                .next_back()
-        })
+        .and_then(|partial| last_reference(partial.parameters.iter()))
+        .or_else(|| last_reference(record_values(record)))
 }
 
 fn named_reference(
@@ -2745,63 +2705,33 @@ fn named_reference(
         })
 }
 
+const ORIENTED_EDGE_NAMES: [&str; 2] = ["ORIENTED_EDGE", "SEAM_EDGE"];
+
 fn oriented_edge_reference(record: &RawRecord) -> Option<u64> {
-    if record.partials.len() == 1 {
-        return record.parameter(3).and_then(ValueExt::reference);
-    }
-    record
-        .partial("ORIENTED_EDGE")
-        .or_else(|| record.partial("SEAM_EDGE"))
-        .and_then(|partial| partial.parameters.iter().find_map(ValueExt::reference))
+    inherited_attribute(record, 3, &ORIENTED_EDGE_NAMES, ValueExt::reference)
 }
 
 fn oriented_edge_forward(record: &RawRecord) -> Option<bool> {
-    if record.partials.len() == 1 {
-        return record.parameter(4).and_then(ValueExt::logical);
-    }
-    record
-        .partial("ORIENTED_EDGE")
-        .or_else(|| record.partial("SEAM_EDGE"))
-        .and_then(|partial| partial.parameters.iter().find_map(ValueExt::logical))
+    inherited_attribute(record, 4, &ORIENTED_EDGE_NAMES, ValueExt::logical)
 }
 
-fn named_logical(
-    record: &RawRecord,
-    name: &str,
-    simple_index: usize,
-    _complex_index: usize,
-) -> Option<bool> {
+fn named_logical(record: &RawRecord, name: &str, simple_index: usize) -> Option<bool> {
     if record.partials.len() == 1 {
         return entity_parameter(record, name, simple_index)?.logical();
     }
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == name)
+        .partial(name)
         .and_then(|partial| partial.parameters.iter().find_map(ValueExt::logical))
 }
 
 fn surface_curve_pcurves(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
-    let values = if record.partials.len() == 1 {
-        record.parameter(2).and_then(Value::list)
-    } else {
-        record
-            .partial("SURFACE_CURVE")
-            .or_else(|| record.partial("SEAM_CURVE"))
-            .or_else(|| record.partial("INTERSECTION_CURVE"))
-            .and_then(|partial| {
-                partial.parameters.iter().find_map(|value| {
-                    value
-                        .list()
-                        .filter(|values| values.iter().all(|item| item.reference().is_some()))
-                })
-            })
-    };
-    values
-        .filter(|values| values.iter().all(|value| value.reference().is_some()))
-        .into_iter()
-        .flatten()
-        .filter_map(Value::reference)
+    listed_pcurves(record, |partial| {
+        partial.parameters.iter().find(|value| {
+            value
+                .list()
+                .is_some_and(|values| values.iter().all(|item| item.reference().is_some()))
+        })
+    })
 }
 
 fn edge_vertices(record: &RawRecord) -> Option<(u64, u64)> {
@@ -2825,28 +2755,6 @@ fn edge_vertices(record: &RawRecord) -> Option<(u64, u64)> {
             let mut references = partial.parameters.iter().filter_map(ValueExt::reference);
             Some((references.next()?, references.next()?))
         })
-}
-
-fn edge_geometry(record: &RawRecord) -> Option<u64> {
-    if record.partials.len() == 1 {
-        return entity_parameter(record, record.simple_name()?, 3)?.reference();
-    }
-    record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "EDGE_CURVE")
-        .and_then(|partial| partial.parameters.iter().find_map(ValueExt::reference))
-}
-
-fn edge_same_sense(record: &RawRecord) -> Option<bool> {
-    if record.partials.len() == 1 {
-        return entity_parameter(record, record.simple_name()?, 4)?.logical();
-    }
-    record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "EDGE_CURVE")
-        .and_then(|partial| partial.parameters.iter().find_map(ValueExt::logical))
 }
 
 struct Built {
@@ -3067,7 +2975,7 @@ fn root_key(
     exchange: &Exchange,
     shell_definitions: &BTreeMap<u64, ShellDef>,
 ) -> Option<RootKey> {
-    let root_kind = most_specific(
+    let root_kind = entity_type(
         root,
         &[
             "BREP_WITH_VOIDS",
@@ -3390,7 +3298,7 @@ fn build_one(
             (set_type, members)
         } else {
             let shell_type = require_carrier(
-                most_specific(sr, &["OPEN_SHELL", "CLOSED_SHELL"]),
+                entity_type(sr, &["OPEN_SHELL", "CLOSED_SHELL"]),
                 failure,
                 shell_step,
                 CarrierKind::ShellType,
@@ -3602,7 +3510,7 @@ fn build_one(
                 }
                 if lr.partial("POLY_LOOP").is_some() {
                     let bound_forward = require_carrier(
-                        named_logical(br, bound_type, 2, 0),
+                        named_logical(br, bound_type, 2),
                         failure,
                         bound_step,
                         CarrierKind::BoundOrientation,
@@ -3715,7 +3623,7 @@ fn build_one(
                     return Err(BuildError::Absent);
                 }
                 let bound_forward = require_carrier(
-                    named_logical(br, bound_type, 2, 0),
+                    named_logical(br, bound_type, 2),
                     failure,
                     bound_step,
                     CarrierKind::BoundOrientation,
@@ -4409,6 +4317,25 @@ fn shell_identity(root_id: u64, shell_step: u64, scope_root: bool) -> ShellId {
     }
 }
 
+/// The key of an instance that one shell of one root states.
+fn scoped_key(
+    base: IdentityKey,
+    root_id: u64,
+    shell_step: u64,
+    scoped: bool,
+    scope_root: bool,
+) -> IdentityKey {
+    match (scoped, scope_root) {
+        (false, _) => base,
+        (true, false) => base.dash(key_word!("shell")).dash(shell_step),
+        (true, true) => base
+            .dash(key_word!("root"))
+            .dash(root_id)
+            .dash(key_word!("shell"))
+            .dash(shell_step),
+    }
+}
+
 fn scoped_edge_id(
     edge_step: u64,
     root_id: u64,
@@ -4416,27 +4343,9 @@ fn scoped_edge_id(
     scoped: bool,
     scope_root: bool,
 ) -> EdgeId {
-    if scoped {
-        if scope_root {
-            EdgeId::from(ids::data(
-                kind!("edge"),
-                IdentityKey::from(edge_step)
-                    .dash(key_word!("root"))
-                    .dash(root_id)
-                    .dash(key_word!("shell"))
-                    .dash(shell_step),
-            ))
-        } else {
-            EdgeId::from(ids::data(
-                kind!("edge"),
-                IdentityKey::from(edge_step)
-                    .dash(key_word!("shell"))
-                    .dash(shell_step),
-            ))
-        }
-    } else {
-        EdgeId::from(ids::data(kind!("edge"), edge_step))
-    }
+    let key = IdentityKey::from(edge_step);
+    let key = scoped_key(key, root_id, shell_step, scoped, scope_root);
+    EdgeId::from(ids::data(kind!("edge"), key))
 }
 
 fn scoped_vertex_id(
@@ -4446,27 +4355,9 @@ fn scoped_vertex_id(
     scoped: bool,
     scope_root: bool,
 ) -> VertexId {
-    if scoped {
-        if scope_root {
-            VertexId::from(ids::data(
-                kind!("vertex"),
-                IdentityKey::from(vertex_step)
-                    .dash(key_word!("root"))
-                    .dash(root_id)
-                    .dash(key_word!("shell"))
-                    .dash(shell_step),
-            ))
-        } else {
-            VertexId::from(ids::data(
-                kind!("vertex"),
-                IdentityKey::from(vertex_step)
-                    .dash(key_word!("shell"))
-                    .dash(shell_step),
-            ))
-        }
-    } else {
-        VertexId::from(ids::data(kind!("vertex"), vertex_step))
-    }
+    let key = IdentityKey::from(vertex_step);
+    let key = scoped_key(key, root_id, shell_step, scoped, scope_root);
+    VertexId::from(ids::data(kind!("vertex"), key))
 }
 
 fn scoped_poly_vertex_id(
@@ -4476,34 +4367,9 @@ fn scoped_poly_vertex_id(
     scoped: bool,
     scope_root: bool,
 ) -> VertexId {
-    if scoped {
-        if scope_root {
-            VertexId::from(ids::data(
-                kind!("vertex"),
-                key_word!("poly")
-                    .dash(key_word!("point"))
-                    .dash(point_step)
-                    .dash(key_word!("root"))
-                    .dash(root_id)
-                    .dash(key_word!("shell"))
-                    .dash(shell_step),
-            ))
-        } else {
-            VertexId::from(ids::data(
-                kind!("vertex"),
-                key_word!("poly")
-                    .dash(key_word!("point"))
-                    .dash(point_step)
-                    .dash(key_word!("shell"))
-                    .dash(shell_step),
-            ))
-        }
-    } else {
-        VertexId::from(ids::data(
-            kind!("vertex"),
-            key_word!("poly").dash(key_word!("point")).dash(point_step),
-        ))
-    }
+    let key = key_word!("poly").dash(key_word!("point")).dash(point_step);
+    let key = scoped_key(key, root_id, shell_step, scoped, scope_root);
+    VertexId::from(ids::data(kind!("vertex"), key))
 }
 
 fn poly_edge_key(
@@ -4570,7 +4436,7 @@ fn implicit_face_points(
         let loop_step = named_reference(bound, bound_type, 1, 0)?;
         let loop_record = exchange.records().get(loop_step)?;
         loop_record.partial("POLY_LOOP")?;
-        let bound_forward = named_logical(bound, bound_type, 2, 0)?;
+        let bound_forward = named_logical(bound, bound_type, 2)?;
         let point_values = named_reference_values(loop_record, "POLY_LOOP", 1)?;
         let mut point_steps = Vec::new();
         for point in point_values.iter().filter_map(ValueExt::reference) {
@@ -5866,7 +5732,7 @@ fn shell_def_cached(
     }
     active.insert(reference);
     let result = if let Some(record) = exchange.records().get(reference) {
-        match most_specific(
+        match entity_type(
             record,
             &[
                 "ORIENTED_OPEN_SHELL",
@@ -5882,7 +5748,7 @@ fn shell_def_cached(
             }),
             Some("ORIENTED_OPEN_SHELL" | "ORIENTED_CLOSED_SHELL") => {
                 let shell_type =
-                    most_specific(record, &["ORIENTED_OPEN_SHELL", "ORIENTED_CLOSED_SHELL"]);
+                    entity_type(record, &["ORIENTED_OPEN_SHELL", "ORIENTED_CLOSED_SHELL"]);
                 let (element, orientation) = if record.partials.len() == 1 {
                     match record.parameter(1) {
                         Some(Value::Derived) => (
@@ -5898,7 +5764,7 @@ fn shell_def_cached(
                 } else {
                     (
                         shell_type.and_then(|shell_type| named_reference(record, shell_type, 1, 0)),
-                        shell_type.and_then(|shell_type| named_logical(record, shell_type, 2, 0)),
+                        shell_type.and_then(|shell_type| named_logical(record, shell_type, 2)),
                     )
                 };
                 if let Some((element, orientation)) = element.zip(orientation) {
@@ -5989,7 +5855,7 @@ fn face_attributes_inner<'a>(
     active: &mut BTreeSet<u64>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<FaceInfo<'a>>, CodecError> {
-    let Some(kind) = most_specific(
+    let Some(kind) = entity_type(
         record,
         &[
             "ORIENTED_FACE",
@@ -6071,7 +5937,7 @@ fn face_attributes_inner<'a>(
             let Some(bounds) = direct_face_bounds(record, exchange) else {
                 return Ok(None);
             };
-            let Some(governing) = most_specific(record, &["ADVANCED_FACE", "FACE_SURFACE"]) else {
+            let Some(governing) = entity_type(record, &["ADVANCED_FACE", "FACE_SURFACE"]) else {
                 return Ok(None);
             };
             let Some(surface) = direct_face_surface(record, &bounds, governing) else {
@@ -6094,6 +5960,18 @@ fn face_attributes_inner<'a>(
     Ok(result)
 }
 
+/// The `name` of a representation item: the first parameter of a simple
+/// instance, else of `REPRESENTATION_ITEM` or of the first of `types` that has
+/// one.
+fn item_name_value<'a>(record: &'a RawRecord, types: &[&str]) -> Option<&'a Value> {
+    if record.partials.len() == 1 {
+        return record.parameter(0);
+    }
+    std::iter::once("REPRESENTATION_ITEM")
+        .chain(types.iter().copied())
+        .find_map(|name| record.partial(name)?.parameters.first())
+}
+
 /// The `REPRESENTATION_ITEM.name` of topology root `id`, decoded, unless it
 /// is empty. A complex instance whose `REPRESENTATION_ITEM` partial is absent
 /// takes the name from its first root-type partial.
@@ -6103,26 +5981,16 @@ fn root_name(
     id: u64,
     losses: &mut Vec<LossNote>,
 ) -> Option<String> {
-    let value = if root.partials.len() == 1 {
-        root.parameter(0)
-    } else {
-        root.partial("REPRESENTATION_ITEM")
-            .and_then(|partial| partial.parameters.first())
-            .or_else(|| {
-                [
-                    "BREP_WITH_VOIDS",
-                    "FACETED_BREP",
-                    "MANIFOLD_SOLID_BREP",
-                    "FACE_BASED_SURFACE_MODEL",
-                    "SHELL_BASED_SURFACE_MODEL",
-                ]
-                .into_iter()
-                .find_map(|name| {
-                    root.partial(name)
-                        .and_then(|partial| partial.parameters.first())
-                })
-            })
-    }?;
+    let value = item_name_value(
+        root,
+        &[
+            "BREP_WITH_VOIDS",
+            "FACETED_BREP",
+            "MANIFOLD_SOLID_BREP",
+            "FACE_BASED_SURFACE_MODEL",
+            "SHELL_BASED_SURFACE_MODEL",
+        ],
+    )?;
     super::decode_text(
         exchange,
         value,
@@ -6135,29 +6003,17 @@ fn root_name(
 }
 
 fn face_name_value(record: &RawRecord) -> Option<&Value> {
-    let value = if record.partials.len() == 1 {
-        record.parameter(0)
-    } else {
-        record
-            .partial("REPRESENTATION_ITEM")
-            .and_then(|partial| partial.parameters.first())
-            .or_else(|| {
-                [
-                    "ORIENTED_FACE",
-                    "SUBFACE",
-                    "ADVANCED_FACE",
-                    "FACE_SURFACE",
-                    "FACE",
-                ]
-                .into_iter()
-                .find_map(|name| {
-                    record
-                        .partial(name)
-                        .and_then(|partial| partial.parameters.first())
-                })
-            })
-    };
-    value.filter(|value| !matches!(value, Value::String(bytes) if bytes.is_empty()))
+    item_name_value(
+        record,
+        &[
+            "ORIENTED_FACE",
+            "SUBFACE",
+            "ADVANCED_FACE",
+            "FACE_SURFACE",
+            "FACE",
+        ],
+    )
+    .filter(|value| !matches!(value, Value::String(bytes) if bytes.is_empty()))
 }
 
 fn direct_face_bounds(record: &RawRecord, exchange: &Exchange) -> Option<std::vec::Vec<u64>> {
@@ -6198,13 +6054,19 @@ fn direct_face_bounds(record: &RawRecord, exchange: &Exchange) -> Option<std::ve
     None
 }
 
+/// Reads an attribute from the `governing` face partial. An `ADVANCED_FACE`
+/// inherits it from `FACE_SURFACE`.
+fn face_surface_attribute<T>(governing: &str, read: impl Fn(&str) -> Option<T>) -> Option<T> {
+    read(governing).or_else(|| {
+        (governing == "ADVANCED_FACE")
+            .then(|| read("FACE_SURFACE"))
+            .flatten()
+    })
+}
+
 fn direct_face_surface(record: &RawRecord, bounds: &[u64], governing: &str) -> Option<u64> {
     if record.partials.len() > 1 {
-        return named_reference(record, governing, 2, 0).or_else(|| {
-            (governing == "ADVANCED_FACE")
-                .then(|| named_reference(record, "FACE_SURFACE", 2, 0))
-                .flatten()
-        });
+        return face_surface_attribute(governing, |name| named_reference(record, name, 2, 0));
     }
     record
         .partials
@@ -6216,11 +6078,7 @@ fn direct_face_surface(record: &RawRecord, bounds: &[u64], governing: &str) -> O
 
 fn direct_face_same_sense(record: &RawRecord, governing: &str) -> Option<bool> {
     if record.partials.len() > 1 {
-        return named_logical(record, governing, 3, 0).or_else(|| {
-            (governing == "ADVANCED_FACE")
-                .then(|| named_logical(record, "FACE_SURFACE", 3, 0))
-                .flatten()
-        });
+        return face_surface_attribute(governing, |name| named_logical(record, name, 3));
     }
     record
         .partials
@@ -6230,19 +6088,10 @@ fn direct_face_same_sense(record: &RawRecord, governing: &str) -> Option<bool> {
 }
 
 fn oriented_face_element(record: &RawRecord) -> Option<u64> {
-    if let Some(partial) = record.partials.iter().find(|p| p.name == "ORIENTED_FACE") {
-        return partial
-            .parameters
-            .iter()
-            .filter_map(ValueExt::reference)
-            .next_back();
+    match record.partial("ORIENTED_FACE") {
+        Some(partial) => last_reference(partial.parameters.iter()),
+        None => last_reference(record_values(record)),
     }
-    record
-        .partials
-        .iter()
-        .flat_map(|partial| partial.parameters.iter())
-        .filter_map(ValueExt::reference)
-        .next_back()
 }
 
 fn oriented_face_orientation(record: &RawRecord) -> Option<bool> {
@@ -6258,21 +6107,9 @@ fn oriented_face_orientation(record: &RawRecord) -> Option<bool> {
 
 fn subface_parent(record: &RawRecord) -> Option<u64> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "SUBFACE")
-        .into_iter()
-        .flat_map(|partial| partial.parameters.iter())
-        .filter_map(ValueExt::reference)
-        .next_back()
-        .or_else(|| {
-            record
-                .partials
-                .iter()
-                .flat_map(|partial| partial.parameters.iter())
-                .filter_map(ValueExt::reference)
-                .next_back()
-        })
+        .partial("SUBFACE")
+        .and_then(|partial| last_reference(partial.parameters.iter()))
+        .or_else(|| last_reference(record_values(record)))
 }
 
 /// Selects the partial that carries inherited `FACE_BOUND` attributes.
@@ -6301,20 +6138,10 @@ fn face_bound_attribute_type(record: &RawRecord) -> Option<&'static str> {
         })
 }
 
-/// Returns the first partial name present in a subtype-first dispatch chain.
-/// Complex STEP instances carry every inherited partial, so the first hit is
-/// the governing subtype and its attributes must drive decoding.
-fn most_specific<'a>(record: &RawRecord, chain: &[&'a str]) -> Option<&'a str> {
-    chain
-        .iter()
-        .copied()
-        .find(|name| record.partial(name).is_some())
-}
-
 /// The type that names a connected face set. ISO 10303-42 derives
 /// `OPEN_SHELL` and `CLOSED_SHELL` from `CONNECTED_FACE_SET`.
 fn connected_face_set_type(record: &RawRecord) -> Option<&'static str> {
-    most_specific(
+    entity_type(
         record,
         &[
             "OPEN_SHELL",
@@ -6363,7 +6190,7 @@ fn validate_subset_parent(
     if exchange
         .records()
         .get(parent)
-        .is_some_and(|parent_record| most_specific(parent_record, &[base_type]) == Some(base_type))
+        .is_some_and(|parent_record| entity_type(parent_record, &[base_type]) == Some(base_type))
     {
         true
     } else {

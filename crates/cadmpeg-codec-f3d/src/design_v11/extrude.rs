@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusions in the v11 design layer (§6.3).
 
+mod at_target;
 mod chain;
 
 use cadmpeg_ir::design::construction::{
@@ -27,9 +28,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{construction, input, output, Source, MM_PER_CM};
+use super::body::{input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
 use super::read::Read;
+use crate::design::decode::scopes::extrude::walls::stores_wall_block;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
@@ -266,6 +268,7 @@ pub(super) fn extrude(
     let sign = if reversed == Some(true) { -1.0 } else { 1.0 };
     let origin = origin(prologue, &measures, &faces, sign, source, losses);
     assumptions(prologue, source, losses);
+    walls_behind_opaque_word(prologue, stored.extrude_walls.as_ref(), source, losses);
     if let Some(controls) = stored.extrude_side_controls {
         side_controls(controls, prologue, source, &mut native_options, losses);
         if (controls.second_prefix, controls.second) != (0, 0)
@@ -278,6 +281,7 @@ pub(super) fn extrude(
         }
     }
     unused(prologue, &measures, &faces, source);
+    at_target::charge(stored, span.as_ref(), source, losses);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()
@@ -352,6 +356,32 @@ pub(super) fn extrude(
 /// parameter or stores the thin flag (§3.1).
 fn walled(walls: Option<&DesignExtrudeWalls>, source: &Source<'_>) -> bool {
     walls.is_some_and(|walls| walls.thin) || WALLS.iter().any(|role| !source.held(role).is_empty())
+}
+
+/// Charge the thin-wall block of a scope that stores an opaque distance word:
+/// the assumed place of a thin block, and a block that does not read.
+fn walls_behind_opaque_word(
+    prologue: DesignExtrudePrologue,
+    walls: Option<&DesignExtrudeWalls>,
+    source: &Source<'_>,
+    losses: &mut Vec<LossNote>,
+) {
+    let typed = source.scope.has_typed_references();
+    if prologue.opaque_distance_word().is_none() || !stores_wall_block(&prologue, typed) {
+        return;
+    }
+    let feature = &source.feature;
+    match walls {
+        Some(walls) if walls.thin => {
+            losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
+                "Extrude {feature} assumes that its thin-wall block keeps its place behind the opaque distance word (DR-819)."
+            )));
+        }
+        Some(_) => {}
+        None => losses.push(F3dLossCode::FeatureExtrudeWallBlockUnparsed.note(format!(
+            "Extrude {feature} stores an opaque distance word, and its thin-wall block does not read (DR-819)."
+        ))),
+    }
 }
 
 /// The form of an extrusion's result.
@@ -662,7 +692,7 @@ pub(super) fn plane(
         return None;
     };
     let plane = source.read.plane(source.scope, member.value)?;
-    Some(construction(
+    Some(Construction::new(
         vec![input(
             source.members(Some(group), operand),
             Some((Subject::Whole, Relation::Coincident)),

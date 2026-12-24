@@ -28,6 +28,9 @@ pub(crate) fn run(
     if let Some(value) = angle(token) {
         return Some((value, 1, cursor + 1));
     }
+    if token == 0x04 {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), 1, cursor + 1));
+    }
     if token == 0x00 {
         let literal = view.u8()?;
         let value = angle(literal).or(match literal {
@@ -117,6 +120,16 @@ mod tests {
         assert_eq!(
             (value.to_bits(), repeat, end),
             (0xbfe8_0000_0000_0000, 1, 8)
+        );
+    }
+
+    #[test]
+    fn angular_stream_reads_direct_near_one_literal() {
+        let (value, repeat, end) =
+            run(&[0x04], 0, None, &ScalarCache::default()).expect("direct near-one angular scalar");
+        assert_eq!(
+            (value.to_bits(), repeat, end),
+            (0x3fef_ffff_ffff_ffff, 1, 1)
         );
     }
 

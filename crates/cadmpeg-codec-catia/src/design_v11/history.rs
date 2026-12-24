@@ -7,24 +7,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchConstraint};
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+use cadmpeg_ir::design::ops::body::{Template, TemplateInstance};
+use cadmpeg_ir::design::ops::sketch::{
+    DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Planar, Sketch,
+    SketchConstraint, SketchEntity,
+};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::CadIr;
 
+use super::binding;
+use super::dimensions::FeatureFacts;
+use super::operands::is_stateless;
 use super::operations::{self, Stated};
-use super::selections::{self, Place};
+use super::selections::{self, Home, Homes, Place, Reach};
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
-use super::{classes, sketches};
+use super::{classes, sketches, Records};
 use crate::ids::neutral_history_id;
 use crate::loss::{identity_statement, CatiaLossCode};
-use crate::operation::{Operation, Record as OperationRecord, ToolBody};
+use crate::operation::{Operation, Pick, Record as OperationRecord, ToolBody};
 use crate::sketch::record::{ConstraintRecord, SketchRecord};
 
 /// Push the part's containers and their member features, and return the
@@ -33,18 +40,27 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     tree: Option<&Tree<'_>>,
-    constraints: &[ConstraintRecord],
-    operations: &[OperationRecord],
+    records: &Records<'_, '_>,
+    facts: &BTreeMap<FeatureId, FeatureFacts>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ContainerId>, CodecError> {
-    let operation_records = operations
+    let operation_records = records
+        .operations
         .iter()
         .map(|record| (&record.id, record))
         .collect::<BTreeMap<_, _>>();
+    let nested = tree.map_or_else(
+        || Ok(Nested::default()),
+        |tree| Nested::new(tree, &operation_records, facts),
+    )?;
+    let homes = homes(tree, records, &nested)?;
     let mut stated = Statements {
         ctx,
+        nested: &nested,
+        homes: &homes,
         operation_records: &operation_records,
-        constraint_records: constraints,
+        constraint_records: records.constraints,
+        facts,
         current: tree.and_then(|tree| tree.current.value()),
         tools: tree.map(|tree| &tree.tools),
         rollback_stated: false,
@@ -52,6 +68,7 @@ pub(super) fn project(
         features: Vec::new(),
         containers: Vec::new(),
         sketches: Vec::new(),
+        sketch_entities: Vec::new(),
         constraints: Vec::new(),
         charges: Charges::default(),
     };
@@ -59,7 +76,11 @@ pub(super) fn project(
     let mut sets = Vec::new();
     if let Some(tree) = tree {
         for item in &tree.group {
-            group.insert(stated.item(tree.graph_offset, item, Place::Unordered)?);
+            group.insert(stated.item(
+                tree.graph_offset,
+                item,
+                Place::Unordered { container: None },
+            )?);
         }
         for set in &tree.sets {
             sets.push(stated.set(tree.graph_offset, set)?);
@@ -108,12 +129,22 @@ pub(super) fn project(
         }
     }
     let mut ungrouped = Vec::new();
+    if let Some(tree) = tree {
+        for item in &tree.nested {
+            let place = Place::Unordered { container: None };
+            let member = stated.item(tree.graph_offset, item, place)?;
+            if let Member::Feature(feature) = &member {
+                ungrouped.push(feature.as_str().to_owned());
+            }
+            group.insert(member);
+        }
+    }
     for record in operation_records.values().copied() {
         if stated.restated.contains(&record.id) {
             continue;
         }
         ungrouped.push(record.id.as_str().to_owned());
-        group.insert(stated.record(record, Place::Unordered)?);
+        group.insert(stated.record(record, Place::Unordered { container: None })?);
     }
     if !ungrouped.is_empty() {
         losses.push(CatiaLossCode::DesignFeaturesUngrouped.note(format!(
@@ -145,6 +176,7 @@ pub(super) fn project(
         features,
         containers,
         sketches,
+        sketch_entities,
         constraints,
         ..
     } = stated;
@@ -154,9 +186,213 @@ pub(super) fn project(
     ir.design.containers.sort_by(|a, b| a.id().cmp(b.id()));
     ir.design.sketches.extend(sketches);
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));
+    ir.design.sketch_entities.extend(sketch_entities);
+    ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_constraints.extend(constraints);
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(roots)
+}
+
+/// The sketches that a body states at their first user in place of a list
+/// position, and the expanded member lists of `UdfFeature` records.
+#[derive(Default)]
+struct Nested {
+    /// The sketches stated right before each user.
+    before: BTreeMap<FeatureId, Vec<FeatureId>>,
+    /// The body that states each sketch.
+    body: BTreeMap<FeatureId, ContainerId>,
+    /// Each expanded member's owning template instance.
+    member_of: BTreeMap<FeatureId, FeatureId>,
+    /// Each template instance's expanded member features, in execution order.
+    template_members: BTreeMap<FeatureId, Vec<FeatureId>>,
+}
+
+impl Nested {
+    /// A sketch that no list holds, or that a body lists after its first user
+    /// in that body, is a member right before that user. Sketches used by a
+    /// member of a template instance sit before the instance so its members
+    /// stay contiguous.
+    fn new(
+        tree: &Tree<'_>,
+        operation_records: &BTreeMap<&FeatureId, &OperationRecord>,
+        facts: &BTreeMap<FeatureId, FeatureFacts>,
+    ) -> Result<Self, CodecError> {
+        let sketches = owners(operation_records.values().copied());
+        let mut listed = BTreeMap::new();
+        list_homes(
+            tree.graph_offset,
+            &tree.group,
+            &Home::Unordered(None),
+            &mut listed,
+            None,
+        )?;
+        for set in &tree.sets {
+            set_homes(tree.graph_offset, set, &mut listed, None)?;
+        }
+        let mut nested = Self::default();
+        for (&udf, members) in &tree.template_members {
+            let instance = member_feature_id(tree.graph_offset, udf)?;
+            let mut ids = Vec::with_capacity(members.len());
+            for &member in members {
+                let id = member_feature_id(tree.graph_offset, member)?;
+                nested.member_of.insert(id.clone(), instance.clone());
+                ids.push(id);
+            }
+            nested.template_members.insert(instance, ids);
+        }
+        let mut bodies = Vec::new();
+        for set in &tree.sets {
+            ordered_sets(set, &mut bodies);
+        }
+        for set in bodies {
+            let body = design_container_id(&set.container.id)?;
+            let mut passed = BTreeSet::new();
+            for item in &set.members {
+                let user = member_feature_id(tree.graph_offset, item.entity_id())?;
+                let anchor = nested.member_of.get(&user).unwrap_or(&user);
+                for sketch in facts
+                    .get(&user)
+                    .into_iter()
+                    .flat_map(|facts| facts.operands.sketches())
+                {
+                    let Some(owner) = sketches.get(sketch) else {
+                        continue;
+                    };
+                    if nested.member_of.contains_key(owner) {
+                        continue;
+                    }
+                    let moves = listed.get(owner).is_none_or(|home| {
+                        *home == Home::Body(body.clone()) && !passed.contains(owner)
+                    });
+                    if moves && !nested.body.contains_key(owner) {
+                        nested.body.insert(owner.clone(), body.clone());
+                        nested
+                            .before
+                            .entry(anchor.clone())
+                            .or_default()
+                            .push(owner.clone());
+                    }
+                }
+                passed.insert(user);
+            }
+        }
+        Ok(nested)
+    }
+}
+
+/// The feature of each sketch.
+fn owners<'r>(
+    records: impl IntoIterator<Item = &'r OperationRecord>,
+) -> BTreeMap<SketchId, FeatureId> {
+    records
+        .into_iter()
+        .filter_map(|record| match &record.operation {
+            Operation::Sketch(sketch) => Some((sketch.id.clone(), record.id.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn homes(
+    tree: Option<&Tree<'_>>,
+    records: &Records<'_, '_>,
+    nested: &Nested,
+) -> Result<Homes, CodecError> {
+    let mut features = BTreeMap::new();
+    let mut stateless = BTreeSet::new();
+    if let Some(tree) = tree {
+        list_homes(
+            tree.graph_offset,
+            &tree.group,
+            &Home::Unordered(None),
+            &mut features,
+            Some(&mut stateless),
+        )?;
+        for set in &tree.sets {
+            set_homes(tree.graph_offset, set, &mut features, Some(&mut stateless))?;
+        }
+        list_homes(
+            tree.graph_offset,
+            &tree.nested,
+            &Home::Unordered(None),
+            &mut features,
+            Some(&mut stateless),
+        )?;
+    }
+    for (sketch, body) in &nested.body {
+        features.insert(sketch.clone(), Home::Body(body.clone()));
+    }
+    for record in records.operations {
+        features
+            .entry(record.id.clone())
+            .or_insert(Home::Unordered(None));
+        if is_stateless(&record.operation) {
+            stateless.insert(record.id.clone());
+        }
+    }
+    Ok(Homes {
+        features,
+        stateless,
+        sketches: owners(records.operations),
+    })
+}
+
+/// Add the container of each feature that `items` lists. `home` holds the
+/// list.
+fn list_homes(
+    graph_offset: u64,
+    items: &[Item<'_>],
+    home: &Home,
+    homes: &mut BTreeMap<FeatureId, Home>,
+    mut stateless: Option<&mut BTreeSet<FeatureId>>,
+) -> Result<(), CodecError> {
+    for item in items {
+        match item {
+            Item::Set(set) => set_homes(graph_offset, set, homes, stateless.as_deref_mut())?,
+            Item::Feature { class, .. } => {
+                let id = member_feature_id(graph_offset, item.entity_id())?;
+                if let Some(stateless) = stateless.as_deref_mut() {
+                    if is_stateless(&classes::operation(class)) {
+                        stateless.insert(id.clone());
+                    }
+                }
+                homes.insert(id, home.clone());
+            }
+            Item::Unread { .. } => {
+                homes.insert(
+                    member_feature_id(graph_offset, item.entity_id())?,
+                    home.clone(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn set_homes(
+    graph_offset: u64,
+    set: &Set<'_>,
+    homes: &mut BTreeMap<FeatureId, Home>,
+    stateless: Option<&mut BTreeSet<FeatureId>>,
+) -> Result<(), CodecError> {
+    let id = design_container_id(&set.container.id)?;
+    let home = match set.kind {
+        SetKind::Body => Home::Body(id),
+        SetKind::Group | SetKind::KindUnread => Home::Unordered(Some(id)),
+    };
+    list_homes(graph_offset, &set.members, &home, homes, stateless)
+}
+
+/// The bodies among `set` and the sets it lists.
+fn ordered_sets<'s, 'a>(set: &'s Set<'a>, bodies: &mut Vec<&'s Set<'a>>) {
+    if set.kind == SetKind::Body {
+        bodies.push(set);
+    }
+    for item in &set.members {
+        if let Item::Set(set) = item {
+            ordered_sets(set, bodies);
+        }
+    }
 }
 
 /// What the statements leave unread, one loss each.
@@ -172,6 +408,10 @@ struct Charges {
     rollbacks: Vec<String>,
     /// Sketches stated without their entities.
     sketches: Vec<String>,
+    /// Splines stated through their fit points without a curve.
+    splines: Vec<String>,
+    /// Sketches that still hold a `ConstraintDYS` record that did not transfer.
+    constraints: Vec<String>,
 }
 
 impl Charges {
@@ -200,7 +440,17 @@ impl Charges {
             (
                 self.sketches,
                 CatiaLossCode::DesignSketchEntitiesUnread,
-                "sketch(es) are stated without their entities, which the decoder does not read",
+                "sketch(es) are stated without an element of their roster, or with a projected element whose source, offset, or curve has no reading",
+            ),
+            (
+                self.splines,
+                CatiaLossCode::DesignSketchSplineConditionsUnread,
+                "sketch spline(s) are stated through their fit points without the curve that their end conditions select",
+            ),
+            (
+                self.constraints,
+                CatiaLossCode::DesignSketchConstraintsUnstated,
+                "sketch(es) still hold a ConstraintDYS record that did not transfer as a typed constraint",
             ),
         ] {
             if !records.is_empty() {
@@ -220,6 +470,10 @@ struct Statements<'c, 'l> {
     operation_records: &'l BTreeMap<&'l FeatureId, &'l OperationRecord>,
     /// Constraints the decoder admitted for those sketches.
     constraint_records: &'l [ConstraintRecord],
+    /// Values, stored names, and operands, by feature identity.
+    facts: &'l BTreeMap<FeatureId, FeatureFacts>,
+    nested: &'l Nested,
+    homes: &'l Homes,
     /// The in-work object's entity.
     current: Option<u32>,
     /// The tool set of each Boolean feature, by the Boolean's entity.
@@ -230,6 +484,7 @@ struct Statements<'c, 'l> {
     features: Vec<Feature>,
     containers: Vec<Container>,
     sketches: Vec<Sketch>,
+    sketch_entities: Vec<SketchEntity<Planar>>,
     constraints: Vec<SketchConstraint<Planar>>,
     charges: Charges,
 }
@@ -237,63 +492,108 @@ struct Statements<'c, 'l> {
 impl Statements<'_, '_> {
     fn set(&mut self, graph_offset: u64, set: &Set<'_>) -> Result<ContainerId, CodecError> {
         let id = design_container_id(&set.container.id)?;
-        if set.kind == SetKind::KindUnread {
+        let kind = match set.kind {
+            SetKind::Group => Some(UnorderedKind::Group),
+            SetKind::KindUnread => {
+                self.charges.sets.push(format!(
+                    "{} ({})",
+                    set.container.object_record, set.container.class.name
+                ));
+                Some(UnorderedKind::GeometricalSet)
+            }
+            SetKind::Body => None,
+        };
+        if let Some(kind) = kind {
             let mut members = BTreeSet::new();
             for item in &set.members {
-                members.insert(self.item(graph_offset, item, Place::Unordered)?);
+                let place = Place::Unordered {
+                    container: Some(&id),
+                };
+                members.insert(self.item(graph_offset, item, place)?);
             }
-            self.charges.sets.push(format!(
-                "{} ({})",
-                set.container.object_record, set.container.class.name
-            ));
             self.ctx
                 .charge_entities(1, "project a CATIA geometrical set")?;
             self.containers.push(Container::Unordered {
-                name: None,
+                name: set.name.map(str::to_owned),
                 id: id.clone(),
-                kind: UnorderedKind::GeometricalSet,
+                kind,
                 members,
             });
             return Ok(id);
         }
         let mut members = Vec::with_capacity(set.members.len());
+        let nested = self.nested;
+        let current = self
+            .current
+            .map(|entity_id| member_feature_id(graph_offset, entity_id))
+            .transpose()?;
+        // The count of members up to the in-work item's position.
         let mut in_work = None;
         let mut first = set.opens_empty;
         for item in &set.members {
-            if Some(item.entity_id()) == self.current {
+            let feature = member_feature_id(graph_offset, item.entity_id())?;
+            for sketch in nested.before.get(&feature).into_iter().flatten() {
+                if let Some(record) = self.operation_records.get(sketch).copied() {
+                    let place = Place::Body {
+                        container: &id,
+                        before: &members,
+                        first,
+                    };
+                    let member = self.record(record, place)?;
+                    members.push(member);
+                    if current.as_ref() == Some(sketch) {
+                        in_work = Some(members.len());
+                    }
+                }
+            }
+            if !nested.body.contains_key(&feature) {
+                if let (Item::Unread { member, .. }, Some(_)) =
+                    (item, in_work.filter(|position| *position == members.len()))
+                {
+                    self.charges.rollbacks.push(format!(
+                        "{} is before entity {}, whose record is unread",
+                        set.container.object_record, member.entity_id
+                    ));
+                }
+                let place = Place::Body {
+                    container: &id,
+                    before: &members,
+                    first,
+                };
+                let member = self.item(graph_offset, item, place)?;
+                first &= item.leaves_solid();
+                members.push(member);
+            }
+            if current.as_ref() == Some(&feature)
+                || (current.is_some() && nested.member_of.get(&feature) == current.as_ref())
+            {
                 in_work = Some(members.len());
             }
-            let place = Place::Body {
-                container: &id,
-                before: &members,
-                first,
-            };
-            let member = self.item(graph_offset, item, place)?;
-            first &= item.leaves_solid();
-            members.push(member);
         }
         let rollback = if Some(set.container.entity_id) == self.current {
             Some(Rollback::End)
         } else {
-            in_work.map(
-                |index| match (set.members.get(index + 1), members.get(index + 1)) {
-                    (Some(next), Some(member)) => {
-                        if let Item::Unread { member: listed, .. } = next {
-                            self.charges.rollbacks.push(format!(
-                                "{} is before entity {}, whose record is unread",
-                                set.container.object_record, listed.entity_id
-                            ));
-                        }
-                        Rollback::Before(member.clone())
-                    }
-                    _ => Rollback::End,
-                },
-            )
+            in_work.map(|position| {
+                members
+                    .get(position)
+                    .cloned()
+                    .map_or(Rollback::End, Rollback::Before)
+            })
         };
         self.rollback_stated |= rollback.is_some();
+        self.push_body(id, set.name, members, rollback)
+    }
+
+    fn push_body(
+        &mut self,
+        id: ContainerId,
+        name: Option<&str>,
+        members: Vec<Member>,
+        rollback: Option<Rollback>,
+    ) -> Result<ContainerId, CodecError> {
         self.ctx.charge_entities(1, "project a CATIA body")?;
         self.containers.push(Container::Ordered {
-            name: None,
+            name: name.map(str::to_owned),
             id: id.clone(),
             kind: OrderedKind::Body,
             members,
@@ -311,24 +611,28 @@ impl Statements<'_, '_> {
         item: &Item<'_>,
         place: Place<'_>,
     ) -> Result<Member, CodecError> {
-        let (member, class) = match item {
+        let entity_id = item.entity_id();
+        let (record, class) = match item {
             Item::Set(set) => return Ok(Member::Container(self.set(graph_offset, set)?)),
-            Item::Feature { member, class } => (member, Ok(*class)),
-            Item::Unread { member, reason } => (member, Err(*reason)),
+            Item::Feature { record, class, .. } => (Some(*record), Ok(*class)),
+            Item::Unread { member, reason } => (
+                member
+                    .target
+                    .as_ref()
+                    .map(|target| target.object_record.as_str()),
+                Err(*reason),
+            ),
         };
-        let id = member_feature_id(graph_offset, member.entity_id)?;
+        let id = member_feature_id(graph_offset, entity_id)?;
         if let Some(record) = self.operation_records.get(&id).copied() {
             return self.record(record, place);
         }
-        let native_ref = member
-            .target
-            .as_ref()
-            .map(|target| target.object_record.clone());
+        let native_ref = record.map(str::to_owned);
         let operation = match class {
             Ok(class) => match classes::operation(class) {
                 Operation::Boolean { kind, .. } => Operation::Boolean {
                     kind,
-                    tool: self.boolean_tool(member.entity_id, place)?,
+                    tool: self.boolean_tool(entity_id, &id, place)?,
                 },
                 operation => operation,
             },
@@ -337,19 +641,21 @@ impl Statements<'_, '_> {
                     "{} ({reason})",
                     native_ref
                         .clone()
-                        .unwrap_or_else(|| format!("entity {}", member.entity_id))
+                        .unwrap_or_else(|| format!("entity {entity_id}"))
                 ));
                 Operation::Unread
             }
         };
         let stated = operations::design(&operation, place, NativeOptions::new())?;
-        self.push(id, stated, native_ref)
+        self.push(id, stated, native_ref, place)
     }
 
-    /// The body the Boolean `entity_id` absorbs, or the charge for it.
+    /// The body the Boolean `entity_id` absorbs, or the charge for it. A
+    /// Boolean that absorbs the solid of a feature has it as an operand.
     fn boolean_tool(
         &mut self,
         entity_id: u32,
+        id: &FeatureId,
         place: Place<'_>,
     ) -> Result<Option<ToolBody>, CodecError> {
         let reason = match (self.tools.and_then(|tools| tools.get(&entity_id)), place) {
@@ -359,14 +665,21 @@ impl Statements<'_, '_> {
                     container: design_container_id(&tool.id)?,
                 }))
             }
+            (Some(Err(_)), _) if self.selects_tool(id) => return Ok(None),
             (Some(Err(reason)), _) => reason,
-            (Some(Ok(_)), Place::Unordered) => "the feature has no ordered target body",
+            (Some(Ok(_)), Place::Unordered { .. }) => "the feature has no ordered target body",
             (None, _) => "the feature has no readable operand record",
         };
         self.charges
             .boolean_tools
             .push(format!("entity {entity_id} ({reason})"));
         Ok(None)
+    }
+
+    fn selects_tool(&self, feature: &FeatureId) -> bool {
+        self.facts
+            .get(feature)
+            .is_some_and(|facts| facts.operands.tool.is_some())
     }
 
     /// State the feature of an admitted record, and the sketch and
@@ -376,24 +689,122 @@ impl Statements<'_, '_> {
             selections::parents(record, place, |id| self.operation_records.get(id).copied())?;
         let stated = match &record.operation {
             Operation::Sketch(sketch) => {
-                self.sketch(sketch, options, &place.anchor())?;
+                self.sketch(sketch, options, place)?;
                 operations::design(&record.operation, place, NativeOptions::new())?
             }
             operation => operations::design(operation, place, options)?,
         };
-        self.push(record.id.clone(), stated, Some(record.native_ref.clone()))
+        self.push(
+            record.id.clone(),
+            stated,
+            Some(record.native_ref.clone()),
+            place,
+        )
     }
 
     fn sketch(
         &mut self,
         record: &SketchRecord,
         options: NativeOptions,
-        at: &Anchor,
+        place: Place<'_>,
     ) -> Result<(), CodecError> {
         self.ctx.charge_entities(1, "project a CATIA sketch")?;
+        let operands = self.facts.get(&record.feature).map(|facts| &facts.operands);
+        let support = operands.and_then(|operands| operands.support.as_ref());
+        let reach = Reach {
+            place,
+            homes: self.homes,
+        };
         self.sketches
-            .push(sketches::sketch(record, options, at.clone()));
-        self.charges.sketches.push(record.id.as_str().to_owned());
+            .push(sketches::sketch(record, support, options, reach)?);
+        if record.unread_entities {
+            self.charges.sketches.push(record.id.as_str().to_owned());
+        }
+        if record.unstated_constraints {
+            self.charges.constraints.push(record.id.as_str().to_owned());
+        }
+        let mut fit_roles = BTreeMap::<_, Vec<_>>::new();
+        for spline in &record.splines {
+            for (index, fit) in spline.fits.iter().enumerate() {
+                let index = u32::try_from(index)
+                    .map_err(|_| CodecError::malformed("CATIA sketch spline fit index"))?;
+                fit_roles.entry(fit).or_default().push(EntityRole {
+                    of: spline.id.clone(),
+                    role: DefiningRole::Fit(index),
+                });
+            }
+        }
+        let free = record.curves.iter().map(|curve| {
+            (
+                &curve.id,
+                &curve.native_ref,
+                EntityDefinition::Free(curve.curve.clone()),
+                (curve.construction, curve.centerline),
+            )
+        });
+        let splines = record.splines.iter().map(|spline| {
+            (
+                &spline.id,
+                &spline.native_ref,
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
+                        "catia:2DSplineCurve"
+                    ))),
+                    solved: None,
+                },
+                (None, None),
+            )
+        });
+        let mut projections = Vec::with_capacity(record.projections.len());
+        for element in &record.projections {
+            let source = element
+                .source
+                .and_then(|source| operands?.sources.get(&source));
+            let source = match source {
+                Some(source) => reach.picks(&[Pick::Record(source.clone())])?,
+                None if element.curve.is_some() => selections::unread(place.anchor()),
+                None => continue,
+            };
+            let derivation = Derivation {
+                mode: element.mode.clone(),
+                source,
+                piece: element.piece,
+                link: None,
+            };
+            projections.push((
+                &element.id,
+                &element.native_ref,
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Derived(Box::new(derivation))),
+                    solved: element.curve.clone(),
+                },
+                (element.construction, element.centerline),
+            ));
+        }
+        for (id, native_ref, definition, (construction, centerline)) in
+            free.chain(splines).chain(projections)
+        {
+            self.ctx
+                .charge_entities(1, "project a CATIA sketch entity")?;
+            self.sketch_entities.push(SketchEntity {
+                id: id.clone(),
+                sketch: record.id.clone(),
+                definition,
+                roles: fit_roles.remove(id).unwrap_or_default(),
+                construction,
+                centerline,
+                native: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: native_record_id(native_ref.clone()),
+            });
+        }
+        self.charges.splines.extend(
+            record
+                .splines
+                .iter()
+                .map(|spline| spline.id.as_str().to_owned()),
+        );
         for constraint in self
             .constraint_records
             .iter()
@@ -401,8 +812,7 @@ impl Statements<'_, '_> {
         {
             self.ctx
                 .charge_entities(1, "project a CATIA sketch constraint")?;
-            self.constraints
-                .push(sketches::constraint(constraint, at.clone())?);
+            self.constraints.push(sketches::constraint(constraint));
         }
         Ok(())
     }
@@ -412,19 +822,75 @@ impl Statements<'_, '_> {
         id: FeatureId,
         stated: Stated,
         native_ref: Option<String>,
+        place: Place<'_>,
     ) -> Result<Member, CodecError> {
         self.ctx.charge_entities(1, "project a CATIA feature")?;
         self.restated.insert(id.clone());
-        self.features.push(feature(id.clone(), stated, native_ref));
+        let mut built = feature(
+            id.clone(),
+            stated,
+            native_ref,
+            self.facts.get(&id),
+            Reach {
+                place,
+                homes: self.homes,
+            },
+        )?;
+        if let Some(members) = self.nested.template_members.get(&id) {
+            match &mut built.definition.operation {
+                FeatureOperation::TemplateInstance(instance) => {
+                    instance.members.clone_from(members);
+                }
+                FeatureOperation::Unresolved {
+                    family: OperationFamily::TemplateInstance,
+                    native_options,
+                    source_settings,
+                } => {
+                    let native_options = std::mem::take(native_options);
+                    let source_settings = std::mem::take(source_settings);
+                    built.definition.operation =
+                        FeatureOperation::TemplateInstance(Box::new(TemplateInstance {
+                            template: Template {
+                                name: None,
+                                library: None,
+                                variant: None,
+                            },
+                            inputs: Vec::new(),
+                            parameters: Vec::new(),
+                            members: members.clone(),
+                            native_options,
+                            source_settings,
+                        }));
+                }
+                _ => {}
+            }
+        }
+        self.features.push(built);
         Ok(Member::Feature(id))
     }
 }
 
-fn feature(id: FeatureId, stated: Stated, native_ref: Option<String>) -> Feature {
-    Feature {
+fn feature(
+    id: FeatureId,
+    mut stated: Stated,
+    native_ref: Option<String>,
+    facts: Option<&FeatureFacts>,
+    reach: Reach<'_>,
+) -> Result<Feature, CodecError> {
+    let name = facts.and_then(|facts| facts.name.clone());
+    if let Some(facts) = facts {
+        binding::bind(&mut stated.operation, &facts.operands, reach)?;
+        if let Some(definition) = &facts.operands.datum {
+            stated.unstated = (!definition.complete).then_some(Unstated::Members);
+        }
+        if let (FeatureOperation::Combine(_), Some(_)) = (&stated.operation, &facts.operands.tool) {
+            stated.unstated = None;
+        }
+    }
+    Ok(Feature {
         unstated: stated.unstated,
         id,
-        name: None,
+        name,
         suppressed: None,
         definition: FeatureDefinition {
             operation: stated.operation,
@@ -436,7 +902,7 @@ fn feature(id: FeatureId, stated: Stated, native_ref: Option<String>) -> Feature
         component: None,
         driven_by: None,
         native_ref: native_ref.and_then(native_record_id),
-    }
+    })
 }
 
 /// The design identity of a native feature container.
@@ -452,7 +918,7 @@ fn design_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
 
 /// The feature identity of a listed record: the identity the decoder gives
 /// the design object of the record's entity.
-pub(super) fn member_feature_id(
+pub(crate) fn member_feature_id(
     graph_offset: u64,
     entity_id: u32,
 ) -> Result<FeatureId, CodecError> {

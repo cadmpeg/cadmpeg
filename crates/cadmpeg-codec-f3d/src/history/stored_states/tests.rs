@@ -66,6 +66,28 @@ fn blob(bytes: &[u8]) -> Blob<'_> {
     }
 }
 
+#[test]
+fn a_head_keeps_the_geometry_of_a_state_whose_records_differ_from_it_in_attribute_pointers_alone() {
+    use crate::test_support::history_stream::one_edge_update_smbh;
+
+    let same = |bytes: &[u8], state| {
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            super::same_geometry_since(ctx, &blob(bytes), state).expect("no ceiling")
+        })
+    };
+    let equal = one_edge_update_smbh(|_| {});
+    let pointer = one_edge_update_smbh(|edge| edge.attribute = 0);
+    let geometry = one_edge_update_smbh(|edge| edge.parameter_end = 0.5);
+    assert!(same(&equal, 3));
+    assert!(same(&pointer, 3));
+    assert!(!same(&geometry, 3));
+    assert!(same(&geometry, 4));
+    // The model follows state 2 in no later change but the edge.
+    assert!(same(&pointer, 2));
+    assert!(!same(&pointer, 1), "the history stores no state 1");
+    assert!(!same(b"no history", 3));
+}
+
 /// The read of the head of the history `bytes`, charged to `budget`.
 fn read_head(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -100,20 +122,19 @@ impl super::Sink for Collected {
     }
 }
 
-/// The retained bytes that `work` charges under the desktop policy.
-fn retained(work: impl FnOnce(&DecodeContext<'_>)) -> u64 {
+/// The entities that `work` charges under the desktop policy.
+fn entities(work: impl FnOnce(&DecodeContext<'_>)) -> u64 {
     crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
-        let before = ctx.retained_bytes_available();
         work(ctx);
-        before - ctx.retained_bytes_available()
+        ctx.usage().entities
     })
 }
 
-/// The read of the head of the history `bytes` under a retained-byte
-/// allowance of `limit`, which leaves the decode unrefused.
+/// The read of the head of the history `bytes` under an allowance of `limit`
+/// entities, which leaves the decode unrefused.
 fn read_within(bytes: &[u8], limit: u64) -> Result<Read, String> {
     let mut policy = DecodePolicy::desktop();
-    policy.limits.max_retained_bytes = limit;
+    policy.limits.max_entities = limit;
     crate::test_support::with_decode_policy(&policy, |ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let read = read_head(ctx, bytes, &reader).expect("no ceiling");
@@ -150,9 +171,9 @@ fn a_task_past_the_decode_limits_gives_up_and_leaves_the_decode_unrefused() {
 }
 
 #[test]
-fn a_head_past_the_retained_allowance_left_is_not_read_and_the_decode_goes_on() {
+fn a_head_past_the_entity_allowance_left_is_not_read_and_the_decode_goes_on() {
     let bytes = crate::history::tests::budgets::geometry_history(true);
-    let total = retained(|ctx| {
+    let total = entities(|ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         assert!(read_head(ctx, &bytes, &reader).expect("no ceiling").is_ok());
     });
@@ -298,17 +319,13 @@ fn read_unnamed(
 #[test]
 fn a_plain_head_want_that_is_not_read_leaves_an_earlier_state_readable() {
     let bytes = crate::history::tests::budgets::geometry_history(true);
-    let earlier = retained(|ctx| {
+    let head = entities(|ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1]), &reader).is_ok());
+        assert!(read_unnamed(ctx, &bytes, &BTreeSet::new(), &reader).is_ok());
     });
-    let both = retained(|ctx| {
-        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &reader).is_ok());
-    });
-    assert!(both > earlier);
     let mut policy = DecodePolicy::desktop();
-    policy.limits.max_retained_bytes = earlier;
+    // The state before the head holds no entity.
+    policy.limits.max_entities = head;
     crate::test_support::with_decode_policy(&policy, |ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let (read, states) =
@@ -537,20 +554,112 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
 fn each_stored_state_that_does_not_fit_is_refused_as_the_model_decode_refuses_it() {
     let bytes = CHANGES.history_smbh();
     let (current, wanted) = head_bodies_and_states(&bytes);
-    let head = retained(|ctx| {
+    let head = entities(|ctx| {
         read_states(ctx, &bytes, &current, &BTreeSet::new());
     });
-    let all = retained(|ctx| {
+    let read_within = |limit| {
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_entities = limit;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            read_states(ctx, &bytes, &current, &wanted)
+        })
+    };
+    let refused = read_within(head);
+    assert_eq!(refused.len(), CHANGES.states);
+    assert!(refused.iter().all(|(_, records)| records.is_err()));
+    // The records of one state at a time need room, however many are read.
+    let read = read_within(2 * head);
+    assert_eq!(read.len(), CHANGES.states);
+    assert!(read.iter().all(|(_, records)| records.is_ok()));
+}
+
+#[test]
+fn the_decode_gets_back_the_charges_of_the_stored_states() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let head = entities(|ctx| {
+        read_states(ctx, &bytes, &current, &BTreeSet::new());
+    });
+    let all = entities(|ctx| {
         read_states(ctx, &bytes, &current, &wanted);
     });
-    assert!(all > head);
-    let mut policy = DecodePolicy::desktop();
-    policy.limits.max_retained_bytes = head + (all - head) / 2;
-    let states = crate::test_support::with_decode_policy(&policy, |ctx| {
-        read_states(ctx, &bytes, &current, &wanted)
+    assert_eq!(all, head);
+}
+
+#[test]
+fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
+    use crate::design_v11::states::steps::{Change, Current, Stepper};
+
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 28,
+        bodies: 28,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    // Enough states for the parallel walk.
+    assert!(wanted.len() >= 24);
+    let head = entities(|ctx| {
+        read_states(ctx, &bytes, &current_bodies, &BTreeSet::new());
     });
-    assert!(states.iter().any(|(_, records)| records.is_ok()));
-    assert!(states.iter().any(|(_, records)| records.is_err()));
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+    let in_walk_order: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    let mut against_walk_order = in_walk_order.clone();
+    against_walk_order[1..].reverse();
+    let mut one_state_again = in_walk_order.clone();
+    one_state_again.push(in_walk_order[in_walk_order.len() / 2].clone());
+
+    let steps = |targets: &[Option<Want>], workers: usize, limit: u64| {
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_entities = limit;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut stepper = Stepper::new(targets.to_vec(), false, &current, &names, "");
+            let held = HeadBodies {
+                prefix: "",
+                current: &current_bodies,
+                keys: &BTreeSet::new(),
+                ordinal_keys: false,
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            };
+            let read = reader
+                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
+                .unwrap();
+            assert!(read.is_ok());
+            assert_eq!(ctx.resource_refusal(), None);
+            assert_eq!(ctx.usage().entities, head);
+            stepper.finish()
+        })
+    };
+    let complete = |steps: &crate::design_v11::states::steps::Steps| {
+        steps
+            .changes
+            .iter()
+            .all(|change| !matches!(change, Change::Failed(_)))
+    };
+
+    // Room for the head and a few states of the size of the head.
+    let few = 5 * head;
+    let all = DecodePolicy::desktop().limits.max_entities;
+    assert!(complete(&steps(&in_walk_order, 1, few)));
+    assert!(!complete(&steps(&against_walk_order, 1, few)));
+    assert!(complete(&steps(&against_walk_order, 1, all)));
+    let limits = [2 * head, 5 * head / 2];
+    for targets in [&in_walk_order, &against_walk_order, &one_state_again] {
+        for limit in limits.into_iter().chain([few, all]) {
+            let serial = steps(targets, 1, limit);
+            for workers in [2, 8] {
+                assert!(
+                    steps(targets, workers, limit) == serial,
+                    "{workers} workers with a limit of {limit} entities"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -855,12 +964,12 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
 
     let run_stepper = |workers: usize,
                        work_limit: usize,
-                       max_retained_bytes: u64,
+                       max_entities: u64,
                        max_recursion_depth: u64,
                        stop_after: Option<usize>|
      -> (Result<Steps, String>, usize, Option<String>) {
         let mut policy = DecodePolicy::default();
-        policy.limits.max_retained_bytes = max_retained_bytes;
+        policy.limits.max_entities = max_entities;
         policy.limits.max_recursion_depth = max_recursion_depth;
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let reader = StateReader::new(Tolerances::default(), work_limit);
@@ -896,7 +1005,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
     let baseline = run_stepper(
         1,
         MAX_STATE_WORK,
-        default_policy.limits.max_retained_bytes,
+        default_policy.limits.max_entities,
         default_policy.limits.max_recursion_depth,
         None,
     );
@@ -907,7 +1016,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
             run_stepper(
                 workers,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 default_policy.limits.max_recursion_depth,
                 None,
             ),
@@ -917,14 +1026,14 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
             run_stepper(
                 workers,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 default_policy.limits.max_recursion_depth,
                 Some(12),
             ),
             run_stepper(
                 1,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 default_policy.limits.max_recursion_depth,
                 Some(12),
             )
@@ -934,14 +1043,14 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
                 run_stepper(
                     workers,
                     budget,
-                    default_policy.limits.max_retained_bytes,
+                    default_policy.limits.max_entities,
                     default_policy.limits.max_recursion_depth,
                     None,
                 ),
                 run_stepper(
                     1,
                     budget,
-                    default_policy.limits.max_retained_bytes,
+                    default_policy.limits.max_entities,
                     default_policy.limits.max_recursion_depth,
                     None,
                 )
@@ -951,21 +1060,21 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
             run_stepper(
                 workers,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 18,
                 None,
             ),
             run_stepper(
                 1,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 18,
                 None,
             )
         );
     }
 
-    let retained_bytes = retained(|ctx| {
+    let charged = entities(|ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
         drop(reader.read_with_workers(
@@ -984,7 +1093,8 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
             1,
         ));
     });
-    for limit in [retained_bytes, retained_bytes.saturating_sub(1), 0] {
+    assert!(charged > 0);
+    for limit in [2 * charged, charged + charged / 2, charged, charged - 1, 0] {
         let serial_refusal = run_stepper(
             1,
             MAX_STATE_WORK,
@@ -1007,10 +1117,49 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
     }
 }
 
-#[test]
-fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wants() {
+/// One read of `targets` by `workers` workers under `work_limit`: the steps it
+/// settles, the work it consumes and its refusal.
+fn read_targets(
+    bytes: &[u8],
+    current_bodies: &BTreeSet<cadmpeg_ir::ids::BodyId>,
+    wanted: &BTreeSet<Want>,
+    targets: &[Option<Want>],
+    workers: usize,
+    work_limit: usize,
+) -> (
+    Result<crate::design_v11::states::steps::Steps, String>,
+    usize,
+    Option<cadmpeg_core::decode::ResourceLimit>,
+) {
     use crate::design_v11::states::steps::{Current, Stepper};
 
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+    crate::test_support::with_decode_policy(&DecodePolicy::default(), |ctx| {
+        let reader = StateReader::new(Tolerances::default(), work_limit);
+        let mut stepper = Stepper::new(targets.to_vec(), false, &current, &names, "");
+        let held = HeadBodies {
+            prefix: "",
+            current: current_bodies,
+            keys: &BTreeSet::new(),
+            ordinal_keys: false,
+            unnamed: false,
+            unconsumed: &BTreeSet::new(),
+        };
+        let result = reader
+            .read_with_workers(ctx, &blob(bytes), &held, wanted, &mut stepper, workers)
+            .unwrap();
+        (
+            result.map(|_| stepper.finish()),
+            reader.work.consumed(),
+            ctx.resource_refusal(),
+        )
+    })
+}
+
+#[test]
+fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wants() {
     let scale = crate::test_support::history_stream::DesignScale {
         states: 48,
         bodies: 48,
@@ -1030,32 +1179,15 @@ fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wa
         targets.push(Some(a.clone()));
     }
 
-    let current_topology = cadmpeg_ir::document::Topology::default();
-    let current = Current::new(&current_topology);
-    let names = std::collections::HashSet::new();
-
     let run = |workers: usize, work_limit: usize| {
-        let policy = DecodePolicy::default();
-        crate::test_support::with_decode_policy(&policy, |ctx| {
-            let reader = StateReader::new(Tolerances::default(), work_limit);
-            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
-            let held = HeadBodies {
-                prefix: "",
-                current: &current_bodies,
-                keys: &BTreeSet::new(),
-                ordinal_keys: false,
-                unnamed: false,
-                unconsumed: &BTreeSet::new(),
-            };
-            let result = reader
-                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
-                .unwrap();
-            (
-                result.map(|_| stepper.finish()),
-                reader.work.consumed(),
-                ctx.resource_refusal(),
-            )
-        })
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            work_limit,
+        )
     };
 
     let serial_full = run(1, MAX_STATE_WORK);
@@ -1075,9 +1207,225 @@ fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wa
 }
 
 #[test]
-fn read_with_workers_matches_serial_across_multi_segment_parallel_threshold() {
-    use crate::design_v11::states::steps::{Current, Stepper};
+fn a_step_past_walked_states_restates_an_equal_record_with_another_revision() {
+    use crate::design_v11::states::steps::Change;
 
+    // The head and the states before it hold equal edges in two revisions.
+    let bytes =
+        crate::test_support::history_stream::one_edge_update_after_idle_states_smbh(40, |_| {});
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    // The steps go from the head to the oldest state, then to the others.
+    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    targets[1..].rotate_right(1);
+    let run = |workers: usize| {
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            MAX_STATE_WORK,
+        )
+    };
+    let serial = run(1);
+    let steps = serial.0.as_ref().expect("history read");
+    assert_eq!(steps.changes.len(), targets.len() - 1);
+    let Change::Stepped(delta, _) = &steps.changes[0] else {
+        panic!("the step into the oldest state fails");
+    };
+    assert_eq!(delta.records.edges.len(), 1);
+    assert!(delta.removed.is_empty());
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
+fn a_step_from_the_head_that_the_steps_go_back_to_restates_an_equal_record() {
+    use crate::design_v11::states::steps::Change;
+
+    // The head and the states before it hold equal edges in two revisions.
+    let bytes =
+        crate::test_support::history_stream::one_edge_update_after_idle_states_smbh(40, |_| {});
+    let (current_bodies, mut wanted) = head_bodies_and_states(&bytes);
+    let head = wanted.pop_last().expect("the head state");
+    // The steps go from the head to the state before it, back to the head,
+    // and then to the others.
+    let mut targets = vec![Some(head.clone())];
+    targets.extend(wanted.iter().rev().cloned().map(Some));
+    targets.insert(2, Some(head));
+    let run = |workers: usize| {
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            MAX_STATE_WORK,
+        )
+    };
+    let serial = run(1);
+    let steps = serial.0.as_ref().expect("history read");
+    assert_eq!(steps.changes.len(), targets.len() - 1);
+    for change in &steps.changes[..3] {
+        let Change::Stepped(delta, _) = change else {
+            panic!("a step from or into the head fails");
+        };
+        assert_eq!(delta.records.edges.len(), 1);
+        assert!(delta.removed.is_empty());
+    }
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
+fn a_timeline_that_returns_to_a_state_steps_alike_with_any_number_of_workers() {
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 40,
+        bodies: 40,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    // The states A, C, B, C for the stored order A, B, C.
+    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    let again = targets[12].clone();
+    targets.insert(11, again);
+    let run = |workers: usize| {
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            MAX_STATE_WORK,
+        )
+    };
+    let serial = run(1);
+    let steps = serial.0.as_ref().expect("history read");
+    assert_eq!(steps.changes.len(), targets.len() - 1);
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
+fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() {
+    use crate::design_v11::states::steps::Change;
+
+    const KEYS: [u64; 3] = [3, 4, 5];
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 40,
+        bodies: 40,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let keys = BTreeSet::from(KEYS);
+    let read = |current: &BTreeSet<cadmpeg_ir::ids::BodyId>,
+                wanted: &BTreeSet<Want>,
+                sink: &mut dyn super::Sink,
+                workers: usize| {
+        crate::test_support::with_decode_policy(&DecodePolicy::default(), |ctx| {
+            StateReader::new(Tolerances::default(), MAX_STATE_WORK)
+                .read_with_workers(
+                    ctx,
+                    &blob(&bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current,
+                        keys: &keys,
+                        ordinal_keys: true,
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    wanted,
+                    sink,
+                    workers,
+                )
+                .expect("no ceiling")
+                .expect("history read")
+        })
+    };
+    let head = read(
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &mut Collected::default(),
+        1,
+    );
+    assert_eq!(head.head_consumed.len(), KEYS.len());
+    let states = super::state_ids(&blob(&bytes))
+        .expect("state headers")
+        .into_keys()
+        .rev()
+        .collect::<Vec<_>>();
+    // Each consumed body is older than this state.
+    let shared = states[states.len() / 2];
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = crate::design_v11::states::steps::Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+
+    for order in [
+        [3, 4, 5],
+        [3, 5, 4],
+        [4, 3, 5],
+        [4, 5, 3],
+        [5, 3, 4],
+        [5, 4, 3],
+    ] {
+        let targets = states
+            .iter()
+            .flat_map(|&state| {
+                let kept = match state.cmp(&shared) {
+                    std::cmp::Ordering::Greater => 0..=0,
+                    std::cmp::Ordering::Equal => 1..=KEYS.len(),
+                    std::cmp::Ordering::Less => KEYS.len()..=KEYS.len(),
+                };
+                kept.map(move |kept| Want {
+                    state,
+                    consumed: order[..kept].iter().copied().collect(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let wanted = targets.iter().skip(1).cloned().collect::<BTreeSet<_>>();
+        let steps = |workers: usize| {
+            let mut stepper = crate::design_v11::states::steps::Stepper::new(
+                targets.iter().cloned().map(Some).collect(),
+                false,
+                &current,
+                &names,
+                "",
+            );
+            read(&head.head_unnamed, &wanted, &mut stepper, workers);
+            stepper.finish()
+        };
+        let serial = steps(1);
+        assert_eq!(serial.changes.len(), targets.len() - 1);
+        let first = targets
+            .iter()
+            .position(|target| target.state == shared)
+            .expect("the shared state");
+        for (at, key) in order.iter().enumerate().skip(1) {
+            let Change::Stepped(delta, _) = &serial.changes[first + at - 1] else {
+                panic!("a step into the shared state fails");
+            };
+            assert!(delta.removed.is_empty());
+            let added = delta.records.bodies.iter().map(|body| &body.id);
+            assert!(added.eq([&head.head_consumed[key]]));
+        }
+        for workers in [2, 4, 8] {
+            assert!(
+                steps(workers) == serial,
+                "{workers} workers, consumed bodies {order:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn read_with_workers_matches_serial_across_multi_segment_parallel_threshold() {
     let scale = crate::test_support::history_stream::DesignScale {
         states: 64,
         bodies: 64,
@@ -1088,32 +1436,15 @@ fn read_with_workers_matches_serial_across_multi_segment_parallel_threshold() {
     let (current_bodies, wanted) = head_bodies_and_states(&bytes);
     assert!(wanted.len() >= 24);
     let targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
-    let current_topology = cadmpeg_ir::document::Topology::default();
-    let current = Current::new(&current_topology);
-    let names = std::collections::HashSet::new();
-
     let run = |workers: usize, work_limit: usize| {
-        let policy = DecodePolicy::default();
-        crate::test_support::with_decode_policy(&policy, |ctx| {
-            let reader = StateReader::new(Tolerances::default(), work_limit);
-            let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
-            let held = HeadBodies {
-                prefix: "",
-                current: &current_bodies,
-                keys: &BTreeSet::new(),
-                ordinal_keys: false,
-                unnamed: false,
-                unconsumed: &BTreeSet::new(),
-            };
-            let result = reader
-                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
-                .unwrap();
-            (
-                result.map(|_| stepper.finish()),
-                reader.work.consumed(),
-                ctx.resource_refusal(),
-            )
-        })
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            work_limit,
+        )
     };
 
     let serial = run(1, MAX_STATE_WORK);

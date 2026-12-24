@@ -6,13 +6,7 @@ use super::{
     STRING_PROPERTY,
 };
 use crate::layout::{scene_record_matrix, scene_record_matrix_short};
-
-fn name(text: &str) -> Vec<u8> {
-    let mut out = NAME_MARKER.to_vec();
-    out.push(u8::try_from(text.encode_utf16().count()).unwrap());
-    out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-    out
-}
+use crate::test_support::name;
 
 fn feature(text: &str) -> Vec<u8> {
     let mut out = name(text);

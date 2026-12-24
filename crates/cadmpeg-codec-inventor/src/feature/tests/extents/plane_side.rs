@@ -22,6 +22,18 @@ fn reverse_boolean() -> Vec<PmDcFeatureProperty> {
     )]
 }
 
+/// A to-plane solid extrusion whose terminating plane states no side.
+const ASSUMED_SIDE: ExtentCase = ExtentCase {
+    output: Output::Solid,
+    operation: 3,
+    extent: 7,
+    symmetric: false,
+    solid_input: SolidInput::None,
+    plane_side_assumed: true,
+    slot_count: 30,
+    closed_spline: false,
+};
+
 #[test]
 fn extent_to_plane_travels_towards_the_terminating_plane() {
     // The plane lies 5 mm ahead of the profile plane.
@@ -42,17 +54,8 @@ fn extent_to_plane_travels_towards_the_terminating_plane() {
 #[test]
 fn extent_to_plane_without_a_side_keeps_the_reverse_boolean() {
     // The plane runs through the profile origin, so it states no side.
-    let case = ExtentCase {
-        output: Output::Solid,
-        operation: 3,
-        extent: 7,
-        symmetric: false,
-        solid_input: SolidInput::None,
-        plane_side_assumed: true,
-        slot_count: 30,
-    };
     let feature = build_extent_extrusion(
-        case,
+        ASSUMED_SIDE,
         &[(11, 43)],
         reverse_boolean(),
         IDENTITY_MATRIX,
@@ -71,17 +74,8 @@ fn extent_to_plane_without_a_side_keeps_the_reverse_boolean() {
 fn extent_to_plane_slanted_keeps_the_stored_direction_with_a_loss() {
     // The terminating plane is not perpendicular to the travel, so its
     // position states no side: the stored direction supplies the travel.
-    let case = ExtentCase {
-        output: Output::Solid,
-        operation: 3,
-        extent: 7,
-        symmetric: false,
-        solid_input: SolidInput::None,
-        plane_side_assumed: true,
-        slot_count: 30,
-    };
     let feature = build_extent_extrusion(
-        case,
+        ASSUMED_SIDE,
         &[(11, 44)],
         Vec::new(),
         IDENTITY_MATRIX,

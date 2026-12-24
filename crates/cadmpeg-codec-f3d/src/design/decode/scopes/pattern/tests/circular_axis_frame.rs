@@ -113,6 +113,24 @@ fn circular_axis_control_seven_reads_the_unpadded_direction_frame() {
     assert!(parse(&bytes).is_none());
 }
 
+/// The pattern scope that the payload fixtures name.
+fn payload_scope() -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:parameter-scope#10",
+        crate::records::feature::scope::DesignFeatureKind::CPattern,
+        10,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![100, 20, 23]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
 /// A circular-pattern payload of a pattern with three instances: the
 /// symmetric byte, `references` marked references, two entries, and three
 /// instance references.
@@ -158,21 +176,61 @@ fn circular_payload_with_keys(symmetric: u8, references: u32, keys: &[u32]) -> V
     bytes
 }
 
+/// `circular_payload_with_keys` without references, whose distribution block
+/// has neither the zero run nor the sentinel.
+fn older_circular_payload(symmetric: u8, keys: &[u32]) -> Vec<u8> {
+    let mut bytes = circular_payload_with_keys(symmetric, 0, keys);
+    bytes.drain(64..68);
+    bytes.drain(48..56);
+    bytes
+}
+
+#[test]
+fn circular_pattern_payload_reads_the_older_distribution_block() {
+    let scope = payload_scope();
+    let parse = |bytes: &[u8], count: u32| {
+        super::super::exact_circular_pattern_symmetric(
+            bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+            &scope,
+            [50, 52, 20],
+            count,
+        )
+        .map(|(symmetric, suppressed)| (symmetric.value, suppressed.value))
+    };
+    assert_eq!(
+        parse(&older_circular_payload(0, &[]), 3),
+        Some((false, vec![]))
+    );
+    assert_eq!(
+        parse(&older_circular_payload(1, &[3]), 3),
+        Some((true, vec![3]))
+    );
+    let bytes = older_circular_payload(0, &[]);
+    let mut without_entries = bytes.clone();
+    without_entries[57] = 0;
+    without_entries.drain(61..93);
+    assert_eq!(parse(&without_entries, 3), Some((false, vec![])));
+    assert!(parse(&bytes, 4).is_none());
+    // A Compute option of 3, the fixed byte, the entry count, and the scope
+    // reference.
+    for (offset, value) in [(48, 3), (56, 0), (57, 3), (142, 11)] {
+        let mut corrupt = bytes.clone();
+        corrupt[offset] = value;
+        assert!(parse(&corrupt, 3).is_none(), "offset {offset}");
+    }
+    // Only one of the zero run and the sentinel.
+    let mut zero_run_only = circular_payload(0, 0);
+    zero_run_only.drain(64..68);
+    assert!(parse(&zero_run_only, 3).is_none());
+    let mut sentinel_only = circular_payload(0, 0);
+    sentinel_only.drain(48..56);
+    assert!(parse(&sentinel_only, 3).is_none());
+}
+
 #[test]
 fn circular_pattern_payload_supplies_the_symmetric_byte() {
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:parameter-scope#10",
-        crate::records::feature::scope::DesignFeatureKind::CPattern,
-        10,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![100, 20, 23]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = payload_scope();
     let parse = |bytes: &[u8], owners: [u32; 3], count: u32| {
         super::super::exact_circular_pattern_symmetric(
             bytes,
@@ -229,19 +287,7 @@ fn circular_pattern_payload_supplies_the_symmetric_byte() {
 
 #[test]
 fn circular_pattern_payload_reads_its_suppressed_instance_keys() {
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:parameter-scope#10",
-        crate::records::feature::scope::DesignFeatureKind::CPattern,
-        10,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![100, 20, 23]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = payload_scope();
     let parse = |bytes: &[u8]| {
         super::super::exact_circular_pattern_symmetric(
             bytes,
@@ -299,4 +345,31 @@ fn circular_pattern_axis_reads_linked_spacing_frame() {
     }
     bytes[49..73].fill(0);
     assert!(parse(&bytes).is_none());
+}
+
+#[test]
+fn a_linked_solved_axis_record_states_the_axis_of_its_plain_form() {
+    let mut plain = rectangular_pattern_direction_frame(8, [0.0, -2.0, 0.0]);
+    plain[89..93].copy_from_slice(&6_u32.to_le_bytes());
+    plain.drain(93..117);
+    plain.remove(170);
+    let read = |bytes: &[u8], paired_at| {
+        super::super::exact_circular_pattern_axis(bytes, 0, paired_at, 20, 23, 10)
+    };
+    let expected = read(&plain, 195).expect("plain solved axis");
+
+    let mut linked = plain.clone();
+    let mut links = Vec::new();
+    push_marked_reference(&mut links, 60);
+    push_marked_reference(&mut links, 70);
+    linked.splice(108..110, links);
+    assert_eq!(read(&linked, 215), Some(expected));
+
+    for offset in [108, 113, 119, 124, 130, 134, 149, 179, 192, 204] {
+        let mut broken = linked.clone();
+        broken[offset] ^= 1;
+        assert!(read(&broken, 215).is_none(), "offset {offset}");
+    }
+    assert!(read(&linked, 195).is_none());
+    assert!(read(&plain, 215).is_none());
 }

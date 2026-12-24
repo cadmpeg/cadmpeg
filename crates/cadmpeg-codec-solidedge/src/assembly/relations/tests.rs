@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::construction::{FrameValue, InputReference};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointMotion};
@@ -34,11 +32,11 @@ fn frame(connector: &JointConnector) -> &FrameValue {
 }
 use serde_json::Value;
 
+use crate::test_support::messages;
 use crate::test_support::{
     assembly_document_with_list, assembly_document_with_relations, relation_list_body,
     OccurrenceSpec, RelationSpec, SiteSpec,
 };
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
@@ -95,8 +93,8 @@ fn decode_with(
         .map(RelationSpec::id)
         .collect();
     let bytes = assembly_document_with_relations(occurrences, &sites(), &listed, relations, picks);
-    let prefixed = decode_document(bytes);
-    let unprefixed = decode_document(
+    let prefixed = crate::test_support::decode(bytes);
+    let unprefixed = crate::test_support::decode(
         crate::test_support::assembly_document_with_relation_classes(
             occurrences,
             &sites(),
@@ -391,9 +389,7 @@ fn a_relation_listed_twice_is_transferred_once() {
     let relations = [ground_first()];
     let bytes =
         assembly_document_with_relations(&occurrences(), &sites(), &[30, 30], &relations, &PICKS);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode(bytes);
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert_eq!(joints(&result).len(), 1);
 }
@@ -403,9 +399,7 @@ fn a_listed_object_that_is_not_a_relation_is_not_transferred() {
     let relations = [ground_first()];
     let bytes =
         assembly_document_with_relations(&occurrences(), &sites(), &[30, 40], &relations, &PICKS);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode(bytes);
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
 }
 
@@ -416,25 +410,12 @@ fn a_document_without_a_relation_list_leaves_its_grounded_occurrence_unrelated()
         &[OccurrenceSpec::at_identity(FIRST, 10)],
         &sites()[..1],
     );
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode(bytes);
     assert!(joints(&result).is_empty());
     // §9.6: an occurrence has a ground relation if and only if its state word
     // is 2. The occurrence has state 2 and the document has no relation.
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert!(records(&result).is_empty());
-}
-
-/// The messages of the losses with `code`.
-fn messages(result: &DecodeResult, code: &str) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.clone())
-        .collect()
 }
 
 /// The translation column of a joint frame, in millimetres.
@@ -447,15 +428,25 @@ fn frame_translation(result: &DecodeResult) -> [f64; 3] {
     [origin.x, origin.y, origin.z]
 }
 
-fn decode_document(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
+/// Decodes the assembly of `occurrences` that stores `list` as its relation
+/// list, or none.
+fn decode_list(
+    occurrences: &[OccurrenceSpec],
+    list: Option<Vec<u8>>,
+    relations: &[RelationSpec],
+) -> DecodeResult {
+    crate::test_support::decode(assembly_document_with_list(
+        occurrences,
+        &sites(),
+        list,
+        relations,
+        &PICKS,
+    ))
 }
 
 #[test]
-fn a_state_word_other_than_2_or_4_states_no_ground_check() {
-    // §9.6: only the state words 2 and 4 say whether a ground relation exists.
+fn an_unknown_state_word_states_no_ground_check() {
+    // §9.6: only the state words 1, 2 and 4 say whether a ground relation exists.
     let mut odd = occurrences();
     odd[0].state = 6;
     odd[1].state = 0;
@@ -489,13 +480,7 @@ fn an_unreadable_occurrence_placement_takes_the_frame_of_its_ground_relation() {
 #[test]
 fn an_absent_relation_list_leaves_a_grounded_occurrence_without_a_relation() {
     // §9.6: an occurrence has a ground relation if and only if its state word is 2.
-    let result = decode_document(assembly_document_with_list(
-        &occurrences(),
-        &sites(),
-        None,
-        &[],
-        &PICKS,
-    ));
+    let result = decode_list(&occurrences(), None, &[]);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert_eq!(count(&result, "assembly.relation-unread"), 0);
     assert!(joints(&result).is_empty());
@@ -505,13 +490,7 @@ fn an_absent_relation_list_leaves_a_grounded_occurrence_without_a_relation() {
 fn an_absent_relation_list_with_no_grounded_occurrence_adds_nothing() {
     let mut free = occurrences();
     free[0].state = 4;
-    let result = decode_document(assembly_document_with_list(
-        &free,
-        &sites(),
-        None,
-        &[],
-        &PICKS,
-    ));
+    let result = decode_list(&free, None, &[]);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
     assert_eq!(count(&result, "assembly.relation-unread"), 0);
 }
@@ -521,13 +500,7 @@ fn a_relation_list_without_a_readable_count_adds_one_loss() {
     // The count is the `u32` at object offset 16; the object ends at offset 18.
     let mut list = relation_list_body(&[30]);
     list.truncate(10);
-    let result = decode_document(assembly_document_with_list(
-        &occurrences(),
-        &sites(),
-        Some(list),
-        &[ground_first()],
-        &PICKS,
-    ));
+    let result = decode_list(&occurrences(), Some(list), &[ground_first()]);
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert!(records(&result).is_empty());
     // The ground set is empty, so the grounded occurrence has no relation.
@@ -585,13 +558,7 @@ fn a_count_above_the_entries_present_reads_the_entries_present() {
     // The count is the `u32` at object offset 16, which is offset 8 of the body.
     let mut list = relation_list_body(&[30]);
     list[8..12].copy_from_slice(&3_u32.to_le_bytes());
-    let result = decode_document(assembly_document_with_list(
-        &occurrences(),
-        &sites(),
-        Some(list),
-        &[ground_first()],
-        &PICKS,
-    ));
+    let result = decode_list(&occurrences(), Some(list), &[ground_first()]);
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert_eq!(joints(&result).len(), 1);
     assert_eq!(records(&result).len(), 1);
@@ -611,13 +578,7 @@ fn a_bad_entry_mark_skips_that_entry_and_continues() {
     let relations = [ground_first(), planar(0x3002, 0.0), axial];
     let mut list = relation_list_body(&[30, 31, 32]);
     list[30 - 8] = 1;
-    let result = decode_document(assembly_document_with_list(
-        &occurrences(),
-        &sites(),
-        Some(list),
-        &relations,
-        &PICKS,
-    ));
+    let result = decode_list(&occurrences(), Some(list), &relations);
     let notes = messages(&result, "assembly.relation-unread");
     assert_eq!(notes.len(), 1);
     assert!(notes[0].contains("entry 1"));
@@ -940,13 +901,11 @@ fn old_collection_keeps_entries_and_bounds_truncated_lists() {
             body.extend_from_slice(&id.to_le_bytes());
             body.extend_from_slice(&control.to_le_bytes());
         }
-        let result = decode_document(assembly_document_with_list(
+        let result = decode_list(
             &occurrences(),
-            &sites(),
             Some(body),
             &[ground_first(), planar(0x3002, 0.005)],
-            &PICKS,
-        ));
+        );
         assert_eq!(records(&result).len(), 2);
         assert_eq!(count(&result, "assembly.old-list-assumed"), 3);
         assert_eq!(count(&result, "assembly.relation-unread"), expected_unread);
@@ -1156,13 +1115,7 @@ fn gear_mode_byte_is_kept_apart_from_the_flags() {
 fn unknown_collection_form_is_read_as_form_3_with_a_loss() {
     let mut list = relation_list_body(&[30]);
     list[7] = 2;
-    let result = decode_document(assembly_document_with_list(
-        &occurrences(),
-        &sites(),
-        Some(list),
-        &[ground_first()],
-        &PICKS,
-    ));
+    let result = decode_list(&occurrences(), Some(list), &[ground_first()]);
     assert_eq!(records(&result).len(), 1);
     assert_eq!(count(&result, "assembly.old-list-assumed"), 1);
 }

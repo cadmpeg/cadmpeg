@@ -525,6 +525,49 @@ fn fixture(options: Options) -> Vec<u8> {
     bytes
 }
 
+/// The tolerance counts of the valid fixture with one secondary in `case`.
+fn decode_one_secondary(case: FixtureCase) -> super::Transfer {
+    decode(&fixture(Options {
+        secondary: 1,
+        case,
+        ..Options::default()
+    }))
+    .1
+}
+
+/// Some tolerance keeps its datum system and states no magnitude.
+#[track_caller]
+fn assert_system_without_magnitude(ir: &CadIr) {
+    assert!(ir.model.pmi.iter().any(|p| matches!(
+        &p.definition,
+        PmiDefinition::GeometricTolerance {
+            magnitude: None,
+            datum_system: Some(_),
+            ..
+        }
+    )));
+}
+
+/// Transfers `native` over `bytes` and checks that nothing becomes PMI.
+#[track_caller]
+fn assert_transfer_withholds_all(bytes: &[u8], native: &CatiaNative, scope: &ModelingGraphScope) {
+    let mut ir = CadIr::empty();
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    let stats = crate::test_support::with_service_context(|ctx| {
+        transfer(
+            ctx,
+            View::over_retained(bytes),
+            &mut ir,
+            &mut annotations,
+            native,
+            scope,
+        )
+        .expect("transfer the withheld source")
+    });
+    assert_eq!(stats.annotations, 0);
+    assert!(ir.model.pmi.is_empty());
+}
+
 fn decode(bytes: &[u8]) -> (CadIr, super::Transfer) {
     let native = CatiaNative::decode_with_record_ranges(bytes, &[]);
     let before = native.clone();
@@ -547,6 +590,14 @@ fn decode(bytes: &[u8]) -> (CadIr, super::Transfer) {
 
 fn stated(magnitude: Option<&cadmpeg_ir::pmi::PmiMagnitude>) -> Option<f64> {
     magnitude.map(|magnitude| magnitude.get().value.get())
+}
+
+/// The first geometric tolerance magnitude that `ir` states.
+fn first_magnitude(ir: &CadIr) -> Option<f64> {
+    ir.model.pmi.iter().find_map(|p| match &p.definition {
+        PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
+        _ => None,
+    })
 }
 
 #[test]
@@ -742,21 +793,7 @@ fn source_frame_mismatch_rejects_retained_native_values() {
     let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
     let mut mismatch = bytes.clone();
     mismatch[2..6].copy_from_slice(&6_u32.to_le_bytes());
-    let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    let stats = crate::test_support::with_service_context(|ctx| {
-        transfer(
-            ctx,
-            View::over_retained(&mismatch),
-            &mut ir,
-            &mut annotations,
-            &native,
-            &ModelingGraphScope::Unscoped,
-        )
-        .expect("withheld mismatched frame")
-    });
-    assert_eq!(stats.annotations, 0);
-    assert!(ir.model.pmi.is_empty());
+    assert_transfer_withholds_all(&mismatch, &native, &ModelingGraphScope::Unscoped);
 }
 
 #[test]
@@ -830,21 +867,7 @@ fn contradictory_inline_field_count_withholds_the_tolerance() {
     object.inline_body.as_mut().expect("inline object")[2] += 1;
     let at = usize::try_from(object.byte_offset).expect("fixture offset") + 8;
     bytes[at] += 1;
-    let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    let stats = crate::test_support::with_service_context(|ctx| {
-        transfer(
-            ctx,
-            View::over_retained(&bytes),
-            &mut ir,
-            &mut annotations,
-            &native,
-            &ModelingGraphScope::Unscoped,
-        )
-        .expect("contradictory field count")
-    });
-    assert_eq!(stats.annotations, 0);
-    assert!(ir.model.pmi.is_empty());
+    assert_transfer_withholds_all(&bytes, &native, &ModelingGraphScope::Unscoped);
 }
 
 #[test]
@@ -1015,15 +1038,11 @@ fn secondary_value_survives_without_a_system_that_would_split_a_common_compartme
 #[test]
 fn secondary_metadata_key_binds_its_frame_or_reports_unresolved_meaning() {
     for unrelated in [false, true] {
-        let (_, stats) = decode(&fixture(Options {
-            secondary: 1,
-            case: if unrelated {
-                FixtureCase::UnrelatedSecondaryKey
-            } else {
-                FixtureCase::SecondaryFrameKey
-            },
-            ..Options::default()
-        }));
+        let stats = decode_one_secondary(if unrelated {
+            FixtureCase::UnrelatedSecondaryKey
+        } else {
+            FixtureCase::SecondaryFrameKey
+        });
         assert_eq!(stats.main_tolerances, 1);
         assert_eq!(stats.secondary_tolerances, 1);
         assert_eq!(stats.unresolved_field_keys, usize::from(unrelated));
@@ -1036,11 +1055,7 @@ fn ambiguous_or_unresolvable_secondary_key_members_keep_the_secondary() {
         (FixtureCase::AmbiguousSecondaryKey, 1),
         (FixtureCase::UnresolvableSecondaryMember, 1),
     ] {
-        let (_, stats) = decode(&fixture(Options {
-            secondary: 1,
-            case,
-            ..Options::default()
-        }));
+        let stats = decode_one_secondary(case);
         assert_eq!(stats.main_tolerances, 1);
         assert_eq!(stats.secondary_tolerances, 1);
         assert_eq!(stats.unresolved_field_keys, unresolved_keys);
@@ -1050,11 +1065,7 @@ fn ambiguous_or_unresolvable_secondary_key_members_keep_the_secondary() {
 
 #[test]
 fn unreadable_secondary_declaration_charges_an_untransferred_secondary() {
-    let (_, stats) = decode(&fixture(Options {
-        secondary: 1,
-        case: FixtureCase::MalformedSecondaryKey,
-        ..Options::default()
-    }));
+    let stats = decode_one_secondary(FixtureCase::MalformedSecondaryKey);
     assert_eq!(stats.main_tolerances, 1);
     assert_eq!(stats.secondary_tolerances, 0);
     assert_eq!(stats.unresolved_secondaries, 1);
@@ -1066,11 +1077,7 @@ fn missing_or_repeated_secondary_field_charges_an_untransferred_secondary() {
         FixtureCase::MissingSecondaryField,
         FixtureCase::RepeatedSecondaryField,
     ] {
-        let (_, stats) = decode(&fixture(Options {
-            secondary: 1,
-            case,
-            ..Options::default()
-        }));
+        let stats = decode_one_secondary(case);
         assert_eq!(stats.main_tolerances, 1);
         assert_eq!(stats.secondary_tolerances, 0);
         assert_eq!(stats.unresolved_secondaries, 1);
@@ -1088,14 +1095,7 @@ fn unreadable_secondary_magnitude_is_lost_alone() {
     assert_eq!(stats.secondary_tolerances, 1);
     assert_eq!(stats.unresolved_secondaries, 0);
     assert_eq!(stats.unresolved_magnitudes, 1);
-    assert!(ir.model.pmi.iter().any(|p| matches!(
-        &p.definition,
-        PmiDefinition::GeometricTolerance {
-            magnitude: None,
-            datum_system: Some(_),
-            ..
-        }
-    )));
+    assert_system_without_magnitude(&ir);
 }
 
 #[test]
@@ -1196,14 +1196,7 @@ fn unsupported_magnitude_trailer_withholds_the_magnitude_alone() {
     assert_eq!(stats.main_tolerances, 1);
     assert_eq!(stats.unresolved_candidates, 0);
     assert_eq!(stats.unresolved_magnitudes, 1);
-    assert!(ir.model.pmi.iter().any(|p| matches!(
-        &p.definition,
-        PmiDefinition::GeometricTolerance {
-            magnitude: None,
-            datum_system: Some(_),
-            ..
-        }
-    )));
+    assert_system_without_magnitude(&ir);
 }
 
 #[test]
@@ -1214,15 +1207,7 @@ fn source_closed_length_tolerances_decode_one_and_zero_control_values() {
             ..Options::default()
         }));
         assert_eq!(stats.main_tolerances, 1);
-        let magnitude = ir
-            .model
-            .pmi
-            .iter()
-            .find_map(|p| match &p.definition {
-                PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
-                _ => None,
-            })
-            .expect("control-valued magnitude");
+        let magnitude = first_magnitude(&ir).expect("control-valued magnitude");
         assert!((magnitude - expected).abs() < VALUE_TOLERANCE);
     }
 }
@@ -1291,11 +1276,7 @@ fn zero_secondary_preserves_unknown_field_key_with_an_explicit_loss_count() {
 
 #[test]
 fn malformed_secondary_metadata_key_does_not_become_an_unresolved_key() {
-    let (_, stats) = decode(&fixture(Options {
-        secondary: 1,
-        case: FixtureCase::MalformedSecondaryKey,
-        ..Options::default()
-    }));
+    let stats = decode_one_secondary(FixtureCase::MalformedSecondaryKey);
     assert_eq!(stats.main_tolerances, 1);
     assert_eq!(stats.secondary_tolerances, 0);
     assert_eq!(stats.unresolved_field_keys, 0);
@@ -1345,15 +1326,15 @@ fn declaration_fixture_with_decoy(
     let selected_pair = field_pair(names, Options::default());
     let mut selected = View::over_retained(&selected_pair);
     let schema = [
-        super::schema(&mut selected).expect("field schema"),
-        super::schema(&mut selected).expect("field storage"),
+        super::read_catalog_entry(&mut selected).expect("field schema"),
+        super::read_catalog_entry(&mut selected).expect("field storage"),
     ];
     let next_pair = field_pair(["TolWiDRF", "CATTPSToleranceWiDRFData"], Options::default());
     let mut next = View::over_retained(&next_pair);
     schemas[0] = schema;
     schemas[1] = [
-        super::schema(&mut next).expect("next schema"),
-        super::schema(&mut next).expect("next storage"),
+        super::read_catalog_entry(&mut next).expect("next schema"),
+        super::read_catalog_entry(&mut next).expect("next storage"),
     ];
     let empty = super::Group {
         view: View::over_retained(&[]),
@@ -1413,15 +1394,7 @@ fn tabulated_display_preserves_the_independent_numeric_magnitude() {
     }));
     assert_eq!(stats.main_tolerances, 1);
     assert_eq!(stats.unresolved_semantics, 1);
-    let magnitude = ir
-        .model
-        .pmi
-        .iter()
-        .find_map(|p| match &p.definition {
-            PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
-            _ => None,
-        })
-        .expect("typed numeric magnitude");
+    let magnitude = first_magnitude(&ir).expect("typed numeric magnitude");
     assert!((magnitude - 0.127).abs() < VALUE_TOLERANCE);
 }
 
@@ -1433,21 +1406,7 @@ fn unresolved_scope_and_another_graph_cannot_supply_pmi() {
         ModelingGraphScope::Unresolved,
         ModelingGraphScope::Scoped("another graph".to_owned()),
     ] {
-        let mut ir = CadIr::empty();
-        let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-        let stats = crate::test_support::with_service_context(|ctx| {
-            transfer(
-                ctx,
-                View::over_retained(&bytes),
-                &mut ir,
-                &mut annotations,
-                &native,
-                &scope,
-            )
-            .expect("source scope")
-        });
-        assert_eq!(stats.annotations, 0);
-        assert!(ir.model.pmi.is_empty());
+        assert_transfer_withholds_all(&bytes, &native, &scope);
     }
 }
 

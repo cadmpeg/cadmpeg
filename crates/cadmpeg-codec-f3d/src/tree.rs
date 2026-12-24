@@ -338,7 +338,7 @@ fn instance_scope(id: &str) -> Option<&str> {
 
 /// Whether `occurrence` is the identity occurrence the component projection
 /// gives a Design stream's root component.
-fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
+pub(crate) fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
     let Some((_, key)) = occurrence.id.as_str().split_once('#') else {
         return false;
     };
@@ -912,11 +912,17 @@ pub(crate) fn own_once(
                 );
             }
         }
-        for connector in joints.iter_mut().flat_map(|joint| &mut joint.connectors) {
+        for container in joints
+            .iter_mut()
+            .flat_map(|joint| &mut joint.connectors)
+            .flat_map(|connector| {
+                std::iter::once(&mut connector.operand.container).chain(connector.origin.as_mut())
+            })
+        {
             if let OperandContainer::Occurrence {
                 occurrence,
                 occurrence_path,
-            } = &mut connector.operand.container
+            } = container
             {
                 if let Some((top, keys)) = selections.get(occurrence) {
                     let mut path = keys.clone();
@@ -937,7 +943,26 @@ pub(crate) fn own_once(
     let mut old = std::mem::take(&mut ir.model);
     old.product_definitions.clear();
     old.occurrences.clear();
+    // The path of a binding names one instance, so a shared occurrence in it
+    // loses nothing.
+    let mut placed_bindings = Vec::new();
+    for (position, binding) in std::mem::take(&mut old.appearance_bindings)
+        .into_iter()
+        .enumerate()
+    {
+        if binding.target.path.is_some() {
+            placed_bindings.push((position, binding));
+        } else {
+            old.appearance_bindings.push(binding);
+        }
+    }
     ir.model.extend_rewritten(old, &mut rewrite)?;
+    let shared_references = rewrite.count;
+    for (position, binding) in placed_bindings {
+        let binding = rewrite.rewrite(binding)?;
+        ir.model.appearance_bindings.insert(position, binding);
+    }
+    rewrite.count = shared_references;
     *joints = std::mem::take(joints)
         .into_iter()
         .map(|joint| rewrite.rewrite(joint))
@@ -1018,18 +1043,7 @@ const EPS_SAME_SHIFT_MM: f64 = 1.0e-4;
 const EPS_SAME_LINEAR: f64 = 1.0e-6;
 
 fn same_placement(base: Option<Transform>, other: Transform) -> bool {
-    let Some(base) = base else {
-        return false;
-    };
-    let (base, other) = (base.affine_rows(), other.affine_rows());
-    let shift = (0..3)
-        .map(|row| (base[row][3] - other[row][3]).powi(2))
-        .sum::<f64>()
-        .sqrt();
-    shift <= EPS_SAME_SHIFT_MM
-        && (0..3)
-            .flat_map(|row| (0..3).map(move |column| (row, column)))
-            .all(|(row, column)| (base[row][column] - other[row][column]).abs() <= EPS_SAME_LINEAR)
+    base.is_some_and(|base| base.agrees_with(other, EPS_SAME_SHIFT_MM, EPS_SAME_LINEAR))
 }
 
 /// The definitions that place a root component only through its identity

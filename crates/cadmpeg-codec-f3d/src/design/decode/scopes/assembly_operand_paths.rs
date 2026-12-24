@@ -5,7 +5,9 @@ use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::bytes::lp_ascii_filtered_view;
-use crate::design::assembly::{typed_as_built_path_wrapper_gap, RigidGroupLocatorLayout};
+use crate::design::assembly::{
+    path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
+};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::layout::assembly_operand_path_locator_reference_run as path_locator_run;
@@ -208,13 +210,13 @@ pub(super) fn exact_position_operand_path(
     types: &StreamTypes<'_>,
     target: &crate::records::identity::Located<u32>,
 ) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
-    let Some(layout) = super::position::registered(scope, types) else {
+    let Some(position) = super::position::registered(scope, types) else {
         return Ok(None);
     };
     if !types
         .get(&u64::from(target.value))
         .is_some_and(|(guid, version)| {
-            *version == layout.locator_version()
+            super::position::admits_locator_version(position, *version)
                 && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
         })
     {
@@ -535,8 +537,10 @@ fn exact_assembly_operand_path_envelope(
         // further path records before its wrapper.
         let counted_wrapper = variable_reference || wide || group_layout.is_some();
         let discriminator = View::u32_le_at(bytes, locator_at.checked_add(constant_two)?)?;
-        let earlier_identity = matches!(position, Some(super::position::PositionLayout::V4))
-            && locator_length == v4_identity::LEN
+        let earlier_identity = matches!(
+            position,
+            Some(crate::records::feature::position::DesignPositionVersion::V4)
+        ) && locator_length == v4_identity::LEN
             && registered_locator.is_some_and(|(_, version)| *version == 3)
             && discriminator == v4_identity::DISCRIMINATOR_VALUE;
         if scope_record_index != scope.record_index
@@ -571,8 +575,8 @@ fn exact_assembly_operand_path_envelope(
             let next = next_indexed_record_offset(bytes, record_at.checked_add(1)?)?;
             path_spans.push((record_index, record_at, next));
             if record_index == path_record_index
-                && (compact_as_built || rigid_as_built)
-                && typed_as_built_path_wrapper_gap(
+                && typed_path_wrapper_gap(
+                    scope,
                     locator_record_index,
                     path_record_index,
                     wrapper_record_index,
@@ -682,7 +686,7 @@ fn exact_assembly_operand_path_envelope(
             Err(error) => return Some(Err(error)),
         };
         if (variable_reference && path.class_tag().as_str() != "330")
-            || (skipped_index && !path.two_keys_in_one_typed_record())
+            || (skipped_index && !path_keys_allow_wrapper_gap(scope, &path))
         {
             return None;
         }

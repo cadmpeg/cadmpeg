@@ -1,24 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::indexing_slicing)]
 
+mod recorded_container;
+
 use std::collections::BTreeSet;
 
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::xref::{XrefOperationPose, XrefPlacementSource};
+use crate::records::xref::XrefOperationPose;
 use crate::test_support::local_reference;
-use crate::xref_compose::operation_pose::{bind_source_roots, project};
+use crate::xref_compose::operation_pose::{bind, bind_source_roots, project, RootComponent};
 use cadmpeg_ir::products::Occurrence;
 
-fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
+/// An operation table through its placement path, with `prefix` zero bytes
+/// before the path count.
+fn table_head(prefix: usize, path: &[u64]) -> Vec<u8> {
     let mut body = 3_u32.to_le_bytes().to_vec();
     body.extend(b"318");
     body.extend(20_u64.to_le_bytes());
     body.extend(0_u32.to_le_bytes());
     body.extend(std::iter::repeat_n(0, prefix));
     body.extend(0_u32.to_le_bytes());
-    body.extend(1_u32.to_le_bytes());
-    body.extend(local_reference(10));
+    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
+    for placement in path {
+        body.extend(local_reference(*placement));
+    }
+    body
+}
+
+fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
+    let mut body = table_head(prefix, &[10]);
     body.extend(local_reference(3));
     body.extend(0_u32.to_le_bytes());
     body.extend(1_u32.to_le_bytes());
@@ -39,16 +50,7 @@ fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
 /// with `ordinals` values after its count, and two entries, the last with an
 /// explicit matrix.
 fn path_ordinal_frame(path: &[u64], count: u32, ordinals: &[u32]) -> Vec<u8> {
-    let mut body = 3_u32.to_le_bytes().to_vec();
-    body.extend(b"318");
-    body.extend(20_u64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend([0; 6]);
-    body.extend(0_u32.to_le_bytes());
-    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
-    for placement in path {
-        body.extend(local_reference(*placement));
-    }
+    let mut body = table_head(6, path);
     body.push(2);
     body.extend(count.to_le_bytes());
     for ordinal in ordinals {
@@ -276,28 +278,7 @@ fn version_4_partial_outer_binding_keeps_every_instance_on_its_stored_pose() {
 }
 
 fn reference() -> XrefReference {
-    XrefReference {
-        id: "f3d:xref:reference#0-occurrence-0".into(),
-        ordinal: 0,
-        occurrence_ordinal: 0,
-        placement_source: Some(XrefPlacementSource {
-            frame_bytes: Vec::new().into(),
-            occurrence_guid: None,
-            stream: "f3d:Design/BulkStream.dat".into(),
-            carrier_record_index: 10,
-            owner: None,
-        }),
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: "part.f3d".to_owned().try_into().unwrap(),
-        neutron_role: "role".to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
-        transform: None,
-        current_pose: None,
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
-    }
+    crate::test_support::placed_xref_reference(0, "f3d:Design/BulkStream.dat", 10)
 }
 
 #[test]
@@ -402,6 +383,7 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
                 path_record_indices: vec![10],
                 path_ordinal: None,
                 table_version: Some(1),
+                overruled: false,
             },
         )]),
     )
@@ -690,6 +672,123 @@ fn operation_pose_requires_the_selected_source_root_frame() {
 }
 
 #[test]
+fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+    let stream = "Design/BulkStream.dat";
+    let mut own_rows = IDENTITY_ROWS;
+    own_rows[0][3] = 6.0;
+    let below = Some(12);
+    // The owner chains of own paths, whether an own path names the placement
+    // alone, the owner that holds occurrence 10, the entity that its placement
+    // states, whether it stands at the pose of its own path, the path of the
+    // one table, and whether the table poses it.
+    for (chains, alone, holder, stated, posed, path, applies) in [
+        (&[][..], false, below, None, false, &[10][..], true),
+        (&[13], false, below, None, false, &[10], false),
+        (&[13], false, below, None, false, &[12, 10], true),
+        (&[12], false, below, None, false, &[12, 10], false),
+        (&[], true, below, None, false, &[10], false),
+        (&[], true, below, None, false, &[12, 10], true),
+        // At the document root. Entity 50 is the root component.
+        (&[], true, None, Some(50), false, &[10], false),
+        (&[12], false, None, Some(50), true, &[10], true),
+        (&[12], false, None, Some(51), true, &[10], false),
+        (&[12], false, None, None, true, &[10], false),
+        // No path is selected among these, and the placement matrix stays.
+        (&[12], true, None, None, false, &[10], true),
+        (&[12], true, None, None, true, &[10], true),
+        (&[12, 13], false, None, Some(51), false, &[10], true),
+    ] {
+        let case = format!("{chains:?} {alone} {holder:?} {stated:?} {posed} {path:?}");
+        let (mut ir, _) = model();
+        ir.model.occurrences.truncate(1);
+        let mut inner = reference();
+        inner.placement_source.as_mut().unwrap().owner =
+            stated.map(|target| crate::records::xref::XrefLocalOwner {
+                target,
+                type_guid: None,
+            });
+        inner.owned_poses = chains
+            .iter()
+            .map(|&owner| {
+                crate::test_support::own_path_fixture::own_pose(
+                    40,
+                    "role",
+                    10,
+                    &[owner, 10],
+                    own_rows,
+                )
+            })
+            .collect();
+        inner.current_pose = alone.then(|| crate::records::xref::XrefCurrentPose {
+            carrier_record_index: 41,
+            frame_bytes: Vec::new().into(),
+            transform: None,
+            superseded: false,
+        });
+        let mut records = vec![inner];
+        if let Some(record) = holder {
+            let mut outer = reference();
+            outer.id = "f3d:xref:reference#1-occurrence-0".into();
+            outer
+                .placement_source
+                .as_mut()
+                .unwrap()
+                .carrier_record_index = record;
+            let mut occurrence = ir.model.occurrences[0].clone();
+            occurrence.id = "f3d:model:occurrence#outer".try_into().unwrap();
+            occurrence.native_ref = cadmpeg_ir::native::native_record_id(&outer.id);
+            ir.model.occurrences.push(occurrence);
+            records.push(outer);
+        }
+        let parents = [holder.map(|_| 1), None];
+        ir.model.product_definitions =
+            crate::tree::owned_by(&mut ir.model.occurrences, &parents[..records.len()]);
+        if posed {
+            ir.model.occurrences[0].transform =
+                Some(crate::design::components::neutral_transform(own_rows).unwrap());
+        }
+        ir.native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(&ctx, "xref_references", &records)
+            .unwrap();
+        let ordinals = (1..).take(path.len()).collect::<Vec<u32>>();
+        let body = path_ordinal_frame(path, u32::try_from(path.len()).unwrap(), &ordinals);
+        let mut table = OperationTables::default();
+        register(&ctx, &mut table, stream, &body, Some(4)).unwrap();
+        assert_eq!(table.native, 0, "{case}");
+        let roots = BTreeMap::from([(
+            crate::ids::native_scope(stream),
+            RootComponent {
+                record: 3,
+                entity: 50,
+            },
+        )]);
+        let mut losses = Vec::new();
+        let namespace = ir.native.own(token).unwrap();
+        let bound = bind(
+            &ctx,
+            namespace,
+            &ir.model,
+            table,
+            &roots,
+            (&[], &BTreeMap::new()),
+            &mut losses,
+        )
+        .unwrap();
+        assert_eq!(bound.contains_key(&records[0].id), applies, "{case}");
+        let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+        let native = F3dLossCode::OperationPoseNative.kind();
+        assert_eq!(
+            codes,
+            if applies { Vec::new() } else { vec![&native] },
+            "{case}"
+        );
+    }
+}
+
+#[test]
 fn operation_pose_does_not_claim_a_solved_world_pose() {
     let (mut ir, poses) = model();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -707,6 +806,7 @@ fn operation_pose_does_not_claim_a_solved_world_pose() {
         carrier_record_index: definition.carrier_record_index,
         frame_bytes: definition.frame_bytes,
         transform: definition.transform,
+        superseded: false,
     });
     assert!(!crate::xref::current_pose_matches(&refs[0]));
 }
@@ -833,16 +933,7 @@ fn direct_table_targets_follow_the_zero_run_of_each_version() {
 }
 
 fn multi_path_frame(prefix: usize, path: &[u64], x_cm: f64, removed_tail: bool) -> Vec<u8> {
-    let mut body = 3_u32.to_le_bytes().to_vec();
-    body.extend(b"318");
-    body.extend(20_u64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend(std::iter::repeat_n(0, prefix));
-    body.extend(0_u32.to_le_bytes());
-    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
-    for placement in path {
-        body.extend(local_reference(*placement));
-    }
+    let mut body = table_head(prefix, path);
     body.extend(local_reference(3));
     body.extend(0_u32.to_le_bytes());
     body.extend(1_u32.to_le_bytes());
@@ -969,17 +1060,8 @@ fn entry_frame(
     final_flags: [u8; 2],
     world: [[f64; 4]; 4],
 ) -> Vec<u8> {
-    let mut body = 3_u32.to_le_bytes().to_vec();
-    body.extend(b"318");
-    body.extend(20_u64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend(std::iter::repeat_n(0, if version == 0 { 2 } else { 6 }));
-    body.extend(0_u32.to_le_bytes());
+    let mut body = table_head(if version == 0 { 2 } else { 6 }, path);
     let count = u32::try_from(path.len()).unwrap();
-    body.extend(count.to_le_bytes());
-    for placement in path {
-        body.extend(local_reference(*placement));
-    }
     if version == 4 {
         body.push(2);
         body.extend(count.to_le_bytes());

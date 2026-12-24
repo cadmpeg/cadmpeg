@@ -7,7 +7,8 @@
 //! reader materializes that state, decodes it, and keeps the state together
 //! with the id that the one body with the checked key has in it.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use cadmpeg_ir::topology::body_reach::BodyIndex;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::carriers::StreamCarriers;
@@ -543,145 +544,6 @@ fn history_body_id(ordinal: usize) -> Result<Identity, CodecError> {
         .map_err(|error| CodecError::malformed(format_args!("{error}")))
 }
 
-/// One record of a decoded state, by identity.
-#[derive(Clone, Copy)]
-enum Record<'a> {
-    Body(&'a cadmpeg_ir::topology::Body),
-    Region(&'a cadmpeg_ir::topology::Region),
-    Shell(&'a cadmpeg_ir::topology::Shell),
-    Face(&'a cadmpeg_ir::topology::Face),
-    Loop(&'a cadmpeg_ir::topology::Loop),
-    Coedge(&'a cadmpeg_ir::topology::Coedge),
-    Edge(&'a cadmpeg_ir::topology::Edge),
-    Vertex(&'a cadmpeg_ir::topology::Vertex),
-    /// A carrier, which refers to no record of the state.
-    Surface,
-    /// A carrier, which refers to no record of the state.
-    Curve,
-    Pcurve(&'a cadmpeg_ir::geometry::pcurve::Pcurve),
-    Point(&'a cadmpeg_ir::topology::Point),
-}
-
-impl Record<'_> {
-    fn references(
-        self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        match self {
-            // A carrier names a procedural construction or a source object at
-            // most; the body needs its solved geometry only.
-            Self::Surface | Self::Curve => Ok(()),
-            Self::Body(record) => record.visit_references(ctx, visitor),
-            Self::Region(record) => record.visit_references(ctx, visitor),
-            Self::Shell(record) => record.visit_references(ctx, visitor),
-            Self::Face(record) => record.visit_references(ctx, visitor),
-            Self::Loop(record) => record.visit_references(ctx, visitor),
-            Self::Coedge(record) => record.visit_references(ctx, visitor),
-            Self::Edge(record) => record.visit_references(ctx, visitor),
-            Self::Vertex(record) => record.visit_references(ctx, visitor),
-            Self::Pcurve(record) => record.visit_references(ctx, visitor),
-            Self::Point(record) => record.visit_references(ctx, visitor),
-        }
-    }
-}
-
-/// One index of a decoded state, shared by every body measured in that state.
-struct BodyIndex<'a> {
-    table: HashMap<&'a str, Record<'a>>,
-    children: HashMap<&'a str, Vec<&'a str>>,
-}
-
-impl<'a> BodyIndex<'a> {
-    fn new(geometry: &'a Topology) -> Self {
-        let mut table = HashMap::<&str, Record<'_>>::new();
-        macro_rules! index {
-            ($arena:ident, $variant:ident) => {
-                for record in &geometry.$arena {
-                    table.insert(record.identity(), Record::$variant(record));
-                }
-            };
-        }
-        index!(bodies, Body);
-        index!(regions, Region);
-        index!(shells, Shell);
-        index!(faces, Face);
-        index!(loops, Loop);
-        index!(coedges, Coedge);
-        index!(edges, Edge);
-        index!(vertices, Vertex);
-        for record in &geometry.surfaces {
-            table.insert(record.identity(), Record::Surface);
-        }
-        for record in &geometry.curves {
-            table.insert(record.identity(), Record::Curve);
-        }
-        index!(pcurves, Pcurve);
-        index!(points, Point);
-        let mut children = HashMap::<&str, Vec<&str>>::new();
-        for region in &geometry.regions {
-            children
-                .entry(region.body.as_str())
-                .or_default()
-                .push(region.id.as_str());
-        }
-        for shell in &geometry.shells {
-            children
-                .entry(shell.region.as_str())
-                .or_default()
-                .push(shell.id.as_str());
-        }
-        for face in &geometry.faces {
-            children
-                .entry(face.shell.as_str())
-                .or_default()
-                .push(face.id.as_str());
-        }
-        Self { table, children }
-    }
-}
-
-/// The records reachable from `body`, with the count of references that name
-/// no record of the model.
-fn reach<'a>(
-    ctx: &DecodeContext<'_>,
-    index: &BodyIndex<'a>,
-    body: &str,
-) -> Result<(HashSet<&'a str>, usize), CodecError> {
-    let Some((&start, _)) = index.table.get_key_value(body) else {
-        return Ok((HashSet::new(), 0));
-    };
-    let mut seen = HashSet::from([start]);
-    let mut queue = VecDeque::from([start]);
-    let mut missing = 0;
-    while let Some(id) = queue.pop_front() {
-        for &child in index.children.get(id).into_iter().flatten() {
-            if seen.insert(child) {
-                queue.push_back(child);
-            }
-        }
-        let Some(record) = index.table.get(id).copied() else {
-            continue;
-        };
-        let mut targets = Vec::new();
-        record.references(ctx, &mut |target| {
-            targets.push(target.to_owned());
-            Ok(())
-        })?;
-        for target in targets {
-            match index.table.get_key_value(target.as_str()) {
-                Some((&key, _)) => {
-                    if seen.insert(key) {
-                        queue.push_back(key);
-                    }
-                }
-                None => missing += 1,
-            }
-        }
-    }
-    Ok((seen, missing))
-}
-
 /// Whether the body is a solid body with faces whose every carried edge joins
 /// exactly two coedges, or one coedge that is its own radial partner on an
 /// edge collapsed to a point, apart from edges that have no carrier.
@@ -795,7 +657,7 @@ fn measure_indexed(
     index: &BodyIndex<'_>,
     body: &str,
 ) -> Result<Result<Option<Extent>, Unbuilt>, CodecError> {
-    let (reached, missing) = reach(ctx, index, body)?;
+    let (reached, missing) = index.reach(ctx, body)?;
     let Some(root) = geometry
         .bodies
         .iter()

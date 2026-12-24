@@ -7,9 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::annotations::FieldName;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue,
-    InputReference, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -27,7 +28,7 @@ use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
     FilletSize, Hole, HoleHead, HolePositions, HoleShape, StationAt, Stations, ValueStation,
 };
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::shared::{Interpolation, Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar,
@@ -49,6 +50,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::blend_rails::BlendRails;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -68,13 +70,14 @@ use crate::history::{
     Parameter, ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
 };
 use crate::loss::AlibreLossCode;
+use crate::radius_law;
 use crate::selections::Selections;
 
 fn invalid(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
 }
 
-fn mint<I: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>>(
+pub(crate) fn mint<I: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>>(
     kind: &str,
     record: impl std::fmt::Display,
 ) -> Result<I, CodecError> {
@@ -126,24 +129,21 @@ fn picked(target: PickTarget) -> Picked {
 }
 
 fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Result<Selection<O>, CodecError> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(targets.into_iter().map(picked).collect())
-                .map_err(|_| invalid("a selection holds a repeated member"))?,
-        ),
-        native: None,
-    })
+    picks_of(targets.into_iter().map(picked).collect(), Vec::new())
 }
 
-fn unread<O: MemberOrder>(native: Vec<String>) -> Result<Selection<O>, CodecError> {
-    let native = (!native.is_empty())
+fn native_text<T: TryFrom<Vec<String>>>(native: Vec<String>) -> Result<Option<T>, CodecError> {
+    (!native.is_empty())
         .then(|| {
             native
                 .try_into()
                 .map_err(|_| invalid("a native selection text is not admitted"))
         })
-        .transpose()?;
+        .transpose()
+}
+
+fn unread<O: MemberOrder>(native: Vec<String>) -> Result<Selection<O>, CodecError> {
+    let native = native_text(native)?;
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Unread,
@@ -156,13 +156,7 @@ fn picks_of<O: MemberOrder>(
     picks: Vec<Picked>,
     native: Vec<String>,
 ) -> Result<Selection<O>, CodecError> {
-    let native = (!native.is_empty())
-        .then(|| {
-            native
-                .try_into()
-                .map_err(|_| invalid("a native selection text is not admitted"))
-        })
-        .transpose()?;
+    let native = native_text(native)?;
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Named(
@@ -191,6 +185,9 @@ struct Projection<'a> {
     /// The faces that the topology signatures select, where the part stores
     /// them.
     selections: Option<Selections>,
+    /// The positions of the variable fillets whose blend proves a linear
+    /// radius.
+    linear: BTreeSet<usize>,
 }
 
 impl Projection<'_> {
@@ -220,6 +217,39 @@ impl Projection<'_> {
             return None;
         };
         self.selections.as_ref()?.fillet_start(signature)
+    }
+
+    /// The positions of the variable fillets whose blend in `ir` proves a
+    /// linear radius.
+    fn linear_fillets(&self, ir: &CadIr) -> Result<BTreeSet<usize>, CodecError> {
+        let mut linear = BTreeSet::new();
+        let Some(selections) = &self.selections else {
+            return Ok(linear);
+        };
+        let mut rails = None;
+        for (at, feature) in self.history.features.iter().enumerate() {
+            let Operation::Fillet {
+                end_radius: Some(_),
+                edge_signatures,
+                ..
+            } = &feature.operation
+            else {
+                continue;
+            };
+            let proven = radius_law::is_linear(
+                rails.get_or_insert_with(|| BlendRails::new(&ir.geometry)),
+                selections,
+                edge_signatures,
+                &self.features[at],
+                &self.features[..at],
+                ir.tolerances.linear.get(),
+            )
+            .map_err(CodecError::ResourceLimit)?;
+            if proven {
+                linear.insert(at);
+            }
+        }
+        Ok(linear)
     }
 
     /// The selection of the face `signature` for a sketch with `frame`: the
@@ -288,7 +318,7 @@ impl Projection<'_> {
             plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
                 inputs: vec![Self::input(Relation::Coincident, reference, None)],
                 resolved: Some(frame_value(&sketch.frame)?),
-                ..empty_construction()
+                ..Construction::default()
             })),
             origin: None,
             solve: SketchSolve {
@@ -461,7 +491,7 @@ impl Projection<'_> {
             Operation::Origin(position) => {
                 datum(DatumElement::Points(vec![Construction::<kinds::Point> {
                     resolved: Some(point3(*position)?),
-                    ..empty_construction()
+                    ..Construction::default()
                 }]))
             }
             Operation::Axis { origin, direction } => {
@@ -470,13 +500,13 @@ impl Projection<'_> {
                         origin: point3(*origin)?,
                         direction: unit3(*direction)?,
                     }),
-                    ..empty_construction()
+                    ..Construction::default()
                 }))
             }
             Operation::Plane { frame } => {
                 datum(DatumElement::Plane(Construction::<kinds::Plane> {
                     resolved: Some(plane_value(frame)?),
-                    ..empty_construction()
+                    ..Construction::default()
                 }))
             }
             Operation::OffsetPlane {
@@ -490,7 +520,7 @@ impl Projection<'_> {
                     Some(ScalarDimension::Length(self.dimension(*offset))),
                 )],
                 resolved: Some(plane_value(frame)?),
-                ..empty_construction()
+                ..Construction::default()
             })),
             Operation::SpatialSketch(sketch) => {
                 FeatureOperation::SpatialSketch(mint::<SpatialSketchId>(
@@ -556,7 +586,7 @@ impl Projection<'_> {
                             origin: point3(*axis_origin)?,
                             direction: unit3(*axis_direction)?,
                         }),
-                        ..empty_construction()
+                        ..Construction::default()
                     }),
                     span: Some(Span::Between {
                         start: Box::new(Limit::AtOrigin),
@@ -604,7 +634,7 @@ impl Projection<'_> {
                                         })
                                     })
                                     .collect::<Result<_, CodecError>>()?,
-                                law: None,
+                                law: self.linear.contains(&at).then_some(Interpolation::Linear),
                                 chain_start: self
                                     .fillet_start(edge_signatures)
                                     .map(|pick| picks_of(vec![pick], Vec::new()))
@@ -1195,7 +1225,8 @@ fn datum(element: DatumElement) -> FeatureOperation {
 }
 
 /// States the design scope of the root definition: its timeline in state
-/// order, its features, its sketches, and its parameters.
+/// order, its features, its sketches, and its parameters. The result names the
+/// fields of the features that the geometry proves and no record states.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1203,7 +1234,7 @@ pub(crate) fn project(
     autograph: Option<Autograph>,
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<(FeatureId, FieldName)>, CodecError> {
     let mut notes = history.losses.clone();
     for feature in &history.features {
         if let Operation::Hole { sketch, .. } = &feature.operation {
@@ -1264,12 +1295,14 @@ pub(crate) fn project(
         sketches: BTreeMap::new(),
         scope: definition.clone(),
         selections: None,
+        linear: BTreeSet::new(),
     };
     for feature in &history.features {
         projection.features.push(mint("feature", feature.record)?);
     }
     projection.selections =
         autograph.map(|autograph| Selections::new(ir, autograph, history, &projection.features));
+    projection.linear = projection.linear_fillets(ir)?;
     for feature in &history.features {
         match &feature.operation {
             Operation::Sketch(sketch) => {
@@ -1325,6 +1358,28 @@ pub(crate) fn project(
         notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
             "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
             variable.join(", ")
+        )));
+    }
+    let unproven = history
+        .features
+        .iter()
+        .enumerate()
+        .filter(|(at, feature)| {
+            let variable = matches!(
+                &feature.operation,
+                Operation::Fillet {
+                    end_radius: Some(_),
+                    ..
+                }
+            );
+            variable && !projection.linear.contains(at)
+        })
+        .map(|(_, feature)| feature.name.as_str())
+        .collect::<Vec<_>>();
+    if !unproven.is_empty() {
+        notes.push(AlibreLossCode::HistoryVariableFilletLawUnproven.note(format!(
+            "variable fillet(s) {} state a radius at each end and no law between them, because no record stores the law and the decoded blend does not prove a linear radius",
+            unproven.join(", ")
         )));
     }
     for parameter in &history.parameters {
@@ -1537,18 +1592,13 @@ pub(crate) fn project(
     ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(())
-}
-
-/// A construction with no inputs, steps, selector, mode or values, for the
-/// struct-update syntax: the records fill in the fields they state.
-fn empty_construction<K: ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
-    }
+    Ok(projection
+        .linear
+        .iter()
+        .map(|at| {
+            let law =
+                cadmpeg_ir::field_name!("definition.operation.value.sets.0.section.size.value.law");
+            (projection.features[*at].clone(), law)
+        })
+        .collect())
 }

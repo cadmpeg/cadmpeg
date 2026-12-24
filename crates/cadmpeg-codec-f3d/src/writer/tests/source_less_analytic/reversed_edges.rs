@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-less edges whose retained ASM sense is reversed.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
@@ -15,8 +12,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::round_trip::{decode_full_smbh, into_source_less};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
 const EPS_EDGE_POINT_MM: f64 = 1.0e-9;
@@ -81,21 +78,7 @@ fn a_retained_reversed_edge_writes_its_curve_reversed() {
         ),
     ];
     for (name, geometry, range) in cases {
-        let decoded = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_geometry_smbh())),
-                &DecodeOptions::default(),
-            )
-            .expect("generated planar triangle decode");
-        let (mut source_less, _, _) = decoded.into_parts();
-        source_less.source = None;
-        source_less
-            .set_native_unknowns(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "f3d",
-                &[],
-            )
-            .unwrap();
+        let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
         let curve = CurveId::mint(format!("generated:test:{name}#0")).unwrap();
         let expected = CurveGeometry::Solved(geometry);
         source_less.geometry.curves.push(Curve {
@@ -121,9 +104,7 @@ fn a_retained_reversed_edge_writes_its_curve_reversed() {
             .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect(name);
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect(name);
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         let geometry = &round_trip.ir().geometry;
         let written = &geometry.edges[0];
         let carrier = geometry

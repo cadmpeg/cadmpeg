@@ -6,6 +6,64 @@ use crate::wire::records::consolidated_records;
 
 const EXTENDED: &[u8] =
     include_bytes!("../../../../../../tests/fixtures/endpoint_stations/extended-span.bin");
+const AMBIGUOUS: &[u8] =
+    include_bytes!("../../../../../../tests/fixtures/endpoint_stations/ambiguous-first-tag.bin");
+
+/// A spline domain whose first arc site is the second knot.
+fn spline_domain(range: [f64; 2], knots: &[f64]) -> Domain<'_> {
+    Domain {
+        range,
+        knots: Some((knots, 1, 0)),
+        line: false,
+    }
+}
+
+/// `AMBIGUOUS` with the byte `back` before the end of its incidence payload replaced.
+fn ambiguous_with_byte(back: usize, byte: u8) -> Vec<u8> {
+    let mut bytes = AMBIGUOUS.to_vec();
+    let records = consolidated_records(&bytes);
+    let end = records[2].payload().expect("incidence payload").end;
+    bytes[end - back] = byte;
+    bytes
+}
+
+/// Reads a station that reports one inferred reading, and returns that report.
+#[track_caller]
+fn inferred_station(
+    bytes: &[u8],
+    curve: usize,
+    domain: Domain<'_>,
+    expected: (f64, bool),
+) -> String {
+    let records = consolidated_records(bytes);
+    let mut refusal = LaneRefusals::new();
+    assert_eq!(
+        edge_station(bytes, &records, 2, curve, domain, &resolve, &mut refusal),
+        Some(expected)
+    );
+    let notes = refusal.take_notes();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].code.local_code(),
+        "topology.endpoint-station-reading-inferred"
+    );
+    notes[0].message.clone()
+}
+
+#[track_caller]
+fn assert_no_parameter(bytes: &[u8], domain: Domain<'_>) {
+    let records = consolidated_records(bytes);
+    assert!(parameter(
+        bytes,
+        &records,
+        0,
+        3,
+        domain,
+        &resolve,
+        &mut LaneRefusals::new(),
+    )
+    .is_none());
+}
 
 fn resolve(index: usize, reference: AllocationReference) -> Option<usize> {
     let value = usize::try_from(reference.value).ok()?;
@@ -109,69 +167,25 @@ fn framed_extended_station_rejects_invalid_spans_and_local_parameters() {
     let records = consolidated_records(EXTENDED);
     let tail = records[2].payload().expect("incidence payload").end;
     let knots = [-1.0, 2.0, 4.0];
-    let domain = Domain {
-        range: [0.0, 4.0],
-        knots: Some((&knots, 1, 0)),
-        line: false,
-    };
+    let domain = spline_domain([0.0, 4.0], &knots);
     for code in [0x43, 0x46, 0xff] {
         let mut bytes = EXTENDED.to_vec();
         bytes[tail - 1] = code;
-        let records = consolidated_records(&bytes);
-        assert!(parameter(
-            &bytes,
-            &records,
-            0,
-            3,
-            domain,
-            &resolve,
-            &mut LaneRefusals::new(),
-        )
-        .is_none());
+        assert_no_parameter(&bytes, domain);
     }
     let mut duplicate = EXTENDED.to_vec();
     let incidence = records[2].payload().expect("incidence payload").start;
     duplicate[incidence + 1] = duplicate[incidence + 2];
-    let duplicate_records = consolidated_records(&duplicate);
-    assert!(parameter(
-        &duplicate,
-        &duplicate_records,
-        0,
-        3,
-        domain,
-        &resolve,
-        &mut LaneRefusals::new(),
-    )
-    .is_none());
+    assert_no_parameter(&duplicate, domain);
 
     let mut unknown_tag = EXTENDED.to_vec();
     unknown_tag[tail - 2] = 0x08;
-    let unknown_records = consolidated_records(&unknown_tag);
-    assert!(parameter(
-        &unknown_tag,
-        &unknown_records,
-        0,
-        3,
-        domain,
-        &resolve,
-        &mut LaneRefusals::new(),
-    )
-    .is_none());
+    assert_no_parameter(&unknown_tag, domain);
 
     for value in [-0.5_f64, 2.5, f64::INFINITY, f64::NAN] {
         let mut bytes = EXTENDED.to_vec();
         bytes[tail - 10..tail - 2].copy_from_slice(&value.to_le_bytes());
-        let records = consolidated_records(&bytes);
-        assert!(parameter(
-            &bytes,
-            &records,
-            0,
-            3,
-            domain,
-            &resolve,
-            &mut LaneRefusals::new(),
-        )
-        .is_none());
+        assert_no_parameter(&bytes, domain);
     }
 }
 
@@ -243,33 +257,13 @@ fn framed_legacy_first_tag_preserves_both_lanes() {
 
 #[test]
 fn ambiguous_station_retains_legacy_reading_and_names_choice() {
-    let bytes = include_bytes!(
-        "../../../../../../tests/fixtures/endpoint_stations/ambiguous-first-tag.bin"
-    );
-    let records = consolidated_records(bytes);
     let knots = [-1.0, 2.0, 4.0];
-    let domain = Domain {
-        range: [0.0, 4.0],
-        knots: Some((&knots, 1, 0)),
-        line: false,
-    };
-    let mut refusal = LaneRefusals::new();
-    assert_eq!(
-        edge_station(bytes, &records, 2, 3, domain, &resolve, &mut refusal),
-        Some((-0.5, false))
-    );
-    let notes = refusal.take_notes();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(
-        notes[0].code.local_code(),
-        "topology.endpoint-station-reading-inferred"
-    );
-    assert!(notes[0].message.contains("first-scalar tag"));
-    assert!(notes[0]
-        .message
-        .contains("incidence allocation 2 and curve allocation 3"));
-    assert!(notes[0].message.contains("native parameter -0.5"));
-    assert_station(bytes, 4, Some(f64::from_bits(0x3d00_0000_0000_0000)));
+    let domain = spline_domain([0.0, 4.0], &knots);
+    let message = inferred_station(AMBIGUOUS, 3, domain, (-0.5, false));
+    assert!(message.contains("first-scalar tag"));
+    assert!(message.contains("incidence allocation 2 and curve allocation 3"));
+    assert!(message.contains("native parameter -0.5"));
+    assert_station(AMBIGUOUS, 4, Some(f64::from_bits(0x3d00_0000_0000_0000)));
 }
 
 #[test]
@@ -297,44 +291,18 @@ fn affine_station_paths_have_distinct_valid_readings() {
 
 #[test]
 fn ambiguous_station_uses_valid_final_tag_when_legacy_is_out_of_range() {
-    let mut bytes = include_bytes!(
-        "../../../../../../tests/fixtures/endpoint_stations/ambiguous-first-tag.bin"
-    )
-    .to_vec();
-    let records = consolidated_records(&bytes);
-    let end = records[2].payload().expect("incidence payload").end;
-    bytes[end - 1] = 9;
-    let records = consolidated_records(&bytes);
     let knots = [1.0, 2.0, 3.0];
-    let domain = Domain {
-        range: [1.0, 3.0],
-        knots: Some((&knots, 1, 0)),
-        line: false,
-    };
-    let mut refusal = LaneRefusals::new();
-    assert_eq!(
-        edge_station(&bytes, &records, 2, 4, domain, &resolve, &mut refusal),
-        Some((2.0, false))
-    );
-    let notes = refusal.take_notes();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(
-        notes[0].code.local_code(),
-        "topology.endpoint-station-reading-inferred"
-    );
-    assert!(notes[0].message.contains("final-scalar tag"));
-    assert!(notes[0].message.contains("native parameter 2"));
+    let domain = spline_domain([1.0, 3.0], &knots);
+    let message = inferred_station(&ambiguous_with_byte(1, 9), 4, domain, (2.0, false));
+    assert!(message.contains("final-scalar tag"));
+    assert!(message.contains("native parameter 2"));
 }
 
 #[test]
 fn unambiguous_extended_station_has_no_reading_inference() {
     let records = consolidated_records(EXTENDED);
     let knots = [-1.0, 2.0, 4.0];
-    let domain = Domain {
-        range: [0.0, 4.0],
-        knots: Some((&knots, 1, 0)),
-        line: false,
-    };
+    let domain = spline_domain([0.0, 4.0], &knots);
     let mut refusal = LaneRefusals::new();
     assert_eq!(
         edge_station(EXTENDED, &records, 2, 3, domain, &resolve, &mut refusal),
@@ -345,29 +313,16 @@ fn unambiguous_extended_station_has_no_reading_inference() {
 
 #[test]
 fn ambiguous_line_station_preserves_legacy_odd_tag_and_reports_choice() {
-    let mut bytes = include_bytes!(
-        "../../../../../../tests/fixtures/endpoint_stations/ambiguous-first-tag.bin"
-    )
-    .to_vec();
-    let records = consolidated_records(&bytes);
-    let end = records[2].payload().expect("incidence payload").end;
-    bytes[end - 9] = 7;
-    let records = consolidated_records(&bytes);
     let domain = Domain {
         range: [0.0, 1.0],
         knots: None,
         line: true,
     };
-    let mut refusal = LaneRefusals::new();
-    assert_eq!(
-        edge_station(&bytes, &records, 2, 4, domain, &resolve, &mut refusal),
-        Some((f64::from_bits(0x3d00_0000_0000_0000), false))
+    let message = inferred_station(
+        &ambiguous_with_byte(9, 7),
+        4,
+        domain,
+        (f64::from_bits(0x3d00_0000_0000_0000), false),
     );
-    let notes = refusal.take_notes();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(
-        notes[0].code.local_code(),
-        "topology.endpoint-station-reading-inferred"
-    );
-    assert!(notes[0].message.contains("first-scalar tag"));
+    assert!(message.contains("first-scalar tag"));
 }

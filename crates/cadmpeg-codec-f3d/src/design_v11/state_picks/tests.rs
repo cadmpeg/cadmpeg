@@ -22,13 +22,13 @@ use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
-use super::{entity_matches_slot, resolve, resolve_with_head_consumed, Inputs};
-use crate::design_v11::body::tests::{group, scope_at, SCOPE, STREAM};
+use self::marked_fields::{resolve, resolve_with_head_consumed};
+use super::{entity_matches_slot, id_names_brep, Inputs};
+use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::Mark;
 use crate::design_v11::records::Records;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;
-use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
@@ -82,35 +82,8 @@ fn body_recipe(record: u32, ordinal: u32, body_slot: Option<i64>) -> DesignBodyR
 
 fn face_operand(record: u32, ordinal: u32, slots: Vec<i64>) -> DesignFaceOperand {
     DesignFaceOperand::try_new(DesignFaceOperandDraft {
-        id: format!("{STREAM}:face-operand#{record}"),
-        scope_record_index: SCOPE,
-        scope_reference_ordinal: ordinal,
-        group: None,
-        record_index: record,
-        byte_offset: 10,
-        class_tag: "256".to_owned().try_into().unwrap(),
-        paired_byte_offset: 30,
-        paired_class_tag: "257".to_owned().try_into().unwrap(),
-        recipe_record_index: record + 3,
-        recipe_record_byte_offset: 40,
-        recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
-        recipe_prefix_offset: 51,
-        recipe_prefix_bytes: Vec::new(),
-        recipe_references: Vec::new(),
-        recipe_kind: ConstructionRecipeKind::Face,
-        recipe_program_offset: 60,
-        recipe_program: vec![0, -1],
-        recipe_nodes: Vec::new(),
-        candidate_faces: Vec::new(),
-        unreferenced_candidate_faces: Vec::new(),
-        alternate_selector_candidate_faces: Vec::new(),
-        preceding_candidate_faces: Vec::new(),
-        changed_candidate_faces: Vec::new(),
-        historical_support_contexts: Vec::new(),
         resolved_face_slots: slots,
-        resolved_active_face: None,
-        next_record_index: record + 4,
-        next_byte_offset: 70,
+        ..face_operand_draft(record, ordinal)
     })
     .unwrap()
 }
@@ -203,6 +176,19 @@ fn feature(id: &str, native_ref: Option<&str>, operation: FeatureOperation) -> F
     feat.definition.operation = operation;
     feat.native_ref = native_ref.map(|r| Identity::new(r).unwrap());
     feat
+}
+
+#[test]
+fn only_an_id_with_the_stream_of_its_brep_names_that_brep() {
+    for (id, expected) in [
+        ("f3d:brep/b.smbh/brep:entity#1", true),
+        ("f3d:part@brep/b.smbh/brep:entity#1", true),
+        ("f3d:brep/ab.smbh/brep:entity#1", false),
+        ("f3d:brep/a.smbh/brep:entity#1", false),
+        ("f3d:brep:entity#1", false),
+    ] {
+        assert_eq!(id_names_brep(id, "b.smbh"), expected, "{id}");
+    }
 }
 
 #[test]
@@ -710,41 +696,34 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     assert!(picks.as_slice()[0].resolved.is_none());
 }
 
+fn native(record: u32) -> serde_json::Value {
+    cadmpeg_core::json!({
+        "target": {"kind": "native", "value": {}},
+        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [record]}}
+    })
+}
+
 mod tail_bodies {
     use super::*;
     use crate::design::decode::body_reference_tails::TailBodyNodes;
     use crate::design_v11::body::tests::{picks, Document};
-    use crate::history_records::{
-        AsmEntityVersion, AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
-    };
+    use crate::history_records::{AsmEntityVersion, AsmHistory};
     use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
     use crate::records::feature::combine::DesignCombineBodyNode;
     use crate::records::feature::scope::DesignParameterScope;
     use crate::records::topology::extrude_selection::DesignOperandRole;
+    use crate::test_support::history::bodies_topology;
+    use cadmpeg_ir::design::selection::SetSelection;
 
     pub(super) const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
     pub(super) const CREATOR: u32 = 3;
-
-    fn topology(bodies: &[i64]) -> AsmHistoricalTopology {
-        AsmHistoricalTopology {
-            bodies: bodies.to_vec(),
-            body_regions: bodies
-                .iter()
-                .map(|&owner_ref| AsmHistoricalRelation {
-                    owner_ref,
-                    member_refs: Vec::new(),
-                })
-                .collect(),
-            ..AsmHistoricalTopology::default()
-        }
-    }
 
     /// The history whose states 0 and 1 hold `before` and `created`, and whose
     /// state 2 holds `created`.
     pub(super) fn history(before: &[i64], created: &[i64]) -> AsmHistory {
         let state = |state_id, previous, bodies: &[i64]| {
             let mut state = crate::test_support::history::linked_state(state_id, previous);
-            state.1 = Some(topology(bodies));
+            state.1 = Some(bodies_topology(bodies));
             state.2 = bodies
                 .iter()
                 .map(|&entity_ref| AsmEntityVersion {
@@ -782,16 +761,13 @@ mod tail_bodies {
         scope
     }
 
-    pub(super) fn pair(
-        ordinal: u64,
-        suffix: u64,
-        body: Option<&str>,
-        history_only: bool,
-    ) -> DesignBodyBinding {
-        DesignBodyBinding::try_from(DesignBodyBindingWire {
+    /// The body-map binding `ordinal` of the body entity `suffix`, which maps
+    /// the body key 9 of the blob `BREP.a.smbh` to no body.
+    pub(super) fn pair_wire(ordinal: u64, suffix: u64) -> DesignBodyBindingWire {
+        DesignBodyBindingWire {
             component_owner: None,
             component_owner_unresolved: false,
-            history_only,
+            history_only: false,
             selector_ordinal: false,
             consumers: Vec::new(),
             id: format!("{STREAM}:design-body-binding#{}", 20 + ordinal * 100),
@@ -804,11 +780,125 @@ mod tail_bodies {
             entity_suffix_offset: 28 + ordinal * 100,
             blob_name: "BREP.a.smbh".into(),
             blob_name_offset: 40 + ordinal * 100,
+            body: None,
+        }
+    }
+
+    pub(super) fn pair(
+        ordinal: u64,
+        suffix: u64,
+        body: Option<&str>,
+        history_only: bool,
+    ) -> DesignBodyBinding {
+        DesignBodyBinding::try_from(DesignBodyBindingWire {
+            history_only,
             body: body.map(|body| BodyId::mint(body).unwrap()),
+            ..pair_wire(ordinal, suffix)
         })
         .unwrap()
     }
 
+    /// The document of the Remove Body `consumer` and the creating scope
+    /// `creator`, whose body operand names the browser nodes `nodes`, each a
+    /// record with its body entity suffix.
+    pub(super) fn tail_document(
+        consumer: &DesignParameterScope,
+        creator: &DesignParameterScope,
+        nodes: &[(u32, u32)],
+    ) -> Document {
+        let members = nodes.iter().map(|(node, _)| node - 10).collect::<Vec<_>>();
+        let mut document = Document::new([consumer.clone(), creator.clone()]).groups([group(
+            0,
+            100,
+            &members,
+            DesignOperandRole::BODIES_A,
+        )]);
+        document.body_tails = nodes
+            .iter()
+            .map(|&(node, suffix)| TailBodyNodes {
+                tail_id: format!("{STREAM}:design-body-reference-tail#{}", node - 10),
+                tail_record_index: u64::from(node - 10),
+                nodes: vec![DesignCombineBodyNode {
+                    record_index: node,
+                    body_entity_suffix: suffix,
+                    creating_scope_record_index: CREATOR,
+                }],
+            })
+            .collect();
+        document
+    }
+
+    /// The solid bodies `ids`.
+    pub(super) fn held_topology(ids: &[&str]) -> Topology {
+        let mut held = Topology::default();
+        for id in ids {
+            let mut body = cadmpeg_ir::examples::unit_cube()
+                .unwrap()
+                .geometry
+                .bodies
+                .remove(0);
+            body.id = BodyId::mint(*id).unwrap();
+            held.bodies.push(body);
+        }
+        held
+    }
+
+    /// The timeline feature of `scope`.
+    pub(super) fn scope_feature(
+        scope: &DesignParameterScope,
+        operation: FeatureOperation,
+    ) -> Feature {
+        feature(
+            crate::record_ids::neutral_feature_id(scope).as_str(),
+            Some(&scope.id),
+            operation,
+        )
+    }
+
+    /// The `DeleteBodies` picks of `feature`.
+    #[track_caller]
+    pub(super) fn delete_bodies(feature: &Feature) -> &SetSelection {
+        let FeatureOperation::DeleteBodies(delete) = &feature.definition.operation else {
+            panic!("expected DeleteBodies");
+        };
+        &delete.bodies
+    }
+
+    /// The marks and losses of [`resolve_with_head_consumed`] on `ir`, where
+    /// no move face is bound.
+    pub(super) fn resolve_removal(
+        ir: &mut CadIr,
+        records: &Records,
+        scope_definition: &ProductDefinitionId,
+        body_tails: &[TailBodyNodes],
+        scope_histories: &HashMap<String, String>,
+        head_consumed: &BTreeMap<(String, u64), BodyId>,
+    ) -> (Vec<Mark>, Vec<LossNote>) {
+        let mut marks = Vec::new();
+        let mut losses = Vec::new();
+        resolve_with_head_consumed(
+            ir,
+            records,
+            scope_definition,
+            &Inputs {
+                scope_histories,
+                body_tails,
+                bound_move_faces: &BTreeSet::new(),
+            },
+            head_consumed,
+            &mut marks,
+            &mut losses,
+        )
+        .unwrap();
+        (marks, losses)
+    }
+
+    /// The bodies of the key `slot`, as a pick resolves them.
+    pub(super) fn body_ref(slot: i64) -> Vec<EntityRef> {
+        vec![EntityRef::Body(
+            BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
+        )]
+    }
     /// What a Remove Body that names the browser nodes `nodes`, each a
     /// body entity suffix with its creating scope, leaves in its picks.
     struct Case {
@@ -854,43 +944,10 @@ mod tail_bodies {
                 None => scope_at(DesignFeatureKind::RemoveBody, SCOPE),
             };
             let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
-            let members = self
-                .nodes
-                .iter()
-                .map(|(node, _)| node - 10)
-                .collect::<Vec<_>>();
-            let mut document = Document::new([consumer.clone(), creator.clone()]).groups([group(
-                0,
-                100,
-                &members,
-                DesignOperandRole::BODIES_A,
-            )]);
-            document.body_tails = self
-                .nodes
-                .iter()
-                .map(|&(node, suffix)| TailBodyNodes {
-                    tail_id: format!("{STREAM}:design-body-reference-tail#{}", node - 10),
-                    tail_record_index: u64::from(node - 10),
-                    nodes: vec![DesignCombineBodyNode {
-                        record_index: node,
-                        body_entity_suffix: suffix,
-                        creating_scope_record_index: CREATOR,
-                    }],
-                })
-                .collect();
+            let mut document = tail_document(&consumer, &creator, &self.nodes);
             document.records.design_body_bindings = self.pairs;
             let operation = document.stated().operation;
             let creator_id = crate::record_ids::neutral_feature_id(&creator);
-            let mut held = Topology::default();
-            for id in &self.held {
-                let mut body = cadmpeg_ir::examples::unit_cube()
-                    .unwrap()
-                    .geometry
-                    .bodies
-                    .remove(0);
-                body.id = BodyId::mint(*id).unwrap();
-                held.bodies.push(body);
-            }
             let mut features = vec![feature(
                 creator_id.as_str(),
                 Some(&creator.id),
@@ -903,12 +960,9 @@ mod tail_bodies {
                     FeatureOperation::unresolved(OperationFamily::Extrude),
                 ));
             }
-            features.push(feature(
-                crate::record_ids::neutral_feature_id(&consumer).as_str(),
-                Some(&consumer.id),
-                operation,
-            ));
-            let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
+            features.push(scope_feature(&consumer, operation));
+            let (mut ir, scope_def) =
+                base_ir(features, Some((&creator_id, held_topology(&self.held))));
             let mut records = document.records;
             records.histories.push(self.history);
             let mut scope_histories = HashMap::new();
@@ -918,30 +972,19 @@ mod tail_bodies {
             if let Some(bound) = self.creator_bound {
                 scope_histories.insert(creator.id.clone(), bound.to_owned());
             }
-            let mut marks = Vec::new();
-            let mut losses = Vec::new();
-            resolve(
+            let (marks, losses) = resolve_removal(
                 &mut ir,
                 &records,
                 &scope_def,
-                &Inputs {
-                    scope_histories: &scope_histories,
-                    body_tails: &document.body_tails,
-                    bound_move_faces: &BTreeSet::new(),
-                },
-                &mut marks,
-                &mut losses,
-            )
-            .unwrap();
-            let FeatureOperation::DeleteBodies(delete) =
-                &ir.design.features.last().unwrap().definition.operation
-            else {
-                panic!("expected DeleteBodies")
-            };
+                &document.body_tails,
+                &scope_histories,
+                &BTreeMap::new(),
+            );
+            let bodies = delete_bodies(ir.design.features.last().unwrap());
             Outcome {
-                at: delete.bodies.at.clone(),
+                at: bodies.at.clone(),
                 pick_errors: unstored::pick_errors(&ir),
-                resolved: picks(&delete.bodies)
+                resolved: picks(bodies)
                     .iter()
                     .map(|pick| pick.resolved.clone())
                     .collect(),
@@ -958,24 +1001,40 @@ mod tail_bodies {
         }
     }
 
-    fn body(slot: i64) -> Vec<EntityRef> {
-        vec![EntityRef::Body(
-            BodyId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
-        )]
+    impl Outcome {
+        /// A mark states that a resolved pick has the exactness `exactness`.
+        #[track_caller]
+        fn assert_resolved_mark(&self, exactness: Exactness) {
+            assert!(
+                self.marks
+                    .iter()
+                    .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == exactness),
+                "{:?}",
+                self.marks
+                    .iter()
+                    .map(|mark| &mark.field)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    /// The outcome of `case`, which leaves the pick of each browser node
+    /// native with the unbound loss.
+    #[track_caller]
+    fn unbound(case: Case) -> Outcome {
+        let nodes = case.nodes.len();
+        let outcome = case.run();
+        assert_eq!(outcome.resolved, vec![None; nodes]);
+        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+        outcome
     }
 
     #[test]
     fn the_one_body_that_the_creating_transition_inserts_binds_with_a_loss() {
         let outcome = Case::new(history(&[5], &[5, 6])).run();
-        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
-        assert!(
-            outcome
-                .marks
-                .iter()
-                .any(|mark| mark.field.ends_with(".resolved")
-                    && mark.exactness == Exactness::Inferred)
-        );
+        outcome.assert_resolved_mark(Exactness::Inferred);
     }
 
     #[test]
@@ -984,13 +1043,9 @@ mod tail_bodies {
             let mut case = Case::new(history(&[], &[5, 6]));
             case.pairs = vec![pair(0, 7, Some(solved), false)];
             let outcome = case.run();
-            assert_eq!(outcome.resolved, [Some(body(slot))]);
+            assert_eq!(outcome.resolved, [Some(body_ref(slot))]);
             assert!(outcome.losses.is_empty());
-            assert!(outcome
-                .marks
-                .iter()
-                .any(|mark| mark.field.ends_with(".resolved")
-                    && mark.exactness == Exactness::Derived));
+            outcome.assert_resolved_mark(Exactness::Derived);
         }
     }
 
@@ -999,9 +1054,7 @@ mod tail_bodies {
         for pairs in [Vec::new(), vec![pair(0, 7, None, true)]] {
             let mut case = Case::new(history(&[], &[5, 6]));
             case.pairs = pairs;
-            let outcome = case.run();
-            assert_eq!(outcome.resolved, [None]);
-            assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+            unbound(case);
         }
     }
 
@@ -1018,7 +1071,7 @@ mod tail_bodies {
                 crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::Split, CREATOR))
             )))
         );
-        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
         assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
     }
@@ -1027,9 +1080,7 @@ mod tail_bodies {
     fn a_solved_pair_that_disagrees_with_the_one_inserted_body_binds_nothing() {
         let mut case = Case::new(history(&[4], &[4, 6]));
         case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#5"), false)];
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [None]);
-        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+        unbound(case);
     }
 
     #[test]
@@ -1037,39 +1088,30 @@ mod tail_bodies {
         let mut case = Case::new(history(&[5], &[5, 6]));
         case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#5"), false)];
         let outcome = case.run();
-        assert_eq!(outcome.resolved, [Some(body(5))]);
+        assert_eq!(outcome.resolved, [Some(body_ref(5))]);
         assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
-        assert!(outcome
-            .marks
-            .iter()
-            .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == Exactness::Derived));
+        outcome.assert_resolved_mark(Exactness::Derived);
     }
 
     #[test]
     fn a_slot_that_the_entering_state_does_not_hold_stays_native() {
         let mut case = Case::new(history(&[5], &[5, 6]));
         case.held = vec!["f3d:brep:entity#5"];
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [None]);
-        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+        unbound(case);
     }
 
     #[test]
     fn a_creating_scope_bound_to_another_history_binds_nothing() {
         let mut case = Case::new(history(&[5], &[5, 6]));
         case.creator_bound = Some("f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#1");
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [None]);
-        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+        unbound(case);
     }
 
     #[test]
     fn two_nodes_that_name_one_slot_bind_nothing() {
         let mut case = Case::new(history(&[5], &[5, 6]));
         case.nodes = vec![(31, 7), (32, 8)];
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [None, None]);
-        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+        let outcome = unbound(case);
         assert!(outcome
             .messages
             .iter()
@@ -1082,7 +1124,7 @@ mod tail_bodies {
         case.consumer_state = None;
         case.pairs = vec![pair(0, 7, None, true)];
         let outcome = case.run();
-        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
     }
 
@@ -1092,9 +1134,7 @@ mod tail_bodies {
             let mut case = Case::new(history(&[5], &[5, 6]));
             case.consumer_state = None;
             case.pairs = pairs;
-            let outcome = case.run();
-            assert_eq!(outcome.resolved, [None]);
-            assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+            unbound(case);
         }
     }
 
@@ -1104,9 +1144,7 @@ mod tail_bodies {
         case.consumer_state = None;
         case.creator_bound = None;
         case.pairs = vec![pair(0, 7, None, true)];
-        let outcome = case.run();
-        assert_eq!(outcome.resolved, [None]);
-        assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailUnbound]);
+        unbound(case);
     }
 
     #[test]
@@ -1115,13 +1153,10 @@ mod tail_bodies {
         case.consumer_state = None;
         case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#6"), false)];
         let outcome = case.run();
-        assert_eq!(outcome.resolved, [Some(body(6))]);
+        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
         assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
         assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
-        assert!(outcome
-            .marks
-            .iter()
-            .any(|mark| mark.field.ends_with(".resolved") && mark.exactness == Exactness::Derived));
+        outcome.assert_resolved_mark(Exactness::Derived);
     }
 
     #[test]
@@ -1315,6 +1350,7 @@ mod tail_bodies {
 }
 
 mod loft_sections;
+mod marked_fields;
 mod remove_body_tail;
 mod reverse_normal;
 mod stored_body_identity;
@@ -1326,13 +1362,7 @@ mod extrude_extents {
     use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
     use cadmpeg_ir::design::selection::Picked;
     use cadmpeg_ir::report::loss::LossNote;
-
-    fn native(record: u32) -> serde_json::Value {
-        cadmpeg_core::json!({
-            "target": {"kind": "native", "value": {}},
-            "native": {"codec": "f3d", "value": {"kind": "integers", "value": [record]}}
-        })
-    }
+    use cadmpeg_test_support::losses::charged_kind;
 
     fn faces(records: &[u32]) -> serde_json::Value {
         let picks: Vec<_> = records.iter().map(|&record| native(record)).collect();
@@ -1446,11 +1476,10 @@ mod extrude_extents {
     }
 
     fn unresolved(losses: &[LossNote]) -> Vec<&str> {
-        losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::FeatureExtrudeLimitFaceUnresolved.kind())
-            .map(|loss| loss.message.as_str())
-            .collect()
+        charged_kind(
+            losses,
+            &F3dLossCode::FeatureExtrudeLimitFaceUnresolved.kind(),
+        )
     }
 
     #[test]
@@ -1877,6 +1906,8 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 }
 
 mod body_tail_resolution;
+mod consumed_face_slots;
+mod copied_bodies;
 mod datum_elements;
 mod ordered_feature_paths;
 mod paged_bits;

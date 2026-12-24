@@ -67,91 +67,71 @@ impl<'a> Cur<'a> {
         self.toks.get(self.pos..).unwrap_or(&[])
     }
 
+    /// Consume the next token when `value` reads it.
+    fn take_if<T>(&mut self, value: impl FnOnce(&'a Token) -> Option<T>) -> Option<T> {
+        let taken = value(self.peek()?)?;
+        self.pos += 1;
+        Some(taken)
+    }
+
     pub(super) fn take_f64(&mut self) -> Option<f64> {
-        match self.peek()? {
-            Token::Double(value) => {
-                self.pos += 1;
-                Some(*value)
-            }
+        self.take_if(|token| match token {
+            Token::Double(value) => Some(*value),
             _ => None,
-        }
+        })
     }
 
     pub(super) fn take_long(&mut self) -> Option<i64> {
-        match self.peek()? {
-            Token::Long(value) => {
-                self.pos += 1;
-                Some(*value)
-            }
+        self.take_if(|token| match token {
+            Token::Long(value) => Some(*value),
             _ => None,
-        }
+        })
     }
 
     pub(super) fn take_enum(&mut self) -> Option<i64> {
-        match self.peek()? {
-            Token::Enum(value) => {
-                self.pos += 1;
-                Some(*value)
-            }
+        self.take_if(|token| match token {
+            Token::Enum(value) => Some(*value),
             _ => None,
-        }
+        })
     }
 
     pub(super) fn take_bool(&mut self) -> Option<bool> {
-        match self.peek()? {
-            Token::True => {
-                self.pos += 1;
-                Some(true)
-            }
-            Token::False => {
-                self.pos += 1;
-                Some(false)
-            }
+        self.take_if(|token| match token {
+            Token::True => Some(true),
+            Token::False => Some(false),
             _ => None,
-        }
+        })
     }
 
     pub(super) fn take_str(&mut self) -> Option<&'a str> {
-        match self.peek()? {
-            Token::Str(value) => {
-                self.pos += 1;
-                Some(value)
-            }
+        self.take_if(|token| match token {
+            Token::Str(value) => Some(value.as_str()),
             _ => None,
-        }
+        })
     }
 
     /// Consume one payload identifier (`Ident` or `SubIdent`).
     pub(super) fn take_ident(&mut self) -> Option<&'a str> {
-        match self.peek()? {
-            Token::Ident(value) | Token::SubIdent(value) => {
-                self.pos += 1;
-                Some(value)
-            }
+        self.take_if(|token| match token {
+            Token::Ident(value) | Token::SubIdent(value) => Some(value.as_str()),
             _ => None,
-        }
+        })
     }
 
     /// Consume one `0x13` position triple.
     pub(super) fn take_position(&mut self) -> Option<[f64; 3]> {
-        match self.peek()? {
-            Token::Position(value) => {
-                self.pos += 1;
-                Some(*value)
-            }
+        self.take_if(|token| match token {
+            Token::Position(value) => Some(*value),
             _ => None,
-        }
+        })
     }
 
     /// Consume one `0x14` vector triple.
     pub(super) fn take_vector3(&mut self) -> Option<[f64; 3]> {
-        match self.peek()? {
-            Token::Vector3(value) => {
-                self.pos += 1;
-                Some(*value)
-            }
+        self.take_if(|token| match token {
+            Token::Vector3(value) => Some(*value),
             _ => None,
-        }
+        })
     }
 
     /// Consume a `Long` count followed by that many `Double`s.
@@ -722,22 +702,18 @@ pub struct SubtypeTable {
 impl SubtypeTable {
     /// Build the table over each framed record's payload tokens, in order.
     pub fn from_records(records: &[crate::sab::Record]) -> Self {
-        let mut defs = Vec::new();
-        let mut open_stack = Vec::new();
-        for record in records {
-            Self::push_record_defs(&mut defs, &mut open_stack, record);
-        }
-        Self {
-            defs,
-            save_format_version: None,
-        }
+        Self::collect(records)
     }
 
     /// Build the table over borrowed records without cloning the record table.
     pub fn from_record_refs(records: &[&crate::sab::Record]) -> Self {
+        Self::collect(records.iter().copied())
+    }
+
+    fn collect<'r>(records: impl IntoIterator<Item = &'r crate::sab::Record>) -> Self {
         let mut defs = Vec::new();
         let mut open_stack = Vec::new();
-        for &record in records {
+        for record in records {
             Self::push_record_defs(&mut defs, &mut open_stack, record);
         }
         Self {
@@ -1132,13 +1108,7 @@ mod tests {
     }
 
     fn reference_record(index: usize, tokens: Vec<Token>) -> crate::sab::Record {
-        crate::sab::Record {
-            index,
-            name: "node".into(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
+        crate::test_support::sab::record(index, "node", tokens)
     }
 
     fn reference(index: i64) -> [Token; 4] {

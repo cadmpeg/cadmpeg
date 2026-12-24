@@ -199,6 +199,7 @@ pub(crate) fn plan(
     holding: bool,
     spool: Option<&dyn cadmpeg_core::decode::Spool>,
 ) -> Result<(ExportBody, Vec<Member>, Vec<Value>), CodecError> {
+    type PlanOutput = (ExportBody, Vec<Member>, Vec<Value>);
     let version = target
         .synthesized_row()
         .and_then(|(index, _)| crate::TARGET_VERSIONS.get(index).copied());
@@ -215,52 +216,71 @@ pub(crate) fn plan(
     // `subds` coverage charges the cage.
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
     let written = cageless.as_ref().unwrap_or(input.ir);
-    let mut writer = Writer::new(ctx, written, version, input.scene, metres);
-    if packaged {
-        writer.package = Some(Vec::new());
-        writer.assets = input.assets;
-    }
-    if holding {
-        writer.out = Emitter::holding();
-    }
-    let (text, spooled, stored, holds_prims) =
-        writer.layer_with_workers_and_spool(cadmpeg_core::parallelism(), spool);
-    // A face the session refused is no unmeshed face but the session's
-    // refusal (§2.5).
-    if let Some(limit) = ctx.resource_refusal() {
-        return Err(CodecError::ResourceLimit(limit));
-    }
-    let mut losses = writer.losses();
-    if !holds_prims {
-        losses.push(cadmpeg_ir::codec::write::output_empty(
-            "the written USD layer holds no prim: the document states no occurrence, body, \
-             mesh, curve, point, material, or physics record this writer encodes",
-        ));
-    }
-    let members = writer.package.take().unwrap_or_default();
-    drop(writer);
-    let body = {
-        // A USD layer holds no native record of any format.
-        let mut body = ExportBody::new(
-            text.map_or_else(Vec::new, String::into_bytes),
-            cadmpeg_ir::report::export::EntityCensus {
-                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-                counts: written.census(),
-            },
-            WritePath::Synthesized {
-                consumption: Consumption::NotConsumed,
-            },
-            ArenaCoverage::Declared(COVERAGE),
-            NativeDispositions::dropped("which the USD writer does not write"),
-        );
-        body.losses = losses;
-        body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
-        match spooled {
-            Some(digest) => body.with_spooled(digest),
-            None => body,
+    let run_once = |allow_live_stream: bool| -> Result<Option<PlanOutput>, CodecError> {
+        let mut writer = Writer::new(ctx, written, version, input.scene, metres);
+        if packaged {
+            writer.package = Some(Vec::new());
+            writer.assets = input.assets;
         }
+        if holding {
+            writer.out = Emitter::holding();
+        }
+        let outcome = writer.layer_with_workers_and_spool(
+            cadmpeg_core::parallelism(),
+            spool,
+            allow_live_stream,
+        );
+        // A face the session refused is no unmeshed face but the session's
+        // refusal (§2.5).
+        if let Some(limit) = ctx.resource_refusal() {
+            return Err(CodecError::ResourceLimit(limit));
+        }
+        let LayerOutcome::Done {
+            text,
+            spooled,
+            stored,
+            holds_prims,
+        } = outcome
+        else {
+            return Ok(None);
+        };
+        let mut losses = writer.losses();
+        if !holds_prims {
+            losses.push(cadmpeg_ir::codec::write::output_empty(
+                "the written USD layer holds no prim: the document states no occurrence, body, \
+                 mesh, curve, point, material, or physics record this writer encodes",
+            ));
+        }
+        let members = writer.package.take().unwrap_or_default();
+        drop(writer);
+        let body = {
+            // A USD layer holds no native record of any format.
+            let mut body = ExportBody::new(
+                text.map_or_else(Vec::new, String::into_bytes),
+                cadmpeg_ir::report::export::EntityCensus {
+                    basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                    counts: written.census(),
+                },
+                WritePath::Synthesized {
+                    consumption: Consumption::NotConsumed,
+                },
+                ArenaCoverage::Declared(COVERAGE),
+                NativeDispositions::dropped("which the USD writer does not write"),
+            );
+            body.losses = losses;
+            body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
+            match spooled {
+                Some(digest) => body.with_spooled(digest),
+                None => body,
+            }
+        };
+        Ok(Some((body, members, stored)))
     };
-    Ok((body, members, stored))
+    if let Some(result) = run_once(spool.is_some() && !holding)? {
+        return Ok(result);
+    }
+    run_once(false)?
+        .ok_or_else(|| CodecError::malformed("USD writer buffered fallback requested rewrite"))
 }
 
 /// The note text of a layer of `metres` metres per unit.
@@ -519,7 +539,17 @@ fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
     }
 }
 
-struct Writer<'ir> {
+enum LayerOutcome {
+    Done {
+        text: Option<String>,
+        spooled: Option<cadmpeg_ir::hash::digest::Sha256Digest>,
+        stored: Vec<Value>,
+        holds_prims: bool,
+    },
+    NeedsBufferedRewrite,
+}
+
+struct Writer<'ir, 'spool> {
     pending: std::collections::VecDeque<brep_array::QueuedBody<'ir>>,
     prepared: std::collections::VecDeque<brep_array::Prepared<'ir>>,
     definitions: FastMap<&'ir ProductDefinitionId, &'ir ProductDefinition>,
@@ -533,6 +563,7 @@ struct Writer<'ir> {
     /// The header version.
     version: &'static str,
     out: Emitter,
+    stream: Option<text::StreamState<'spool>>,
     unwritten: Unwritten,
     /// Material paths by appearance id.
     materials: BTreeMap<String, String>,
@@ -611,7 +642,7 @@ enum MeshTessellation<'a> {
     Consumed(&'a cadmpeg_ir::tessellation::TessellationId),
 }
 
-impl<'ir> Writer<'ir> {
+impl<'ir, 'spool> Writer<'ir, 'spool> {
     fn new(
         ctx: &'ir DecodeContext<'ir>,
         ir: &'ir CadIr,
@@ -825,6 +856,7 @@ impl<'ir> Writer<'ir> {
             ir,
             version,
             out: Emitter::default(),
+            stream: None,
             pending: std::collections::VecDeque::new(),
             prepared: std::collections::VecDeque::new(),
             unwritten: Unwritten::default(),
@@ -916,25 +948,35 @@ impl<'ir> Writer<'ir> {
         }
     }
 
+    #[inline]
+    fn drain_stream(&mut self) {
+        if let Some(stream) = &mut self.stream {
+            self.out.drain_to_stream(stream, true);
+        }
+    }
+
     /// The layer text, the values it holds beside it, and whether it holds
     /// a prim. Every prim writes a record of the document; the layer
     /// metadata is the writer's own.
     #[cfg(test)]
     fn layer_with_workers(&mut self, workers: usize) -> (String, Vec<Value>, bool) {
-        let (text, _, stored, holds) = self.layer_with_workers_and_spool(workers, None);
-        (text.unwrap_or_default(), stored, holds)
+        match self.layer_with_workers_and_spool(workers, None, false) {
+            LayerOutcome::Done {
+                text,
+                stored,
+                holds_prims,
+                ..
+            } => (text.unwrap_or_default(), stored, holds_prims),
+            LayerOutcome::NeedsBufferedRewrite => (String::new(), Vec::new(), false),
+        }
     }
 
     fn layer_with_workers_and_spool(
         &mut self,
         workers: usize,
-        spool: Option<&dyn cadmpeg_core::decode::Spool>,
-    ) -> (
-        Option<String>,
-        Option<cadmpeg_ir::hash::digest::Sha256Digest>,
-        Vec<Value>,
-        bool,
-    ) {
+        spool: Option<&'spool dyn cadmpeg_core::decode::Spool>,
+        allow_live_stream: bool,
+    ) -> LayerOutcome {
         // A root definition the source names, or one that owns bodies beside
         // stating structure, is written as the root prim; an unnamed one is
         // the layer itself, and its occurrences are the root prims.
@@ -1035,6 +1077,15 @@ impl<'ir> Writer<'ir> {
         let kilograms = physics || !self.physics.is_empty();
         let initial = self.header(first.as_deref(), kilograms);
         self.out.begin_layer(&initial.text);
+        if allow_live_stream
+            && first.is_some()
+            && !self.out.holds_arrays()
+            && !self.physics.has_placeholders()
+        {
+            if let Some(spool) = spool {
+                self.stream = Some(text::StreamState::new(spool, initial.text.len()));
+            }
+        }
         let default_prim = match roots.as_slice() {
             [root] if !orphans && !self.is_leaf(root) => {
                 let name = text::identifier(root.name.as_deref().unwrap_or(ROOT));
@@ -1093,6 +1144,39 @@ impl<'ir> Writer<'ir> {
         self.mesh_options.clear();
         self.tessellator =
             cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
+        if let Some(mut stream) = self.stream.take() {
+            let chunked = std::mem::take(&mut self.out).into_chunks();
+            let actual = default_prim.as_ref().filter(|name| {
+                let path = format!("/{name}");
+                !chunked.meta.prims.contains(&path)
+            });
+            let header_changed =
+                actual != first.as_ref() || kilograms != (physics || !self.physics.is_empty());
+            if stream.is_aborted()
+                || chunked.stream_rollback
+                || chunked.meta.has_physx_placeholders
+                || !chunked.meta.prims.is_empty()
+                || header_changed
+            {
+                stream.abort();
+                drop(stream);
+                return LayerOutcome::NeedsBufferedRewrite;
+            }
+            self.unwritten.rounded_points = chunked.meta.rounded;
+            self.unwritten.past_range_values = chunked.meta.values;
+            for chunk in chunked.chunks {
+                stream.flush_chunk(chunk);
+            }
+            let (digest, holds_prims) = stream.finish();
+            self.unwritten.solver_properties += self.physics.unwritten_settings;
+            self.unwritten.past_range_values.extend(initial.values);
+            return LayerOutcome::Done {
+                text: None,
+                spooled: Some(digest),
+                stored: chunked.meta.stored,
+                holds_prims,
+            };
+        }
         if let Some(spool) = spool {
             let mut chunked = std::mem::take(&mut self.out).into_chunks();
             if !chunked.meta.has_physx_placeholders && chunked.meta.prims.is_empty() {
@@ -1138,7 +1222,12 @@ impl<'ir> Writer<'ir> {
                 }
                 self.unwritten.solver_properties += self.physics.unwritten_settings;
                 self.unwritten.past_range_values.extend(initial.values);
-                return (None, Some(sink.finish()), chunked.meta.stored, holds_prims);
+                return LayerOutcome::Done {
+                    text: None,
+                    spooled: Some(sink.finish()),
+                    stored: chunked.meta.stored,
+                    holds_prims,
+                };
             }
             // Rare fallback: reassemble when placeholders or dropped prims require rewrites.
             let total: usize = chunked.chunks.iter().map(String::len).sum();
@@ -1180,7 +1269,12 @@ impl<'ir> Writer<'ir> {
             self.unwritten.past_range_values.extend(initial.values);
             let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
             sink.write_shared(std::sync::Arc::new(prims.into_bytes()));
-            return (None, Some(sink.finish()), chunked.meta.stored, holds_prims);
+            return LayerOutcome::Done {
+                text: None,
+                spooled: Some(sink.finish()),
+                stored: chunked.meta.stored,
+                holds_prims,
+            };
         }
         let finished = std::mem::take(&mut self.out).finish();
         self.unwritten.rounded_points = finished.rounded;
@@ -1217,7 +1311,12 @@ impl<'ir> Writer<'ir> {
             prims.replace_range(..initial.text.len(), &corrected.text);
         }
         self.unwritten.past_range_values.extend(initial.values);
-        (Some(prims), None, finished.stored, holds_prims)
+        LayerOutcome::Done {
+            text: Some(prims),
+            spooled: None,
+            stored: finished.stored,
+            holds_prims,
+        }
     }
 
     fn header(&self, default_prim: Option<&str>, physics: bool) -> text::Finished {
@@ -1262,6 +1361,7 @@ impl<'ir> Writer<'ir> {
             self.material(appearance, &name, &path);
         }
         self.out.close();
+        self.drain_stream();
     }
 
     /// The material path bound to triangle group `group` of
@@ -1673,6 +1773,7 @@ impl<'ir> Writer<'ir> {
             self.joints(&mut child_names);
         }
         self.out.close();
+        self.drain_stream();
         self.stack.pop();
         self.occurrence_active.pop();
     }
@@ -2085,6 +2186,7 @@ impl<'ir> Writer<'ir> {
             }
             Geometry::Wires(curves) => self.wire_prim(&curves, Some(body), name, placement),
         }
+        self.drain_stream();
     }
 
     /// `records` in model arena order, without repeats. Each record is one
@@ -2210,7 +2312,7 @@ pub(super) fn ordered_records<'ir, T>(
     out.into_iter().map(|(_, record)| record).collect()
 }
 
-impl<'ir> Writer<'ir> {
+impl<'ir> Writer<'ir, '_> {
     fn color_primvars(&mut self, color: Option<Color>) {
         let Some(color) = color else {
             return;
@@ -2513,6 +2615,7 @@ impl<'ir> Writer<'ir> {
             self.out.close();
         }
         self.out.close();
+        self.drain_stream();
     }
 
     /// Writes a face on a NURBS surface as a `NurbsPatch` prim.
@@ -2578,6 +2681,7 @@ impl<'ir> Writer<'ir> {
         }
         self.color_primvars(body.color);
         self.out.close();
+        self.drain_stream();
     }
 
     /// The wire edges of a body in NURBS form. Edges with no line or NURBS
@@ -2661,6 +2765,7 @@ impl<'ir> Writer<'ir> {
         self.out.array("point3f[] points", &points, "");
         self.color_primvars(body.and_then(|body| body.color));
         self.out.close();
+        self.drain_stream();
     }
 
     /// The NURBS form of a wire edge.
@@ -2775,6 +2880,7 @@ impl<'ir> Writer<'ir> {
             extent(&mut self.out, bounds);
             self.out.array("point3f[] points", &texts, "");
             self.out.close();
+            self.drain_stream();
         }
     }
 
@@ -2932,8 +3038,10 @@ impl<'ir> Writer<'ir> {
                 self.out.close();
             }
             self.preformatted_meshes.clear();
+            self.drain_stream();
         }
         self.out.close();
+        self.drain_stream();
     }
 
     /// The losses of the write.

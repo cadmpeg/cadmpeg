@@ -1,28 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
+use crate::test_support::decode;
 use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_structures, OwnedTestEntity,
 };
-use crate::IgesCodec;
 
 fn native_entity(entity_type: i64, form: i64, parameters: &str) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type,
-        form,
-        label: "NATIVE".into(),
-        status: "00000000",
-        parameters: parameters.into(),
-    }
+    OwnedTestEntity::new(entity_type, form, "NATIVE", "00000000", parameters)
 }
 
 fn assert_native_arena(bytes: &[u8], arena: &str) {
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.to_vec());
     assert_eq!(
         result.ir().native.namespace_any("iges").unwrap().arenas()[arena].len(),
         1,
@@ -33,9 +21,7 @@ fn assert_native_arena(bytes: &[u8], arena: &str) {
 fn native_attribute_definition_and_instance_keep_nested_values() {
     let definition = owned_test_file(&[native_entity(322, 1, "322,4HATTR,0,1,1,1,1,3HVAL;")]);
     assert_native_arena(&definition, "attribute_table_definitions");
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(&definition), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(definition);
     let definitions =
         &decoded.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_definitions"];
     assert_eq!(
@@ -54,9 +40,7 @@ fn native_attribute_definition_and_instance_keep_nested_values() {
         &[(3, -1)],
     );
     assert_native_arena(&instance, "attribute_table_instances");
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(&instance), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(instance);
     let instances =
         &decoded.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_instances"];
     assert_eq!(
@@ -81,9 +65,7 @@ fn native_property_forms_keep_one_record() {
         (34, "406,0,1,0,1,2;"),
     ] {
         let bytes = owned_test_file(&[native_entity(406, form, parameters)]);
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode(bytes);
         let properties = &decoded.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
         assert_eq!(properties.len(), 1, "form {form}");
     }

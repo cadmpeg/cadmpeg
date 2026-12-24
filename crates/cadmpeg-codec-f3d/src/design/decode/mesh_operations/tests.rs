@@ -1,11 +1,5 @@
 use super::*;
-
-fn reference(target: u32) -> [u8; 11] {
-    let mut bytes = [0; 11];
-    bytes[0] = 1;
-    bytes[1..5].copy_from_slice(&target.to_le_bytes());
-    bytes
-}
+use crate::test_support::mesh_feature::reference;
 
 fn record(index: u32, length: usize) -> Vec<u8> {
     let mut bytes = vec![0; length];
@@ -293,6 +287,42 @@ fn scope_framing_failures_name_the_field() {
     );
 }
 
+/// The tail of a source member after its body reference.
+fn selection_tail(words: [u32; 2]) -> Vec<u8> {
+    let mut bytes = reference(395).to_vec();
+    bytes.extend_from_slice(&words[0].to_le_bytes());
+    for guid in [
+        "11111111-2222-4333-8444-555555555555",
+        "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    ] {
+        crate::test_support::lp_utf16(&mut bytes, guid);
+    }
+    bytes.extend_from_slice(&words[1].to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_source_member_tail_gives_its_two_selection_words() {
+    let words = |bytes: &[u8]| {
+        selection_words(&mut Cursor {
+            bytes,
+            at: 0,
+            deviations: Vec::new(),
+        })
+    };
+    for stored in [[1, 2], [3, 0]] {
+        assert_eq!(words(&selection_tail(stored)), Some(stored));
+    }
+    let tail = selection_tail([1, 2]);
+    assert_eq!(words(&tail[..tail.len() - 1]), None);
+    let mut no_reference = tail.clone();
+    no_reference[0] = 0;
+    assert_eq!(words(&no_reference), None);
+    let mut no_guid = tail;
+    no_guid[19] = b'x';
+    assert_eq!(words(&no_guid), None);
+}
+
 fn source_stream(
     count: u32,
     members: &[(u32, u32)],
@@ -312,9 +342,10 @@ fn source_stream(
         put(&mut stream, 25 + 11 * ordinal, &reference(*member));
     }
     for (member, body) in members {
-        let mut bytes = record(*member, 40);
+        let mut bytes = record(*member, 32);
         bytes[4..7].copy_from_slice(b"257");
         put(&mut bytes, 21, &reference(*body));
+        bytes.extend_from_slice(&selection_tail([1, 2]));
         records.push(RecordIndexEntry {
             entity_id: u64::from(*member),
             bulk_offset: u64::try_from(stream.len()).unwrap(),
@@ -439,7 +470,6 @@ fn null_smoothness_owner_retains_geometry_and_source_references() {
 #[test]
 fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use std::io::{Cursor, Write};
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut stream = record(7, 25);
@@ -457,16 +487,8 @@ fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
         )],
         &[(7, 0)],
     );
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
-    archive.start_file(ENTRY, options).unwrap();
-    archive.write_all(&stream).unwrap();
-    archive
-        .start_file(ENTRY.replace("BulkStream.dat", "MetaStream.dat"), options)
-        .unwrap();
-    archive.write_all(&metadata).unwrap();
-    let archive = archive.finish().unwrap().into_inner();
+    let archive =
+        crate::test_support::zip_fixture::design_stream_archive(ENTRY, &stream, &metadata);
     let scope = DesignParameterScope::empty(
         &format!("f3d:{ENTRY}:design-parameter-scope#0"),
         DesignFeatureKind::try_from("Convert Mesh".to_owned()).unwrap(),
@@ -498,7 +520,6 @@ fn truncated_conversion_does_not_state_an_unread_wrapper_as_zero() {
 #[test]
 fn combine_and_plane_cut_charge_only_the_source_fields_read() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use std::io::{Cursor, Write};
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
     for (kind, guid, version) in [
@@ -531,16 +552,8 @@ fn combine_and_plane_cut_charge_only_the_source_fields_read() {
                 )],
                 &[(7, 0)],
             );
-            let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-            let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-            crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
-            archive.start_file(ENTRY, options).unwrap();
-            archive.write_all(&stream).unwrap();
-            archive
-                .start_file(ENTRY.replace("BulkStream.dat", "MetaStream.dat"), options)
-                .unwrap();
-            archive.write_all(&metadata).unwrap();
-            let archive = archive.finish().unwrap().into_inner();
+            let archive =
+                crate::test_support::zip_fixture::design_stream_archive(ENTRY, &stream, &metadata);
             let scope = DesignParameterScope::empty(
                 &format!("f3d:{ENTRY}:design-parameter-scope#7"),
                 DesignFeatureKind::try_from(kind.to_owned()).unwrap(),

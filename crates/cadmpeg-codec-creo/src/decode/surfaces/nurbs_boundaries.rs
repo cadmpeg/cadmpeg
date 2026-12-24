@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS surface boundaries and extrusion-plane generator curves.
 
+use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
@@ -19,20 +20,6 @@ const EPS_WEIGHT_SYMMETRY: f64 = 1.0e-12;
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-12;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-12;
 
-struct JoinedRefusals<'a>(&'a [String]);
-
-impl std::fmt::Display for JoinedRefusals<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, record) in self.0.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str("; ")?;
-            }
-            formatter.write_str(record)?;
-        }
-        Ok(())
-    }
-}
-
 fn report_cubic_generator_loss(
     surface_id: u32,
     refused: &[String],
@@ -41,7 +28,7 @@ fn report_cubic_generator_loss(
     let message = format!(
         "VisibGeom surface row {surface_id} states no cubic-extrusion plane generator \
      carrier: {}",
-        JoinedRefusals(refused)
+        JoinedLaneRecords(refused)
     );
     losses.push(crate::loss::CreoLossCode::NurbsBoundaryCarrierUnresolved.note(message));
 }

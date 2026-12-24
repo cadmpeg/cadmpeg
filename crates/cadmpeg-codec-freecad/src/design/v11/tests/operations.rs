@@ -428,11 +428,10 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
                 _ => panic!("linear span"),
             },
             PatternLayout::Circular(layout) => match &layout.angular.spacing {
-                Spacing::Span {
-                    span: Some(Dimension::Parameter(id)),
-                    ..
+                Spacing::Fit {
+                    count: Some(Dimension::Parameter(id)),
                 } => id,
-                _ => panic!("angle binding"),
+                _ => panic!("whole turn"),
             },
             _ => panic!("pattern layout"),
         };
@@ -444,7 +443,11 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
             .unwrap();
         assert_eq!(
             parameter.name.as_ref().unwrap().as_str(),
-            if name == "#Linear" { "Length" } else { "Angle" }
+            if name == "#Linear" {
+                "Length"
+            } else {
+                "Occurrences"
+            }
         );
     }
     let linked = document

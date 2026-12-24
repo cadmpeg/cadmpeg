@@ -5,7 +5,7 @@ use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_fac
 use super::extrude_selections::parse_extrude_identity_member;
 use super::face_operand_frames::has_typed_edge_treatment_group;
 use super::face_sources::indexed_operand_headers;
-use crate::bytes::{lp_ascii_filtered_view, take_reference};
+use crate::bytes::{lp_ascii_filtered_view, matrix_rows_at, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::scopes::extrude::{
@@ -138,6 +138,7 @@ pub(crate) fn decode_construction_operand_groups(
                 crate::records::feature::scope::DesignFeatureKind::BaseFlange
                     | crate::records::feature::scope::DesignFeatureKind::ContourFlange
                     | crate::records::feature::scope::DesignFeatureKind::Bend
+                    | crate::records::feature::scope::DesignFeatureKind::ConvertToSheetMetal
                     | crate::records::feature::scope::DesignFeatureKind::EdgeFlange
                     | crate::records::feature::scope::DesignFeatureKind::Hem
             )
@@ -1138,15 +1139,7 @@ pub(super) fn rigid_transform_at(
     bytes: &[u8],
     at: usize,
 ) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
-    let mut view = View::over_retained(bytes);
-    view.seek(at)?;
-    let mut transform = [[0.0; 4]; 4];
-    for row in &mut transform {
-        for cell in row {
-            *cell = view.f64_le()?;
-        }
-    }
-    transform.try_into().ok()
+    matrix_rows_at(bytes, at)?.try_into().ok()
 }
 
 /// Take one reference naming a record of the same segment, advancing `at` past

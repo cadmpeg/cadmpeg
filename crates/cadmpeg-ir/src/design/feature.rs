@@ -20,7 +20,7 @@ use super::ops::assembly::{
 };
 use super::ops::body::{
     Combine, DeleteBodies, DeleteFaces, Extract, Flex, Graft, MoveFaces, Pattern, ReplaceFaces,
-    Split, TemplateInstance, TransformBodies,
+    ReverseBodies, Split, TemplateInstance, TransformBodies,
 };
 use super::ops::datum::Datum;
 use super::ops::dressup::{
@@ -248,6 +248,8 @@ pub enum FeatureOperation {
     Split(Box<Split>),
     /// A deletion of bodies (§6.5).
     DeleteBodies(Box<DeleteBodies>),
+    /// A reversal of surface bodies (§6.5).
+    ReverseBodies(Box<ReverseBodies>),
     /// An extraction (§6.5).
     Extract(Box<Extract>),
     /// A transformation of bodies (§6.5).
@@ -379,6 +381,18 @@ pub enum TimelineMarker {
 }
 
 impl FeatureOperation {
+    /// An operation kept as its source names it, with no marker and no
+    /// retained option or setting.
+    #[must_use]
+    pub const fn native(kind: CodecName) -> Self {
+        Self::Native {
+            kind,
+            marker: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }
+    }
+
     /// An operation of which only the family is known.
     #[must_use]
     pub const fn unresolved(family: OperationFamily) -> Self {
@@ -618,6 +632,8 @@ pub enum OperationFamily {
     Split,
     /// A deletion of bodies.
     DeleteBodies,
+    /// A reversal of surface bodies.
+    ReverseBodies,
     /// An extraction.
     Extract,
     /// A transformation of bodies.
