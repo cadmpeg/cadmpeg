@@ -1900,7 +1900,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** Both fallback cases report `assembly.joint-motion-assumed-rigid`.
 
-### DR-4065R. Zero and sense of the motion values of a displaced joint
+### DR-4684. Zero and sense of the motion values of a displaced joint
 
 **Question.** From which position of the two connector frames, and in which sense, are the limits, the rest and the driven value of a joint measured?
 
