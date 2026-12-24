@@ -297,6 +297,9 @@ pub(crate) enum StepLossCode {
     OccurrenceMetadataOmitted,
     /// A suppressed occurrence cannot be represented in STEP.
     OccurrenceSuppressedOmitted,
+    /// An occurrence that a rolled-back feature creates cannot be represented
+    /// in STEP.
+    OccurrenceRolledBackOmitted,
     /// An instance that shows its own bodies or nested placements was
     /// written as an occurrence of a product definition of its own.
     InstanceDefinitionSplit,
@@ -665,6 +668,7 @@ impl StepLossCode {
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
             Self::OccurrenceMetadataOmitted => "occurrence.metadata-omitted",
             Self::OccurrenceSuppressedOmitted => "occurrence.suppressed-omitted",
+            Self::OccurrenceRolledBackOmitted => "occurrence.rolled-back-omitted",
             Self::InstanceDefinitionSplit => "product.instance-definition-split",
             Self::InstancePathUnresolved => "product.instance-path-unresolved",
             Self::InstancePrototypeBodiesOmitted => "product.instance-prototype-bodies-omitted",
@@ -987,6 +991,7 @@ impl StepLossCode {
             | Self::BodyConflictingMappedPlacements
             | Self::AssemblyOccurrenceOmittedNoParentProduct
             | Self::OccurrenceSuppressedOmitted
+            | Self::OccurrenceRolledBackOmitted
             | Self::InstancePathUnresolved
             | Self::AssemblyJointOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::NoExportableSolids => LossTaxonomy::NoExportableSolids,
@@ -1231,6 +1236,7 @@ mod tests {
                 "occurrence.no-writable-product",
                 "occurrence.metadata-omitted",
                 "occurrence.suppressed-omitted",
+                "occurrence.rolled-back-omitted",
                 "product.instance-definition-split",
                 "product.instance-path-unresolved",
                 "product.instance-prototype-bodies-omitted",

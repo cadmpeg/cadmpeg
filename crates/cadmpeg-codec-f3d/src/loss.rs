@@ -502,7 +502,8 @@ pub(crate) enum F3dLossCode {
     /// An Extrude start or termination face recipe binds several faces, and
     /// the one face whose operands carry every persistent name is selected.
     FeatureExtrudeFaceRecipeEveryNameAssumed,
-    /// A face recipe binds no complete boundary, and the face that carries the
+    /// A face recipe binds no complete boundary, or that of a face that its
+    /// names or its operation contradict, and the face that carries the
     /// persistent names of its first prefix operand is selected.
     FeatureFaceRecipeOwnNameAssumed,
     /// The recipe of an Extrude termination names several faces equally, and the
@@ -642,9 +643,9 @@ pub(crate) enum F3dLossCode {
     /// A rectangular pattern of features with the Optimized Compute option is
     /// read as the Adjust method.
     FeaturePatternOptimizedComputeAssumed,
-    /// The record that a rectangular-pattern payload names as its
-    /// U-direction record is read as the record of an inactive direction one.
-    FeatureRectangularPatternDirectionOneRecordAssumed,
+    /// The only direction record of a rectangular pattern is read as the record
+    /// of direction two, although no pattern payload assigns it.
+    FeatureRectangularPatternDirectionTwoRecordAssumed,
     /// The auxiliary selection links of a 215- or 216-byte direction remain native.
     FeatureRectangularPatternDirectionLinksNative,
     /// Auxiliary circular-pattern axis links remain native.
@@ -709,6 +710,8 @@ pub(crate) enum F3dLossCode {
     SheetMetalRuleControlsNative,
     /// The bend radius and K factor of a version-0 sheet-metal rule, or the thickness of a rule of a version above 1, are read from the version-1 places.
     SheetMetalRuleValuesAssumed,
+    /// The gap of an inline rule tail, the bend-relief shape, the two-bend relief placement and shape, and the three-bend relief radius of a sheet-metal rule are read from assumed places.
+    SheetMetalRuleReliefAssumed,
     /// A version-3 sheet-metal settings record closes only with its mask before its optional references.
     SheetMetalSettingsMaskOrderAssumed,
     /// The optional slots, their record types and the mask of a sheet-metal settings record do not agree with the known slot roles.
@@ -820,8 +823,9 @@ pub(crate) enum F3dLossCode {
     /// The payload of a parameter companion holds a parameter with the null
     /// owner in the wide form, or a Position scope without ordered references.
     ParameterCompanionPayloadAssumed,
-    /// Annotated dimension frames follow a parameter and a Position scope
-    /// without ordered references after it.
+    /// Annotated dimension frames after a parameter, or before a parameter
+    /// owner without a scope, lie across a Position scope without ordered
+    /// references from that record.
     DimensionFrameIntervalAssumed,
     /// Edge operands of terminal group members have a Position scope without
     /// ordered references between their records.
@@ -2190,8 +2194,8 @@ impl F3dLossCode {
             Self::FeaturePatternOptimizedComputeAssumed => {
                 "feature.pattern-optimized-compute-assumed"
             }
-            Self::FeatureRectangularPatternDirectionOneRecordAssumed => {
-                "feature.rectangular-pattern-direction-one-record-assumed"
+            Self::FeatureRectangularPatternDirectionTwoRecordAssumed => {
+                "feature.rectangular-pattern-direction-two-record-assumed"
             }
             Self::FeatureCircularPatternAxisLinksNative => {
                 "feature.circular-pattern-axis-links-native"
@@ -2249,6 +2253,7 @@ impl F3dLossCode {
             Self::SheetThicknessUnruled => "feature.sheet-thickness-unruled",
             Self::SheetMetalRuleControlsNative => "feature.sheet-metal-rule-controls-native",
             Self::SheetMetalRuleValuesAssumed => "feature.sheet-metal-rule-values-assumed",
+            Self::SheetMetalRuleReliefAssumed => "feature.sheet-metal-rule-relief-assumed",
             Self::SheetMetalSettingsMaskOrderAssumed => {
                 "feature.sheet-metal-settings-mask-order-assumed"
             }
@@ -3020,6 +3025,7 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalRuleReliefAssumed
             | Self::SheetMetalSettingsMaskOrderAssumed
             | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
@@ -3300,7 +3306,7 @@ impl F3dLossCode {
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
-            | Self::FeatureRectangularPatternDirectionOneRecordAssumed
+            | Self::FeatureRectangularPatternDirectionTwoRecordAssumed
             | Self::FeatureCircularPatternAxisLinksNative
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
@@ -3841,6 +3847,7 @@ impl F3dLossCode {
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalRuleReliefAssumed
             | Self::SheetMetalSettingsMaskOrderAssumed
             | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
@@ -4031,7 +4038,7 @@ impl F3dLossCode {
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeaturePatternOptimizedComputeAssumed
-            | Self::FeatureRectangularPatternDirectionOneRecordAssumed
+            | Self::FeatureRectangularPatternDirectionTwoRecordAssumed
             | Self::FeatureCircularPatternAxisLinksNative
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
@@ -4978,7 +4985,7 @@ mod tests {
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
                 "feature.pattern-optimized-compute-assumed",
-                "feature.rectangular-pattern-direction-one-record-assumed",
+                "feature.rectangular-pattern-direction-two-record-assumed",
                 "feature.rectangular-pattern-direction-links-native",
                 "feature.circular-pattern-axis-links-native",
                 "feature.rectangular-pattern-construction-native",
@@ -5008,6 +5015,7 @@ mod tests {
                 "feature.sheet-thickness-unruled",
                 "feature.sheet-metal-rule-controls-native",
                 "feature.sheet-metal-rule-values-assumed",
+                "feature.sheet-metal-rule-relief-assumed",
                 "feature.sheet-metal-settings-mask-order-assumed",
                 "feature.sheet-metal-settings-slot-role-assumed",
                 "feature.sheet-metal-scope-scalar-not-thickness",

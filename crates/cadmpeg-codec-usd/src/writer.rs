@@ -649,6 +649,8 @@ struct Writer<'ir, 'spool> {
     /// Names of the prims that enclose the prim being written.
     stack: Vec<String>,
     occurrence_active: Vec<bool>,
+    /// Occurrences whose creating feature is after the rollback.
+    rolled_back_occurrences: BTreeSet<&'ir OccurrenceId>,
     ambiguous_occurrences: BTreeSet<OccurrenceId>,
     /// Occurrences written as a prim, whether or not their path is unique.
     written_occurrences: BTreeSet<OccurrenceId>,
@@ -914,6 +916,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             owned,
             stack: Vec::new(),
             occurrence_active: Vec::new(),
+            rolled_back_occurrences: ir.rolled_back_occurrences(),
             ambiguous_occurrences,
             written_occurrences: BTreeSet::new(),
             paths: BTreeMap::new(),
@@ -1589,6 +1592,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         // The root prim stands for the root definition, which nothing places.
         if definition
             .is_some_and(|prototype| prototype.active == Some(false) && !prototype.is_root())
+            || self.rolled_back_occurrences.contains(&occurrence.id)
         {
             effective.to_mut().suppressed = Some(true);
         }
@@ -1920,6 +1924,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             transform.affine_rows() != Transform::identity().affine_rows()
         }) || child.visible.is_some()
             || child.suppressed == Some(true)
+            || self.rolled_back_occurrences.contains(&child.id)
             || !child.overrides.is_empty();
         if placed || self.occurrence_binding(child).is_some() || !self.children(child).is_empty() {
             return None;
