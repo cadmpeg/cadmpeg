@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, DefiningRole, EntityDefinition, PlanarCurve, SketchSpace, SpatialCurve,
+    BoundedCurve, EntityDefinition, PlanarCurve, SketchSpace, SpatialCurve,
 };
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::portable::Portable;
@@ -195,7 +195,7 @@ impl Patcher<'_> {
                 index
                     .get(&role.of)
                     .map(|&i| &entities[i])
-                    .and_then(|entity| locus(entity.definition.solved_curve()?, &role.role))
+                    .and_then(|entity| entity.definition.solved_curve()?.role_point(&role.role))
                     .is_some_and(|at| near(at, position.get()))
             })
     }
@@ -240,40 +240,6 @@ fn near(left: Point2, right: Point2) -> bool {
         .into_iter()
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
     (left.u - right.u).abs() <= COINCIDENT * scale && (left.v - right.v).abs() <= COINCIDENT * scale
-}
-
-/// The point of `curve` that `role` names.
-fn locus(curve: &PlanarCurve, role: &DefiningRole) -> Option<Point2> {
-    match (curve, role) {
-        (PlanarCurve::Line { start, .. }, DefiningRole::Start) => Some(start.get()),
-        (PlanarCurve::Line { end, .. }, DefiningRole::End) => Some(end.get()),
-        (
-            PlanarCurve::Circle { center, .. }
-            | PlanarCurve::Arc { center, .. }
-            | PlanarCurve::Ellipse { center, .. },
-            DefiningRole::Center,
-        ) => Some(center.get()),
-        (
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            },
-            DefiningRole::Start | DefiningRole::End,
-        ) => {
-            let angle = match role {
-                DefiningRole::Start => start.get(),
-                _ => end.get(),
-            };
-            let center = center.get();
-            Some(Point2 {
-                u: center.u + radius.get() * angle.portable_cos(),
-                v: center.v + radius.get() * angle.portable_sin(),
-            })
-        }
-        _ => None,
-    }
 }
 
 /// The decoder's form of a planar curve the stored records hold.

@@ -87,6 +87,9 @@ pub(crate) enum SolidcraftLossCode {
     PendingChangeUnread,
     /// A split piece named a side that was read from its saved witness point.
     SplitSideInferred,
+    /// A look's opacity is outside the closed unit interval, so the look is
+    /// read as opaque.
+    LookOpacityUnread,
     /// The writer replaced an unsupported result or history prefix with STEP.
     WriterHistoryStepFallback,
     /// A fillet or chamfer is written with only the edges its members name,
@@ -151,6 +154,7 @@ impl SolidcraftLossCode {
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
         Self::SplitSideInferred,
+        Self::LookOpacityUnread,
         Self::WriterHistoryStepFallback,
         Self::WriterSelectionPartial,
         Self::WriterTextParameterOmitted,
@@ -201,6 +205,7 @@ impl SolidcraftLossCode {
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
             Self::SplitSideInferred => "history.split-side-inferred",
+            Self::LookOpacityUnread => "appearance.opacity-unread",
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
             Self::WriterSelectionPartial => "writer.selection-partial",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
@@ -257,6 +262,7 @@ impl SolidcraftLossCode {
             | Self::AssemblyOccurrenceUnplaced
             | Self::AssemblyLinksUndecoded
             | Self::PendingChangeUnread
+            | Self::LookOpacityUnread
             | Self::WriterHistoryStepFallback
             | Self::WriterSketchTextOmitted
             | Self::WriterPositionHistoryBaked
@@ -314,9 +320,9 @@ impl SolidcraftLossCode {
             Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::WriterSketchTextOmitted | Self::WriterSpreadsheetLayoutOmitted => {
-                LossTaxonomy::MetadataNotTransferred
-            }
+            Self::LookOpacityUnread
+            | Self::WriterSketchTextOmitted
+            | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
             Self::ModelCacheAbsent => LossTaxonomy::MissingGeometryStream,
@@ -402,6 +408,7 @@ mod tests {
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
                 "history.split-side-inferred",
+                "appearance.opacity-unread",
                 "writer.history-step-fallback",
                 "writer.selection-partial",
                 "writer.text-parameter-omitted",

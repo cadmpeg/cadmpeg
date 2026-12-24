@@ -23,6 +23,7 @@ pub mod distinct_keys;
 pub mod error;
 #[doc(hidden)]
 pub mod finite_json;
+pub mod graph;
 pub mod io;
 #[doc(hidden)]
 pub mod iter_wire;

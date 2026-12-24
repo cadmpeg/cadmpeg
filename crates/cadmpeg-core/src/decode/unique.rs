@@ -2,26 +2,35 @@
 //! One-table indexes that mark every repeated key.
 
 use std::collections::HashMap;
-use std::hash::Hash;
+use std::hash::{BuildHasher, Hash};
 
 /// Indexes `entries` by key, mapping a key that occurs more than once to `None`.
 ///
 /// A repeated key stays in the table as `None`, so a third occurrence cannot
-/// restore it and a caller can tell a repeated key from an absent one.
+/// restore it and a caller can tell a repeated key from an absent one. A
+/// repeat of an equal value counts too;
+/// [`insert_consistent`](crate::collections::insert_consistent) keeps the
+/// value while the repeats agree.
 pub fn unique_index<K: Eq + Hash, V>(
     entries: impl IntoIterator<Item = (K, V)>,
 ) -> HashMap<K, Option<V>> {
-    let mut table = HashMap::<K, Option<V>>::new();
-    for (key, value) in entries {
-        match table.get_mut(&key) {
-            Some(previous) => *previous = None,
-            None => {
-                // discarded-value: the key was absent before this insertion.
-                let _ = table.insert(key, Some(value));
-            }
-        }
-    }
+    let mut table = HashMap::new();
+    extend_unique(&mut table, entries);
     table
+}
+
+/// Adds `entries` to a table that [`unique_index`] describes, whose hasher
+/// the caller selects.
+pub fn extend_unique<K: Eq + Hash, V, S: BuildHasher>(
+    table: &mut HashMap<K, Option<V>, S>,
+    entries: impl IntoIterator<Item = (K, V)>,
+) {
+    for (key, value) in entries {
+        table
+            .entry(key)
+            .and_modify(|held| *held = None)
+            .or_insert(Some(value));
+    }
 }
 
 #[cfg(test)]

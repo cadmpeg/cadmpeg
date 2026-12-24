@@ -33,7 +33,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
 };
 use crate::records::topology::extrude_selection::{
-    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
