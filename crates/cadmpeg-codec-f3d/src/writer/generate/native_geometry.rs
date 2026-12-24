@@ -16,7 +16,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FiniteVector;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -228,6 +230,27 @@ fn native_procedural_surface_definition(
             )));
         }
     };
+    let directrix_interval = match procedural.definition() {
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+            extrusion.parameter_interval().map(FiniteVector::get)
+        }
+        ProceduralSurfaceDefinition::Revolution(revolution) => revolution
+            .parameter_interval()
+            .map(IncreasingParameterInterval::endpoints),
+        _ => None,
+    };
+    let carrier_interval = procedural
+        .directrix_carrier_interval()
+        .map(|interval| interval.map(FiniteReal::get));
+    if directrix_interval
+        .zip(carrier_interval)
+        .is_some_and(|(directrix, carrier)| directrix != carrier)
+    {
+        return Err(CodecError::NotImplemented(
+            "F3D swept surface records cannot encode a surface parameter that differs from the directrix parameter"
+                .into(),
+        ));
+    }
     match procedural.definition() {
         ProceduralSurfaceDefinition::Deformable(definition_payload) => {
             use cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData;

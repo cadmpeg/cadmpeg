@@ -1538,7 +1538,7 @@ fn prepare_write(
     ctx: &DecodeContext<'_>,
     schedule: Schedule,
 ) -> Result<WritePlan, CodecError> {
-    use cadmpeg_ir::codec::write::solved_form_pcurves::with_redrawn_pcurves;
+    use cadmpeg_ir::codec::write::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::topology::BodyKind;
@@ -1554,7 +1554,12 @@ fn prepare_write(
     } else {
         ir.tolerances.angular.get()
     };
-    let redrawn = with_redrawn_pcurves(EvaluationAdmission::Write(ctx), Cow::Borrowed(ir))?;
+    let (redrawn, undrawn) =
+        with_redrawn_pcurves(EvaluationAdmission::Write(ctx), Cow::Borrowed(ir))?;
+    losses.extend(
+        undrawn_message("Rhino", &undrawn)
+            .map(|message| RhinoLossCode::WriterRecordOmitted.note(message)),
+    );
     let ir = redrawn.as_ref();
     let geometry = &ir.geometry;
     let (breps, splits) = brep_scopes(ir, unjoined, schedule);

@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edge_ranges::{open_edge_ranges, vertex_positions};
+use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 use cadmpeg_ir::codec::write::subset_lowering::UnloweredSubset;
 use cadmpeg_ir::codec::write::{
     output_empty, partial_topology_omitted, record_invalid, MissingStateForm, NativeDisposition,
@@ -557,7 +558,7 @@ impl<'a> Reduction<'a> {
         self.write_point_edges_curveless();
         self.state_open_edge_ranges()?;
         self.write_attributes_in_their_native_form();
-        self.reduce_procedural_carriers();
+        self.reduce_procedural_carriers()?;
         self.open_shells_over_unwritable_carriers()?;
         self.drop_unwritable_pcurves();
         self.allocate_appearance_guids();
@@ -1187,15 +1188,16 @@ impl<'a> Reduction<'a> {
 
     /// A procedural carrier whose construction has no native encoding is
     /// written as the solved geometry its cache holds, and the construction is
-    /// dropped. Repeats until every remaining construction encodes, since a
-    /// reduced support changes how its dependents encode.
-    fn reduce_procedural_carriers(&mut self) {
+    /// dropped. The parameter-space curves on a reduced surface are redrawn in
+    /// the parameters of that geometry. Repeats until every remaining
+    /// construction encodes, since a reduced support changes how its dependents
+    /// encode.
+    fn reduce_procedural_carriers(&mut self) -> Result<(), CodecError> {
         loop {
             let reductions = procedural_reductions(&self.ir);
             if reductions.is_empty() {
-                return;
+                return Ok(());
             }
-            let geometry = &mut self.ir.to_mut().geometry;
             let mut surfaces = HashSet::new();
             let mut curves = HashSet::new();
             for reduction in &reductions {
@@ -1213,6 +1215,18 @@ impl<'a> Reduction<'a> {
                 .iter()
                 .map(|reduction| reduction.construction.as_str())
                 .collect::<HashSet<_>>();
+            let redrawn = redrawn_pcurves(
+                EvaluationAdmission::Write(self.ctx),
+                &self.ir,
+                |surface, _| surfaces.contains(surface.id.as_str()),
+            )?;
+            let ir = self.ir.to_mut();
+            let undrawn = redrawn.apply(ir);
+            self.losses.extend(
+                undrawn_message("F3D", &undrawn)
+                    .map(|message| F3dLossCode::WriterPcurveOmitted.note(message)),
+            );
+            let geometry = &mut ir.geometry;
             for surface in &mut geometry.surfaces {
                 if surfaces.contains(surface.id.as_str()) {
                     if let Some(solved) = surface.geometry.solved_cache().cloned() {

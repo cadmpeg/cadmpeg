@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{redrawn_pcurves, with_redrawn_pcurves};
+use super::{redrawn_pcurves, undrawn_message, with_redrawn_pcurves};
 use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission::Standard;
 use crate::eval::decode::{pcurve_uv, surface_point_solved};
 use crate::eval::model_surface_point_by_id;
 use crate::geometry::analytic::{CircleCurve, LineCurve};
+use crate::geometry::legacy_cache::{CacheContract, LegacyCache};
 use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use crate::geometry::pcurve::{CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
@@ -19,7 +20,7 @@ use crate::geometry::{
 use crate::ids::{CurveId, PcurveId, ProceduralSurfaceId};
 use crate::index::ModelIndex;
 use crate::math::{Point2, Point3, Vector3};
-use crate::topology::PcurveUse;
+use crate::topology::{AnchoredVertexUse, EdgeCarrier, PcurveUse};
 use crate::units::{FinitePoint3, FiniteVector, UnitVector3};
 use std::borrow::Cow;
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -105,9 +106,9 @@ fn swept_face(
 /// The largest distance between the curve on the construction and its redrawn
 /// image on the solved form, at equal parameters.
 fn largest_gap(ir: &CadIr) -> f64 {
-    let redrawn = redrawn_pcurves(Standard, ir, |_| true).expect("no resource limit");
-    let [redrawn] = redrawn.as_slice() else {
-        panic!("{} redrawn curves", redrawn.len());
+    let redrawn = redrawn_pcurves(Standard, ir, |_, _| true).expect("no resource limit");
+    let ([redrawn], []) = (redrawn.curves.as_slice(), redrawn.undrawn.as_slice()) else {
+        panic!("{redrawn:?}");
     };
     let index = ModelIndex::build(ir);
     let source = &ir.geometry.pcurves[0];
@@ -177,8 +178,11 @@ fn revolved_line(pcurve: PcurveGeometry, range: [f64; 2]) -> CadIr {
 #[test]
 fn a_ruling_between_the_knots_stays_a_line_at_its_angle() {
     let ir = revolved_line(line([0.0, PI / 8.0], [1.0, 0.0]), [0.0, 30.0]);
-    let redrawn = redrawn_pcurves(Standard, &ir, |_| true).expect("no resource limit");
-    assert!(matches!(redrawn[0].geometry, PcurveGeometry::Line(_)));
+    let redrawn = redrawn_pcurves(Standard, &ir, |_, _| true).expect("no resource limit");
+    assert!(matches!(
+        redrawn.curves[0].geometry,
+        PcurveGeometry::Line(_)
+    ));
     assert!(largest_gap(&ir) < 1.0e-12);
 }
 
@@ -288,13 +292,114 @@ fn a_solved_form_that_states_no_arc_keeps_its_curves() {
     };
     let fitted = NurbsCurve::new(2, knots, poles, false).expect("a fitted arc");
     let ir = extruded_arc(&fitted, angles);
-    let restated = with_redrawn_pcurves(Standard, Cow::Borrowed(&ir)).expect("no resource limit");
+    let (restated, undrawn) =
+        with_redrawn_pcurves(Standard, Cow::Borrowed(&ir)).expect("no resource limit");
     assert!(matches!(restated, Cow::Borrowed(_)));
+    assert!(undrawn.is_empty());
 }
 
 #[test]
 fn a_surface_that_is_written_as_its_construction_keeps_its_curves() {
     let ir = revolved_line(line([0.0, PI / 8.0], [1.0, 0.0]), [0.0, 30.0]);
-    let redrawn = redrawn_pcurves(Standard, &ir, |_| false).expect("no resource limit");
+    let redrawn = redrawn_pcurves(Standard, &ir, |_, _| false).expect("no resource limit");
     assert!(redrawn.is_empty());
+}
+
+#[test]
+fn bounds_beside_a_cache_contract_trim_and_keep_the_parameter() {
+    let profile = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        NurbsPoles3::Polynomial {
+            points: vec![origin(), Point3::new(RADIUS, 0.0, 0.0)],
+        },
+        false,
+    )
+    .expect("a profile");
+    let direction = Vector3::new(0.0, 0.0, 30.0);
+    let extrusion = |cache| {
+        let ir = swept_face(
+            SolvedCurveGeometry::Nurbs(profile.clone()),
+            ProceduralSurfaceDefinition::Extrusion(
+                ExtrusionSurfaceConstruction::try_new(
+                    directrix(),
+                    Some([0.0, 1.0]),
+                    direction,
+                    None,
+                    cache,
+                )
+                .expect("an extrusion"),
+            ),
+            Some([0.25, 0.75]),
+            NurbsSurface::extruded(&profile, direction, [0.0, 1.0]).expect("a plane"),
+            line([0.25, 0.0], [0.0, 1.0]),
+            [0.0, 1.0],
+        );
+        let surface = &ir.geometry.faces[0].surface;
+        let start =
+            model_surface_point_by_id(Standard, &ModelIndex::build(&ir), surface, 0.25, 0.0)
+                .expect("a point of the construction")
+                .get();
+        let redrawn = redrawn_pcurves(Standard, &ir, |_, _| true).expect("no resource limit");
+        (start, redrawn.curves.len())
+    };
+    let contract = CacheContract::Legacy {
+        cache: LegacyCache::try_new(0.0).expect("a tolerance"),
+    };
+    let trimmed = Point3::new(0.25 * RADIUS, 0.0, 0.0);
+    assert_eq!(extrusion(Some(contract)), (trimmed, 0));
+    assert_eq!(extrusion(None), (origin(), 1));
+}
+
+/// `ir` with the curve on its swept face as the image of a vertex of the loop, as
+/// a pole has it.
+fn at_a_pole(mut ir: CadIr) -> CadIr {
+    let model = &mut ir.geometry;
+    let coedge = model
+        .coedges
+        .iter_mut()
+        .find(|coedge| !coedge.pcurves.is_empty())
+        .expect("a curve on the face");
+    let pole = AnchoredVertexUse {
+        vertex: model.vertices[0].id.clone(),
+        after: coedge.id.clone(),
+        pcurves: std::mem::take(&mut coedge.pcurves),
+    };
+    let boundary = model
+        .loops
+        .iter_mut()
+        .find(|boundary| boundary.id == coedge.owner_loop)
+        .expect("a loop");
+    let ring = boundary.coedges().to_vec();
+    boundary.replace_ring(ring, vec![pole]).expect("a ring");
+    ir
+}
+
+#[test]
+fn a_curve_at_a_pole_is_redrawn() {
+    let ir = at_a_pole(revolved_line(line([30.0, 0.0], [0.0, 1.0]), [0.0, PI]));
+    assert!(largest_gap(&ir) < ON_CURVE);
+}
+
+#[test]
+fn a_curve_without_an_image_is_removed_with_its_uses() {
+    let on_an_edge = revolved_line(line([12.0, 0.0], [1.0, 0.1]), [0.0, 5.0]);
+    for mut ir in [on_an_edge.clone(), at_a_pole(on_an_edge)] {
+        ir.geometry.pcurves[0].metadata = PcurveMetadata::general(None, None, None);
+        for edge in &mut ir.geometry.edges {
+            edge.carrier = EdgeCarrier::unbounded(edge.curve().cloned());
+        }
+        let (restated, undrawn) =
+            with_redrawn_pcurves(Standard, Cow::Borrowed(&ir)).expect("no resource limit");
+        assert_eq!(undrawn, [ir.geometry.pcurves[0].id.clone()]);
+        let model = &restated.geometry;
+        assert!(model.pcurves.is_empty());
+        assert!(model.coedges.iter().all(|coedge| coedge.pcurves.is_empty()));
+        assert!(model
+            .loops
+            .iter()
+            .all(|boundary| boundary.vertex_pcurves().next().is_none()));
+        let message = undrawn_message("Test", &undrawn).expect("a message");
+        assert!(message.contains(undrawn[0].as_str()), "{message}");
+    }
 }

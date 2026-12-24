@@ -4329,23 +4329,6 @@ fn model_axis_revolution_jet(
     ))
 }
 
-/// Map a construction-space directrix parameter to the carrier curve and
-/// return the carrier derivative with respect to the construction parameter.
-///
-/// IGES line entities use a normalized surface interval while the neutral
-/// line carrier uses signed distance. Other curve carriers retain their native
-/// parameterization. A line used by more than one edge is only unambiguous
-/// when every retained edge range agrees, unless the construction stores its
-/// neutral carrier interval explicitly.
-fn record_u_interval(
-    record_bounds: Option<crate::geometry::RecordBounds>,
-) -> Option<[FiniteReal; 2]> {
-    let [Some(start), Some(end), _, _] = record_bounds?.finite_values() else {
-        return None;
-    };
-    Some([start, end])
-}
-
 /// The descent is bounded by [`PlacedCurve`](crate::geometry::PlacedCurve)
 /// construction; no arm follows an arena id.
 fn is_line_geometry(geometry: &SolvedCurveGeometry) -> bool {
@@ -4368,11 +4351,19 @@ struct ConstructionParameter {
 }
 
 /// The carrier parameter of a construction parameter and its derivative, or
-/// why there is no carrier parameter. A parameter that is not finite or lies
-/// outside its interval, an interval that is empty or reversed, and a line
-/// carrier whose edge ranges disagree have no value. A width or mapped
-/// parameter that overflows, and a derivative the mapping reads, leave the
-/// finite range; the evaluation reaches no coordinate there.
+/// why there is no carrier parameter.
+///
+/// IGES line entities use a normalized surface interval while the neutral
+/// line carrier uses signed distance. Other curve carriers retain their native
+/// parameterization. A line used by more than one edge is only unambiguous
+/// when every retained edge range agrees, unless the construction stores its
+/// neutral carrier interval explicitly.
+///
+/// A parameter that is not finite or lies outside its interval, an interval
+/// that is empty or reversed, and a line carrier whose edge ranges disagree
+/// have no value. A width or mapped parameter that overflows, and a derivative
+/// the mapping reads, leave the finite range; the evaluation reaches no
+/// coordinate there.
 fn construction_curve_parameter(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
@@ -4693,7 +4684,7 @@ pub(crate) fn procedural_surface_breaks(
     else {
         return Ok(breaks);
     };
-    let carrier_interval = record_u_interval(procedural.record_bounds());
+    let carrier_interval = procedural.directrix_carrier_interval();
     let identity = |parameter: f64| -> Result<Option<f64>, ResourceLimit> { Ok(Some(parameter)) };
     match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(construction) => {
@@ -6451,7 +6442,7 @@ fn model_surface_point_inner(
         .procedural_surface_construction(construction.as_str(), admission)
         .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
-    let carrier_interval = record_u_interval(procedural.record_bounds());
+    let carrier_interval = procedural.directrix_carrier_interval();
     match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => model_native_extrusion_point(
             admission,
@@ -8341,7 +8332,7 @@ fn model_surface_mapping_selected<'ir>(
     let procedural = selected_procedural_surface(admission, index, surface, selected)
         .map_err(EvaluationFailure::from)?;
     let carrier_interval =
-        procedural.and_then(|procedural| record_u_interval(procedural.record_bounds()));
+        procedural.and_then(crate::geometry::ProceduralSurface::directrix_carrier_interval);
     let direct = |base: SurfaceJet| SurfaceMapping {
         base,
         offset_distance: 0.0,
