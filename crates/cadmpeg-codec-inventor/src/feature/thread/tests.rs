@@ -67,6 +67,20 @@ fn thread_definition_inch_coarse_and_fine_convert_tpi() -> TestResult {
 }
 
 #[test]
+fn thread_definition_sizing_accepts_either_decimal_separator() -> TestResult {
+    for (nominal, designation, pitch) in
+        [("4.5", "M4.5x0.75", "0.75"), ("4,5", "M4,5x0,75", "0,75")]
+    {
+        let value = parsed(nominal, designation, "ANSI Metric M Profile", 0x10ea, pitch)?
+            .sizing()
+            .ok_or("missing metric sizing")?;
+        assert_eq!(value.diameter.get(), 4.5);
+        assert_eq!(value.pitch.get(), 0.75);
+    }
+    Ok(())
+}
+
+#[test]
 fn thread_definition_rejects_reversed_units_mismatches_and_unresolved_forms() -> TestResult {
     for (nominal, designation, standard, form, pitch) in [
         ("6", "M6x1", "ANSI Metric M Profile", 0x18f2, "1"),

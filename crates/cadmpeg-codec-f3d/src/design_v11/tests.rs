@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
@@ -510,7 +510,7 @@ fn a_feature_names_a_component_the_scope_reaches_through_an_occurrence() {
 }
 
 #[test]
-fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
+fn a_component_insert_in_a_spanned_component_keeps_none_with_one_loss() {
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     let scope = "f3d:xref/role-1/reference-0/occurrence-0/archive:product-definition#0";
     let owner = "f3d:xref/role-1/reference-0/occurrence-0/model:component#embedded";
@@ -520,12 +520,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
     let (mut ir, ids, owners) = component_document(
         scope,
         vec![member, definition(owner, Storage::Embedded, &[])],
-        &[
-            ("base", owner),
-            ("cut", owner),
-            ("insert", owner),
-            ("extrude", owner),
-        ],
+        &[("insert", owner), ("cut", owner), ("extrude", owner)],
     );
     ir.model
         .occurrences
@@ -534,7 +529,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
             ProductDefinitionId::mint(owner).unwrap(),
             None,
         ));
-    let records = ["Base Feature", "CutPaste", "Component Insert", "Extrude"]
+    let records = ["Component Insert", "CutPaste", "Extrude"]
         .into_iter()
         .enumerate()
         .map(|(index, kind)| {
@@ -549,7 +544,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         })
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
-    let unstated = super::unstated_components(&records, &[], &ir.model.product_definitions);
+    let unstated = super::unstated_components(&records);
     super::settle_components(
         &mut ir,
         &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
@@ -557,16 +552,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         &unstated,
         &mut losses,
     );
-    assert!(ir.design.features[..3]
-        .iter()
-        .all(|feature| feature.component.is_none()));
-    assert_eq!(
-        ir.design.features[3]
-            .component
-            .as_ref()
-            .map(ProductDefinitionId::as_str),
-        Some(owner)
-    );
+    assert_eq!(components(&ir), [None, Some(owner), Some(owner)]);
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
     };
@@ -575,125 +561,68 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
     );
     assert!(loss.message.contains(owner));
-    for key in ["base", "cut", "insert"] {
-        assert!(loss.message.contains(&format!("f3d:design:feature#{key}")));
-    }
+    assert!(loss.message.contains("f3d:design:feature#insert"));
+    assert!(!loss.message.contains("f3d:design:feature#cut"));
 }
 
+/// A Base Feature belongs to the component that its scope names, whether that
+/// component or another one holds its result body.
 #[test]
-fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
-    use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
-    use crate::records::feature::base_feature::{
-        DesignBaseFeatureConstruction, DesignBaseFeatureEntry,
-    };
+fn a_base_feature_names_its_owner_whatever_component_holds_its_body() {
+    use crate::records::feature::owner::DesignScopeOwner;
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let scope = "f3d:xref/role-1/reference-0/occurrence-0/archive:product-definition#0";
-    let owner = "f3d:xref/role-1/reference-0/occurrence-0/model:component#embedded";
-    let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#embedded").unwrap();
-    let mut member = file_definition(scope);
-    member.occurrences.push(occurrence.clone());
-    let (mut ir, ids, owners) = component_document(
-        scope,
-        vec![
-            member,
-            definition(owner, Storage::Embedded, &["f3d:brep:entity#1"]),
-        ],
-        &[
-            ("held", owner),
-            ("foreign", owner),
-            ("bodiless", owner),
-            ("insert", owner),
-        ],
-    );
-    ir.model
-        .occurrences
-        .push(cadmpeg_ir::products::Occurrence::new(
-            occurrence,
-            ProductDefinitionId::mint(owner).unwrap(),
-            None,
-        ));
-    let binding = |suffix: u64, body: &str| {
-        DesignBodyBinding::try_from(DesignBodyBindingWire {
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: false,
-            selector_ordinal: false,
-            consumers: Vec::new(),
-            id: format!("{STREAM}:design-body-binding#{}", suffix * 100),
-            stream: "FusionAssetName[Active]/Design1/BulkStream.dat".to_owned(),
-            pair_count: 1,
-            pair_ordinal: 0,
-            asm_body_key: 7,
-            asm_body_key_offset: suffix * 100,
-            entity_suffix: suffix,
-            entity_suffix_offset: suffix * 100 + 8,
-            blob_name: "BREP.body".to_owned(),
-            blob_name_offset: suffix * 100 + 20,
-            body: Some(BodyId::mint(body).unwrap()),
-        })
-        .unwrap()
-    };
-    let bindings = [
-        binding(20, "f3d:brep:entity#1"),
-        binding(21, "f3d:brep:entity#2"),
-    ];
-    let records = [
-        ("Base Feature", &[20][..]),
-        ("Base Feature", &[21]),
-        ("Base Feature", &[]),
-        ("Component Insert", &[]),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, (kind, suffixes))| {
-        let id = format!("{STREAM}:design-parameter-scope#{}", 100 + index);
-        ir.design.features[index].native_ref =
-            Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
-        let mut record = DesignParameterScope::empty(
-            &id,
-            DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
-            100 + u32::try_from(index).unwrap(),
+    const XREF: &str = "f3d:xref/role-1/reference-0/occurrence-0/";
+    let scope = format!("{XREF}archive:product-definition#0");
+    let [owner, other] = ["owner", "other"].map(|key| format!("{XREF}model:component#{key}"));
+    for holder in [&owner, &other] {
+        let held = |component: &String| -> &'static [&'static str] {
+            if component == holder {
+                &["f3d:brep:entity#1"]
+            } else {
+                &[]
+            }
+        };
+        let mut member = file_definition(&scope);
+        let occurrences = [&owner, &other].map(|component| {
+            let id = component.replace("component", "occurrence");
+            cadmpeg_ir::products::Occurrence::new(
+                cadmpeg_ir::ids::OccurrenceId::mint(id).unwrap(),
+                ProductDefinitionId::mint(component).unwrap(),
+                None,
+            )
+        });
+        member
+            .occurrences
+            .extend(occurrences.iter().map(|occurrence| occurrence.id.clone()));
+        let (mut ir, ids, _) = component_document(
+            &scope,
+            vec![
+                member,
+                definition(&owner, Storage::Embedded, held(&owner)),
+                definition(&other, Storage::Embedded, held(&other)),
+            ],
+            &[("base", &owner)],
         );
-        record.product_owner = Some(crate::records::feature::owner::DesignScopeOwner::Component(
-            ProductDefinitionId::mint(owner).unwrap(),
+        ir.model.occurrences.extend(occurrences);
+        let id = format!("{STREAM}:design-parameter-scope#100");
+        ir.design.features[0].native_ref =
+            Some(cadmpeg_ir::ids::Identity::new(id.clone()).unwrap());
+        let mut record = DesignParameterScope::empty(&id, DesignFeatureKind::BaseFeature, 100);
+        record.product_owner = Some(DesignScopeOwner::Component(
+            ProductDefinitionId::mint(&owner).unwrap(),
         ));
-        if let crate::records::feature::scope::DesignScopePayloadMut::BaseFeature(slot) =
-            record.payload_mut()
-        {
-            let entry = |value: u64| DesignBaseFeatureEntry {
-                value,
-                offset: 0,
-                field: [0; 6],
-            };
-            *slot = Some(DesignBaseFeatureConstruction::TimelineOwnedBodies {
-                parameter_bodies: suffixes.iter().map(|suffix| entry(suffix + 100)).collect(),
-                bodies: suffixes.iter().copied().map(entry).collect(),
-                owner_record: 9,
-                owner_reference_offset: 0,
-                copy_sources: Vec::new(),
-                owner_timeline_name: None,
-                moved_bodies: Vec::new(),
-            });
-        }
-        record
-    })
-    .collect::<Vec<_>>();
-    let unstated = super::unstated_components(&records, &bindings, &ir.model.product_definitions);
-    let mut losses = Vec::new();
-    super::settle_components(
-        &mut ir,
-        &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
-        &owners,
-        &unstated,
-        &mut losses,
-    );
-    assert_eq!(components(&ir), [Some(owner), None, None, None]);
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
-    };
-    assert!(!loss.message.contains("f3d:design:feature#held"));
-    for key in ["foreign", "bodiless", "insert"] {
-        assert!(loss.message.contains(&format!("f3d:design:feature#{key}")));
+        let stated = super::owning_definition(&ir.model.product_definitions, &[], &record);
+        let feature = ir.design.features[0].id.clone();
+        let mut losses = Vec::new();
+        super::settle_components(
+            &mut ir,
+            &[(ProductDefinitionId::mint(&scope).unwrap(), ids)],
+            &stated.map(|stated| (feature, stated)).into_iter().collect(),
+            &super::unstated_components(std::slice::from_ref(&record)),
+            &mut losses,
+        );
+        assert_eq!(components(&ir), [Some(owner.as_str())], "{holder}");
+        assert!(losses.is_empty(), "{losses:?}");
     }
 }
 

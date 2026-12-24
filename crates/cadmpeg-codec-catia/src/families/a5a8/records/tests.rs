@@ -11,6 +11,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::units::FiniteVector;
 
+use crate::families::object_frames::{object_stream_frames, ObjectFrame};
 use crate::test_support::test_a5a8::{
     a5_freeform_curve_stream, a5_freeform_curve_stream_with_count, a5_guide_curve_stream,
     a5_guide_curve_stream_with_count, a5_pcurve_stream, a5_pcurve_stream_with_count,
@@ -29,6 +30,14 @@ mod rolling_ball;
 mod spline_headers;
 mod surface_suffix;
 mod weight_program;
+
+fn object_stream_pcurves(bytes: &[u8]) -> Vec<super::A8Pcurve> {
+    super::object_stream_pcurves(bytes, object_stream_frames(bytes))
+}
+
+fn a8_freeform_curves(bytes: &[u8]) -> Vec<super::A8FreeformCurve> {
+    super::a8_freeform_curves(bytes, object_stream_frames(bytes))
+}
 
 fn parse_surface_tail(data: &[u8], at: usize, end: usize, owned: bool) -> Option<usize> {
     let owner = if owned {
@@ -163,15 +172,12 @@ fn selected_nested_a8_surface_frame_decodes_without_a_flat_rescan() {
             .expect("service decode")
     })
     .is_empty());
-    let header = crate::test_support::with_service_context(|_ctx| {
-        crate::families::a5a8::records::a8_surface_header_from_object_frame(
-            &bytes,
-            inner_start,
-            inner_end,
-            inner_object_id,
-        )
-        .expect("service decode")
-    });
+    let inner_frame = ObjectFrame::at(&bytes, inner_start).expect("the nested frame");
+    assert_eq!(
+        (inner_frame.end, inner_frame.object_id),
+        (inner_end, inner_object_id)
+    );
+    let header = super::a8_surface_header(&bytes, &inner_frame).expect("service decode");
     assert_eq!(
         (
             crate::test_support::with_service_context(|_ctx| header.u_count())
@@ -182,29 +188,13 @@ fn selected_nested_a8_surface_frame_decodes_without_a_flat_rescan() {
         (3, 3)
     );
     let surface = crate::test_support::with_service_context(|_ctx| {
-        crate::families::a5a8::records::a8_surface_from_object_frame(
-            &bytes,
-            inner_start,
-            inner_end,
-            inner_object_id,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-        .expect("service decode")
+        super::a8_surface(&bytes, &inner_frame, &mut crate::nurbs::LaneRefusals::new())
+            .expect("service decode")
     })
     .expect("selected nested surface");
     let surface = surface.geometry;
     assert_eq!(surface.poles().into_iter().nth(8).unwrap().x, 8.0);
-    assert!(crate::test_support::with_service_context(|_ctx| {
-        crate::families::a5a8::records::a8_surface_from_object_frame(
-            &bytes,
-            inner_start,
-            inner_end - 1,
-            inner_object_id,
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-        .expect("service decode")
-    })
-    .is_none());
+    assert_eq!(ObjectFrame::at(&bytes[..inner_end - 1], inner_start), None);
 }
 
 #[test]
@@ -308,10 +298,8 @@ fn a8_pool_refusal_gives_up_the_frame_at_its_image_offset() {
     use crate::wire::records::SourceExtent;
 
     let mut logical = a8_inline_tail_surface_stream();
-    let frame = super::a8_frames(&logical, 0x34)
-        .next()
-        .expect("one class-34 frame");
-    let pole_start = super::parse_a8_surface_header(&logical, frame)
+    let frame = ObjectFrame::at(&logical, 0).expect("one class-34 frame");
+    let pole_start = super::parse_a8_surface_header(&logical, &frame)
         .expect("a parsed lattice")
         .pole_start;
     logical[pole_start..pole_start + 8].copy_from_slice(&le_f64(f64::INFINITY));
@@ -338,7 +326,7 @@ fn a8_pool_refusal_gives_up_the_frame_at_its_image_offset() {
         "catia",
         "a8-nurbs-surface",
         u64::try_from(header_start).expect("an offset in range"),
-        &logical[frame.pos..frame.end],
+        &logical[frame.start..frame.end],
         [cadmpeg_core::decode::ArenaClass::Model],
     )
     .id()
@@ -594,19 +582,11 @@ fn an_a8_object_the_graph_keeps_states_its_refusal_as_a_note() {
     let mut bytes = a8_surface_stream_with_pcurve();
     let pole_start = 59;
     bytes[pole_start..pole_start + 8].copy_from_slice(&le_f64(f64::NAN));
-    let frame = super::a8_frames(&bytes, 0x34)
-        .next()
-        .expect("one class-34 frame");
+    let frame = ObjectFrame::at(&bytes, 0).expect("one class-34 frame");
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    assert!(super::a8_surface_from_object_frame(
-        &bytes,
-        frame.pos,
-        frame.end,
-        frame.object_id,
-        &mut refusal
-    )
-    .expect("service decode")
-    .is_none());
+    assert!(super::a8_surface(&bytes, &frame, &mut refusal)
+        .expect("service decode")
+        .is_none());
     let codes = refusal
         .take_notes()
         .into_iter()
@@ -620,7 +600,7 @@ fn an_a8_object_the_graph_keeps_states_its_refusal_as_a_note() {
 
 #[test]
 fn a8_pcurve_parser_reads_degree5_uv_jet() {
-    let pcurves = crate::families::a5a8::records::a8_pcurves(&a8_pcurve_stream());
+    let pcurves = object_stream_pcurves(&a8_pcurve_stream());
     assert_eq!(pcurves.len(), 1);
     assert_eq!(
         (pcurves[0].object_id, pcurves[0].support_id),
@@ -634,26 +614,26 @@ fn a8_pcurve_parser_reads_degree5_uv_jet() {
     assert_eq!(pcurves[0].mode, 0x01);
     let mut wrong_degree = a8_pcurve_stream();
     wrong_degree[15] = 17;
-    assert!(crate::families::a5a8::records::a8_pcurves(&wrong_degree).is_empty());
+    assert!(object_stream_pcurves(&wrong_degree).is_empty());
 
     let mut repeated_knot = a8_pcurve_stream();
     repeated_knot[28..36].copy_from_slice(&le_f64(0.0));
-    assert!(crate::families::a5a8::records::a8_pcurves(&repeated_knot).is_empty());
+    assert!(object_stream_pcurves(&repeated_knot).is_empty());
 
     let mut wrong_endpoint_multiplicity = a8_pcurve_stream();
     wrong_endpoint_multiplicity[36] = 21;
-    assert!(crate::families::a5a8::records::a8_pcurves(&wrong_endpoint_multiplicity).is_empty());
+    assert!(object_stream_pcurves(&wrong_endpoint_multiplicity).is_empty());
 
     let mut trailing_byte = a8_pcurve_stream();
     trailing_byte.push(0);
     let payload_len = u32::try_from(trailing_byte.len() - 11).unwrap();
     trailing_byte[3..7].copy_from_slice(&payload_len.to_le_bytes());
-    assert!(crate::families::a5a8::records::a8_pcurves(&trailing_byte).is_empty());
+    assert!(object_stream_pcurves(&trailing_byte).is_empty());
 }
 
 #[test]
 fn a8_pcurve_jet_exposes_a_bspline() {
-    let [jet] = crate::families::a5a8::records::a8_pcurves(&a8_pcurve_stream())
+    let [jet] = object_stream_pcurves(&a8_pcurve_stream())
         .try_into()
         .expect("one A8 pcurve jet");
     assert!(jet.bspline().is_some());
@@ -661,7 +641,7 @@ fn a8_pcurve_jet_exposes_a_bspline() {
 
 #[test]
 fn a8_pcurve_parser_accepts_frame_bounded_site_count() {
-    let pcurves = crate::families::a5a8::records::a8_pcurves(&a8_pcurve_stream_with_count(8193));
+    let pcurves = object_stream_pcurves(&a8_pcurve_stream_with_count(8193));
     assert_eq!(pcurves.len(), 1);
     assert_eq!(pcurves[0].knots().len(), 8193);
     assert_eq!(pcurves[0].points().len(), 8193);
@@ -671,20 +651,20 @@ fn a8_pcurve_parser_accepts_frame_bounded_site_count() {
 fn a8_pcurve_parser_accepts_finite_large_jet_values() {
     let mut bytes = a8_pcurve_stream();
     bytes[40..48].copy_from_slice(&le_f64(2e12));
-    let [pcurve] = crate::families::a5a8::records::a8_pcurves(&bytes)
+    let [pcurve] = object_stream_pcurves(&bytes)
         .try_into()
         .expect("one pcurve");
     assert_eq!(pcurve.points()[0][0], 2e12);
 
     bytes[40..48].copy_from_slice(&le_f64(f64::NAN));
-    assert!(crate::families::a5a8::records::a8_pcurves(&bytes).is_empty());
+    assert!(object_stream_pcurves(&bytes).is_empty());
 }
 
 #[test]
 fn a8_pcurve_parser_retains_mode_five_uv_jet() {
     let mut bytes = a8_pcurve_stream();
     bytes[39] = 0x05;
-    let pcurves = crate::families::a5a8::records::a8_pcurves(&bytes);
+    let pcurves = object_stream_pcurves(&bytes);
     assert_eq!(pcurves.len(), 1);
     assert_eq!(pcurves[0].mode, 0x05);
     assert_eq!(pcurves[0].points(), vec![[0.0, 0.0], [1.0, 1.0]]);
@@ -698,7 +678,7 @@ fn b5_pcurve_parser_reads_degree5_uv_jet() {
     b5.extend_from_slice(&0x5678u32.to_le_bytes());
     b5.extend_from_slice(payload);
 
-    let pcurves = crate::families::a5a8::records::object_stream_pcurves(&b5);
+    let pcurves = object_stream_pcurves(&b5);
 
     assert_eq!(pcurves.len(), 1);
     assert_eq!(
@@ -731,7 +711,7 @@ fn object_stream_pcurve_parser_accepts_each_object_frame_flag() {
         ]);
         stream.extend_from_slice(&0x5678u32.to_le_bytes());
         stream.extend_from_slice(payload);
-        let [pcurve] = crate::families::a5a8::records::object_stream_pcurves(&stream)
+        let [pcurve] = object_stream_pcurves(&stream)
             .try_into()
             .expect("one pcurve");
         assert_eq!(pcurve.object_id, 0x5678);
@@ -742,7 +722,7 @@ fn object_stream_pcurve_parser_accepts_each_object_frame_flag() {
     b7.extend_from_slice(&0x5679u32.to_le_bytes());
     b7.extend_from_slice(&[0x01, 0x00]);
     b7.extend_from_slice(payload);
-    let [pcurve] = crate::families::a5a8::records::object_stream_pcurves(&b7)
+    let [pcurve] = object_stream_pcurves(&b7)
         .try_into()
         .expect("one word-header pcurve");
     assert_eq!(pcurve.object_id, 0x5679);
@@ -751,14 +731,14 @@ fn object_stream_pcurve_parser_accepts_each_object_frame_flag() {
     b5_93.extend_from_slice(&[0xb5, 0x93, 0x20, u8::try_from(payload.len()).unwrap()]);
     b5_93.extend_from_slice(&0x567au32.to_le_bytes());
     b5_93.extend_from_slice(payload);
-    let [pcurve] = crate::families::a5a8::records::object_stream_pcurves(&b5_93)
+    let [pcurve] = object_stream_pcurves(&b5_93)
         .try_into()
         .expect("one flagged b5 pcurve");
     assert_eq!(pcurve.object_id, 0x567a);
 
     let mut malformed = a8;
     malformed[1] = 0x23;
-    assert!(crate::families::a5a8::records::object_stream_pcurves(&malformed).is_empty());
+    assert!(object_stream_pcurves(&malformed).is_empty());
 }
 
 #[test]
@@ -774,7 +754,7 @@ fn object_stream_pcurve_parser_walks_nested_b5_records_inside_a8() {
     let payload_len = u32::try_from(wrapper.len() - 11).unwrap();
     wrapper[3..7].copy_from_slice(&payload_len.to_le_bytes());
 
-    let [pcurve] = crate::families::a5a8::records::object_stream_pcurves(&wrapper)
+    let [pcurve] = object_stream_pcurves(&wrapper)
         .try_into()
         .expect("one nested pcurve");
     assert_eq!(pcurve.object_id, 0x9abc);
@@ -789,7 +769,7 @@ fn b5_pcurve_parser_accepts_split_24_bit_support_reference() {
     b5.extend_from_slice(&0x5678u32.to_le_bytes());
     b5.extend_from_slice(&payload);
 
-    let pcurves = crate::families::a5a8::records::object_stream_pcurves(&b5);
+    let pcurves = object_stream_pcurves(&b5);
 
     assert_eq!(pcurves.len(), 1);
     assert_eq!(pcurves[0].support_id, 0x0012_0034);
@@ -1426,7 +1406,10 @@ fn a8_surface_rejects_a_pole_grid_outside_its_declared_frame() {
     .expect("bounded malformed surface")
     .is_empty());
     assert_eq!(
-        super::a8_nested_b5_run_start(&bytes, 0, 11 + payload_len),
+        super::a8_child_run_start(
+            &bytes,
+            &ObjectFrame::at(&bytes, 0).expect("a surface frame")
+        ),
         None
     );
 }
@@ -1454,13 +1437,8 @@ fn a8_inline_pole_stream_decodes_one_surface() {
 fn a8_surface_header_reads_the_frame_object_id() {
     let bytes = a8_surface_stream();
     let object_id = cadmpeg_core::decode::View::u32_le_at(&bytes, 7).expect("fixture object id");
-    let header = crate::families::a5a8::records::a8_surface_header_from_object_frame(
-        &bytes,
-        0,
-        bytes.len(),
-        object_id,
-    )
-    .expect("complete surface header");
+    let frame = ObjectFrame::at(&bytes, 0).expect("a surface frame");
+    let header = super::a8_surface_header(&bytes, &frame).expect("complete surface header");
     assert_eq!(header.object_id, object_id);
 }
 

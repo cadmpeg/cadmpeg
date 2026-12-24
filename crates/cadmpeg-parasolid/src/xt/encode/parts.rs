@@ -32,6 +32,9 @@ use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 
+/// Largest deviation of a placement from the scaled rotation that a TRANSFORM
+/// states ([`Transform::scaled_rigid`]).
+const EPS_SCALED_ROTATION: f64 = 1.0e-9;
 /// The deepest occurrence path the structure states.
 const MAXIMUM_DEPTH: usize = 1024;
 
@@ -459,73 +462,36 @@ impl<'a> Planner<'a> {
 
     /// The TRANSFORM placement of one occurrence, or `None` for the identity.
     fn placement(&mut self, occurrence: &Occurrence) -> Option<Placement> {
-        let rows = occurrence.transform.as_ref().map_or_else(
-            || Transform::identity().affine_rows(),
-            |transform| transform.affine_rows(),
-        );
-        let linear: [f64; 9] = std::array::from_fn(|index| rows[index / 3][index % 3]);
-        let translation = [rows[0][3], rows[1][3], rows[2][3]];
-        if linear == IDENTITY_LINEAR && translation == [0.0; 3] {
-            return None;
-        }
-        let (rotation, uniform) = match rigid_factor(linear) {
-            Some(found) => found,
+        let transform = occurrence
+            .transform
+            .filter(|transform| *transform != Transform::identity())?;
+        let (rotation, scale) = match transform.scaled_rigid(EPS_SCALED_ROTATION) {
+            Some((rigid, scale)) => (linear(&rigid), scale.get()),
             None => {
                 self.assume(occurrence, OccurrenceAssumption::PlacementNotRigid);
-                (linear, 1.0)
+                (linear(&transform), 1.0)
             }
         };
+        let translation = transform.translation().get();
         Some(Placement {
             rotation,
-            translation,
-            scale: uniform,
+            translation: [translation.x, translation.y, translation.z],
+            scale,
         })
     }
 }
 
-/// The row-major identity linear part.
-const IDENTITY_LINEAR: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-
 /// The identity placement stated by a TRANSFORM record.
 const IDENTITY_PLACEMENT: Placement = Placement {
-    rotation: IDENTITY_LINEAR,
+    rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
     translation: [0.0; 3],
     scale: 1.0,
 };
 
-/// The proper rotation and positive uniform scale whose product is `linear`.
-fn rigid_factor(linear: [f64; 9]) -> Option<([f64; 9], f64)> {
-    let rigid = |matrix: [f64; 9]| {
-        Transform::affine(std::array::from_fn(|row| {
-            [
-                matrix[row * 3],
-                matrix[row * 3 + 1],
-                matrix[row * 3 + 2],
-                0.0,
-            ]
-        }))
-        .is_some_and(|transform| transform.is_proper_rigid())
-    };
-    if rigid(linear) {
-        return Some((linear, 1.0));
-    }
-    let row = |index: usize| {
-        [
-            linear[index * 3],
-            linear[index * 3 + 1],
-            linear[index * 3 + 2],
-        ]
-    };
-    let [first, second, third] = [row(0), row(1), row(2)];
-    let determinant = first[0] * (second[1] * third[2] - second[2] * third[1])
-        - first[1] * (second[0] * third[2] - second[2] * third[0])
-        + first[2] * (second[0] * third[1] - second[1] * third[0]);
-    if !(determinant.is_finite() && determinant > 0.0) {
-        return None;
-    }
-    let scale = determinant.cbrt();
-    let rotation = linear.map(|value| value / scale);
-    rigid(rotation).then_some((rotation, scale))
+/// The row-major linear part of a transform.
+fn linear(transform: &Transform) -> [f64; 9] {
+    let rows = transform.affine_rows();
+    std::array::from_fn(|index| rows[index / 3][index % 3])
 }
 
 #[cfg(test)]

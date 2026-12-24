@@ -12,7 +12,7 @@ use cadmpeg_ir::design::expr::{Expression, Node};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use super::super::expression::Operand;
+use crate::formula::expression::Operand;
 use crate::test_support::test_formula::{
     standard_catpart_with_alternative_formulas, standard_catpart_with_formula_chain,
     standard_catpart_with_formula_relation, standard_catpart_with_named_value,
@@ -1286,6 +1286,27 @@ fn the_outputs_of_a_formula_cycle_keep_their_stored_values() {
 }
 
 #[test]
+fn an_output_that_reads_a_formula_cycle_keeps_its_formula() {
+    let decoded = CatiaCodec
+        .decode(
+            &mut Cursor::new(standard_catpart_with_formula_chain(
+                FormulaChainCase::ReadCycle,
+            )),
+            &DecodeOptions::default(),
+        )
+        .expect("decode a reader of a formula cycle");
+
+    let [intermediate, last, reader] = decoded.ir().design.parameters.as_slice() else {
+        panic!("the two parameters of the cycle and their reader")
+    };
+    assert_eq!(text(intermediate), "3[mm]");
+    assert_eq!(text(last), "3[mm]");
+    assert_eq!(text(reader), "$0 + 1[mm]");
+    assert_eq!(inputs(reader), std::slice::from_ref(&intermediate.id));
+    assert_eq!(withheld_formulas(&decoded), Some(2));
+}
+
+#[test]
 fn decode_rejects_a_formula_exceeding_the_expression_depth_limit() {
     let boundary_expression = format!("{}#1_", "+".repeat(128));
     let boundary = CatiaCodec
@@ -1598,36 +1619,6 @@ fn a_mass_formula_uses_units_of_the_metre_and_the_kilogram() {
         ),
         Some(3)
     );
-}
-
-#[test]
-fn reference_tokens_counts_dropped_parameter_references() {
-    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-    use cadmpeg_ir::design::ids::ParameterId;
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-    use std::collections::HashMap;
-
-    let id = ParameterId::mint("catia:test:id#p1".to_owned()).expect("id");
-    let operand = Operand::Parameter(
-        ParameterRef {
-            target: RefTarget::Parameter(id),
-            through: None,
-        },
-        ValueKind::Quantity(Quantity::LENGTH),
-    );
-    let symbols = HashMap::from([("#1_", &operand)]);
-    let (_, dropped) = super::super::reference_tokens(
-        "#1_ + #1_",
-        &[(0, "#1_".to_owned()), (2, "#1_".to_owned())],
-        &symbols,
-    );
-    assert_eq!(dropped, 1);
-    let (_, dropped_oob) =
-        super::super::reference_tokens("#1_", &[(99, "#1_".to_owned())], &symbols);
-    assert_eq!(dropped_oob, 1);
-    let (_, dropped_ok) =
-        super::super::reference_tokens("#1_ + 1", &[(0, "#1_".to_owned())], &symbols);
-    assert_eq!(dropped_ok, 0);
 }
 
 #[test]

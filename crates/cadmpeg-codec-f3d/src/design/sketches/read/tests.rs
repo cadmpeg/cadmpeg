@@ -113,17 +113,7 @@ fn a_fixed_line_states_a_fixed_relation_of_its_entity() {
         })
         .collect::<Vec<_>>();
     assert_eq!(stated, [(entity.id(), Some(fixed.as_str()))]);
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::SketchFixedLineUnprojected.kind()));
-    let assumed = losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::SketchFixedLineAssumed.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(assumed.len(), 1, "{losses:?}");
-    assert!(assumed[0]
-        .message
-        .starts_with(&format!("1 planar sketch line(s) in {scope} store")));
+    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
@@ -132,9 +122,6 @@ fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
     let curves = [line(&scope, 10, 43, true)];
     let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
     assert!(sketches.constraints.is_empty());
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::SketchFixedLineAssumed.kind()));
     let unprojected = losses
         .iter()
         .filter(|loss| loss.code == F3dLossCode::SketchFixedLineUnprojected.kind())
@@ -184,17 +171,7 @@ fn a_fixed_circle_states_a_fixed_relation_of_its_entity() {
         })
         .collect::<Vec<_>>();
     assert_eq!(stated, [(entity.id(), Some(fixed.as_str()))]);
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::SketchFixedLineUnprojected.kind()));
-    let assumed = losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::SketchFixedArcAssumed.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(assumed.len(), 1, "{losses:?}");
-    assert!(assumed[0]
-        .message
-        .starts_with(&format!("1 circular sketch curve(s) in {scope} store")));
+    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
@@ -203,9 +180,6 @@ fn a_fixed_circle_without_a_planar_entity_keeps_its_unprojected_loss() {
     let curves = [circle(&scope, 10, 43, true)];
     let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
     assert!(sketches.constraints.is_empty());
-    assert!(losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::SketchFixedArcAssumed.kind()));
     let unprojected = losses
         .iter()
         .filter(|loss| loss.code == F3dLossCode::SketchFixedLineUnprojected.kind())

@@ -94,6 +94,18 @@ that identify the side of the travel.
 
 **Note.** A symmetric travel sweeps the same region in either sense, so it does not answer this question.
 
+## AX-01. Pull direction of a draft from a selected line
+
+**Question.** When `PullDirection` of a draft selects `AxisN` of a sketch or a straight `EdgeN`, which line does the draft use, and which way does the pull direction point along it?
+
+**Known.** Patterns, revolutions, grooves, and helices read the two selectors as [the specification](freecad_fcstd.md) states. The decoder reads the pull direction of a draft the same way and charges `fcstd/feature.axis-line-assumed` for it.
+
+**Need.** A saved document with two drafts of the same faces about the same neutral plane. One selects a sketch construction line that is not the first as `PullDirection`, the other a straight edge. The stored result shapes identify the line and the direction.
+
+**Conflict.** None.
+
+**Note.** `crates/cadmpeg-codec-freecad/src/design/dressup.rs` reads the pull direction.
+
 ## EX-01. Concurrent index and name constraint bindings
 
 **Question.** How do concurrent index and name paths select the expression of one constraint?
@@ -138,14 +150,6 @@ that identify the side of the travel.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
 
-## AR-01. Step of a polar array of 360 degrees
-
-**Question.** What is the angle between neighboring copies of a `Draft` polar array whose `Angle` is 360?
-
-**Known.** Below a full turn the step is `Angle` / (`NumberPolar` − 1). At 360 the decoder reads `NumberPolar` equal steps of 360 / `NumberPolar`, so that the last copy does not repeat the first. It states the pattern only where that reading gives the stored placement of each copy, and then emits `fcstd/feature.array-full-turn-assumed`. The other candidate is 360 / (`NumberPolar` − 1), which puts the last copy on the first. An array stored that way stays a list of placed copies and emits `fcstd/feature.array-layout-unstated`. No file known to the project stores such an array.
-
-**Need.** A saved polar array with an `Angle` of 360 and three or more copies.
-
 ## SM-01. Lengths, bend positions, and reliefs of a sheet-metal wall with no stored example
 
 **Question.** Which line do the `LengthSpec` values `Leg` and `Tangential` measure from, where do `BendType` `Thickness Outside` and `Offset` start the bend, and what outline does a cut `Round` relief have?
@@ -177,5 +181,27 @@ that identify the side of the travel.
 **Known.** The stored base walls have `Reverse` and `MidPlane` `false` and `BendSide` `Outside`. The stored folds have `angle` 90 and `Position` 3. The decoder does not read these settings as the result: it takes the extent, the sides, and the fixed side from the stored body.
 
 **Need.** Saved base walls and folds that differ in one of these settings.
+
+**Conflict.** None.
+
+## SM-04. Outlines, offsets, and angles of a sheet-metal corner relief with no stored example
+
+**Question.** What do the `ReliefSketch` values `Circle-Scaled`, `Square-Scaled`, `Weld`, `Weld-Scaled`, and `Sketch` cut, in which directions do `XOffset` and `YOffset` move the relief, and where is its centre at a corner other than a convex one of 90 degrees?
+
+**Known.** `ReliefSketch` stores the labels `Circle`, `Circle-Scaled`, `Square`, `Square-Scaled`, `Weld`, `Weld-Scaled`, and `Sketch`. Stored shapes establish `Circle` and `Square` at a convex corner of 90 degrees between two bends of 90 degrees, with `XOffset` and `YOffset` zero. `SizeRatio` is stored beside them; no stored example shows its effect.
+
+**Need.** Saved corner reliefs with each other label, with one nonzero offset, and at corners of other angles.
+
+**Conflict.** None.
+
+---
+
+## SM-05. Options of a sheet-metal flat pattern with no stored example
+
+**Question.** Which bend length do `KFactorStandard` `din` and a `MaterialSheet` give, and what does `GenerateBendCuts` cut?
+
+**Known.** Stored flat patterns have `KFactorStandard` `ansi`, `MaterialSheet` `_manual`, and `GenerateBendCuts` false. With these values the developed length of a bend is `a (r + KFactor t)`.
+
+**Need.** Saved flat patterns with each option set, with the folded shape beside the flat shape.
 
 **Conflict.** None.

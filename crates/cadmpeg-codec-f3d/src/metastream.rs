@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Fusion `MetaStream` segment framing.
 
-use cadmpeg_core::decode::{bounded_len, u64_from_index};
+use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
 
 use crate::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
@@ -45,19 +45,32 @@ pub(crate) struct PrimaryRecordFrame {
     pub(crate) end: usize,
 }
 
-/// Whether the indexed header that starts `header` selects type-table row
-/// `ordinal` through its three-digit class tag and stores `entity_id` as its
-/// u32 record index.
-pub(crate) fn indexed_header_selects(header: &[u8], ordinal: usize, entity_id: u64) -> bool {
-    let Some((tag, after_tag)) = lp_ascii_filtered_view(header, 0, 3..=3, u8::is_ascii_digit)
-    else {
-        return false;
-    };
-    tag.parse::<usize>()
-        .ok()
-        .and_then(|tag| tag.checked_sub(256))
-        == Some(ordinal)
-        && View::u32_le_at(header, after_tag).map(u64::from) == Some(entity_id)
+/// The class tag of the indexed header at `at`, where the header ends by `end`
+/// and repeats `entity_id` as its u32 or u64 record index.
+pub(crate) fn indexed_header_tag(
+    bytes: &[u8],
+    at: usize,
+    end: usize,
+    entity_id: u64,
+) -> Option<&str> {
+    let (tag, after_tag) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
+    let index = bytes.get(after_tag..end)?;
+    (View::u32_le_at(index, 0).map(u64::from) == Some(entity_id)
+        || View::u64_le_at(index, 0) == Some(entity_id))
+    .then_some(tag)
+}
+
+/// The type-table row that a three-digit class tag selects.
+fn tagged_row(tag: &str) -> Option<usize> {
+    tag.parse::<usize>().ok()?.checked_sub(256)
+}
+
+impl MetaStream {
+    /// The type-table row that `tag` selects, and its ordinal.
+    pub(crate) fn tagged_type(&self, tag: &str) -> Option<(usize, &SegmentTypeData)> {
+        let row = tagged_row(tag)?;
+        Some((row, self.types.get(row)?))
+    }
 }
 
 /// Resolve the primary index to nonempty, strictly ordered sibling-BulkStream
@@ -66,9 +79,18 @@ pub(crate) fn primary_record_frames(
     meta: &MetaStream,
     bulk_len: usize,
 ) -> Result<Vec<PrimaryRecordFrame>, CodecError> {
+    index_frames(meta, bulk_len).map(|(frames, _)| frames)
+}
+
+/// The primary record extents in stream order, and the place of each entity in
+/// them.
+fn index_frames(
+    meta: &MetaStream,
+    bulk_len: usize,
+) -> Result<(Vec<PrimaryRecordFrame>, HashMap<u64, usize>), CodecError> {
     let mut frames = Vec::new();
 
-    let mut primary_by_entity = std::collections::HashMap::new();
+    let mut primary_by_entity = HashMap::new();
 
     for (ordinal, record) in meta.records.iter().enumerate() {
         if primary_by_entity
@@ -105,7 +127,7 @@ pub(crate) fn primary_record_frames(
 
     let mut previous_secondary_offset = None;
 
-    let mut secondary_entities = std::collections::HashSet::new();
+    let mut secondary_entities = HashSet::new();
 
     for record in &meta.secondary_records {
         let secondary = usize::try_from(record.bulk_offset).map_err(|_| {
@@ -135,46 +157,93 @@ pub(crate) fn primary_record_frames(
         }
         frame.member_end = secondary;
     }
-    Ok(frames)
+    Ok((frames, primary_by_entity))
 }
 
-/// The primary record frames of the type `type_guid` of `module`, each with a
-/// header that selects that type. `name` names the record in errors.
-pub(crate) fn typed_record_frames(
-    bytes: &[u8],
-    meta: &MetaStream,
-    module: &str,
-    type_guid: &str,
-    name: std::fmt::Arguments<'_>,
-) -> Result<Vec<PrimaryRecordFrame>, CodecError> {
-    let mut typed_entities = std::collections::HashMap::new();
-    for (ordinal, design_type) in meta.types.iter().enumerate().filter(|(_, design_type)| {
-        design_type.module == module
-            && design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(type_guid)
-    }) {
-        for &entity in design_type.entities.values() {
-            typed_entities.insert(entity, ordinal);
-        }
+/// One primary record whose header selects a row of the type table.
+#[derive(Clone, Copy)]
+pub(crate) struct TypedRecord<'a> {
+    pub(crate) frame: PrimaryRecordFrame,
+    /// The class-member bytes, header included.
+    pub(crate) members: &'a [u8],
+    pub(crate) design_type: &'a SegmentTypeData,
+}
+
+/// The primary records of one stream pair, found by entity and by type. A
+/// record whose header does not read is absent; the prerequisite pass gives it
+/// up once.
+pub(crate) struct RecordIndex<'a> {
+    bytes: &'a [u8],
+    types: &'a [SegmentTypeData],
+    frames: Vec<PrimaryRecordFrame>,
+    by_entity: HashMap<u64, usize>,
+}
+
+impl<'a> RecordIndex<'a> {
+    pub(crate) fn new(bytes: &'a [u8], meta: &'a MetaStream) -> Result<Self, CodecError> {
+        let (frames, by_entity) = index_frames(meta, bytes.len())?;
+        Ok(Self {
+            bytes,
+            types: &meta.types,
+            frames,
+            by_entity,
+        })
     }
-    let mut frames = Vec::new();
-    for frame in primary_record_frames(meta, bytes.len())? {
-        let Some(&ordinal) = typed_entities.get(&frame.entity_id) else {
-            continue;
-        };
-        let header = bytes.get(frame.start..frame.member_end).ok_or_else(|| {
-            CodecError::malformed(format_args!("F3D {name} index is outside its BulkStream"))
-        })?;
-        if !indexed_header_selects(header, ordinal, frame.entity_id) {
-            return Err(CodecError::malformed(format_args!(
-                "F3D {name} header disagrees with its registered primary index"
-            )));
-        }
-        frames.push(frame);
+
+    /// Every primary record extent, in stream order.
+    pub(crate) fn frames(&self) -> &[PrimaryRecordFrame] {
+        &self.frames
     }
-    Ok(frames)
+
+    /// The record of `entity`, when its header selects the type-table row
+    /// `row`.
+    pub(crate) fn record(&self, entity: u64, row: usize) -> Option<TypedRecord<'a>> {
+        self.read(self.frames[*self.by_entity.get(&entity)?], row)
+    }
+
+    /// The records of the type `type_guid` of `module`, in stream order: the
+    /// header selects a row of that type, and the row registers the entity.
+    pub(crate) fn typed(&self, module: &str, type_guid: &str) -> Vec<TypedRecord<'a>> {
+        let rows = self
+            .types
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.module == module && row.type_guid.as_str().eq_ignore_ascii_case(type_guid)
+            })
+            .map(|(ordinal, _)| ordinal)
+            .collect::<Vec<_>>();
+        let registered = rows
+            .iter()
+            .flat_map(|&row| {
+                self.types[row]
+                    .entities
+                    .values()
+                    .map(move |&entity| (row, entity))
+            })
+            .collect::<HashSet<_>>();
+        if registered.is_empty() {
+            return Vec::new();
+        }
+        self.frames
+            .iter()
+            .filter_map(|frame| {
+                rows.iter()
+                    .filter(|&&row| registered.contains(&(row, frame.entity_id)))
+                    .find_map(|&row| self.read(*frame, row))
+            })
+            .collect()
+    }
+
+    fn read(&self, frame: PrimaryRecordFrame, row: usize) -> Option<TypedRecord<'a>> {
+        let members = self.bytes.get(frame.start..frame.member_end)?;
+        let tag = indexed_header_tag(members, 0, members.len(), frame.entity_id)?;
+        (tagged_row(tag) == Some(row)).then_some(TypedRecord {
+            frame,
+            members,
+            design_type: self.types.get(row)?,
+        })
+    }
 }
 
 fn take_counted_run(bytes: &[u8], at: &mut usize, stride: usize) -> Option<()> {
@@ -842,7 +911,7 @@ pub(crate) fn next_indexed_record_offset_with_index(
 
 #[cfg(test)]
 mod tests {
-    use super::{MetaStream, RecordIndexEntry};
+    use super::{MetaStream, RecordIndex, RecordIndexEntry};
     use crate::test_support::streams_fixture::design_metastream;
     use crate::test_support::{lp_ascii, lp_utf16};
 
@@ -1094,6 +1163,68 @@ mod tests {
                 bulk_offset: 5,
             }]
         );
+    }
+
+    const TYPE: &str = "11111111-2222-3333-4444-555555555555";
+
+    /// The records `first`, whose header holds `tag` and a u64 index, and 9 of
+    /// the first type row. The second row of the type registers `first` too.
+    fn two_records(first: u64, tag: &str) -> (Vec<u8>, MetaStream) {
+        let mut bytes = Vec::new();
+        lp_ascii(&mut bytes, tag);
+        bytes.extend_from_slice(&first.to_le_bytes());
+        let second = u64::try_from(bytes.len()).unwrap();
+        lp_ascii(&mut bytes, "256");
+        bytes.extend_from_slice(&9_u32.to_le_bytes());
+        let row =
+            |entities| crate::design::test_support::design_type(TYPE, None, 0, "Test", entities);
+        let record = |entity_id, bulk_offset| RecordIndexEntry {
+            entity_id,
+            bulk_offset,
+        };
+        let meta = MetaStream {
+            types: vec![row(vec![first, 9]), row(vec![first])],
+            records: vec![record(first, 0), record(9, second)],
+            secondary_records: Vec::new(),
+        };
+        (bytes, meta)
+    }
+
+    #[test]
+    fn an_unread_header_costs_its_own_record() {
+        for (tag, entities) in [("256", vec![7, 9]), ("300", vec![9]), ("bad", vec![9])] {
+            let (bytes, meta) = two_records(7, tag);
+            let index = RecordIndex::new(&bytes, &meta).unwrap();
+            let typed = index.typed("Test", &TYPE.to_ascii_uppercase());
+            let read = typed.iter().map(|record| record.frame.entity_id);
+            assert_eq!(read.collect::<Vec<_>>(), entities, "{tag}");
+            assert!(index.typed("Other", TYPE).is_empty());
+            assert_eq!(index.frames().len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_header_stores_its_entity_in_four_or_eight_bytes() {
+        let wide = u64::from(u32::MAX) + 9;
+        let (bytes, meta) = two_records(wide, "256");
+        let index = RecordIndex::new(&bytes, &meta).unwrap();
+        assert_eq!(index.record(wide, 0).unwrap().members.len(), 15);
+        assert_eq!(index.record(9, 0).unwrap().members.len(), 11);
+        assert!(index.record(8, 0).is_none());
+    }
+
+    #[test]
+    fn the_header_selects_the_row_of_an_entity_that_two_rows_register() {
+        for (tag, row) in [("256", 0), ("257", 1)] {
+            let (bytes, meta) = two_records(7, tag);
+            let index = RecordIndex::new(&bytes, &meta).unwrap();
+            assert!(index.record(7, row).is_some());
+            assert!(index.record(7, 1 - row).is_none());
+            assert!(std::ptr::eq(
+                index.typed("Test", TYPE)[0].design_type,
+                &raw const meta.types[row]
+            ));
+        }
     }
 
     #[test]

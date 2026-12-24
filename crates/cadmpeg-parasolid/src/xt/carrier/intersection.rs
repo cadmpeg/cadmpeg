@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find_iter;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
@@ -37,7 +37,6 @@ use support_uv_values::{SupportUvPacking, SupportUvValues};
 use chart_samples::{ChartPreamble, ChartSamples, SourceChartData, MISSING_PARAMETER};
 
 use crate::xmt::{NonNullXmt, XmtTarget};
-use crate::xt::framing::insert_unique;
 use crate::xt::framing::read_xmt_width as read_xmt;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::{limit_term_use, FixedLayout, RecordStarts};
@@ -864,6 +863,14 @@ fn construction_has_endpoint_terms(
             .all(|reference| reference.is_some_and(|target| terms.contains_key(&u32::from(target))))
 }
 
+/// The records whose XMT no other record carries, in XMT order.
+fn sole_records<T>(records: impl IntoIterator<Item = (u32, T)>) -> BTreeMap<u32, T> {
+    unique_index(records)
+        .into_iter()
+        .filter_map(|(xmt, record)| Some((xmt, record?)))
+        .collect()
+}
+
 fn blend_bound_records(stream: &[u8], starts: RecordStarts<'_>) -> BTreeMap<u32, u32> {
     let mut records = BTreeMap::new();
     for bound in blend_bounds_from(stream, starts) {
@@ -878,17 +885,19 @@ pub fn blend_bounds(stream: &[u8]) -> Vec<BlendBound> {
 }
 
 fn blend_bounds_from(stream: &[u8], starts: RecordStarts<'_>) -> Vec<BlendBound> {
-    let mut out = BTreeMap::new();
-    let mut duplicates = BTreeSet::new();
-
-    for (tag, node_end) in starts.tags(stream, 59) {
-        if let Some((bound, _)) =
-            blend_bound_at(stream, tag).filter(|(_, end)| node_end.is_none_or(|node| node == *end))
-        {
-            insert_unique(&mut out, &mut duplicates, bound.state.xmt(), bound);
-        }
-    }
-    out.into_values().collect()
+    sole_records(
+        starts
+            .tags(stream, 59)
+            .into_iter()
+            .filter_map(|(tag, node_end)| {
+                let (bound, end) = blend_bound_at(stream, tag)?;
+                node_end
+                    .is_none_or(|node| node == end)
+                    .then(|| (bound.state.xmt(), bound))
+            }),
+    )
+    .into_values()
+    .collect()
 }
 
 /// Decode the complete type-59 bridge record at `tag`, with its end offset.
@@ -1256,24 +1265,20 @@ fn term_records(
     layout: ChartPointLayout,
     starts: RecordStarts<'_>,
 ) -> BTreeMap<u32, TermWitness> {
-    let mut records = BTreeMap::new();
-    let mut duplicates = BTreeSet::new();
-
-    for term in term_use_records_from(stream, layout, starts) {
-        insert_unique(
-            &mut records,
-            &mut duplicates,
-            u32::from(term.xmt),
-            TermWitness {
-                point: Point3::from(term.data.point().get()),
-                branch: term
-                    .data
-                    .branch_point()
-                    .map(|branch| Point3::from(branch.get())),
-            },
-        );
-    }
-    records
+    sole_records(
+        term_use_records_from(stream, layout, starts)
+            .into_iter()
+            .map(|term| {
+                let witness = TermWitness {
+                    point: Point3::from(term.data.point().get()),
+                    branch: term
+                        .data
+                        .branch_point()
+                        .map(|branch| Point3::from(branch.get())),
+                };
+                (u32::from(term.xmt), witness)
+            }),
+    )
 }
 
 /// Retain complete physical LIMIT frames, including duplicate XMT identities.
@@ -1391,35 +1396,35 @@ pub fn support_uv_records(stream: &[u8]) -> Vec<SupportUvRecord> {
 }
 
 fn support_uv_records_from(stream: &[u8], starts: RecordStarts<'_>) -> Vec<SupportUvRecord> {
-    let mut out = BTreeMap::new();
-    let mut duplicates = BTreeSet::new();
-
+    let mut found = Vec::new();
     if let RecordStarts::Nodes { .. } = starts {
         for (tag, node_end) in starts.tags(stream, 204) {
             if let Some((record, _)) =
                 support_uv_record_at(stream, tag).filter(|(_, end)| node_end == Some(*end))
             {
-                insert_unique(&mut out, &mut duplicates, u32::from(record.xmt), record);
+                found.push(record);
             }
         }
     } else {
-        scan_support_uv_tags(stream, &mut out, &mut duplicates);
+        scan_support_uv_tags(stream, &mut found);
     }
-    append_inline_support_uv(stream, &mut out, &mut duplicates);
-    out.into_values().collect()
+    append_inline_support_uv(stream, &mut found);
+    sole_records(
+        found
+            .into_iter()
+            .map(|record| (u32::from(record.xmt), record)),
+    )
+    .into_values()
+    .collect()
 }
 
 /// Every complete direct or escaped support-UV array found by probing tags.
-fn scan_support_uv_tags(
-    stream: &[u8],
-    out: &mut BTreeMap<u32, SupportUvRecord>,
-    duplicates: &mut BTreeSet<u32>,
-) {
+fn scan_support_uv_tags(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
     let mut tag = 0usize;
     while tag.checked_add(2).is_some_and(|end| end <= stream.len()) {
         if stream.get(tag..tag + 2) == Some(&[0, 204]) {
             if let Some((record, end)) = support_uv_record_at(stream, tag) {
-                insert_unique(out, duplicates, u32::from(record.xmt), record);
+                found.push(record);
                 // A complete counted UV lane owns its scalar payload. Do not
                 // rescan payload bytes as nested support arrays.
                 tag = end;
@@ -1431,11 +1436,7 @@ fn scan_support_uv_tags(
 }
 
 /// Every descriptor-inline support-UV array, found by its `values` label.
-fn append_inline_support_uv(
-    stream: &[u8],
-    out: &mut BTreeMap<u32, SupportUvRecord>,
-    duplicates: &mut BTreeSet<u32>,
-) {
+fn append_inline_support_uv(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
     let mut label_start = 0;
     while label_start < stream.len() {
         let Some(relative) = find_iter(&stream[label_start..], b"values").next() else {
@@ -1447,7 +1448,7 @@ fn append_inline_support_uv(
             let pos = tail + INLINE_UV_TAIL.len();
             if let Some((record, end)) = uv_at(stream, pos, SupportUvFraming::DescriptorInline, pos)
             {
-                insert_unique(out, duplicates, u32::from(record.xmt), record);
+                found.push(record);
                 label_start = end;
                 continue;
             }

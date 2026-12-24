@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::ops::shared::JointMotion;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -38,27 +39,10 @@ impl ScopeJoint {
     }
 }
 
-/// The motion of a joint: its angle in radians and its offset in
-/// millimetres, on the second connector.
+/// The relation that a joint states between its connectors.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JointForm {
-    Fixed {
-        angle: FiniteReal,
-        offset: [FiniteReal; 3],
-        limits: Option<ScopeLimits>,
-    },
-    /// A rotation about the z axes of the connector frames.
-    Revolute { angle: FiniteReal },
-    /// A translation along the z axes of the connector frames.
-    Slider { offset: [FiniteReal; 3] },
-    /// A rotation about and a translation along the z axes of the
-    /// connector frames.
-    Cylindrical {
-        angle: FiniteReal,
-        offset: [FiniteReal; 3],
-    },
-    /// A rotation about the common origin of the connector frames.
-    Ball,
+    Motion(ScopeMotion),
     /// A coupling of two revolute joints: the turn of the second per turn of
     /// the first.
     Gears {
@@ -71,6 +55,29 @@ pub(crate) enum JointForm {
         ratio: FiniteReal,
         joints: [JointId; 2],
     },
+}
+
+/// The motion a joint leaves, and the displacement of its second connector.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ScopeMotion {
+    /// The kind of motion, about and along the axes of the stored connector
+    /// frames.
+    pub(crate) kind: JointMotion,
+    /// In radians.
+    pub(crate) angle: FiniteReal,
+    /// In millimetres.
+    pub(crate) offset: [FiniteReal; 3],
+    pub(crate) limits: Option<ScopeLimits>,
+}
+
+impl ScopeMotion {
+    /// No motion and no displacement.
+    pub(crate) const RIGID: Self = Self {
+        kind: JointMotion::Rigid,
+        angle: FiniteReal::ZERO,
+        offset: [FiniteReal::ZERO; 3],
+        limits: None,
+    };
 }
 
 /// The limits a scope's limit owners store, in order: radians, or
@@ -202,11 +209,7 @@ impl ScopeJoint {
         Self {
             id: JointId::mint(id).unwrap(),
             scope: scope.to_owned(),
-            form: JointForm::Fixed {
-                angle: FiniteReal::ZERO,
-                offset: [FiniteReal::ZERO; 3],
-                limits: None,
-            },
+            form: JointForm::Motion(ScopeMotion::RIGID),
             connectors: operands.map(|operand| Connector {
                 operand,
                 frame: Transform::identity(),
@@ -216,6 +219,15 @@ impl ScopeJoint {
             sense: None,
             refused: false,
         }
+    }
+
+    /// The motion of a joint that is no coupling.
+    #[track_caller]
+    pub(crate) fn motion(&self) -> &ScopeMotion {
+        let JointForm::Motion(motion) = &self.form else {
+            panic!("a motion: {:?}", self.form)
+        };
+        motion
     }
 }
 
@@ -231,15 +243,11 @@ pub(crate) fn first_by_scope(joints: &[ScopeJoint]) -> BTreeMap<&str, &ScopeJoin
 
 rewrite_native_record!(ScopeJoint, []; {id, scope, form, connectors, sense, refused});
 rewrite_native_enum!(JointForm, []; {
-    Fixed {angle, offset, limits},
-    Revolute {angle},
-    Slider {offset},
-    Cylindrical {angle, offset},
-    Ball,
+    Motion(motion),
     Gears {ratio, joints},
     RackPinion {ratio, joints},
 });
-rewrite_native_scalar!(ScopeLimits);
+rewrite_native_scalar!(ScopeMotion);
 rewrite_native_record!(Connector, []; {operand, frame, member_root, origin});
 rewrite_native_record!(Operand, []; {container, object, subelements});
 rewrite_native_enum!(OperandContainer, []; {

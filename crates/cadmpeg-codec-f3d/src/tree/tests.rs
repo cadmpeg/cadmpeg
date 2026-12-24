@@ -943,3 +943,45 @@ fn a_child_only_one_placement_holds_is_owned_once_with_a_loss() {
         ["f3d:model:occurrence#bolt", "f3d:model:occurrence#nut"]
     );
 }
+
+#[test]
+fn an_owner_world_ends_at_the_outer_frame_or_at_the_root() {
+    let definitions = [
+        root(&["f3d:model:occurrence#a"]),
+        component("f3d:model:component#a", &["f3d:model:occurrence#b"]),
+        component("f3d:model:component#b", &["f3d:model:occurrence#c"]),
+        component("f3d:model:component#c", &[]),
+    ];
+    let occurrences = [
+        occurrence("f3d:model:occurrence#a", "f3d:model:component#a", 1.0),
+        occurrence("f3d:model:occurrence#b", "f3d:model:component#b", 2.0),
+        occurrence("f3d:model:occurrence#c", "f3d:model:component#c", 4.0),
+    ];
+    let tree = super::InstanceTree::new(&definitions, &occurrences, &BTreeMap::new());
+    assert_eq!(tree.owners(2).collect::<Vec<_>>(), [1, 0]);
+    let world = |outer| tree.owner_world(&occurrences, 2, outer);
+    assert_eq!(world(None), Ok(translated(3.0)));
+    assert_eq!(world(Some(0)), Ok(translated(2.0)));
+    assert_eq!(world(Some(1)), Ok(Transform::identity()));
+    assert_eq!(
+        super::pose_below(translated(3.0), translated(7.0)),
+        Ok(translated(4.0))
+    );
+}
+
+#[test]
+fn owners_that_hold_each_other_have_no_owner_world() {
+    let definitions = [
+        component("f3d:model:component#a", &["f3d:model:occurrence#b"]),
+        component("f3d:model:component#b", &["f3d:model:occurrence#a"]),
+    ];
+    let occurrences = [
+        occurrence("f3d:model:occurrence#a", "f3d:model:component#a", 1.0),
+        occurrence("f3d:model:occurrence#b", "f3d:model:component#b", 2.0),
+    ];
+    let tree = super::InstanceTree::new(&definitions, &occurrences, &BTreeMap::new());
+    assert_eq!(
+        tree.owner_world(&occurrences, 0, None),
+        Err(super::OwnerPoseError::Cycle)
+    );
+}

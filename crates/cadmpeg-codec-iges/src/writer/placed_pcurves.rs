@@ -2,21 +2,18 @@
 //! Parameter curves that are circles, ellipses, or affine replicas of a
 //! line, conic or NURBS, stated exactly as NURBS curves in the plane z = 0.
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::TAU;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FiniteVector;
 
-/// The longest sweep of one rational quadratic arc.
-const ARC_SWEEP: f64 = FRAC_PI_2;
-
-/// The fraction by which a stated sweep may exceed a whole number of
-/// quarter turns and still be that number, so that a turn stated with
-/// rounding is one turn.
+/// The fraction by which a stated sweep may exceed one turn, so that a turn
+/// stated with rounding is one turn.
 const ONE_TURN_ALLOWANCE: f64 = 1.0e-9;
 
 /// `geometry` over `range`, mapped by `place`, as a NURBS curve in the plane
@@ -104,44 +101,16 @@ fn conic(
     [start, end]: [f64; 2],
     lift: &dyn Fn(Point2) -> Point3,
 ) -> Result<NurbsCurve, CodecError> {
-    let sweep = end - start;
-    let arcs = (1_u8..=4)
-        .map(f64::from)
-        .find(|arcs| sweep > 0.0 && sweep <= ARC_SWEEP * arcs * (1.0 + ONE_TURN_ALLOWANCE))
+    (end - start <= TAU * (1.0 + ONE_TURN_ALLOWANCE))
+        .then(|| RationalArc::circular([start, end], [start, end]))
+        .flatten()
         .ok_or_else(|| {
             CodecError::NotImplemented(format!(
                 "IGES pcurve {id} range [{start}, {end}] is not a turn or less"
             ))
-        })?;
-    let step = sweep / arcs;
-    let at = |angle: f64, distance: f64| {
-        let (sine, cosine) = angle.sin_cos();
-        lift(Point2::new(
-            center.u + distance * (cosine * along.u + sine * across.u),
-            center.v + distance * (cosine * along.v + sine * across.v),
-        ))
-    };
-    let shoulder = (step / 2.0).cos();
-    let mut points = vec![at(start, 1.0)];
-    let mut weights = vec![1.0];
-    let mut knots = vec![start; 3];
-    let mut from = start;
-    let mut remaining = arcs;
-    while remaining > 0.0 {
-        remaining -= 1.0;
-        let to = if remaining > 0.0 { from + step } else { end };
-        points.push(at(from + (to - from) / 2.0, 1.0 / shoulder));
-        weights.push(shoulder);
-        points.push(at(to, 1.0));
-        weights.push(1.0);
-        knots.extend(if remaining > 0.0 {
-            vec![to; 2]
-        } else {
-            vec![end; 3]
-        });
-        from = to;
-    }
-    NurbsCurve::from_lanes(2, knots, points, Some(weights), false)
+        })?
+        .pcurve(center, along, across)
+        .and_then(|pcurve| pcurve.lift(lift))
         .map_err(|error| CodecError::malformed(format_args!("pcurve {id}: {error}")))
 }
 

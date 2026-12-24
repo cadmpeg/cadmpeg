@@ -37,6 +37,14 @@ fn single_type_metadata(
     crate::metastream::parse(&bytes, "Design/MetaStream.dat").unwrap()
 }
 
+fn placement_records(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Vec<super::super::IndexedRecord> {
+    let index = crate::metastream::RecordIndex::new(bytes, meta).unwrap();
+    super::super::typed_occurrence_placement_records(&index)
+}
+
 #[test]
 fn three_property_control_one_identity_requires_the_complete_registered_form() {
     use crate::layout::legacy_attributed_external_placement_attributes as attributes;
@@ -59,7 +67,7 @@ fn three_property_control_one_identity_requires_the_complete_registered_form() {
         "256",
         10,
     );
-    let records = super::super::typed_occurrence_placement_records(&frame, &meta).unwrap();
+    let records = placement_records(&frame, &meta);
     let placements = super::super::occurrence_placements(&frame, &records, None);
     assert_eq!(placements.len(), 1);
     assert_eq!(placements[0].link_names, [role]);
@@ -80,11 +88,7 @@ fn three_property_control_one_identity_requires_the_complete_registered_form() {
         "256",
         10,
     );
-    assert!(
-        super::super::typed_occurrence_placement_records(&frame, &wrong)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(placement_records(&frame, &wrong).is_empty());
     let document = super::document_with_placement(role, frame);
     let result = crate::test_support::native_fixture::decode_full(&document);
     let mut reference =
@@ -106,7 +110,7 @@ fn three_property_control_one_identity_requires_the_complete_registered_form() {
 }
 
 #[test]
-fn control_one_requires_the_three_property_envelope() {
+fn control_one_requires_a_property() {
     use crate::layout::legacy_attributed_external_placement_attributes as attributes;
     use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
     use crate::layout::legacy_attributed_external_placement_members as members;
@@ -138,6 +142,56 @@ fn control_one_requires_the_three_property_envelope() {
 }
 
 #[test]
+fn an_attributed_placement_admits_either_value_of_each_gate() {
+    use crate::layout::legacy_attributed_external_placement_attributes as attributes;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    for local in [None, Some(crate::xref::IDENTITY_ROWS)] {
+        for (parent, own) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let mut frame =
+                crate::test_support::legacy_attributed_external_placement(role, true, local);
+            frame[prefix::LEN + attributes::PARENT_VALUE] = parent;
+            frame[prefix::LEN + attributes::SELF_VALUE] = own;
+            assert_exact_placement(frame, local, role);
+        }
+    }
+}
+
+#[test]
+fn an_attributed_placement_reads_any_property_block() {
+    use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
+    use crate::layout::legacy_attributed_external_placement_members as members;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let mut properties = vec![1];
+    properties.extend(2_u32.to_le_bytes());
+    crate::test_support::lp_ascii(&mut properties, "SelfGated");
+    crate::test_support::lp_ascii(&mut properties, "IntrinsicMetaTypebool");
+    properties.push(1);
+    crate::test_support::lp_ascii(&mut properties, "pt_tag");
+    crate::test_support::lp_ascii(&mut properties, "IntrinsicMetaTypeuint64");
+    properties.extend(9_u64.to_le_bytes());
+    for (local, control) in [
+        (None, 0_u16),
+        (None, 1),
+        (Some(crate::xref::IDENTITY_ROWS), 0),
+        (Some(crate::xref::IDENTITY_ROWS), 1),
+    ] {
+        let mut frame =
+            crate::test_support::legacy_attributed_external_placement(role, false, local);
+        frame[prefix::LEN + empty::LEN + members::CONTROL..][..2]
+            .copy_from_slice(&control.to_le_bytes());
+        frame.splice(
+            prefix::LEN..prefix::LEN + empty::LEN,
+            properties.iter().copied(),
+        );
+        assert_exact_placement(frame, local, role);
+    }
+}
+
+#[test]
 fn fixture_placement_frames_require_registered_component_types() {
     #[derive(serde::Deserialize)]
     struct Case {
@@ -165,7 +219,7 @@ fn fixture_placement_frames_require_registered_component_types() {
             case.entity,
         );
         let bytes = case.source_hex.as_ref();
-        let records = super::super::typed_occurrence_placement_records(bytes, &meta).unwrap();
+        let records = placement_records(bytes, &meta);
         let placements = super::super::occurrence_placements(bytes, &records, None);
         let Some(role) = case.role else {
             assert!(records.is_empty(), "{}", case.label);
@@ -201,7 +255,7 @@ fn placement_metadata_boundaries_ignore_header_bytes_in_a_rigid_transform() {
         "380",
         10,
     );
-    let records = super::super::typed_occurrence_placement_records(&bytes, &meta).unwrap();
+    let records = placement_records(&bytes, &meta);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].end, bytes.len());
     let placements = super::super::occurrence_placements(&bytes, &records, None);
@@ -227,7 +281,7 @@ fn nested_headers_do_not_create_additional_placement_records() {
             entity_id: 10,
             bulk_offset: u64::try_from(boundary).unwrap(),
         });
-    let records = super::super::typed_occurrence_placement_records(&bytes, &meta).unwrap();
+    let records = placement_records(&bytes, &meta);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].end, boundary);
     assert_eq!(
@@ -235,7 +289,38 @@ fn nested_headers_do_not_create_additional_placement_records() {
         1
     );
     bytes[4..7].copy_from_slice(b"381");
-    assert!(super::super::typed_occurrence_placement_records(&bytes, &meta).is_err());
+    assert!(placement_records(&bytes, &meta).is_empty());
+}
+
+#[test]
+fn an_unread_placement_header_keeps_the_other_placements() {
+    let roles = [
+        "cccccccc-dddd-eeee-ffff-000000000000",
+        "cccccccc-dddd-eeee-ffff-000000000001",
+    ];
+    let mut bytes = crate::test_support::legacy_occurrence_record(roles[0], 10, None);
+    let second = bytes.len();
+    bytes.extend(crate::test_support::legacy_occurrence_record(
+        roles[1], 11, None,
+    ));
+    bytes[4..7].copy_from_slice(b"381");
+    let mut meta = single_type_metadata(
+        super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+        2,
+        "Component",
+        "380",
+        10,
+    );
+    meta.types[380 - 256].entities =
+        crate::records::identity::ReferenceRun::unlocated(vec![10, 11]);
+    meta.records.push(crate::metastream::RecordIndexEntry {
+        entity_id: 11,
+        bulk_offset: u64::try_from(second).unwrap(),
+    });
+    let records = placement_records(&bytes, &meta);
+    let placements = super::super::occurrence_placements(&bytes, &records, None);
+    assert_eq!(placements.len(), 1);
+    assert_eq!(placements[0].link_names, [roles[1]]);
 }
 
 #[test]
@@ -259,7 +344,7 @@ fn inconsistent_legacy_target_fields_retain_the_role_as_a_placement_failure() {
     for field in [1, 10, 23] {
         let mut bytes = original.clone();
         bytes[positions[1] + field] += 1;
-        let records = super::super::typed_occurrence_placement_records(&bytes, &meta).unwrap();
+        let records = placement_records(&bytes, &meta);
         let (placements, failures) =
             super::super::occurrence_placements_with_failures(&bytes, &records, None, None, None)
                 .unwrap();
@@ -577,5 +662,35 @@ fn leading_source_placement_admits_control_one_with_a_local_matrix() {
         let frame = leading_source_frame(role, true, source, local, control);
         assert_eq!(frame.len(), length);
         assert_exact_placement(frame, local, role);
+    }
+}
+
+/// The control word states the grounding in each attributed form, and the
+/// ordinal after it numbers the occurrence.
+#[test]
+fn attributed_placements_state_grounding_and_ordinal() {
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let identity = super::super::IDENTITY_ROWS;
+    let mut frames = Vec::new();
+    for properties in [false, true] {
+        for local in [None, Some(identity)] {
+            frames.push((
+                crate::test_support::legacy_attributed_external_placement(role, properties, local),
+                false,
+            ));
+            for source in [None, Some(identity)] {
+                for control in [0_u16, 1] {
+                    frames.push((
+                        leading_source_frame(role, properties, source, local, control),
+                        control == 1,
+                    ));
+                }
+            }
+        }
+    }
+    for (frame, grounded) in frames {
+        let details = super::super::legacy_external_placement_details(&frame).unwrap();
+        assert_eq!(details.grounded_to_parent, Some(grounded));
+        assert_eq!(details.ordinal, 2);
     }
 }
