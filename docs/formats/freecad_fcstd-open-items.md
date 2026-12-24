@@ -63,7 +63,7 @@ independently.
 
 **Need.** Saved objects (such as arrayed or patterned shapes) whose `ShapeAppearance` length is smaller or larger than the mapped face count, compared against the rendered per-face colors after reopen.
 
-## AP-01. Image fields of a stored material
+## AP-4798. Image fields of a stored material
 
 **Question.** Which texture do the image and the image path of a material state, and how does it lie on a face?
 
@@ -73,7 +73,7 @@ independently.
 
 **Note.** A nonempty image field remains native and emits `fcstd/appearance.material-image-not-transferred`.
 
-## AP-02. Line patterns and size units
+## AP-4798A. Line patterns and size units
 
 **Question.** Which line pattern does each `DrawStyle` value state, and in which unit are `LineWidth` and `PointSize`?
 
@@ -83,7 +83,7 @@ independently.
 
 **Note.** A nonzero `DrawStyle` remains native and emits `fcstd/appearance.line-style-not-transferred`.
 
-## AP-03. Overrides of single elements of a link
+## AP-4798B. Overrides of single elements of a link
 
 **Question.** Which elements do `OverrideMaterialList`, `MaterialList`, and `OverrideColorList` of a link's view provider address?
 
@@ -93,7 +93,7 @@ independently.
 
 **Note.** A true entry of `OverrideMaterialList` and a stored `OverrideColorList` remain native and emit `fcstd/appearance.link-override-not-transferred`.
 
-## AP-04. `DisplayModeBody` values
+## AP-4798C. `DisplayModeBody` values
 
 **Question.** Which shape does a Body show for each `DisplayModeBody` value, and which materials do its faces take when its shape differs from that of its `Tip`?
 
@@ -103,7 +103,7 @@ independently.
 
 **Note.** The decoder applies the `Tip`'s list only for the value 0 and equal faces, and charges `fcstd/appearance.tip-face-colors-assumed`.
 
-## AP-05. Values of a physical material
+## AP-4798D. Values of a physical material
 
 **Question.** Where does a document store the density and the other values of the material of an object?
 
