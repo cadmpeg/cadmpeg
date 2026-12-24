@@ -25,7 +25,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::features::{feature_id, part_functions, Kind, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, curve_path, edge_selection, has_counted_name, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -87,17 +87,62 @@ struct Trace {
     stated: bool,
 }
 
+/// Positions of listed features and earlier intersection curves for trace
+/// curve lookup without scanning `listed` per operand.
+struct ListedCurves {
+    positions: BTreeMap<u32, usize>,
+    intersections: BTreeMap<u32, usize>,
+}
+
+impl ListedCurves {
+    fn from_listed(listed: &[Listed]) -> Self {
+        let mut positions = BTreeMap::new();
+        let mut intersections = BTreeMap::new();
+        for (index, entry) in listed.iter().enumerate() {
+            positions.insert(entry.object, index);
+            if matches!(&entry.kind, Kind::Construction(Some(name)) if name == INTERSECTION_FUNCTION)
+            {
+                intersections.insert(entry.object, index);
+            }
+        }
+        Self {
+            positions,
+            intersections,
+        }
+    }
+
+    fn is_earlier_intersection(&self, owner: u32, curve: u32) -> bool {
+        let Some(&owner_pos) = self.positions.get(&owner) else {
+            return false;
+        };
+        self.intersections
+            .get(&curve)
+            .is_some_and(|&curve_pos| curve_pos < owner_pos)
+    }
+}
+
+fn curve_losses(owner: &FeatureId, what: &str, message: String, stated: bool) -> Vec<LossNote> {
+    let mut losses = vec![SolidEdgeLossCode::FeatureSweepCurvePathAssumed.note(message)];
+    if !stated {
+        losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+            "the {what} of {owner}: a record of the edge object does not read"
+        )));
+    }
+    losses
+}
+
 /// The trace curve `id` of the sweep `owner`: a stated sketch, or edges of an
 /// earlier intersection curve (§5.3).
 fn trace(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    listed: &[Listed],
+    curves: &ListedCurves,
     ir: &CadIr,
-    owner: &FeatureId,
+    owner_object: u32,
     id: u32,
     what: &str,
 ) -> Result<Trace, String> {
+    let owner = &feature_id(owner_object);
     let proxy = cluster
         .object(id)
         .filter(|object| types.class_name(object.form, object.flags) == Some(PROXY_CLASS));
@@ -120,20 +165,13 @@ fn trace(
             if matches!(selection.picks, Picks::Unread) {
                 return Err(format!("the {what} proxy stores no readable edge"));
             }
-            let mut losses = vec![
-                SolidEdgeLossCode::FeatureSweepCurvePathAssumed.note(format!(
-                    "the {what} of {owner} is read as the stored edges of topology proxy {id:#x} \
+            let message = format!(
+                "the {what} of {owner} is read as the stored edges of topology proxy {id:#x} \
                  without a link to its creating feature"
-                )),
-            ];
-            if !stated {
-                losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
-                    "the {what} of {owner}: a record of the edge object does not read"
-                )));
-            }
+            );
             return Ok(Trace {
                 selection,
-                losses,
+                losses: curve_losses(owner, what, message, stated),
                 stated,
             });
         }
@@ -141,37 +179,20 @@ fn trace(
             "the {what} proxy does not name the feature of its edges"
         ));
     };
-    let made = listed
-        .iter()
-        .take_while(|entry| feature_id(entry.object) != *owner)
-        .any(|entry| {
-            entry.object == curve
-                && matches!(
-                    &entry.kind,
-                    Kind::Construction(Some(name)) if name == INTERSECTION_FUNCTION
-                )
-        });
-    if !made {
+    if !curves.is_earlier_intersection(owner_object, curve) {
         return Err(format!(
             "the {what} proxy names feature object {curve:#x}, which is not an earlier \
              intersection curve"
         ));
     }
     let (selection, stated) = curve_path(&proxy, &feature_id(curve))?;
-    let mut losses = vec![
-        SolidEdgeLossCode::FeatureSweepCurvePathAssumed.note(format!(
-            "the {what} of {owner} is read as the stored edges of the curve of feature object \
+    let message = format!(
+        "the {what} of {owner} is read as the stored edges of the curve of feature object \
          {curve:#x}"
-        )),
-    ];
-    if !stated {
-        losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
-            "the {what} of {owner}: a record of the edge object does not read"
-        )));
-    }
+    );
     Ok(Trace {
         selection,
-        losses,
+        losses: curve_losses(owner, what, message, stated),
         stated,
     })
 }
@@ -180,7 +201,7 @@ fn trace(
 fn sweep(
     cluster: &Cluster<'_>,
     types: &TypeTable,
-    listed: &[Listed],
+    curves: &ListedCurves,
     ir: &CadIr,
     object: &Object<'_>,
     end: usize,
@@ -193,7 +214,7 @@ fn sweep(
         .traces
         .split_first()
         .ok_or_else(|| "the sweep stores no path profile".to_owned())?;
-    let path = trace(cluster, types, listed, ir, owner, *path, "path")?;
+    let path = trace(cluster, types, curves, ir, object.id, *path, "path")?;
     let mut incomplete = !path.stated;
     let mut dropped = path.losses;
     let (section, further) = lists
@@ -203,7 +224,7 @@ fn sweep(
     let section = profiles_selection(ir, cluster, types, owner, &[*section], false, "section")?;
     let mut guide_curves = Vec::new();
     for guide in guides {
-        let guide = trace(cluster, types, listed, ir, owner, *guide, "guide")?;
+        let guide = trace(cluster, types, curves, ir, object.id, *guide, "guide")?;
         incomplete |= !guide.stated;
         dropped.extend(guide.losses);
         guide_curves.push(SweepGuide {
@@ -222,7 +243,10 @@ fn sweep(
         Ok(value) => value,
         Err(reason) => {
             incomplete = true;
-            dropped.push(SolidEdgeLossCode::FeatureSweepScaleUnread.note(reason));
+            dropped.push(
+                SolidEdgeLossCode::FeatureSweepScaleUnread
+                    .note(format!("feature object {:#x}: {reason}", object.id)),
+            );
             None
         }
     };
@@ -264,14 +288,19 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let feature_indices = feature_indices(&ir.design.features);
+    let curves = ListedCurves::from_listed(listed);
     for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
         matches!(function, SWEEP_FUNCTION | SWEEP_CUTOUT_FUNCTION)
     }) {
         let id = feature_id(object_id);
         let cut = function == SWEEP_CUTOUT_FUNCTION;
-        match sweep(cluster, types, listed, ir, &object, end, cut) {
+        match sweep(cluster, types, &curves, ir, &object, end, cut) {
             Ok(swept) => {
-                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                if let Some(feature) = feature_indices
+                    .get(&id)
+                    .and_then(|&index| ir.design.features.get_mut(index))
+                {
                     feature.definition.operation = swept.operation;
                     if swept.incomplete {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);

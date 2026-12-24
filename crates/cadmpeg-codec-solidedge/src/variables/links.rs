@@ -308,13 +308,16 @@ pub(super) fn link_feature_inputs(
         .filter(|(_, feature)| scope_features.contains(&feature.id))
         .map(|(idx, feature)| (feature.id.clone(), idx))
         .collect();
-    let mut objects: Vec<Object<'_>> = cluster
+    let mut objects: Vec<(Object<'_>, usize)> = cluster
         .objects()
-        .filter(|object| feature_indices.contains_key(&feature_id(object.id)))
+        .filter_map(|object| {
+            let idx = *feature_indices.get(&feature_id(object.id))?;
+            Some((object, idx))
+        })
         .collect();
-    objects.sort_by_key(|object| object.id);
+    objects.sort_by_key(|(object, _)| object.id);
 
-    for object in objects {
+    for (object, idx) in objects {
         let Some((class_kind, function, end)) = (match types.class_name(object.form, object.flags) {
             Some(crate::extents::PART_CLASS) => {
                 function_span(&object).map(|(name, end)| (FeatureClassKind::Part, name, end))
@@ -325,33 +328,34 @@ pub(super) fn link_feature_inputs(
         }) else {
             continue;
         };
-        let Some(&idx) = feature_indices.get(&feature_id(object.id)) else {
-            continue;
-        };
         let mut profile_shift: Option<Option<usize>> = None;
         for spec in PARAM_LINKS
             .iter()
             .filter(|spec| spec.class_kind == class_kind && spec.function == function)
         {
+            let mut resolve_at = |slot_oid: u32, set_index: usize| {
+                resolve_feature_slot(
+                    slot_oid,
+                    by_oid,
+                    spec.input,
+                    &LinkCtx {
+                        function: &function,
+                        feature_oid: object.id,
+                        input_name: spec.input_name,
+                        set_index,
+                    },
+                    &mut ir.design.features[idx].definition.operation,
+                    losses,
+                );
+            };
+            let slot_id = |after: usize| {
+                end.checked_add(after)
+                    .and_then(|at| View::u32_le_at(object.bytes, at))
+            };
             match spec.offset {
                 SlotOffset::Fixed(after) => {
-                    if let Some(slot_oid) = end
-                        .checked_add(after)
-                        .and_then(|at| View::u32_le_at(object.bytes, at))
-                    {
-                        resolve_feature_slot(
-                            slot_oid,
-                            by_oid,
-                            spec.input,
-                            &LinkCtx {
-                                function: &function,
-                                feature_oid: object.id,
-                                input_name: spec.input_name,
-                                set_index: 0,
-                            },
-                            &mut ir.design.features[idx].definition.operation,
-                            losses,
-                        );
+                    if let Some(slot_oid) = slot_id(after) {
+                        resolve_at(slot_oid, 0);
                     }
                 }
                 SlotOffset::ExtrudeProfileShifted(after) => {
@@ -359,24 +363,10 @@ pub(super) fn link_feature_inputs(
                         let profiles = extrusion_profiles(cluster, types, &object, end).ok()?;
                         extrude_profile_shift(profiles.len())
                     });
-                    if let Some(slot_oid) = shift
-                        .and_then(|s| end.checked_add(s))
-                        .and_then(|base| base.checked_add(after))
-                        .and_then(|at| View::u32_le_at(object.bytes, at))
+                    if let Some(slot_oid) =
+                        shift.and_then(|s| s.checked_add(after)).and_then(slot_id)
                     {
-                        resolve_feature_slot(
-                            slot_oid,
-                            by_oid,
-                            spec.input,
-                            &LinkCtx {
-                                function: &function,
-                                feature_oid: object.id,
-                                input_name: spec.input_name,
-                                set_index: 0,
-                            },
-                            &mut ir.design.features[idx].definition.operation,
-                            losses,
-                        );
+                        resolve_at(slot_oid, 0);
                     }
                 }
                 SlotOffset::TabThickness { is_tab } => {
@@ -389,47 +379,19 @@ pub(super) fn link_feature_inputs(
                                 Some(tab.first_slot)
                             }
                         });
-                    if let Some(slot_oid) = after
-                        .and_then(|after| end.checked_add(after))
-                        .and_then(|at| View::u32_le_at(object.bytes, at))
-                    {
-                        resolve_feature_slot(
-                            slot_oid,
-                            by_oid,
-                            spec.input,
-                            &LinkCtx {
-                                function: &function,
-                                feature_oid: object.id,
-                                input_name: spec.input_name,
-                                set_index: 0,
-                            },
-                            &mut ir.design.features[idx].definition.operation,
-                            losses,
-                        );
+                    if let Some(slot_oid) = after.and_then(slot_id) {
+                        resolve_at(slot_oid, 0);
                     }
                 }
                 SlotOffset::RoundSetRadii => {
                     let count = round_set_count(cluster, types, &object, end);
                     for set_index in 0..count {
-                        let Some(slot_oid) = round_radius_offset(count, set_index)
-                            .and_then(|after| end.checked_add(after))
-                            .and_then(|at| View::u32_le_at(object.bytes, at))
+                        let Some(slot_oid) =
+                            round_radius_offset(count, set_index).and_then(slot_id)
                         else {
                             break;
                         };
-                        resolve_feature_slot(
-                            slot_oid,
-                            by_oid,
-                            spec.input,
-                            &LinkCtx {
-                                function: &function,
-                                feature_oid: object.id,
-                                input_name: spec.input_name,
-                                set_index,
-                            },
-                            &mut ir.design.features[idx].definition.operation,
-                            losses,
-                        );
+                        resolve_at(slot_oid, set_index);
                     }
                 }
             }

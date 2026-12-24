@@ -104,7 +104,7 @@ const MAX_EXPR_DEPTH: usize = 64;
 enum OwnerTag {
     None,
     Group { group: u32 },
-    Feature { refs: Vec<u32>, x: u32, y: u32 },
+    Feature { refs: Vec<u32> },
     FeatureSub { refs: Vec<u32> },
 }
 
@@ -320,6 +320,12 @@ fn project_from_cluster(
 }
 
 fn features_in_scope(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeSet<FeatureId> {
+    let containers: BTreeMap<_, _> = ir
+        .design
+        .containers
+        .iter()
+        .map(|container| (container.id(), container))
+        .collect();
     let mut stack = Vec::new();
     for scope in &ir.design.scopes {
         if scope.definition == *definition {
@@ -332,12 +338,7 @@ fn features_in_scope(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeSet<F
         if !seen.insert(container_id.clone()) {
             continue;
         }
-        let Some(container) = ir
-            .design
-            .containers
-            .iter()
-            .find(|c| c.id() == &container_id)
-        else {
+        let Some(container) = containers.get(&container_id) else {
             continue;
         };
         for member in container.members() {
@@ -728,15 +729,15 @@ fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameE
             }
             NM_TAG_FEATURE => {
                 let refs = read_u32_vec(bytes, &mut at, ordinal, "tag-2 refs")?;
-                let x = View::u32_le_at(bytes, at)
+                let _x = View::u32_le_at(bytes, at)
                     .ok_or_else(|| format!("entry {ordinal} tag-2 x is truncated"))?;
-                let y = View::u32_le_at(bytes, at + 4)
+                let _y = View::u32_le_at(bytes, at + 4)
                     .ok_or_else(|| format!("entry {ordinal} tag-2 y is truncated"))?;
                 if at + 9 > bytes.len() {
                     return Err(format!("entry {ordinal} tag-2 flag is truncated"));
                 }
                 at += 9;
-                OwnerTag::Feature { refs, x, y }
+                OwnerTag::Feature { refs }
             }
             NM_TAG_FEATURE_SUB => {
                 let refs = read_u32_vec(bytes, &mut at, ordinal, "tag-3 refs")?;
@@ -895,8 +896,9 @@ fn parse_assoc_relation(
     } else {
         text_units
     };
+    let text_bytes = raw.get(..units.checked_mul(2).ok_or(())?).ok_or(())?;
     let text = ctx
-        .utf16le_text(raw, units, false, "Solid Edge relation formula")
+        .utf16le_text(text_bytes, units, false, "Solid Edge relation formula")
         .map_err(|_| ())?;
     if text.starts_with("0M") {
         return Ok(None);

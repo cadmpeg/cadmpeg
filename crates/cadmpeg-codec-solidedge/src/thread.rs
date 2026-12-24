@@ -17,11 +17,10 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::extents::{
-    scalar_object, typed_list1_slot, typed_one_slot, DOUBLE_CLASS, MARK_ALT, MARK_REF, MM_PER_M,
-    TAG_LIST, TAG_ONE,
+    typed_list1_slot, typed_one_slot, DOUBLE_CLASS, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST, TAG_ONE,
 };
-use crate::features::{feature_id, part_functions, Listed};
-use crate::layout::hole_prop_data;
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::layout::{double_value, hole_prop_data};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, edge_selection, face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -194,6 +193,9 @@ pub(crate) fn parse_inline_thread(bytes: &[u8], marker_end: usize) -> Option<Inl
     let major_mm = major * unit_scale;
     let internal_minor_mm = internal_minor * unit_scale;
     let external_minor_mm = external_minor * unit_scale;
+    if !(major_mm.is_finite() && internal_minor_mm.is_finite() && external_minor_mm.is_finite()) {
+        return None;
+    }
     let minor_mm = match kind {
         ThreadKind::Internal => internal_minor_mm,
         ThreadKind::External => external_minor_mm,
@@ -223,11 +225,30 @@ fn parse_hole_prop_thread(bytes: &[u8]) -> Option<ParsedProp> {
     Some(ParsedProp { thread, depth_mode })
 }
 
-fn double_value(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    cluster
-        .object(id)
-        .filter(|object| types.class_name(object.form, object.flags) == Some(DOUBLE_CLASS))
-        .and_then(|_| scalar_object(cluster, types, id))
+pub(crate) fn standard_size(designation: String, standard: Option<String>) -> Option<StandardSize> {
+    let designation = NonBlankString::new(designation)?;
+    Some(match standard.and_then(NonBlankString::new) {
+        Some(std_name) => StandardSize {
+            standard: std_name,
+            kind: None,
+            size: Some(Dimension::Literal(designation)),
+            class: None,
+        },
+        None => StandardSize {
+            standard: designation,
+            kind: None,
+            size: None,
+            class: None,
+        },
+    })
+}
+
+fn read_double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
+    let object = cluster.object(id)?;
+    if types.class_name(object.form, object.flags) != Some(DOUBLE_CLASS) {
+        return None;
+    }
+    View::f64_le_at(object.bytes, double_value::VALUE).filter(|value| value.is_finite())
 }
 
 fn read_thread(
@@ -271,7 +292,8 @@ fn read_thread(
         .checked_add(DIRECTION_SLOT)
         .and_then(|at| typed_list1_slot(object.bytes, at))
     {
-        if let Some(dir_val) = double_value(cluster, types, dir_id).and_then(FiniteReal::new) {
+        if let Some(dir_val) = read_double_object(cluster, types, dir_id).and_then(FiniteReal::new)
+        {
             if let Some(name) = key("thread-direction") {
                 native_options.insert(name, NativeOption::Real(Dimension::Literal(dir_val)));
             }
@@ -307,29 +329,15 @@ fn read_thread(
     let length = if depth_id == 0 {
         (parsed.depth_mode == Some(DEPTH_MODE_FULL)).then_some(ThreadLength::Full)
     } else if parsed.depth_mode == Some(DEPTH_MODE_BLIND) {
-        double_value(cluster, types, depth_id)
+        read_double_object(cluster, types, depth_id)
             .and_then(|metres| PositiveLength::new(metres * MM_PER_M))
             .map(|len| ThreadLength::Blind(Dimension::Literal(len)))
     } else {
         None
     };
 
-    let designation =
-        NonBlankString::new(parsed.thread.designation).ok_or("thread designation is blank")?;
-    let standard = match parsed.thread.standard.and_then(NonBlankString::new) {
-        Some(std_name) => StandardSize {
-            standard: std_name,
-            kind: None,
-            size: Some(Dimension::Literal(designation)),
-            class: None,
-        },
-        None => StandardSize {
-            standard: designation,
-            kind: None,
-            size: None,
-            class: None,
-        },
-    };
+    let standard = standard_size(parsed.thread.designation, parsed.thread.standard)
+        .ok_or("thread designation is blank")?;
     let spec = ThreadSpec {
         standard: Some(standard),
         major_diameter: PositiveLength::new(parsed.thread.major_mm).map(Dimension::Literal),
@@ -360,14 +368,8 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = ir
-        .design
-        .features
-        .iter()
-        .enumerate()
-        .map(|(index, feature)| (feature.id.clone(), index))
-        .collect::<BTreeMap<_, _>>();
-    let mut selection_unread = false;
+    let feature_indices = feature_indices(&ir.design.features);
+    let mut unread_selections = 0_usize;
     for (id, _function, object, end) in
         part_functions(cluster, types, listed, |name| name == THREAD_FUNCTION)
     {
@@ -384,7 +386,7 @@ pub(crate) fn project(
                 if !has_length {
                     feature.unstated = Some(Unstated::Members);
                 }
-                selection_unread |= incomplete;
+                unread_selections += usize::from(incomplete);
                 losses.push(SolidEdgeLossCode::FeatureThreadAssumed.note(format!(
                     "thread feature {id:#x} leaves pitch, hand, modeled flag, and the \
                      direction code unread"
@@ -399,11 +401,10 @@ pub(crate) fn project(
             }
         }
     }
-    if selection_unread {
-        losses.push(
-            SolidEdgeLossCode::FeatureSelectionUnread
-                .note("a thread feature names a face proxy that does not resolve completely"),
-        );
+    if unread_selections > 0 {
+        losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+            "{unread_selections} thread feature(s) name a face proxy that does not resolve completely"
+        )));
     }
 }
 
@@ -698,6 +699,20 @@ mod tests {
         assert!((parsed.thread.major_mm - 11.1125).abs() < 1e-9);
         assert!((parsed.thread.minor_mm - 9.73836).abs() < 1e-9);
         assert!((parsed.thread.external_minor_mm - 9.55548).abs() < 1e-9);
+    }
+
+    #[test]
+    fn inch_scaling_overflow_rejects_inline_thread() {
+        let prop = prop_object(
+            DEPTH_MODE_BLIND,
+            THREAD_INTERNAL,
+            f64::MAX / 2.0,
+            1.0,
+            0.9,
+            "7/16-20 UNF",
+            "ANSI Inch",
+        );
+        assert!(parse_hole_prop_thread(&prop).is_none());
     }
 
     #[test]
