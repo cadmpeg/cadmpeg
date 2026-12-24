@@ -70,7 +70,6 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::parameters::Entries;
