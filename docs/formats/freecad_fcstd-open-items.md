@@ -27,7 +27,7 @@ Center-line records contain branch geometry and the `HShift`, `VShift`, `Rotate`
 **Need.** Nonempty arc and center-line records whose sweep and adjustment values are set
 independently.
 
-## TD-04. Line formats and cosmetic vertices of a view
+## TD-4799. Line formats and cosmetic vertices of a view
 
 **Question.** Which line does each `Style` value and `LineNumber` select, what length does a
 `Weight` or a vertex `Size` state, what frame and scale do a cosmetic vertex's `Point` and
@@ -60,7 +60,7 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
 
-## TD-07. Position of an annotation on a view
+## TD-4799A. Position of an annotation on a view
 
 **Question.** Are the `X` and `Y` of an annotation whose `Owner` names a view measured from the
 centre of that view, along its unrotated axes, and does the scale of the view apply to them?
@@ -73,7 +73,7 @@ page, and `drawing.annotation-position-frame-assumed` names that reading.
 **Need.** One file with the same note on a page and on a view, where the view has a scale other than 1
 and a rotation, and a print of the page.
 
-## TD-08. Dimensions of vertices and of two straight edges
+## TD-4799B. Dimensions of vertices and of two straight edges
 
 **Question.** Which points does a distance between two vertices, or between two parallel edges, have
 as its ends, and which end is the first reference's?
