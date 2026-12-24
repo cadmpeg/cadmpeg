@@ -98,7 +98,8 @@ impl Edge<'_> {
             SketchGeometry::Curve(
                 PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
             ) => {
-                let [low, high] = self.range;
+                // A node on a whole circle does not divide it.
+                let [low, high] = if self.closed { [0.0, TAU] } else { self.range };
                 let (start_angle, end_angle) = if self.reversed {
                     (high, low)
                 } else {

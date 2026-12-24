@@ -7638,12 +7638,20 @@ fn horizontal_ray_arc_winding(
     start_angle: f64,
     end_angle: f64,
 ) -> i32 {
+    let sweep = end_angle - start_angle;
+    // The ends of a whole circle are one point, where a ray crosses it once.
+    if sweep.abs() >= std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+        return match (point_distance(point, center) < radius, sweep > 0.0) {
+            (false, _) => 0,
+            (true, true) => 1,
+            (true, false) => -1,
+        };
+    }
     let ordinate = (point.v - center.v) / radius;
     if ordinate.abs() > 1.0 {
         return 0;
     }
     let principal = ordinate.asin();
-    let sweep = end_angle - start_angle;
     let angles = if principal.cos().abs() <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
         [Some(principal), None]
     } else {

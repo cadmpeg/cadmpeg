@@ -193,7 +193,7 @@ fn the_regions_of_a_fusion_extrude_have_the_areas_of_its_profiles() {
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode the corpus file");
         let ir = wire(result.ir());
-        let extrude = operation(feature(&ir, "Extrude1"), "extrude");
+        let extrude = operation(feature(&ir, "Ext"), "extrude");
         let mut areas = picks(&extrude["profile"])
             .iter()
             .map(|pick| {
