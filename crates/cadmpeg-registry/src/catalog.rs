@@ -487,6 +487,14 @@ mod tests {
     }
 
     /// The built-in descriptor of `format`, which reads `extensions`.
+    #[cfg(any(
+        feature = "edrawings",
+        feature = "inventor",
+        feature = "ironcad",
+        feature = "pvz",
+        feature = "solidedge",
+        feature = "usd"
+    ))]
     #[track_caller]
     fn registered_descriptor<'a>(
         catalog: &'a InputCatalog,
@@ -502,6 +510,7 @@ mod tests {
     }
 
     /// Asserts that detection selects the native `format` codec for `source`.
+    #[cfg(any(feature = "edrawings", feature = "pvz", feature = "usd"))]
     #[track_caller]
     fn assert_detected_as(catalog: &InputCatalog, source: &[u8], format: &str) {
         let ResolvedSource::Native { codec, selection } =

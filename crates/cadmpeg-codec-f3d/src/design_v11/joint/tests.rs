@@ -12,6 +12,8 @@ use crate::test_support::component_occurrence;
 
 mod slots;
 
+const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
+
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 fn scope(ordinal: u32) -> String {
@@ -104,6 +106,7 @@ fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
         operand,
         frame: frame(rows),
         member_root: None,
+        origin: None,
     }
 }
 
@@ -817,106 +820,89 @@ fn a_group_with_one_occurrence_member_stays_unresolved() {
         .contains("only one distinct rigid-group member resolves"));
 }
 
-/// A feature keeps its component where the connector paths do not start
-/// at it: each pick reaches its occurrence through the scope's definition
-/// (§5.8, `InContext`).
+/// A joint keeps its component where the connector paths do not start at it:
+/// each pick reaches its occurrence through the scope's definition (§5.8,
+/// `InContext`).
 #[test]
-fn a_feature_of_an_operand_component_keeps_it_and_picks_through_the_scope_definition() {
-    let fixed_pair = joint(
-        "pair",
-        82,
-        fixed(),
-        [connector(on("a"), STORED), connector(on("c"), STORED)],
-    );
-    let mut feature = unresolved("pair", &fixed_pair);
-    feature.component = Some(definition("part-b"));
-    let mut features = [feature];
-    let (losses, cleared) = restate_with(&mut features, &[fixed_pair], &[(82, Source::default())]);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(features[0].component, Some(definition("part-b")));
-    let contexts = pick_contexts(&features[0]);
-    let through = |names: &[&str]| {
-        Some(PickContext::InContext {
-            assembly: DefinitionRef {
-                definition: definition("root"),
-                configuration: None,
-            },
-            own: Some(path(&["b"])),
-            target: Some(path(names)),
-        })
+fn a_joint_of_occurrences_outside_its_component_picks_through_the_scope_definition() {
+    let as_built = Source {
+        as_built: true,
+        rigid: Some(crate::design::assembly::RigidAsBuilt::Joint),
+        ..Source::default()
     };
-    assert_eq!(contexts, [through(&["a"]), through(&["a", "c"])]);
-    assert!(cleared.is_empty());
+    for source in [Source::default(), as_built] {
+        let fixed_pair = joint(
+            "pair",
+            82,
+            fixed(),
+            [connector(on("a"), STORED), connector(on("c"), STORED)],
+        );
+        let mut feature = unresolved("pair", &fixed_pair);
+        feature.component = Some(definition("part-b"));
+        let mut features = [feature];
+        let (losses, cleared) = restate_with(&mut features, &[fixed_pair], &[(82, source)]);
+        assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(features[0].component, Some(definition("part-b")));
+        let contexts = pick_contexts(&features[0]);
+        let through = |names: &[&str]| {
+            Some(PickContext::InContext {
+                assembly: DefinitionRef {
+                    definition: definition("root"),
+                    configuration: None,
+                },
+                own: Some(path(&["b"])),
+                target: Some(path(names)),
+            })
+        };
+        assert_eq!(contexts, [through(&["a"]), through(&["a", "c"])]);
+        assert!(cleared.is_empty());
+    }
 }
 
-/// A rigid as-built joint of two occurrences outside its component leaves the
-/// component out, and its picks start at the scope's definition.
+/// The member paths of a rigid group start at one definition: a group whose
+/// component does not hold its members starts them at the scope's definition
+/// and leaves the component out, with a loss. The component's own origin is
+/// then the path to its occurrence.
 #[test]
-fn a_rigid_as_built_joint_of_an_operand_component_leaves_the_component_out() {
-    let pair = joint(
-        "pair",
-        83,
-        fixed(),
-        [connector(on("a"), STORED), connector(on("c"), STORED)],
-    );
-    let mut feature = unresolved("pair", &pair);
-    feature.component = Some(definition("part-b"));
-    let mut features = [feature];
-    let (losses, cleared) = restate_with(
-        &mut features,
-        &[pair],
-        &[(
-            83,
-            Source {
-                as_built: true,
-                rigid: Some(crate::design::assembly::RigidAsBuilt::Joint),
-                ..Source::default()
-            },
-        )],
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(features[0].component, None);
-    assert_eq!(cleared, [features[0].id.clone()]);
-    let contexts = pick_contexts(&features[0]);
-    assert_eq!(
-        contexts,
-        [
-            Some(PickContext::Occurrence(path(&["a"]))),
-            Some(PickContext::Occurrence(path(&["a", "c"]))),
-        ]
-    );
-}
-
-/// A rigid group's member paths start at the definition that owns the
-/// group: the group roots at the scope's definition and leaves out the
-/// component.
-#[test]
-fn a_group_of_an_operand_component_roots_at_the_scope_and_cuts_the_definition() {
-    let first = joint(
-        "set",
-        85,
-        fixed(),
-        [connector(on("a"), STORED), connector(on("b"), STORED)],
-    );
-    let mut feature = unresolved("set", &first);
-    feature.component = Some(definition("part-b"));
-    let mut features = [feature];
-    let (losses, cleared) = restate_with(
-        &mut features,
-        &[first],
-        &[(
+fn a_group_of_members_outside_its_component_leaves_the_component_out_with_a_loss() {
+    let own = Operand::root(ZERO_GUID.to_owned(), Vec::new());
+    for (first, members) in [
+        (on("c"), [path(&["a"]), path(&["a", "c"])]),
+        (own, [path(&["a"]), path(&["b"])]),
+    ] {
+        let set = joint(
+            "set",
             85,
-            Source {
-                group: true,
-                ..Source::default()
-            },
-        )],
-    );
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(features[0].component, None);
-    let group = rigid_group(&features[0]);
-    assert_eq!(group.members, [path(&["a"]), path(&["b"])].into());
-    assert_eq!(cleared, [features[0].id.clone()]);
+            fixed(),
+            [connector(first, STORED), connector(on("a"), STORED)],
+        );
+        let mut feature = unresolved("set", &set);
+        feature.component = Some(definition("part-b"));
+        let mut features = [feature];
+        let (losses, cleared) = restate_with(
+            &mut features,
+            &[set],
+            &[(
+                85,
+                Source {
+                    group: true,
+                    ..Source::default()
+                },
+            )],
+        );
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            F3dLossCode::AssemblyRigidGroupComponentOmitted.kind()
+        );
+        assert!(loss.message.contains(features[0].id.as_str()));
+        assert_eq!(features[0].component, None);
+        let group = rigid_group(&features[0]);
+        assert_eq!(group.members, members.into());
+        assert_eq!(cleared, [features[0].id.clone()]);
+    }
 }
 
 /// The keys of an operand that name no occurrence below the one its path
@@ -1358,11 +1344,12 @@ fn a_root_group_keeps_the_scope_definition_as_its_component() {
     assert!(cleared.is_empty());
 }
 
-/// A `Root` operand names an object in the document root, the scope's
-/// definition: where the feature's definition is another, the joint picks it
-/// through the scope's definition (§5.8, `InContext`).
+/// A `Root` operand names an object in the feature's component: where the other
+/// connector lies outside that component, the joint picks both through the
+/// scope's definition (§5.8, `InContext`), and it picks the object in the
+/// component itself where the scope's definition places that more than once.
 #[test]
-fn a_root_operand_of_a_component_feature_picks_in_the_scope_definition() {
+fn a_root_operand_of_a_component_feature_picks_in_that_component() {
     let mut root_frame = STORED;
     root_frame[0][3] = 12.0;
     let pair = joint(
@@ -1420,7 +1407,15 @@ fn a_root_operand_of_a_component_feature_picks_in_the_scope_definition() {
         assert_eq!(cached_x - placed_at[0][3], 2.0);
         let root = only_pick(root);
         assert_eq!(root.target, PickTarget::Native { within: None });
-        assert_eq!(root.context, through(None));
+        let own = if repeated_owner {
+            Some(PickContext::Definition(DefinitionRef {
+                definition: definition("part-a"),
+                configuration: None,
+            }))
+        } else {
+            through(Some(path(&["a"])))
+        };
+        assert_eq!(root.context, own);
         assert_eq!(
             only_pick(construction(&joint.connectors[1])).context,
             through(Some(path(&["b"])))
@@ -1428,11 +1423,10 @@ fn a_root_operand_of_a_component_feature_picks_in_the_scope_definition() {
     }
 }
 
-/// Where the scope's definition has no path to the feature's definition, a
-/// joint whose picks start there stays at it: a `Root` operand is picked in
-/// the scope's definition.
+/// A joint whose occurrences its component holds picks a `Root` operand in that
+/// component, also where the scope's definition does not place it.
 #[test]
-fn a_root_operand_of_an_unplaced_component_feature_is_picked_in_the_scope_definition() {
+fn a_root_operand_beside_an_occurrence_of_its_component_needs_no_context() {
     let pair = joint(
         "unplaced-pair",
         94,
@@ -1450,13 +1444,7 @@ fn a_root_operand_of_an_unplaced_component_feature_is_picked_in_the_scope_defini
     let contexts = pick_contexts(&features[0]);
     assert_eq!(
         contexts,
-        [
-            Some(PickContext::Definition(DefinitionRef {
-                definition: definition("root"),
-                configuration: None,
-            })),
-            Some(PickContext::Occurrence(path(&["d"]))),
-        ]
+        [None, Some(PickContext::Occurrence(path(&["d"]))),]
     );
 }
 

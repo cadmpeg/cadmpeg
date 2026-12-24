@@ -9,7 +9,7 @@ use crate::families::consolidated::records::class25::{
     self, Class25Accuracy, Class25SourceRelation,
 };
 use crate::wire::bytes::{allocation_reference, AllocationReference};
-use crate::wire::records::ConsolidatedFamily;
+use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
 #[derive(Clone, Copy)]
 pub(super) struct Selection {
@@ -22,6 +22,16 @@ struct FittedMap {
     operands: [AllocationReference; 2],
     ranges: [[f64; 2]; 2],
     tolerance: f64,
+}
+
+fn resolve_matching<'a>(
+    journal: &AllocationJournal<'a>,
+    origin: usize,
+    reference: AllocationReference,
+    predicate: impl Fn(&ConsolidatedRecord) -> bool,
+) -> Option<&'a ConsolidatedRecord> {
+    let record = journal.resolve_reference(origin, reference)?;
+    predicate(record).then_some(record)
 }
 
 fn interval(view: &mut View<'_>) -> Option<[f64; 2]> {
@@ -63,7 +73,7 @@ fn fitted_map(payload: &[u8]) -> Option<FittedMap> {
             return None;
         };
         return Some(FittedMap {
-            operands: [map.source_operand, map.target_operand].map(|operand| AllocationReference {
+            operands: [map.target_operand, map.source_operand].map(|operand| AllocationReference {
                 value: operand.value,
                 encoding: operand.encoding,
             }),
@@ -130,7 +140,8 @@ pub(super) fn fit_tolerance(
     node: &B2EdgeNode,
     selection: Selection,
 ) -> Option<f64> {
-    let record = journal.resolve_matching(
+    let record = resolve_matching(
+        journal,
         node_index,
         AllocationReference {
             value: node.curve_ref,
@@ -142,7 +153,7 @@ pub(super) fn fit_tolerance(
     let map = fitted_map(data.get(record.payload()?)?)?;
     let mut resolved = [0; 2];
     for (slot, operand) in resolved.iter_mut().zip(map.operands) {
-        let representation = journal.resolve_matching(origin, operand, |r| {
+        let representation = resolve_matching(journal, origin, operand, |r| {
             matches!(
                 (r.family(), r.class()),
                 (ConsolidatedFamily::A, 0x20) | (ConsolidatedFamily::B, 0x18 | 0x19 | 0x20)

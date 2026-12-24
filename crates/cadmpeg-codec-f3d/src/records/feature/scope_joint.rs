@@ -90,6 +90,26 @@ pub(crate) struct Connector {
     /// The member definition whose root the operand names, where an archive
     /// merge rewrote the operand to the occurrence that places the member.
     pub(crate) member_root: Option<ProductDefinitionId>,
+    /// For the origin of a component that several occurrences place, the
+    /// occurrence in which a rigid group connects it.
+    pub(crate) origin: Option<OperandContainer>,
+}
+
+/// The object key of an operand that names the origin of a definition.
+const ORIGIN_OBJECT: &str = "00000000-0000-0000-0000-000000000000";
+
+impl Connector {
+    /// Whether the connector names the origin of the definition that owns the
+    /// joint.
+    pub(crate) fn names_origin(&self) -> bool {
+        self.operand.object == ORIGIN_OBJECT
+            && self.operand.subelements.is_empty()
+            && match self.operand.container {
+                OperandContainer::Root => true,
+                OperandContainer::Occurrence { .. } => self.member_root.is_some(),
+                OperandContainer::External { .. } => false,
+            }
+    }
 }
 
 /// What a connector names.
@@ -103,7 +123,7 @@ pub(crate) struct Operand {
 /// The document or the occurrence that holds an operand's object.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperandContainer {
-    /// The document root.
+    /// The definition that owns the joint.
     Root,
     /// An occurrence, and the final identity segments of the occurrences
     /// nested below it, outermost first.
@@ -191,6 +211,7 @@ impl ScopeJoint {
                 operand,
                 frame: Transform::identity(),
                 member_root: None,
+                origin: None,
             }),
             sense: None,
             refused: false,
@@ -219,7 +240,7 @@ rewrite_native_enum!(JointForm, []; {
     RackPinion {ratio, joints},
 });
 rewrite_native_scalar!(ScopeLimits);
-rewrite_native_record!(Connector, []; {operand, frame, member_root});
+rewrite_native_record!(Connector, []; {operand, frame, member_root, origin});
 rewrite_native_record!(Operand, []; {container, object, subelements});
 rewrite_native_enum!(OperandContainer, []; {
     Root,

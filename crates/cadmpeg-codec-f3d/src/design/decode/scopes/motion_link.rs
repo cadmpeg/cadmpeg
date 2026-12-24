@@ -22,7 +22,7 @@ const SHORT_PREFIX_LEN: usize = 202;
 /// that form.
 const SHORT_PREFIX_SHIFT: usize = 4;
 
-const RELATION_TYPE: &str = "3A218162-55F3-492E-93A4-390F8A56FBEA";
+pub(super) const RELATION_TYPE: &str = "3A218162-55F3-492E-93A4-390F8A56FBEA";
 
 pub(super) fn read(
     source: View<'_>,

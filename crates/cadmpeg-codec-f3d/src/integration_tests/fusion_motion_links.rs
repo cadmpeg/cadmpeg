@@ -84,8 +84,8 @@ fn a_reversed_motion_link_of_two_revolute_joints_is_a_gear_with_a_negative_ratio
     assert!(matches!(
         members.as_slice(),
         [
-            ("Assemble1", JointMotion::Revolute { .. }),
-            ("As-built1", JointMotion::Revolute { .. }),
+            ("Revolute 1", JointMotion::Revolute { .. }),
+            ("Revolute 2", JointMotion::Revolute { .. }),
         ]
     ));
     // The two values of the link stay bound to their parameters.
@@ -115,8 +115,8 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_is_a_rack_and_pinion() {
     assert!(matches!(
         members.as_slice(),
         [
-            ("Assemble1", JointMotion::Revolute { .. }),
-            ("As-built1", JointMotion::Slider { .. }),
+            ("Revolute 1", JointMotion::Revolute { .. }),
+            ("Slider 2", JointMotion::Slider { .. }),
         ]
     ));
     assert_eq!(binds_an_angle(ir, link, "d9"), Some(true));
