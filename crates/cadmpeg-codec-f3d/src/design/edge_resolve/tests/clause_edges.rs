@@ -60,6 +60,40 @@ fn a_group_takes_the_edge_that_a_recipe_without_structure_binds() {
 }
 
 #[test]
+fn a_member_with_several_edges_stays_open_beside_a_member_with_one() {
+    let mut selection_group = group(2, 10);
+    selection_group
+        .try_set_members(
+            [10, 11]
+                .into_iter()
+                .map(|value| crate::records::identity::Located {
+                    value,
+                    offset: u64::from(value) * 11,
+                })
+                .collect(),
+        )
+        .unwrap();
+    let operands = [member(10, &[12]), member(11, &[11, 13])];
+    let selection = treatment_edges(
+        &selection_group,
+        std::slice::from_ref(&selection_group),
+        &operands,
+        &[],
+        Some(7),
+        None,
+    )
+    .unwrap();
+    let GroupEdges::State {
+        slots, unresolved, ..
+    } = selection
+    else {
+        panic!("the group keeps the edge of its first member");
+    };
+    assert_eq!(slots, [12]);
+    assert_eq!(unresolved, [operands[1].id.as_str()]);
+}
+
+#[test]
 fn members_take_distinct_edges_in_member_order() {
     assert_eq!(select(&[&[12], &[11, 12]]), Some(vec![12, 11]));
 }

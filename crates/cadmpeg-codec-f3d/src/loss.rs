@@ -913,7 +913,7 @@ pub(crate) enum F3dLossCode {
     CoordinateSystemFrameUnresolved,
     /// A `Fillet` edge is inferred from blend geometry; no two supports share it.
     HistoricalFilletEdgeInferred,
-    /// An edge-treatment edge is read from the faces its recipe names; it bounds no candidate face.
+    /// An edge-treatment edge is read from the faces its recipe names alone.
     HistoricalEdgeSelectionInferred,
     /// A sweep path uses the unique wire edge named by its persistent references.
     HistoricalSweepWireReferenceAssumed,

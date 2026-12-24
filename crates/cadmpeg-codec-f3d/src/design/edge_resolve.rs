@@ -1294,6 +1294,11 @@ fn unique_edge_group_assignment(
         let Some(candidates) = candidates else {
             return Ok(None);
         };
+        if matches!(candidates, EdgeAssignmentCandidates::Context)
+            && !operand.clause_edge_slots.is_empty()
+        {
+            return Ok(None);
+        }
         candidate_sets.push(candidates);
     }
     unique_edge_assignment(&candidate_sets, ctx)
@@ -2742,7 +2747,7 @@ fn changed_boundary_count_edge_group_candidates<'a>(
 
 /// Whether the recipe program of `operand` has the standard structure, or
 /// names faces between which the owning transition deletes closed edges.
-fn reads_edge_recipe(operand: &DesignEdgeOperand) -> bool {
+pub(crate) fn reads_edge_recipe(operand: &DesignEdgeOperand) -> bool {
     operand.recipe_structure.is_some() || !operand.clause_edge_slots.is_empty()
 }
 
