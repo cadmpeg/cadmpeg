@@ -32,7 +32,10 @@ use cadmpeg_ir::units::OrthonormalFrame3;
 use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::carrier::intersection::SupportUv;
 use crate::xt::carrier::nurbs::Parsed as ParsedNurbs;
-use crate::xt::emitted::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
+use crate::xt::emitted::blend_fit::{
+    self, BlendFit, FacePoints, FitFailure, KeyAliases, Side, SolvedSpines,
+};
+use crate::xt::emitted::blend_patches::SpineExtent;
 use crate::xt::emitted::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
 use crate::xt::emitted::carrier::{self};
 use crate::xt::emitted::chart_refine::RefinedChart;
@@ -1312,7 +1315,7 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         inputs: &BlendInputs<'_>,
-        stretch: blend_surface::SpineExtent,
+        stretch: SpineExtent,
         fit: &dyn Fn() -> StretchFit,
     ) -> Result<Option<Arc<BlendCache>>, CodecError> {
         let Some(solves) = solves else {
@@ -1350,11 +1353,11 @@ impl ReplaySolves {
         spine: &CurveGeometry,
         sides: [Side<'_, '_>; 2],
         signed_radius: f64,
-        vertices: &[Point3],
+        points: FacePoints<'_>,
         solved_spines: &SolvedSpines,
     ) -> Result<Result<BlendFit, FitFailure>, CodecError> {
         let Some(solves) = solves else {
-            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines);
+            return blend_fit::fit(ctx, spine, sides, signed_radius, points, solved_spines);
         };
         let key = (|| {
             let mut key = CompactInputKey::default();
@@ -1364,14 +1367,15 @@ impl ReplaySolves {
                 side.write_key(&mut key, &mut aliases)?;
             }
             key.numbers(&[signed_radius])?;
-            key.points(vertices)?;
+            key.points(points.vertices)?;
+            key.points(points.boundary)?;
             Some(key)
         })();
         solves.fit(
             ctx,
             &solves.shared.rolling,
             key,
-            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines),
+            || blend_fit::fit(ctx, spine, sides, signed_radius, points, solved_spines),
             |fit| surface_bytes(fit.as_ref().ok().map(|fit| &fit.surface)),
         )
     }

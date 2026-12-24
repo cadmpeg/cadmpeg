@@ -2885,7 +2885,10 @@ where
                         fit_spine,
                         [first, second],
                         signed_radius.magnitude().get(),
-                        &vertices,
+                        super::super::blend_fit::FacePoints {
+                            vertices: &vertices,
+                            boundary: &boundary_points,
+                        },
                         rolling.solved_spines,
                     )? {
                         Ok(fit) => {
