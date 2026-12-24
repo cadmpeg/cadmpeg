@@ -1128,12 +1128,6 @@ fn match_and_merge_edges(
     descs.sort_by(|a, b| a.aabb_min[0].total_cmp(&b.aabb_min[0]));
     let max_tol = descs.iter().map(|d| d.tol).fold(0.0_f64, f64::max);
 
-    let on_edge = |ctx: &DecodeContext<'_>, points: &[Point3], edge: &EdgeDescriptor, tol| match ws
-        .first_edge_track(carrier_index, &edge.edge_id)?
-    {
-        Some(track) => points_on_edge(points, edge, &track, tol, ctx),
-        None => Ok(false),
-    };
     let apart = |one: &EdgeDescriptor, other: &EdgeDescriptor, axis: usize| {
         one.aabb_max[axis] + max_tol < other.aabb_min[axis]
     };
@@ -1150,8 +1144,10 @@ fn match_and_merge_edges(
             {
                 continue;
             }
-            let on_edge =
-                |points: &[Point3], edge: &EdgeDescriptor, tol| on_edge(ctx, points, edge, tol);
+            let on_edge = |points: &[Point3], edge: &EdgeDescriptor, tol| {
+                let track = || ws.first_edge_track(carrier_index, &edge.edge_id);
+                points_on_edge(points, edge, track, tol, ctx)
+            };
             if let Some(opposite) = edges_match(edge, other, on_edge)? {
                 matches.push((j, opposite));
             }
@@ -1231,15 +1227,13 @@ fn match_and_merge_edges(
     let mut merges = Vec::with_capacity(accepted.len());
 
     for (i, j, opp) in accepted {
-        let e_i = &ws.edges[&descs[i].edge_id];
-        let e_j = &ws.edges[&descs[j].edge_id];
-        let (keep_idx, drop_idx) = if matches!(e_i.carrier, EdgeCarrier::Free)
-            && !matches!(e_j.carrier, EdgeCarrier::Free)
-        {
-            (j, i)
-        } else {
-            (i, j)
+        // Rounding decides the order of the descriptors, so the identity of the
+        // edges decides between two alike.
+        let rank = |place: usize| {
+            let edge = &ws.edges[&descs[place].edge_id];
+            (matches!(edge.carrier, EdgeCarrier::Free), &edge.id)
         };
+        let (keep_idx, drop_idx) = if rank(j) < rank(i) { (j, i) } else { (i, j) };
         let keep_edge = &ws.edges[&descs[keep_idx].edge_id];
         let drop_edge = &ws.edges[&descs[drop_idx].edge_id];
         if let (Some(ka), Some(da)) = (&keep_edge.ends, &drop_edge.ends) {
@@ -1499,31 +1493,40 @@ fn edges_match(
 }
 
 /// Whether each of `points` lies within `tol` of the curve of `edge`, which
-/// `track` evaluates. A point off the nearest chord can still be on the arc
+/// `track_of_edge` finds. A point off the nearest chord can still be on the arc
 /// that the chord cuts off.
-fn points_on_edge(
+fn points_on_edge<'a, 'ir: 'a>(
     points: &[Point3],
     edge: &EdgeDescriptor,
-    track: &EdgeTrack<'_, '_>,
+    track_of_edge: impl Fn() -> Result<Option<EdgeTrack<'a, 'ir>>, CodecError>,
     tol: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
+    let mut found = None;
     for &point in points {
-        let nearest = edge
-            .samples
-            .windows(2)
-            .map(|ends| (point_segment_distance(point, ends[0], ends[1]), ends))
+        let gaps = || {
+            let chords = edge.samples.windows(2);
+            chords.map(|ends| point_segment_distance(point, ends[0], ends[1]))
+        };
+        if gaps().any(|gap| gap <= tol) {
+            continue;
+        }
+        let nearest = gaps()
+            .zip(edge.samples.windows(2))
             .enumerate()
             .min_by(|(_, (left, _)), (_, (right, _))| left.total_cmp(right));
         let Some((window, (gap, ends))) = nearest else {
             return Ok(false);
         };
-        if gap <= tol {
-            continue;
-        }
         if gap > near_chord(tol, ends[0].distance(ends[1])) {
             return Ok(false);
         }
+        if found.is_none() {
+            found = track_of_edge()?;
+        }
+        let Some(track) = &found else {
+            return Ok(false);
+        };
         let parameter =
             |index| Ok::<_, CodecError>(track.parameter(count_to_f64(index)? / EDGE_SAMPLES_F64));
         let step = Step {
