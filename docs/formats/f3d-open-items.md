@@ -1789,13 +1789,13 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
-### DR-4242. Occurrence that a pin fixes
+### DR-4242. Pin on an occurrence of a linked design
 
-**Question.** Which occurrence does a timeline item of type `21E03EC1-0E53-406D-A852-6D088D4D1E95` fix, and which state of the item releases it?
+**Question.** Is an occurrence inside a linked design that a pin of the host design fixes also fixed in the linked design?
 
-**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives `isGroundToParent` and names the pin type. The record after the pin record is a locator of type `2E3AC990-483D-4A55-8662-C064B976A957`, and the next record is an occurrence path of type `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. In a document with a pin, the decoder states no grounding for an occurrence of that document whose `isGroundToParent` is `0`, and charges `assembly.occurrence-pin-native`.
+**Known.** `f3d.md` §3.1 "**Occurrence pins.**" gives the pin record and the occurrence it names. A pin whose path continues inside a linked design states its target on the pin feature and leaves the grounding that the linked design states, and `assembly.occurrence-pin-native` names the pin.
 
-**Need.** Saves of a pin on a root occurrence, on an occurrence inside another component, and on an occurrence of a linked design, each with the pin active, suppressed, and after the timeline marker, with the application's grounding of every occurrence.
+**Need.** A save of a host design with a pin on an occurrence of a linked design, with the application's grounding of every occurrence.
 
 ### DR-83. Attributed occurrence members
 
@@ -3777,25 +3777,25 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-298. SurfaceTrim cell-table entries outside the removal reading
+### DR-298. SurfaceTrim cell tables with repeated entry values
 
-**Question.** What do the entry values and the trailing value of a `SurfaceTrim` BRep-cell table encode when the entry count equals the trailing value or two entries store the same value?
+**Question.** When does the entry of an intersection repeat the value of an earlier entry of a `SurfaceTrim` cell table, and what does the trailing value count?
 
-**Known.** `f3d.md` §3.1 "A `SurfaceTrim` scope has two nonempty counted construction-operand groups" gives the table layout and the removal reading for a table whose entry count is less than the trailing value and whose entry values are distinct. In such a table the entry values are `1` through the entry count. The entries of one table reference distinct indexed records. A table whose entry count equals the trailing value can repeat an entry value, for example the values `1, 1` with trailing value `2`, or `1, 2, 3, 3` with trailing value `4`.
+**Known.** `f3d.md` §3.1 "A `SurfaceTrim` scope has two nonempty counted construction-operand groups" gives the table layout and the meaning of an entry value. The entries of a tool precede the entries of the intersections. A Work Plane has the value `1`, a Sketch circle has the values `1` for the curve and `2` for its swept surface, and a tool surface has no entry. A Work Plane that crosses one target face gives the values `1, 1` with trailing value `2`; the intersection repeats the value of the plane. A Work Plane that crosses two target faces, of one body or of two, gives the values `1, 2, 3` with trailing value `4`. A Sketch circle with one closed intersection gives the values `1, 2, 3` with trailing value `3`, and with two intersections the values `1, 2, 3, 4` with trailing value `5`. A tool surface with one intersection gives the value `1` with trailing value `1`. A table can store the values `1, 2, 3, 3` with trailing value `4`.
 
-**Need.** Controlled saves of one trim with a known removed region, where the trimming tool crosses one target face and then two target faces, and the entry values of each save.
+**Need.** The records and the values of the entries of trims by an open Sketch line and by a tool surface, each across one target face and then two.
 
-**Conflict.** Under the removal reading, a table whose entry count equals the trailing value removes every cell of the partition, but the trim has a result body.
+**Conflict.** None.
 
-**Note.** The decoder keeps the entries of such a table in the native carrier, leaves the neutral `keep` region unresolved, and records `feature.design-operand-omitted`.
+**Note.** The decoder keeps the entries in the native carrier.
 
-### DR-299. SurfaceTrim scope lanes before the ordered reference table
+### DR-299. SurfaceTrim scope lanes between the tool-group reference and the ordered reference table
 
-**Question.** What do the lanes of a `SurfaceTrim` scope between the primary header and the ordered reference table encode?
+**Question.** What do the lanes of a `SurfaceTrim` scope between the reference to the tool group and the ordered reference table encode?
 
-**Known.** Nine zero bytes follow the primary header. Byte 20 is `0` or `1`. When it is `1`, a zero u32 follows it and a u32 count is at offset 25; otherwise the u32 count is at offset 21. The count equals the member count of the target group, and that many marked record references follow it. A marked reference to the tool group follows the run. A lane of 8, 12, or 23 bytes follows; the 23-byte lane holds a zero u32, u32 `1`, a marked record reference, and a zero u32. Then u32 `1`, a marked reference to the target group, and an LP-UTF16 null GUID follow. Three bytes separate the GUID from the reference count.
+**Known.** `f3d.md` §3.1 "A `SurfaceTrim` scope starts with the" gives the lanes before the reference to the tool group. A lane of 8, 12, or 23 bytes follows; the 23-byte lane holds a zero u32, u32 `1`, a marked record reference, and a zero u32. Then u32 `1`, a marked reference to the target group, and an LP-UTF16 null GUID follow. Three bytes separate the GUID from the reference count.
 
-**Need.** Controlled saves that change one trim option at a time, with the length of the lane after the tool-group reference and the run records of each save.
+**Need.** Controlled saves that change one trim option at a time, with the length and the bytes of the lane after the tool-group reference of each save.
 
 **Conflict.** None.
 
