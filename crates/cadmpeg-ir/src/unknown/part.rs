@@ -419,7 +419,7 @@ pub struct Part<'a> {
     offset: u64,
     bytes: PartBytes<'a>,
     holds: BTreeSet<ArenaClass>,
-    containing: Option<Identity>,
+    containing: Vec<Identity>,
     dropped: Vec<Identity>,
     marked: Vec<Identity>,
     lost: Vec<String>,
@@ -482,7 +482,7 @@ impl<'a> Part<'a> {
             offset,
             bytes: PartBytes::Inline(bytes),
             holds: holds.into_iter().collect(),
-            containing: None,
+            containing: Vec::new(),
             dropped: Vec::new(),
             marked: Vec::new(),
             lost: Vec::new(),
@@ -509,7 +509,7 @@ impl<'a> Part<'a> {
     /// Links the part to the innermost record that contains it.
     #[must_use]
     pub fn contained_in(mut self, record: Identity) -> Self {
-        self.containing = Some(record);
+        self.containing = vec![record];
         self
     }
 
@@ -564,18 +564,22 @@ impl<'a> Part<'a> {
     }
 
     /// Adds to the part what `other`, a reading of the part with the same id,
-    /// states: the longer bytes, and all of its lists and consequences.
+    /// states: the longer bytes, all of its lists, and a consequence that the
+    /// part does not state.
     fn join(&mut self, other: Self) {
         if other.bytes.byte_len() > self.bytes.byte_len() {
             self.bytes = other.bytes;
         }
         self.name = self.name.take().or(other.name);
-        self.containing = self.containing.take().or(other.containing);
+        self.containing.extend(other.containing);
         self.holds.extend(other.holds);
         self.dropped.extend(other.dropped);
         self.marked.extend(other.marked);
         self.lost.extend(other.lost);
         self.consequence = match (self.consequence.take(), other.consequence) {
+            (Some(stated), Some(added)) if stated.split("; ").any(|one| one == added) => {
+                Some(stated)
+            }
             (Some(stated), Some(added)) => Some(format!("{stated}; {added}")),
             (stated, added) => stated.or(added),
         };
@@ -1074,14 +1078,18 @@ impl GivenUpPart {
         Ok(loss)
     }
 
-    /// Commits every part, in order: one piece, one stub, one loss.
+    /// Commits every part, in order: one piece, one stub, each of its
+    /// distinct losses.
     ///
-    /// A part whose record the document or an earlier part of `parts` already
-    /// holds is that piece given up again: it adds no stub and no loss. Where
-    /// the held record of its id spans other source bytes, the part adds no
-    /// stub and keeps its loss. Losses stay in input order. Stubs of one codec
-    /// enter its `unknowns` arena in one merge, in the id order committing
-    /// each part would leave. On failure `ir` and `fidelity` are unchanged.
+    /// A part whose id an earlier part of `parts` has is that piece given up
+    /// again: it adds its links to the stub, and its loss where that differs
+    /// from the losses of the piece so far. A part whose record the document
+    /// held before the call adds no stub, and a loss only where the held record
+    /// spans other source bytes: the call that added the record gave the
+    /// caller a loss for the piece. Losses stay in input order. Stubs of one
+    /// codec enter its `unknowns` arena in one merge, in the id order
+    /// committing each part would leave. On failure `ir` and `fidelity` are
+    /// unchanged.
     ///
     /// # Errors
     ///
@@ -1094,8 +1102,7 @@ impl GivenUpPart {
         fidelity: &mut SourceFidelity,
     ) -> Result<Vec<LossNote>, CodecError> {
         let mut losses = Vec::new();
-        let mut admitted = BTreeMap::<UnknownId, RetainedSourceRecord>::new();
-        let mut by_codec = BTreeMap::<CodecId, Vec<NativeRecord>>::new();
+        let mut admitted = BTreeMap::<UnknownId, Admitted>::new();
         for part in parts {
             let Self {
                 codec,
@@ -1104,28 +1111,47 @@ impl GivenUpPart {
                 loss,
                 ..
             } = part;
-            if let Some(held) = admitted
-                .get(&stub.id)
-                .or_else(|| fidelity.retained_record(stub.id.as_str()))
-            {
+            if let Some(piece) = admitted.get_mut(&stub.id) {
+                piece.links.extend(stub.links);
+                if piece.losses.iter().all(|&at| losses[at] != loss) {
+                    piece.losses.push(losses.len());
+                    losses.push(loss);
+                }
+                continue;
+            }
+            if let Some(held) = fidelity.retained_record(stub.id.as_str()) {
                 if !same_bytes(held, &retained) {
                     losses.push(loss);
                 }
                 continue;
             }
-            let record = NativeRecord::from(&stub);
-            if unknowns_contain(ir, record.id()) {
+            if unknowns_contain(ir, stub.id.as_str()) {
                 return Err(already_present(&stub.id));
             }
-            ctx.retain_bytes(u64_from_index(record.text_len()), "given-up part stub")?;
-            by_codec
-                .entry(crate::native::namespace_codec(codec)?)
-                .or_default()
-                .push(record);
-            admitted.insert(stub.id, retained);
+            let piece = Admitted {
+                codec: crate::native::namespace_codec(codec)?,
+                links: stub.links,
+                retained,
+                losses: vec![losses.len()],
+            };
+            admitted.insert(stub.id, piece);
             losses.push(loss);
         }
-        for (id, retained) in admitted {
+        let mut by_codec = BTreeMap::<CodecId, Vec<NativeRecord>>::new();
+        let mut kept = Vec::new();
+        for (id, mut piece) in admitted {
+            piece.links.sort();
+            piece.links.dedup();
+            let stub = NativeUnknownRecord {
+                id,
+                links: piece.links,
+            };
+            let record = NativeRecord::from(&stub);
+            ctx.retain_bytes(u64_from_index(record.text_len()), "given-up part stub")?;
+            by_codec.entry(piece.codec).or_default().push(record);
+            kept.push((stub.id, piece.retained));
+        }
+        for (id, retained) in kept {
             fidelity.insert_retained_record(id, retained)?;
         }
         for (codec, incoming) in by_codec {
@@ -1139,6 +1165,15 @@ impl GivenUpPart {
         }
         Ok(losses)
     }
+}
+
+/// A piece that [`GivenUpPart::commit_all`] adds to the document.
+struct Admitted {
+    codec: CodecId,
+    links: Vec<Identity>,
+    retained: RetainedSourceRecord,
+    /// The places of its losses among those of the call.
+    losses: Vec<usize>,
 }
 
 /// Whether two retained records span the same source bytes, kept or digested.
@@ -1388,6 +1423,9 @@ impl DecodeParts for DecodeContext<'_> {
             stated: Vec::new(),
             lost: part.lost.clone(),
         };
+        let mut links = part.containing;
+        links.sort();
+        links.dedup();
         let loss = charge(cause, &head, Identity::from(id.clone()), tail.clone());
         self.retain_bytes(u64_from_index(loss.message.len()), "given-up part loss")?;
         let provenance = match part.stream.clone() {
@@ -1402,10 +1440,7 @@ impl DecodeParts for DecodeContext<'_> {
             name: part.name,
             stream: part.stream,
             offset: part.offset,
-            stub: NativeUnknownRecord {
-                id,
-                links: part.containing.into_iter().collect(),
-            },
+            stub: NativeUnknownRecord { id, links },
             retained,
             loss,
             head,
