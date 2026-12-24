@@ -7,7 +7,7 @@
 //! reader materializes that state, decodes it, and keeps the state together
 //! with the id that the one body with the checked key has in it.
 
-use cadmpeg_ir::topology::body_reach::BodyIndex;
+use cadmpeg_ir::topology::body_reach::{is_self_contained, BodyIndex, ReachedIds, UsedRecord};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
@@ -554,7 +554,7 @@ fn history_body_id(ordinal: usize) -> Result<Identity, CodecError> {
 fn closed(
     body: &cadmpeg_ir::topology::Body,
     geometry: &Topology,
-    reached: &HashSet<&str>,
+    reached: &ReachedIds<'_>,
 ) -> Result<(), Open> {
     let faces = || in_body(&geometry.faces, reached);
     if body.kind != BodyKind::Solid || faces().next().is_none() {
@@ -616,7 +616,7 @@ fn collapsed_to_a_point(edge: &cadmpeg_ir::topology::Edge, degenerate: &HashSet<
 /// The records of `records` that the body reaches.
 fn in_body<'a, T: EntitySchema>(
     records: &'a [T],
-    reached: &'a HashSet<&str>,
+    reached: &'a ReachedIds<'_>,
 ) -> impl Iterator<Item = &'a T> {
     records
         .iter()
@@ -625,7 +625,7 @@ fn in_body<'a, T: EntitySchema>(
 
 /// Whether each carrier that the body reaches has solved geometry of a known
 /// shape, of its own or as the cache of the construction that produces it.
-fn solved(geometry: &Topology, reached: &HashSet<&str>) -> bool {
+fn solved(geometry: &Topology, reached: &ReachedIds<'_>) -> bool {
     in_body(&geometry.surfaces, reached).all(|surface| {
         surface
             .geometry
@@ -651,13 +651,12 @@ fn measure(
     measure_indexed(ctx, geometry, &index, body)
 }
 
-fn measure_indexed(
+fn measure_indexed<'a>(
     ctx: &DecodeContext<'_>,
-    geometry: &Topology,
-    index: &BodyIndex<'_>,
+    geometry: &'a Topology,
+    index: &BodyIndex<'a>,
     body: &str,
 ) -> Result<Result<Option<Extent>, Unbuilt>, CodecError> {
-    let (reached, missing) = index.reach(ctx, body)?;
     let Some(root) = geometry
         .bodies
         .iter()
@@ -665,10 +664,11 @@ fn measure_indexed(
     else {
         return Ok(Ok(None));
     };
+    let reached = index.reach(UsedRecord::Body(&root.id));
     if !solved(geometry, &reached) {
         return Ok(Err(Unbuilt::Unsolved));
     }
-    if missing != 0 || in_body(&geometry.bodies, &reached).count() != 1 {
+    if !is_self_contained(ctx, geometry, &reached)? {
         return Ok(Err(Unbuilt::NotClosed(Open::Reference)));
     }
     if let Err(open) = closed(root, geometry, &reached) {

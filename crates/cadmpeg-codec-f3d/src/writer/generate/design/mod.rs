@@ -46,16 +46,17 @@ mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::CodecError;
-
 use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     evaluation_missing, evaluation_stale, ArenaDisposition, DesignArenaDispositions,
     MissingStateForm,
 };
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
@@ -68,6 +69,7 @@ use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::presentation::GeneratedDesignRegistry;
@@ -441,7 +443,7 @@ impl Fallback {
         if missing_states != MissingStateForm::HistoryTrue {
             return false;
         }
-        let Some(scope) = root_scope(target) else {
+        let Some(scope) = target.root_scope() else {
             return false;
         };
         let features = scope_features(target, scope);
@@ -538,6 +540,11 @@ pub(super) struct NeutralDesign<'a> {
     rolls_back: bool,
     /// Whether the insertion history restates an evaluation of the scope.
     restates: bool,
+    /// The scope's features in timeline order, each with the names of the
+    /// timeline items that hold it.
+    timeline: Vec<(&'a Feature, Option<Vec<NonBlankString>>)>,
+    /// The features whose result the Base Feature holds.
+    freeze: Option<FreezeCut>,
     losses: Vec<LossNote>,
 }
 
@@ -565,7 +572,7 @@ pub(super) fn plan_with_expressions<'a>(
             "a test failure of the design plan".into(),
         ));
     }
-    let Some(scope) = root_scope(target) else {
+    let Some(scope) = target.root_scope() else {
         return Ok(None);
     };
     let mut parameters = parameters::plan(target, &scope.definition, expressions);
@@ -734,11 +741,10 @@ pub(super) fn plan_with_expressions<'a>(
         .iter()
         .map(|record| (&record.id, record))
         .collect::<BTreeMap<_, _>>();
+    let names = item_names(&sketches, item.items(), &rolled_items);
     let unwritten = features
         .iter()
-        .filter(|feature| {
-            !sketches.writes(feature) && !item.writes(feature) && !writes_rolled(feature)
-        })
+        .filter(|feature| !names.contains_key(*feature))
         .map(|feature| {
             let mut notes = Vec::new();
             let rolled_reason = rolled_reasons.get(*feature);
@@ -790,7 +796,7 @@ pub(super) fn plan_with_expressions<'a>(
         "writes these features after the timeline marker, rolled back with their definitions and without their states",
         features[rolled..]
             .iter()
-            .filter(|feature| sketches.writes(feature) || writes_rolled(feature))
+            .filter(|feature| names.contains_key(*feature))
             .map(|feature| match unstated(feature) {
                 Some(reason) => {
                     format!("{feature} (the writer writes it without its state: {reason})")
@@ -842,6 +848,20 @@ pub(super) fn plan_with_expressions<'a>(
         BTreeSet::new()
     };
     losses.extend(states(target, &restated));
+    let timeline = features
+        .iter()
+        .filter_map(|id| Some((*records.get(id)?, names.get(id).cloned())))
+        .collect::<Vec<_>>();
+    let freeze = if base_feature.has_item() && item.items().is_empty() {
+        let end = stated_rollback(target, scope, &features).unwrap_or(features.len());
+        let held = features[..end]
+            .iter()
+            .filter_map(|id| records.get(id))
+            .filter(|feature| !names.contains_key(&feature.id));
+        held_by_base_feature(target, held, &item)
+    } else {
+        None
+    };
     Ok(Some(NeutralDesign {
         parameters,
         sketches,
@@ -852,8 +872,84 @@ pub(super) fn plan_with_expressions<'a>(
         body_less: body_less.is_some(),
         rolls_back: written_marker.is_some(),
         restates: !restated.is_empty(),
+        timeline,
+        freeze,
         losses,
     }))
+}
+
+/// The display names of the timeline items of each feature that has one: the
+/// `Sketch` item of its sketch, and its geometry item, among `items` or
+/// `rolled` back after the marker. Fusion numbers the items of a family in
+/// timeline order.
+fn item_names<'a>(
+    sketches: &SketchPlan<'a>,
+    items: &[Item<'a>],
+    rolled: &[Item<'a>],
+) -> BTreeMap<&'a FeatureId, Vec<NonBlankString>> {
+    let geometry = || items.iter().chain(rolled);
+    let mut names = BTreeMap::<_, Vec<_>>::new();
+    for (position, planned) in sketches.items.iter().enumerate() {
+        if planned.kept && !geometry().any(|item| item.feature() == planned.owner) {
+            continue;
+        }
+        let name = planned.name.map_or_else(
+            || format!("{}{}", roster::sketches::FAMILY, position + 1),
+            str::to_owned,
+        );
+        names
+            .entry(planned.owner)
+            .or_default()
+            .extend(NonBlankString::new(name));
+    }
+    let mut counts = BTreeMap::<_, usize>::new();
+    for item in geometry() {
+        let family = item.family();
+        let count = counts.entry(family).or_default();
+        *count += 1;
+        names
+            .entry(item.feature())
+            .or_default()
+            .extend(NonBlankString::new(format!("{family}{count}")));
+    }
+    names
+}
+
+/// The features of `held`, which have no item of their own, whose result the
+/// one Base Feature holds. The feature that `decision` names as the cause,
+/// else the first that has no form as an item, else the first, is the trigger.
+fn held_by_base_feature<'a>(
+    target: &CadIr,
+    held: impl Iterator<Item = &'a &'a Feature>,
+    decision: &Decision<'_>,
+) -> Option<FreezeCut> {
+    let frozen = held
+        .filter(|feature| {
+            !feature.definition.operation.places_occurrences()
+                && !target.is_stateless(&feature.id, None).unwrap_or(false)
+        })
+        .map(|feature| feature.id.clone())
+        .collect::<Vec<_>>();
+    let cause = match decision {
+        Decision::BaseFeature { cause, .. } => *cause,
+        Decision::None | Decision::Items(_) => None,
+    };
+    let trigger = cause
+        .or_else(|| {
+            frozen
+                .iter()
+                .find(|feature| item::carries(target, feature, true).is_err())
+        })
+        .or_else(|| frozen.first())?
+        .clone();
+    Some(FreezeCut {
+        targets: NonBlankString::new(base_feature::ITEM_NAME)
+            .into_iter()
+            .collect(),
+        trigger,
+        frozen,
+        downstream: Vec::new(),
+    })
 }
 
 /// The stateful features at `positions` of `features`, the scope's features
@@ -923,7 +1019,7 @@ fn history_reason(reason: &str) -> String {
 /// The first stateful feature of the root scope of `target` whose profile
 /// lies on `sketch`.
 fn first_item_on<'a>(target: &'a CadIr, sketch: &SketchId) -> Option<&'a FeatureId> {
-    let scope = root_scope(target)?;
+    let scope = target.root_scope()?;
     scope_features(target, scope).into_iter().find(|feature| {
         !target.is_stateless(feature, None).unwrap_or(false)
             && item::profile_sketch(target, feature) == Some(sketch)
@@ -974,21 +1070,25 @@ fn run_end(
             };
             Some((at, Some(reason)))
         });
-    let rollback = match written_timeline(target, root) {
-        Some(Container::Ordered {
-            rollback: Some(Rollback::Before(Member::Feature(before))),
-            ..
-        }) => features
-            .iter()
-            .position(|feature| *feature == before)
-            .map(|at| (at, None)),
-        _ => None,
-    };
+    let rollback = stated_rollback(target, root, features).map(|at| (at, None));
     match (second, rollback) {
         (Some(second), Some(rollback)) if rollback.0 <= second.0 => Some(rollback),
         (Some(end), _) | (None, Some(end)) => Some(end),
         (None, None) => None,
     }
+}
+
+/// The position in `features`, the features of `root` in timeline order, of
+/// the feature that the timeline's stated rollback stands before (§5.2).
+fn stated_rollback(target: &CadIr, root: &DesignScope, features: &[&FeatureId]) -> Option<usize> {
+    let Some(Container::Ordered {
+        rollback: Some(Rollback::Before(Member::Feature(before))),
+        ..
+    }) = written_timeline(target, root)
+    else {
+        return None;
+    };
+    features.iter().position(|feature| *feature == before)
 }
 
 /// The document the history-true form writes in place of `target`, where
@@ -1012,7 +1112,7 @@ pub(in crate::writer::generate) fn state_at_marker(
     if target.native.own(token).is_some() {
         return Ok(None);
     }
-    let Some(scope) = root_scope(target) else {
+    let Some(scope) = target.root_scope() else {
         return Ok(None);
     };
     let features = scope_features(target, scope);
@@ -1032,30 +1132,23 @@ pub(in crate::writer::generate) fn state_at_marker(
     else {
         return Ok(None);
     };
-    let Some(evaluation) = target.design.evaluations.iter().find(|evaluation| {
-        evaluation.scope == scope.definition
-            && evaluation.configuration == scope.active_configuration
-            && evaluation.status == EvaluationStatus::Current
-            && evaluation.content.is_some()
-            && matches!(
-                &evaluation.of,
-                Evaluated::State(Position::After(Member::Feature(at))) if run[last..].contains(&at)
-            )
-    }) else {
+    let positions = run[last..]
+        .iter()
+        .map(|feature| Position::After(Member::Feature((*feature).clone())))
+        .collect::<Vec<_>>();
+    let Some((evaluation, state)) = target
+        .usable_state_at(
+            &scope.definition,
+            scope.active_configuration.as_ref(),
+            &positions,
+            limits,
+        )
+        .map_err(CodecError::ResourceLimit)?
+    else {
         return Ok(None);
     };
     let Evaluated::State(at) = &evaluation.of else {
         return Ok(None);
-    };
-    // A chain past the caller's ceiling is the §2.5 refusal; another
-    // resolution failure leaves the form writing `target` itself.
-    let state = match target.resolved_evaluation_state(&evaluation.id, limits) {
-        Ok(state) => state,
-        Err(error) => {
-            return error
-                .resource_limit()
-                .map_or(Ok(None), |limit| Err(CodecError::ResourceLimit(limit)));
-        }
     };
     if state.records().bodies.is_empty() {
         return Ok(None);
@@ -1114,11 +1207,10 @@ pub(super) struct HeldState {
 /// plans, with the result bodies of those items, as
 /// [`NeutralDesign::history_states`] commits it (f3d.md §3.1, "History
 /// states"; cadir-v11.md §3.4, Features without their state). `None` where
-/// that attempt writes no item before the feature. `scope` is the position
-/// of the root scope ([`root_scope_at`]).
+/// that attempt writes no item before the feature.
 pub(super) fn held_state(
     target: &CadIr,
-    scope: usize,
+    scope: &DesignScope,
     missing_states: MissingStateForm,
     earlier: &Fallback,
     fallback: &Fallback,
@@ -1127,7 +1219,6 @@ pub(super) fn held_state(
         .ends
         .keys()
         .find(|feature| !earlier.ends.contains_key(*feature))?;
-    let scope = &target.design.scopes[scope];
     let [current] = scope.current.as_slice() else {
         return None;
     };
@@ -1238,7 +1329,8 @@ impl NeutralDesign<'_> {
         rebased: Option<&crate::design_v11::configurations::rebase::Rebased>,
         streams: Option<(&[u8], &[u8])>,
     ) -> Result<(roster::Members, configurations::Configurations), RecordFailure> {
-        let scope = root_scope(target)
+        let scope = target
+            .root_scope()
             .ok_or_else(|| CodecError::Malformed("the design has no root scope".into()))?;
         let seed = match streams {
             Some((smbh, _)) => smbh.to_vec(),
@@ -1325,6 +1417,11 @@ impl NeutralDesign<'_> {
         self.parameters.restated()
     }
 
+    /// What became of each feature of `target`.
+    pub(super) fn lowering(&self, target: &CadIr) -> Result<LoweringReport, CodecError> {
+        lowering_report(target, self.timeline.iter().cloned(), self.freeze.clone())
+    }
+
     pub(super) fn into_losses(self) -> Vec<LossNote> {
         let mut losses = self.losses;
         losses.extend(self.parameters.into_losses());
@@ -1360,7 +1457,7 @@ pub(super) fn written_sketch_records<'a>(
     if fallback.reason(Part::Sketches).is_some() {
         return BTreeSet::new();
     }
-    let Some(scope) = root_scope(target) else {
+    let Some(scope) = target.root_scope() else {
         return BTreeSet::new();
     };
     let features = scope_features(target, scope);
@@ -1399,39 +1496,14 @@ pub(super) fn written_sketch_records<'a>(
         .collect()
 }
 
-/// The design scope of the root definition: the document's one scope, or
-/// the scope whose definition no occurrence places.
-pub(in crate::writer::generate) fn root_scope(target: &CadIr) -> Option<&DesignScope> {
-    root_scope_at(target).map(|at| &target.design.scopes[at])
-}
-
 /// Whether the root scope states a timeline: an ordered container among its
 /// roots.
 pub(super) fn states_timeline(target: &CadIr) -> bool {
-    root_scope(target).is_some_and(|scope| {
+    target.root_scope().is_some_and(|scope| {
         target.design.containers.iter().any(|container| {
             matches!(container, Container::Ordered { .. }) && scope.roots.contains(container.id())
         })
     })
-}
-
-/// The position of [`root_scope`] among the document's scopes.
-pub(super) fn root_scope_at(target: &CadIr) -> Option<usize> {
-    match target.design.scopes.as_slice() {
-        [] => None,
-        [_] => Some(0),
-        scopes => {
-            let placed = target
-                .model
-                .occurrences
-                .iter()
-                .map(|occurrence| &occurrence.prototype)
-                .collect::<BTreeSet<_>>();
-            scopes
-                .iter()
-                .position(|scope| !placed.contains(&scope.definition))
-        }
-    }
 }
 
 /// The losses of a design the writer drops: every design scope, container,

@@ -3,8 +3,10 @@
 use super::cache::SnapshotCache;
 use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
-use super::topology_rows::{unique_rows, KeyedRows};
-use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology};
+use super::topology_rows::unique_rows;
+use crate::history_records::face_points::FaceBoundaries;
+use crate::history_records::keyed_rows::KeyedRows;
+use crate::history_records::AsmHistoricalTopology;
 use std::collections::{HashMap, HashSet};
 
 type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
@@ -51,48 +53,6 @@ pub(super) fn endpoint_index(topology: &AsmHistoricalTopology) -> EdgeEndpoints 
             .iter()
             .map(|edge| (edge.edge, [edge.start_vertex, edge.end_vertex])),
     )
-}
-
-/// The rows of one state that lead from a face over its loops and coedges to
-/// its boundary edges.
-pub(super) struct FaceBoundaries<'a> {
-    pub(super) face_loops: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) loop_coedges: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) coedges: KeyedRows<'a, AsmHistoricalCoedge>,
-}
-
-impl<'a> FaceBoundaries<'a> {
-    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        Self {
-            face_loops: KeyedRows::new(&topology.face_loops),
-            loop_coedges: KeyedRows::new(&topology.loop_coedges),
-            coedges: KeyedRows::new(&topology.coedge_topology),
-        }
-    }
-
-    /// The edge of each coedge in the loops of `face`, once per coedge. A row
-    /// that the state lacks gives no edge.
-    pub(super) fn stated_edges(&self, face: i64) -> impl Iterator<Item = i64> + '_ {
-        self.face_loops
-            .members(face)
-            .unwrap_or_default()
-            .iter()
-            .flat_map(move |&loop_| self.loop_coedges.members(loop_).unwrap_or_default())
-            .filter_map(move |&coedge| self.coedges.get(coedge))
-            .map(|coedge| coedge.edge)
-    }
-
-    /// The boundary edges of `face`, or `None` where the state lacks or
-    /// repeats a row that leads to one of them.
-    fn complete_edges(&self, face: i64) -> Option<FastSet<i64>> {
-        let mut edges = FastSet::default();
-        for &loop_ in &self.face_loops.sole(face)?.member_refs {
-            for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
-                edges.insert(self.coedges.sole(coedge)?.edge);
-            }
-        }
-        Some(edges)
-    }
 }
 
 /// The boundary edges of each face of `topology` that has them complete.

@@ -8,7 +8,7 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::trimmed_regions::TrimmedRegions;
-use crate::history::face_points::FacePoints;
+use crate::history_records::face_points::FacePoints;
 use crate::history_records::fast_map::FastMap;
 use crate::loss::F3dLossCode;
 use crate::records::{

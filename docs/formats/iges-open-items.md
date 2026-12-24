@@ -173,7 +173,7 @@ from a conformant file.
 
 **Question.** Which name applies when one body owner or one Type 510 face has conflicting valid Type 406 Form 15 names?
 
-**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed, and charges `iges/presentation.face-name-ambiguous` and leaves the face unnamed. One function reads the names of both. `iges.md` states that Form 15 attaches one name.
+**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed, and charges `iges/presentation.face-name-ambiguous` and leaves the face unnamed. One function (`entities/properties.rs`, `attached_property`) reads the names of both and of drawings and notes. `iges.md` states that Form 15 attaches one name.
 
 **Need.** A file with conflicting valid names must establish the correct selection rule.
 

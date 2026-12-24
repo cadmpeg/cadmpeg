@@ -548,6 +548,8 @@ pub(crate) enum SldprtLossCode {
     GeometryIntersectionTerminatorAbsent,
     /// A Parasolid attribute row or field does not resolve.
     MetadataAttributeUnresolved,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// Current face records carry conflicting or incoherent color bindings.
     AppearanceFaceColorUnresolved,
     /// Appearance assignments have no unambiguous `DisplayLists` target.
@@ -696,6 +698,10 @@ pub(crate) enum SldprtLossCode {
     WriterConfigurationIdentityAssigned,
     /// Export omits the named bodies.
     WriterBodiesOmitted,
+    /// Export omits the named faces, whose surface has no record.
+    WriterFacesOmitted,
+    /// Export writes the named edges without their curve, which has no record.
+    WriterEdgeCurvesOmitted,
     /// Export writes the named faces without their name.
     WriterFaceNamesOmitted,
     /// Export writes the named bodies without their name.
@@ -1377,6 +1383,7 @@ impl SldprtLossCode {
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
             Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::AppearanceFaceColorUnresolved => "appearance.face-color-unresolved",
             Self::AppearanceAssignmentUnresolved => "appearance.assignment-unresolved",
             Self::NativeAppearanceScopeUnresolved => "appearance.native-scope-unresolved",
@@ -1441,6 +1448,8 @@ impl SldprtLossCode {
             }
             Self::WriterConfigurationIdentityAssigned => "writer.configuration-identity-assigned",
             Self::WriterBodiesOmitted => "writer.bodies-omitted",
+            Self::WriterFacesOmitted => "writer.faces-omitted",
+            Self::WriterEdgeCurvesOmitted => "writer.edge-curves-omitted",
             Self::WriterFaceNamesOmitted => "writer.face-names-omitted",
             Self::WriterBodyNamesOmitted => "writer.body-names-omitted",
             Self::WriterAppearanceFieldsOmitted => "writer.appearance-fields-omitted",
@@ -1647,6 +1656,8 @@ impl SldprtLossCode {
             Self::WriterNativeSketchOriginRelationAdded => Severity::Warning,
             Self::WriterConfigurationIdentityAssigned => Severity::Warning,
             Self::WriterBodiesOmitted => Severity::Warning,
+            Self::WriterFacesOmitted => Severity::Warning,
+            Self::WriterEdgeCurvesOmitted => Severity::Warning,
             Self::WriterFaceNamesOmitted => Severity::Warning,
             Self::WriterBodyNamesOmitted => Severity::Warning,
             Self::WriterAppearanceFieldsOmitted => Severity::Warning,
@@ -1845,6 +1856,7 @@ impl SldprtLossCode {
             | Self::GeometryCarrierApproximated
             | Self::GeometryIntersectionTerminatorAbsent
             | Self::MetadataAttributeUnresolved
+            | Self::HeaderControlsOmitted
             | Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved
@@ -2034,6 +2046,7 @@ impl SldprtLossCode {
             Self::CamStockSideOrderAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamMachineSelectionAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::MetadataAttributeUnresolved => LossTaxonomy::AttributesNotTransferred,
+            Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterPmiMeshOmitted => LossTaxonomy::TessellationOmitted,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
@@ -2050,6 +2063,8 @@ impl SldprtLossCode {
             Self::WriterNativeSketchOriginRelationAdded => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterConfigurationIdentityAssigned => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodiesOmitted => LossTaxonomy::GeometryNotTransferred,
+            Self::WriterFacesOmitted => LossTaxonomy::GeometryNotTransferred,
+            Self::WriterEdgeCurvesOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterFaceNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterBodyNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterAppearanceFieldsOmitted => LossTaxonomy::AppearanceReduced,
@@ -2765,6 +2780,7 @@ mod tests {
                 "geometry.carrier-approximated",
                 "geometry.intersection-terminator-absent",
                 "metadata.attribute-unresolved",
+                "metadata.header-controls-omitted",
                 "appearance.face-color-unresolved",
                 "appearance.assignment-unresolved",
                 "appearance.native-scope-unresolved",
@@ -2823,6 +2839,8 @@ mod tests {
                 "writer.native-sketch-origin-relation-added",
                 "writer.configuration-identity-assigned",
                 "writer.bodies-omitted",
+                "writer.faces-omitted",
+                "writer.edge-curves-omitted",
                 "writer.face-names-omitted",
                 "writer.body-names-omitted",
                 "writer.appearance-fields-omitted",

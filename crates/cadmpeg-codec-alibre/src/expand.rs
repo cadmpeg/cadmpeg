@@ -248,6 +248,9 @@ fn decode_assembly_with_datums<'a>(
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
     losses.extend(container.undecoded_assembly_streams_loss(ctx));
+    if let Some(message) = part.unread.message() {
+        losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));
+    }
     losses.extend(model_losses(&model));
     let mut build = Build {
         ir,

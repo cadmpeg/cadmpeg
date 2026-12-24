@@ -6293,6 +6293,7 @@ impl CatiaNative {
             mut entity_records,
             value_blocks: parsed_value_blocks,
             bounded_catalogs,
+            bounded_graphs,
             assumed_heads,
         } = ObjectLayer::read(ctx, design.bytes(), |byte_offset, byte_len| {
             if let Some(run) = design.run_of(byte_offset) {
@@ -6323,6 +6324,7 @@ impl CatiaNative {
             }
         })?;
         refusal.push_catalog_scan_bounded(bounded_catalogs);
+        refusal.push_object_graph_scan_bounded(bounded_graphs);
         refusal.push_object_head_form_assumed(assumed_heads);
         let catalogs_by_graph = named_records::graph_catalogs(&catalogs, &object_graphs);
         for entity in &mut entity_records {

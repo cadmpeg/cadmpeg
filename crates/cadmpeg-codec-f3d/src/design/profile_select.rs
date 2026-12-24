@@ -21,9 +21,9 @@ use crate::design::geometry::{
     point_on_sketch_curve, profile_loops_are_independent, project_to_sketch,
     region_containing_points, sketch_entity_endpoints, ProfileGeometryWork,
 };
-use crate::history::face_points::FacePoints;
-use crate::history::topology_rows::KeyedRows;
+use crate::history_records::face_points::FacePoints;
 use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
+use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::states::histories_of_scope;
 use crate::ids::native_stream;
 use crate::records::feature::scope_layout::sole;

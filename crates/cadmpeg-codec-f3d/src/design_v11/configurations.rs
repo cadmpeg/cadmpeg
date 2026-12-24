@@ -36,7 +36,7 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
@@ -1113,10 +1113,7 @@ impl<'a> Values<'a> {
             .and_then(|stated| stated.expression.as_ref())
         {
             Some(expression) => Some(expression),
-            None => match &parameter.definition {
-                ParameterDefinition::Expression(expression) => Some(expression),
-                _ => None,
-            },
+            None => parameter.definition.expression(),
         };
         let value = match expression {
             Some(Expression::Neutral(Neutral(node))) => {

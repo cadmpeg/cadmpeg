@@ -842,7 +842,7 @@ A detailed curve record is immediately followed by a curve-detail marker of the 
 
 A profile-locus marker with role u16 `2` and body `00 00 80 bf 00 00 0c 00` is an auxiliary curve record rather than an independent sketch entity. It may supply detail, selection, or display state to another curve. It defines independent neutral geometry only when its complete record matches a construction-axis or construction-circle layout.
 
-Keywords feature attributes that contain object identifiers use the feature's `id` namespace. A document that holds more than one feature tree can repeat an `id` across the trees; a reference to a repeated `id` does not resolve. `DissectableChildren` is a separator-delimited ordered list of child object identifiers. A single sketch child of an extrusion is that extrusion's profile dependency.
+Keywords feature attributes that contain object identifiers use the feature's `id` namespace. A document that holds more than one feature tree can repeat an `id` across the trees; a reference to a repeated `id` does not resolve. The two plane identifiers of a reference-axis object name planes of the axis's own tree, so only an `id` that this tree repeats does not resolve. `DissectableChildren` is a separator-delimited ordered list of child object identifiers. A single sketch child of an extrusion is that extrusion's profile dependency.
 
 The decimal `id` of a Keywords `Layer` element indexes the layers of its document and shares no namespace with feature object identifiers. The reserved `id` `-1` names no object. Several elements can carry `-1`, and none of them takes part in the uniqueness of feature object identifiers.
 
@@ -1950,8 +1950,21 @@ The strings after a row's tolerance literal and before the next row or the
 four-string block are its compartments. A compartment string that equals the
 `DatumIdentifier` of a semantic `GdtDatum` names a datum reference; datum
 references take precedence in row order, and a `<MOD-` token after one
-modifies it. A row that names a datum that does not transfer leaves its
-tolerance without a datum system and marked, in the same way.
+modifies it. A row has at most nine such strings when each compartment holds
+one datum: three strings that name no datum, then three datums with an optional
+modifier each. A row with more strings holds a common datum in one compartment.
+Each datum of a common datum is a string of its own, and the three modifiers of
+that compartment follow its three datums, so the strings do not state which
+datums are common or which datum a modifier belongs to. A row names a datum
+that does not read when the datum does not transfer, when several datums have
+its identifier, when a `<MOD-` token modifies it, or when a string joins it to
+other text with `-`. Such a row, and a row of more than nine strings that names
+several datums, leaves its tolerance without a datum system and marked, in the
+same way. Every tolerance of a display that has
+no stored datum system is marked when a row disagrees with the stored datum
+system of its tolerance, or when each row names a datum and the rows do not
+pair with the tolerances. All other compartment strings, such as a projected
+height, name no datum.
 
 A geometric-tolerance display without a feature path attaches to faces through
 `moFaceRef_c` objects (§2.3). A first hop of class `moSimpleSurfIdRep_c`,
@@ -4551,11 +4564,7 @@ The default XML root is `Properties` in namespace `http://schemas.openxmlformats
 
 A number and a Boolean are the trimmed text of the child.
 
-The legacy stream uses MS-OLEPS PropertySetStream framing. Its fixed header is byte-order u16, version u16, system identifier u32, CLSID bytes[16] and section count u32, all integer fields little-endian. Byte order is 0xfffe, version is 0 or 1, and section count is 1 or 2. Each descriptor is FMTID bytes[16] followed by a stream-relative section offset u32. The two-section form orders DocumentSummaryInformation FMTID `{D5CDD502-2E9C-101B-9397-08002B2CF9AE}` before UserDefinedProperties. GUID fields use the standard mixed-endian GUID representation.
-
-A property set begins with total size u32 and property count u32. Each property-directory entry is PID u32 followed by set-relative value offset u32. Entries are ordered by increasing value offset; PID order is independent. Offsets are unique, aligned to four bytes, outside the directory and within the declared set size. A typed value begins with type u16 and zero padding u16. PID 0 instead begins with dictionary-entry count u32. A dictionary entry starts with PID u32 and name length u32. Code page 1200 counts UTF-16 code units including the null terminator and pads each name to four bytes; other codepages count 8-bit characters including the null terminator and do not pad each name.
-
-Every property set has unnamed PID 1 with type VT_I2 as its codepage control. The control denotes a codepage identifier; its word is not a user property value. The XML rendering can state 65001 in its `vt:i2` element. Decode dictionary and LPSTR strings with the declared codepage; LPWSTR strings use UTF-16LE.
+The legacy stream is a property-set stream (see [OLE property sets](property_set.md)). It has one or two sections. The two-section form orders DocumentSummaryInformation FMTID `{D5CDD502-2E9C-101B-9397-08002B2CF9AE}` before UserDefinedProperties. The property entries of a section are ordered by increasing value offset; PID order is independent. A section has one dictionary and one code page. The XML rendering can state code page 65001 in its `vt:i2` element. Fewer than four zero bytes follow a value or a dictionary.
 
 A property of the legacy stream transfers the scalar that its typed value stores: a signed integer, an unsigned integer, a real, a Boolean, or text.
 

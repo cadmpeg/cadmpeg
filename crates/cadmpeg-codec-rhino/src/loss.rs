@@ -149,6 +149,8 @@ pub(crate) enum RhinoLossCode {
     /// A hidden carrier that no topology uses has no display colour, so no
     /// appearance binding states its visibility.
     FreeGeometryVisibilityNotStated,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// A recognized annotation userdata payload could not be typed.
     AnnotationUserdataDropped,
     /// Viewport userdata has no typed CADIR owner.
@@ -215,7 +217,8 @@ pub(crate) enum RhinoLossCode {
     MeshVertexPrecisionReduced,
     /// Mesh normals are written at reduced (f32) precision.
     MeshNormalPrecisionReduced,
-    /// Standalone support points and curves cannot keep their dependency.
+    /// Standalone support points, curves and surfaces cannot keep their
+    /// dependency.
     WriterSupportGeometryWithheld,
     /// A mesh that displays a body was omitted.
     WriterBodyMeshWithheld,
@@ -316,6 +319,7 @@ impl RhinoLossCode {
             Self::FreeGeometryVisibilityNotStated => {
                 "presentation.free-geometry-visibility-not-stated"
             }
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::AnnotationUserdataDropped => "annotation.userdata-dropped",
             Self::ViewportUserdataDropped => "viewport.userdata-dropped",
             Self::MeshNgonGroupingDropped => "mesh.ngon-grouping-dropped",
@@ -402,7 +406,9 @@ impl RhinoLossCode {
             Self::TrimPcurveDropped => LossTaxonomy::PcurveOmitted,
             Self::IntegrityFailure => LossTaxonomy::IntegrityFailure,
             Self::PresentationRecordDropped => LossTaxonomy::AssetNotTransferred,
-            Self::FreeGeometryVisibilityNotStated => LossTaxonomy::MetadataNotTransferred,
+            Self::FreeGeometryVisibilityNotStated | Self::HeaderControlsOmitted => {
+                LossTaxonomy::MetadataNotTransferred
+            }
             Self::ViewportUserdataDropped => LossTaxonomy::RecordNotTyped,
             Self::MeshNgonGroupingDropped | Self::MeshQuadTopologyTriangulated => {
                 LossTaxonomy::RecordNotTyped
@@ -524,6 +530,7 @@ mod tests {
                 "container.integrity-failure",
                 "presentation.record-dropped",
                 "presentation.free-geometry-visibility-not-stated",
+                "metadata.header-controls-omitted",
                 "annotation.userdata-dropped",
                 "viewport.userdata-dropped",
                 "mesh.ngon-grouping-dropped",

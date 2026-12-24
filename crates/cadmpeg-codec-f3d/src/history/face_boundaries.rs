@@ -138,9 +138,10 @@ pub(super) fn face_boundary_edges<'a>(
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<i64> {
-    let boundaries = topology_queries
-        .boundaries
-        .get(topology, super::topology_cache::FaceBoundaries::new);
+    let boundaries = topology_queries.boundaries.get(
+        topology,
+        crate::history_records::face_points::FaceBoundaries::new,
+    );
     let mut edges = Vec::new();
     for face in faces.iter().filter_map(|face| stable_ref(face.as_str())) {
         edges.extend(boundaries.stated_edges(face));

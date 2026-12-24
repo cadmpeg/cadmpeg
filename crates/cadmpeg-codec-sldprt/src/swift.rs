@@ -579,7 +579,7 @@ pub(crate) fn annotations(
     if without_datums > 0 {
         losses.push(
             crate::loss::SldprtLossCode::PmiSwiftDatumSystemUnresolved.note(format!(
-                "{without_datums} SWIFT geometric tolerance(s) name a datum that does not transfer; they were transferred without a datum system."
+                "{without_datums} SWIFT geometric tolerance(s) name datums that do not all read; they were transferred without a datum system."
             )),
         );
     }

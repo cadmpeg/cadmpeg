@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use super::dimension::Dimension;
 use super::names::{CodecId, CodecName, NativeNameValue};
 use super::options::NativeOptions;
-use super::selection::OrderedSelection;
-use crate::design::ids::ConfigurationId;
+use super::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
+use crate::design::ids::{ConfigurationId, ContainerId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
@@ -390,6 +390,30 @@ impl ConstructionInput {
             reference: Some(InputReference::Picks(reference)),
             value: None,
             reversed: None,
+        }
+    }
+
+    /// The one principal element that the input picks, and the container
+    /// whose origin it belongs to. `None` where the input picks several
+    /// elements or another kind of element, a part of the element, or an
+    /// element of another definition or occurrence.
+    ///
+    /// The state of the selection does not count: a principal element is the
+    /// same in every state.
+    #[must_use]
+    pub fn principal(&self) -> Option<(PrincipalEntity, Option<&ContainerId>)> {
+        let Some(InputReference::Picks(selection)) = &self.reference else {
+            return None;
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            return None;
+        };
+        match picks.as_slice() {
+            [pick] if pick.context.is_none() && pick.domain.is_none() => match &pick.target {
+                PickTarget::Principal { entity, container } => Some((*entity, container.as_ref())),
+                _ => None,
+            },
+            _ => None,
         }
     }
 }

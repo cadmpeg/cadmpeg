@@ -8,8 +8,8 @@ use cadmpeg_ir::native::NativeToken;
 use crate::card::{CardScan, ScannedLine, Section};
 
 use crate::directory::{DirectoryEntry, SourceStatus, UseFlag};
-use crate::entities::drawing::drawing_property_value;
 use crate::entities::geometry::{entry_transform, BoundaryEndpoint, BoundaryVertexDerivation};
+use crate::entities::properties::{attached_properties, attached_property, PropertyRead};
 use crate::entities::structure::{
     array_base_type, flow_join_target_valid, placement_affine, signal_string_geometry_target,
     PlacementRejection,
@@ -1768,41 +1768,6 @@ struct NativeDrawing {
     units_name: Option<NativeBytes<Vec<u8>>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ambiguous_property_forms: Vec<i64>,
-}
-
-fn choose_drawing_property(
-    trailing: Option<&crate::parameter::ResolvedGroups>,
-    form: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-) -> (Option<u32>, bool) {
-    let mut selected = None;
-    let mut first_value = None;
-    let mut conflicting = false;
-    for sequence in trailing
-        .into_iter()
-        .flat_map(crate::parameter::ResolvedGroups::properties)
-    {
-        if !entries
-            .get(sequence)
-            .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
-        {
-            continue;
-        }
-        let Some(value) = records
-            .get(sequence)
-            .and_then(|record| drawing_property_value(form, record))
-        else {
-            continue;
-        };
-        if first_value.as_ref().is_some_and(|first| *first != value) {
-            conflicting = true;
-        } else if first_value.is_none() {
-            first_value = Some(value);
-        }
-        selected = Some(selected.map_or(*sequence, |current: u32| current.min(*sequence)));
-    }
-    ((!conflicting).then_some(selected).flatten(), conflicting)
 }
 
 #[derive(Clone)]
@@ -5299,18 +5264,16 @@ pub(crate) fn store(
                 .and_then(|span| span.checked_add(2))
                 .zip(record)
                 .and_then(|(index, record)| record.integer(index));
-            let trailing = trailing_pointer_analysis
-                .get(&entry.sequence)
-                .and_then(|analysis| match analysis {
-                    TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                    _ => None,
-                });
-            let (name_property, name_ambiguous) =
-                choose_drawing_property(trailing, 15, &entries, &by_directory);
-            let (size_property, size_ambiguous) =
-                choose_drawing_property(trailing, 16, &entries, &by_directory);
-            let (units_property, units_ambiguous) =
-                choose_drawing_property(trailing, 17, &entries, &by_directory);
+            let properties = attached_properties(trailing_pointer_analysis, entry.sequence);
+            let property = |form| match attached_property(properties, form, &entries, &by_directory)
+            {
+                PropertyRead::Value { sequence, .. } => (Some(sequence), false),
+                PropertyRead::Conflicting => (None, true),
+                PropertyRead::Absent | PropertyRead::Unreadable => (None, false),
+            };
+            let (name_property, name_ambiguous) = property(15);
+            let (size_property, size_ambiguous) = property(16);
+            let (units_property, units_ambiguous) = property(17);
             let ambiguous_property_forms = collect_native_items(
                 [
                     (15, name_ambiguous),
