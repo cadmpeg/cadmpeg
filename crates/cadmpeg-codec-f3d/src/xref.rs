@@ -1712,8 +1712,17 @@ pub(crate) fn grounded_to_parent(reference: &XrefReference) -> Option<bool> {
     legacy_external_placement_details(&source.frame_bytes)?.grounded_to_parent
 }
 
+/// The number after the colon in the browser name of the occurrence that
+/// `reference` places. `None` where its placement record states no number.
+pub(crate) fn instance_ordinal(reference: &XrefReference) -> Option<u32> {
+    let source = reference.placement_source.as_ref()?;
+    legacy_external_placement_details(&source.frame_bytes).map(|details| details.ordinal)
+}
+
 struct LegacyExternalPlacementDetails<'a> {
     carrier_record_index: u64,
+    /// The one-based number of the occurrence among those of its component.
+    ordinal: u32,
     occurrence_guid: crate::records::mesh::DesignRelaxedGuidText,
     occurrence_guid_offset: usize,
     owner: u64,
@@ -1839,9 +1848,7 @@ fn compact_legacy_members<'a>(
     ordinal_prefix: Option<u8>,
 ) -> Option<LegacyExternalPlacementDetails<'a>> {
     let mut at = at;
-    if View::u32_le_at(body, at)? == 0 {
-        return None;
-    }
+    let ordinal = View::u32_le_at(body, at).filter(|ordinal| *ordinal != 0)?;
     at += 4;
     let (metadata_guid, next) = lp_utf16_bounded_view(body, at, 36..=36)?;
     if !metadata_guid.is_guid_relaxed() {
@@ -1892,6 +1899,7 @@ fn compact_legacy_members<'a>(
     };
     (owner != 0 && at == body.len()).then_some(LegacyExternalPlacementDetails {
         carrier_record_index: View::u64_le_at(body, legacy_prefix::ENTITY)?,
+        ordinal,
         occurrence_guid,
         occurrence_guid_offset,
         owner,
@@ -1962,6 +1970,7 @@ fn legacy_leading_path_placement_details(
     let units = usize::try_from(legacy_identity_tail::ROLE_LENGTH_VALUE).ok()?;
     Some(LegacyExternalPlacementDetails {
         carrier_record_index: details.carrier_record_index,
+        ordinal: details.ordinal,
         occurrence_guid: details.occurrence_guid,
         occurrence_guid_offset: details.occurrence_guid_offset.checked_add(lead)?,
         owner: details.owner,
@@ -2027,10 +2036,11 @@ fn legacy_attributed_placement_generation(
     };
     let members = body.get(members_start..members_start + legacy_members::LEN + leading_len)?;
     let control = View::u16_le_at(members, legacy_members::CONTROL)?;
+    let ordinal = View::u32_le_at(members, legacy_members::ORDINAL)?;
     if (control != legacy_members::CONTROL_VALUE
         && !(control == legacy_identity_control::CONTROL_VALUE
             && (leading_placement || attributes_len == legacy_attributes::LEN)))
-        || View::u32_le_at(members, legacy_members::ORDINAL)? == 0
+        || ordinal == 0
         || members.get(member_offset(legacy_members::REFERENCE_SEPARATOR))
             != Some(&legacy_members::REFERENCE_SEPARATOR_VALUE)
     {
@@ -2119,6 +2129,7 @@ fn legacy_attributed_placement_generation(
     let tracking_units = usize::try_from(legacy_members::TRACKING_GUID_LENGTH_VALUE).ok()?;
     Some(LegacyExternalPlacementDetails {
         carrier_record_index: View::u64_le_at(body, legacy_prefix::ENTITY)?,
+        ordinal,
         occurrence_guid: lp_utf16_bounded_view(
             members,
             member_offset(legacy_members::TRACKING_GUID_LENGTH),

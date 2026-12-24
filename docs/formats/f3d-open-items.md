@@ -5113,7 +5113,7 @@ A role-`0x4` group at the start of the ordered-reference table can thus hold bod
 
 ### DR-1094. Default names in the language of the session
 
-**Question.** Which words does the timeline show in the default name of a construction feature, a joint origin, a coordinate system, a joint, a rigid group, a motion link, a constraint set, and a pasted occurrence in a session of another language than English, and where does a motion link store a name that the user gives it?
+**Question.** Which words does the timeline show in the default name of a construction feature, a joint origin, a coordinate system, a joint, a rigid group, a motion link, a constraint set, and an inserted or pasted occurrence in a session of another language than English, and where does a motion link store a name that the user gives it?
 
 **Known.** `f3d.md` "**Names of timeline items.**" gives the stored ordinals and the English words. The scope of a construction feature stores its kind spelling, which is `WorkAxis`, `WorkPoint`, or a spelling in the authoring language such as `Plan de construction` or `Axe de construction`. A French application session shows `Plan1`, `Axe1`, and `Point1` for scopes of ordinal 1 with the spellings `Plan de construction`, `Axe de construction`, and `WorkPoint`, and `Axe1` for a scope of ordinal 1 that stores `WorkAxis`. Joint kind codes `3`, `5`, `9`, and `10` have no known word.
 

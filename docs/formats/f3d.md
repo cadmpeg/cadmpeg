@@ -1123,7 +1123,9 @@ A compact planar sketch line stores nine f64 values at its geometry offset 133: 
 | `Canvas` | the persistent label of the geometry record |
 | `Decal` | the name in the placement record |
 | paste or body-to-component object | the kind spelling of the object, for example `CopyPasteBodies`, `CutPasteBodies`, or `Body->Comp`, directly followed by its ordinal |
-| `CopyPaste`, `CutPaste` | the kind spelling, a space, and the name of the pasted occurrence, for example `CopyPaste Wheel:2` |
+| `Component Insert`, `CopyPaste`, `CutPaste` | the kind spelling, a space, and the name of the inserted or pasted occurrence, for example `CopyPaste Wheel:2` |
+
+The name of an occurrence of a linked design is the display name of the design, a colon, and the ordinal in the member sequence of its placement record (§1.4).
 
 The joints, as-built joints, rigid groups, motion links, and constraint sets of one component share one count of ordinals. The words are those of an English application session (DR-1094). A paste or body-to-component object stores its kind and ordinal after its LP-UTF16 removal key of 36 code units: three zero bytes, a u32 reference count, that many same-segment references, u32 `0xffffffff`, the LP-UTF16 kind, and the u32 ordinal. A zero u32 and an LP-UTF16 custom label can follow the ordinal.
 

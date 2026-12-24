@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -268,10 +268,28 @@ pub(super) fn creations(
     moves
 }
 
-/// Give each item that pastes or cuts one occurrence the name that Fusion
-/// shows: the stored kind spelling and the name of the occurrence. Each name
-/// is composed and charged; an item whose occurrence has no known name keeps
-/// the kind spelling and the ordinal.
+/// The name of a component in the browser. A linked design has the display name
+/// of its document as its label, or the path of the document where the archive
+/// states no display name.
+fn component_name(definition: &ProductDefinition) -> Option<&str> {
+    definition.source_name.as_deref().or_else(|| {
+        let path = match &definition.storage {
+            Storage::File { document, .. } | Storage::External(document) => {
+                document.path.as_ref().map(NonBlankString::as_str)
+            }
+            Storage::Embedded => None,
+        };
+        definition
+            .label
+            .as_deref()
+            .filter(|label| path != Some(*label))
+    })
+}
+
+/// Give each item that inserts, pastes or cuts one occurrence the name that
+/// Fusion shows: the stored kind spelling and the name of the occurrence. Each
+/// name is composed and charged; an item whose occurrence has no known name
+/// keeps the kind spelling and the ordinal.
 pub(super) fn names(
     features: &mut [Feature],
     occurrences: &[Occurrence],
@@ -283,7 +301,10 @@ pub(super) fn names(
         .design_parameter_scopes
         .iter()
         .filter(|scope| {
-            matches!(scope.kind_name(), "CopyPaste" | "CutPaste") && stored_name(scope).is_none()
+            matches!(
+                scope.kind_name(),
+                "Component Insert" | "CopyPaste" | "CutPaste"
+            ) && stored_name(scope).is_none()
         })
         .map(|scope| (scope.id.as_str(), scope))
         .collect::<HashMap<_, _>>();
@@ -296,12 +317,18 @@ pub(super) fn names(
         .collect::<HashMap<_, _>>();
     let definitions = definitions
         .iter()
-        .filter_map(|definition| Some((&definition.id, definition.source_name.as_deref()?)))
+        .filter_map(|definition| Some((&definition.id, component_name(definition)?)))
         .collect::<HashMap<_, _>>();
     let ordinals = records
         .design_component_occurrences
         .iter()
         .map(|carrier| (carrier.id.as_str(), carrier.occurrence_ordinal()))
+        .chain(records.xref_references.iter().filter_map(|reference| {
+            Some((
+                reference.id.as_str(),
+                crate::xref::instance_ordinal(reference)?,
+            ))
+        }))
         .collect::<HashMap<_, _>>();
     for feature in features {
         let Some(scope) = feature

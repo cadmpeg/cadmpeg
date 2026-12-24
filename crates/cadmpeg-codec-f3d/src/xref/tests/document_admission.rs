@@ -580,9 +580,10 @@ fn leading_source_placement_admits_control_one_with_a_local_matrix() {
     }
 }
 
-/// The control word states the grounding in each attributed form.
+/// The control word states the grounding in each attributed form, and the
+/// ordinal after it numbers the occurrence.
 #[test]
-fn attributed_placements_state_grounding() {
+fn attributed_placements_state_grounding_and_ordinal() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
     let identity = super::super::IDENTITY_ROWS;
     let mut frames = Vec::new();
@@ -605,5 +606,6 @@ fn attributed_placements_state_grounding() {
     for (frame, grounded) in frames {
         let details = super::super::legacy_external_placement_details(&frame).unwrap();
         assert_eq!(details.grounded_to_parent, Some(grounded));
+        assert_eq!(details.ordinal, 2);
     }
 }
