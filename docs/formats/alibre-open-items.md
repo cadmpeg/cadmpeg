@@ -22,7 +22,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the leading integer, flags, four doubles, and vector after the curve bounds of `skinsur` state, and how do they select section matching and end conditions?
 
-**Known.** The two-section form starts with an integer, three flags, and the integer 2. Each section stores four doubles of `-1`, its section parameter (0 or 1), a `straight` descriptor (position, vector, scalar) or an `ellipse` descriptor (position, two vectors, scalar), two optional curve bounds, a vector, `null_surface`, a double 0, `null_law`, and `null_pcurve`. An integer 0 and an enum 0 precede the solved `nubs` block; its fit tolerance and six zero array counts close the subtype. The cache-fit tolerance is separate from the header `resabs`. The decoder carries the fitted block as the face carrier. It states a ruled surface when the fitted block is linear in `v` (`alibre.md` §2.5), and keeps the construction untyped (`alibre/geometry.procedural-surface-untyped`) in each other case. The three booleans are false, true, and false, the four doubles are -1, the vector is zero, and the law name is `null_law` in every loft that reads. The coedge pcurves decode from `exppc` blocks or from the selected support slot of a summary `parcur` construction.
+**Known.** The two-section form starts with an integer, three flags, and the integer 2. Each section stores four doubles of `-1`, its section parameter (0 or 1), a `straight` descriptor (position, vector, scalar) or an `ellipse` descriptor (position, two vectors, scalar), two optional curve bounds, a vector, `null_surface`, a double 0, `null_law`, and `null_pcurve`. An integer 0 and an enum 0 precede the solved `nubs` block; its fit tolerance and six zero array counts close the subtype. The cache-fit tolerance is separate from the header `resabs`. The decoder carries the fitted block as the face carrier. It states a ruled surface when the fitted block is linear in `v` (`alibre.md` §2.5), and keeps the construction untyped (`alibre/geometry.procedural-surface-untyped`) in each other case. The three booleans are false, true, and false, the four doubles are -1, the vector is zero, and the law name is `null_law` in every loft that reads. The solved surface of each side face of `loft` is straight between the sections, so these values occur with no end condition and with the section matching of `alibre.md` §4.6. The coedge pcurves decode from `exppc` blocks or from the selected support slot of a summary `parcur` construction.
 
 **Need.** A loft between two sections with a known profile, saved with each guide and tangency control changed in turn, with the leading integer, section flags, four doubles, vector, and law name compared against the controls.
 
@@ -40,9 +40,22 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** Which entities and attributes store a pattern, mirror, shell, thread, draft, and rib, and which attributes of a sweep state its condition, its orientation, and its other settings?
 
-**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores an empty dimension list at attribute 0, the integer 0 at attribute 1, the profile sketch at attribute 2, the path sketches at attribute 3, nulls at attributes 4 to 6, the logical `.F.` at attribute 7, the integer 2 at attribute 8, a `SWEEPENTIREPATHCONDITION` record with no attribute at attribute 9, and the logical `.F.` at attribute 10 of `SWEEPSKETCHOPERATION`; the decoder does not map attributes 1 and 4 to 10 and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. A sweep profile and each planar path sketch use the same whole-sketch selection as an extrusion profile. A `DESIGNSKETCHXYZ` path made only of `LINEXYZ` primitives selects spatial line entities in primitive order. A path with an arc or spline reports `alibre/history.sweep-sketch-unresolved` with its role and record class. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
+**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores an empty dimension list at attribute 0, the integer 0 at attribute 1, the profile sketch at attribute 2, the path sketches at attribute 3, nulls at attributes 4 to 6, the logical `.F.` at attribute 7, the integer 2 at attribute 8, a `SWEEPENTIREPATHCONDITION` record with no attribute at attribute 9, and the logical `.F.` at attribute 10 of `SWEEPSKETCHOPERATION`; the decoder does not map attributes 1 and 4 to 10 and reports `alibre/history.sweep-settings-unmapped`. The stored faces show which settings these values occur with (`alibre.md` §4.6), and one set of values does not settle what an attribute means:
 
-**Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a corner type, a path of several sketches, and a profile that is not a circle), with the attributes compared against the settings.
+| Attribute | Value in P10a and P10b | What the faces show |
+|---|---|---|
+| 1 | 0 | No setting is tied to this value. |
+| 4, 5, 6 | null | The section does not change its size. A guide, a taper, or a twist can be one of these references. |
+| 7 | `.F.` | No setting is tied to this value. |
+| 8 | 2 | The section keeps its angle to the path. The integer 2 also stands at attribute 7 of the extrusion and attribute 6 of the revolution, so it need not state the orientation. |
+| 9 | `SWEEPENTIREPATHCONDITION` | The faces use the whole path, which agrees with the name of the record. |
+| 10 | `.F.` | No setting is tied to this value. |
+
+The faces do not show a twist, because the circle is centred on the path, or the corner type, because the path is smooth.
+
+A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. A sweep profile and each planar path sketch use the same whole-sketch selection as an extrusion profile. A `DESIGNSKETCHXYZ` path made only of `LINEXYZ` primitives selects spatial line entities in primitive order. A path with an arc or spline reports `alibre/history.sweep-sketch-unresolved` with its role and record class. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
+
+**Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a fixed section orientation, a taper, a corner type on a path with a sharp corner, a path of several sketches, and a square profile, which shows a twist), with the attributes compared against the settings.
 
 ### ALB-14. Chamfer side and controls
 
@@ -80,9 +93,25 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the loft attributes after the section list state, and which kinds of `CONSTRAINTPAIRUV` besides 2, 4, and 6 exist?
 
-**Known.** `CONSTRAINTDISTANCEUV` holds two point references at attribute 0 and an aligned distance at attribute 2. The decoder maps it when the decoded point separation agrees. Unmapped constraint losses state the class, pair-kind code, and reader reason. `LOFTOPERATION` holds after the section list an empty list, the integer 2048, two lists of two reals `(1.,1.)` and `(0.1,0.1)` and `(0.,0.)`, a list of two logicals, the integer 4, and a logical. Kind 6 also pairs the circle reference of an arc with its endpoint reference. Their `REFERENCEDEPENDENTUV` records name the same arc; the circle has index 1 and the endpoint has index 2 or 3. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
+**Known.** `CONSTRAINTDISTANCEUV` holds two point references at attribute 0 and an aligned distance at attribute 2. The decoder maps it when the decoded point separation agrees. Unmapped constraint losses state the class, pair-kind code, and reader reason. `LOFTOPERATION` holds after the section list an empty list, the integer 2048, two lists of two reals `(1.,1.)` and `(0.1,0.1)` and `(0.,0.)`, a list of two logicals, the integer 4, and a logical. The stored faces of `loft.AD_PRT` show which settings these values occur with (`alibre.md` §4.6), and one file does not settle what an attribute means:
 
-**Need.** A loft with tangent end conditions and a changed section count, and sketches with one constraint of each kind (tangent, equal, perpendicular, dimension), with the records compared.
+| Attribute | Value in `loft` | What the faces show |
+|---|---|---|
+| 0, 3 | empty lists | No setting is tied to these values. |
+| 1 | 0 | No setting is tied to this value. |
+| 4 | 2048 | No setting is tied to this value. It can hold the matching of the sections as flags. |
+| 5 | `(1.,1.)` | No end condition shapes the faces, so a weight of 1 for each section has no effect here. |
+| 6 | `(0.1,0.1)` | The same: no value of 0.1 shows in the faces. |
+| 7 | `(0.,0.)` | Agrees with no end condition at each of the two sections, if the list holds an angle or a magnitude for each section. |
+| 8 | `(.F.,.F.)` | Agrees with no end condition at each of the two sections, if the list holds a flag for each section. |
+| 9 | 4 | The loft has four side faces, and the first section has four curves. The file does not show that the value counts either. |
+| 10 | `.F.` | The loft is not closed. No other link is known. |
+
+The rule that matches the sections is not known. The corner (10, 10) of the square goes to the start of the circle, and the other corners go to their nearest points. The decoder keeps the joints and states a native coupling mode.
+
+Kind 6 also pairs the circle reference of an arc with its endpoint reference. Their `REFERENCEDEPENDENTUV` records name the same arc; the circle has index 1 and the endpoint has index 2 or 3. A `CONSTRAINTPAIRUV` of another kind, or with another pair of operands, is reported by `alibre/history.sketch-constraint-unmapped`.
+
+**Need.** The loft of `loft.AD_PRT` saved again with one change in each file: a normal end condition at one section, that condition with another weight, another setting for the matching of the sections, a circle that starts at another angle, a square that starts at another corner, and a third section. The attributes, the poles of the side faces, and the joints are then compared. A loft with tangent end conditions, and sketches with one constraint of each kind (tangent, equal, perpendicular, dimension), with the records compared.
 
 ### ALB-15. Counterbore parameter order
 
