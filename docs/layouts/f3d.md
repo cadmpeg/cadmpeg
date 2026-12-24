@@ -11363,16 +11363,16 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `first_side_extent` | `u32` | little | spec | The current face-target payload starts at the first-side extent |
 | 4 | 11 | `first_side_offset_reference` | `bytes[11]` | little | spec | first-side offset reference at payload offset 4 |
+| 15 | 4 | `first_side_target_word` | `u32` | little | spec | offset 15 stores it for the first side |
 | 19 | 4 | `target_option` | `u32` | little | spec | target option at offset 19 is one |
 | 23 | 4 | `second_side_extent` | `u32` | little | spec | offset 23 stores the second-side extent |
 | 28 | 11 | `second_side_offset_reference` | `bytes[11]` | little | spec | offset 28 stores the second-side offset reference |
+| 39 | 4 | `second_side_target_word` | `u32` | little | spec | offset 39 stores it for a second-side extent `2` |
 | 43 | 11 | `second_side_taper_reference` | `bytes[11]` | little | spec | offset 43 stores the second-side taper reference |
 
 Unstated regions:
 
-- `15..19` (4 B): Target padding.
 - `27..28` (1 B): Target separator.
-- `39..43` (4 B): Target padding.
 
 ## `emboss_single_control_head`
 
@@ -17241,6 +17241,23 @@ Parsed by:
 | 23 | 11 | `second_taper_reference` | `bytes[11]` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` |
 | 34 | 1 | `post_taper_separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
 | 35 | 4 | `measurement` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+
+## `geometric_relationship_scope_prologue`
+
+Spec §Assembly operands · layout: byte offsets · size: 29 B
+
+`N` eleven-byte relation references follow, then the u32 operand count, two locator references, and the constraint-set reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/item_name.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 25 | 4 | `relation_count` | `u32` | little | spec | a u32 count of `N` at offset 25 |
+
+Unstated regions:
+
+- `0..25` (25 B): Scope header and prefix.
 
 ## `geometric_relationship_linear_relation`
 

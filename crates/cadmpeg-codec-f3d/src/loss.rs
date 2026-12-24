@@ -246,8 +246,8 @@ pub(crate) enum F3dLossCode {
     /// Sketches take the Feature label composed from the scope kind spelling
     /// and feature ordinal instead of a stored name.
     SketchNameComposedFromFeatureOrdinal,
-    /// A construction Feature takes the name composed from the scope kind
-    /// spelling and feature ordinal instead of a stored name.
+    /// A construction Feature or an assembly item takes a composed name
+    /// instead of a stored name.
     FeatureConstructionNameComposed,
     SketchMembershipConflict,
     SketchFolderClosingReference,
@@ -443,6 +443,12 @@ pub(crate) enum F3dLossCode {
     /// An Extrude start or termination face recipe binds several faces, and
     /// the one face whose operands carry every persistent name is selected.
     FeatureExtrudeFaceRecipeEveryNameAssumed,
+    /// A face recipe binds no complete boundary, and the face that carries the
+    /// persistent names of its first prefix operand is selected.
+    FeatureFaceRecipeOwnNameAssumed,
+    /// The recipe of an Extrude termination names several faces equally, and the
+    /// target is the face of the candidate rules.
+    FeatureExtrudeTargetCandidateAssumed,
     /// An Extrude start or termination pick names no unique face of its input state.
     FeatureExtrudeLimitFaceUnresolved,
     /// A Shell removed-face pick names no unique face of its input state.
@@ -1000,6 +1006,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
     FeatureExtrudeFaceControlAssumed,
+    /// The place that a nonzero target word selects on a target other than one
+    /// plane face is unstated (DR-329).
+    FeatureExtrudeTargetWordAssumed,
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
@@ -1183,7 +1192,8 @@ pub(crate) enum F3dLossCode {
     FeatureWorkAxisInputNull,
     /// A work axis whose stored line was read only in part states no line.
     FeatureWorkAxisPartialLineNative,
-    /// Reverse Normal body-group members lack the whole-body record type.
+    /// Reverse Normal body-group members lack the whole-body record type, or
+    /// the group gives no member and the scope references give the bodies.
     FeatureReverseNormalBodyUnverified,
     /// Through-all Cut participant group members lack a type-table
     /// registration and are read as whole bodies.
@@ -1332,7 +1342,7 @@ pub(crate) enum F3dLossCode {
     FeatureThickenFlagsAssumed,
     ThickenFrameAssumed,
     ThickenThicknessUnresolved,
-    /// A `Shell` reference table stores references outside its face-group members.
+    /// A `Shell` reference table stores references outside its walls, its body and removed-face groups, and their members.
     FeatureShellTableMembersAssumed,
     FeatureShellRemovedFacesAssumed,
     FeatureShellGroupRolesAssumed,
@@ -1341,6 +1351,8 @@ pub(crate) enum F3dLossCode {
     FeatureShellSlotOrderAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
     FeatureTrimMemberTypeAssumed,
+    /// The groups of a `BoundaryFill` scope that no read operand list names project as its tools.
+    FeatureBoundaryFillToolsAssumed,
     /// An Extrude bounded-face operand drops fallback faces that one recipe operand contradicts.
     FeatureFaceOperandFallbackContradicted,
     FeatureFaceOperandFallbackReplacedByRecipeEdge,
@@ -1918,6 +1930,10 @@ impl F3dLossCode {
             Self::FeatureExtrudeFaceRecipeEveryNameAssumed => {
                 "feature.extrude-face-recipe-every-name-assumed"
             }
+            Self::FeatureFaceRecipeOwnNameAssumed => "feature.face-recipe-own-name-assumed",
+            Self::FeatureExtrudeTargetCandidateAssumed => {
+                "feature.extrude-target-candidate-assumed"
+            }
             Self::FeatureExtrudeLimitFaceUnresolved => "feature.extrude-limit-face-unresolved",
             Self::FeatureShellRemovedFaceUnresolved => "feature.shell-removed-face-unresolved",
             Self::FeatureDatumElementUnresolved => "feature.datum-element-unresolved",
@@ -2270,6 +2286,7 @@ impl F3dLossCode {
                 "feature.extrude-auxiliary-selection-native"
             }
             Self::FeatureExtrudeFaceControlAssumed => "feature.extrude-face-control-assumed",
+            Self::FeatureExtrudeTargetWordAssumed => "feature.extrude-target-word-assumed",
             Self::FeatureExtrudeTargetOptionAssumed => "feature.extrude-target-option-assumed",
             Self::FeatureExtrudeThroughAllControlsAssumed => {
                 "feature.extrude-through-all-controls-assumed"
@@ -2570,6 +2587,7 @@ impl F3dLossCode {
             Self::FeatureShellSlotOrderAssumed => "feature.shell-slot-order-assumed",
             Self::FeatureShellPrefixFlagAssumed => "feature.shell-prefix-flag-assumed",
             Self::FeatureTrimMemberTypeAssumed => "feature.trim-member-type-assumed",
+            Self::FeatureBoundaryFillToolsAssumed => "feature.boundary-fill-tools-assumed",
             Self::FeatureExtrudeTargetDisputed => "feature.extrude-target-disputed",
             Self::FeatureFaceOperandFallbackReplacedByRecipeEdge => {
                 "feature.face-operand-fallback-replaced-by-recipe-edge"
@@ -2806,6 +2824,8 @@ impl F3dLossCode {
             | Self::HemFormAssumed
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureFaceRecipeOwnNameAssumed
+            | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
@@ -3236,6 +3256,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
+            | Self::FeatureExtrudeTargetWordAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
@@ -3424,6 +3445,7 @@ impl F3dLossCode {
             | Self::FeatureShellSlotOrderAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
+            | Self::FeatureBoundaryFillToolsAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
             | Self::FeatureFaceOperandFallbackContradicted
             | Self::FeatureExtrudeTargetDisputed
@@ -3717,6 +3739,8 @@ impl F3dLossCode {
             | Self::FaceRecipeMatchWorkExceeded
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureFaceRecipeOwnNameAssumed
+            | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
@@ -3929,6 +3953,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
+            | Self::FeatureExtrudeTargetWordAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeSideControlAssumed
@@ -4117,6 +4142,7 @@ impl F3dLossCode {
             | Self::FeatureShellSlotOrderAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
+            | Self::FeatureBoundaryFillToolsAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
             | Self::FeatureFaceOperandFallbackContradicted
             | Self::FeatureExtrudeTargetDisputed
@@ -4586,6 +4612,8 @@ mod tests {
                 "feature.face-recipe-feature-side-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
+                "feature.face-recipe-own-name-assumed",
+                "feature.extrude-target-candidate-assumed",
                 "feature.extrude-limit-face-unresolved",
                 "feature.shell-removed-face-unresolved",
                 "feature.datum-element-unresolved",
@@ -4833,6 +4861,7 @@ mod tests {
                 "feature.extrude-symmetric-measure-unstated",
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
+                "feature.extrude-target-word-assumed",
                 "feature.extrude-target-option-assumed",
                 "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-side-control-assumed",
@@ -5020,6 +5049,7 @@ mod tests {
                 "feature.shell-prefix-flag-assumed",
                 "feature.shell-slot-order-assumed",
                 "feature.trim-member-type-assumed",
+                "feature.boundary-fill-tools-assumed",
                 "feature.face-operand-fallback-contradicted",
                 "feature.face-operand-fallback-replaced-by-recipe-edge",
                 "feature.extrude-target-disputed",

@@ -101,6 +101,7 @@ impl Serialize for DesignParameterScope {
         emit_some!("mesh_sources", self.mesh_sources);
         emit_some!("form_cages", self.form_cages);
         emit_some!("input_states", self.input_states);
+        emit_some!("datum_inputs", self.datum_inputs);
         emit_some!("output_bodies", self.output_bodies);
         emit_opt!("configured_suppression", self.configured_suppression);
         emit_some!("linked_scopes", self.linked_scopes);
@@ -122,6 +123,10 @@ impl Serialize for DesignParameterScope {
             emit_opt!(
                 "extrude_side_controls",
                 extrude.extrude_side_controls.as_ref()
+            );
+            emit_opt!(
+                "extrude_target_words",
+                extrude.extrude_target_words.as_ref()
             );
             emit_opt!(
                 "fixed_extrude_parameters",
@@ -166,6 +171,7 @@ impl Serialize for DesignParameterScope {
         emit!("feature_ordinal_offset", self.feature_ordinal_offset);
         emit_opt!("label", self.label.as_ref());
         emit_opt!("display_name", self.display_name.as_deref());
+        emit_opt!("item_name", self.item_name.as_ref());
         emit_opt!("tail_flags", self.tail_flags.as_ref());
         emit_opt!("companion_suppressed", self.companion_suppressed.as_ref());
         emit_opt!("flange_side", self.flange_side.as_ref());
