@@ -171,7 +171,7 @@ The cumulative gate reaches L5. Schema 4 / file 1 is the primary dialect; schema
   - **In-place patching:** Patches retained `Document.xml` via `ir.native["fcstd"]` and repacks retained side entries deterministically with `Document.xml` first. Unedited XML records and side entries remain intact; checked leaf property edits and side-entry replacements update in place while preserving the retained schema (including schemas 2 and 3).
   - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). Unserializable edits stay as stored and report `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
   - **Target selection:** Target requests differing from the retained schema report `target.request-displaced`. New documents use `fcstd:schema-4`. For a geometry-only decode with bodies, or a model with neither history nor retained entries, the writer builds `Part::Feature` shapes from neutral topology.
-  - **Parametric synthesis:** Without retained entries, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. It refuses unsupported history, including assemblies, configurations, and suppressed features. The CLI edit tier remains `unverified_history`.
+  - **Parametric synthesis:** Without retained entries, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value and reports `export:parameter.flattened`. For unsupported history, including assemblies, configurations, and suppressed features, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
 - **Round trip (Verified):** Public fixtures write deterministically, re-decode to the same semantic fingerprint, accept typed property edits, and preserve named entries by identity and digest. Optional FreeCAD interop verification runs via [`tools/validate_fcstd_interop.py`](../tools/validate_fcstd_interop.py).
 - **Parametric verification:** [`scripts/verify-freecad-parametric.py`](../scripts/verify-freecad-parametric.py) uses FreeCAD to recompute cache-free output. Edit cases change a spreadsheet cell, recompute, and save. They check expressions and geometry on reopen with and without cached shapes. Conversion does not run FreeCAD.
 
@@ -795,9 +795,9 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |
 | `xt:topology.faces-not-emitted` | Stream holds `FACE` records and emits no face; the loss gives their count and the reason. |
 | `xt:kernel.schema-fields-assumed` | Stream schema lacks field lists and frames with a nearby schema's field lists. |
-| `xt:kernel.schema-base-unestablished` | Text stream stops at a schema base with no established field lists. |
+| `xt:kernel.schema-base-unestablished` | Text or bare-binary stream stops at a schema base with no established field lists. |
 | `xt:kernel.text-reading-assumed` | Text stream token read with an assumed encoding. |
-| `xt:source.bare-stream-unframed` | `FORMAT=binary` bare-binary node sequence stops converting to neutral-binary at the failing byte; nodes not transferred. |
+| `xt:source.bare-stream-unframed` | Bare-binary stream stops before its terminator; nodes from the failing byte on not transferred. |
 | `xt:source.text-stream-stopped` | Text stream stops before its terminator. |
 
 ### Write and round trip
@@ -836,7 +836,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.body-kind-restated` | Solid downgraded to sheet after losing a face, or mesh body kind changed between solid and sheet. |
 | `xt:writer.body-omitted` | Body with no remaining faces or no regions/meshes omitted. |
 | `xt:writer.open-mesh-assumed` | Open or non-manifold mesh written as a loopless `MESH` face. |
-| `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels) omitted. |
+| `xt:writer.mesh-detail-omitted` | Unsupported mesh details (corner normals, strips, chordal deflection, source object, feature edges, triangle groups, textures, channels, colors) omitted. |
 | `xt:writer.tessellation-omitted` | Tessellation with no `MESH` representation (such as a B-rep tessellation) omitted. |
 | `xt:writer.names-omitted` | Occurrence, definition, body, and face names omitted. |
 | `xt:writer.prototype-reference-omitted` | External or unresolved prototype written as an `INSTANCE` of a shared empty `ASSEMBLY`. |

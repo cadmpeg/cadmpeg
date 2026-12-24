@@ -956,9 +956,10 @@ pub(crate) fn project_spatial_sketch_design(
         }
         let stream = scope
             .strip_prefix(crate::ids::SCHEME_PREFIX)
-            .unwrap_or(scope);
+            .and_then(crate::ids::decode_identity_key_component)
+            .unwrap_or_else(|| scope.to_owned());
         let record =
-            crate::design::decode::record::DesignRecord::entity(stream, surface.record_index);
+            crate::design::decode::record::DesignRecord::entity(&stream, surface.record_index);
         let record = usize::try_from(surface.byte_offset)
             .ok()
             .map_or(record, |offset| record.at(offset));

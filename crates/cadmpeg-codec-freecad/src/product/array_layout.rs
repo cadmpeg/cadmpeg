@@ -32,7 +32,7 @@ pub(crate) enum CopyLayout {
     Ortho(Vec<CopyRun>),
     Polar {
         count: u32,
-        /// The angle from the first copy to the last, or a full turn.
+        /// The angle from the first copy to the last, or 360 for a full turn.
         degrees: f64,
         axis: Vector3,
         center: Vector3,
@@ -74,6 +74,10 @@ pub(super) fn read(
         _ => return Err("its ArrayType is neither ortho nor polar".into()),
     };
     agree(&layout, record.element_transforms())?;
+    // The numbers give these copies, but no circular layout states them.
+    if layout.turns_back_a_full_turn() {
+        return Err("its Angle of -360 degrees places the last copy on the first, and a circular pattern reads a span of a full turn as equal steps".into());
+    }
     Ok(CopyPattern {
         object: record.object.clone(),
         layout,
@@ -200,11 +204,17 @@ fn agree(layout: &CopyLayout, copies: &[FiniteFrame]) -> Result<(), Refusal> {
 }
 
 impl CopyLayout {
-    /// Whether the layout is a full turn, whose steps are read as equal and
-    /// which no known file settles (open item AR-01).
-    pub(super) fn is_full_turn(&self) -> bool {
+    /// Whether `Angle` is 360, which `Draft` divides into `count` equal steps.
+    /// It divides any other angle, -360 included, into `count - 1` steps.
+    fn is_full_turn(&self) -> bool {
         matches!(self, Self::Polar { degrees, .. }
-            if (degrees.abs() - 360.0).abs() <= EPS_FULL_TURN_DEGREES)
+            if (degrees - 360.0).abs() <= EPS_FULL_TURN_DEGREES)
+    }
+
+    /// Whether `Angle` is -360.
+    fn turns_back_a_full_turn(&self) -> bool {
+        matches!(self, Self::Polar { degrees, .. }
+            if (degrees + 360.0).abs() <= EPS_FULL_TURN_DEGREES)
     }
 
     /// The coordinate of copy `position` along each run.

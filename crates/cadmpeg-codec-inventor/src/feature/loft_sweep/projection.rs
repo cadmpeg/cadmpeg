@@ -488,14 +488,8 @@ fn resolve_refused_selections(
             // The section is the first selection of the slot-0 boundary patch.
             if let Some(record) =
                 crate::feature::slot_property(source, 0, index).and_then(|boundary| {
-                    let PmDcFeaturePropertyKind::References {
-                        family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                        items,
-                    } = &boundary.kind
-                    else {
-                        return None;
-                    };
-                    items
+                    boundary
+                        .listed(PmDcFeatureReferenceFamily::BoundaryPatch)?
                         .references()
                         .first()
                         .and_then(|item| resolve_property(token, item.index(), index))
@@ -517,11 +511,7 @@ fn resolve_refused_selections(
                 let Some(list) = crate::feature::slot_property(source, slot, index) else {
                     continue;
                 };
-                let PmDcFeaturePropertyKind::References {
-                    family: PmDcFeatureReferenceFamily::LoftSections,
-                    items,
-                } = &list.kind
-                else {
+                let Some(items) = list.listed(PmDcFeatureReferenceFamily::LoftSections) else {
                     continue;
                 };
                 for member in items.references() {

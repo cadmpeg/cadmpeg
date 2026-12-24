@@ -8,7 +8,7 @@ use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities, TextReplacements};
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_ir::{Native, NativeRecord};
 use serde::de::DeserializeOwned;
@@ -498,11 +498,13 @@ impl MergeSession<'_, '_> {
                     occurrence: &occurrence,
                 };
                 let occurrence_start = parent_ir.model.occurrences.len();
+                let inserted_prefix = format!("{occurrence}@");
                 extend_topology_parallel(
                     self.ctx,
                     &mut parent_ir.geometry,
                     component_ir.geometry,
                     &native_text,
+                    Some(("f3d:", inserted_prefix.as_str())),
                     &|id| rescope(id, &occurrence),
                 )?;
                 parent_ir
@@ -819,11 +821,13 @@ impl MergeSession<'_, '_> {
             occurrence: &occurrence,
         };
         let occurrence_start = parent_ir.model.occurrences.len();
+        let inserted_prefix = format!("{occurrence}@");
         extend_topology_parallel(
             self.ctx,
             &mut parent_ir.geometry,
             component_ir.geometry,
             &native_text,
+            Some(("f3d:", inserted_prefix.as_str())),
             &|id| rescope(id, &occurrence),
         )?;
         parent_ir
@@ -2425,7 +2429,8 @@ pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
 }
 
 /// `text`, a message of the member merged at `occurrence`, with each id it
-/// names rescoped as [`rescope`] rescopes the id.
+/// names rescoped as [`rescope`] rescopes the id. A CAM record keeps the id
+/// that its archive member gave it.
 fn rescope_text(text: &str, occurrence: &str) -> String {
     use crate::ids::{ARCHIVE_PRODUCT_DEFINITION_ID, SCHEME_PREFIX};
     let mut out = String::with_capacity(text.len());
@@ -2448,7 +2453,7 @@ fn rescope_text(text: &str, occurrence: &str) -> String {
             .find(|c: char| c == '@' || c == ':' || c.is_whitespace())
             .unwrap_or(rest.len());
         out.push_str(SCHEME_PREFIX);
-        if !rest[head..].starts_with('@') {
+        if !rest[head..].starts_with('@') && !text[at..].starts_with(crate::cam::MEMBER_SCOPE) {
             out.push_str(occurrence);
             out.push('@');
         }
@@ -3562,89 +3567,50 @@ fn rescope_typed_fields(
     Ok(())
 }
 
+fn make_rewrite_map<'a>(
+    use_bijective: bool,
+    bijective_prefix: Option<(&str, &str)>,
+    text: &'a TextReplacements<'a>,
+    map_fn: &'a (dyn Fn(&str) -> Option<String> + Sync),
+) -> IdentityMap<'a> {
+    let base = if use_bijective {
+        bijective_prefix.and_then(|(format_prefix, inserted_prefix)| {
+            IdentityMap::bijective_prefix(format_prefix, inserted_prefix, |id: &str| {
+                Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
+            })
+        })
+    } else {
+        None
+    };
+    base.unwrap_or_else(|| {
+        IdentityMap::new(|id: &str| Ok(map_fn(id).unwrap_or_else(|| id.to_owned())))
+    })
+    .with_text_replacements(text)
+}
+
 pub(super) fn extend_topology_parallel(
     ctx: &DecodeContext<'_>,
     target: &mut cadmpeg_ir::document::Topology,
-    mut source: cadmpeg_ir::document::Topology,
+    source: cadmpeg_ir::document::Topology,
     native_text: &TextReplacements<'_>,
+    bijective_prefix: Option<(&str, &str)>,
     map_fn: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<(), CodecError> {
     let empty_text = TextReplacements::default();
-    let workers = cadmpeg_core::parallelism();
-    macro_rules! rewrite_arena {
-        ($field:ident, $text:expr) => {{
-            let mut items = std::mem::take(&mut source.$field);
-            if !items.is_empty() {
-                if workers > 1 && items.len() >= 64 {
-                    let chunk_size = (items.len() / workers).clamp(32, 2048);
-                    let forks = ctx.fork_each(
-                        workers,
-                        &items.chunks(chunk_size).collect::<Vec<_>>(),
-                        |local, chunk| {
-                            let mut id_map = IdentityMap::new(|id: &str| {
-                                Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
-                            })
-                            .with_text_replacements($text);
-                            let mut out = Vec::with_capacity(chunk.len());
-                            for item in *chunk {
-                                out.push(item.clone().rewrite_identities(local, &mut id_map).ok()?);
-                            }
-                            id_map.finish().ok()?;
-                            Some(out)
-                        },
-                    );
-                    let mut committed = 0usize;
-                    for fork in forks {
-                        if !ctx.commit_fork(&fork) {
-                            break;
-                        }
-                        committed += fork.value.len();
-                        target.$field.extend(fork.value);
-                    }
-                    if committed < items.len() {
-                        let mut id_map = IdentityMap::new(|id: &str| {
-                            Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
-                        })
-                        .with_text_replacements($text);
-                        for item in items.drain(committed..) {
-                            target
-                                .$field
-                                .push(item.rewrite_identities(ctx, &mut id_map)?);
-                        }
-                        id_map.finish()?;
-                    }
-                } else {
-                    let mut id_map =
-                        IdentityMap::new(
-                            |id: &str| Ok(map_fn(id).unwrap_or_else(|| id.to_owned())),
-                        )
-                        .with_text_replacements($text);
-                    target.$field.reserve(items.len());
-                    for item in items {
-                        target
-                            .$field
-                            .push(item.rewrite_identities(ctx, &mut id_map)?);
-                    }
-                    id_map.finish()?;
-                }
-            }
-        }};
+    let map = || make_rewrite_map(true, bijective_prefix, &empty_text, map_fn);
+    let non_bijective_map = || make_rewrite_map(false, bijective_prefix, &empty_text, map_fn);
+    let native_map = || make_rewrite_map(false, bijective_prefix, native_text, map_fn);
+    macro_rules! extend {
+        ($map:expr; $($arena:ident),* $(,)?) => {$(
+            target
+                .$arena
+                .extend(cadmpeg_ir::schema::rewrite::arena(ctx, source.$arena, $map)?);
+        )*};
     }
-    rewrite_arena!(bodies, &empty_text);
-    rewrite_arena!(regions, &empty_text);
-    rewrite_arena!(shells, &empty_text);
-    rewrite_arena!(faces, &empty_text);
-    rewrite_arena!(loops, &empty_text);
-    rewrite_arena!(coedges, &empty_text);
-    rewrite_arena!(edges, &empty_text);
-    rewrite_arena!(vertices, &empty_text);
-    rewrite_arena!(points, &empty_text);
-    rewrite_arena!(surfaces, &empty_text);
-    rewrite_arena!(curves, &empty_text);
-    rewrite_arena!(subds, native_text);
-    rewrite_arena!(pcurves, &empty_text);
-    rewrite_arena!(procedural_surfaces, native_text);
-    rewrite_arena!(procedural_curves, native_text);
+    extend!(&non_bijective_map; bodies);
+    extend!(&map; regions, shells, faces, loops, coedges, edges, vertices, points);
+    extend!(&map; surfaces, curves, pcurves);
+    extend!(&native_map; subds, procedural_surfaces, procedural_curves);
     Ok(())
 }
 

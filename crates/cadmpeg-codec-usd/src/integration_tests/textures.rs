@@ -309,10 +309,7 @@ fn a_package_holds_the_images_that_its_asset_source_reads() {
         .map(|loss| loss.message.as_str())
         .collect();
     assert_eq!(missing.len(), 1, "{missing:?}");
-    assert!(
-        missing[0].contains("orm.png (orm.png: not found)"),
-        "{missing:?}"
-    );
+    assert!(missing[0].contains("./orm.png (not found)"), "{missing:?}");
 }
 
 #[test]

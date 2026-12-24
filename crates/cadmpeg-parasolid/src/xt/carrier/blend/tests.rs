@@ -70,6 +70,7 @@ use super::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 
 #[test]
 fn blend_surface_frame_cache_evicts_old_entries_at_its_bound() {
@@ -77,7 +78,7 @@ fn blend_surface_frame_cache_evicts_old_entries_at_its_bound() {
     let frame = (
         (
             Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
+            UnitVector3::X_AXIS,
             Vector3::new(0.0, 1.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             1.0,

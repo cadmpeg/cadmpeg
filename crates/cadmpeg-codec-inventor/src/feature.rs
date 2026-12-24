@@ -22,7 +22,7 @@ use crate::pmdc::{
 };
 use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 use crate::sketch::read::{ReadEntity, ReadSketch};
 use crate::{
     design::{DesignInventory, ReadParameter},
@@ -159,6 +159,12 @@ pub(crate) const MIRROR_FEATURE_TYPE: [u8; 16] = [
 ];
 pub(crate) const CIRCULAR_PATTERN_FEATURE_TYPE: [u8; 16] = [
     0x31, 0x71, 0x97, 0x06, 0xd2, 0x11, 0x32, 0x32, 0x60, 0x00, 0x2c, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
+];
+/// The record types of the pattern features.
+pub(crate) const PATTERN_FEATURE_TYPES: [[u8; 16]; 3] = [
+    RECTANGULAR_PATTERN_FEATURE_TYPE,
+    MIRROR_FEATURE_TYPE,
+    CIRCULAR_PATTERN_FEATURE_TYPE,
 ];
 /// Mode enumeration of a circular pattern, which its tail names.
 const CIRCULAR_PATTERN_MODE_TYPE: [u8; 16] = [
@@ -308,6 +314,45 @@ pub(crate) struct PmDcFeaturePropertyPayload {
     pub(crate) save_version_major: u8,
     pub(crate) header: PmDcContentHeader,
     pub(crate) kind: PmDcFeaturePropertyKind,
+}
+
+impl PmDcFeatureProperty {
+    /// The code of a part-operation enumeration.
+    pub(crate) fn part_operation(&self) -> Option<u16> {
+        match self.kind {
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::PartOperation,
+                type_value: 5,
+                value,
+            } => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The members of a reference list of one family.
+    pub(crate) fn listed(
+        &self,
+        family: PmDcFeatureReferenceFamily,
+    ) -> Option<&crate::pmdc::PmDcReferenceList> {
+        match &self.kind {
+            PmDcFeaturePropertyKind::References {
+                family: stored,
+                items,
+            } if *stored == family => Some(items),
+            _ => None,
+        }
+    }
+
+    /// The one body that an object collection states.
+    pub(crate) fn sole_result(&self) -> Option<crate::pmdc::PmDcReference> {
+        match self
+            .listed(PmDcFeatureReferenceFamily::ObjectCollection)?
+            .references()
+        {
+            [body] if body.index() != 0 => Some(*body),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -785,8 +830,9 @@ pub(crate) fn inventory(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
 ) -> Result<FeatureInventory, CodecError> {
+    let mut issues = Vec::new();
     let mut inventory = FeatureInventory {
-        edge_inputs: edge_selection::inventory(ctx, document)?,
+        edge_inputs: edge_selection::inventory(ctx, document, &mut issues)?,
         record_types: HashMap::new(),
         features: Vec::new(),
         pattern_features: Vec::new(),
@@ -798,31 +844,17 @@ pub(crate) fn inventory(
         entity_style_links: Vec::new(),
         kernel_entity_links: Vec::new(),
         work_planes: Vec::new(),
-        issues: Vec::new(),
+        issues,
         ..Default::default()
     };
     for segment in &document.segments {
         if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::PmBRep) {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        // The record framing removes the class-offset words of `PmDc` and
-        // `PmBRep` records of the versions that store them. The records of
-        // the other segment kinds of those versions keep their stored bytes
-        // and are not read.
-        if !crate::pmdc::record_version_supported(version)
-            || (segment.kind != SegmentKind::PmDc
-                && segment.kind != SegmentKind::PmBRep
-                && crate::pmdc::class_offsets::stores_class_offsets(version))
-        {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let record_types = inventory
@@ -1058,18 +1090,17 @@ pub(crate) fn inventory(
                     ),
             };
             if let Err(error) = parsed {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Feature {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc feature issue",
+                    error,
+                )?;
             }
         }
         if has_circular_pattern {
@@ -1098,20 +1129,19 @@ pub(crate) fn inventory(
                     );
                 });
                 if let Err(error) = pairs {
-                    if matches!(error, CodecError::ResourceLimit(_)) {
-                        return Err(error);
-                    }
-                    ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                    inventory.issues.push(RecordIssue {
-                        family: RecordIssueFamily::Feature {
+                    RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        RecordIssueFamily::Feature {
                             type_id: crate::record_identity::RecordTypeId::from_bytes(
                                 record.type_id,
                             ),
                         },
-                        segment_token: segment.pair.token.key().clone(),
-                        record_ordinal: record.ordinal,
-                        detail: crate::issue_detail(error)?,
-                    });
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc feature issue",
+                        error,
+                    )?;
                 }
             }
         }
@@ -1140,20 +1170,19 @@ pub(crate) fn inventory(
                     record.payload,
                     version,
                 ) {
-                    if matches!(error, CodecError::ResourceLimit(_)) {
-                        return Err(error);
-                    }
-                    ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                    inventory.issues.push(RecordIssue {
-                        family: RecordIssueFamily::Feature {
+                    RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        RecordIssueFamily::Feature {
                             type_id: crate::record_identity::RecordTypeId::from_bytes(
                                 record.type_id,
                             ),
                         },
-                        segment_token: segment.pair.token.key().clone(),
-                        record_ordinal: record.ordinal,
-                        detail: crate::issue_detail(error)?,
-                    });
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc feature issue",
+                        error,
+                    )?;
                 }
                 continue;
             }
@@ -1169,18 +1198,17 @@ pub(crate) fn inventory(
                 record.payload,
                 version,
             ) {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Feature {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc feature issue",
+                    error,
+                )?;
             }
         }
         for pattern in inventory.pattern_features.iter().filter(|pattern| {
@@ -1191,15 +1219,17 @@ pub(crate) fn inventory(
                 .pattern_operands
                 .validate_suppression(pattern, &inventory.properties)
             {
-                ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Feature {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Feature {
                         type_id: pattern.identity.type_id.clone(),
                     },
-                    segment_token: pattern.identity.segment_token.clone(),
-                    record_ordinal: pattern.identity.record_ordinal,
-                    detail: crate::issue_detail(error)?,
-                });
+                    &pattern.identity.segment_token,
+                    pattern.identity.record_ordinal,
+                    "admit Inventor PmDc feature issue",
+                    error,
+                )?;
             }
         }
     }

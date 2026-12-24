@@ -156,11 +156,11 @@ impl<'a> RecipeTopologyIndex<'a> {
                 continue;
             }
             let references = tokens
-                .entry(tag.token.as_str())
+                .entry(tag.token.as_ref())
                 .or_default()
                 .entry((tag.token_integer, tag.discriminator))
                 .or_default();
-            for reference in &tag.design_references {
+            for reference in tag.design_references.as_ref() {
                 let rows = references.entry(*reference).or_default();
                 // One tag can repeat its Design reference; the old membership query
                 // selected that tag once, so retain one row in each reference group.
@@ -288,7 +288,7 @@ mod tests {
                 token: "7".into(),
                 token_integer,
                 discriminator: 0,
-                design_references: vec![design_reference],
+                design_references: vec![design_reference].into(),
                 ordinal: 0,
             }
         };
@@ -489,7 +489,7 @@ mod tests {
                 token: "rim".into(),
                 token_integer: 0,
                 discriminator: 0,
-                design_references: vec![301, 301],
+                design_references: vec![301, 301].into(),
                 ordinal: 0,
             }]
             .into(),
@@ -536,7 +536,7 @@ mod tests {
             token: "10".into(),
             token_integer,
             discriminator: 0,
-            design_references: vec![328],
+            design_references: vec![328].into(),
             ordinal: 0,
         };
         let topology = AsmHistoricalTopology {
@@ -561,7 +561,7 @@ mod tests {
             token: "2".into(),
             token_integer: 0,
             discriminator,
-            design_references: vec![307, 309],
+            design_references: vec![307, 309].into(),
             ordinal: 0,
         };
         let topology = AsmHistoricalTopology {
@@ -588,7 +588,7 @@ mod tests {
             token: "2".into(),
             token_integer: 0,
             discriminator,
-            design_references: vec![309],
+            design_references: vec![309].into(),
             ordinal,
         };
         // Face 20 carries one attribute with a zero and a nonzero group, and
@@ -634,7 +634,7 @@ mod tests {
                 token: "rim".into(),
                 token_integer: 0,
                 discriminator: 0,
-                design_references: vec![301],
+                design_references: vec![301].into(),
                 ordinal: 0,
             }]
             .into(),

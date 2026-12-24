@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{to_neutral, LEAD};
+use super::to_neutral;
+use crate::records::transcode::little_endian::LittleEndianForm;
 use crate::records::PrimaryRecords;
 use crate::test_support::transmit::transmit_header_of;
 
 const DESCRIPTION: &[u8] = b": TRANSMIT FILE created by modeller version 3401176";
 
 fn native_header(schema: &str, maximum: Option<u16>) -> Vec<u8> {
-    let mut out = vec![LEAD];
+    let mut out = vec![LittleEndianForm::Native.signature()];
     out.extend_from_slice(&u16::try_from(DESCRIPTION.len()).unwrap().to_le_bytes());
     out.extend_from_slice(DESCRIPTION);
     out.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_le_bytes());
@@ -136,4 +137,29 @@ fn a_nonzero_user_field_size_is_refused() {
     native[at..].copy_from_slice(&1_u32.to_le_bytes());
     native.extend_from_slice(&NATIVE_TERMINATOR);
     assert!(to_neutral(&native).is_err());
+}
+
+#[test]
+fn a_direct_schema_near_an_established_base_takes_its_field_lists() {
+    let schema = "SCH_3401176_30100";
+    let native = [
+        native_header(schema, None),
+        native_point(1),
+        NATIVE_TERMINATOR.to_vec(),
+    ]
+    .concat();
+    let neutral = to_neutral(&native).unwrap();
+    assert_eq!(
+        neutral,
+        [
+            neutral_header(schema, None),
+            neutral_point(&[0, 2]),
+            NEUTRAL_TERMINATOR.to_vec(),
+        ]
+        .concat()
+    );
+    assert!(PrimaryRecords::read(&neutral)
+        .unwrap()
+        .unwrap()
+        .is_terminated());
 }
