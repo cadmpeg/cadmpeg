@@ -482,14 +482,17 @@ pub(crate) enum F3dLossCode {
     /// A complete Extrude profile boundary uses references to one earlier feature.
     FeatureFaceRecipePriorFeatureAssumed,
     FeatureFaceRecipeDesignReferenceStaleAssumed,
+    /// An `OffsetFaces` member selects the changed faces of its simple recipe,
+    /// where no single one of them carries every name of the recipe.
+    FeatureOffsetFacesCandidatesAssumed,
     /// A `SurfaceDeleteFace` member selects the face that the first prefix
     /// operand of its recipe names, because no complete boundary binds.
     FeatureSurfaceDeleteFaceFirstOperandAssumed,
     /// No complete transition interval shows that a `SurfaceDeleteFace`
     /// deletes the faces that its member selects.
     FeatureSurfaceDeleteFaceUnconfirmed,
-    /// A `DeleteFace` member selects the one of its candidate faces that the
-    /// operation deletes, and drops the candidates that it keeps.
+    /// A `DeleteFace` member selects the candidate faces that the operation
+    /// deletes, and drops the candidates that it keeps.
     FeatureDeleteFaceKeptCandidateDropped,
     /// No complete transition interval shows that a `DeleteFace` deletes the
     /// faces that its member selects.
@@ -2093,6 +2096,7 @@ impl F3dLossCode {
             Self::FeatureFaceRecipeDesignReferenceStaleAssumed => {
                 "feature.face-recipe-design-reference-stale-assumed"
             }
+            Self::FeatureOffsetFacesCandidatesAssumed => "feature.offset-faces-candidates-assumed",
             Self::FeatureSurfaceDeleteFaceFirstOperandAssumed => {
                 "feature.surface-delete-face-first-operand-assumed"
             }
@@ -3061,6 +3065,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureOffsetFacesCandidatesAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceKeptCandidateDropped
@@ -4027,6 +4032,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
+            | Self::FeatureOffsetFacesCandidatesAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceKeptCandidateDropped
@@ -4932,6 +4938,7 @@ mod tests {
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
                 "feature.face-recipe-design-reference-stale-assumed",
+                "feature.offset-faces-candidates-assumed",
                 "feature.surface-delete-face-first-operand-assumed",
                 "feature.surface-delete-face-unconfirmed",
                 "feature.delete-face-kept-candidate-dropped",

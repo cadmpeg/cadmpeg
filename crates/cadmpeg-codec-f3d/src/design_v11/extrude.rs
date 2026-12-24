@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusions in the v11 design layer (§6.3).
 
+pub(super) mod absent_limit;
 mod at_target;
 mod chain;
 mod target_side;
@@ -160,7 +161,7 @@ pub(super) fn extrude(
         }
     }
     unused(prologue, &measures, &faces, source);
-    at_target::charge(stored, span.as_ref(), source, losses);
+    at_target::charge(stored, span.as_ref(), faces.end(), source, losses);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()

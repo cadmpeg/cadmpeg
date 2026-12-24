@@ -345,6 +345,16 @@ fn an_owned_distance_construction_takes_its_side_from_the_prologue() {
 }
 
 #[test]
+fn a_profile_group_whose_member_does_not_read_is_native_with_its_loss() {
+    let stated = length(document(DISTANCE), "AlongDistance", 8.0).stated();
+    assert!(stated.native("profile"));
+    let [pick] = picks(&extrude(&stated).profile) else {
+        panic!("one pick")
+    };
+    assert_eq!(pick.target, PickTarget::Native { within: None });
+}
+
+#[test]
 fn an_unread_profile_and_distance_are_unread() {
     let stated = Document::new([extrusion(stored(DISTANCE))]).stated();
     assert!(!stated.marked);
@@ -1827,6 +1837,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     );
 }
 
+mod absent_limits;
 mod cut_taper;
 mod direction_to_target;
 mod opaque_walls;

@@ -2728,6 +2728,30 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** A selection by this operand reports `feature.surface-delete-face-first-operand-assumed`.
 
+### DR-4704. Several changed faces of a simple face recipe in an OffsetFaces group
+
+**Question.** Which faces does an `OffsetFaces` member with a `face_recipe_data` recipe select when the operation changes several fully named faces, or when no face of the preceding state is fully named?
+
+**Known.** `f3d.md` §3.1 "**Simple face recipe of a removed or offset face.**" gives the rules that select one face. A split of the selected face leaves fragments with equal names. The transitions also update a neighbour face whose boundary the operation trims.
+
+**Need.** Saves that offset one of two fragments of a split face, both fragments, and a face that a later edit of an earlier feature splits, each with the member recipe and the changed faces recorded.
+
+**Conflict.** None.
+
+**Note.** The motion of a group with one member gives its selection. In a larger group, the decoder keeps the changed faces that the motion of the group selects, or each changed face of the set where the motion selects none of them. It reports `feature.offset-faces-candidates-assumed` where this leaves several faces or a face that no motion of the group selects.
+
+### DR-4704A. Extrude limit face outside the input state
+
+**Question.** Which component and which state hold the face that an `Extrude` geometry limit names when the history of the `Extrude` holds a face with a part of its names and the input state omits that face?
+
+**Known.** A second history can hold a face with every Design reference of prefix operand zero of the recipe. The history of the `Extrude` then holds a copy of the body whose faces carry fewer of these references. The surface of the copied face is not the surface that ends the `Extrude`.
+
+**Need.** Saves of a component whose `Extrude` ends at a face of a body in a second component, with the second component placed at the identity, at a translation, and at a rotation, and with the body copied into the first component before and after a change of the selected face.
+
+**Conflict.** None.
+
+**Note.** The pick stays native without a witness and reports `feature.extrude-limit-face-unresolved`. The direction-reversal byte gives the direction of the `Extrude` under `feature.extrude-target-direction-assumed`. The outward normal of the copied face gives the side of a nonzero target offset under `feature.extrude-target-offset-assumed`. DR-326 holds the same question for a start face.
+
 ### DR-170. Unresolved DeleteFace operand bindings
 
 **Question.** When the transition deletes more faces than the group has members, which deleted faces does the group select? When it deletes as many faces as the group has members, does each member select a face of its own, and which one? Which native rules bind DeleteFace operands with an empty live prefix-face lane, repeated edge-incidence matches, or a prefix-fragment face fan that fails the live topology match?

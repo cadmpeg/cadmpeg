@@ -189,7 +189,12 @@ impl<'a, 'b> Heights<'a, 'b> {
     /// The heights above the start of the target of `side` without and with its
     /// offset.
     fn target(&self, group: Option<&Group>, side: usize) -> Option<[f64; 2]> {
-        self.above_start(group?, self.offset(side)?)
+        self.above_start(self.present(group)?, self.offset(side)?)
+    }
+
+    /// `group`, where the reading does not take its face as absent.
+    fn present<'g>(&self, group: Option<&'g Group>) -> Option<&'g Group> {
+        group.filter(|group| !self.source.lacks_limit(group))
     }
 
     /// The target offset of `side`.
@@ -206,7 +211,7 @@ impl<'a, 'b> Heights<'a, 'b> {
     /// profile normal, without and with the offset of `side`. `None` where the
     /// start is not on one side of the plane in the whole profile sketch.
     fn inclined_target(&self, group: Option<&Group>, side: usize) -> Option<[Option<bool>; 2]> {
-        let (at, facing) = limit_plane(group?, self.source)?;
+        let (at, facing) = limit_plane(self.present(group)?, self.source)?;
         let along = facing.dot(self.normal);
         if along.abs() <= EPS_PARALLEL {
             return None;

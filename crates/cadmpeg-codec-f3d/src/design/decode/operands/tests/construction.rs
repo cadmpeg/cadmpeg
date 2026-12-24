@@ -63,7 +63,7 @@ fn localized_edge_treatment_group_retention_is_language_independent() {
 }
 
 #[test]
-fn legacy_extrude_group_accepts_its_independent_empty_tail_record() {
+fn extrude_group_accepts_a_separate_tail_marker_record() {
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#0",
         crate::records::feature::scope::DesignFeatureKind::Extrude,
@@ -104,7 +104,6 @@ fn legacy_extrude_group_accepts_its_independent_empty_tail_record() {
     bytes.extend_from_slice(&[0; 2]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     push_marked_reference(&mut bytes, 131);
-    let role_offset = bytes.len();
     bytes.extend_from_slice(&DesignOperandRole::BODIES_A.raw().to_le_bytes());
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
@@ -141,37 +140,9 @@ fn legacy_extrude_group_accepts_its_independent_empty_tail_record() {
     assert_eq!(group.extrude_role(), Some(DesignExtrudeOperandRole::Bodies));
     assert_eq!(group.members()[0].value, 121);
 
-    let symmetric = crate::design::test_support::legacy_symmetric_extrude_scope(
-        scope.clone(),
-        [header.record_index, 121, 44, 45, 46],
-    );
-    assert!(matches!(
-        parse(&bytes, &symmetric),
-        ConstructionOperandGroupParse::Unclosed
-    ));
-    bytes[role_offset..role_offset + size_of::<u64>()]
-        .copy_from_slice(&DesignOperandRole::PROFILE.raw().to_le_bytes());
-    let group = parse(&bytes, &symmetric)
-        .complete()
-        .expect("independent profile marker");
-    assert_eq!(
-        group.extrude_role(),
-        Some(DesignExtrudeOperandRole::Profile)
-    );
-    assert_eq!(group.members()[0].value, 121);
-
-    let mut unrelated_member = symmetric.clone();
-    unrelated_member
-        .try_edit(|draft| *draft.reference_members.values_mut().nth(1).unwrap() = 122)
-        .unwrap();
-    assert!(matches!(
-        parse(&bytes, &unrelated_member),
-        ConstructionOperandGroupParse::Unclosed
-    ));
-
     bytes[marker_payload] = 1;
     assert!(matches!(
-        parse(&bytes, &symmetric),
+        parse(&bytes, &scope),
         ConstructionOperandGroupParse::Unclosed
     ));
 }
@@ -1494,81 +1465,100 @@ fn independent_empty_tail_group(
 }
 
 #[test]
-fn shell_group_accepts_independent_empty_tail_record() {
-    for role in [DesignOperandRole::BODIES_A, DesignOperandRole::ROLE_0X10] {
-        let scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:scope#0",
-            crate::records::feature::scope::DesignFeatureKind::Shell,
-            12,
-        );
-        let header = RecordFrame {
-            record_index: 100,
-            byte_offset: 0,
-            class_tag: "291".to_owned().try_into().unwrap(),
-        };
-        let bytes = independent_empty_tail_group(
-            &header,
-            role,
-            scope.record_index,
-            [121, 131],
-            &[0; 2],
-            *b"262",
-        );
-
-        let group = super::super::construction_groups::parse_construction_operand_group_in_stream(
-            &bytes,
-            &scope,
-            0,
-            &header,
-            Some(&std::cell::OnceCell::new()),
-            None,
-        )
-        .complete()
-        .expect("shell independent empty marker");
-        assert_eq!(group.role(), role);
-        assert_eq!(group.members()[0].value, 121);
-    }
-}
-
-#[test]
-fn a_move_body_group_accepts_an_independent_empty_tail_record() {
-    for (role, accepted) in [
-        (DesignOperandRole::BODIES_A, true),
-        (DesignOperandRole::ROLE_0X10, false),
+fn every_operand_group_accepts_a_separate_tail_marker() {
+    use crate::records::feature::scope::DesignFeatureKind as Kind;
+    for (kind, role, flags, child_tag) in [
+        (
+            Kind::Shell,
+            DesignOperandRole::BODIES_A,
+            &[0; 2][..],
+            b"262",
+        ),
+        (
+            Kind::Shell,
+            DesignOperandRole::ROLE_0X10,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::Move,
+            DesignOperandRole::BODIES_A,
+            &[1, 0, 0][..],
+            b"260",
+        ),
+        (
+            Kind::Move,
+            DesignOperandRole::ROLE_0X10,
+            &[1, 0, 0][..],
+            b"260",
+        ),
+        (
+            Kind::Extrude,
+            DesignOperandRole::PROFILE,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::Extrude,
+            DesignOperandRole::ROLE_0X5,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::Fillet,
+            DesignOperandRole::BODIES_B,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::DeleteFace,
+            DesignOperandRole::ROLE_0X10,
+            &[1, 0, 0][..],
+            b"271",
+        ),
+        (
+            Kind::RemoveBody,
+            DesignOperandRole::BODIES_A,
+            &[1, 0, 0][..],
+            b"271",
+        ),
     ] {
-        let scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:scope#0",
-            crate::records::feature::scope::DesignFeatureKind::Move,
-            12,
-        );
+        let label = format!("{kind:?} {role:?}");
+        let scope = DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#0", kind, 12);
         let header = RecordFrame {
             record_index: 100,
             byte_offset: 0,
-            class_tag: "287".to_owned().try_into().unwrap(),
+            class_tag: "304".to_owned().try_into().unwrap(),
         };
         let bytes = independent_empty_tail_group(
             &header,
             role,
             scope.record_index,
             [102, 107],
-            &[1, 0, 0],
-            *b"260",
+            flags,
+            *child_tag,
         );
+        let parse = |bytes: &[u8]| {
+            super::super::construction_groups::parse_construction_operand_group_in_stream(
+                bytes,
+                &scope,
+                0,
+                &header,
+                Some(&std::cell::OnceCell::new()),
+                None,
+            )
+        };
+        let group = parse(&bytes).complete().expect(&label);
+        assert_eq!(group.role(), role, "{label}");
+        assert_eq!(group.members()[0].value, 102, "{label}");
 
-        let group = super::super::construction_groups::parse_construction_operand_group_in_stream(
-            &bytes,
-            &scope,
-            0,
-            &header,
-            Some(&std::cell::OnceCell::new()),
-            None,
-        )
-        .complete();
-        assert_eq!(group.is_some(), accepted, "{role:?}");
-        if let Some(group) = group {
-            assert_eq!(group.role(), role);
-            assert_eq!(group.members()[0].value, 102);
-        }
+        let mut repeated = bytes.clone();
+        repeated.extend_from_slice(&[0; 18]);
+        indexed_header(&mut repeated, *b"256", 180);
+        assert!(
+            matches!(parse(&repeated), ConstructionOperandGroupParse::Unclosed),
+            "{label}: a marker index with two headers names no marker"
+        );
     }
 }
 

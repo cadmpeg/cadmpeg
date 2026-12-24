@@ -200,7 +200,7 @@ pub(super) fn validate_parameter_scopes(
                         })
                     }
                     && profile.region_selection.as_ref().is_none_or(|selection| {
-                        super::sketch_scope::profile_region_link(scope, profile, selection)
+                        super::sketch_scope::profile_region_link(profile, selection)
                     })
             };
         let valid_sketch_profile =
