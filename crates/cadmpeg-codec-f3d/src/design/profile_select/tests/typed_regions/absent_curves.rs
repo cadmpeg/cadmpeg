@@ -18,6 +18,7 @@ use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use std::collections::BTreeSet;
 
 const BOTTOM: u64 = 103;
 const RIGHT: u64 = 106;
@@ -443,17 +444,20 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     };
     let mut extrusion =
         crate::test_support::extrusion::new_body(&scope, ProfileRef::Planar(profile));
-    extrusion.absent_curves = Some(AbsentProfileCurves {
-        identities: case
-            .loops
-            .iter()
-            .flat_map(|(_, entries)| entries.iter())
-            .chain(case.parts.iter().copied().flatten())
-            .map(|(id, ..)| *id)
-            .filter(|id| !case.segments.iter().any(|(held, ..)| held == id))
-            .collect(),
-        tracked: case.tracked,
-    });
+    let identities = case
+        .loops
+        .iter()
+        .flat_map(|(_, entries)| entries.iter())
+        .chain(case.parts.iter().copied().flatten())
+        .map(|(id, ..)| *id)
+        .filter(|id| !case.segments.iter().any(|(held, ..)| held == id))
+        .collect::<BTreeSet<_>>();
+    if !identities.is_empty() {
+        extrusion.absent_curves = Some(AbsentProfileCurves {
+            identities,
+            tracked: case.tracked,
+        });
+    }
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
