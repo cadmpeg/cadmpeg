@@ -2034,7 +2034,7 @@ impl<'a> Read<'a> {
     }
 
     /// Whether the stream of `scope` has one component, whose origin is read.
-    fn has_sole_origin(&self, scope: &DesignParameterScope) -> bool {
+    pub(super) fn has_sole_origin(&self, scope: &DesignParameterScope) -> bool {
         native_stream(&scope.id)
             .and_then(|stream| self.index.origins.get(stream))
             .is_some_and(|origin| !origin.is_empty())

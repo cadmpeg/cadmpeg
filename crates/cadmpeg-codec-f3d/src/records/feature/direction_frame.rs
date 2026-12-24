@@ -25,10 +25,16 @@ pub(crate) enum DesignDirectionFrame {
     /// used in the frame of the owner without a turn.
     Unplaced { owner: u32, source: u32 },
     /// The component of `source`. `owner` is the component that owns the scope.
+    /// `assumed` marks a type version or a locator form whose poses are assumed
+    /// to give the frame.
     Located {
         owner: Box<DesignDirectionLocator>,
         source: Box<DesignDirectionLocator>,
+        #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+        assumed: bool,
     },
+    /// No bytes of the record follow a complete input run.
+    Unstated,
     /// The references or their locators are not read.
     Unread,
 }

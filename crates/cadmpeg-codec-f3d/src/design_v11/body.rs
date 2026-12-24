@@ -116,6 +116,7 @@ impl<'a> Source<'a> {
         frame: &DesignDirectionFrame,
     ) -> Option<UnitVector3> {
         const UNREAD: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although the locators of its record are not read (DR-4642)";
+        const UNSTATED: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although its record names no locators (DR-4642)";
         const UNPLACED: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although the locator of that component names no operation table (DR-4642)";
         const TURNED: &str = "the vector of the direction is turned from the frame of the component that its record names into that of the component that owns the feature (DR-4642)";
         let [x, y, z] = vector.map(FiniteReal::get);
@@ -124,15 +125,24 @@ impl<'a> Source<'a> {
         let (resolved, assumed) = match frame {
             DesignDirectionFrame::Owner => (stored, None),
             DesignDirectionFrame::Unplaced { .. } => (stored, (!split_face).then_some(UNPLACED)),
-            DesignDirectionFrame::Located { owner, source } => {
-                match turned(owner.pose, source.pose, stored) {
-                    Some(resolved) => {
-                        let turn = (Vector3::from(resolved) - Vector3::from(stored)).norm();
-                        let differs = turn > self.read.tolerances.angular.get();
-                        (resolved, (split_face && differs).then_some(TURNED))
+            DesignDirectionFrame::Located {
+                owner,
+                source,
+                assumed,
+            } => match turned(owner.pose, source.pose, stored) {
+                Some(resolved) => {
+                    let turn = (Vector3::from(resolved) - Vector3::from(stored)).norm();
+                    if turn > self.read.tolerances.angular.get() {
+                        (resolved, (split_face || *assumed).then_some(TURNED))
+                    } else {
+                        (stored, None)
                     }
-                    None => (stored, Some(UNREAD)),
                 }
+                None => (stored, Some(UNREAD)),
+            },
+            DesignDirectionFrame::Unstated => {
+                let one_frame = self.read.has_sole_origin(self.scope);
+                (stored, (!one_frame).then_some(UNSTATED))
             }
             DesignDirectionFrame::Unread => (stored, Some(UNREAD)),
         };

@@ -76,34 +76,44 @@ impl PointDirectionCarrier<'_> {
             let (start, registered) = locate(record_index)?;
             locator_at(bytes, start, record_index, registered)
         };
-        let frame = || match self.frame_references? {
-            [None, None] => Some(DesignDirectionFrame::Owner),
-            [Some(owner), Some(source)] if version == 4 => {
-                let source_pose = read(source)?.pose?;
-                Some(match read(owner)? {
-                    LocatorFrame { pose: Some(pose) } => DesignDirectionFrame::Located {
-                        owner: Box::new(DesignDirectionLocator {
-                            record_index: owner,
-                            pose,
-                        }),
-                        source: Box::new(DesignDirectionLocator {
-                            record_index: source,
-                            pose: source_pose,
-                        }),
-                    },
-                    LocatorFrame { pose: None } => DesignDirectionFrame::Unplaced { owner, source },
-                })
-            }
-            _ => None,
+        let frame = || {
+            let (owner, source) = match self.frame_references? {
+                [None, None] => return Some(DesignDirectionFrame::Owner),
+                [Some(owner), Some(source)] => (owner, source),
+                _ => return None,
+            };
+            let (owner_frame, source_frame) = (read(owner)?, read(source)?);
+            let assumed = version != 4 || owner_frame.assumed || source_frame.assumed;
+            let source_pose = source_frame.pose?;
+            let Some(owner_pose) = owner_frame.pose else {
+                return (!assumed).then_some(DesignDirectionFrame::Unplaced { owner, source });
+            };
+            Some(DesignDirectionFrame::Located {
+                owner: Box::new(DesignDirectionLocator {
+                    record_index: owner,
+                    pose: owner_pose,
+                }),
+                source: Box::new(DesignDirectionLocator {
+                    record_index: source,
+                    pose: source_pose,
+                }),
+                assumed,
+            })
         };
+        if self.tail_length == 0 {
+            return DesignDirectionFrame::Unstated;
+        }
         frame().unwrap_or(DesignDirectionFrame::Unread)
     }
 }
 
-/// What a version-5 operand-path locator states of its component: the pose in
-/// the root component, or none where it names no operation table.
+/// What an operand-path locator states of its component: the pose in the root
+/// component, or none where a wide locator names no operation table.
 struct LocatorFrame {
     pose: Option<SketchPlacementMatrix>,
+    /// The locator is not a wide version-5 locator, or it stores a pose without
+    /// an operation table.
+    assumed: bool,
 }
 
 fn locator_at(
@@ -115,31 +125,38 @@ fn locator_at(
     exact_indexed_header_at(bytes, start, record_index)?;
     let end = next_indexed_record_offset(bytes, start.checked_add(1)?)?;
     let record = bytes.get(start..end)?;
-    let layout = RigidGroupLocatorLayout::admit_assemble(Some(registered), record.len())
-        .filter(|layout| layout.wide)?;
+    let layout = RigidGroupLocatorLayout::admit_assemble(Some(registered), record.len())?;
     let zero = |from: usize, to: usize| {
         record
             .get(from..to)
             .is_some_and(|run| run.iter().all(|byte| *byte == 0))
     };
-    if !zero(wide_locator::ZERO_RUN_28, wide_locator::PREFIX_WORD)
-        || !matches!(
-            View::u32_le_at(record, wide_locator::PREFIX_WORD)?,
-            prefix_two::WORD_VALUE | prefix_three::WORD_VALUE
-        )
-        || !zero(wide_locator::ZERO_RUN_13, layout.construction_reference)
+    let prefix = if layout.wide {
+        zero(wide_locator::ZERO_RUN_28, wide_locator::PREFIX_WORD)
+            && matches!(
+                View::u32_le_at(record, wide_locator::PREFIX_WORD)?,
+                prefix_two::WORD_VALUE | prefix_three::WORD_VALUE
+            )
+            && zero(wide_locator::ZERO_RUN_13, layout.construction_reference)
+    } else {
+        zero(wide_locator::ZERO_RUN_28, layout.construction_reference)
+    };
+    if !prefix
         || record.get(layout.construction_reference) != Some(&u8::from(!layout.null_construction))
         || record.get(layout.identity_flag) != Some(&u8::from(layout.transform.is_none()))
     {
         return None;
     }
     let pose = match (layout.null_construction, layout.transform) {
-        (true, None) => None,
-        (true, Some(_)) => return None,
+        (true, None) if layout.wide => None,
+        (true, None) => return None,
         (false, None) => Some(SketchPlacementMatrix::IDENTITY),
-        (false, Some(transform)) => Some(rigid_transform_at(record, transform)?),
+        (_, Some(transform)) => Some(rigid_transform_at(record, transform)?),
     };
-    Some(LocatorFrame { pose })
+    Some(LocatorFrame {
+        pose,
+        assumed: !layout.wide || (layout.null_construction && pose.is_some()),
+    })
 }
 
 /// The two nullable local references at `cursor`.

@@ -642,7 +642,9 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
 
 #[test]
 fn a_ruled_surface_turns_its_direction_into_the_frame_of_its_component() {
-    use crate::test_support::direction_frame::located_direction;
+    use crate::test_support::direction_frame::{
+        assumed_direction, located_direction, root_direction,
+    };
     let unplaced = DesignDirectionFrame::Unplaced {
         owner: 140,
         source: 141,
@@ -650,7 +652,10 @@ fn a_ruled_surface_turns_its_direction_into_the_frame_of_its_component() {
     for (frame, expected, assumed) in [
         (DesignDirectionFrame::Owner, [0.0, 0.0, 1.0], false),
         (located_direction(), [1.0, 0.0, 0.0], false),
+        (root_direction(), [0.0, 1.0, 0.0], false),
+        (assumed_direction(), [1.0, 0.0, 0.0], true),
         (unplaced, [0.0, 0.0, 1.0], true),
+        (DesignDirectionFrame::Unstated, [0.0, 0.0, 1.0], true),
         (DesignDirectionFrame::Unread, [0.0, 0.0, 1.0], true),
     ] {
         let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
@@ -669,6 +674,23 @@ fn a_ruled_surface_turns_its_direction_into_the_frame_of_its_component() {
             assumed
         );
     }
+}
+
+#[test]
+fn a_ruled_surface_keeps_the_stored_vector_that_no_turn_changes() {
+    let vector = [0.3, 0.4, 0.5];
+    let mut stored = ruling(DesignRuledSurfaceMethod::Direction, true);
+    let direction = stored.direction.as_mut().unwrap();
+    direction.vector = vector.map(real);
+    direction.frame = crate::test_support::direction_frame::own_direction();
+    let stated = ruled_surface(stored, true);
+    let (LineMode::Direction { direction, .. }, _) = line(&stated) else {
+        panic!("expected a direction")
+    };
+    let [x, y, z] = vector;
+    let expected = UnitVector3::normalized(Vector3::new(x, y, z));
+    assert_eq!(direction.resolved, expected);
+    assert!(!stated.noted(F3dLossCode::FeatureDirectionFrameAssumed));
 }
 
 /// The target of the direction pick of a ruled surface along `vector` whose

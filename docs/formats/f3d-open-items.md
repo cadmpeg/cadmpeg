@@ -4648,7 +4648,8 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 - An along-vector `SplitFace` whose first locator names an operation table.
 - A `SilhouetteSplit` or a `SurfaceRuled` whose first locator has a null construction reference.
-- A record with one null reference and one locator, or with a locator that is not a wide version-5 locator.
+- A record with one null reference and one locator.
+- A record with a locator that is not a wide version-5 locator, with a null-construction matrix locator, or with the 77-byte null-construction identity locator.
 - A record of type version 1 or 2 that does not store two null references after its input run.
 
 **Known.** `f3d.md` §3.1 "After the counted input run, a version-4 point-direction record stores two nullable references" gives the frame for the other forms.
@@ -4657,7 +4658,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** For the first form the decoder turns the vector by the poses of the two locators, and it charges `feature.direction-frame-assumed` when this changes the vector. For the other forms it states the stored vector in the frame of the component that owns the scope and charges the same code.
+**Note.** Where both locators give a pose, the decoder turns the vector by the two poses, and it charges `feature.direction-frame-assumed` when this changes the vector. This applies to the first form, to a locator of version 2, 3, or 4, to the null-construction matrix locator, and to the locators of a version-1 or version-2 record. In the other cases it states the stored vector in the frame of the component that owns the scope and charges the same code. A record without bytes after its input run is not charged in a design with one component.
 
 ### DR-572. Incomplete SplitFace reference partitions
 

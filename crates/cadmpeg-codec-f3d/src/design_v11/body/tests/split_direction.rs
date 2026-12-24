@@ -10,6 +10,10 @@ use crate::test_support::direction_frame::located_direction;
 /// The feature with a Split Face along Z whose carrier has the frame `frame`
 /// and the complete run of the selections `inputs`.
 fn split_along(inputs: &[u64], frame: DesignDirectionFrame) -> Stated {
+    split_document(inputs, frame).stated()
+}
+
+fn split_document(inputs: &[u64], frame: DesignDirectionFrame) -> Document {
     let local = |value| DesignSplitFaceDirectionReference::Local {
         target: Located { value, offset: 0 },
         inline_type_guid: None,
@@ -39,9 +43,7 @@ fn split_along(inputs: &[u64], frame: DesignDirectionFrame) -> Stated {
         panic!("a Split Face payload")
     };
     *payload = Some(operation);
-    Document::new([split])
-        .groups([group(0, 100, &[110], DesignOperandRole::ROLE_0X9)])
-        .stated()
+    Document::new([split]).groups([group(0, 100, &[110], DesignOperandRole::ROLE_0X9)])
 }
 
 fn direction(stated: Stated) -> Construction<kinds::Direction> {
@@ -78,6 +80,7 @@ fn a_split_direction_turns_only_with_the_pose_of_its_owner() {
         (DesignDirectionFrame::Owner, UnitVector3::Z_AXIS, false),
         (unplaced, UnitVector3::Z_AXIS, false),
         (located_direction(), UnitVector3::X_AXIS, true),
+        (DesignDirectionFrame::Unstated, UnitVector3::Z_AXIS, true),
         (DesignDirectionFrame::Unread, UnitVector3::Z_AXIS, true),
     ] {
         let stated = split_along(&[301], frame);
@@ -88,6 +91,24 @@ fn a_split_direction_turns_only_with_the_pose_of_its_owner() {
         let resolved = Vector3::from(direction(stated).resolved.unwrap());
         let turn = resolved - Vector3::from(expected);
         assert!(turn.norm() < 1.0e-12, "{resolved:?}");
+    }
+}
+
+#[test]
+fn a_split_direction_without_locators_has_the_frame_of_the_one_component() {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    let meta_stream = "f3d:Design/MetaStream.dat";
+    for (components, assumed) in [(vec![1], false), (vec![1, 60], true)] {
+        let mut document = split_document(&[301], DesignDirectionFrame::Unstated);
+        document.records.design_types = origin_design_types(meta_stream, 40);
+        let row = component_row(meta_stream, components);
+        document.records.design_types.push(row);
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureDirectionFrameAssumed),
+            assumed
+        );
+        assert_eq!(direction(stated).resolved, Some(UnitVector3::Z_AXIS));
     }
 }
 
