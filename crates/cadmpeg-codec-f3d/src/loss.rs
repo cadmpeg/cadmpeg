@@ -1573,9 +1573,13 @@ pub(crate) enum F3dLossCode {
     /// poses; the stored placement stays in place.
     LocalOccurrencePathPoseDisagrees,
     /// Component-path carriers store an occurrence chain that the component
-    /// structure does not contain. The poses are assumed to be older than the
-    /// present container and stay native.
+    /// structure does not contain. The poses are older than the present
+    /// container and stay native; the message says where that age is assumed.
     LocalOccurrencePathPoseSuperseded,
+    /// Component-path carriers close with references or occurrence numbers that
+    /// give no chain of local occurrences to their target. Their elements
+    /// select the occurrence, and the chain is assumed not to be superseded.
+    LocalOccurrencePathChainUnresolved,
     /// Component-path carriers that each name several expanded local
     /// occurrences take the one assignment to distinct occurrences under which
     /// every definition-local pose agrees. The assignment is an inference;
@@ -2831,6 +2835,9 @@ impl F3dLossCode {
             Self::LocalOccurrencePathPoseSuperseded => {
                 "assembly.local-occurrence-path-pose-superseded"
             }
+            Self::LocalOccurrencePathChainUnresolved => {
+                "assembly.local-occurrence-path-chain-unresolved"
+            }
             Self::LocalOccurrencePathPoseInferred => "assembly.local-occurrence-path-pose-inferred",
             Self::LocalOccurrenceMarkedPreludeAssumed => {
                 "assembly.local-occurrence-marked-prelude-assumed"
@@ -3687,6 +3694,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseUnresolved
             | Self::LocalOccurrencePathPoseDisagrees
             | Self::LocalOccurrencePathPoseSuperseded
+            | Self::LocalOccurrencePathChainUnresolved
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
@@ -3898,6 +3906,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseUnresolved
             | Self::LocalOccurrencePathPoseDisagrees
             | Self::LocalOccurrencePathPoseSuperseded
+            | Self::LocalOccurrencePathChainUnresolved
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
@@ -5372,6 +5381,7 @@ mod tests {
                 "assembly.local-occurrence-path-pose-unresolved",
                 "assembly.local-occurrence-path-pose-disagrees",
                 "assembly.local-occurrence-path-pose-superseded",
+                "assembly.local-occurrence-path-chain-unresolved",
                 "assembly.local-occurrence-path-pose-inferred",
                 "assembly.local-occurrence-marked-prelude-assumed",
                 "assembly.local-occurrence-object-prelude-assumed",

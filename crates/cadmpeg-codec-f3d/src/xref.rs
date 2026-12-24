@@ -2656,9 +2656,14 @@ fn placement_matrix_and_tail_with(
     None
 }
 
+/// The tag byte of a closing run that stores the numbers of its occurrences.
+pub(crate) const NUMBERED_CHAIN: u8 = 3;
+
 struct ClosingOccurrenceChain<'a> {
     references: View<'a>,
     count: usize,
+    /// The number of occurrence numbers of a run without references.
+    numbers: u32,
 }
 
 fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
@@ -2680,9 +2685,15 @@ fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_
     for _ in 0..count {
         take_reference(body, &mut end)?;
     }
+    let numbers = if count == 0 && body.get(end) == Some(&NUMBERED_CHAIN) {
+        View::u32_le_at(body, end + 1)?
+    } else {
+        0
+    };
     Some(ClosingOccurrenceChain {
         references: view.child(start, end)?,
         count,
+        numbers,
     })
 }
 
@@ -3812,11 +3823,15 @@ pub(crate) fn component_path_matches(
 }
 
 /// Whether the closing occurrence chain of a component path ends at the local
-/// record `target`.
-fn closing_chain_ends_at(body: &[u8], target: u64) -> bool {
+/// record `target`. A chain of occurrence numbers ends at any record: the ACT
+/// instance records that bind the numbers are not part of the path.
+fn closing_chain_can_end_at(body: &[u8], target: u64) -> bool {
     let Some(chain) = component_path_closing_chain(body) else {
         return false;
     };
+    if chain.numbers != 0 {
+        return true;
+    }
     let mut at = 0;
     (0..chain.count)
         .map_while(|_| take_reference(chain.references.window(), &mut at))
@@ -3826,7 +3841,7 @@ fn closing_chain_ends_at(body: &[u8], target: u64) -> bool {
 
 /// Re-read a local occurrence's retained current pose through the carrier
 /// parser and require it to name this occurrence's component and carrier. A
-/// superseded pose has a closing chain that ends at the carrier.
+/// superseded pose has a closing chain that can end at the carrier.
 pub(crate) fn local_current_pose_matches(
     occurrence: &crate::records::feature::assembly_features::DesignComponentOccurrence,
 ) -> bool {
@@ -3834,7 +3849,7 @@ pub(crate) fn local_current_pose_matches(
         return true;
     };
     if current.superseded
-        && !closing_chain_ends_at(&current.frame_bytes, u64::from(occurrence.record_index))
+        && !closing_chain_can_end_at(&current.frame_bytes, u64::from(occurrence.record_index))
     {
         return false;
     }
