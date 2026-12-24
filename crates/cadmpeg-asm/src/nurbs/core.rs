@@ -8,7 +8,6 @@ use crate::nurbs::reader::{
     collect_poles, is_periodic, marker_positions, BsplineMarker, KnotLayout, ReadPoles3,
     INT_WIDTHS, LEN_TO_MM,
 };
-use crate::nurbs::subtypes;
 use crate::nurbs::toks::{self, Cur, LexedPayload};
 use crate::sab::Token;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
@@ -286,7 +285,6 @@ fn surface_cache_block(toks: &[Token]) -> Option<(NurbsSurface, Option<f64>)> {
 pub(super) fn owned_surface_cache(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: toks::SubtypeScope<'_>,
-    table: Option<&toks::SubtypeTable>,
 ) -> Option<Result<NurbsSurface, cadmpeg_core::CodecError>> {
     let tokens = scope.tokens();
     if matches!(scope.interior().first(), Some(Token::Ident(name) | Token::SubIdent(name))
@@ -296,7 +294,6 @@ pub(super) fn owned_surface_cache(
         let cache_marker = propagate_resource!(crate::nurbs::blend::var_blend_spl_sur(
             ctx,
             tokens,
-            table,
             crate::nurbs::blend::SupportCaches::Skip,
         )
         .transpose()
@@ -412,14 +409,14 @@ fn cache_resolving_refs(
     if let Some((start, _)) =
         toks::find_owned_subtype_marker(toks, crate::nurbs::blend::VARIABLE_BLEND_NAMES)
     {
-        return owned_surface_cache(ctx, toks::subtype_span(toks, start)?, Some(table));
+        return owned_surface_cache(ctx, toks::subtype_span(toks, start)?);
     }
     cache(toks).map(Ok).or_else(|| {
         cache_from_subtype_refs(toks, table, |scope| {
             if matches!(scope.interior().first(), Some(Token::Ident(name) | Token::SubIdent(name))
                 if crate::nurbs::blend::VARIABLE_BLEND_NAMES.contains(&name.as_str()))
             {
-                owned_surface_cache(ctx, scope, Some(table))
+                owned_surface_cache(ctx, scope)
                     .transpose()
                     .map(|cache| cache.map_or(CacheLookup::Rejected, CacheLookup::Found))
             } else {
@@ -435,7 +432,7 @@ pub(super) fn owned_surface_cache_resolving_refs(
     scope: toks::SubtypeScope<'_>,
     table: &toks::SubtypeTable,
 ) -> Option<Result<NurbsSurface, cadmpeg_core::CodecError>> {
-    if let Some(cache) = owned_surface_cache(ctx, scope, Some(table)) {
+    if let Some(cache) = owned_surface_cache(ctx, scope) {
         return Some(cache);
     }
     // Only a reference scope aliases another construction. References inside
@@ -447,7 +444,7 @@ pub(super) fn owned_surface_cache_resolving_refs(
         _ => return None,
     };
     let target = table.span(usize::try_from(index).ok()?)?;
-    owned_surface_cache(ctx, target, Some(table))
+    owned_surface_cache(ctx, target)
 }
 
 /// Decode a curve cache, following subtype-table references.
@@ -663,31 +660,12 @@ pub fn decode_surface_cache(record_bytes: &[u8]) -> Option<NurbsSurface> {
     decode_unique_cache(record_bytes, take_surface_block)
 }
 
-/// Decode the surface cache a subtype scope itself owns. A scope whose supports
-/// are nested constructions carries their caches too, and those are not its own.
-pub(super) fn decode_owned_surface_cache_at(
-    scope: subtypes::SubtypeScope<'_>,
-    int_width: RefWidth,
-) -> Option<NurbsSurface> {
-    let payload = LexedPayload::new(scope.bytes(), int_width);
-    solved_surface_block(payload.tokens()).map(|(surface, _)| surface)
-}
-
 /// Decode the unique well-formed 3D curve cache across both integer widths.
 ///
 /// This generic entry point has no stream-width or owning-scope witness. It
 /// therefore withholds when more than one `(width, marker)` candidate decodes.
 pub fn decode_curve_cache(record_bytes: &[u8]) -> Option<NurbsCurve> {
     decode_unique_cache(record_bytes, take_curve_block)
-}
-
-/// Decode the solved 3D curve a subtype scope itself owns.
-pub fn decode_owned_curve_cache_at(
-    scope: subtypes::SubtypeScope<'_>,
-    int_width: RefWidth,
-) -> Option<NurbsCurve> {
-    let payload = LexedPayload::new(scope.bytes(), int_width);
-    solved_curve_block(payload.tokens()).map(|(curve, _)| curve)
 }
 
 /// The one cache that `take` reads at a B-spline marker of `record_bytes`,
@@ -1622,7 +1600,7 @@ mod tests {
         let mut policy = DecodePolicy::service();
         policy.limits.max_retained_bytes = 0;
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        assert!(super::owned_surface_cache(&ctx, scope, None).is_none());
+        assert!(super::owned_surface_cache(&ctx, scope).is_none());
     }
 
     #[test]
