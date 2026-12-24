@@ -16,13 +16,16 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
-use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
+use cadmpeg_ir::scalar::{
+    Angle, Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle,
+};
 
 use super::super::break_corner;
 use super::super::read::selections::{Stored, StoredEdges};
-use super::sizes::{ANGLE, LENGTH, REAL};
+use super::sizes::{Value, ANGLE, LENGTH, REAL};
 use super::{picks, Reader};
 use crate::carchive::reader::WalkedEntity;
+use crate::history::literals::parse_angle_rad;
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::DraftAnchor;
 use crate::resolved_features::projections::RadiusStation;
@@ -341,7 +344,9 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
     let (size, setback) = chamfer_size(&mut reader);
     let reference = setback.and_then(|setback| {
         let stored = stored.as_ref().map(|(stored, _)| &stored.edges[..]);
-        let reference = chamfer_reference(&mut reader, &setback, stored.unwrap_or_default());
+        let stored = stored.unwrap_or_default();
+        let reference = chamfer_reference(&mut reader, &setback, stored)
+            .or_else(|| shown_reference(&mut reader, size.as_ref(), stored));
         if reference.is_none() {
             reader.unread("the reference face and the flip of a chamfer");
         }
@@ -552,6 +557,34 @@ fn chamfer_reference(
         reader.out.chamfer_references.push(chamfer.clone());
         reader.inferred("definition.operation.value.sets");
     }
+    Some(reader.selection(picks))
+}
+
+/// The reference face of each edge of a distance-angle chamfer, as the solid shows it: the angle
+/// stands between the chamfer and that one of the two faces beside the edge alone.
+fn shown_reference(
+    reader: &mut Reader<'_>,
+    size: Option<&ChamferSize>,
+    edges: &[Stored<'_>],
+) -> Option<SetSelection> {
+    let Some(ChamferSize::DistanceAngle { .. }) = size else {
+        return None;
+    };
+    let names = reader.dimensions().into_iter();
+    let names = names.filter(|name| reader.holds(name, &ANGLE));
+    let mut angles = names.filter_map(|name| {
+        let Value(read) = reader.value(name, &ANGLE, Angle::new)?;
+        read.or_else(|| parse_angle_rad(reader.record.parameters.get(name)?))
+    });
+    let angle = angles.next().filter(|_| angles.next().is_none())?.get();
+    let faces = edges.iter().map(|edge| {
+        let faces = edge.hops.get(..2)?;
+        Some(&faces[super::chamfer_witness::reference(reader, faces, angle)?])
+    });
+    let faces = faces.collect::<Option<Vec<_>>>()?;
+    let picks = faces.into_iter().map(|list| reader.named_face(list));
+    let picks = super::picks::named(picks)?;
+    reader.inferred("definition.operation.value.sets");
     Some(reader.selection(picks))
 }
 

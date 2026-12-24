@@ -726,3 +726,112 @@ fn a_mirror_step_without_a_path_to_its_seed_charges_the_seed() {
     ));
     assert!(matches!(stated.operation, FeatureOperation::Place(_)));
 }
+
+/// An insert of a linked design takes the display name of the design, over the
+/// name that its root component stores, and the ordinal of the placement record. Each name is charged, also the kind
+/// spelling that stands in where the design has neither name.
+#[test]
+fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
+    use crate::records::xref::{XrefPlacementSource, XrefReference};
+    use cadmpeg_ir::products::ExternalDocument;
+
+    const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    const PATH: &str = "wheel.f3d";
+    let reference = XrefReference {
+        id: "f3d:xref:reference#0-occurrence-0".to_owned(),
+        ordinal: 0,
+        occurrence_ordinal: 0,
+        placement_source: Some(XrefPlacementSource {
+            // The frame stores ordinal 2.
+            frame_bytes: crate::test_support::legacy_attributed_external_placement(
+                ROLE, false, None,
+            )
+            .into(),
+            occurrence_guid: None,
+            stream: "f3d:Design/BulkStream.dat".to_owned(),
+            carrier_record_index: 10,
+            owner: None,
+        }),
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: PATH.to_owned().try_into().unwrap(),
+        neutron_role: ROLE.to_owned().try_into().unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    };
+    let named = |label: Option<&str>, stored: Option<&str>| {
+        let insert = scope(DesignFeatureKind::ComponentInsert);
+        let mut feature = Feature {
+            unstated: None,
+            id: FeatureId::mint("f3d:model:feature#insert").unwrap(),
+            name: Some("Component Insert1".to_owned()),
+            suppressed: None,
+            definition: cadmpeg_ir::design::feature::FeatureDefinition {
+                operation: FeatureOperation::Place(Box::new(Place {
+                    occurrence: occurrence("a"),
+                    placement: None,
+                    scale: None,
+                    base: None,
+                    constraints: Vec::new(),
+                    packaged: None,
+                    native_options: NativeOptions::new(),
+                    source_settings: NativeOptions::new(),
+                })),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            native_ref: cadmpeg_ir::native::native_record_id(insert.id.clone()),
+        };
+        let mut definition = ProductDefinition::new(
+            ProductDefinitionId::mint("f3d:model:product-definition#wheel").unwrap(),
+            Storage::File {
+                document: ExternalDocument {
+                    path: NonBlankString::new(PATH),
+                    ..ExternalDocument::default()
+                },
+                source: None,
+            },
+        );
+        definition.label = label.map(str::to_owned);
+        definition.source_name = stored.map(str::to_owned);
+        let mut placed = Occurrence::new(occurrence("a"), definition.id.clone(), None);
+        placed.native_ref = cadmpeg_ir::native::native_record_id(reference.id.clone());
+        let records = Records {
+            design_parameter_scopes: vec![insert],
+            xref_references: vec![reference.clone()],
+            ..Default::default()
+        };
+        let mut losses = Vec::new();
+        names(
+            std::slice::from_mut(&mut feature),
+            &[placed],
+            &[definition],
+            &records,
+            &mut losses,
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::F3dLossCode::FeatureConstructionNameComposed.kind()
+        );
+        feature.name.unwrap()
+    };
+    for stored in [None, Some("Old Wheel")] {
+        assert_eq!(named(Some("Wheel"), stored), "Component Insert Wheel:2");
+    }
+    for label in [None, Some(PATH)] {
+        assert_eq!(named(label, None), "Component Insert1");
+        assert_eq!(
+            named(label, Some("Old Wheel")),
+            "Component Insert Old Wheel:2"
+        );
+    }
+}

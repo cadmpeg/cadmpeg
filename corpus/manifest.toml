@@ -4487,6 +4487,30 @@ sha256 = "be3f9e07331bcfd20045329fe298d6a98b4b1dec497900cd416a02aef8bc1253"
 notes = "CC0 Fusion API save. As occurrence_moved_uncaptured.f3d, then Capture Position adds the Position1 timeline item."
 
 [[file]]
+filename = "f3d/occurrence_moved_into_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "608624c8e75f6f896890b8674b41985c6819bc829cf2546211b0d8f6f39bb81e"
+notes = "CC0 Fusion API save. Occurrence B:1 moved and captured, moved again without a capture, then moved into component Outer by Occurrence.moveToComponent, which discards the pending move; Outer:1 is then moved and captured."
+
+[[file]]
+filename = "f3d/occurrence_moved_into_component_group.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "fa1c6147807a4fbaafa3bac909a66a5d3b419d7c1b15330f2b3bb9a660a33145"
+notes = "CC0 Fusion API save. Occurrence B:1 moved without a capture, then moved into component Outer by Occurrence.moveToComponent, which discards the pending move; a rigid group joins A:1 and B:1, and Outer:1 is then moved and captured."
+
+[[file]]
 filename = "f3d/occurrence_moved_second_instance.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
