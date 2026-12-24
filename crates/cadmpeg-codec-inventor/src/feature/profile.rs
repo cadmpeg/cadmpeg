@@ -25,7 +25,7 @@ use super::{PmDcEntityStyleLink, PmDcKernelEntityLink};
 mod islands;
 mod membership;
 pub(crate) mod selection;
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{RseInventory, SegmentKind};
 use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch};
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind};
 
@@ -105,16 +105,10 @@ pub(crate) fn decode_profile_bodies(
         if segment.kind != SegmentKind::PmDc {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version) {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         for record in table

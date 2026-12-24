@@ -419,7 +419,7 @@ fn record_name(node: XmlNode<'_>) -> Option<&str> {
 
 fn identity(member: &str, node: XmlNode<'_>, kind: &str) -> String {
     let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(member.as_bytes());
-    format!("f3d:cam:{kind}#{digest}:{}", node.range().start)
+    format!("{DOCUMENT_SCOPE}{kind}#{digest}:{}", node.range().start)
 }
 
 /// The strategy names the format states; every other name is `Other`.
@@ -715,14 +715,28 @@ fn parse(
     Ok(())
 }
 
-pub(crate) fn scope_member(target: &mut Manufacturing, member: &str) -> Result<(), CodecError> {
+/// The scope of a CAM record that no archive member scopes.
+const DOCUMENT_SCOPE: &str = "f3d:cam:";
+/// The start of the scope of a CAM record that an archive member scopes. The
+/// record keeps that id where the member is placed.
+pub(crate) const MEMBER_SCOPE: &str = "f3d:cam/";
+
+/// `text`, an id or a message of a document, with the CAM records that it
+/// names scoped to the archive member `member` that holds the document.
+fn scope_text(text: &str, member: &str) -> String {
     let scope = cadmpeg_ir::hash::digest::Sha256Digest::digest(member.as_bytes());
-    let rewrite = |id: &str| {
-        format!(
-            "f3d:cam/{scope}:{}",
-            id.strip_prefix("f3d:cam:").unwrap_or(id)
-        )
-    };
+    text.replace(DOCUMENT_SCOPE, &format!("{MEMBER_SCOPE}{scope}:"))
+}
+
+pub(crate) fn scope_member(
+    target: &mut Manufacturing,
+    member: &str,
+    losses: &mut [LossNote],
+) -> Result<(), CodecError> {
+    for loss in losses {
+        loss.message = scope_text(&loss.message, member);
+    }
+    let rewrite = |id: &str| scope_text(id, member);
     for setup in &mut target.setups {
         setup.id = NativeId::new(rewrite(setup.id.as_str()))
             .map_err(|error| CodecError::malformed(format_args!("CAM setup identity: {error}")))?;

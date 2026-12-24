@@ -31,8 +31,7 @@ use super::super::uniqueness::{
 use super::axes::{model_feature_ids, section_profile_ref};
 use super::knit::{
     draft_neutral_plane_selection, feature_result_surface_ids_by_feature,
-    feature_surface_transitions, fill_operation, generated_surface_face_refs, merge_operation,
-    thicken_plane_offset,
+    feature_surface_transitions, fill_operation, merge_operation, thicken_plane_offset,
 };
 use super::named::{
     extrude_operation, named_or_referenced_operation, reference_named_operation, revolve_operation,
@@ -42,7 +41,7 @@ use super::outputs::{
     sweep_output_kind, sweep_solid, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
-use super::selections::feature_edge_selection;
+use super::selections::{feature_edge_selection, generated_entity_refs};
 use crate::container::ContainerScan;
 use crate::decode::analytic::planes::{
     placed_plane_surfaces, placed_planes, reconciled_model_plane,
@@ -109,11 +108,11 @@ pub(super) fn thicken_operation(
                 entities: faces,
                 native,
             }
-        } else if let Some(faces) = generated_surface_face_refs(
+        } else if let Some(faces) = generated_entity_refs(
             &source_ids,
             &scan.surfaces.rows,
-            &result_surface_ids,
             &available_features,
+            &result_surface_ids,
         )? {
             Faces::generated(faces, native)
         } else {
@@ -162,11 +161,11 @@ fn hole_face_selection(
     {
         return Ok(Faces::Native(native));
     }
-    if let Some(faces) = generated_surface_face_refs(
+    if let Some(faces) = generated_entity_refs(
         &[surface_id],
         &scan.surfaces.rows,
-        result_surface_ids,
         available_features,
+        result_surface_ids,
     )? {
         return Ok(Faces::generated(faces, native));
     }

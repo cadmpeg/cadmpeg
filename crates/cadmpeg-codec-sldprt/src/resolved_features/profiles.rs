@@ -4787,18 +4787,16 @@ fn id_key(id: &str) -> &str {
     id.rsplit_once('#').map_or(id, |(_, key)| key)
 }
 
-fn sketch_block_scale(transform: Transform) -> Option<f64> {
-    let mut rows = transform.affine_rows();
-    let scale = rows[0][0].hypot(rows[1][0]).hypot(rows[2][0]);
-    if !scale.is_finite() || scale <= 0.0 {
-        return None;
-    }
-    for row in &mut rows {
-        for value in &mut row[..3] {
-            *value /= scale;
-        }
-    }
-    Transform::affine(rows)?.is_proper_rigid().then_some(scale)
+/// The largest deviation of a sketch block instance from a similarity.
+const EPS_BLOCK_SIMILARITY: f64 = 1.0e-9;
+
+/// The uniform scale of a sketch block instance. A mirrored or sheared
+/// instance has none.
+pub(crate) fn sketch_block_scale(transform: Transform) -> Option<f64> {
+    transform
+        .similarity(EPS_BLOCK_SIMILARITY)
+        .filter(|similarity| !similarity.mirrored)
+        .map(|similarity| similarity.scale.get())
 }
 
 fn sketch_block_assembly_frame(

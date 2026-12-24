@@ -287,6 +287,11 @@ fn parasolid_entity_51_definition_uses_extended_xmt_framing() {
 
 #[test]
 fn parasolid_entity_51_reference_count_is_five_plus_flags() {
+    // No two bytes of these references are the tag of a node type, so a lane
+    // read in the wrong form does not end where a record starts.
+    let reference_xmt = |reference: u32| {
+        (u16::try_from(reference).expect("fixture value fits u16") + 0x0503).to_be_bytes()
+    };
     crate::test_support::with_decode_context(|_ctx| {
         for flags in 1..=0x20u32 {
             let mut direct = vec![0, 0x51];
@@ -295,9 +300,7 @@ fn parasolid_entity_51_reference_count_is_five_plus_flags() {
             direct.extend_from_slice(&2u32.to_be_bytes());
             direct.extend_from_slice(&0x21u16.to_be_bytes());
             for reference in 0..flags + 5 {
-                direct.extend_from_slice(
-                    &(u16::try_from(reference).expect("fixture value fits u16") + 3).to_be_bytes(),
-                );
+                direct.extend_from_slice(&reference_xmt(reference));
             }
             direct.extend_from_slice(&[0xaa, 0xbb]);
 
@@ -317,9 +320,7 @@ fn parasolid_entity_51_reference_count_is_five_plus_flags() {
             prefixed.extend_from_slice(&0x21u16.to_be_bytes());
             for reference in 0..flags + 5 {
                 prefixed.push(u8::from(reference % 2 == 0));
-                prefixed.extend_from_slice(
-                    &(u16::try_from(reference).expect("fixture value fits u16") + 3).to_be_bytes(),
-                );
+                prefixed.extend_from_slice(&reference_xmt(reference));
             }
             prefixed.push(0);
             prefixed.extend_from_slice(&[0xaa, 0xbb]);
@@ -1324,6 +1325,6 @@ fn an_absent_intersection_limit_maps_to_its_named_loss() {
             offset: 40,
         },
         crate::loss::NxLossCode::IntersectionLimitAbsentAssumed,
-        "parasolid#1 intersection at byte 40 ",
+        "parasolid#1 intersection at stream byte 40 ",
     );
 }
