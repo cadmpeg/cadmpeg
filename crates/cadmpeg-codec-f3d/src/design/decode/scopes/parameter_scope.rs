@@ -401,7 +401,7 @@ fn read_streams(
             {
                 for frame in crate::metastream::primary_record_frames(&meta, bytes.len())? {
                     if stream_types
-                        .get(&frame.entity_id)
+                        .get(frame.entity_id)
                         .is_some_and(|(registered, _)| {
                             crate::records::feature::mesh_face_groups::SCOPE_TYPES
                                 .iter()
@@ -687,7 +687,7 @@ fn decode_header_chunk(
         if scope.companion_suppressed.is_some() {
             losses.extend(reciprocal_hole_suppression_loss(bytes, &scope));
         }
-        let type_info = stream_types.get(&u64::from(scope.record_index)).copied();
+        let type_info = stream_types.get(u64::from(scope.record_index));
         if scope.kind() == scope::DesignFeatureKind::BoundaryFill {
             let construction =
                 super::boundary_fill::decode(ctx, stream_view, &scope, stream_types)?;

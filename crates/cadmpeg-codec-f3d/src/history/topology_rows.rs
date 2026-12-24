@@ -40,7 +40,9 @@ fn sized_unique_rows<K: Eq + std::hash::Hash, V>(
 
 /// The owner of each member of `relations`, `None` for a member that the rows
 /// name several times.
-pub(super) fn sole_owners(relations: &[AsmHistoricalRelation]) -> FastMap<i64, Option<i64>> {
+pub(super) fn sole_owners(
+    relations: &crate::history_records::SharedVec<AsmHistoricalRelation>,
+) -> FastMap<i64, Option<i64>> {
     let members = relations.iter().flat_map(|relation| {
         relation
             .member_refs
@@ -320,22 +322,24 @@ pub(super) fn historical_topology(
     let mut topology = AsmHistoricalTopology {
         face_envelopes: face_envelopes.into(),
         edge_envelopes: edge_envelopes.into(),
-        bodies: topology_some!(refs(brep.bodies.iter().map(|entity| entity.id.as_str()))),
-        regions: topology_some!(refs(brep.regions.iter().map(|entity| entity.id.as_str()))),
-        shells: topology_some!(refs(brep.shells.iter().map(|entity| entity.id.as_str()))),
-        faces: topology_some!(refs(brep.faces.iter().map(|entity| entity.id.as_str()))),
-        loops: topology_some!(refs(brep.loops.iter().map(|entity| entity.id.as_str()))),
-        coedges: topology_some!(refs(brep.coedges.iter().map(|entity| entity.id.as_str()))),
-        edges: topology_some!(refs(brep.edges.iter().map(|entity| entity.id.as_str()))),
-        vertices: topology_some!(refs(brep.vertices.iter().map(|entity| entity.id.as_str()))),
-        points: topology_some!(refs(brep.points.iter().map(|entity| entity.id.as_str()))),
-        surfaces: topology_some!(refs(brep.surfaces.iter().map(|entity| entity.id.as_str()))),
+        bodies: topology_some!(refs(brep.bodies.iter().map(|entity| entity.id.as_str()))).into(),
+        regions: topology_some!(refs(brep.regions.iter().map(|entity| entity.id.as_str()))).into(),
+        shells: topology_some!(refs(brep.shells.iter().map(|entity| entity.id.as_str()))).into(),
+        faces: topology_some!(refs(brep.faces.iter().map(|entity| entity.id.as_str()))).into(),
+        loops: topology_some!(refs(brep.loops.iter().map(|entity| entity.id.as_str()))).into(),
+        coedges: topology_some!(refs(brep.coedges.iter().map(|entity| entity.id.as_str()))).into(),
+        edges: topology_some!(refs(brep.edges.iter().map(|entity| entity.id.as_str()))).into(),
+        vertices: topology_some!(refs(brep.vertices.iter().map(|entity| entity.id.as_str())))
+            .into(),
+        points: topology_some!(refs(brep.points.iter().map(|entity| entity.id.as_str()))).into(),
+        surfaces: topology_some!(refs(brep.surfaces.iter().map(|entity| entity.id.as_str())))
+            .into(),
         surface_radii: surface_radii.into(),
         surface_cylinders: surface_cylinders.into(),
         surface_planes: surface_planes.into(),
         surface_cones: surface_cones.into(),
         surface_axes: surface_axes.into(),
-        curves: topology_some!(refs(brep.curves.iter().map(|entity| entity.id.as_str()))),
+        curves: topology_some!(refs(brep.curves.iter().map(|entity| entity.id.as_str()))).into(),
         curve_axes: brep
             .curves
             .iter()
@@ -366,7 +370,7 @@ pub(super) fn historical_topology(
                 })
             })
             .collect(),
-        pcurves: topology_some!(refs(brep.pcurves.iter().map(|entity| entity.id.as_str()))),
+        pcurves: topology_some!(refs(brep.pcurves.iter().map(|entity| entity.id.as_str()))).into(),
         persistent_subentity_tags: crate::history_records::SharedVec::default(),
         body_regions: topology_some!(relations(brep.bodies.iter().map(|body| {
             (

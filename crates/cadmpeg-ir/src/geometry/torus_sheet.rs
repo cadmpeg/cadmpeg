@@ -285,13 +285,13 @@ pub struct SpindleSheetSelection {
 }
 
 /// States the sheet of each plain spindle torus as a degenerate torus
-/// construction. `id` names a construction from the count of procedural
-/// surfaces before it. `unresolved` and `assumed` word the codec's losses.
+/// construction. `id` names a construction from its surface and the count of
+/// procedural surfaces before it. `unresolved` and `assumed` word the codec's losses.
 pub fn state_spindle_sheets(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-    id: impl Fn(u64) -> ProceduralSurfaceId,
+    id: impl Fn(&SurfaceId, u64) -> ProceduralSurfaceId,
     unresolved: impl Fn(String) -> LossNote,
     assumed: impl Fn(String) -> LossNote,
 ) -> Result<(), CodecError> {
@@ -307,7 +307,10 @@ pub fn state_spindle_sheets(
             }
         };
         let procedural = ProceduralSurface::new(
-            id(u64_from_index(ir.geometry.procedural_surfaces.len())),
+            id(
+                &surface,
+                u64_from_index(ir.geometry.procedural_surfaces.len()),
+            ),
             ProceduralSurfaceDefinition::DegenerateTorus {
                 select_outer: sheet.select_outer(),
             },

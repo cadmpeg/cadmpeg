@@ -711,7 +711,7 @@ fn inconsistent_constraints_are_not_read() {
     let (bytes, mut types, members) = build(VALID);
     let records = IndexedRecordOffsets::build(&bytes);
     let scope = scope_over(&members);
-    types.remove(&u64::from(TIMESTAMP));
+    types.remove(u64::from(TIMESTAMP));
     let types = types
         .into_iter()
         .collect::<crate::design::decode::meta::StreamTypes<'_>>();

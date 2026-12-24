@@ -13,6 +13,7 @@ use super::decode;
 use crate::test_support::test_archive::{archive_entries, rewrite_entry, CORE_OPERATIONS};
 
 mod build_order;
+mod helix_parameters;
 mod stage_parameters;
 mod tool_payload;
 
@@ -692,8 +693,8 @@ fn a_part_helix_states_its_hand_and_its_cone() {
     assert_eq!(helix["hand"]["value"], json!("left"));
     assert_eq!(helix["shape"]["value"]["taper"]["kind"], json!("angle"));
     assert_eq!(
-        helix["shape"]["value"]["law"]["value"]["pitch"]["value"],
-        json!(2.0)
+        helix["shape"]["value"]["law"]["value"]["pitch"],
+        json!({"kind": "parameter", "value": "fcstd:design:parameter#Object:Pitch"})
     );
 }
 

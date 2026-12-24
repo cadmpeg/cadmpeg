@@ -146,7 +146,7 @@ fn reference_aware_two_sided_extents_keep_side_specific_references() {
         Some(DesignExtrudeExtent::TwoSidedDistanceToFace)
     );
     assert_eq!(value.side_extent_discriminators(), Some([1, 2]));
-    for (word, read) in [(1, true), (2, false)] {
+    for (word, read) in [(1, true), (2, true), (3, false)] {
         let mut worded = mixed.clone();
         worded[146] = word;
         let value =
