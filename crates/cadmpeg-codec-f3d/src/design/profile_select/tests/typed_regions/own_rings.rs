@@ -3,6 +3,7 @@
 use super::super::super::own_rings::{resolve_group, Coincident};
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use cadmpeg_ir::scalar::Angle;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -10,11 +11,13 @@ const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 const OLDER: u32 = 3;
 const LATER: u32 = 40;
 
-/// A line of the Sketch, or a circle given by its centre and radius.
+/// A line of the Sketch, a circle given by its centre and radius, or an arc
+/// with its start and end angle.
 #[derive(Clone, Copy)]
 enum Shape {
     Line((f64, f64), (f64, f64)),
     Circle((f64, f64), f64),
+    Arc((f64, f64), f64, [f64; 2]),
 }
 
 /// The four sides of a rectangle, with identities 1 to 4.
@@ -144,6 +147,13 @@ fn read_regions(
                 Shape::Circle(centre, radius) => SketchGeometry::circle(
                     Point2::new(centre.0, centre.1),
                     Length::new(radius).unwrap(),
+                )
+                .unwrap(),
+                Shape::Arc(centre, radius, [start, end]) => SketchGeometry::arc(
+                    Point2::new(centre.0, centre.1),
+                    Length::new(radius).unwrap(),
+                    Angle::new(start).unwrap(),
+                    Angle::new(end).unwrap(),
                 )
                 .unwrap(),
             },
@@ -490,4 +500,102 @@ fn a_stored_hole_ring_can_make_several_holes() {
             (lengths, false),
         );
     }
+}
+
+#[test]
+fn a_ring_curve_without_an_entry_on_an_edge_still_makes_it_coincident() {
+    let outline = [
+        Shape::Line((0.0, 0.0), (12.0, 0.0)),
+        Shape::Line((8.0, 0.0), (30.0, 0.0)),
+        Shape::Line((12.0, 0.0), (12.0, 3.0)),
+        Shape::Line((12.0, 3.0), (20.0, 3.0)),
+    ];
+    let shapes = [
+        (Shape::Line((20.0, 3.0), (20.0, 0.0)), OLDER),
+        (Shape::Line((30.0, 0.0), (30.0, 10.0)), OLDER),
+        (Shape::Line((30.0, 10.0), (0.0, 10.0)), OLDER),
+        (Shape::Line((0.0, 10.0), (0.0, 0.0)), OLDER),
+    ];
+    let ring = [vec![
+        (1, [0, 2, 2]),
+        (3, [0, 1, 1]),
+        (4, [0, 1, 1]),
+        (5, [0, 1, 1]),
+        (2, [0, 3, 3]),
+        (6, [0, 1, 1]),
+        (7, [0, 1, 1]),
+        (8, [0, 1, 1]),
+    ]];
+    assert_eq!(
+        loop_lengths(outline, &shapes, &ring, Coincident::Assumed),
+        (Some(vec![9]), true)
+    );
+}
+
+#[test]
+fn hole_loops_that_share_a_node_have_no_reading() {
+    // Two squares, clockwise, the second one moved along its diagonal.
+    let squares = |at: f64| {
+        [
+            Shape::Line((3.0, 2.0), (3.0, 4.0)),
+            Shape::Line((3.0, 4.0), (5.0, 4.0)),
+            Shape::Line((5.0, 4.0), (5.0, 2.0)),
+            Shape::Line((5.0, 2.0), (3.0, 2.0)),
+            Shape::Line((at, at - 1.0), (at, at + 1.0)),
+            Shape::Line((at, at + 1.0), (at + 2.0, at + 1.0)),
+            Shape::Line((at + 2.0, at + 1.0), (at + 2.0, at - 1.0)),
+            Shape::Line((at + 2.0, at - 1.0), (at, at - 1.0)),
+        ]
+        .map(|shape| (shape, OLDER))
+    };
+    let mut hole = (5..=12).map(|id| (id, [0, 1, 1])).collect::<Vec<_>>();
+    hole.push((13, [1, 1, 1]));
+    let rings = [WHOLE_SIDES.to_vec(), hole];
+    for (at, lengths) in [(6.0, Some(vec![4, 1, 4, 4])), (5.0, None)] {
+        let mut shapes = squares(at).to_vec();
+        shapes.push((Shape::Circle((14.0, 5.0), 3.0), OLDER));
+        assert_eq!(
+            loop_lengths(SIDES, &shapes, &rings, Coincident::Assumed),
+            (lengths, false),
+            "second square at {at}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_against_its_hole_loop_has_no_reading() {
+    let circles = [
+        (Shape::Circle((5.0, 5.0), 2.0), OLDER),
+        (Shape::Circle((14.0, 5.0), 3.0), OLDER),
+    ];
+    let rings = [WHOLE_SIDES.to_vec(), vec![(5, [1, 1, 1]), (6, [0, 1, 1])]];
+    assert_eq!(
+        loop_lengths(SIDES, &circles, &rings, Coincident::Assumed),
+        (None, false)
+    );
+}
+
+#[test]
+fn an_arc_along_a_circle_makes_coincident_edges_of_a_hole() {
+    let shapes = [
+        (Shape::Circle((5.0, 5.0), 2.0), OLDER),
+        (
+            Shape::Arc((5.0, 5.0), 2.0, [0.0, std::f64::consts::PI]),
+            OLDER,
+        ),
+        (Shape::Circle((14.0, 5.0), 3.0), OLDER),
+    ];
+    let rings = [
+        WHOLE_SIDES.to_vec(),
+        vec![
+            (5, [1, 1, 2]),
+            (5, [1, 2, 2]),
+            (6, [1, 1, 1]),
+            (7, [1, 1, 1]),
+        ],
+    ];
+    assert_eq!(
+        loop_lengths(SIDES, &shapes, &rings, Coincident::Assumed),
+        (Some(vec![4, 1, 1]), true)
+    );
 }

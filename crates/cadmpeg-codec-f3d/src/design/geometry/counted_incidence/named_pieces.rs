@@ -79,6 +79,10 @@ struct Edge<'a> {
 }
 
 impl Edge<'_> {
+    fn is_named(&self) -> bool {
+        self.entries.contains(&true)
+    }
+
     fn turn(&mut self) {
         self.reversed = !self.reversed;
         self.ends.swap(0, 1);
@@ -120,7 +124,8 @@ impl Edge<'_> {
     }
 }
 
-/// The edges of the pieces that the entries of `ring` name.
+/// The edges of the pieces that the entries of `ring` name. An edge is
+/// coincident also when a curve along it has no entry there.
 fn ring_edges<'a>(
     ring: &[(SketchEntityUse, [u32; 2])],
     sketch: &Sketch,
@@ -184,13 +189,8 @@ fn ring_edges<'a>(
                 leaves_line(point(parameter), segment, sketch, entities, tolerance)
             });
         }
-        for (range, against) in partition
-            .pieces
-            .iter()
-            .zip(&named)
-            .filter_map(|(range, against)| Some((*range, (*against)?)))
-        {
-            let [low, high] = range;
+        for (range, against) in partition.pieces.iter().zip(&named) {
+            let [low, high] = *range;
             let (Some(from), Some(to), Some(middle)) = (
                 sketch_geometry_point(&curve.geometry, low, ctx)?,
                 sketch_geometry_point(&curve.geometry, high, ctx)?,
@@ -200,25 +200,30 @@ fn ring_edges<'a>(
             };
             let closed = partition.periodic && high - low >= TAU - FULL_CIRCLE_SPAN_TOLERANCE;
             if !closed && near(from, to, tolerance) {
+                if against.is_none() {
+                    continue;
+                }
                 return Ok(None);
             }
             let edge = Edge {
                 curve: *curve,
-                range,
+                range: *range,
                 reversed: false,
                 ends: [from, to],
                 middle,
                 closed,
-                entries: [!against, against],
+                entries: [*against == Some(false), *against == Some(true)],
                 coincident: false,
             };
             add_edge(&mut edges, edge, tolerance);
         }
     }
+    edges.retain(Edge::is_named);
     Ok(Some(edges))
 }
 
-/// Add `edge`, or merge it with the edge that it runs along.
+/// Add `edge`, or merge it with the edge that it runs along. The merged edge
+/// is a piece of a curve that an entry names there, when one does.
 fn add_edge<'a>(edges: &mut Vec<Edge<'a>>, mut edge: Edge<'a>, tolerance: f64) {
     for known in edges.iter_mut() {
         if known.closed != edge.closed || !near(known.middle, edge.middle, tolerance) {
@@ -233,10 +238,14 @@ fn add_edge<'a>(edges: &mut Vec<Edge<'a>>, mut edge: Edge<'a>, tolerance: f64) {
             edge.turn();
             continue;
         }
-        known.coincident = true;
-        for (held, entry) in known.entries.iter_mut().zip(edge.entries) {
-            *held |= entry;
+        if known.is_named() {
+            for (held, entry) in known.entries.iter_mut().zip(edge.entries) {
+                *held |= entry;
+            }
+        } else {
+            *known = edge;
         }
+        known.coincident = true;
         return;
     }
     edges.push(edge);
