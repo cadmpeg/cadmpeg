@@ -72,7 +72,7 @@ pub(crate) enum EdrawingsLossCode {
     /// A matrix on a sub-assembly was taken as the transform of its occurrence.
     StructureSubassemblyPlacementAssumed,
     /// Display states other than the current one, untransferred fields, or
-    /// unmatched display-state components were not applied.
+    /// unmatched or ambiguous display-state components were not applied.
     StructureDisplayStatesDropped,
     /// An instance left no occurrence because none of its bodies was built.
     StructureOccurrenceDropped,

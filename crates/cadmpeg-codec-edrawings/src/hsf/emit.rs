@@ -164,6 +164,14 @@ fn normalize_component_path(raw: &str) -> &str {
         .map_or(trimmed, |(_, tail)| tail.trim_matches('/'))
 }
 
+/// Result of matching a display-state component path against active-config nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NodeMatch {
+    Unique(usize),
+    Ambiguous,
+    None,
+}
+
 /// Lookup table mapping display-state component paths to active-config nodes
 /// without collapsing duplicate segment names across sub-assemblies.
 pub(super) struct NodeMatcher<'a> {
@@ -193,19 +201,22 @@ impl<'a> NodeMatcher<'a> {
         }
     }
 
-    pub(super) fn resolve(&self, raw_path: &str) -> Option<usize> {
+    pub(super) fn resolve(&self, raw_path: &str) -> NodeMatch {
         let norm = normalize_component_path(raw_path);
         if norm.is_empty() {
-            return None;
+            return NodeMatch::None;
         }
         let parts: Vec<&str> = norm.split('/').filter(|p| !p.is_empty()).collect();
-        let last = *parts.last()?;
+        let Some(&last) = parts.last() else {
+            return NodeMatch::None;
+        };
         for start in 0..parts.len() {
             let mut parent: Option<usize> = None;
             let mut matched = true;
             for &part in &parts[start..] {
-                match self.by_child.get(&(parent, part)).copied().flatten() {
-                    Some(index) => parent = Some(index),
+                match self.by_child.get(&(parent, part)).copied() {
+                    Some(Some(index)) => parent = Some(index),
+                    Some(None) => return NodeMatch::Ambiguous,
                     None => {
                         matched = false;
                         break;
@@ -213,10 +224,14 @@ impl<'a> NodeMatcher<'a> {
                 }
             }
             if matched {
-                return parent;
+                return parent.map_or(NodeMatch::None, NodeMatch::Unique);
             }
         }
-        self.unique_segment.get(last).copied().flatten()
+        self.unique_segment
+            .get(last)
+            .copied()
+            .flatten()
+            .map_or(NodeMatch::None, NodeMatch::Unique)
     }
 }
 
@@ -233,7 +248,7 @@ fn listings<'a>(structure: &'a Structure, matcher: &NodeMatcher<'_>) -> Vec<Opti
         if component.state != current_idx {
             continue;
         }
-        if let Some(index) = matcher.resolve(&component.path) {
+        if let NodeMatch::Unique(index) = matcher.resolve(&component.path) {
             if let Some(slot) = out.get_mut(index) {
                 if slot.is_none() {
                     *slot = Some(component);
@@ -738,6 +753,7 @@ fn emit_design(
     let mut active_arrangements = BTreeSet::new();
     let mut untransferred_states: Vec<String> = Vec::new();
     let mut unmatched_components = 0_usize;
+    let mut ambiguous_components = 0_usize;
     let mut unemitted_components = 0_usize;
     if let (Some(matcher), Some(emitted)) = (matcher, emitted_occurrences) {
         let mut by_state: HashMap<usize, Vec<&Component>> = HashMap::new();
@@ -748,9 +764,16 @@ fn emit_design(
             let mut overrides = Overrides::default();
             if let Some(components) = by_state.get(&state_idx) {
                 for component in components {
-                    let Some(node_index) = matcher.resolve(&component.path) else {
-                        unmatched_components += 1;
-                        continue;
+                    let node_index = match matcher.resolve(&component.path) {
+                        NodeMatch::Unique(idx) => idx,
+                        NodeMatch::Ambiguous => {
+                            ambiguous_components += 1;
+                            continue;
+                        }
+                        NodeMatch::None => {
+                            unmatched_components += 1;
+                            continue;
+                        }
                     };
                     let Some(occ_id) = emitted.get(&node_index) else {
                         unemitted_components += 1;
@@ -838,6 +861,7 @@ fn emit_design(
     if !untransferred_states.is_empty()
         || inactive_states > 0
         || unmatched_components > 0
+        || ambiguous_components > 0
         || unemitted_components > 0
     {
         let mut parts = Vec::new();
@@ -856,6 +880,11 @@ fn emit_design(
         if unmatched_components > 0 {
             parts.push(format!(
                 "{unmatched_components} display-state component entries matched no node"
+            ));
+        }
+        if ambiguous_components > 0 {
+            parts.push(format!(
+                "{ambiguous_components} display-state component entries matched more than one node"
             ));
         }
         if unemitted_components > 0 {
@@ -951,6 +980,8 @@ pub(super) fn emit(
     let mut dropped_normal_bodies: Vec<String> = Vec::new();
     let mut dropped_normal_reasons: BTreeSet<&'static str> = BTreeSet::new();
     let mut uncoloured_mesh_bodies = 0_usize;
+    let mut reduced_sub_faces = 0_usize;
+    let mut reduced_sub_bodies = 0_usize;
     let mut tess_drops = TessellationDrops::default();
     let mut shell_parts: BTreeMap<u32, Option<UnknownId>> = BTreeMap::new();
     let shell_code = EdrawingsLossCode::ModelShellInvalid.kind();
@@ -1089,8 +1120,8 @@ pub(super) fn emit(
             }
         }
         if failed_sub_slots > 0 {
-            appearance.reduced_sub_bodies += 1;
-            appearance.reduced_sub_faces += failed_sub_slots;
+            reduced_sub_bodies += 1;
+            reduced_sub_faces += failed_sub_slots;
         }
         if mesh.dropped_normal_shells > 0 {
             dropped_normal_shells += mesh.dropped_normal_shells;
@@ -1137,13 +1168,14 @@ pub(super) fn emit(
                 }
                 if prepared.has_textures {
                     if any_uv && missing_uv_shells > 0 {
-                        appearance.record_texture_note_n(
+                        appearance.record_texture_note(
                             "shells of textured bodies had no readable texture coordinates and received (0, 0)",
                             missing_uv_shells,
                         );
                     } else if !any_uv {
                         appearance.record_texture_note(
                             "textured bodies had no readable texture coordinates and mesh textures were omitted",
+                            1,
                         );
                     }
                 }
@@ -1205,6 +1237,12 @@ pub(super) fn emit(
             tess_drops.normals
         )));
     }
+    if reduced_sub_faces > 0 {
+        losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
+            "{reduced_sub_faces} face group appearances in {reduced_sub_bodies} bodies could not be transferred because their \
+             shell failed to decode"
+        )));
+    }
     if uncoloured_mesh_bodies > 0 {
         losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
             "{uncoloured_mesh_bodies} bodies mix coloured sub-segments with uncoloured triangles; differing colours stay on B-rep faces and per-triangle display-mesh colours were omitted"
@@ -1217,13 +1255,13 @@ pub(super) fn emit(
         )));
     }
     if tess_drops.uvs > 0 {
-        appearance.record_texture_note_n(
+        appearance.record_texture_note(
             "display meshes dropped texture coordinates because their length did not match the vertices",
             tess_drops.uvs,
         );
     }
     if tess_drops.tex_assignments > 0 {
-        appearance.record_texture_note_n(
+        appearance.record_texture_note(
             "display meshes dropped texture assignments because their length did not match the triangles",
             tess_drops.tex_assignments,
         );
@@ -1834,6 +1872,65 @@ mod tests {
         assert!(losses
             .iter()
             .any(|l| l.code == EdrawingsLossCode::StructureDisplayStatesDropped.kind()));
+    }
+
+    #[test]
+    fn ambiguous_full_path_does_not_fall_back_to_shorter_suffix() {
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0");
+        s.open("displaystates");
+        s.user_option("current=disp0");
+        s.open("disp0");
+        s.open("comp0")
+            .user_option("path=subassem0/assempart0,vis=off")
+            .close();
+        s.close().close();
+        s.open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("subassem0");
+        s.open("assempart0").open("part");
+        s.open("/include library/shared/body0");
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.include("/include library/shared/body0");
+        s.close().close();
+        s.open("assempart0").open("part");
+        s.include("/include library/shared/body0");
+        s.close().close();
+        s.close();
+        // Top-level unique node sharing the leaf name "assempart0".
+        s.open("assempart0").open("part");
+        s.include("/include library/shared/body0");
+        s.close().close();
+        s.close().close().close().close().close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { points, strips } = item else {
+                continue;
+            };
+            s.shell(u32::try_from(idx).unwrap(), &points, &strips);
+        }
+        s.separator().trailer_and_end();
+
+        let (ir, losses) = decode(&part_package(&s.into_bytes()));
+        let top_part = ir
+            .model
+            .occurrences
+            .iter()
+            .find(|o| o.name.as_deref() == Some("assempart0") && o.visible == Some(false));
+        assert!(
+            top_part.is_none(),
+            "ambiguous sub/assempart0 wrongly matched top-level assempart0"
+        );
+        assert!(losses.iter().any(|l| {
+            l.code == EdrawingsLossCode::StructureDisplayStatesDropped.kind()
+                && l.message.contains("more than one node")
+        }));
     }
 
     #[test]
