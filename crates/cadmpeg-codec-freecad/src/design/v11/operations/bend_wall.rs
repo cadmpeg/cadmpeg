@@ -7,7 +7,6 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendSet, BendSpec, Flange, FlangeHeight, FlangeWidth, RadiusSide, Relief, ReliefShape,
     SheetMetal, SheetMetalKind,
 };
-
 use cadmpeg_ir::design::selection::SetSelection;
 
 use crate::design::bend_wall::flat::FlatState;

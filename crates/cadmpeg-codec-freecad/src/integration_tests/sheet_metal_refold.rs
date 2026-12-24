@@ -22,7 +22,7 @@ use crate::FcstdCodec;
 const DERIVED: &str = "feature.sheet-metal-unfold-derived";
 const NATIVE_WALL: &str = "feature.sheet-metal-wall-not-transferred";
 const NATIVE_FOLD: &str = "feature.sheet-metal-not-transferred";
-const RECIPES: [&str; 2] = ["0.21.2-S12a", "1.1.4-S12a"];
+const RECIPES: [&str; 3] = ["0.21.2-S12a", "1.0.2-S12a", "1.1.4-S12a"];
 
 fn recipe(file: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

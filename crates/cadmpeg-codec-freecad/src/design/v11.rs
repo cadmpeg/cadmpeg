@@ -9,9 +9,10 @@
 //! `Group` (§5.2), whose own result is its current state (§5.3), and each
 //! `App::Link` and each `Draft` array is a `Place` or `PlaceSet` feature in
 //! that `Group` (§6.7). A sheet-metal wall that stores its unfolded shape is
-//! two members of its Body, the wall and a derived unfold (`unfolds`). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
-//! whose cells are its parameters (§5.12). A document with no design object,
-//! no link, and no parameter has no scope (§5.1).
+//! two members of its Body, the wall and a derived unfold (`unfolds`). Each
+//! `Spreadsheet::Sheet` is a `Spreadsheet` feature whose cells are its
+//! parameters (§5.12). A document with no design object, no link, and no
+//! parameter has no scope (§5.1).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

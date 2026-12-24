@@ -917,7 +917,8 @@ A fold whose line is on the bend of an unfolded wall before it in the Body is a 
   point at `m` from the start of the bend and `n` from the inner face stays in place for `m <= 0`. In the
   zone of length `z` it turns by `a m / z` about the axis at distance `r - n`. Beyond the zone it
   turns by `a` and moves `m - z` along the wall. Where a straight edge of the flat sheet crosses a limit of
-  the zone, the folded shape has a vertex.
+  the zone, the folded shape has a vertex. A curved edge that crosses a limit gives a vertex that this
+  comparison does not have, so that fold stays native.
 
 With the bend above, a rectangular pocket from 7 mm before the start of the zone to 9 mm after it
 gives a refolded shape with 32 vertices, the 16 of the flat sheet and 16 at the limits of the zone. The
