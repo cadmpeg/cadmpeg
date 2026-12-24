@@ -906,7 +906,7 @@ fn a_drawn_row_states_the_datums_that_the_stored_references_do_not() {
         (["D", "K"], Vec::new(), unread),
     ] {
         let mut projected = composite_projected();
-        projected[0].unstated = unread;
+        projected.first_mut().expect("drawn row").unstated = unread;
         let projected = composite_transfer(
             &[
                 ("<GTOL-SPROF>", "2", &upper),
@@ -915,7 +915,8 @@ fn a_drawn_row_states_the_datums_that_the_stored_references_do_not() {
             projected,
         );
         assert_eq!(transferred(&projected), (expected, letters(&["D"])));
-        assert_eq!(projected[0].unstated, mark, "{upper:?}");
+        let drawn = projected.first().expect("drawn row");
+        assert_eq!(drawn.unstated, mark, "{upper:?}");
     }
 }
 
