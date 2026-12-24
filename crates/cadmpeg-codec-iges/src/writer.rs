@@ -727,9 +727,9 @@ fn synthesize(
     let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
     let (poles, pole_losses) = pole_edges::pole_edges_as_vertex_uses(resolved.as_ref());
     let brep = has_brep_topology(poles.as_ref());
-    let (bounded, unbounded_losses) =
+    let bounded =
         unbounded_uses::bound_or_omit_uses(ctx, poles.as_ref(), brep).map_err(CodecError::from)?;
-    let covered = covered_uses::covered_pcurve_uses(bounded.as_ref());
+    let covered = covered_uses::covered_pcurve_uses(bounded.ir.as_ref());
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
     let dissimilar = placement::dissimilar_supports(covered.as_ref());
@@ -744,7 +744,8 @@ fn synthesize(
         .filter(|coedge| coedge.pcurves.is_empty())
         .map(|coedge| &coedge.id)
         .collect::<BTreeSet<_>>();
-    let unbounded_losses = unbounded_losses
+    let unbounded_losses = bounded
+        .losses
         .into_iter()
         .filter(|(coedge, _)| without_pcurve.contains(coedge))
         .map(|(_, loss)| loss)

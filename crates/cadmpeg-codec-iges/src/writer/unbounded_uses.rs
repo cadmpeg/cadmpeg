@@ -44,15 +44,30 @@ fn reached_range(
         .map(|_| range))
 }
 
+/// A model whose edge uses state the intervals of their curves.
+pub(super) struct BoundedUses<'ir> {
+    pub(super) ir: Cow<'ir, CadIr>,
+    /// A loss for each curve that is left out, with the coedge that lost it.
+    pub(super) losses: Vec<(CoedgeId, LossNote)>,
+}
+
+impl<'ir> BoundedUses<'ir> {
+    fn unchanged(ir: &'ir CadIr) -> Self {
+        Self {
+            ir: Cow::Borrowed(ir),
+            losses: Vec::new(),
+        }
+    }
+}
+
 /// `ir` with an interval on each edge use that states none and whose curve
 /// reaches its edge. Where `brep`, each other such use loses its curve, or takes
-/// the interval of its edge where the edge is a seam of the face. Each loss
-/// names the coedge that lost its curve.
+/// the interval of its edge where the edge is a seam of the face.
 pub(super) fn bound_or_omit_uses<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     brep: bool,
-) -> Result<(Cow<'ir, CadIr>, Vec<(CoedgeId, LossNote)>), ResourceLimit> {
+) -> Result<BoundedUses<'ir>, ResourceLimit> {
     let geometry = &ir.geometry;
     let rangeless = geometry
         .pcurves
@@ -72,7 +87,7 @@ pub(super) fn bound_or_omit_uses<'ir>(
         .flat_map(|coedge| &coedge.pcurves)
         .any(|use_| unbounded(use_).is_some())
     {
-        return Ok((Cow::Borrowed(ir), Vec::new()));
+        return Ok(BoundedUses::unchanged(ir));
     }
     let index = TopologyIndex::new(ir);
     let uses = UseIntervals::new(ir, EvaluationAdmission::Write(ctx), COINCIDENCE_TOLERANCE);
@@ -117,7 +132,7 @@ pub(super) fn bound_or_omit_uses<'ir>(
         }
     }
     if reached.is_empty() && omitted.is_empty() && stated.is_empty() {
-        return Ok((Cow::Borrowed(ir), Vec::new()));
+        return Ok(BoundedUses::unchanged(ir));
     }
     let mut result = ir.clone();
     for pcurve in &mut result.geometry.pcurves {
@@ -150,5 +165,8 @@ pub(super) fn bound_or_omit_uses<'ir>(
         .geometry
         .pcurves
         .retain(|pcurve| !removed.contains(&pcurve.id) || referenced.contains(pcurve.id.as_str()));
-    Ok((Cow::Owned(result), losses))
+    Ok(BoundedUses {
+        ir: Cow::Owned(result),
+        losses,
+    })
 }
