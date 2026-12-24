@@ -1131,7 +1131,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.design_dimension_locus_pairs = pairs?
         .try_into()
         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-    design.design_dimension_annotation_frames = annotations?;
+    let (annotations, past_a_position) = annotations?;
+    design.design_dimension_annotation_frames = annotations;
+    for (stream, count) in past_a_position {
+        losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
+            "{count} annotated dimension frame(s) in {stream} are read after a parameter and a Position scope without ordered references (f3d-open-items.md DR-4471)."
+        )));
+    }
     let typed_frames =
         frames::typed::decode_typed_dimension_frames(&dimension_inputs, headers, &mut losses)?;
     design
@@ -1210,6 +1216,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         history.compact_record_archive();
     }
     // These reads report source assumptions independently of the legacy feature projection.
+    for (stream, count) in crate::design::feature_project::scope_order::unplaced_positions(
+        &design.design_parameter_scopes,
+        timelines,
+    ) {
+        losses.push(F3dLossCode::FeaturePositionOrderAssumed.note(format!(
+            "{count} Position scope(s) without ordered references in {stream} take no place in the feature order, because the stream has no timeline (f3d-open-items.md DR-4471)."
+        )));
+    }
     let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
     crate::design::features::read(
         &design.design_parameter_scopes,
@@ -1762,6 +1776,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
+    crate::history::trim_pieces::bind(
+        &mut design.design_surface_trim_operations,
+        &design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+    );
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
@@ -2954,6 +2974,11 @@ fn extend_related_design_records(
         recipes: &prereqs.construction_recipes,
         stream_lengths: &stream_lengths,
     };
+    design.design_parameter_companions =
+        crate::design::decode::parameters::bind_parameter_companion_payloads(
+            std::mem::take(&mut design.design_parameter_companions),
+            &companion_inputs,
+        );
     for (stream, count) in crate::design::decode::parameters::companions_past_a_parameter(
         &design.design_parameter_companions,
         &companion_inputs,
@@ -2962,11 +2987,14 @@ fn extend_related_design_records(
             "{count} parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."
         )));
     }
-    design.design_parameter_companions =
-        crate::design::decode::parameters::bind_parameter_companion_payloads(
-            std::mem::take(&mut design.design_parameter_companions),
-            &companion_inputs,
-        );
+    for (stream, count) in crate::design::decode::parameters::companions_past_a_position(
+        &design.design_parameter_companions,
+        &companion_inputs,
+    ) {
+        profile_losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
+            "{count} parameter companion(s) in {stream} keep a Position scope without ordered references and the records after it in their payload (f3d-open-items.md DR-4471)."
+        )));
+    }
     design.design_dimension_recipe_records =
         crate::design::decode::dimension_frames::decode_dimension_recipe_records(
             scan,

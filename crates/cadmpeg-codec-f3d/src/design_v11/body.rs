@@ -662,6 +662,22 @@ pub(super) fn project(
                         tessellation.operands.len()
                     )));
                 }
+            } else if let Some(positions) = &scope.captured_positions {
+                let stated = super::captured_positions::state(ctx, scope, positions);
+                if stated.options.is_none() || silent {
+                    losses.push(
+                        F3dLossCode::FeatureNativeValueOmitted
+                            .note(format!("feature {}: {}.", feature.id, stated.omitted)),
+                    );
+                }
+                if let FeatureOperation::Native { native_options, .. }
+                | FeatureOperation::Unresolved { native_options, .. } =
+                    &mut feature.definition.operation
+                {
+                    for (key, option) in stated.options.into_iter().flatten() {
+                        native_options.entry(key).or_insert(option);
+                    }
+                }
             } else if silent && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
@@ -993,6 +1009,15 @@ pub(super) fn expanded<O: MemberOrder + Clone>(
         }
     }
     selection
+}
+
+/// The corner law of a stored corner type.
+pub(super) fn offset_join(rounded: bool) -> OffsetJoin {
+    if rounded {
+        OffsetJoin::Round
+    } else {
+        OffsetJoin::Sharp
+    }
 }
 
 /// The result of a solid operation that stores `operation`.
@@ -1642,13 +1667,7 @@ fn shell(
         removed,
         thickness: Some(thickness),
         faces: Vec::new(),
-        join: slots.map(|slots| {
-            if slots.rounded_corners {
-                OffsetJoin::Round
-            } else {
-                OffsetJoin::Sharp
-            }
-        }),
+        join: slots.map(|slots| offset_join(slots.rounded_corners)),
         face_meeting: None,
         native_options,
         source_settings: NativeOptions::new(),

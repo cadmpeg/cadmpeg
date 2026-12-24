@@ -12,7 +12,8 @@ use crate::records::feature::scope::{
 use crate::records::feature::silhouette_split::DesignSilhouetteDirection;
 use crate::records::feature::surface_ops::{
     DesignRuledSurfaceDirection, DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord,
-    DesignSurfaceTrimOperation, DesignSurfaceTrimOperationWire,
+    DesignSurfaceTrimOperation, DesignSurfaceTrimOperationWire, DesignSurfaceTrimPartition,
+    DesignSurfaceTrimPiece,
 };
 use crate::records::identity::{Located, ReferenceRun};
 use crate::records::topology::edge_identity::DesignEdgeOperand;
@@ -708,7 +709,9 @@ fn a_ruled_surface_marks_an_angle_and_a_distance_that_are_not_read() {
     assert!(stated.lost("the angle, the distance") && stated.marked);
 }
 
-fn cells(ordinals: &[u64], trailing_value: u32) -> DesignSurfaceTrimOperation {
+/// A trim that removes `pieces`, each by its number and the piece count of its
+/// face.
+fn cells(pieces: &[(u32, Option<u32>)]) -> DesignSurfaceTrimOperation {
     let chain = |record_index, byte_offset| DesignSurfaceTrimChainRecord {
         record_index,
         byte_offset,
@@ -726,19 +729,32 @@ fn cells(ordinals: &[u64], trailing_value: u32) -> DesignSurfaceTrimOperation {
         cell_table_paired_class_tag: "266".to_owned().try_into().unwrap(),
         cell_table_paired_byte_offset: 0,
         cell_count_offset: 0,
-        cell_entries: ordinals
-            .iter()
-            .zip(4..)
-            .map(|(ordinal, record_index)| DesignSurfaceTrimCellEntry {
-                record_index,
-                record_reference_offset: 0,
-                ordinal: *ordinal,
-                ordinal_offset: 0,
-            })
-            .collect(),
-        trailing_value,
+        cell_entries: vec![DesignSurfaceTrimCellEntry {
+            record_index: 4,
+            record_reference_offset: 0,
+            ordinal: 1,
+            ordinal_offset: 0,
+        }],
+        trailing_value: 3,
         trailing_value_offset: 0,
         trailing_zero_offset: 0,
+        removed_pieces: pieces
+            .iter()
+            .zip(200..)
+            .map(
+                |(&(number, piece_count), record_index)| DesignSurfaceTrimPiece {
+                    region_ordinal: 0,
+                    record_index,
+                    token: "6".into(),
+                    number: number.try_into().unwrap(),
+                    design_references: vec![304],
+                    partition: piece_count.map(|piece_count| DesignSurfaceTrimPartition {
+                        face_slot: 75,
+                        piece_count,
+                    }),
+                },
+            )
+            .collect(),
     })
     .unwrap()
 }
@@ -763,6 +779,17 @@ fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
         ])
         .entities([entity(111, 44, None)]);
     assert_splits_by_the_origin_xz_plane(document);
+}
+
+/// The index and the count of each fragment that `removed` picks.
+fn fragments(removed: &SetSelection) -> Vec<(u32, u32)> {
+    picks(removed)
+        .iter()
+        .map(|pick| match &pick.domain {
+            Some(PickDomain::Fragment(fragment)) => (fragment.index, fragment.count),
+            _ => panic!("expected a fragment"),
+        })
+        .collect()
 }
 
 #[test]
@@ -796,7 +823,7 @@ fn the_tool_of_a_trim_does_not_take_the_place_of_an_unclosed_target_group() {
 
 #[test]
 fn a_trim_removes_the_numbered_pieces_of_its_target() {
-    let stated = trimmed(Some(cells(&[1, 3], 4)));
+    let stated = trimmed(Some(cells(&[(1, Some(4)), (3, Some(4))])));
     assert!(stated.noted(F3dLossCode::FeatureTrimMemberTypeAssumed));
     assert!(stated.complete());
     let FeatureOperation::Split(split) = &stated.operation else {
@@ -817,23 +844,42 @@ fn a_trim_removes_the_numbered_pieces_of_its_target() {
     };
     assert_eq!(names(targets), [101]);
     assert_eq!(names(tools), [111]);
-    let removed = picks(remove)
-        .iter()
-        .map(|pick| match &pick.domain {
-            Some(PickDomain::Fragment(fragment)) => (fragment.index, fragment.count),
-            _ => panic!("expected a fragment"),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(removed, [(0, 4), (2, 4)]);
+    assert_eq!(fragments(remove), [(0, 4), (2, 4)]);
+}
+
+/// A trim of two faces, of two pieces and of three pieces.
+#[test]
+fn a_trim_states_each_removed_piece_with_the_piece_count_of_its_face() {
+    let mut table = cells(&[(2, Some(2)), (1, Some(3)), (3, Some(3))]);
+    for piece in &mut table.removed_pieces[1..] {
+        piece.token = "7".into();
+        piece.partition.as_mut().unwrap().face_slot = 76;
+    }
+    let stated = trimmed(Some(table));
+    assert!(stated.complete());
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        kept: Some(Kept::Pieces {
+            remove: Some(remove),
+            ..
+        }),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected removed pieces")
+    };
+    assert_eq!(fragments(remove), [(1, 2), (0, 3), (2, 3)]);
 }
 
 #[test]
-fn a_trim_marks_pieces_that_its_cell_table_does_not_number() {
+fn a_trim_marks_pieces_without_a_partition_of_their_face() {
     for table in [
         None,
-        Some(cells(&[1, 2], 2)),
-        Some(cells(&[1, 1], 4)),
-        Some(cells(&[5], 4)),
+        Some(cells(&[])),
+        Some(cells(&[(1, None)])),
+        Some(cells(&[(1, Some(2)), (1, None)])),
     ] {
         let stated = trimmed(table);
         assert!(stated.lost("the removed pieces") && stated.marked);

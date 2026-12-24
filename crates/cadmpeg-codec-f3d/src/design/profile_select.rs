@@ -513,6 +513,7 @@ fn own_ring_profile(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
+    coincident: own_rings::Coincident,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     let work = resolution.profile_work.with_isolated_flags();
     let histories =
@@ -522,8 +523,11 @@ fn own_ring_profile(
         ..*resolution
     }
     .scoped(histories);
-    let own = own_rings::of_extrude(scope, selection, scoped)?;
+    let own = own_rings::of_extrude(scope, selection, scoped, coincident)?;
     resolution.profile_work.note_skips_of(&work);
+    if own.is_some() && work.coincident_direction_assumed() {
+        resolution.profile_work.note_coincident_direction_assumed();
+    }
     Ok(own)
 }
 
@@ -567,6 +571,114 @@ fn native_profile_reason(
             })
         }
         _ => None,
+    }
+}
+
+/// Why the profile group of `scope` that `profile` names, with a member that
+/// selects Sketch curves, names no region. `None` for a profile of another
+/// kind.
+fn curve_group_reason(
+    profile: &crate::design::profiles::ProfileRef,
+    scope: &DesignParameterScope,
+    absent: Option<&crate::design::extrusions::AbsentProfileCurves>,
+    selection: &SketchCurveSelectionResolution<'_>,
+) -> Option<String> {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    let ProfileRef::Planar(PlanarProfileRef::Native(native)) = profile else {
+        return None;
+    };
+    let group = selection.groups.iter().find(|group| {
+        group.id == *native
+            && group.scope_record_index == scope.record_index
+            && selects_sketch_curves(group, selection.profile_curves)
+    })?;
+    if let Some(absent) = absent.filter(|absent| !absent.identities.is_empty()) {
+        return Some(format!(
+            "its curve selections name the curve identities {:?}, which its Sketch does not hold",
+            absent.identities
+        ));
+    }
+    let stream = native_stream(&group.id)?;
+    let joined = profile_curve_selection_candidates(
+        group,
+        stream,
+        &selection.path_resolution(),
+        true,
+        false,
+    );
+    let Some((sketch, curves)) = joined else {
+        return Some(unjoined_group_reason(group, stream, selection).to_owned());
+    };
+    let construction = selection
+        .sketch_entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch && entity.construction)
+        .map(crate::design::sketches::SketchEntity::id)
+        .filter(|id| curves.iter().flatten().any(|curve| curve == *id))
+        .count();
+    Some(if construction > 0 {
+        format!(
+            "its curve selections name {construction} curve(s) of Sketch {sketch} that are construction geometry"
+        )
+    } else if group.role() == DesignOperandRole::ROLE_0X43 {
+        format!(
+            "its curve selections are a surface profile on Sketch {sketch}, and no region and no open chain of curves is read from them"
+        )
+    } else {
+        format!(
+            "its curve selections bound no unique region of the curve arrangement of Sketch {sketch}"
+        )
+    })
+}
+
+/// Why the curve selections of `group` do not join the curves of one planar
+/// Sketch.
+fn unjoined_group_reason(
+    group: &DesignConstructionOperandGroup,
+    stream: &str,
+    resolution: &SketchCurveSelectionResolution<'_>,
+) -> &'static str {
+    let selected = group
+        .members()
+        .iter()
+        .enumerate()
+        .map(|(ordinal, member)| {
+            resolution.profile_curves.iter().find(|selection| {
+                native_stream(&selection.id) == Some(stream)
+                    && selection.scope_record_index == group.scope_record_index
+                    && selection.group_record_index == group.record_index
+                    && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
+                    && selection.record_index == member.value
+            })
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(selected) = selected else {
+        return "a member of its profile group selects no Sketch curves, and the group is read only as a whole";
+    };
+    let Some(first) = selected.first() else {
+        return "its profile group has no member";
+    };
+    if selected.iter().any(|selection| {
+        selection.owner_text != first.owner_text
+            || selection.sketch_scope_record_index != first.sketch_scope_record_index
+    }) {
+        return "its curve selections name different Sketches";
+    }
+    let placements = selection_placements(
+        resolution.placements,
+        stream,
+        first.sketch_scope_record_index,
+        &selected,
+    );
+    let planar = placements.len() == 1
+        && placements.iter().any(|placement| {
+            let sketch = crate::record_ids::neutral_sketch_id(placement);
+            resolution.sketches.iter().any(|held| held.id == sketch)
+        });
+    if planar {
+        "its curve selections do not each join a curve of their Sketch"
+    } else {
+        "its curve selections name no single planar Sketch"
     }
 }
 
@@ -1550,7 +1662,12 @@ fn bind_one_extrude_profile_selection_indexed(
                 PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
             )
         ) {
-            if let Some(selected) = own_ring_profile(scope, curve_resolution, &resolution)? {
+            if let Some(selected) = own_ring_profile(
+                scope,
+                curve_resolution,
+                &resolution,
+                own_rings::Coincident::Assumed,
+            )? {
                 *profile = ProfileRef::Planar(selected);
             }
         }
@@ -1652,7 +1769,12 @@ fn bind_one_extrude_profile_selection_indexed(
 
         losses.extend(transition_loss);
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
-            let own = own_ring_profile(scope, curve_resolution, &resolution)?;
+            let own = own_ring_profile(
+                scope,
+                curve_resolution,
+                &resolution,
+                own_rings::Coincident::Refused,
+            )?;
             if !own.is_some_and(|own| own_rings::states_loops(&own, &whole, sketches)) {
                 losses.push(
                     crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
@@ -1689,7 +1811,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 )),
             );
         }
-        if let Some(reason) = native_profile_reason(
+        let reason = native_profile_reason(
             profile,
             scope,
             sketches,
@@ -1705,10 +1827,16 @@ fn bind_one_extrude_profile_selection_indexed(
                 "its stored rings do not close, and the regions of its stored transition contradict them or cannot be compared with them"
                     .to_owned()
             })
-        }) {
+        })
+        .map(|reason| format!("a native pick within its Sketch: {reason}"))
+        .or_else(|| {
+            curve_group_reason(profile, scope, absent_curves, curve_resolution)
+                .map(|reason| format!("a native pick: {reason}"))
+        });
+        if let Some(reason) = reason {
             losses.push(
                 crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-                    "Feature {feature_id} keeps its profile as a native pick within its Sketch: {reason}."
+                    "Feature {feature_id} keeps its profile as {reason}."
                 )),
             );
         }
