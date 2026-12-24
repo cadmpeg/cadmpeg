@@ -145,7 +145,7 @@ pub(crate) fn f3d_with_xref_placements_and_records(
         return f3d_with_redirections_json(doc_type, redirections.unwrap_or(generated.as_bytes()));
     }
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("Properties.dat", stored).unwrap();
     let properties = format!(
@@ -294,7 +294,7 @@ pub(crate) fn f3d_with_text_brep(members: &[&str]) -> Vec<u8> {
 pub(crate) fn f3d_with_text_brep_stream(members: &[&str], stream: &[u8]) -> Vec<u8> {
     let base = f3d_without_brep("part-design", "part.f3d", &[]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut source = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     for i in 0..source.len() {
         let mut entry = source.by_index(i).unwrap();
@@ -339,7 +339,7 @@ pub(crate) const XREF_ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 /// pair to select the legacy complete set.
 pub(crate) fn synthetic_ambiguous_multi_brep_f3d() -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     for name in ["first", "second"] {
         let mut smb = synthetic_smbh();

@@ -4,6 +4,7 @@
 use super::edge_operands::is_surface_untrim_face_group;
 use super::face_operand_frames::parse_face_operand;
 use super::sketch_profiles::parse_profile_curve_selection_prefix;
+use super::tail_marker::{nested_record_delta, NESTED_AFTER_MARKER};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{scan_unambiguous_design_primary_frames, DesignPrimaryFrame};
 use crate::design::{design_feature_family, DesignFeatureFamily};
@@ -122,6 +123,7 @@ pub(crate) fn decode_face_operands(
         scope_index.insert(key, scope);
     }
     let mut split_face_frames = HashMap::new();
+    let mut separate_status_frames = HashSet::new();
     let mut indexed_split_face_streams = HashSet::new();
     for scope in scopes.iter().filter(|scope| {
         matches!(
@@ -149,9 +151,21 @@ pub(crate) fn decode_face_operands(
         let Ok(frames) = scan_unambiguous_design_primary_frames(scan, &entry.name, &meta) else {
             continue;
         };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let records = scan.design_record_offsets(&entry.name)?;
         for ordinal in 0..frames.len() {
-            if let Some(frame) = registered_face_operand_frame(stream, &frames, &meta, ordinal) {
+            let Some(frame) = registered_face_operand_frame(stream, &frames, &meta, ordinal) else {
+                continue;
+            };
+            // The registered chain places the recipe at record `N + 3`.
+            let ordinary = usize::try_from(frame.header.byte_offset).is_ok_and(|start| {
+                nested_record_delta(bytes, &records, start, frame.header.record_index)
+                    == NESTED_AFTER_MARKER
+            });
+            if ordinary {
                 split_face_frames.insert((stream, frame.header.record_index), frame);
+            } else {
+                separate_status_frames.insert((stream, frame.header.record_index));
             }
         }
     }
@@ -355,7 +369,7 @@ pub(crate) fn decode_face_operands(
         {
             if stream_types.as_ref().is_some_and(|types| {
                 !types
-                    .get(&u64::from(*record_index))
+                    .get(u64::from(*record_index))
                     .is_some_and(|(guid, _)| {
                         guid.eq_ignore_ascii_case(
                             crate::records::feature::path_features::pipe::RECIPE_GUID,
@@ -528,13 +542,11 @@ pub(crate) fn decode_face_operands(
                 continue;
             };
             if datum_types.as_ref().is_some_and(|types| {
-                !types
-                    .get(&u64::from(record_index))
-                    .is_some_and(|(guid, _)| {
-                        guid.eq_ignore_ascii_case(
-                            crate::records::feature::path_features::pipe::RECIPE_GUID,
-                        )
-                    })
+                !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
+                    guid.eq_ignore_ascii_case(
+                        crate::records::feature::path_features::pipe::RECIPE_GUID,
+                    )
+                })
             }) {
                 continue;
             }
@@ -625,8 +637,13 @@ pub(crate) fn decode_face_operands(
             (scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
                 && !split_face_frames.contains_key(&(stream, record_index)))
             .then(|| {
+                let envelope = if separate_status_frames.contains(&(stream, record_index)) {
+                    "does not apply to an operand with a separate status record"
+                } else {
+                    "is unavailable"
+                };
                 crate::loss::F3dLossCode::FeatureSplitFaceIndexedOperandAssumed.note(format!(
-                    "SplitFace scope {} assumes the indexed headers bound face operand {record_index}; its registered envelope is unavailable.",
+                    "SplitFace scope {} assumes the indexed headers bound face operand {record_index}; its registered envelope {envelope}.",
                     scope.id,
                 ))
             })

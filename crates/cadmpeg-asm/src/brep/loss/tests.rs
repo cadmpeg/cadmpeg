@@ -91,6 +91,29 @@ fn residual_counts_state_one_loss_each() {
     ));
 }
 
+#[test]
+fn faces_without_a_surface_record_are_one_loss() {
+    let mut stats = Stats::default();
+    for (kind, count) in [("null-reference", 2), ("dangling-reference", 1)] {
+        stats
+            .missing_face_surface_kinds
+            .insert(kind.to_owned(), count);
+    }
+    let brep = AsmBrep {
+        stats,
+        ..AsmBrep::default()
+    };
+    let losses = brep.losses();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.to_string(),
+        "3 face record(s) state no surface record; the document holds no face for them. \
+         References: dangling-reference=1, null-reference=2"
+    );
+}
+
 /// The text names each edge once, in order, and the largest residual.
 #[test]
 fn curve_losses_name_their_edges() {

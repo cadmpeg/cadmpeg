@@ -13,6 +13,8 @@ use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
 use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
 
+mod null_keys;
+
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
         state_id,
@@ -88,6 +90,39 @@ fn a_head_keeps_the_geometry_of_a_state_whose_records_differ_from_it_in_attribut
     assert!(!same(b"no history", 3));
 }
 
+#[test]
+fn the_states_after_a_state_keep_its_records_only_where_each_holds_equal_ones() {
+    use crate::test_support::history_stream::{edge_revisions_smbh, OneEdge};
+
+    let kept = |archived: &[OneEdge], state| {
+        let bytes = edge_revisions_smbh(0, archived);
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            let blob = blob(&bytes);
+            let geometry = super::same_geometry_since(ctx, &blob, state).expect("no ceiling");
+            let records = super::same_records_since(ctx, &blob, state).expect("no ceiling");
+            (geometry, records)
+        })
+    };
+    let equal = OneEdge::default;
+    let moved = || OneEdge {
+        parameter_end: 0.5,
+        ..equal()
+    };
+    let pointer = || OneEdge {
+        attribute: 0,
+        ..equal()
+    };
+    // The archived edges are those of the states 3 and 2, and 4 is the head.
+    assert_eq!(kept(&[equal(), equal()], 2), (true, true));
+    assert_eq!(kept(&[equal(), equal()], 4), (true, true));
+    assert_eq!(kept(&[equal(), pointer()], 2), (true, false));
+    assert_eq!(kept(&[equal(), pointer()], 3), (true, true));
+    assert_eq!(kept(&[equal(), moved()], 2), (false, false));
+    // The head returns to the edge that the state between the two changes.
+    assert_eq!(kept(&[moved(), equal()], 2), (true, false));
+    assert_eq!(kept(&[equal(), equal()], 9), (false, false));
+}
+
 /// The read of the head of the history `bytes`, charged to `budget`.
 fn read_head(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -102,6 +137,7 @@ fn read_head(
             current: &BTreeSet::new(),
             keys: &BTreeSet::new(),
             ordinal_keys: false,
+            null_keys: false,
             unnamed: false,
             unconsumed: &BTreeSet::new(),
         },
@@ -211,6 +247,7 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
                     current: &BTreeSet::new(),
                     keys: &BTreeSet::new(),
                     ordinal_keys: false,
+                    null_keys: false,
                     unnamed: false,
                     unconsumed: &BTreeSet::new(),
                 },
@@ -256,6 +293,7 @@ fn a_head_that_stores_the_identity_zero_is_above_the_states_before_it() {
                         current: &BTreeSet::new(),
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed: true,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -305,6 +343,7 @@ fn a_plain_want_of_the_head_state_holds_its_unnamed_bodies_only_where_the_states
                         current: &BTreeSet::new(),
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -361,6 +400,7 @@ fn read_unnamed(
                 current: &BTreeSet::new(),
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: true,
                 unconsumed: &BTreeSet::new(),
             },
@@ -475,6 +515,7 @@ fn read_states(
                 current,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             },
@@ -543,6 +584,7 @@ fn a_walk_decodes_no_state_after_its_sink_uses_no_more() {
                     current: &current,
                     keys: &BTreeSet::new(),
                     ordinal_keys: false,
+                    null_keys: false,
                     unnamed: false,
                     unconsumed: &BTreeSet::new(),
                 },
@@ -579,6 +621,7 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
                     current: &current,
                     keys: &BTreeSet::new(),
                     ordinal_keys: false,
+                    null_keys: false,
                     unnamed: false,
                     unconsumed: &BTreeSet::new(),
                 },
@@ -678,6 +721,7 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
                 current: &current_bodies,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             };
@@ -817,6 +861,7 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
                             current: &current,
                             keys: &BTreeSet::new(),
                             ordinal_keys: false,
+                            null_keys: false,
                             unnamed: false,
                             unconsumed: &BTreeSet::new(),
                         },
@@ -872,6 +917,7 @@ fn within_headroom_fast_path_matches_fallback_across_multiple_states() {
                         current: &current,
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed: false,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -914,6 +960,7 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
                 current: &current,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             };
@@ -993,6 +1040,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
                         current: &current_bodies,
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed: false,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -1092,6 +1140,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
                 current: &current_bodies,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             },
@@ -1151,6 +1200,7 @@ fn read_targets(
             current: current_bodies,
             keys: &BTreeSet::new(),
             ordinal_keys: false,
+            null_keys: false,
             unnamed: false,
             unconsumed: &BTreeSet::new(),
         };
@@ -1233,6 +1283,7 @@ fn each_state_after_a_refused_head_state_gives_the_same_reason() {
                 current: &current,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             };
@@ -1399,6 +1450,7 @@ fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() 
                         current,
                         keys: &keys,
                         ordinal_keys: true,
+                        null_keys: true,
                         unnamed: false,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -1869,6 +1921,7 @@ fn head_keys_select_by_ordinal_when_the_blob_reads_ordinals() {
             current: &BTreeSet::new(),
             keys: &keys,
             ordinal_keys,
+            null_keys: false,
             unnamed: false,
             unconsumed: &BTreeSet::new(),
         };

@@ -64,6 +64,12 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
     Some(length)
 }
 
+/// Whether an edge-recipe program names the two faces of its edge and stores
+/// the endpoint clause count zero.
+pub(crate) fn names_faces_without_clauses(program: &[i32]) -> bool {
+    matches!(program, [-1, -1, 2, 0, -1..=1, 1, -1..=1, 0, -1..=1])
+}
+
 /// The face-reference count `word` of a clause when `words` words follow it.
 /// Each reference takes an ordinal and a delimiter.
 pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
@@ -183,9 +189,10 @@ pub(super) fn edge_recipe_local_topology_references(
     reference_count: usize,
 ) -> Option<Vec<std::num::NonZeroU32>> {
     topology_recipe_references(
-        structure.sides.iter().flat_map(|side| {
-            std::iter::once(side.header_value).chain(side.scalars.iter().copied())
-        }),
+        structure
+            .sides
+            .iter()
+            .flat_map(DesignTopologyRecipeSide::values),
         reference_count,
     )
 }
@@ -204,7 +211,7 @@ pub(super) fn edge_recipe_structure_tail(
     if side_count == 0 {
         return Ok(None);
     }
-    let Some(delimited) = edge_recipe_delimiter(remaining) else {
+    let Some(delimited) = recipe_ordinal_tag(remaining) else {
         return Ok(None);
     };
     remaining = delimited;
@@ -283,15 +290,17 @@ pub(super) enum RecipeSideGrammar {
 }
 
 impl RecipeSideGrammar {
+    /// The words after the delimiter between two sides.
     pub(super) fn delimiter(self, words: &[i32]) -> Option<&[i32]> {
         match self {
-            Self::Edge => edge_recipe_delimiter(words),
+            Self::Edge => recipe_ordinal_tag(words),
             Self::Face => recipe_delimiter(words),
         }
     }
 }
 
-pub(super) fn edge_recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
+/// The words after the tag that follows an operand ordinal of a recipe.
+pub(crate) fn recipe_ordinal_tag(words: &[i32]) -> Option<&[i32]> {
     matches!(words.first(), Some(-1..=1)).then(|| &words[1..])
 }
 
@@ -406,7 +415,7 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
     let Some(&header_value) = words.get(1) else {
         return Vec::new();
     };
-    let Some(mut remaining) = words.get(2..).and_then(|tail| grammar.delimiter(tail)) else {
+    let Some(mut remaining) = words.get(2..).and_then(recipe_ordinal_tag) else {
         return Vec::new();
     };
     // Each scalar consumes at least one remaining word; a larger count is
@@ -420,7 +429,7 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
             return Vec::new();
         };
         scalars.push(scalar);
-        let Some(tail) = grammar.delimiter(tail) else {
+        let Some(tail) = recipe_ordinal_tag(tail) else {
             return Vec::new();
         };
         remaining = tail;
@@ -482,13 +491,13 @@ pub(crate) fn face_recipe_structure_within(
     let Some((&root, remaining)) = program.split_first() else {
         return Ok(None);
     };
-    let Some(remaining) = recipe_delimiter(remaining) else {
+    let Some(remaining) = recipe_ordinal_tag(remaining) else {
         return Ok(None);
     };
     let Some((&first_prelude, remaining)) = remaining.split_first() else {
         return Ok(None);
     };
-    let Some(remaining) = recipe_delimiter(remaining) else {
+    let Some(remaining) = recipe_ordinal_tag(remaining) else {
         return Ok(None);
     };
     let Some((&second_prelude, remaining)) = remaining.split_first() else {
@@ -694,18 +703,18 @@ pub(super) fn edge_recipe_topology_triplet(
 
 /// Find the indexed header that terminates a face-recipe member.
 ///
-/// The ordinary envelope terminates at `N+4`. One serialized generation
-/// omits that header and terminates at `N+5`. When neither expected index is
-/// present within the enclosing boundary, the first following valid indexed
-/// header terminates the envelope; its record index has no fixed delta from
-/// `N`. Select an expected continuation before applying that fallback.
+/// The ordinary envelope terminates at the record after recipe record `R`. One
+/// serialized generation omits that header and terminates at `R+2`. When neither
+/// expected index is present within the enclosing boundary, the first following
+/// valid indexed header terminates the envelope; its record index has no fixed
+/// delta from `R`. Select an expected continuation before applying that fallback.
 /// Without an enclosing boundary and a following header, the stream end
 /// terminates the envelope and the returned record index is `0`.
 pub(super) fn face_recipe_next_boundary_in(
     bytes_len: usize,
     records: &crate::metastream::IndexedRecordOffsets,
     position: usize,
-    record_index: u32,
+    recipe_record_index: u32,
     limit: Option<u64>,
 ) -> Option<(usize, u32)> {
     let within_limit = |offset: usize| {
@@ -715,22 +724,23 @@ pub(super) fn face_recipe_next_boundary_in(
                 .is_some_and(|limit| offset <= limit)
         })
     };
-    [record_index.checked_add(4)?, record_index.checked_add(5)?]
-        .into_iter()
-        .filter_map(|expected_index| {
-            records
-                .first_at_or_after(position, expected_index)
-                .map(|offset| (expected_index, offset))
-        })
-        .filter(|(_, offset)| within_limit(*offset))
-        .min_by_key(|(_, offset)| *offset)
-        .or_else(|| match records.next_header(position) {
-            Some(header) => {
-                within_limit(header.offset).then_some((header.record_index, header.offset))
-            }
-            None => limit.is_none().then_some((0, bytes_len)),
-        })
-        .map(|(record_index, offset)| (offset, record_index))
+    [
+        recipe_record_index.checked_add(1)?,
+        recipe_record_index.checked_add(2)?,
+    ]
+    .into_iter()
+    .filter_map(|expected_index| {
+        records
+            .first_at_or_after(position, expected_index)
+            .map(|offset| (expected_index, offset))
+    })
+    .filter(|(_, offset)| within_limit(*offset))
+    .min_by_key(|(_, offset)| *offset)
+    .or_else(|| match records.next_header(position) {
+        Some(header) => within_limit(header.offset).then_some((header.record_index, header.offset)),
+        None => limit.is_none().then_some((0, bytes_len)),
+    })
+    .map(|(record_index, offset)| (offset, record_index))
 }
 
 #[cfg(test)]
@@ -741,5 +751,11 @@ pub(super) fn face_recipe_next_boundary(
     limit: Option<u64>,
 ) -> Option<(usize, u32)> {
     let records = crate::metastream::IndexedRecordOffsets::build(bytes);
-    face_recipe_next_boundary_in(bytes.len(), &records, position, record_index, limit)
+    face_recipe_next_boundary_in(
+        bytes.len(),
+        &records,
+        position,
+        record_index.checked_add(3)?,
+        limit,
+    )
 }

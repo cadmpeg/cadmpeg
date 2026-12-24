@@ -352,7 +352,7 @@ fn a_brep_payload_that_does_not_open_is_given_up_alone() {
     let kept = "FusionAssetName[Active]/Breps.BlobParts/BREP.kept.smbh";
     let name = "FusionAssetName[Active]/Breps.BlobParts/BREP.lost.smbh";
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut writer, stored);
     for entry in [kept, name] {
         writer.start_file(entry, stored).unwrap();
@@ -478,7 +478,7 @@ fn optional_asset_past_the_session_allowance_refuses_the_session() {
 fn optional_deflated_preview() -> Vec<u8> {
     use std::io::Write;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut writer, stored);
     writer
         .start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)
@@ -487,7 +487,7 @@ fn optional_deflated_preview() -> Vec<u8> {
     writer
         .start_file(
             "FusionAssetName[Active]/Previews/thumbnail.png",
-            crate::zip_write::file_options(zip::CompressionMethod::Deflated),
+            cadmpeg_container::member_options(zip::CompressionMethod::Deflated),
         )
         .unwrap();
     writer.write_all(b"preview").unwrap();

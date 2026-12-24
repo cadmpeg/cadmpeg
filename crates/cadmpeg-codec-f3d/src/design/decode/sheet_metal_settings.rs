@@ -9,7 +9,7 @@ use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{
-    slot_roles_hold, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
+    slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
     DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
     SETTINGS_GUID, SETTINGS_VERSIONS,
 };
@@ -105,7 +105,7 @@ pub(crate) fn decode_settings(
         let mut by_entity = crate::design::decode::meta::StreamTypes::default();
         for row in &meta.types {
             for &id in row.entities.values() {
-                if by_entity.contains_key(&id) {
+                if by_entity.contains_key(id) {
                     return Err(CodecError::Malformed(
                         "F3D settings type registration repeats an entity ID".into(),
                     ));
@@ -131,14 +131,14 @@ pub(crate) fn decode_settings(
         };
         let mut rules = HashMap::new();
         for frame in &frames {
-            let Some((guid, version)) = by_entity.get(&frame.entity_id) else {
+            let Some((guid, version)) = by_entity.get(frame.entity_id) else {
                 continue;
             };
-            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(version) {
+            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(&version) {
                 continue;
             }
             let Some(record) = super::record::recover_frame(
-                stream.record(frame, *version, &mut rules),
+                stream.record(frame, version, &mut rules),
                 given_up,
                 cadmpeg_ir::unknown::part::Cause::Undecoded,
                 super::record::RecordFrame::new(&entry.name, frame.start, frame.end),
@@ -168,7 +168,7 @@ fn rule_thickness(
         let count = view.counted(u64::from(count), 11)?;
         for _ in 0..count.get() {
             let target = local(&mut view).ok()??;
-            let (guid, _) = types.get(&target)?;
+            let (guid, _) = types.get(target)?;
             if !guid.eq_ignore_ascii_case(SETTINGS_GUID) {
                 return None;
             }
@@ -226,7 +226,7 @@ fn typed_local(
             inline_type_guid,
         } => {
             if let Some(inline) = inline_type_guid {
-                let (registered, _) = types.get(&target)?;
+                let (registered, _) = types.get(target)?;
                 registered.eq_ignore_ascii_case(inline).then_some(())?;
             }
             (Some(target), inline_type_guid.is_some())
@@ -238,11 +238,13 @@ fn typed_local(
 }
 
 /// What the settings of a rule repeat from its record.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Rule {
     thickness: Option<(PositiveReal, u64)>,
     bend_radius: Option<Located<NonNegativeReal>>,
     k_factor: Option<Located<FiniteReal>>,
+    name: Option<String>,
+    reliefs: Option<DesignRuleReliefs>,
     assumed: bool,
 }
 
@@ -264,28 +266,30 @@ impl SettingsStream<'_> {
     }
 
     fn rule(&self, entity: u64) -> Option<Rule> {
-        let (_, version) = self.by_entity.get(&entity)?;
+        let (_, version) = self.by_entity.get(entity)?;
         let view = self.primary_view(entity)?;
-        let values = sheet_metal_rule_record::read(view, *version, self.by_entity, |index| {
+        let values = sheet_metal_rule_record::read(view, version, self.by_entity, |index| {
             self.primary_view(u64::from(index))
         });
-        let thickness = rule_thickness(view, *version, self.by_entity).or_else(|| {
+        let thickness = rule_thickness(view, version, self.by_entity).or_else(|| {
             let thickness = values.as_ref()?.thickness?;
             Some((thickness.value, thickness.offset))
         });
         let bend_radius = values.as_ref().and_then(|values| values.bend_radius);
         let k_factor = values.as_ref().and_then(|values| values.k_factor);
         let assumed = match version {
-            0 | 1 => {
-                (bend_radius.is_some() || k_factor.is_some())
-                    && values.is_some_and(|values| values.assumed)
-            }
+            0 | 1 => values
+                .as_ref()
+                .is_some_and(|values| values.assumed && values.any_from_version_one()),
             _ => thickness.is_some(),
         };
+        let reliefs = values.as_ref().and_then(|values| values.reliefs);
         Some(Rule {
             thickness,
             bend_radius,
             k_factor,
+            name: values.and_then(|values| values.name),
+            reliefs,
             assumed,
         })
     }
@@ -308,9 +312,10 @@ impl SettingsStream<'_> {
         .ok_or_else(|| {
             CodecError::malformed("F3D sheet-metal settings frame or typed link is invalid")
         })?;
-        let rule = *rules
+        let rule = rules
             .entry(fields.rule)
-            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default());
+            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default())
+            .clone();
         let id = super::text::design_record_id(
             self.entry_name,
             ":design-sheet-metal-settings#",
@@ -318,7 +323,7 @@ impl SettingsStream<'_> {
         );
         let slot_roles = slot_roles_hold(fields.mask, fields.inputs.slots(), |record, guid| {
             self.by_entity
-                .get(&record)
+                .get(record)
                 .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
         });
         DesignSheetMetalSettings::try_from(DesignSheetMetalSettingsWire {
@@ -336,6 +341,8 @@ impl SettingsStream<'_> {
             rule_thickness_offset: rule.thickness.map(|(_, offset)| offset),
             rule_bend_radius: rule.bend_radius,
             rule_k_factor: rule.k_factor,
+            rule_name: rule.name,
+            rule_reliefs: rule.reliefs,
             rule_values_assumed: rule.assumed,
             mask_order_assumed: fields.mask_order_assumed,
             slot_roles_assumed: !slot_roles,
@@ -479,13 +486,13 @@ fn parse_order(
     {
         return None;
     }
-    if !primary.contains(&rule) || !types.get(&rule)?.0.eq_ignore_ascii_case(RULE_GUID) {
+    if !primary.contains(&rule) || !types.get(rule)?.0.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
     let presentation = reference(&mut view)??;
     if !primary.contains(&presentation)
         || !types
-            .get(&presentation)?
+            .get(presentation)?
             .0
             .eq_ignore_ascii_case(PRESENTATION_GUID)
         || view.u8()? != 0

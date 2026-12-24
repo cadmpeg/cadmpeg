@@ -2,13 +2,12 @@
 //! Assembly relations (`docs/formats/solidedge.md` §9.5 to §9.10): the ground,
 //! planar, axial, tangent, angular, point and gear relations between occurrences.
 //!
-//! The `Constraints Collection Object` lists the relation objects. Each ground
-//! relation becomes a grounded `Joint` whose connector frame is the
-//! placement of the grounded occurrence. A ground relation and the state word
-//! of the occurrence (§9.2) state the same fact: where they disagree the
-//! occurrence states no joint and the document adds
-//! `assembly.ground-disagrees`. A document without a relation list holds no
-//! ground relation.
+//! The `Constraints Collection Object` lists the relation objects. A ground
+//! relation and the state word of the occurrence (§9.2) state the same fact:
+//! where they disagree the state word holds and the document adds
+//! `assembly.ground-disagrees`. The relation grounds an occurrence whose state
+//! word is unknown, and places one whose placement does not read. A document
+//! without a relation list holds no ground relation.
 //!
 //! Every relation becomes a record of the native arena `assembly_relations`
 //! with its operand occurrences, the identifier of the pick object of each
@@ -29,18 +28,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
-    PlaneValue, Relation as ConstructionRelation, Subject,
+    kinds, AxisValue, Construction, ConstructionInput, InputReference, InputRole, PlaneValue,
+    Relation as ConstructionRelation, Subject,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::shared::{
-    Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
-};
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks,
-    PrincipalEntity, Selection, StepRef, Witness,
+    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
+    StepRef, Witness,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
@@ -135,7 +131,8 @@ const EPS_ZERO_OFFSET_MM: f64 = 1e-6;
 /// The state of an occurrence the relations name.
 pub(super) struct Placed {
     pub(super) occurrence: OccurrenceId,
-    pub(super) transform: Option<Transform>,
+    /// The placement of §9.2, or why it does not read.
+    pub(super) transform: Result<Transform, String>,
     /// Whether the state word of §9.2 says the occurrence is grounded, or
     /// `None` where it states neither value.
     pub(super) grounded: Option<bool>,
@@ -299,6 +296,13 @@ fn pick_selection(
     }))
 }
 
+fn joint_id(object: u32) -> FeatureId {
+    FeatureId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "design", "joint"),
+        object,
+    )
+}
+
 fn typed_joint(typed: &TypedRelation) -> Result<Option<Joint>, CodecError> {
     match typed {
         TypedRelation::Planar {
@@ -413,10 +417,16 @@ fn verify_planar(
     {
         return Err("non-unit plane normal");
     }
-    let Some(t1) = placements.get(&first.reference).and_then(|p| p.transform) else {
+    let Some(t1) = placements
+        .get(&first.reference)
+        .and_then(|p| p.transform.as_ref().ok().copied())
+    else {
         return Err("missing occurrence placement");
     };
-    let Some(t2) = placements.get(&second.reference).and_then(|p| p.transform) else {
+    let Some(t2) = placements
+        .get(&second.reference)
+        .and_then(|p| p.transform.as_ref().ok().copied())
+    else {
         return Err("missing occurrence placement");
     };
     let wp1 = transform_point(t1, p1.point)?;
@@ -462,10 +472,16 @@ fn verify_axial(
     else {
         return Err("unreadable axis pick");
     };
-    let Some(t1) = placements.get(&first.reference).and_then(|p| p.transform) else {
+    let Some(t1) = placements
+        .get(&first.reference)
+        .and_then(|p| p.transform.as_ref().ok().copied())
+    else {
         return Err("missing occurrence placement");
     };
-    let Some(t2) = placements.get(&second.reference).and_then(|p| p.transform) else {
+    let Some(t2) = placements
+        .get(&second.reference)
+        .and_then(|p| p.transform.as_ref().ok().copied())
+    else {
         return Err("missing occurrence placement");
     };
     let wp1 = transform_point(t1, a1_pt)?;
@@ -541,61 +557,6 @@ struct Relation {
 
 fn relation_id(object: u32) -> String {
     format!("solidedge:assembly:relation#{object}")
-}
-
-fn ground_connector(
-    frame: Transform,
-    occurrence: Option<OccurrenceId>,
-) -> Result<JointConnector, CodecError> {
-    let resolved = FrameValue::from_transform(&frame);
-    let mut inputs = Vec::new();
-    if let Some(occurrence) = occurrence {
-        inputs.push(ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: ConstructionRelation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(
-                    Members::new(vec![Picked {
-                        target: PickTarget::Principal {
-                            entity: PrincipalEntity::Frame,
-                            container: None,
-                        },
-                        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-                            occurrence: StepRef::Occurrence(occurrence),
-                            configuration: None,
-                        }]))),
-                        native: None,
-                        domain: None,
-                        witness: None,
-                        resolved: None,
-                        resolution: None,
-                    }])
-                    .map_err(CodecError::malformed)?,
-                ),
-                native: None,
-            })),
-            value: None,
-            reversed: None,
-        });
-    }
-    Ok(JointConnector::Frame(Construction::<kinds::Frame> {
-        inputs,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }))
-}
-
-fn joint_id(object: u32) -> FeatureId {
-    FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "design", "joint"),
-        object,
-    )
 }
 
 fn word(bytes: &[u8], at: usize) -> Result<u32, String> {
@@ -789,7 +750,7 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
         assembly_ground::TRANSLATION,
         assembly_ground::UNIT,
     )?);
-    let mismatch = placed.transform.is_some_and(|transform| {
+    let mismatch = placed.transform.as_ref().is_ok_and(|transform| {
         !frame.is_some_and(|frame| {
             transform.agrees_with(frame, EPS_SAME_PLACEMENT, EPS_SAME_PLACEMENT)
         })
@@ -1256,8 +1217,9 @@ fn read_relation(
     }
 }
 
-/// State the relations of an assembly: a grounded joint per ground relation
-/// and a native record per relation.
+/// State the relations of an assembly: a native record per relation, and the
+/// grounding and the placement that an occurrence takes from its ground
+/// relation.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -1315,25 +1277,8 @@ pub(super) fn project(
             ))),
         }
     }
-    let grounds: BTreeSet<u32> = relations
-        .iter()
-        .filter_map(|relation| relation.grounded)
-        .collect();
-    let mut disagree = BTreeSet::new();
-    for (reference, placed) in placements {
-        let listed = grounds.contains(reference);
-        if placed.grounded.is_some_and(|grounded| grounded != listed) {
-            disagree.insert(*reference);
-            losses.push(SolidEdgeLossCode::AssemblyGroundDisagrees.note(format!(
-                "occurrence object {reference:#x} {} ground relation and its state word says it \
-                 is {}grounded; it states no grounded joint",
-                if listed { "has a" } else { "has no" },
-                if listed { "not " } else { "" },
-            )));
-        }
-    }
+    let mut frames = BTreeMap::new();
     let mut roots = Vec::new();
-    let mut jointed = BTreeSet::new();
     let mut untyped: BTreeMap<UntypedReason, usize> = BTreeMap::new();
     for relation in &relations {
         ctx.charge_entities(1, "project Solid Edge assembly relation")?;
@@ -1375,16 +1320,10 @@ pub(super) fn project(
             *untyped.entry(reason).or_default() += 1;
             continue;
         };
-        let Some(placed) = placements.get(&reference) else {
-            continue;
-        };
-        if disagree.contains(&reference) {
-            continue;
-        }
-        if !jointed.insert(reference) {
+        if frames.contains_key(&reference) {
             losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                "relation object {:#x} grounds the occurrence object {reference:#x} again; it \
-                 states no second grounded joint",
+                "relation object {:#x} grounds the occurrence object {reference:#x} again; the \
+                 occurrence uses the first ground relation",
                 relation.record.object
             )));
             continue;
@@ -1392,57 +1331,66 @@ pub(super) fn project(
         if relation.mismatch {
             losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
                 "the placement of relation object {:#x} differs from the placement of the \
-                 occurrence object {reference:#x}; it states no grounded joint",
+                 occurrence object {reference:#x}; the occurrence keeps its own placement",
                 relation.record.object
             )));
-            continue;
         }
-        let Some(frame) = placed.transform.or(relation.frame) else {
-            losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                "neither the occurrence object {reference:#x} nor its ground relation states a \
-                 placement; it states no grounded joint"
-            )));
+        frames.insert(reference, relation.frame);
+    }
+    for (reference, placed) in placements {
+        let frame = frames.get(reference);
+        match (placed.grounded, frame.is_some()) {
+            (Some(true), true) | (Some(false), false) => {}
+            (Some(grounded), listed) => {
+                losses.push(SolidEdgeLossCode::AssemblyGroundDisagrees.note(format!(
+                    "occurrence object {reference:#x} {} ground relation and its state word says \
+                     it is {}grounded; the state word holds",
+                    if listed { "has a" } else { "has no" },
+                    if grounded { "" } else { "not " },
+                )));
+            }
+            (None, true) => {
+                if let Some(design) = ir
+                    .design
+                    .scopes
+                    .iter_mut()
+                    .find(|scope| scope.definition == *root)
+                    .and_then(|scope| scope.occurrences.get_mut(&placed.occurrence))
+                {
+                    design.grounded = Some(true);
+                }
+                losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
+                    "occurrence object {reference:#x} has an unknown grounding state; its ground \
+                     relation grounds it"
+                )));
+            }
+            (None, false) => {
+                losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
+                    "occurrence object {reference:#x} has an unknown grounding state; grounding \
+                     is not transferred"
+                )));
+            }
+        }
+        let Err(reason) = &placed.transform else {
             continue;
         };
-        let joint = Joint {
-            connectors: [
-                ground_connector(frame, None)?,
-                ground_connector(Transform::identity(), Some(placed.occurrence.clone()))?,
-            ],
-            kind: JointKind::Motion {
-                motion: JointMotion::Rigid,
-                axes: None,
-                offset: JointOffset {
-                    x: None,
-                    y: None,
-                    z: None,
-                    angle: None,
-                },
-                limits: Vec::new(),
-                drives: Vec::new(),
-            },
-            alignment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        };
-        let id = joint_id(relation.record.object);
-        roots.push(cadmpeg_ir::design::refs::Member::Feature(id.clone()));
-        ir.design.features.push(Feature {
-            id,
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Joint(Box::new(joint)),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: cadmpeg_ir::native::native_record_id(relation.record.id.clone()),
-        });
+        let transform = frame.copied().flatten();
+        if let Some(occurrence) = ir
+            .model
+            .occurrences
+            .iter_mut()
+            .find(|occurrence| occurrence.id == placed.occurrence)
+        {
+            occurrence.transform = transform;
+        }
+        losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
+            "the placement of occurrence object {reference:#x} does not read: {reason}; {}",
+            if transform.is_some() {
+                "the occurrence takes the placement of its ground relation"
+            } else {
+                "the occurrence states no placement"
+            }
+        )));
     }
     if !roots.is_empty() {
         match cadmpeg_ir::design::ids::ContainerId::mint("solidedge:design:assembly-relations#0") {
@@ -1458,25 +1406,7 @@ pub(super) fn project(
                         rollback: None,
                         placement: None,
                     });
-                if let Some(scope) = ir
-                    .design
-                    .scopes
-                    .iter_mut()
-                    .find(|scope| &scope.definition == root)
-                {
-                    scope.roots.push(container);
-                } else {
-                    ir.design.scopes.push(DesignScope {
-                        definition: root.clone(),
-                        roots: vec![container],
-                        unstated: None,
-                        active_configuration: None,
-                        active_arrangements: BTreeSet::new(),
-                        occurrences: BTreeMap::new(),
-                        current: Vec::new(),
-                        unproduced: BTreeSet::new(),
-                    });
-                }
+                ir.design.scope_entry(root).roots.push(container);
             }
             Err(reason) => losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
                 "assembly relation container identity is invalid: {reason}"

@@ -20,12 +20,21 @@ const BASE_WALL: (&str, &str) = ("SheetMetalBaseCmd", "SMBaseBend");
 /// The module and class of the `Proxy` of a fold along a sketched line.
 const FOLD: (&str, &str) = ("SheetMetalFoldCmd", "SMFoldWall");
 
+/// The module and class of the `Proxy` of a wall bent up from plate edges.
+const WALL: (&str, &str) = ("SheetMetalCmd", "SMBendWall");
+/// The module and class of the `Proxy` of a corner relief.
+const CORNER_RELIEF: (&str, &str) = ("SheetMetalCornerReliefCmd", "SMCornerRelief");
+/// The module and class of the `Proxy` of a flat pattern.
+const FLAT_PATTERN: (&str, &str) = ("SheetMetalUnfoldCmd", "SMUnfold");
+
 /// The scalar properties of a base wall that no other class stores.
 const BASE_WALL_PARAMETERS: &[&str] = &["Thickness"];
 /// The scalar properties of a fold.
 const FOLD_PARAMETERS: &[&str] = &["angle", "radius", NEUTRAL_FACTOR];
 /// The property that stores the neutral factor, a number without a unit.
 pub(super) const NEUTRAL_FACTOR: &str = "kfactor";
+/// The property of a flat pattern that stores the neutral factor.
+const FLAT_NEUTRAL_FACTOR: &str = "KFactor";
 
 /// A base wall: a sheet along an open sketch profile.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,11 +59,16 @@ pub(crate) struct ReadBaseWall {
 pub(crate) struct ReadFold {
     /// The sketch that holds the line.
     pub(super) line: SketchId,
+    /// The object whose sheet it folds.
+    pub(super) sheet: Option<String>,
     pub(super) angle: PositiveAngle,
     pub(super) radius: PositiveLength,
     pub(super) neutral_factor: FiniteReal,
     /// The object shows the sheet unfolded.
     pub(super) unfold: bool,
+    /// Whether it folds back the bend of an unfolded wall, or why not. `None`
+    /// where its line is on no such bend.
+    pub(super) refold: Option<Result<(), &'static str>>,
     /// The scalar properties, for a fold that stays native.
     pub(super) native: BTreeMap<NonBlankString, String>,
 }
@@ -80,9 +94,18 @@ pub(super) fn parameter_names(properties: &[&PropertyRecord]) -> &'static [&'sta
         BASE_WALL_PARAMETERS
     } else if is_class(properties, FOLD) {
         FOLD_PARAMETERS
+    } else if is_class(properties, WALL) || is_class(properties, CORNER_RELIEF) {
+        &[NEUTRAL_FACTOR]
+    } else if is_class(properties, FLAT_PATTERN) {
+        &[FLAT_NEUTRAL_FACTOR]
     } else {
         &[]
     }
+}
+
+/// Whether the parameter `name` of a sheet metal object is a neutral factor.
+pub(super) fn is_neutral_factor(name: &str) -> bool {
+    matches!(name, NEUTRAL_FACTOR | FLAT_NEUTRAL_FACTOR)
 }
 
 /// The sheet metal operation of a `FeaturePython` object. `None` where the
@@ -130,6 +153,12 @@ fn read_fold(
 ) -> Result<Option<ReadFold>, CodecError> {
     Ok(Some(ReadFold {
         line: required!(sketch(properties, "BendLine", links)),
+        sheet: property(properties, "baseObject").and_then(|base| {
+            match links.selection(base).links.as_slice() {
+                [Some(link)] => Some(link.object.clone()),
+                _ => None,
+            }
+        }),
         angle: required!(scalar_named(ctx, properties, "angle")?
             .map(FiniteReal::get)
             .filter(|angle| *angle <= 180.0)
@@ -139,6 +168,7 @@ fn read_fold(
         ),
         neutral_factor: required!(scalar_named(ctx, properties, NEUTRAL_FACTOR)?),
         unfold: required!(bool_property(ctx, properties, "unfold")?),
+        refold: None,
         native: native_parameters(ctx, properties)?,
     }))
 }

@@ -641,7 +641,7 @@ fn legacy_catalog_keeps_siblings_and_all_ambiguous_surface_paths() {
         .concat();
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, options);
         for uuid in [FIRST_CAGE_UUID, SECOND_CAGE_UUID, THIRD] {
             archive
@@ -1061,7 +1061,7 @@ fn body_construction_in(
 ) -> (FormConstruction, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
     for uuid in entries {
         archive
@@ -1517,7 +1517,7 @@ fn form_resource_activity_uses_the_exact_active_asset_without_a_parse_diagnosis(
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use std::io::{Cursor, Write};
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
     archive
         .start_file(
@@ -1643,7 +1643,7 @@ fn form_source_recovery_propagates_a_resource_refusal() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(
         &mut archive,
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     );
     let archive = archive.finish().unwrap().into_inner();
     let arena = DecodeArena::new();

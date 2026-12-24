@@ -3,6 +3,7 @@
 
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
 use crate::history_records::fast_map::FastMap;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::{HashMap, HashSet};
 
@@ -43,6 +44,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) faces: &'a [DesignFaceOperand],
     pub(crate) bodies: &'a [DesignBodyRecipeOperand],
     pub(crate) sketches: &'a [Sketch],
+    pub(crate) spatial_sketches: &'a [SpatialSketch],
     pub(crate) entities: &'a [SketchEntity],
     pub(crate) trimmed: &'a TrimmedRegions,
     pub(crate) linear_tolerance: f64,
@@ -88,8 +90,11 @@ pub(crate) fn read(
     let mut staged = Vec::with_capacity(total);
     for extrusion in extrusions {
         let planar = extrusion.profile.planar();
-        let prof =
-            planar.and_then(|planar| profile_staged(planar, sources, &sketches, &mut pending));
+        let prof = match planar {
+            Some(planar) => profile_staged(planar, sources, &sketches, &mut pending),
+            None => spatial_profile_curves(&extrusion.profile, sources.spatial_sketches)
+                .map(StagedProfile::Ready),
+        };
         let face_pick = match planar {
             Some(PlanarProfileRef::HistoricalFaces {
                 state_id,
@@ -143,11 +148,9 @@ pub(crate) fn read(
     let trimmed = pending
         .iter()
         .filter(|(_, region)| matches!(region, SketchProfileRegion::Trimmed { .. }));
-    let resolved: Vec<Option<SketchRegion>> = if trimmed.count() >= PARALLEL_TRIMMED_REGIONS {
-        crate::scoped::ordered(pending.len(), resolve)
-    } else {
-        (0..pending.len()).map(resolve).collect()
-    };
+    let resolved: Vec<Option<SketchRegion>> = Schedule::at_once(cadmpeg_core::parallelism())
+        .when(trimmed.count() >= PARALLEL_TRIMMED_REGIONS)
+        .map(pending.len(), resolve);
     let mut resolved = resolved.into_iter();
     for (scope, prof, (axis, axis_sense), inferred, face_pick) in staged {
         let prof = prof.and_then(|staged| match staged {
@@ -253,7 +256,7 @@ fn limits(
         }
         _ => match scope.extrude_prologue() {
             Some(prologue) => {
-                let LimitGroups { start, ends } = LimitGroups::read(prologue, groups);
+                let LimitGroups { start, ends, .. } = LimitGroups::read(scope, prologue, groups);
                 start.into_iter().chain(ends).collect()
             }
             None => Vec::new(),
@@ -345,20 +348,10 @@ impl OperandSources<'_> {
                 Some(DesignSelectedProfile::WithinSketch(sketch.clone()))
             }
             ProfileRef::SpatialSketchProfiles { sketch, profiles } => {
-                let [index] = profiles.as_slice() else {
+                if profiles.len() > 1 {
                     return Some(DesignSelectedProfile::WithinSpatialSketch(sketch.clone()));
-                };
-                let held = self
-                    .spatial_sketches
-                    .iter()
-                    .find(|candidate| candidate.id == *sketch)?;
-                let profile = held.profiles.get(usize::try_from(*index).ok()?)?;
-                let entities = profile
-                    .boundary
-                    .iter()
-                    .map(|usage| usage.entity.clone())
-                    .collect::<Vec<_>>();
-                (!entities.is_empty()).then_some(DesignSelectedProfile::SpatialEntities(entities))
+                }
+                spatial_profile_curves(profile, self.spatial_sketches)
             }
             ProfileRef::SpatialSketchEntities { entities, .. } => Some(
                 DesignSelectedProfile::SpatialEntities(entities.iter().cloned().collect()),
@@ -422,6 +415,30 @@ impl OperandSources<'_> {
             },
         })
     }
+}
+
+/// The boundary curves of the one profile of a spatial Sketch that `profile`
+/// selects.
+fn spatial_profile_curves(
+    profile: &ProfileRef,
+    spatial_sketches: &[SpatialSketch],
+) -> Option<DesignSelectedProfile> {
+    let ProfileRef::SpatialSketchProfiles { sketch, profiles } = profile else {
+        return None;
+    };
+    let [index] = profiles.as_slice() else {
+        return None;
+    };
+    let held = spatial_sketches
+        .iter()
+        .find(|candidate| candidate.id == *sketch)?;
+    let profile = held.profiles.get(usize::try_from(*index).ok()?)?;
+    let entities = profile
+        .boundary
+        .iter()
+        .map(|usage| usage.entity.clone())
+        .collect::<Vec<_>>();
+    (!entities.is_empty()).then_some(DesignSelectedProfile::SpatialEntities(entities))
 }
 
 /// State the regions that the sketch profile operands of each scope select.

@@ -25,14 +25,18 @@ pub fn package<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<(), CodecE
 /// model body seam.
 pub fn stream<'a>(ctx: &DecodeContext<'a>, member: View<'a>) -> Result<(), CodecError> {
     let wrapper = crate::stream::read_wrapper(member)?;
-    let grammar = crate::dialect::classify(Some(&wrapper.version)).grammar();
-    let model = crate::stream::parse(ctx, member)?;
+    let grammar = crate::dialect::classify(Some(&wrapper.version)).grammar;
+    let model = crate::stream::parse_with_wrapper(ctx, member, &wrapper)?;
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut losses = Vec::new();
     crate::hsf::decode_body(
         ctx,
-        model.body,
-        grammar,
+        crate::hsf::ModelInput {
+            body: model.body,
+            materials_xml: None,
+            parsed_header: None,
+            grammar,
+        },
         &mut ir,
         &mut losses,
         &mut Vec::new(),
@@ -40,18 +44,30 @@ pub fn stream<'a>(ctx: &DecodeContext<'a>, member: View<'a>) -> Result<(), Codec
     .map(|_| ())
 }
 
-/// Exercise the model stream walker, the scene collector, and the CADIR
+/// Exercise the model stream walker, segment tree, structure extraction, and CADIR
 /// emitter over raw inflated stream bytes, once under each grammar.
 pub fn model<'a>(ctx: &DecodeContext<'a>, body: View<'a>) -> Result<(), CodecError> {
     for grammar in [
-        Grammar::Resaved,
-        Grammar::SolidWorks,
-        Grammar::SolidWorksLate,
+        Grammar::new(18, 0),
+        Grammar::new(19, 0),
+        Grammar::new(19, 10),
+        Grammar::new(20, 90),
     ] {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();
-        crate::hsf::decode_body(ctx, body, grammar, &mut ir, &mut losses, &mut Vec::new())
-            .map(|_| ())?;
+        crate::hsf::decode_body(
+            ctx,
+            crate::hsf::ModelInput {
+                body,
+                materials_xml: None,
+                parsed_header: None,
+                grammar,
+            },
+            &mut ir,
+            &mut losses,
+            &mut Vec::new(),
+        )
+        .map(|_| ())?;
     }
     Ok(())
 }

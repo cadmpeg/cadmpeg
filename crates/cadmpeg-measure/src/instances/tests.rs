@@ -7,6 +7,7 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::assembly::push_placing_timeline;
 
 use super::enumerate_instances;
 use crate::reason::UnavailableReason;
@@ -82,6 +83,17 @@ fn enumerates_nested_instances_in_source_order_with_overrides_and_suppression() 
     let instances = enumerate_instances(&ir).unwrap();
     assert_eq!(instances.len(), 1);
     assert_eq!(instances[0].chain, vec![&occ("owner_b"), &occ("insert")]);
+}
+
+#[test]
+fn skips_an_occurrence_placed_after_the_rollback() {
+    for (built, count) in [(false, 1), (true, 2)] {
+        let mut ir = two_level_assembly();
+        push_placing_timeline(&mut ir, &occ("owner_b"), built);
+        let instances = enumerate_instances(&ir).unwrap();
+        assert_eq!(instances.len(), count);
+        assert_eq!(instances[0].chain[0], &occ("owner_a"));
+    }
 }
 
 #[test]

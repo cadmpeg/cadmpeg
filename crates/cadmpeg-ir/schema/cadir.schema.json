@@ -586,7 +586,7 @@
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 },
                 "far": {
-                  "description": "Where `target` picks bodies, whether the limit is the far side of\nthe body the profile meets.",
+                  "description": "Whether the limit is the farthest of the places where the profile\nmeets the target along the travel, or the nearest. On a body these\nare its far side and its near side.",
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 }
               },
@@ -3456,7 +3456,7 @@
       "contentEncoding": "base64"
     },
     "BendAllowance": {
-      "description": "How the flat length of a governed bend is found.",
+      "description": "How the flat length of a bend is found.",
       "oneOf": [
         {
           "description": "By one K-factor.",
@@ -8768,7 +8768,7 @@
       ]
     },
     "CornerSeamForm": {
-      "description": "How the two walls of a corner seam meet.",
+      "description": "How two walls meet at a corner.",
       "oneOf": [
         {
           "description": "Each wall extended to a plane parallel to the plane that bisects the\ncorner, half of `gap` from it, so their end faces lie `gap` apart.",
@@ -8813,6 +8813,31 @@
                 "over": {
                   "description": "The member of each corner whose wall overlaps. `None` does not\nstate which.",
                   "$ref": "#/$defs/PairElement"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Neither wall extended past the other: the end face of each wall is\nparallel to the other wall's inner face and lies `gap` short of the\nplane of that face.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "open"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "gap": {
+                  "description": "The distance from each wall's end face to the plane of the other\nwall's inner face.",
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 }
               },
               "additionalProperties": false
@@ -20643,6 +20668,10 @@
           "description": "Where the bend lies against the selected edge.",
           "$ref": "#/$defs/BendPosition"
         },
+        "corner": {
+          "description": "How the walls of two of `edges` that have a common end meet at that\ncorner. `None` does not state it.",
+          "$ref": "#/$defs/CornerSeamForm"
+        },
         "outline": {
           "description": "The wall's outline, an open chain sketched in the wall's own plane, on\nthe face `height_datum` names, its two free ends on that sharp. It gives\nthe wall's height, width, and sweep, so a flange with an outline states\nnone of the three, on its one edge.",
           "$ref": "#/$defs/OrderedSelection"
@@ -28239,7 +28268,7 @@
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 },
                 "far": {
-                  "description": "Where `target` picks bodies, whether the limit is the far side of\nthe body the profile meets.",
+                  "description": "Whether the limit is the farthest of the places where the profile\nmeets the target along the travel, or the nearest. On a body these\nare its far side and its near side.",
                   "$ref": "#/$defs/Dimension_Boolean_ParameterId"
                 }
               },
@@ -53842,6 +53871,10 @@
           "description": "What the feature does.",
           "$ref": "#/$defs/SheetMetalKind"
         },
+        "allowance": {
+          "description": "How the flat length of each bend that the feature makes, flattens, or\ncuts is found, where the feature states its own. It holds for this\nfeature in place of the governing rule's.",
+          "$ref": "#/$defs/BendAllowance"
+        },
         "native_options": {
           "description": "Source options whose effect is not established.",
           "type": "object",
@@ -64086,6 +64119,10 @@
         "height": {
           "description": "Font em size in millimetres, when the source states one.",
           "$ref": "#/$defs/PositiveLength"
+        },
+        "field": {
+          "description": "The name of the title-block field of this template whose value the\ntext shows. Absent for a text that shows no field.",
+          "$ref": "#/$defs/NonBlankString"
         }
       },
       "additionalProperties": false,

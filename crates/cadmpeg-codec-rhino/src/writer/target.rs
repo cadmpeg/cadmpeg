@@ -127,90 +127,6 @@ pub(crate) fn plan(
             recovered.sampled_fits.len(), recovered.residual_limit
         )));
     }
-    let owned_points = input
-        .ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| &vertex.point)
-        .collect::<std::collections::BTreeSet<_>>();
-    let owned_curves = input
-        .ir
-        .geometry
-        .edges
-        .iter()
-        .filter_map(cadmpeg_ir::topology::Edge::curve)
-        .collect::<std::collections::BTreeSet<_>>();
-    let points = input
-        .ir
-        .geometry
-        .points
-        .iter()
-        .filter(|point| {
-            !owned_points.contains(&point.id) && super::is_support(point.source_object.as_ref())
-        })
-        .count();
-    let curves = input
-        .ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|curve| {
-            !owned_curves.contains(&curve.id) && super::is_support(curve.source_object.as_ref())
-        })
-        .count();
-    // A withheld support record is charged above; every other record is
-    // written without its source-object association.
-    let associations = input
-        .ir
-        .geometry
-        .points
-        .iter()
-        .filter(|point| {
-            owned_points.contains(&point.id) || !super::is_support(point.source_object.as_ref())
-        })
-        .filter_map(|point| point.source_object.as_ref())
-        .chain(
-            input
-                .ir
-                .geometry
-                .curves
-                .iter()
-                .filter(|curve| {
-                    owned_curves.contains(&curve.id)
-                        || !super::is_support(curve.source_object.as_ref())
-                })
-                .filter_map(|curve| curve.source_object.as_ref()),
-        )
-        .chain(
-            input
-                .ir
-                .geometry
-                .surfaces
-                .iter()
-                .filter_map(|surface| surface.source_object.as_ref()),
-        )
-        .chain(written_meshes().filter_map(|mesh| mesh.source_object.as_ref()))
-        .chain(
-            input
-                .ir
-                .geometry
-                .subds
-                .iter()
-                .filter_map(|subd| subd.source_object.as_ref()),
-        )
-        .count();
-    if associations != 0 {
-        losses.push(RhinoLossCode::WriterSourceAssociationOmitted.note(format!(
-            "{associations} source-object association(s) were not written; a 3DM object holds \
-             no source-format object identity"
-        )));
-    }
-    if points != 0 || curves != 0 {
-        losses.push(RhinoLossCode::WriterSupportGeometryWithheld.note(format!(
-            "{points} support point record(s) and {curves} support curve record(s) were withheld; Rhino cannot encode dependent standalone geometry"
-        )));
-    }
     if vertex_quantization {
         losses.push(RhinoLossCode::MeshVertexPrecisionReduced.note(
             "archive version 50 stores standalone mesh vertices as f32; \
@@ -266,7 +182,7 @@ fn native_dispositions(token: NativeToken, ir: &cadmpeg_ir::CadIr) -> NativeDisp
 /// surfaces and curves are definitions beside the solved carriers the archive
 /// holds. Topology and pcurves are written as Brep and point objects;
 /// `WriterRecordOmitted` names each record the writer leaves out.
-/// `points` and `curves` are `Reported` because
+/// `points`, `curves` and `surfaces` are `Reported` because
 /// `WriterSupportGeometryWithheld` accounts for withheld support records, and
 /// `tessellations` because `WriterDisplayMeshWithheld` accounts for the display
 /// meshes the writer cannot attach as display data.
@@ -282,7 +198,7 @@ const COVERAGE: ArenaDispositions = {
         edges: Written,
         vertices: Written,
         points: Reported,
-        surfaces: Written,
+        surfaces: Reported,
         curves: Reported,
         subds: Written,
         pcurves: Written,

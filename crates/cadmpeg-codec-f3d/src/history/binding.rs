@@ -13,6 +13,7 @@ use cadmpeg_asm::history::DeltaStateView;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 use cadmpeg_core::decode::{work_units, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;
@@ -1044,12 +1045,32 @@ fn is_container_or_wire(record: &Record) -> bool {
     )
 }
 
+const RECORD_KIND_COUNT: usize = 11;
+
+#[inline]
+fn record_kind_index(head: &str) -> Option<usize> {
+    match head {
+        "face" => Some(0),
+        "shell" => Some(1),
+        "lump" => Some(2),
+        "region" => Some(3),
+        "body" => Some(4),
+        "edge" => Some(5),
+        "tedge" => Some(6),
+        "vertex" => Some(7),
+        "tvertex" => Some(8),
+        "subshell" => Some(9),
+        "wire" => Some(10),
+        _ => None,
+    }
+}
+
 /// Live indexes contain borrowed archive records. Only changed slots update them.
 struct Live<'a> {
     records: Vec<Option<&'a Record>>,
     revisions: Vec<i64>,
     count: usize,
-    kinds: FastMap<&'a str, CompactSet>,
+    kinds: [CompactSet; RECORD_KIND_COUNT],
     attributes: FastMap<SlotId, SmallList<SlotId>>,
     has_attribute: Vec<u64>,
     incoming: Vec<SmallList<SlotId>>,
@@ -1075,7 +1096,7 @@ impl<'a> Live<'a> {
             records,
             revisions,
             count: 0,
-            kinds: FastMap::default(),
+            kinds: std::array::from_fn(|_| CompactSet::default()),
             attributes: FastMap::default(),
             has_attribute,
             incoming,
@@ -1168,8 +1189,8 @@ impl<'a> Live<'a> {
             return;
         };
         self.count -= 1;
-        if let Some(slots) = self.kinds.get_mut(record.head()) {
-            slots.remove(id);
+        if let Some(kind_idx) = record_kind_index(record.head()) {
+            self.kinds[kind_idx].remove(id);
         }
         if is_container_or_wire(record) {
             self.containers_and_wires.remove(id);
@@ -1250,7 +1271,9 @@ impl<'a> Live<'a> {
         self.records[id.idx()] = Some(record);
         self.revisions[id.idx()] = revision;
         self.count += 1;
-        self.kinds.entry(record.head()).or_default().insert(id);
+        if let Some(kind_idx) = record_kind_index(record.head()) {
+            self.kinds[kind_idx].insert(id);
+        }
         if is_container_or_wire(record) {
             self.containers_and_wires.insert(id);
         }
@@ -1292,7 +1315,7 @@ impl<'a> Live<'a> {
     }
 
     fn kind(&self, kind: &str) -> &[SlotId] {
-        self.kinds.get(kind).map_or(&[], CompactSet::items)
+        record_kind_index(kind).map_or(&[], |idx| self.kinds[idx].items())
     }
 
     fn valid_changes(&self, changed: &[SlotId], interner: &SlotInterner) -> bool {
@@ -1479,7 +1502,7 @@ fn face_units_slice(
     let slot_cap = interner.len();
     let chunks: Vec<&[SlotId]> = faces.chunks(CHUNK_SIZE).collect();
     let pool = std::sync::Mutex::new(Vec::<FaceUnitScratch>::new());
-    let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+    let built = Schedule::default().ordered(
         chunks.len(),
         |ci| {
             let chunk = chunks[ci];
@@ -1838,7 +1861,7 @@ fn build_container_units(
     if bodies.len() >= 16 && cadmpeg_core::parallelism::available_helpers() >= 1 {
         let slot_cap = interner.len();
         let pool = std::sync::Mutex::new(Vec::<(MarkSet<SlotId>, Vec<SlotId>)>::new());
-        let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+        let built = Schedule::default().ordered(
             bodies.len(),
             |at| {
                 let body = bodies[at];
@@ -2297,7 +2320,7 @@ fn plan_steps_parallel<'a>(
     let header = env.header;
     let saved_limit = env.saved_limit;
 
-    let results = crate::scoped::ordered(snapshots.len(), |seg_idx| {
+    let results = Schedule::at_once(cadmpeg_core::parallelism()).map(snapshots.len(), |seg_idx| {
         let (start, end, prev_ord, mut versions) = (
             snapshots[seg_idx].0,
             snapshots[seg_idx].1,
@@ -2694,13 +2717,12 @@ impl Fold<'_> {
                 transition_geometry::unchanged(&transition, &older, &newer, archive);
             Some((job.newer_ordinal, transition))
         };
-        let computed = cadmpeg_core::parallelism::Schedule {
+        let schedule = Schedule {
             workers,
-            ..Default::default()
-        }
-        .ordered(jobs.len(), compute, || Some(()), |(), index| compute(index));
-        for item in computed.serial.into_iter().chain(computed.parallel) {
-            self.transitions.push(item?);
+            ..Schedule::default()
+        };
+        for transition in schedule.map(jobs.len(), compute) {
+            self.transitions.push(transition?);
         }
         self.step_base += self.jobs.len();
         self.jobs.clear();

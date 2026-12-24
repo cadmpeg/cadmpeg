@@ -1,5 +1,6 @@
 use super::parameter_scope::ParameterScopeSources;
 use crate::bytes::take_reference;
+use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::sheet_metal_rule_record::{self, RuleValues};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
@@ -7,18 +8,17 @@ use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{RULE_GUID, SETTINGS_GUID, SETTINGS_VERSIONS};
 use cadmpeg_core::decode::{u64_from_index, View};
 
-pub(in crate::design::decode) type Types<'a> = crate::design::decode::meta::StreamTypes<'a>;
 pub(super) const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
 
-pub(super) fn typed(types: &Types<'_>, index: u32, guid: &str, version: u32) -> bool {
+pub(super) fn typed(types: &StreamTypes<'_>, index: u32, guid: &str, version: u32) -> bool {
     types
-        .get(&u64::from(index))
-        .is_some_and(|(found, v)| found.eq_ignore_ascii_case(guid) && *v == version)
+        .get(u64::from(index))
+        .is_some_and(|(found, v)| found.eq_ignore_ascii_case(guid) && v == version)
 }
 
 pub(super) fn local(
     view: &mut View<'_>,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     expected: Option<&str>,
 ) -> Option<Located<u32>> {
     let offset = u64_from_index(view.position());
@@ -29,7 +29,7 @@ pub(super) fn local(
     if let Some(inline) = inline {
         if expected.is_some_and(|guid| !guid.eq_ignore_ascii_case(inline))
             || types
-                .get(&u64::from(target))
+                .get(u64::from(target))
                 .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
         {
             return None;
@@ -37,7 +37,7 @@ pub(super) fn local(
     }
     if expected.is_some_and(|expected| {
         types
-            .get(&u64::from(target))
+            .get(u64::from(target))
             .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(expected))
     }) {
         return None;
@@ -74,7 +74,7 @@ fn decoded_settings_rule(
 pub(super) fn linked_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     owner_scope: &DesignParameterScope,
     owner_guid: &str,
@@ -99,12 +99,12 @@ pub(super) fn linked_settings_rule(
 fn scanned_settings_rule(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
     owner: u32,
     owner_guid: &str,
 ) -> Option<u32> {
-    let (guid, version) = *types.get(&u64::from(index))?;
+    let (guid, version) = types.get(u64::from(index))?;
     if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(&version) {
         return None;
     }
@@ -163,10 +163,10 @@ fn scanned_settings_rule(
 pub(in crate::design::decode) fn rule_values(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &Types<'_>,
+    types: &StreamTypes<'_>,
     index: u32,
 ) -> Option<RuleValues> {
-    let (guid, version) = *types.get(&u64::from(index))?;
+    let (guid, version) = types.get(u64::from(index))?;
     if !guid.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }

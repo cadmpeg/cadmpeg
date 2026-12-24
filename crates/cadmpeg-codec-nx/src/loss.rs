@@ -121,7 +121,8 @@ cadmpeg_ir::loss_codes! {
     IntersectionPcurveCompletionUnresolved => ("intersection.pcurve-completion-unresolved", Warning, ObjectRecordsUntransferred),
     /// Adaptive geometry certification reached its model-wide work bound.
     GeometryAdaptiveWorkBounded => ("geometry.adaptive-work-bounded", Warning, ObjectRecordsUntransferred),
-    /// Physical Deltas records do not establish the selected aggregate state.
+    /// A Deltas stream does not replay from its partition to the initial mark,
+    /// or bytes after its main line are unread.
     DeltasSelectionUnresolved => ("deltas.selection-unresolved", Warning, DecodeDiagnostic),
     /// Sub-body partitions remain; Boolean history does not resolve every image.
     SubBodyCompositionUnresolved => ("history.sub-body-composition-unresolved", Warning, FeatureHistoryRetained),
@@ -158,6 +159,9 @@ cadmpeg_ir::loss_codes! {
     OffsetStoreControlUntyped => ("container.offset-store-control-untyped", Warning, RecordNotTyped),
     /// A named container stream is retained byte-exact without typed fields.
     ContainerStreamOpaque => ("container.stream-opaque", Info, RecordNotTyped),
+    /// The compound file of a legacy part uses an admitted noncanonical encoding,
+    /// or the chain of a stream other than the part cannot be followed.
+    ContainerNoncanonical => ("container.noncanonical", Warning, NoncanonicalSourceSyntax),
     /// A classified non-Parasolid stream was not transferred.
     NonParasolidStreamOmitted => ("stream.non-parasolid-omitted", Info, PassthroughRecordOmitted),
     /// Assembly `.prt` has no inline geometry; children live in external parts.
@@ -256,19 +260,22 @@ cadmpeg_ir::loss_codes! {
     /// than the document tolerances.
     FeatureRecognitionToleranceFloor => ("feature.recognition-tolerance-floor", Warning, DecodeDiagnostic),
     /// A current entity is a member of the result GROUPs of several
-    /// features, and its name is the merge of their generated names.
+    /// features in no stated order, and its name is the merge of their
+    /// generated names.
     NameMergedFromGroups => ("history.name-merged-from-groups", Warning, FeatureHistoryRetained),
-    /// A stored Parasolid state is no design evaluation.
+    /// A stored Parasolid state that holds topology and is not the current
+    /// state is no design evaluation.
     StoredStateUnread => ("history.stored-state-unread", Warning, FeatureHistoryRetained),
     }
 }
 
 impl NxLossCode {
     /// The strict floor `siemens_nx.md` §10 states: a `res_linear` that breaks
-    /// the rule of `parasolid.md` §4 pins Warning.
+    /// the rule of `parasolid.md` §4, and a compound file that breaks the rules
+    /// of its format, pin Warning.
     const fn strict_floor(self) -> Option<Severity> {
         match self {
-            Self::BodyResolutionInvalid => Some(Severity::Warning),
+            Self::BodyResolutionInvalid | Self::ContainerNoncanonical => Some(Severity::Warning),
             _ => None,
         }
     }
@@ -491,6 +498,7 @@ mod tests {
                 "sketch.native-semantics",
                 "container.offset-store-control-untyped",
                 "container.stream-opaque",
+                "container.noncanonical",
                 "stream.non-parasolid-omitted",
                 "assembly.components-external",
                 "assembly.occurrences-unresolved",
@@ -585,13 +593,15 @@ mod tests {
         }
     }
 
-    /// `body.resolution-invalid` is the one NX code that pins a strict floor,
+    /// The NX codes of a reading that departs from the file pin a strict floor,
     /// Warning (`siemens_nx.md` §10).
     #[test]
-    fn only_an_invalid_resolution_pins_a_strict_floor() {
+    fn only_an_invalid_resolution_and_a_noncanonical_container_pin_a_strict_floor() {
         for code in NxLossCode::ALL {
             let floor = match code {
-                NxLossCode::BodyResolutionInvalid => Some(cadmpeg_ir::report::Severity::Warning),
+                NxLossCode::BodyResolutionInvalid | NxLossCode::ContainerNoncanonical => {
+                    Some(cadmpeg_ir::report::Severity::Warning)
+                }
                 _ => None,
             };
             assert_eq!(code.kind().strict_floor(), floor, "{}", code.code());

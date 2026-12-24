@@ -199,6 +199,8 @@ pub(super) fn fixed_kind_path_operations(
             crate::records::topology::sketch_profile::DesignSketchProfileOperand::try_new(
                 crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
                     sketch_absent: false,
+                    text_record_index: None,
+                    selection_unread: false,
                     scope_reference_ordinal: 3,
                     record_index: 2795,
                     byte_offset: 32_000,

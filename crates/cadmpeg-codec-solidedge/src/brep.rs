@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::edge_range::{closure, forward_range, vertex_parameters};
+use cadmpeg_ir::eval::edge_range::{closure, forward_range, seam_allowance, vertex_parameters};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -1849,7 +1849,7 @@ pub(crate) fn project(
         ctx,
         &mut ir,
         losses,
-        |ordinal| {
+        |_, ordinal| {
             ProceduralSurfaceId::compose(
                 &cadmpeg_ir::identity_namespace!("solidedge", "brep", "torus-sheet"),
                 (u64::from(stream) << 32) | ordinal,
@@ -2425,7 +2425,7 @@ fn trim_edges(
             let [start, end] = index
                 .curves(curve.as_str(), StandardIndex)
                 .and_then(|value| value.geometry.solved()?.period())
-                .and_then(|period| forward_range(parameters, period, 0.0))
+                .and_then(|period| forward_range(parameters, period, seam_allowance(period)))
                 .unwrap_or(parameters);
             if end < start {
                 reversed.insert(edge.id.clone());

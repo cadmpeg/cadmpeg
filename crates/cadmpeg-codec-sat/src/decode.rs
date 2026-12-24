@@ -545,10 +545,12 @@ fn build_result(
         FORMAT,
         remainder.unknowns,
     )?;
-    for part in given_up {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    body.losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body,
@@ -564,6 +566,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::RecordRetained(RetainedKind::Edge) => SatLossCode::EdgeToleranceUnresolved,
         AsmLoss::RecordRetained(RetainedKind::Unnamed) => SatLossCode::SourceRecordNameUnresolved,
         AsmLoss::FaceBoundaryUnstated(_) => SatLossCode::TopologyFaceBoundaryUnstated,
+        AsmLoss::FacesWithoutSurface { .. } => SatLossCode::TopologyFacesNotEmitted,
         AsmLoss::SurfaceUndecoded { .. }
         | AsmLoss::SurfaceDelegatedToMesh { .. }
         | AsmLoss::SurfaceCacheUntyped { .. } => SatLossCode::GeometryProceduralSurfaceUntyped,

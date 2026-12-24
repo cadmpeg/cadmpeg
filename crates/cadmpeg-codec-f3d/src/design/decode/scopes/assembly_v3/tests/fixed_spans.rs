@@ -430,7 +430,7 @@ fn keeps_the_fixed_layout(fixture: &Fixture, qualified: bool, case: &str) {
         types: fixture
             .types
             .iter()
-            .map(|(index, row)| (*index, if *index == 30 { (TYPE_GUID, 2) } else { *row }))
+            .map(|(index, row)| (index, if index == 30 { (TYPE_GUID, 2) } else { row }))
             .collect(),
     }
     .decode();

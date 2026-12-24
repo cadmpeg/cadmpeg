@@ -396,7 +396,7 @@ fn a_literal_is_the_shortest_decimal_at_fifteen_significant_digits() {
 }
 
 #[test]
-fn a_lone_text_or_boolean_reference_is_neutral_and_mixed_kinds_are_source_text() {
+fn a_text_and_a_boolean_reference_are_neutral_and_a_boolean_multiplies_as_a_number() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object name="Sheet" type="Spreadsheet::Sheet"/></Objects>
 <ObjectData Count="1">
@@ -416,8 +416,10 @@ fn a_lone_text_or_boolean_reference_is_neutral_and_mixed_kinds_are_source_text()
     assert_eq!(cell("B2").kind, Some(ValueKind::Text));
     assert_eq!(neutral(cell("B3")), ("$0".to_owned(), vec![id("A3")]));
     assert_eq!(cell("B3").kind, Some(ValueKind::Boolean));
-    let product = json::to_value(&cell("C3").definition).unwrap();
-    assert_eq!(product["value"]["kind"], "source", "{product}");
+    assert_eq!(
+        neutral(cell("C3")),
+        ("if($0, 1, 0) * 2".to_owned(), vec![id("A3")])
+    );
 }
 
 #[test]
@@ -546,6 +548,27 @@ fn consumer(
     decode_with_losses(&format!(
         r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Feature" name="Consumer"/><Object type="PartDesign::Feature" name="Operand"/></Objects><ObjectData Count="2"><Object name="Consumer"><Properties Count="2"><Property name="Length" type="{property_type}">{value}</Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Length" expression="{expression}"/></ExpressionEngine></Property></Properties></Object><Object name="Operand"><Properties Count="1"><Property name="Length" type="App::PropertyLength"><Float value="5"/></Property></Properties></Object></ObjectData></Document>"#
     ))
+}
+
+/// The object `Length` has a `Size` and no `Value`, and `Consumer` has a
+/// `Length` of its own.
+#[test]
+fn a_path_whose_object_has_no_such_property_names_the_own_property() {
+    for (expression, named) in [
+        ("Length.Value * 2", "Consumer:Length"),
+        ("Length.Size * 2", "Length:Size"),
+    ] {
+        let (ir, _) = decode_with_losses(&format!(
+            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Feature" name="Consumer"/><Object type="PartDesign::Feature" name="Length"/></Objects><ObjectData Count="2"><Object name="Consumer"><Properties Count="3"><Property name="Radius" type="App::PropertyLength"><Float value="14"/></Property><Property name="Length" type="App::PropertyLength"><Float value="7"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Radius" expression="{expression}"/></ExpressionEngine></Property></Properties></Object><Object name="Length"><Properties Count="1"><Property name="Size" type="App::PropertyLength"><Float value="7"/></Property></Properties></Object></ObjectData></Document>"#
+        ));
+        let radius = parameter(&ir, "fcstd:design:parameter#Consumer:Radius");
+        let (_, references) = neutral(radius);
+        assert_eq!(
+            references,
+            [format!("fcstd:design:parameter#{named}")],
+            "{expression}"
+        );
+    }
 }
 
 #[test]

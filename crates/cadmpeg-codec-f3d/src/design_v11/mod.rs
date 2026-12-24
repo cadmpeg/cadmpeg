@@ -61,6 +61,7 @@ pub(crate) mod pattern;
 mod pattern_layouts;
 mod place;
 mod primitive;
+mod profile_operands;
 mod read;
 pub(crate) mod records;
 mod revolve;
@@ -103,6 +104,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use self::records::Records;
 use crate::design::features;
 use crate::loss::F3dLossCode;
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
@@ -191,6 +193,9 @@ pub(crate) struct Projected {
     pub(crate) marks: Vec<exactness::Mark>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
+    /// The second readings of the extrusions with a limit face that the input
+    /// state can lack.
+    pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
     /// Whether the source holds stored states that the walk skipped because
     /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
@@ -211,6 +216,7 @@ pub(crate) struct Projected {
 /// remove them from `native_incomplete`. A feature in `incomplete` stays
 /// incomplete.
 pub(crate) use body::restate_split_tool_faces;
+pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
 pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
 pub(crate) use stored::consumed::Restated;
 pub(crate) fn restate_incomplete(
@@ -417,6 +423,7 @@ pub(crate) fn project_with_states(
             }
         }
     }
+    paste_tails(&records.design_feature_timelines, &mut tails);
     let listing = documents.keys().cloned().collect::<BTreeSet<_>>();
     let mut scopes = BTreeMap::new();
     let mut hosted = Vec::new();
@@ -518,6 +525,21 @@ pub(crate) fn project_with_states(
         timelines,
         scopes.values().flat_map(|(_, projected)| &projected.items),
     );
+    let stated = parameters::with_sketch_owners(
+        stated,
+        &places,
+        &crate::design::parameters::sketch_owners(
+            &records.design_parameter_owners,
+            &records.design_dimension_annotation_frames,
+        ),
+        &sketch::owners(
+            &records.design_sketch_placements,
+            &stored,
+            scopes
+                .values()
+                .flat_map(|(_, projected)| &projected.features),
+        ),
+    );
     let stated = stated.as_ref();
     let joints = joint_inputs(
         records,
@@ -593,13 +615,9 @@ pub(crate) fn project_with_states(
             ctx.charge_entities(1, "project F3D v11 design scope")?;
             ir.design.scopes.push(DesignScope {
                 active_configuration: scoped_configurations.active.get(&definition).cloned(),
-                definition,
                 roots: projected.roots(),
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
-                current: Vec::new(),
                 unproduced: spans.remove(&prefix).unwrap_or_default().bodies,
-                unstated: None,
+                ..DesignScope::new(definition)
             });
             ir.design.containers.extend(projected.containers);
             ir.design.features.extend(projected.features);
@@ -680,11 +698,17 @@ pub(crate) fn project_with_states(
             })
             .collect(),
     });
+    let consumed_bodies = records.design_body_bindings.iter().any(|binding| {
+        !binding.consumers.is_empty()
+            && crate::ids::native_stream(binding.id())
+                .is_some_and(|stream| crate::ids::document_prefix(stream).is_empty())
+    });
     let mut root = None;
     let mut member_scopes = Vec::new();
     let mut unwalked = Vec::new();
     let mut projected_features = Vec::new();
     let mut bound_move_faces = BTreeSet::new();
+    let mut absent_limits = BTreeMap::new();
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -699,7 +723,8 @@ pub(crate) fn project_with_states(
             &component_places,
             &spanned,
         );
-        let bodiless = bodies.is_empty();
+        // A document whose bodies are all consumed holds them in earlier states.
+        let bodiless = bodies.is_empty() && !(prefix.is_empty() && consumed_bodies);
         let (current, unproduced) = match projected.containers.first() {
             Some(timeline @ Container::Ordered { id, members, .. }) => {
                 let at = timeline
@@ -816,17 +841,15 @@ pub(crate) fn project_with_states(
         incomplete.extend(body_projected.incomplete);
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
+        absent_limits.extend(body_projected.absent_limits);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),
-            definition: definition.clone(),
             roots: projected.roots(),
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
             current,
             unproduced,
-            unstated: None,
+            ..DesignScope::new(definition.clone())
         });
         let first_container = ir.design.containers.len();
         ir.design.containers.extend(projected.containers);
@@ -981,23 +1004,27 @@ pub(crate) fn project_with_states(
                     }
                 }
             }
+            paste_tails(&records.design_feature_timelines, &mut tails);
             let projection =
                 states::project(ctx, token, ir, (records, walk), &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            let mut cleared = state_picks::resolve_with_head_consumed(
+            let mut cleared = state_picks::resolve(
                 ir,
                 records,
-                &root.definition,
-                &state_picks::Inputs {
-                    scope_histories: walk.scope_histories,
-                    body_tails: &body_tails,
-                    bound_move_faces: &bound_move_faces,
+                &state_picks::ScopePickRequest {
+                    scope_definition: &root.definition,
+                    inputs: state_picks::Inputs {
+                        scope_histories: walk.scope_histories,
+                        body_tails: &body_tails,
+                        bound_move_faces: &bound_move_faces,
+                    },
+                    head_consumed: &projection.head_consumed,
                 },
-                &projection.head_consumed,
                 &mut marks,
                 losses,
             )?;
+            take_absent_limits(&mut ir.design, &mut absent_limits, &mut marks, losses);
             projection
                 .restated
                 .note(losses, &mut incomplete, &mut cleared);
@@ -1010,6 +1037,12 @@ pub(crate) fn project_with_states(
             );
             body::restate_split_tool_faces(&ir.design, losses);
             sketch::restate_derivation_sources(&ir.design, losses);
+            if !retain_member_scopes {
+                crate::design::decode::operands::native_profiles::charge_unheld_profiles(
+                    &ir.design.features,
+                    losses,
+                );
+            }
             extrude::resolve_symmetric_measures(
                 ir,
                 records,
@@ -1035,6 +1068,7 @@ pub(crate) fn project_with_states(
         marks,
         member_scopes,
         bound_move_faces,
+        absent_limits,
         states_omitted,
         modeling_history_omitted,
         incomplete,
@@ -1136,6 +1170,29 @@ pub(crate) struct StateTailsIndex<'a> {
     derived: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     thread_results: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
+    timelines: &'a [DesignFeatureTimeline],
+    contexts: states::Tails<'a>,
+}
+
+/// The tail of each derive context that links no scope: it stores no state.
+fn unlinked_derive_tails(
+    timelines: &[DesignFeatureTimeline],
+) -> impl Iterator<Item = ((&str, u64), states::Tail<'_>)> {
+    timelines.iter().flat_map(|timeline| {
+        let stream = crate::ids::native_stream(timeline.id()).unwrap_or(crate::ids::DEFAULT_STREAM);
+        timeline.unlinked_derives().map(move |record| {
+            (
+                (stream, record),
+                states::Tail {
+                    state: None,
+                    previous: None,
+                    flags: None,
+                    history: None,
+                    linked: &[],
+                },
+            )
+        })
+    })
 }
 
 impl<'a> StateTailsIndex<'a> {
@@ -1183,11 +1240,14 @@ impl<'a> StateTailsIndex<'a> {
             derived,
             thread_results,
             entries,
+            contexts: unlinked_derive_tails(&records.design_feature_timelines).collect(),
+            timelines: &records.design_feature_timelines,
         }
     }
 
     pub(crate) fn tails(&self, histories: &'a HashMap<String, String>) -> states::Tails<'a> {
-        let mut out = states::Tails::with_capacity(self.entries.len());
+        let mut out = self.contexts.clone();
+        out.reserve(self.entries.len());
         for &(stream, record_index, scope) in &self.entries {
             let key = (stream, u64::from(record_index));
             let result = self
@@ -1221,11 +1281,59 @@ impl<'a> StateTailsIndex<'a> {
                 },
             );
         }
+        paste_tails(self.timelines, &mut out);
         out
     }
 }
 
+/// Gives each paste object of `timelines` the state, the preceding state and
+/// the history of the `Base Feature` scope that its tail links. An object that
+/// stores a state of its own keeps it, and a linked scope that stores no
+/// state, or one that it flags as no result, gives none. An object whose own
+/// tail flags no result takes none.
+fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::Tails<'a>) {
+    for timeline in timelines {
+        let Some(stream) = crate::ids::native_stream(timeline.id()) else {
+            continue;
+        };
+        for paste in timeline.pastes() {
+            let item = (stream, paste.record_index);
+            let own = tails.get(&item).copied();
+            let flags = own
+                .and_then(|own| own.flags)
+                .or_else(|| timeline.item_tail(paste.record_index).copied());
+            if flags.is_some_and(|flags| flags.no_result) {
+                continue;
+            }
+            let stated = tails
+                .get(&(stream, paste.scope_record_index))
+                .copied()
+                .filter(|scope| {
+                    scope.state.is_some() && !scope.flags.is_some_and(|flags| flags.no_result)
+                });
+            let Some(scope) = stated.filter(|_| own.is_none_or(|own| own.state.is_none())) else {
+                continue;
+            };
+            let linked = own.map_or(scope.linked, |own| own.linked);
+            tails.insert(item, states::Tail { linked, ..scope });
+        }
+    }
+}
+
+/// The stored tail of each design scope record and of each derive context that
+/// links no scope.
 pub(crate) fn state_tails<'a>(
+    records: &'a Records,
+    histories: Option<&'a HashMap<String, String>>,
+) -> states::Tails<'a> {
+    let mut tails = scope_tails(records, histories);
+    for (key, tail) in unlinked_derive_tails(&records.design_feature_timelines) {
+        tails.entry(key).or_insert(tail);
+    }
+    tails
+}
+
+fn scope_tails<'a>(
     records: &'a Records,
     histories: Option<&'a HashMap<String, String>>,
 ) -> states::Tails<'a> {
@@ -1300,16 +1408,10 @@ fn unread_scope(
         if index == 0 && first_reason.is_none() {
             continue;
         }
-        let Container::Ordered {
-            members, rollback, ..
-        } = container
-        else {
+        let Container::Ordered { members, .. } = container else {
             continue;
         };
-        let built = rollback
-            .as_ref()
-            .and_then(|rollback| rollback.built(members))
-            .unwrap_or(members);
+        let built = container.built().unwrap_or(members);
         let mut features = built.iter().filter_map(|member| {
             let Member::Feature(feature) = member else {
                 return None;
@@ -1478,14 +1580,8 @@ fn settle_projected_components(
                 .collect(),
         ));
         ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
             roots: projected.roots(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
+            ..DesignScope::new(definition.clone())
         });
         ir.design.features.append(&mut projected.features);
         ir.design.containers.append(&mut projected.containers);
@@ -1702,16 +1798,7 @@ fn project_parameter_only_scopes(
     )?;
     ir.design
         .scopes
-        .extend(scoped.into_iter().map(|definition| DesignScope {
-            active_configuration: None,
-            definition,
-            roots: Vec::new(),
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
-        }));
+        .extend(scoped.into_iter().map(DesignScope::new));
     ir.design.parameters.extend(projected);
     Ok(())
 }
@@ -1817,18 +1904,12 @@ fn restrict_group_spans(
     probe.design.scopes = scopes
         .values()
         .map(|(definition, projected)| DesignScope {
-            definition: definition.clone(),
             roots: projected
                 .containers
                 .iter()
                 .map(|container| container.id().clone())
                 .collect(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
+            ..DesignScope::new(definition.clone())
         })
         .collect();
     for (prefix, (_, projected)) in scopes {

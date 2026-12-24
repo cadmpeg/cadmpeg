@@ -667,8 +667,7 @@ selects, and charges `assembly.placement-order-contradicted`.
 ### 2.4 Legacy CFB envelope
 
 Legacy NX parts use the Compound File Binary envelope with the eight-byte header
-signature `d0 cf 11 e0 a1 b1 1a e1`. The last DIFAT sector links to ENDOFCHAIN;
-a FREESECT link there is malformed. The CFB directory contains the
+signature `d0 cf 11 e0 a1 b1 1a e1`. The CFB directory contains the
 `UG_PART/UG_PART` stream. The CFB signature alone does not identify NX; the
 `UG_PART/UG_PART` directory path is required.
 
@@ -680,6 +679,13 @@ Every reachable CFB stream has one exact logical byte span bounded by its
 declared stream size. Storage entries have no stream bytes. Stream payloads are
 addressed by their directory paths; their physical sector chains do not join
 adjacent streams or extend a stream beyond its declared logical size.
+
+The last DIFAT sector links to ENDOFCHAIN, and a stream chain ends with
+ENDOFCHAIN after the sectors its size requires. The reader admits a DIFAT chain
+that ends with FREESECT, and reads a stream whose chain is not terminated from
+the sectors its size requires. A stream other than `UG_PART/UG_PART` whose chain
+cannot be followed has no bytes. Each such deviation charges
+`nx/container.noncanonical`.
 
 The physical CFB image has one header sector followed by regular sectors. Its
 physical sector count is the ceiling of `(file_length - header_sector_size) /
@@ -1395,6 +1401,34 @@ All body writes of one operation form one feature result state. Its body
 identities follow write order; GROUP members follow write and member order.
 An identity shared by distinct GROUP lists occurs once. Repeated member
 claims within one GROUP list reject that result state.
+
+The main line of the partition gives the part of each feature whose result
+GROUPs hold one current entity ([`parasolid.md`](parasolid.md) §4.2 "Main-line
+replay" and "Feature join"). A change creates a node when the map of its mark
+lists the node. The parts are:
+
+- **Maker.** One change creates the entity, the GROUP, and the entity's
+  MEMBER_OF_GROUP node in that GROUP. The feature that names the GROUP makes
+  the entity.
+- **Modifier.** A change later than the entity's creates the GROUP and the
+  entity's MEMBER_OF_GROUP node in it. The feature that names the GROUP takes
+  an existing entity into its result, and modifies it.
+- **Collector.** The entity is a FACE, and the GROUP is older than it. The
+  change that creates the FACE also creates its surface and its
+  MEMBER_OF_GROUP node in the GROUP, so the FACE is no piece of an older face.
+  A `HOLE PACKAGE` collects the faces of its hole operations in this way.
+
+The MEMBER_OF_GROUP node must name the same GROUP and entity at the mark that
+creates it as it does in the partition. An entity has a lineage when it has
+exactly one maker, every other feature is a modifier or a collector, no two
+modifiers have GROUPs of one change, and body writes of one feature alone name
+each GROUP. The maker generates the entity. Each modifier modifies it in
+main-line order. A collector is no part of its name.
+
+A GROUP that the change of another GROUP also creates has no order against it.
+A MEMBER_OF_GROUP node that is newer than both its GROUP and its entity states
+no part. In these cases, and where no feature is the maker, the name of the
+entity is the merge of the generated name of each feature.
 
 An explicit Boolean operation admits a body-write output relation only when it
 has exactly one body-write frame, that frame's body-image object equals the
@@ -2253,6 +2287,18 @@ stream gives the state at each earlier main-line mark by the replay of §4.2.
 A Deltas stream pairs with the partition stream that precedes it in the same
 carrier.
 
+A Deltas stream is the history of its partition when every main-line delta
+applies to the state at its mark, and the state at the initial mark holds no
+BODY, FACE, EDGE, or VERTEX node. The partition is then the selected state, and
+no Deltas record changes it. A Deltas stream with no partition, or whose replay
+stops, gives no history. Bytes after the main line stay unread and do not
+change the states before them.
+
+A mark that zero-length deltas join to the current mark has the state of the
+partition. A state that holds no BODY, FACE, EDGE, or VERTEX node, such as the
+state at the initial mark, has no current-geometry content. Each other mark is
+a stored state of the part.
+
 A delta contains a unidirectional change between two adjacent pmarks. An
 aggregate transmit can contain several such changes. Its physical node order
 is not a chronology of BODY snapshots. A BODY's `highest_node_id` bounds
@@ -2522,4 +2568,4 @@ Each given-up part produces one entry with the cause listed below:
 | `om-entry` | An indexed object-model entry whose section search stops at its work bound. | `record.undecoded` |
 | `object-model` | The container, when the native object model fails to attach. | `record.undecoded` |
 
-The sole NX code with a strict floor is `body.resolution-invalid`, which carries the floor Warning (CADIR §3.2).
+The NX codes with a strict floor are `body.resolution-invalid` and `container.noncanonical`. Each carries the floor Warning (CADIR §3.2).

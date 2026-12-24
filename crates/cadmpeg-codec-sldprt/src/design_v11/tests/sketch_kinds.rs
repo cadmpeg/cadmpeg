@@ -10,6 +10,7 @@
 
 use cadmpeg_core::serde_erase::json;
 
+use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -493,6 +494,86 @@ fn a_reference_dimension_of_a_parameter_the_tree_omits_binds_a_driven_parameter(
     );
 }
 
+#[test]
+fn a_reference_dimension_on_several_circles_states_no_equality() {
+    use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+    use crate::design_read::sketches::{
+        SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
+    const REFERENCE: &str = "sldprt:model:parameter#reference";
+    const DIAMETER: &str = "sldprt:model:sketch-constraint#test:4";
+    let (mut ir, native, mut read) = sketch_and_extrude();
+    let other = Geometry::Circle {
+        center: cadmpeg_ir::math::Point2::new(10.0, 15.0),
+        radius: cadmpeg_ir::scalar::Length::new(5.0).unwrap(),
+    };
+    read.sketch_entities.push(SketchEntity::new(
+        entity_id("other"),
+        cadmpeg_ir::design::ids::SketchId::mint(SKETCH).unwrap(),
+        SketchGeometry::try_from(other).unwrap(),
+    ));
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint(REFERENCE).unwrap();
+    let mut reference = read.parameters[0].clone();
+    reference.id = parameter.clone();
+    reference.name = "RD1".into();
+    reference.owner = None;
+    reference.value = Some(crate::design_read::parameters::ParameterValue::Length(
+        cadmpeg_ir::scalar::Length::new(10.0).unwrap(),
+    ));
+    read.parameters.push(reference);
+    let constraint = read
+        .sketch_constraints
+        .iter_mut()
+        .find(|constraint| constraint.id.as_str() == DIAMETER)
+        .unwrap();
+    constraint.driving = Some(false);
+    constraint.definition = Kind::RepeatedDiameter {
+        entities: vec![entity_id("hole"), entity_id("other")],
+        parameter: parameter.clone(),
+    }
+    .try_into()
+    .unwrap();
+    project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+
+    let stated = ir
+        .design
+        .sketch_constraints
+        .iter()
+        .filter(|constraint| constraint.id.as_str().starts_with(DIAMETER))
+        .collect::<Vec<_>>();
+    let [diameter] = stated.as_slice() else {
+        panic!("one relation: {stated:#?}");
+    };
+    let SketchRelation::Native {
+        operands, values, ..
+    } = &diameter.relation
+    else {
+        panic!("a native relation: {diameter:#?}");
+    };
+    assert_eq!(
+        *operands,
+        ["hole", "other"].map(|key| Operand::Entity(entity_id(key)))
+    );
+    assert_eq!(
+        *values,
+        [ScalarDimension::Length(Dimension::Parameter(
+            parameter.clone()
+        ))]
+    );
+    let held = ir
+        .design
+        .parameters
+        .iter()
+        .find(|held| held.id == parameter)
+        .unwrap();
+    assert_eq!(held.definition, ParameterDefinition::Driven);
+}
+
 /// A reference-dimension parameter that no sketch dimension binds is a
 /// `Driven` parameter of its owner with its stored value and display; one
 /// whose owner is no design feature is named in a note.
@@ -591,7 +672,8 @@ fn a_reference_dimension_parameter_no_sketch_dimension_binds_is_driven() {
 #[test]
 fn a_relation_on_the_start_of_a_circle_states_the_circle_and_is_charged() {
     const ON: &str = "sldprt:model:sketch-constraint#test:on";
-    use crate::design_read::relations::{SketchConstraintDefinitionInput as Kind, SketchLocus};
+    use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
     let (mut ir, native, mut read) = sketch_and_extrude();
     add_constraint(
         &mut read,
@@ -902,21 +984,71 @@ fn an_arc_angle_a_coradial_pair_and_a_repeated_diameter_state_their_operands_and
         angle["value"]["value"],
         cadmpeg_core::json!({"kind": "literal", "value": std::f64::consts::FRAC_PI_2})
     );
-    let coradial = relation("coradial");
+    let concentric = relation("coradial");
+    assert_eq!(concentric["kind"], "concentric");
+    assert_eq!(concentric["value"]["a"], operand("hole"));
+    assert_eq!(concentric["value"]["b"], operand("quarter"));
+    let equal = relation("coradial/equal");
+    assert_eq!(equal["kind"], "equal");
     assert_eq!(
-        coradial["value"]["operands"],
+        equal["value"]["members"],
         cadmpeg_core::json!([operand("hole"), operand("quarter")])
     );
     let repeated = relation("4");
+    assert_eq!(repeated["kind"], "radial");
+    assert_eq!(repeated["value"]["of"], entity("hole"));
+    assert_eq!(repeated["value"]["measure"], "diameter");
     assert_eq!(
-        repeated["value"]["operands"],
-        cadmpeg_core::json!([operand("hole"), operand("other")])
-    );
-    assert_eq!(
-        repeated["value"]["values"][0]["value"],
+        repeated["value"]["value"],
         cadmpeg_core::json!({"kind": "parameter", "value": diameter})
     );
+    let equal = relation("4/equal");
+    assert_eq!(equal["kind"], "equal");
+    assert_eq!(
+        equal["value"]["members"],
+        cadmpeg_core::json!([operand("hole"), operand("other")])
+    );
     super::assert_no_design_findings(&ir);
+}
+
+#[test]
+fn a_point_at_an_intersection_lies_on_both_curves() {
+    use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+    use cadmpeg_ir::design::ops::sketch::SketchRelation;
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
+    const ID: &str = "sldprt:model:sketch-constraint#test:cross";
+    let (mut ir, native, mut read) = sketch_and_extrude();
+    add_constraint(
+        &mut read,
+        ID,
+        Kind::AtIntersection {
+            point: SketchLocus::Center(entity_id("hole")),
+            first: entity_id("l0"),
+            second: entity_id("l1"),
+        },
+    );
+    project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+
+    let constraints = &ir.design.sketch_constraints;
+    let operands = |id: &str| {
+        let held = constraints.iter().find(|held| held.id.as_str() == id);
+        match &held.unwrap().relation {
+            SketchRelation::Coincident { a, b } => (a.clone(), b.clone()),
+            other => panic!("a coincidence, not {other:?}"),
+        }
+    };
+    let (point, first) = operands(ID);
+    let (again, second) = operands(&format!("{ID}/coincident/1"));
+    assert_eq!(point, again);
+    assert_eq!(
+        [first, second],
+        ["l0", "l1"].map(|key| Operand::Entity(entity_id(key)))
+    );
 }
 
 /// A helper curve that the design still states is a curve the sketch's

@@ -22,7 +22,7 @@ use super::offset::{
     offset_surface_parameters_with_tolerance_with_index_and_budget,
     refine_offset_surface_parameters_with_index_and_budget, support_parameter_map_with_index,
     support_surface_parameters, surface_parameter_domain_with_index,
-    surface_parameter_periods_with_index, unwrap_periodic_lane,
+    surface_parameter_periods_with_index,
 };
 use super::pcurves::{
     blend_boundary_parameter_from_support_spine_with_index_and_budget,
@@ -43,6 +43,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{analytic_surface_parameters, finite_or_refusal};
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
+    periods::unwrap_lane,
     procedural_curves::ProceduralCurveDefinition,
     procedural_surfaces::ProceduralSurfaceDefinition,
     SolvedSurfaceGeometry, SurfaceGeometry,
@@ -320,54 +321,24 @@ pub(crate) fn linear_knots(parameters: &[f64]) -> Vec<f64> {
     knots
 }
 
-/// The parameter periods of a solved surface or cached procedural surface.
-fn surface_periods(geometry: &SurfaceGeometry) -> [Option<f64>; 2] {
-    match geometry {
-        SurfaceGeometry::Solved(solved)
-        | SurfaceGeometry::Procedural {
-            cache: Some(solved),
-            ..
-        } => super::offset::solved_surface_periods(solved),
-        SurfaceGeometry::Procedural { cache: None, .. } => [None, None],
-    }
-}
-
 /// One support side's inverted UV lane and its parameter periods.
 type SideLane = (Vec<Point2>, [Option<f64>; 2]);
-
-/// Shift each periodic coordinate by whole periods to the representative
-/// nearest the preceding control, so a lane that crosses a seam stays
-/// continuous.
-fn unwrap_periodic_controls(controls: &[Point2], periods: [Option<f64>; 2]) -> Vec<Point2> {
-    let nearest = |value: f64, previous: f64, period: Option<f64>| {
-        period.map_or(value, |period| {
-            value + ((previous - value) / period).round() * period
-        })
-    };
-    let mut out: Vec<Point2> = Vec::new();
-    for control in controls {
-        let next = out.last().map_or(*control, |previous| {
-            Point2::new(
-                nearest(control.u, previous.u, periods[0]),
-                nearest(control.v, previous.v, periods[1]),
-            )
-        });
-        out.push(next);
-    }
-    out
-}
 
 fn linear_pcurve_geometry(
     parameters: &[f64],
     controls: &[Point2],
     periods: [Option<f64>; 2],
 ) -> Result<PcurveGeometry, cadmpeg_core::CodecError> {
-    let mut points = Vec::new();
-    for control in unwrap_periodic_controls(controls, periods) {
-        points.push(FinitePoint2::new(control).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("control_points contains a non-finite point")
-        })?);
-    }
+    let mut controls = controls.to_vec();
+    unwrap_lane(periods, &mut controls);
+    let points = controls
+        .into_iter()
+        .map(|control| {
+            FinitePoint2::new(control).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("control_points contains a non-finite point")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let knots = cadmpeg_ir::geometry::nurbs::KnotVector::new(linear_knots(parameters))?;
     let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
         1,
@@ -1218,7 +1189,10 @@ pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
                 }
             }
             if valid {
-                side_lanes[side] = Some((controls, surface_periods(surface_geometry)));
+                side_lanes[side] = Some((
+                    controls,
+                    surface_parameter_periods_with_index(&model_index, task.surfaces[side]),
+                ));
             }
         }
         for (side, lane) in side_lanes.into_iter().enumerate() {
@@ -3392,10 +3366,8 @@ fn solved_lane_solution(
         certified: all_parameters_certified,
         off_edge_boundaries,
     } = lane;
-    unwrap_periodic_lane(
-        surface_parameter_periods_with_index(model_index, surface_id),
-        &mut uv,
-    );
+    let periods = surface_parameter_periods_with_index(model_index, surface_id);
+    unwrap_lane(periods, &mut uv);
     let mut endpoint_values = [None, None];
     let reproduces_chart = if !support_uv_spans_chart(&uv, points) {
         false
@@ -3457,7 +3429,7 @@ fn solved_lane_solution(
     let Some(fit_tolerance) = admitted_fit_tolerance.filter(|_| reproduces_chart) else {
         return Ok(LaneSolution::Route);
     };
-    let pcurve = linear_pcurve_geometry(parameters, &uv, surface_periods(&surface.geometry))?;
+    let pcurve = linear_pcurve_geometry(parameters, &uv, periods)?;
     let witness = match endpoint_values {
         [Some(first), Some(last)] => Some([first, last]),
         _ if all_parameters_certified => Some(samples.endpoints()),
@@ -4489,9 +4461,7 @@ fn attempt_coupled_lanes(
                 None
             };
             let parameter_range = samples.parameter_range();
-            let periods = model_index
-                .surfaces(surfaces[side].as_str(), cadmpeg_ir::index::StandardIndex)
-                .map_or([None, None], |surface| surface_periods(&surface.geometry));
+            let periods = surface_parameter_periods_with_index(model_index, surfaces[side]);
             let pcurve = linear_pcurve_geometry(parameters, &lanes[side], periods)?;
             if let Some([Some(first), Some(last)]) = endpoint_values {
                 lane_witnesses.push((

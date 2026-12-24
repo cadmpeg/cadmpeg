@@ -284,7 +284,7 @@ fn archive(stream: &Stream, lead: usize) -> Vec<u8> {
         .collect::<Vec<_>>();
     let mut bulk = vec![0; lead];
     bulk.extend_from_slice(&stream.bytes);
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     for (name, bytes) in [

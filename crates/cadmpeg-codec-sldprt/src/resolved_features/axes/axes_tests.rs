@@ -7,9 +7,8 @@ use super::super::{
 };
 use super::{
     bounded_profile_axis_endpoints, common_generated_surface_axis,
-    compact_line_reference_directions, enrich_history_revolution_inputs,
-    profile_roster_construction_axis, profile_roster_origin_axis_endpoints,
-    profile_roster_principal_axis_endpoints,
+    enrich_history_revolution_inputs, profile_roster_construction_axis,
+    profile_roster_origin_axis_endpoints, profile_roster_principal_axis_endpoints,
     revolution_line_reference_inputs as typed_revolution_line_reference_inputs,
     temporary_axis_reference as typed_temporary_axis_reference, AxisSource, PlacedProfile,
 };
@@ -22,7 +21,6 @@ use crate::records::{
     SketchRelationKind,
 };
 use crate::test_support::history::{authored_temporary_axis, bare_lane};
-use crate::test_support::put_f64_fields;
 use crate::test_support::sketch_records::lane_marker;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchId;
@@ -31,15 +29,6 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 use std::collections::{BTreeMap, HashSet};
-
-fn compact_line_reference_directions_test(
-    payload: &[u8],
-    object_start: usize,
-    object_end: usize,
-    excluded_handles: &[usize],
-) -> Vec<cadmpeg_ir::units::UnitVector3> {
-    compact_line_reference_directions(payload, object_start, object_end, excluded_handles)
-}
 
 fn enrich_history_revolution_inputs_test(
     histories: &mut [FeatureHistory],
@@ -103,55 +92,6 @@ fn temporary_axis_reference(
 ) -> Option<(Point3, Vector3)> {
     typed_temporary_axis_reference(payload, object_start, object_end)
         .map(|(origin, direction)| (origin.get(), *direction.as_raw()))
-}
-
-#[test]
-fn compact_line_reference_rejects_conflicting_eight_and_nine_scalar_directions() {
-    const HANDLES: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    let mut payload = vec![0; 112];
-    payload[..8].copy_from_slice(&HANDLES);
-    payload[12..16].copy_from_slice(&7000u32.to_le_bytes());
-    put_f64_fields(
-        &mut payload,
-        0,
-        &[
-            (24, 0.1f64),
-            (32, 0.2),
-            (40, 0.3),
-            (48, 0.4),
-            (56, 0.5),
-            (64, 1.0),
-            (72, 0.0),
-            (80, 0.0),
-            (88, 1.0),
-        ],
-    );
-
-    assert!(compact_line_reference_directions_test(&payload, 0, payload.len(), &[]).is_empty());
-}
-
-#[test]
-fn compact_line_reference_rejects_conflicting_layout_candidates() {
-    let mut payload = vec![0; 136];
-    let handles = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    payload[..8].copy_from_slice(&handles);
-    payload[12..16].copy_from_slice(&7000u32.to_le_bytes());
-    put_f64_fields(
-        &mut payload,
-        0,
-        &[
-            (56, 1.0f64),
-            (64, 0.0),
-            (72, 0.0),
-            (80, 0.0),
-            (88, f64::from_bits(0x3ff0_0000_0000_0001)),
-        ],
-    );
-    payload[96..104].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-    payload[116..118].copy_from_slice(&0x8200u16.to_le_bytes());
-    payload[134..136].copy_from_slice(&[0xff; 2]);
-
-    assert!(compact_line_reference_directions_test(&payload, 0, payload.len(), &[]).is_empty());
 }
 
 const SOURCE: u32 = word(0);
@@ -1650,6 +1590,35 @@ fn unread_line_reference_records_with_different_tails_give_no_axis() {
         .message
         .starts_with("1 revolution(s) hold `moLineRef_w` records"));
     assert!(note.message.ends_with("DI-86): revolution."));
+}
+
+/// Two references to different sketch lines state different axes. The first line is the axis, and
+/// the input tells that another one stands beside it.
+#[test]
+fn the_first_of_several_walked_lines_is_the_axis() {
+    let (histories, lane) = revolution_with_tail_records(&[
+        (300, [0.0, length(9), 0.0], [0.0, 0.0, -1.0]),
+        (420, [0.0, length(9), 0.0], [0.0, 1.0, 0.0]),
+    ]);
+    let line = |at, held| crate::carchive::reader::WalkedLine {
+        at,
+        sketch: 23,
+        slot: 0,
+        held,
+    };
+    let first = [0.01, 0.0, length(9), 0.0, 0.0, 0.0, -1.0];
+    let other = [0.01, 0.0, length(9), 0.0, 0.0, 1.0, 0.0];
+    for (second, several) in [(first, false), (other, true)] {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        exact.insert_lines("lane", vec![line(300, first), line(420, second)]);
+        let lanes = std::slice::from_ref(&lane);
+        let mut revolutions = super::revolution_inputs(&histories, lanes, None);
+        revolutions.add_walked_axes(&histories, lanes, &exact);
+        let input = &revolutions.inputs["revolution"];
+        assert_eq!(input.first_of_several, several);
+        let axis = input.axis.as_ref().expect("the first line");
+        assert_eq!(Vector3::from(axis.direction), Vector3::new(0.0, 0.0, -1.0));
+    }
 }
 
 #[test]

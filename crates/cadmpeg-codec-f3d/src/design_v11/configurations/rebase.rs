@@ -7,9 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::codec::write::value_unwritable;
-use cadmpeg_ir::design::configuration::ParameterOverride;
+use cadmpeg_ir::design::configuration::{FeatureStateOverride, ParameterOverride};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::Expression;
-use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -123,10 +124,7 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
             let inherited = resolved(&chain).parameters;
             let mut values = Values::new(&inherited, &scoped);
             for taken in taken.iter().filter(|taken| stated.contains_key(taken.id)) {
-                let previous = match &scoped[taken.id].definition {
-                    ParameterDefinition::Expression(own) => Some(own),
-                    _ => None,
-                };
+                let previous = scoped[taken.id].definition.expression();
                 let restated = match inherited.get(taken.id) {
                     Some(link) if link.expression.is_some() => {
                         if link.expression.as_ref() == previous {
@@ -204,6 +202,136 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
         parameters: owned,
         losses,
     })
+}
+
+/// `ir` with each feature that the active configuration of its scope
+/// suppresses or defines otherwise than the base taking that state as its
+/// own; `None` where no feature does.
+///
+/// The active configuration's own override of such a state is removed. A
+/// configuration that does not inherit from the active one, and inherits no
+/// override of the state, states the previous one.
+pub(crate) fn rebased_features(ir: &CadIr) -> Option<CadIr> {
+    let design = &ir.design;
+    let mut out = None::<CadIr>;
+    for scope in &design.scopes {
+        let Some(active) = &scope.active_configuration else {
+            continue;
+        };
+        let states = |configuration: Option<&ConfigurationId>| {
+            ir.configured_feature_states(&scope.definition, configuration)
+                .ok()
+        };
+        let (Some(base), Some(now)) = (states(None), states(Some(active))) else {
+            continue;
+        };
+        let mut suppressed = BTreeMap::new();
+        let mut definitions = BTreeMap::new();
+        for feature in &design.features {
+            let (Some(base), Some(now)) = (base.get(&feature.id), now.get(&feature.id)) else {
+                continue;
+            };
+            if let Some(state) = now.suppressed {
+                if state != base.suppressed.unwrap_or(false) {
+                    suppressed.insert(&feature.id, state);
+                }
+            }
+            if let Some(definition) = &now.definition {
+                if definition != base.definition.as_ref().unwrap_or(&feature.definition) {
+                    definitions.insert(&feature.id, (definition, &feature.definition));
+                }
+            }
+        }
+        if suppressed.is_empty() && definitions.is_empty() {
+            continue;
+        }
+        let records = design
+            .configurations
+            .iter()
+            .map(|configuration| (&configuration.id, configuration))
+            .collect::<BTreeMap<_, _>>();
+        let out = out.get_or_insert_with(|| ir.clone());
+        for (record, target) in design
+            .configurations
+            .iter()
+            .zip(&mut out.design.configurations)
+            .filter(|(record, _)| record.scope == scope.definition)
+        {
+            let overrides = &mut target.overrides.features;
+            if &record.id == active {
+                for id in suppressed.keys() {
+                    if let Some(over) = overrides.get_mut(*id) {
+                        over.suppressed = None;
+                    }
+                }
+                for id in definitions.keys() {
+                    if let Some(over) = overrides.get_mut(*id) {
+                        over.definition = None;
+                    }
+                }
+                overrides.retain(|_, over| over.suppressed.is_some() || over.definition.is_some());
+                continue;
+            }
+            let chain = chain(record, &records);
+            if chain.iter().any(|link| &link.id == active) {
+                continue;
+            }
+            let inherited = resolved(&chain).features;
+            let previous = states(Some(&record.id)).unwrap_or_default();
+            let mut state = |id: &FeatureId, over: FeatureStateOverride| {
+                let held = overrides.entry(id.clone()).or_insert(FeatureStateOverride {
+                    suppressed: None,
+                    definition: None,
+                });
+                held.suppressed = held.suppressed.or(over.suppressed);
+                if held.definition.is_none() {
+                    held.definition = over.definition;
+                }
+            };
+            for id in suppressed.keys() {
+                if inherited
+                    .get(*id)
+                    .is_none_or(|over| over.suppressed.is_none())
+                {
+                    state(
+                        id,
+                        FeatureStateOverride {
+                            suppressed: Some(
+                                previous
+                                    .get(*id)
+                                    .and_then(|state| state.suppressed)
+                                    .unwrap_or(false),
+                            ),
+                            definition: None,
+                        },
+                    );
+                }
+            }
+            for (id, (_, own)) in &definitions {
+                if inherited
+                    .get(*id)
+                    .is_none_or(|over| over.definition.is_none())
+                {
+                    state(
+                        id,
+                        FeatureStateOverride {
+                            suppressed: None,
+                            definition: Some((*own).clone()),
+                        },
+                    );
+                }
+            }
+        }
+        for feature in &mut out.design.features {
+            if let Some(state) = suppressed.get(&feature.id) {
+                feature.suppressed = Some(Dimension::Literal(*state));
+            }
+            if let Some((definition, _)) = definitions.get(&feature.id) {
+                feature.definition = (*definition).clone();
+            }
+        }
+    }
+    out
 }
 
 /// The parameters of `scoped` whose expression or value in the
@@ -313,4 +441,107 @@ fn taken<'a>(
         });
     }
     taken
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride, Overrides};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ids::ConfigurationId;
+    use cadmpeg_ir::CadIr;
+    use cadmpeg_test_support::design::{cube_with_extrusion, feature, feature_id};
+
+    use super::rebased_features;
+
+    fn push(
+        ir: &mut CadIr,
+        key: &str,
+        parent: Option<&str>,
+        suppressed: Option<bool>,
+    ) -> ConfigurationId {
+        let id = |key: &str| {
+            ConfigurationId::mint(format!("synthetic:test:configuration#{key}")).expect("id")
+        };
+        let mut overrides = Overrides::default();
+        if suppressed.is_some() {
+            overrides.features.insert(
+                feature_id("Boss"),
+                FeatureStateOverride {
+                    suppressed,
+                    definition: None,
+                },
+            );
+        }
+        ir.design.configurations.push(DesignConfiguration {
+            unstated: None,
+            id: id(key),
+            scope: ir.design.scopes[0].definition.clone(),
+            name: None,
+            position: None,
+            parent: parent.map(id),
+            comment: None,
+            overrides,
+            active_arrangements: BTreeSet::new(),
+            materials: Vec::new(),
+            native_ref: None,
+        });
+        id(key)
+    }
+
+    #[test]
+    fn a_suppression_of_the_active_configuration_becomes_the_base() {
+        let mut ir = cube_with_extrusion();
+        let active = push(&mut ir, "active", None, Some(true));
+        for (key, parent, suppressed) in [
+            ("child", Some("active"), None),
+            ("plain", None, None),
+            ("stated", None, Some(true)),
+        ] {
+            push(&mut ir, key, parent, suppressed);
+        }
+        let scope = ir.design.scopes[0].definition.clone();
+        assert!(rebased_features(&ir).is_none());
+        ir.design.scopes[0].active_configuration = Some(active);
+
+        let mut out = rebased_features(&ir).expect("rebased");
+        for configuration in &ir.design.configurations {
+            let state = |ir: &CadIr| {
+                ir.configured_feature_states(&scope, &configuration.id)
+                    .expect("states")[&feature_id("Boss")]
+                    .suppressed
+                    .unwrap_or(false)
+            };
+            assert_eq!(state(&out), state(&ir), "{}", configuration.id);
+        }
+        assert!(out.design.configurations[0].overrides.features.is_empty());
+        assert_eq!(
+            feature(&mut out, "Boss").suppressed,
+            Some(Dimension::Literal(true))
+        );
+        assert!(rebased_features(&out).is_none());
+    }
+
+    #[test]
+    fn a_definition_of_the_active_configuration_becomes_the_base() {
+        let mut ir = cube_with_extrusion();
+        let previous = feature(&mut ir, "Boss").definition.clone();
+        let sketch = feature(&mut ir, "Rectangle").definition.clone();
+        let active = push(&mut ir, "active", None, Some(false));
+        ir.design.configurations[0]
+            .overrides
+            .features
+            .get_mut(&feature_id("Boss"))
+            .expect("override")
+            .definition = Some(sketch.clone());
+        push(&mut ir, "plain", None, None);
+        ir.design.scopes[0].active_configuration = Some(active);
+
+        let mut out = rebased_features(&ir).expect("rebased");
+        assert_eq!(feature(&mut out, "Boss").definition, sketch);
+        let other = &out.design.configurations[1].overrides.features[&feature_id("Boss")];
+        assert_eq!(other.definition.as_ref(), Some(&previous));
+        assert_eq!(other.suppressed, None);
+    }
 }

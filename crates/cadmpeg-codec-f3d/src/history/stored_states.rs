@@ -36,8 +36,9 @@ use cadmpeg_asm::brep::AsmBrep;
 use crate::brep::Brep;
 use crate::geometry_admission::{self, Note};
 use crate::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_asm::history::content::changes_attributes_only;
+use cadmpeg_asm::history::content::{changes_attributes_only, payload};
 use cadmpeg_asm::history::{DeltaStateView, EntityChange, EntityVersionWalker, SlotVersions};
+use cadmpeg_asm::sab::Record;
 
 use self::step::{HeadState, Refusals, WantRead};
 
@@ -213,6 +214,47 @@ pub(crate) fn same_geometry_since(
     blob: &Blob<'_>,
     state: i64,
 ) -> Result<bool, CodecError> {
+    compared_since(ctx, blob, state, false, |before, after| {
+        before.1.is_some() == before.0.is_some()
+            && after.1.is_some() == after.0.is_some()
+            && changes_attributes_only(before.1, after.1)
+    })
+}
+
+/// Whether each state of the history of `blob` after its state `state` holds
+/// the records of that state: each entity slot that a later state changes
+/// holds a record of the same name and the same fields in all of them, the
+/// pointer to the attribute chain and the attribute records included. `false`
+/// also where [`compared_since`] compares nothing.
+pub(crate) fn same_records_since(
+    ctx: &DecodeContext<'_>,
+    blob: &Blob<'_>,
+    state: i64,
+) -> Result<bool, CodecError> {
+    compared_since(ctx, blob, state, true, |before, after| {
+        matches!(
+            (before.1, after.1),
+            (Some(before), Some(after))
+                if before.name == after.name && payload(before) == payload(after)
+        )
+    })
+}
+
+/// The revision of a slot at one state, if any, and its archived record.
+type Held<'r> = (Option<i64>, Option<&'r Record>);
+
+/// Whether `same` holds for each entity slot that a state after `state`
+/// changes, between the state `state` and the head, and with `each` also
+/// between each state after `state` and the head. `false` where the history or
+/// its record archive does not decode, where it stores no state `state`, or
+/// where one of the later states changes a slot twice.
+fn compared_since(
+    ctx: &DecodeContext<'_>,
+    blob: &Blob<'_>,
+    state: i64,
+    each: bool,
+    same: impl Fn(Held<'_>, Held<'_>) -> bool,
+) -> Result<bool, CodecError> {
     let unbound = task(ctx, "the history and its record archive", |ctx| {
         Ok(super::decode_unbound(
             ctx,
@@ -230,19 +272,29 @@ pub(crate) fn same_geometry_since(
     let archive = &cached.archive;
     let mut walker = EntityVersionWalker::new(&states, cached.active_count, &cached.archived_ids);
     let mut head = FastMap::<i64, Option<i64>>::default();
+    // The slots that the state visited last changes. With `each`, every other
+    // slot of `head` was compared at its present revision.
+    let mut changed = FastSet::default();
     while let Some(index) = walker.next_step() {
         let versions = walker.versions();
-        if states[index].state_id == state {
-            let record = |revision: Option<i64>| revision.and_then(|found| archive.get(found));
-            return Ok(head.iter().all(|(slot, head)| {
-                let (before, after) = (versions.get(*slot), *head);
-                let (left, right) = (record(before), record(after));
-                left.is_some() == before.is_some()
-                    && right.is_some() == after.is_some()
-                    && changes_attributes_only(left, right)
-            }));
+        let reached = states[index].state_id == state;
+        if reached || each {
+            let held =
+                |revision: Option<i64>| (revision, revision.and_then(|found| archive.get(found)));
+            let kept = |slot: &i64| {
+                let head = head.get(slot).copied().flatten();
+                same(held(versions.get(*slot)), held(head))
+            };
+            let equal = if each {
+                changed.iter().all(kept)
+            } else {
+                head.keys().all(kept)
+            };
+            if reached || !equal {
+                return Ok(equal);
+            }
         }
-        let mut changed = FastSet::default();
+        changed.clear();
         for change in &states[index].changes {
             if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
                 if !changed.insert(slot) {
@@ -294,8 +346,14 @@ pub(crate) struct Read {
     /// selects.
     pub(crate) head_consumed: BTreeMap<u64, BodyId>,
     /// The bodies of the head that are not current, that no consumed key
-    /// selects, and that are no sketch region.
+    /// selects, and that are no sketch region and no working body.
     pub(crate) head_unnamed: BTreeSet<BodyId>,
+    /// The working bodies of the head that store a key in no earlier state.
+    /// No state keeps them.
+    pub(crate) head_working: BTreeSet<BodyId>,
+    /// The working bodies of the head that store a key in an earlier state.
+    /// No state keeps them.
+    pub(crate) head_key_lost: BTreeSet<BodyId>,
     /// Why the want of the head state that keeps no consumed body is not
     /// read, where it is wanted.
     pub(crate) head_unread: Option<String>,
@@ -513,13 +571,15 @@ pub(crate) struct HeadBodies<'a> {
     /// The body-map keys whose consumed bodies the head holds.
     pub(crate) keys: &'a BTreeSet<u64>,
     /// The states keep the bodies of the head that are not current, that no
-    /// key selects, and that are no sketch region.
+    /// key selects, and that are no sketch region and no working body.
     pub(crate) unnamed: bool,
     /// The keys of `keys` whose consumed bodies no timeline item consumes,
     /// which the states keep.
     pub(crate) unconsumed: &'a BTreeSet<u64>,
     /// The keys are zero-based body ordinals of the head's blob.
     pub(crate) ordinal_keys: bool,
+    /// A null body key marks no working body.
+    pub(crate) null_keys: bool,
 }
 
 impl HeadBodies<'_> {
@@ -747,7 +807,7 @@ impl StateReader {
                 sink.revisions(state_id, Revisions::from_slot_versions(versions));
             }
             if head.is_none() {
-                head = Some(decoder.read_head(ctx, sink, (state_id, versions), held)?);
+                head = Some(decoder.read_head(ctx, sink, &states, (state_id, versions), held)?);
                 decoder.carriers.clear();
             }
             let Some(Ok(head)) = &head else {
@@ -863,7 +923,7 @@ impl StateReader {
             let state_id = states[index].state_id;
             revisions.insert(state_id);
             sink.revisions(state_id, Revisions::from_slot_versions(versions));
-            let read = head_decoder.read_head(ctx, sink, (state_id, versions), held)?;
+            let read = head_decoder.read_head(ctx, sink, states, (state_id, versions), held)?;
             if let Ok(head) = &read {
                 for read in head.wants(wanted, state_id) {
                     let at = (versions, &ambiguous);
@@ -1523,8 +1583,23 @@ struct Head {
     /// Its body of each consumed body-map key that selects one.
     consumed: BTreeMap<u64, BodyId>,
     /// Its bodies that are not current, that no consumed key selects, and
-    /// that are no sketch region.
+    /// that are no sketch region and no working body.
     unnamed: BTreeSet<BodyId>,
+    /// Its working bodies that are not current, that no consumed key
+    /// selects, and that are no sketch region, each with its slot.
+    working: BTreeMap<BodyId, i64>,
+}
+
+/// The bodies of `body_keys` that store a null key where another body stores
+/// a key (f3d.md, "States of a document"), each with its slot.
+fn working_bodies(
+    body_keys: &[cadmpeg_asm::brep::records::BodyNativeKey],
+) -> impl Iterator<Item = (&BodyId, i64)> {
+    let keyed = body_keys.iter().any(|body| body.asm_body_key.is_some());
+    body_keys
+        .iter()
+        .filter(move |body| keyed && body.asm_body_key.is_none())
+        .map(|body| (&body.body, i64::from(body.record_index)))
 }
 
 /// What decodes the record table of one state of a history.
@@ -1602,13 +1677,21 @@ impl StateDecoder<'_> {
             Err(reason) => return Ok(Err(reason)),
         }
         let selected = keyed.values().collect::<BTreeSet<_>>();
-        let unnamed = bodies
+        let mut working = BTreeMap::new();
+        let mut unnamed = bodies
             .iter()
             .filter(|body| {
                 !(current.contains(*body) || selected.contains(body) || regions.contains(*body))
             })
             .cloned()
-            .collect();
+            .collect::<BTreeSet<_>>();
+        if !held.null_keys {
+            for (body, slot) in working_bodies(&asm.body_native_keys) {
+                if let Some(body) = unnamed.take(&self.qualified(body)?) {
+                    working.insert(body, slot);
+                }
+            }
+        }
         let kept = current
             .iter()
             .filter_map(|body| graph.get(body).cloned())
@@ -1621,6 +1704,7 @@ impl StateDecoder<'_> {
                         bodies,
                         consumed: keyed,
                         unnamed,
+                        working,
                     },
                     records,
                 )

@@ -754,10 +754,15 @@ fn circular_arc_loop_uses_analytic_containment_and_distance() {
         radius: positive_radius(0.5),
     };
 
-    assert!(boundary.contains_point(Point2::new(-1.0, 0.0)));
-    assert!(!boundary.contains_point(Point2::new(1.0, 0.0)));
-    assert!(!boundary.contains_point(Point2::new(-1.0, -2.0)));
-    assert!(!boundary.contains_point(Point2::new(-1.0, 2.0)));
+    for (point, inside) in [
+        ((-1.0, 0.0), true),
+        ((1.0, 0.0), false),
+        ((-1.0, -2.0), false),
+        ((-1.0, 2.0), false),
+    ] {
+        let held = boundary.contains_point(Point2::new(point.0, point.1));
+        assert_eq!(held, Some(inside), "{point:?}");
+    }
     assert!(boundary.strictly_contains(&hole));
 }
 
@@ -831,9 +836,9 @@ fn arc_loop_containment_rejects_crossing_and_touching_segments() {
 #[test]
 fn historical_edge_positions_require_a_complete_state_chain() {
     let mut topology = crate::history_records::AsmHistoricalTopology {
-        edges: vec![7],
-        vertices: vec![8, 9],
-        points: vec![18, 19],
+        edges: vec![7].into(),
+        vertices: vec![8, 9].into(),
+        points: vec![18, 19].into(),
         edge_vertices: vec![crate::history_records::AsmHistoricalEdge {
             edge: 7,
             start_vertex: 8,
@@ -1424,6 +1429,7 @@ mod arrangement_routes;
 mod branched_profiles;
 mod certified_boundaries;
 mod circular_regions;
+mod elliptical_profiles;
 mod exact_arc_containment;
 mod predicates;
 mod profile_work;

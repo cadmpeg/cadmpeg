@@ -85,7 +85,11 @@ fn payload(kind: u32, declared: bool, with_word: bool) -> Vec<u8> {
 }
 
 fn condition_of(payload: &[u8]) -> Option<StartCondition> {
-    object_condition(payload, 0..payload.len(), &start_tokens(payload, &[]))
+    object_condition(&object_starts(
+        payload,
+        0..payload.len(),
+        &start_tokens(payload, &[]),
+    ))
 }
 
 /// The history properties the enrichment gives the extrusion in `payload`.

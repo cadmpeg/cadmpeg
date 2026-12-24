@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::design::sketch_curve::SketchLocus;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::graph::{closing_edges, cycles, dependency_order};
 use cadmpeg_core::text::NonBlankString;
@@ -14,6 +13,7 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::design::{
     ids::SpreadsheetId,
@@ -78,6 +78,7 @@ mod dressup;
 mod extrude;
 mod feature;
 mod first_feature;
+mod flag_parameters;
 mod helical_sweep;
 mod hole;
 pub(crate) use hole::freecad_program_version;
@@ -91,6 +92,7 @@ mod pattern;
 mod pipe;
 mod primitive;
 pub(crate) mod primitive_placement;
+mod refold;
 pub(crate) mod resolve;
 mod revolve;
 mod shape_copy;
@@ -284,7 +286,7 @@ pub(crate) fn transfer(
         &in_cycle,
         &attachment_owners,
     );
-    let starts_body = first_feature::starting_members(objects, &properties_by_owner);
+    let starts_body = first_feature::starting_members(ctx, objects, &properties_by_owner)?;
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -463,6 +465,7 @@ pub(crate) fn transfer(
     );
     append_property_expression_parameters(&mut reads, objects, &properties_by_owner, &names)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
+    flag_parameters::append(ctx, &mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
         sheets,
@@ -1303,8 +1306,13 @@ fn append_operation_parameters(
         "Occurrences",
         "Occurrences2",
         "Factor",
+        "Pitch",
+        "Turns",
+        "Growth",
+        "Rotations",
     ];
     let owner = feature_id(object)?;
+    let helix = helix_values(ctx, object, properties)?;
     let class_names = sheet_metal::parameter_names(properties);
     let mut known = reads[reads_start..]
         .iter()
@@ -1353,6 +1361,14 @@ fn append_operation_parameters(
                 | "X2max"
                 | "Z2max"
         ) && !is_primitive(&object.type_name)
+            && !helix.contains(&property.name.as_str())
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Pitch" | "Turns" | "Growth" | "Rotations"
+        ) && !helix.contains(&property.name.as_str())
         {
             continue;
         }
@@ -1388,8 +1404,9 @@ fn append_operation_parameters(
                 .and_then(Result::ok)
                 .map(StoredValue::Integer);
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
-            || (property.name == sheet_metal::NEUTRAL_FACTOR
-                && class_names.contains(&sheet_metal::NEUTRAL_FACTOR))
+            || (sheet_metal::is_neutral_factor(&property.name)
+                && class_names.contains(&property.name.as_str()))
+            || matches!(property.name.as_str(), "Turns" | "Rotations")
         {
             parameter.value = Some(StoredValue::Real(value));
         }
@@ -1432,6 +1449,34 @@ fn append_operation_parameters(
         }
     }
     Ok(())
+}
+
+/// The properties of the helix `object` that are parameters beside its radius
+/// and its angle: the values its law states, which `Mode` selects, and each
+/// other value of the law that an expression binds. `FreeCAD` computes the
+/// other values, so a literal of one is no input. Empty for another object.
+fn helix_values(
+    ctx: &DecodeContext<'_>,
+    object: &ObjectRecord,
+    properties: &[&PropertyRecord],
+) -> Result<Vec<&'static str>, CodecError> {
+    match object.type_name.as_str() {
+        "Part::Helix" => return Ok(vec!["Pitch", "Height"]),
+        "Part::Spiral" => return Ok(vec!["Growth", "Rotations"]),
+        kind if is_helical_sweep(kind) => {}
+        _ => return Ok(Vec::new()),
+    }
+    let driven: &[&'static str] = match enumeration_selector(ctx, properties, "Mode", 0)? {
+        Some(0) => &["Pitch", "Height"],
+        Some(1) => &["Pitch", "Turns"],
+        Some(2) => &["Height", "Turns"],
+        Some(3) => &["Height", "Turns", "Growth"],
+        _ => &[],
+    };
+    Ok(["Pitch", "Height", "Turns", "Growth"]
+        .into_iter()
+        .filter(|name| driven.contains(name) || expression_binding(properties, name).is_some())
+        .collect())
 }
 
 /// The expression of scalar property `property` with stored value `value`:
@@ -2158,7 +2203,7 @@ fn mirrors(loci: &[SketchLocus], entities: &EntityIndex<'_>) -> bool {
     let [_, _, third] = loci else {
         return false;
     };
-    let Some(entity) = entities.by_id.get(locus_entity(third)) else {
+    let Some(entity) = entities.by_id.get(third.entity()) else {
         return false;
     };
     match third {
@@ -2208,12 +2253,10 @@ fn read_alignment(
     resolved: &[SketchLocus],
     entities: &EntityIndex<'_>,
 ) -> Option<StoredAlignment> {
-    let helper = locus_entity(resolved.first()?).clone();
-    let parent = locus_entity(resolved.get(1)?).clone();
-    let turned = entities
-        .by_id
-        .get(&parent)
-        .is_some_and(|entity| entity.geometry.is_turned_ellipse());
+    let helper = resolved.first()?.entity().clone();
+    let parent = resolved.get(1)?.entity().clone();
+    let curve = &entities.by_id.get(&parent)?.geometry;
+    let turned = curve.is_turned_ellipse();
     let kind = match int_attr(node, "InternalAlignmentType")? {
         1 if turned => 2,
         2 if turned => 1,
@@ -2236,7 +2279,7 @@ fn read_alignment(
             (
                 "BSplineControlPoint",
                 Some(index),
-                DefiningRole::Pole(index),
+                DefiningRole::Pole(curve.pole_index(index)?),
             )
         }
         10 => {
@@ -2244,7 +2287,11 @@ fn read_alignment(
                 .attribute("InternalAlignmentIndex")?
                 .parse::<u32>()
                 .ok()?;
-            ("BSplineKnotPoint", Some(index), DefiningRole::Knot(index))
+            (
+                "BSplineKnotPoint",
+                Some(index),
+                DefiningRole::Knot(curve.knot_index(index)?),
+            )
         }
         11 => (
             "ParabolaFocalAxis",
@@ -2826,6 +2873,7 @@ fn parse_constraints(
                         .filter(|name| first_named.get(name) == Some(&index))
                         .and_then(|name| binding(&format!(".Constraints.{name}")));
                     let expression = match (indexed, named) {
+                        (Some(indexed), Some((_, named))) if indexed.1 == named => Some(indexed),
                         (Some(_), Some(_)) => {
                             losses.push(
                                 crate::loss::FreecadLossCode::SketchConstraintBindingConflict.note(
@@ -2956,7 +3004,7 @@ fn parse_constraints(
 /// The locus a stored operand names, where the entity it names is in `entities`.
 fn operand_locus(target: &OperandTarget, entities: &EntityIndex<'_>) -> Option<SketchLocus> {
     match target {
-        OperandTarget::Locus(locus) => Some(copy_constraint_locus(locus)),
+        OperandTarget::Locus(locus) => Some(locus.clone()),
         OperandTarget::Frame(principal) => {
             let suffix = match principal {
                 PrincipalEntity::XAxis => ":reference-horizontal-axis",
@@ -3392,25 +3440,6 @@ fn resolve_operand(
         return Ok(None);
     };
     Ok(entity.geometry.locus(entity.id.clone(), position))
-}
-
-fn locus_entity(locus: &SketchLocus) -> &SketchEntityId {
-    match locus {
-        SketchLocus::Entity(entity)
-        | SketchLocus::Start(entity)
-        | SketchLocus::End(entity)
-        | SketchLocus::Center(entity) => entity,
-    }
-}
-
-fn copy_constraint_locus(locus: &SketchLocus) -> SketchLocus {
-    let entity = locus_entity(locus).clone();
-    match locus {
-        SketchLocus::Entity(_) => SketchLocus::Entity(entity),
-        SketchLocus::Start(_) => SketchLocus::Start(entity),
-        SketchLocus::End(_) => SketchLocus::End(entity),
-        SketchLocus::Center(_) => SketchLocus::Center(entity),
-    }
 }
 
 fn constraint_kind(kind: i64) -> &'static str {
@@ -4808,7 +4837,7 @@ pub(crate) fn hide_intermediate_bodies(
     ir: &mut cadmpeg_ir::CadIr,
     intermediate: &[IntermediatePayload<'_>],
 ) {
-    let hidden = crate::gui::select_shape_bodies(
+    let hidden = crate::gui::shape_index::select_shape_bodies(
         ir,
         intermediate
             .iter()

@@ -1377,6 +1377,8 @@ fn validation_accepts_grouped_and_direct_extrude_profiles() {
     let profile = DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index: 20,
             byte_offset: 200,
@@ -1787,6 +1789,7 @@ mod rigid_alignment;
 mod work_plane;
 
 mod loft_lists;
+mod past_subentity_tags;
 mod sketch_point_frames;
 mod two_clause_edge_recipe;
 mod unclosed_operand_group;

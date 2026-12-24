@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Index historical loop incidence and point carriers without changing ambiguity gates.
+use super::topology_rows::unique_rows;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use std::collections::HashMap;
 
@@ -13,17 +14,9 @@ pub(super) struct LoopIndex<'a> {
     pub(super) positions: FastMap<i64, Option<cadmpeg_ir::math::Point3>>,
 }
 
-fn unique_rows<K: Eq + std::hash::Hash, V>(
-    rows: impl IntoIterator<Item = (K, V)>,
-) -> FastMap<K, Option<V>> {
-    let mut table = FastMap::default();
-    cadmpeg_core::decode::extend_unique(&mut table, rows);
-    table
-}
-
 impl<'a> LoopIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let relations = |rows: &'a [AsmHistoricalRelation]| {
+        let relations = |rows: &'a crate::history_records::SharedVec<AsmHistoricalRelation>| {
             unique_rows(
                 rows.iter()
                     .map(|row| (row.owner_ref, row.member_refs.as_slice())),

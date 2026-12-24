@@ -61,7 +61,7 @@ fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
             (LOCATOR, "", 5, "Fusion", &[700]),
             (PATH, "", 1, "Fusion", &[701]),
             (OTHER, "", 0, "Fusion", &[702]),
-            (OTHER, "", 0, "Fusion", &[703]),
+            (LOCATOR, "", 5, "Fusion", &[703]),
             (TIMELINE, TIMELINE_BASE, 2, "Fusion", &[35]),
             (OPERATION_BASE, "", base, "Fusion", &[]),
         ],
@@ -79,7 +79,7 @@ fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
     );
     let mut source = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();
@@ -116,7 +116,7 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
                 bulk.splice(prefix::ZERO_WORD..prefix::ZERO_WORD, [0; 4]);
             },
             true,
-            Some(&assumed),
+            None,
         ),
         // Without its reference count, the record has no scope.
         (

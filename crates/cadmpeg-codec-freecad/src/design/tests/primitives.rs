@@ -426,18 +426,22 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
                 assert!(
                     matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
                 );
-                assert_eq!(
-                    crate::test_support::non_component_losses(result.report()).len(),
-                    2
+                crate::test_support::assert_native_feature_losses(
+                    &result,
+                    &["Fillet", "Chamfer"],
+                    "feature.native-kind-retained",
+                    false,
                 );
             } else {
                 assert_fillet(definition(&result, "Fillet"), true);
                 assert!(
                     matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
                 );
-                assert_eq!(
-                    crate::test_support::non_component_losses(result.report()).len(),
-                    1
+                crate::test_support::assert_native_feature_losses(
+                    &result,
+                    &["Chamfer"],
+                    "feature.native-kind-retained",
+                    false,
                 );
             }
             assert_valid_document(result.ir());
@@ -1283,9 +1287,18 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
     let CurveDefinition::Helix(helix) = &curve.definition else {
         panic!("unexpected branch")
     };
-    assert!(
-        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchHeight { pitch: Some(Dimension::Literal(pitch)), height: Some(Dimension::Literal(height)) }), taper: Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Parameter(_))) } if pitch.get() == 4.0 && height.get() == 20.0)
-    );
+    assert!(matches!(
+        &helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::PitchHeight {
+                pitch: Some(Dimension::Parameter(_)),
+                height: Some(Dimension::Parameter(_))
+            }),
+            taper: Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(
+                Dimension::Parameter(_)
+            ))
+        }
+    ));
     assert!(matches!(
         &helix.start,
         Some(cadmpeg_ir::design::ops::swept::HelixStart::Radius {
@@ -1295,9 +1308,15 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
             ..
         })
     ));
-    assert!(
-        matches!(&spiral.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }) } if pitch.get() == 2.0 && turns.get() == 3.5)
-    );
+    assert!(matches!(
+        &spiral.shape,
+        HelixShape::Spiral {
+            law: Some(SpiralLaw::PitchTurns {
+                pitch: Some(Dimension::Parameter(_)),
+                turns: Some(Dimension::Parameter(_))
+            })
+        }
+    ));
     assert!(matches!(
         &spiral.start,
         Some(cadmpeg_ir::design::ops::swept::HelixStart::Radius {
@@ -1310,7 +1329,11 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
     for (owner, name, expected) in [
         ("Helix", "Angle", 12_f64.to_radians()),
         ("Helix", "Radius", 3.0),
+        ("Helix", "Pitch", 4.0),
+        ("Helix", "Height", 20.0),
         ("Spiral", "Radius", 5.0),
+        ("Spiral", "Growth", 2.0),
+        ("Spiral", "Rotations", 3.5),
     ] {
         assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_SCALAR_ROUND_TRIP)), "{owner}.{name}");
     }
@@ -1452,14 +1475,22 @@ fn transfers_complete_additive_and_outside_subtractive_helices() {
             ..
         })
     ));
+    let stored = |id: &cadmpeg_ir::design::ids::ParameterId| {
+        let parameters = &result.ir().design.parameters;
+        let parameter = parameters.iter().find(|p| p.id == *id).unwrap();
+        match parameter.value {
+            Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => value.get(),
+            _ => panic!("{parameter:?}"),
+        }
+    };
     assert!(
-        matches!(&spring.helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }), .. } if pitch.get() == 4.0 && turns.get() == 2.5)
+        matches!(&spring.helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), turns: Some(Dimension::Parameter(turns)) }), .. } if stored(pitch) == 4.0 && stored(turns) == 2.5)
     );
     assert!(
         matches!(spring.source_settings.get("fcstd:Tolerance"), Some(NativeOption::Real(Dimension::Literal(value))) if value.get() == 0.25)
     );
     assert!(
-        matches!(&cut.helix.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }) } if pitch.get() == 2.0 && turns.get() == 3.0)
+        matches!(&cut.helix.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), turns: Some(Dimension::Parameter(turns)) }) } if stored(pitch) == 2.0 && stored(turns) == 3.0)
     );
     assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }

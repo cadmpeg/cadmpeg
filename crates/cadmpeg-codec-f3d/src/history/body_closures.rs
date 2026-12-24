@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body intersection, touching, and closure walks.
 
-use super::topology_rows::{KeyedRows, ShellRanks};
+use super::topology_rows::ShellRanks;
 use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::keyed_rows::KeyedRows;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalRelation, AsmHistoricalRowDelta,
@@ -173,7 +174,11 @@ impl<'t> BodyClosures<'t> {
     /// Visit every entity of the topological closure of each of `bodies`,
     /// one body after another. `None` when the closure reads a relation or
     /// carrier the topology lacks.
-    pub(super) fn walk(&mut self, bodies: &[i64], mut reach: impl FnMut(i64, i64)) -> Option<()> {
+    pub(super) fn walk(
+        &mut self,
+        bodies: &crate::history_records::PagedSlots,
+        mut reach: impl FnMut(i64, i64),
+    ) -> Option<()> {
         let Self {
             body_regions,
             region_shells,
@@ -340,6 +345,61 @@ fn apply_optional_carrier_delta(
     }
 }
 
+/// The body closures of the state that a walk along a chain visited last.
+#[derive(Default)]
+pub(super) struct WalkedClosures(Option<(usize, EntityBodyCache)>);
+
+impl WalkedClosures {
+    /// Moves the closures over the transition from the state `previous` to the
+    /// state `index`, or forgets them when they are of another state.
+    /// `topology` is that of `index`.
+    pub(super) fn pass(
+        &mut self,
+        previous: Option<usize>,
+        index: usize,
+        transition: &AsmHistoricalTransition,
+        topology: &AsmHistoricalTopology,
+    ) {
+        self.0 = self
+            .0
+            .take()
+            .filter(|(at, _)| Some(*at) == previous)
+            .map(|(_, mut closures)| {
+                closures.advance(transition, topology);
+                (index, closures)
+            });
+    }
+
+    /// The closures of the state `index`, when the walk holds them.
+    pub(super) fn held(&self, index: usize) -> Option<&EntityBodyCache> {
+        self.0
+            .as_ref()
+            .filter(|(at, _)| *at == index)
+            .map(|(_, closures)| closures)
+    }
+
+    /// Holds the closures of the state `index`, whose topology is `topology`.
+    pub(super) fn hold(&mut self, index: usize, topology: &AsmHistoricalTopology) {
+        if self.held(index).is_none() {
+            self.0 = Some((index, EntityBodyCache::from_topology(topology)));
+        }
+    }
+
+    /// For each of `queries`, the bodies that hold one of its entities in the
+    /// state `index`, whose topology is `topology`.
+    pub(super) fn bodies_touching(
+        &mut self,
+        index: usize,
+        topology: &AsmHistoricalTopology,
+        queries: &[&[i64]],
+    ) -> Option<Vec<Vec<i64>>> {
+        self.hold(index, topology);
+        self.held(index)
+            .and_then(|closures| closures.bodies_touching(queries))
+            .or_else(|| bodies_touching(topology, queries))
+    }
+}
+
 /// Incremental reverse-parent cache of topological entity-to-body ownership
 /// across contiguous delta transitions.
 pub(super) struct EntityBodyCache {
@@ -411,7 +471,7 @@ impl EntityBodyCache {
         if !complete {
             return cache;
         }
-        let seed_rel = |rows: &[AsmHistoricalRelation],
+        let seed_rel = |rows: &crate::history_records::SharedVec<AsmHistoricalRelation>,
                         fw: &mut FastMap<i64, Vec<i64>>,
                         rev: &mut FastMap<i64, Vec<i64>>| {
             fw.reserve(rows.len());
@@ -912,18 +972,18 @@ mod tests {
     #[test]
     fn entity_body_cache_matches_bodies_touching_across_transitions_and_incomplete_fallback() {
         let mut t0 = AsmHistoricalTopology {
-            bodies: vec![101],
-            regions: vec![102],
-            shells: vec![103],
-            faces: vec![104],
-            loops: vec![105],
-            coedges: vec![106],
-            edges: vec![107],
-            vertices: vec![108],
-            surfaces: vec![109],
-            points: vec![110],
-            curves: vec![700],
-            pcurves: vec![800],
+            bodies: vec![101].into(),
+            regions: vec![102].into(),
+            shells: vec![103].into(),
+            faces: vec![104].into(),
+            loops: vec![105].into(),
+            coedges: vec![106].into(),
+            edges: vec![107].into(),
+            vertices: vec![108].into(),
+            surfaces: vec![109].into(),
+            points: vec![110].into(),
+            curves: vec![700].into(),
+            pcurves: vec![800].into(),
             body_regions: vec![AsmHistoricalRelation {
                 owner_ref: 101,
                 member_refs: vec![102],

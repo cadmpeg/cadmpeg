@@ -68,7 +68,7 @@ fn history(slot: i64, token: &str) -> AsmHistory {
 /// The history `id` whose state 4 holds `tags`.
 fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> AsmHistory {
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 11],
+        faces: vec![10, 11].into(),
         persistent_subentity_tags: tags.into(),
         ..AsmHistoricalTopology::default()
     };
@@ -193,6 +193,17 @@ fn a_datum_face_recipe_reads_the_faces_of_the_input_state() {
         let bound = bind(operand(), kind, None, [100, 200], history(10, "4"));
         assert_eq!(bound.candidate_faces, [face(10)]);
         assert!(bound.unreferenced_candidate_faces.is_empty());
+    }
+}
+
+#[test]
+fn only_an_input_state_that_names_one_face_drops_the_faces_of_past_bodies() {
+    for (token, past) in [("4", vec![]), ("6", vec![face(98)])] {
+        let mut operand = operand();
+        operand.past_candidate_faces = vec![face(98)];
+        let kind = DesignFeatureKind::WorkPlane;
+        let bound = bind(operand, kind, None, [100, 200], history(10, token));
+        assert_eq!(bound.past_candidate_faces, past, "{token}");
     }
 }
 

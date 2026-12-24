@@ -106,15 +106,47 @@ pub(super) struct RootWalk {
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
 }
 
-/// What the pose passes read from one member document.
+/// What the pose passes read from the documents of an archive, by native
+/// record.
 #[derive(Debug, Default)]
 pub(super) struct MemberPoses {
     /// The poses of the operation tables, by occurrence record.
     pub(super) operations: BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    /// The local occurrence carriers whose two-element component path gives no pose.
+    pub(super) superseded: std::collections::BTreeSet<String>,
+    /// The compact legacy placements.
     pub(super) insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames,
 }
 
-type MemberDecoded = (
+impl MemberPoses {
+    /// Add the poses of the `member` that is merged at `occurrence`. `label`
+    /// names the member in the losses of its placements.
+    pub(super) fn merge(
+        &mut self,
+        member: Self,
+        label: &str,
+        occurrence: &str,
+    ) -> Result<(), CodecError> {
+        let rescope = |key: &str| {
+            super::merge::rescope(key, occurrence)
+                .ok_or_else(|| CodecError::malformed("invalid F3Z operation-pose identity"))
+        };
+        for (key, pose) in member.operations {
+            self.operations.insert(rescope(&key)?, pose);
+        }
+        for key in member.superseded {
+            self.superseded.insert(rescope(&key)?);
+        }
+        self.insertion_frames.append(
+            member
+                .insertion_frames
+                .in_member(label, |id| super::merge::rescope(id, occurrence))?,
+        );
+        Ok(())
+    }
+}
+
+pub(super) type MemberDecoded = (
     Decoded,
     MemberPoses,
     crate::scene::Sources,
@@ -699,6 +731,7 @@ impl<'a> F3zSession<'a> {
                 }
                 let poses = MemberPoses {
                     operations: std::mem::take(&mut decoded.operation_poses),
+                    superseded: std::mem::take(&mut decoded.superseded_poses),
                     insertion_frames: std::mem::take(&mut decoded.insertion_frames),
                 };
                 let sources = std::mem::take(&mut decoded.scene_sources);

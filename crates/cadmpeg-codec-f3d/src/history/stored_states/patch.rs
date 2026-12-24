@@ -957,7 +957,117 @@ enum MatchOrigins {
     },
 }
 
+#[cfg(test)]
+mod match_cursor_tests {
+    use super::{MatchOrigins, PrefixSpan, NEW};
+
+    #[test]
+    fn match_cursor_matches_equal_at_across_spans() {
+        let origins = MatchOrigins::Prefix {
+            prefix_len: 3,
+            segments: vec![
+                PrefixSpan::Copy {
+                    new_start: 3,
+                    old_start: 5,
+                    len: 2,
+                },
+                PrefixSpan::Rows {
+                    new_start: 5,
+                    origins: vec![7, NEW, 9],
+                },
+                PrefixSpan::Copy {
+                    new_start: 8,
+                    old_start: 10,
+                    len: 3,
+                },
+            ],
+            old_tail_keys: Vec::new(),
+            old_tail_subsets: Vec::new(),
+        };
+        let mut cursor = origins.cursor();
+        for row in 0..11 {
+            assert_eq!(cursor.equal_at(row), origins.equal_at(row), "row={row}");
+        }
+        // Resetting out-of-order rows also matches.
+        for row in [10, 2, 6, 0, 9, 4, 8] {
+            assert_eq!(
+                cursor.equal_at(row),
+                origins.equal_at(row),
+                "jump row={row}"
+            );
+        }
+    }
+}
+
+/// Sequential cursor over [`MatchOrigins`] that advances across prefix
+/// segments in O(1) amortized time during ascending row scans.
+struct MatchCursor<'a> {
+    origins: &'a MatchOrigins,
+    span_idx: usize,
+}
+
+impl MatchCursor<'_> {
+    #[inline]
+    fn equal_at(&mut self, row: usize) -> usize {
+        match self.origins {
+            MatchOrigins::Identity => row,
+            MatchOrigins::Prefix {
+                prefix_len,
+                segments,
+                ..
+            } => {
+                if row < *prefix_len {
+                    row
+                } else if segments.is_empty() {
+                    NONE
+                } else {
+                    while self.span_idx + 1 < segments.len()
+                        && segments[self.span_idx + 1].new_start() <= row
+                    {
+                        self.span_idx += 1;
+                    }
+                    if row < segments[self.span_idx].new_start() {
+                        self.span_idx = segments[1..].partition_point(|seg| seg.new_start() <= row);
+                    }
+                    match &segments[self.span_idx] {
+                        PrefixSpan::Copy {
+                            new_start,
+                            old_start,
+                            ..
+                        } => *old_start + (row - *new_start),
+                        PrefixSpan::Rows { new_start, origins } => {
+                            let origin = origins[row - *new_start];
+                            if origin == NEW {
+                                NONE
+                            } else {
+                                index_from_u32(origin)
+                            }
+                        }
+                    }
+                }
+            }
+            MatchOrigins::Full { origins, .. } => {
+                let origin = origins[row];
+                if origin == NEW {
+                    NONE
+                } else {
+                    index_from_u32(origin)
+                }
+            }
+        }
+    }
+}
+
 impl MatchOrigins {
+    #[inline]
+    fn cursor(&self) -> MatchCursor<'_> {
+        MatchCursor {
+            origins: self,
+            span_idx: 0,
+        }
+    }
+
+    #[cfg(test)]
     #[inline]
     fn equal_at(&self, row: usize) -> usize {
         match self {
@@ -1575,6 +1685,7 @@ impl Arena {
                     let mut tail_at = Vec::with_capacity(self.keys.len() - prefix_len);
                     let mut tail_rows = Vec::new();
                     let mut tail_reused = Vec::new();
+                    let mut cursor = matches.cursor();
                     for row in prefix_len..self.keys.len() {
                         let key = self.keys[row];
                         if key != NONE_U32 && !graph.is_visited(index_from_u32(key)) {
@@ -1583,7 +1694,7 @@ impl Arena {
                         }
                         tail_at.push(identity_prefix + tail_rows.len());
                         tail_rows.push(row);
-                        let eq = matches.equal_at(row);
+                        let eq = cursor.equal_at(row);
                         tail_reused.push(if eq == NONE {
                             NONE
                         } else {
@@ -1805,6 +1916,7 @@ impl Arena {
                 }
             }
         } else {
+            let mut cursor = matches.cursor();
             for (row, &key) in self.keys.iter().enumerate() {
                 if key != NONE_U32 && !graph.is_visited(index_from_u32(key)) {
                     at.push(NONE);
@@ -1812,7 +1924,7 @@ impl Arena {
                 }
                 let pos = identity_prefix + tail_rows.len();
                 at.push(pos);
-                let eq = matches.equal_at(row);
+                let eq = cursor.equal_at(row);
                 let reused = if eq == NONE {
                     NONE
                 } else {

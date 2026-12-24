@@ -13,8 +13,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::history::{missing_references, read_parameter, Parameter};
 use crate::part21::{Instance, Part21, Value};
+use crate::references::{self, Reference};
+use crate::units::{display_units, DisplayUnits};
 
 /// Millimetres per length unit of the stream.
 pub(crate) const MM_PER_UNIT: f64 = 10.0;
@@ -219,6 +223,10 @@ pub(crate) struct Inclusion {
     pub(crate) path: String,
     /// The GUID of the component document.
     pub(crate) document_id: Option<String>,
+    /// The reference to the component file, where it reads whole.
+    pub(crate) reference: Option<Reference>,
+    /// The attributes of the reference that no record carries.
+    pub(crate) reference_unmapped: Vec<usize>,
     pub(crate) placement: Option<Placement>,
     /// Whether the occurrence is anchored.
     pub(crate) anchored: bool,
@@ -250,6 +258,9 @@ pub(crate) struct Configuration {
     /// The flexible inclusions (attribute 27), or `None` where the entity
     /// has no such list.
     pub(crate) flexible: Option<BTreeSet<u32>>,
+    /// The attributes that state a value the reader does not map, and the
+    /// lists that name a record that is no inclusion or no member.
+    pub(crate) unmapped: Vec<usize>,
 }
 
 /// The kinds of mate operation that the reader maps, each named by its entity
@@ -330,6 +341,9 @@ pub(crate) struct Constraint {
     /// The stated value: the distance in millimetres of a distance mate, the
     /// angle in radians of an angle mate.
     pub(crate) value: Option<f64>,
+    /// The record of the parameter that holds the value (attribute 9 of the
+    /// operation).
+    pub(crate) parameter: Option<u32>,
 }
 
 /// The kinds of datum that a component names by GUID.
@@ -379,6 +393,14 @@ pub(crate) struct Assembly {
     pub(crate) configurations: Vec<Configuration>,
     /// The constraints of the assembly, in list order.
     pub(crate) constraints: Vec<Constraint>,
+    /// The parameters of the parameter table, then the ones that only a
+    /// constraint names.
+    pub(crate) parameters: Vec<Parameter>,
+    /// The units in which the assembly displays a length and an angle.
+    pub(crate) display_units: DisplayUnits,
+    /// What the parameter records leave open, and the references of the
+    /// stream to no instance.
+    pub(crate) losses: Vec<LossNote>,
     /// The index of the active configuration.
     pub(crate) active: Option<usize>,
     /// The instances of each entity name that the reader does not know.
@@ -506,6 +528,8 @@ fn inclusion(part: &Part21, record: &Instance) -> Option<Inclusion> {
             .and_then(Value::as_str)
             .filter(|guid| !guid.is_empty())
             .map(str::to_owned),
+        reference: reference.and_then(references::stated),
+        reference_unmapped: reference.map(references::unmapped).unwrap_or_default(),
         placement: record
             .arg(5)
             .and_then(Value::as_ref)
@@ -538,6 +562,7 @@ fn configuration(part: &Part21, id: u32) -> Option<Configuration> {
         suppressed: set(8)?,
         hidden: set(9)?,
         flexible: set(CONFIGURATION_FLEXIBLE),
+        unmapped: crate::configurations::unmapped(record),
     })
 }
 
@@ -637,6 +662,7 @@ fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
         ),
         MateKind::Coincident | MateKind::Concentric => None,
     };
+    let parameter = value.and_then(|_| operation.arg(9)).and_then(Value::as_ref);
     let deviations = deviations(part, kind, operation, flags, &first, &others);
     Ok(Constraint {
         id,
@@ -648,6 +674,7 @@ fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
         deviations,
         odd_code,
         value,
+        parameter,
     })
 }
 
@@ -683,13 +710,18 @@ fn deviations(
             ));
         }
     }
+    // The value, and whether the parameter states an equation.
     let second_distance = |index: usize| {
-        operation
+        let parameter = operation
             .arg(index)
             .and_then(Value::as_ref)
-            .and_then(|parameter| part.of(parameter, "DOUBLEPARAMETER"))
-            .and_then(|parameter| parameter.arg(11))
-            .and_then(Value::as_real)
+            .and_then(|parameter| part.of(parameter, "DOUBLEPARAMETER"))?;
+        let value = parameter.arg(11).and_then(Value::as_real)?;
+        let equation = parameter
+            .arg(1)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty());
+        Some((value, equation))
     };
     let x_vector = |index: usize| {
         let record = operation
@@ -725,7 +757,8 @@ fn deviations(
                 &mut out,
             );
             shape(
-                second_distance(12).is_some_and(|value| value.abs() <= ORIGIN_TOLERANCE),
+                second_distance(12)
+                    .is_some_and(|(value, equation)| value.abs() <= ORIGIN_TOLERANCE && !equation),
                 12,
                 &mut out,
             );
@@ -907,6 +940,43 @@ fn datum_problem(part: &Part21, root: &Instance) -> Option<String> {
     (points == 0).then(|| "no datum reaches a point".to_owned())
 }
 
+/// Reads the parameters that the parameter table lists and the constraints
+/// name.
+fn parameters(part: &Part21, assembly: &mut Assembly) {
+    let mut records = Vec::new();
+    for table in part
+        .instances
+        .values()
+        .filter(|instance| instance.name == "PARAMETERTABLE")
+    {
+        match table.arg(0).and_then(Value::refs) {
+            Some(listed) => records.extend(listed),
+            None => assembly.unreadable.push(format!(
+                "#{} is a PARAMETERTABLE with no list of references",
+                table.id
+            )),
+        }
+    }
+    records.extend(
+        assembly
+            .constraints
+            .iter()
+            .filter_map(|constraint| constraint.parameter),
+    );
+    let mut seen = BTreeSet::new();
+    for record in records {
+        if !seen.insert(record) {
+            continue;
+        }
+        match read_parameter(part, record, &mut assembly.losses) {
+            Ok(parameter) => assembly.parameters.push(parameter),
+            Err(reason) => assembly
+                .unreadable
+                .push(format!("#{record} is not read as a parameter: {reason}")),
+        }
+    }
+}
+
 /// Reads the assembly records of a parsed `STEP_DATA` stream.
 pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
     let mut assemblies = part
@@ -952,12 +1022,37 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
             )),
         }
     }
+    let inclusions = assembly
+        .inclusions
+        .iter()
+        .map(|inclusion| inclusion.id)
+        .collect::<BTreeSet<_>>();
+    let members = assembly
+        .inclusions
+        .iter()
+        .flat_map(|inclusion| inclusion.members.iter().map(|member| member.id))
+        .collect::<BTreeSet<_>>();
     let mut read_ids = Vec::new();
     match root.arg(ASSEMBLY_CONFIGURATIONS).and_then(Value::refs) {
         Some(ids) => {
             for id in ids {
                 match configuration(part, id) {
-                    Some(configuration) => {
+                    Some(mut configuration) => {
+                        let flexible = configuration.flexible.as_ref();
+                        let strange = [
+                            (8, !configuration.suppressed.is_subset(&inclusions)),
+                            (9, !configuration.hidden.is_subset(&members)),
+                            (
+                                CONFIGURATION_FLEXIBLE,
+                                flexible.is_some_and(|listed| !listed.is_subset(&inclusions)),
+                            ),
+                        ];
+                        configuration.unmapped.extend(
+                            strange
+                                .into_iter()
+                                .filter(|(_, strange)| *strange)
+                                .map(|(index, _)| index),
+                        );
                         read_ids.push(id);
                         assembly.configurations.push(configuration);
                     }
@@ -1030,6 +1125,9 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
             ),
         }
     }
+    assembly.losses.extend(missing_references(part));
+    parameters(part, &mut assembly);
+    assembly.display_units = display_units(part);
     assembly.default_units = default_units(part);
     assembly.datum_problem = datum_problem(part, root);
     for index in ASSEMBLY_RELATION_LISTS {

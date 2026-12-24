@@ -321,7 +321,7 @@ fn decode_site_prefix<'a>(
         inputs: bodies
             .iter()
             .map(|body| StreamInput {
-                deltas: crate::parasolid::is_deltas_stream(body.header),
+                deltas: crate::parasolid::stream_kind(body.header) == DescriptionKind::Deltas,
                 part_stream: body.stream.clone(),
             })
             .collect(),
@@ -431,7 +431,7 @@ fn decode_site_suffix(
         ctx,
         &mut decode.ir,
         &mut extras.losses,
-        |ordinal| {
+        |_, ordinal| {
             ProceduralSurfaceId::compose(
                 &cadmpeg_ir::identity_namespace!("sldprt", "brep", "torus-sheet"),
                 ordinal,

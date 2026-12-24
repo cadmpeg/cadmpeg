@@ -5,130 +5,47 @@
 //! [`Confidence::High`]; an untagged object with top-level `params` and
 //! `features` members is [`Confidence::Medium`]. A ZIP whose directory names
 //! both `container.json` and `document.json` is [`Confidence::High`], one
-//! whose directory or leading local members name either is
-//! [`Confidence::Medium`], and any other ZIP is [`Confidence::Low`], as for
-//! every ZIP-based format.
+//! that has either of them is [`Confidence::Medium`], and any other ZIP is
+//! [`Confidence::Low`], as for every ZIP-based format.
 
-use cadmpeg_container::ArchiveSnapshot;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
 use crate::document::design_version;
-use crate::package::{DOCUMENT_MEMBER, MARKER_MEMBER};
+use crate::package::{is_design_member, DOCUMENT_MEMBER, MARKER_MEMBER};
 
-/// ZIP local file header signature.
-const LOCAL_HEADER_MAGIC: &[u8; 4] = b"PK\x03\x04";
-/// Length of the fixed part of a ZIP local file header.
-const LOCAL_HEADER_LEN: usize = 30;
-/// Local-header offset of the general-purpose flags.
-const LOCAL_FLAGS: usize = 6;
-/// Local-header offset of the compressed size.
-const LOCAL_COMPRESSED_SIZE: usize = 18;
-/// Local-header offset of the name length.
-const LOCAL_NAME_LEN: usize = 26;
-/// Local-header offset of the extra-field length.
-const LOCAL_EXTRA_LEN: usize = 28;
-/// General-purpose flag bit of a size that follows the payload.
-const FLAG_DATA_DESCRIPTOR: u16 = 0x0008;
 /// UTF-8 byte order mark.
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
 /// How strongly a byte prefix names a `SolidCraft` design.
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
-    let directory = if ArchiveSnapshot::has_footer(prefix) {
-        match directory_confidence(ctx, prefix) {
-            Ok(confidence) => confidence,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => Confidence::No,
-        }
-    } else {
-        Confidence::No
-    };
-    if prefix.starts_with(LOCAL_HEADER_MAGIC) {
-        let local = if leading_members_name_design(prefix) {
-            Confidence::Medium
-        } else {
-            Confidence::Low
-        };
-        return Ok(directory.max(local));
-    }
-    if directory != Confidence::No {
-        return Ok(directory);
-    }
-    Ok(json_confidence(prefix))
+    Ok(
+        match PackageEvidence::read(ctx, prefix, is_design_member, |_| false)? {
+            PackageEvidence::None => json_confidence(prefix),
+            PackageEvidence::Zip => Confidence::Low,
+            PackageEvidence::Listed | PackageEvidence::Named | PackageEvidence::Signed => {
+                if lists_marker_and_document(ctx, prefix)? {
+                    Confidence::High
+                } else {
+                    Confidence::Medium
+                }
+            }
+        },
+    )
 }
 
-/// High when the indexed directory names both the marker and the document,
-/// Medium when it names one of them.
-fn directory_confidence(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence, CodecError> {
+/// Whether the ZIP directory at the end of `bytes` names both the marker and
+/// the document.
+fn lists_marker_and_document(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<bool, CodecError> {
     let mut marker = false;
     let mut document = false;
-    ArchiveSnapshot::contains_matching_name(ctx, View::over_retained(bytes), |name| {
+    ArchiveSnapshot::footer_lists(ctx, bytes, |name| {
         marker |= name == MARKER_MEMBER;
         document |= name == DOCUMENT_MEMBER;
         marker && document
-    })?;
-    Ok(match (marker, document) {
-        (true, true) => Confidence::High,
-        (true, false) | (false, true) => Confidence::Medium,
-        (false, false) => Confidence::No,
     })
-}
-
-/// Whether a local member that the prefix frames completely, from the first,
-/// is the marker or the document.
-fn leading_members_name_design(prefix: &[u8]) -> bool {
-    let mut offset = 0_usize;
-    while prefix
-        .get(offset..)
-        .is_some_and(|rest| rest.starts_with(LOCAL_HEADER_MAGIC))
-    {
-        let field = |at: usize| {
-            offset
-                .checked_add(at)
-                .and_then(|at| View::u16_le_at(prefix, at))
-        };
-        let (Some(flags), Some(name_len), Some(extra_len)) = (
-            field(LOCAL_FLAGS),
-            field(LOCAL_NAME_LEN),
-            field(LOCAL_EXTRA_LEN),
-        ) else {
-            return false;
-        };
-        let Some(compressed) = offset
-            .checked_add(LOCAL_COMPRESSED_SIZE)
-            .and_then(|at| View::u32_le_at(prefix, at))
-        else {
-            return false;
-        };
-        let Some(name_start) = offset.checked_add(LOCAL_HEADER_LEN) else {
-            return false;
-        };
-        let Some(name_end) = name_start.checked_add(usize::from(name_len)) else {
-            return false;
-        };
-        match prefix.get(name_start..name_end) {
-            Some(name)
-                if name == MARKER_MEMBER.as_bytes() || name == DOCUMENT_MEMBER.as_bytes() =>
-            {
-                return true
-            }
-            Some(_) => {}
-            None => return false,
-        }
-        if flags & FLAG_DATA_DESCRIPTOR != 0 {
-            return false;
-        }
-        let Some(next) = name_end
-            .checked_add(usize::from(extra_len))
-            .and_then(|at| at.checked_add(usize::try_from(compressed).ok()?))
-        else {
-            return false;
-        };
-        offset = next;
-    }
-    false
 }
 
 /// The confidence of a JSON prefix, from its top-level members.

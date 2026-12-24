@@ -73,12 +73,7 @@ impl<'a> Reader<'a> {
     }
 
     fn tail(&mut self, start: usize, cause: Cause, message: &'static str) {
-        self.fail(
-            start,
-            self.view.end(),
-            cause,
-            crate::loss::give_up_error(cause, message),
-        );
+        self.fail(start, self.view.end(), cause, cause.error(message));
         self.view.seek_to_end();
     }
 
@@ -194,10 +189,7 @@ impl<'a> Reader<'a> {
                 leading_at,
                 self.view.end(),
                 Cause::Undecoded,
-                crate::loss::give_up_error(
-                    Cause::Undecoded,
-                    "WorkAxis carrier leading block layout is assumed",
-                ),
+                Cause::Undecoded.error("WorkAxis carrier leading block layout is assumed"),
             ),
             ReadField::Absent | ReadField::Unread => return Ok(false),
         }
@@ -659,10 +651,7 @@ pub(super) fn decode_work_axis(
         .filter_map(|candidate| candidate.record_index)
         .collect::<HashSet<_>>();
     for (ordinal, record_index) in scope.reference_members().values().enumerate() {
-        let registered = registrations
-            .entities
-            .get(&u64::from(*record_index))
-            .copied();
+        let registered = registrations.entities.get(u64::from(*record_index));
         if registered.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
         {
             continue;
@@ -725,7 +714,7 @@ pub(super) fn decode_work_axis(
                     let Ok(target) = u32::try_from(target) else {
                         continue;
                     };
-                    let registered = registrations.entities.get(&u64::from(target)).copied();
+                    let registered = registrations.entities.get(u64::from(target));
                     if registered
                         .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DATA_TYPE_GUID))
                         || inline

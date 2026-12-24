@@ -231,7 +231,7 @@ pub(super) fn exact_as_built_operand_frames(
     bytes: &[u8],
     paths: &[DesignAssemblyOperandPath; 2],
     scope: &DesignParameterScope,
-    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<[DesignAssemblyOperandFrame; 2]> {
     let frames = paths
         .each_ref()
@@ -248,7 +248,7 @@ pub(super) fn exact_as_built_operand_frame(
     bytes: &[u8],
     path: &DesignAssemblyOperandPath,
     scope: &DesignParameterScope,
-    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignAssemblyOperandFrame> {
     let locator_at = usize::try_from(path.link().locator_byte_offset).ok()?;
     let length = usize::try_from(
@@ -257,9 +257,7 @@ pub(super) fn exact_as_built_operand_frame(
     )
     .ok()?;
     let wide = crate::design::assembly::wide_as_built_scope(scope);
-    let registered = stream_types
-        .get(&u64::from(path.link().locator_record_index))
-        .copied();
+    let registered = stream_types.get(u64::from(path.link().locator_record_index));
     let group_layout = if crate::design::assembly::compact_placement_as_built_scope(scope) {
         Some(
             crate::design::assembly::RigidGroupLocatorLayout::admit_compact_as_built(

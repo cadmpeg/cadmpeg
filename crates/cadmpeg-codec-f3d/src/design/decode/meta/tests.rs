@@ -23,7 +23,7 @@ use crate::test_support::zip_fixture::with_scan;
 fn flat_pattern_settings_retain_the_complete_type_table_and_related_headers() {
     use crate::records::sheet_metal_settings::{PAIRED_GUID, SETTINGS_GUID};
 
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let meta_name = "FlatPatternAssetSubType/Design1/MetaStream.dat";
     let bulk_name = "FlatPatternAssetSubType/Design1/BulkStream.dat";
     for (version, expected_types) in [(1, 3), (2, 3), (4, 0)] {
@@ -101,7 +101,7 @@ use super::decode_component_naming_spaces;
 
 #[test]
 fn bulk_metadata_reuses_the_parsed_type_table() {
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let meta = design_metastream_with_records(
         &[(
             "11111111-2222-3333-4444-555555555555",
@@ -182,7 +182,7 @@ fn stream_type_indexes_refuse_limits_and_match_escaped_scope() {
     .unwrap();
     let types = [design_type];
     let by_entity = super::stream_types_by_entity(&types, &bulk_name);
-    assert_eq!(by_entity.get(&17), Some(&(type_guid, 7)));
+    assert_eq!(by_entity.get(17), Some((type_guid, 7)));
     let by_class = super::stream_types_by_class_tag(&types, &bulk_name);
     assert_eq!(
         by_class
@@ -191,6 +191,63 @@ fn stream_type_indexes_refuse_limits_and_match_escaped_scope() {
         Some(type_guid)
     );
     assert!(super::stream_types_by_entity(&types, "other/BulkStream.dat").is_empty());
+}
+
+#[test]
+fn stream_types_cache_shares_table_and_invalidates_on_change() {
+    let meta_name = "DesignMeta/MetaStream.dat";
+    let bulk_name = "DesignMeta/BulkStream.dat";
+    let make_types = |version: u32| -> Vec<crate::records::entity_header::SegmentType> {
+        (0_u64..20)
+            .map(|i| {
+                let guid = format!("11111111-2222-3333-4444-{i:012}");
+                let mut design_type = crate::design::test_support::design_type(
+                    &guid,
+                    None,
+                    version,
+                    "Fusion",
+                    vec![i],
+                );
+                design_type.byte_offset = i;
+                crate::records::entity_header::SegmentType::try_new(
+                    crate::ids::native_design_type_id(meta_name, i),
+                    design_type,
+                )
+                .unwrap()
+            })
+            .collect()
+    };
+    let mut types = make_types(3);
+    let first = super::stream_types_by_entity(&types, bulk_name);
+    let second = super::stream_types_by_entity(&types, bulk_name);
+    assert_eq!(
+        first.get(5),
+        Some(("11111111-2222-3333-4444-000000000005", 3))
+    );
+    match (&first, &second) {
+        (
+            super::StreamTypes::Cached { by_entity: a, .. },
+            super::StreamTypes::Cached { by_entity: b, .. },
+        ) => assert!(std::sync::Arc::ptr_eq(a, b)),
+        _ => panic!("expected cached StreamTypes for >= 16 types"),
+    }
+    drop(first);
+    drop(second);
+    // Replace contents in place and verify invalidation via length/fingerprint.
+    types = make_types(9);
+    let refreshed = super::stream_types_by_entity(&types, bulk_name);
+    assert_eq!(
+        refreshed.get(5),
+        Some(("11111111-2222-3333-4444-000000000005", 9))
+    );
+    drop(refreshed);
+    // Mutate a non-quartile row in place (index 3 is outside 0, 5, 10, 15, 19).
+    types[3].set_version(12);
+    let middle_refreshed = super::stream_types_by_entity(&types, bulk_name);
+    assert_eq!(
+        middle_refreshed.get(3),
+        Some(("11111111-2222-3333-4444-000000000003", 12))
+    );
 }
 
 #[test]
@@ -342,7 +399,7 @@ fn unread_primary_headers_are_given_up_once_for_the_design_stream() {
         &[(GUID, "", 0, "Test", &[41, 42])],
         &[(41, 0), (42, u64_from_index(sibling_start))],
     );
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -518,7 +575,7 @@ fn feature_timeline_null_slot_assumption_is_reported_only_for_a_complete_frame()
         &[(35, 0)],
     );
     let archive = |bulk: &[u8]| {
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -595,7 +652,7 @@ fn feature_timelines_decode_one_timeline_record() {
         ],
         &[(35, 0)],
     );
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -619,7 +676,7 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
     const CONTEXT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
     fn archive(bulk: &[u8]) -> Vec<u8> {
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         let meta = design_metastream_with_records(
             &[(
                 COMPONENT_TYPE_GUID,
@@ -886,7 +943,7 @@ fn component_naming_space_binds_through_a_linked_entity() {
         bulk.extend_from_slice(&5_u64.to_le_bytes());
         bulk.extend_from_slice(&[0, 0]);
         crate::test_support::lp_utf16(&mut bulk, CONTEXT_UUID);
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -960,7 +1017,7 @@ fn component_naming_space_keeps_context_and_id() {
 #[test]
 fn unbound_component_entity_is_tolerated_and_reported() {
     fn archive(bulk: &[u8]) -> Vec<u8> {
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         let meta = design_metastream_with_records(
             &[(
                 "11111111-2222-3333-4444-555555555555",
@@ -994,7 +1051,7 @@ fn partially_unbound_stream_keeps_the_bound_component() {
     const CONTEXT_UUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
     fn archive(bulk: &[u8], entities: &[u64]) -> Vec<u8> {
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         let meta = design_metastream_with_records(
             &[(
                 COMPONENT_TYPE_GUID,
@@ -1043,7 +1100,7 @@ fn design_feature_timeline_versions_share_variable_width_local_references() {
         out.extend_from_slice(&[0, 0]);
     }
     fn archive(meta: &[u8], bulk: &[u8]) -> Vec<u8> {
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -1247,7 +1304,7 @@ fn a_design_bulk_stream_ends_before_an_unindexed_record_run() {
         record(&mut bulk, b"301", trailing_index);
         record(&mut bulk, b"302", trailing_index + 1);
         let meta = design_metastream_with_records(&[], &[(1, 0), (2, 21)]);
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         write_synthetic_manifests(&mut zip, stored);
         zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
