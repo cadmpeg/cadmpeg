@@ -36,10 +36,13 @@ use cadmpeg_ir::design::ops::sketch::{
     Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::ops::swept::{
-    Extrude, ExtrudeDirection, ExtrudeOrigin, Loft, LoftShape, Revolve, Section, SectionForm,
-    SpineLimits, Sweep, SweepControls, SweepSection,
+    CornerTransition, Correspondence, CouplingMode, Extrude, ExtrudeDirection, ExtrudeOrigin, Loft,
+    LoftShape, LoftStyle, PathExtent, Revolve, ScalingLaw, Section, SectionForm, SpineLimits,
+    Sweep, SweepControls, SweepOrientation, SweepSection, Twist,
 };
-use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, NativeOption, NativeOptions, SectionCondition, SolidOutput,
+};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -69,9 +72,13 @@ use crate::history::{
     parse_equation, Constraint, Curve, End, Feature as HistoryFeature, Frame, History, Operation,
     Parameter, ParameterKind, PointRole, Sketch as HistorySketch, SketchAxis, Support, Vec3,
 };
+use crate::loft_shape;
 use crate::loss::AlibreLossCode;
+use crate::part21::Value;
 use crate::radius_law::{self, Radius, Stored};
 use crate::selections::Selections;
+use crate::stored_body::{faces_of, Unproven};
+use crate::sweep_shape::{self, SweepShape};
 
 fn invalid(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
@@ -170,6 +177,193 @@ fn signature_text(signature: &str) -> String {
     format!("alibre:topology-signature:{signature}")
 }
 
+/// The attributes of an operation record, as the text of one native option.
+fn attribute_text(attributes: &[Value]) -> Result<NativeOption, CodecError> {
+    Ok(NativeOption::Text(Dimension::Literal(
+        NonBlankString::new(format!("{attributes:?}"))
+            .ok_or_else(|| invalid("operation attributes are empty"))?,
+    )))
+}
+
+/// What the stored faces show of the settings of each loft and sweep, by the
+/// position of its feature, or why they show nothing.
+#[derive(Default)]
+struct StoredShapes {
+    lofts: BTreeMap<usize, Result<loft_shape::LoftShape, &'static str>>,
+    sweeps: BTreeMap<usize, Result<SweepShape, &'static str>>,
+}
+
+impl StoredShapes {
+    fn read(ctx: &DecodeContext<'_>, ir: &CadIr, history: &History) -> Result<Self, CodecError> {
+        let resolution = ir.tolerances.linear.get();
+        let mut shapes = Self::default();
+        for (at, feature) in history.features.iter().enumerate() {
+            match &feature.operation {
+                Operation::Loft { sections, .. } => {
+                    let sketch = |section: usize| match &history.features[section].operation {
+                        Operation::Sketch(sketch) => Some(&**sketch),
+                        _ => None,
+                    };
+                    let sketches = match sections.as_slice() {
+                        [first, last] => sketch(*first).zip(sketch(*last)),
+                        _ => None,
+                    };
+                    let shape = sketches
+                        .ok_or(Unproven::Reason(
+                            "the loft does not have two sketch sections",
+                        ))
+                        .and_then(|(first, last)| {
+                            let faces = faces_of(ir, history, at)?;
+                            loft_shape::prove(ctx, &faces, [first, last], resolution)
+                        });
+                    shapes.lofts.insert(at, settled(shape)?);
+                }
+                Operation::Sweep { profile, path, .. } => {
+                    let shape = faces_of(ir, history, at).and_then(|faces| {
+                        sweep_shape::prove(&faces, history, *profile, path, resolution)
+                    });
+                    shapes.sweeps.insert(at, settled(shape)?);
+                }
+                _ => {}
+            }
+        }
+        Ok(shapes)
+    }
+
+    /// One note for each loft and sweep, whose attributes no record explains.
+    fn notes(&self, history: &History) -> Vec<LossNote> {
+        let shown = |shape: Result<String, &str>| match shape {
+            Ok(text) => text,
+            Err(reason) => {
+                format!("the stored faces are not compared with the settings, because {reason}")
+            }
+        };
+        let mut notes = Vec::new();
+        for (at, feature) in history.features.iter().enumerate() {
+            let name = &feature.name;
+            if let Some(shape) = self.lofts.get(&at) {
+                let shown = shown(
+                    shape
+                        .as_ref()
+                        .map(loft_shape::LoftShape::describe)
+                        .map_err(|reason| *reason),
+                );
+                notes.push(AlibreLossCode::HistoryLoftSettingsUnmapped.note(format!(
+                    "state {name} holds loft settings after the section list, which the history does not map; {shown}"
+                )));
+            }
+            if let Some(shape) = self.sweeps.get(&at) {
+                let shown = shown(
+                    shape
+                        .as_ref()
+                        .map(SweepShape::describe)
+                        .map_err(|reason| *reason),
+                );
+                let record = match &feature.operation {
+                    Operation::Sweep {
+                        condition: Some(class),
+                        ..
+                    } => format!(", and a condition record {class},"),
+                    _ => String::new(),
+                };
+                notes.push(AlibreLossCode::HistorySweepSettingsUnmapped.note(format!(
+                    "state {name} holds sweep attributes{record} that the history does not map; {shown}"
+                )));
+            }
+        }
+        notes
+    }
+
+    /// The fields that only the stored faces state.
+    fn derived(&self, features: &[FeatureId]) -> Vec<(FeatureId, FieldName)> {
+        let mut derived = Vec::new();
+        for (at, shape) in &self.lofts {
+            let Ok(shape) = shape else { continue };
+            let mut fields = vec![
+                cadmpeg_ir::field_name!("definition.operation.value.shape.ruled"),
+                cadmpeg_ir::field_name!(
+                    "definition.operation.value.native_options.alibre:loft-joints"
+                ),
+            ];
+            if !shape.straight {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.shape.style"
+                ));
+            }
+            if shape.is_unmatched() {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.correspondence"
+                ));
+            }
+            let conditions = [
+                cadmpeg_ir::field_name!("definition.operation.value.sections.0.condition"),
+                cadmpeg_ir::field_name!("definition.operation.value.sections.1.condition"),
+            ];
+            for (field, end) in conditions.into_iter().zip(shape.ends) {
+                if section_condition(end).is_some() {
+                    fields.push(field);
+                }
+            }
+            derived.extend(
+                fields
+                    .into_iter()
+                    .map(|field| (features[*at].clone(), field)),
+            );
+        }
+        for (at, shape) in &self.sweeps {
+            let Ok(shape) = shape else { continue };
+            let mut fields = vec![
+                cadmpeg_ir::field_name!("definition.operation.value.controls.scaling"),
+                cadmpeg_ir::field_name!("definition.operation.value.extent"),
+            ];
+            if shape.turns {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.controls.orientation"
+                ));
+            }
+            if shape.twist_shows {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.controls.twist"
+                ));
+            }
+            if shape.corners > 0 {
+                fields.push(cadmpeg_ir::field_name!(
+                    "definition.operation.value.transition"
+                ));
+            }
+            derived.extend(
+                fields
+                    .into_iter()
+                    .map(|field| (features[*at].clone(), field)),
+            );
+        }
+        derived
+    }
+}
+
+/// The proof, or the reason why there is none. A refusal of the decode session
+/// ends the decode.
+fn settled<T>(proof: Result<T, Unproven>) -> Result<Result<T, &'static str>, CodecError> {
+    match proof {
+        Ok(shape) => Ok(Ok(shape)),
+        Err(Unproven::Reason(reason)) => Ok(Err(reason)),
+        Err(Unproven::Limit(limit)) => Err(CodecError::ResourceLimit(limit)),
+    }
+}
+
+/// The condition that the side faces prove at a section. A normal end keeps
+/// its weight open: no record is known to state it.
+fn section_condition(end: loft_shape::End) -> Option<SectionCondition> {
+    match end {
+        loft_shape::End::Free => Some(SectionCondition::Free { support: None }),
+        loft_shape::End::Normal { .. } => Some(SectionCondition::NormalToProfile {
+            angle: Some(Dimension::Literal(Angle::ZERO)),
+            weight: None,
+        }),
+        loft_shape::End::OneDirection | loft_shape::End::Slanted | loft_shape::End::Other => None,
+    }
+}
+
 type SketchRecords = (Vec<SketchEntity<Planar>>, Vec<SketchConstraint<Planar>>);
 
 struct Projection<'a> {
@@ -185,12 +379,133 @@ struct Projection<'a> {
     /// The faces that the topology signatures select, where the part stores
     /// them.
     selections: Option<Selections>,
+    stored: StoredShapes,
     /// What the blend of each variable fillet proves, or why it proves
     /// nothing, by the position of the fillet.
     radii: BTreeMap<usize, Result<Radius, &'static str>>,
 }
 
 impl Projection<'_> {
+    /// A loft joins its sections in list order. Its attributes after the
+    /// section list stay native, and the stored faces state what they prove.
+    fn loft(
+        &self,
+        at: usize,
+        sections: &[usize],
+        attributes: &[Value],
+        output: SolidOutput,
+    ) -> Result<Loft, CodecError> {
+        let shape = self
+            .stored
+            .lofts
+            .get(&at)
+            .and_then(|shape| shape.as_ref().ok());
+        let native = |text: &str| {
+            NonBlankString::new(text).ok_or_else(|| invalid("a loft control has no name"))
+        };
+        let mut native_options = NativeOptions::from([(
+            cadmpeg_ir::codec_name!("alibre:step-data-attributes"),
+            attribute_text(attributes)?,
+        )]);
+        let mut correspondence = None;
+        let mut style = None;
+        if let Some(shape) = shape {
+            let joints = shape
+                .joints
+                .iter()
+                .map(|joint| {
+                    let points = joint
+                        .iter()
+                        .map(|point| Ok(NativeOption::Point(point3((*point).into())?)))
+                        .collect::<Result<_, CodecError>>()?;
+                    Ok(NativeOption::List(points))
+                })
+                .collect::<Result<_, CodecError>>()?;
+            native_options.insert(
+                cadmpeg_ir::codec_name!("alibre:loft-joints"),
+                NativeOption::List(joints),
+            );
+            if shape.is_unmatched() {
+                correspondence = Some(Correspondence {
+                    mode: Some(CouplingMode::Native(native("alibre:loft-joints")?)),
+                    connectors: Vec::new(),
+                });
+            }
+            if !shape.straight {
+                style = Some(LoftStyle::Native(native("alibre:not-straight")?));
+            }
+        }
+        Ok(Loft {
+            start: None,
+            sections: sections
+                .iter()
+                .enumerate()
+                .map(|(index, sketch)| {
+                    Ok(Section {
+                        form: SectionForm::Profile(self.sketch_pick(*sketch)?),
+                        flip: None,
+                        seam: None,
+                        condition: shape
+                            .and_then(|shape| shape.ends.get(index))
+                            .and_then(|end| section_condition(*end)),
+                        trim_support: None,
+                        spine_point: None,
+                    })
+                })
+                .collect::<Result<Vec<_>, CodecError>>()?,
+            end: None,
+            cross: Vec::new(),
+            spine: None,
+            guides: Vec::new(),
+            correspondence,
+            shape: LoftShape {
+                style,
+                max_degree: None,
+                rebuild: None,
+                ruled: shape.map(|shape| Dimension::Literal(shape.straight)),
+                closed: None,
+                relimit: None,
+                merge_tangent_faces: None,
+                smoothing: None,
+                section_law: None,
+            },
+            output,
+            native_options,
+            source_settings: BTreeMap::new(),
+        })
+    }
+
+    /// The controls of the sweep at `at` that the stored faces prove: how the
+    /// section moves, the part of the path, and the sharp corners.
+    fn sweep_controls(
+        &self,
+        at: usize,
+    ) -> Result<(SweepControls, Option<PathExtent>, Option<CornerTransition>), CodecError> {
+        let Some(Ok(shape)) = self.stored.sweeps.get(&at) else {
+            let open = SweepControls {
+                orientation: None,
+                twist: None,
+                scaling: None,
+            };
+            return Ok((open, None, None));
+        };
+        let whole = Fraction::new(1.0).ok_or_else(|| invalid("a path has no whole"))?;
+        Ok((
+            SweepControls {
+                orientation: shape.turns.then_some(SweepOrientation::FollowPath),
+                twist: shape
+                    .twist_shows
+                    .then_some(Twist::Angle(Dimension::Literal(Angle::ZERO))),
+                scaling: Some(ScalingLaw::Taper(Dimension::Literal(Angle::ZERO))),
+            },
+            Some(PathExtent {
+                along: Some(Dimension::Literal(whole)),
+                against: None,
+            }),
+            (shape.corners > 0).then_some(CornerTransition::Mitre),
+        ))
+    }
+
     fn dimension<T>(&self, parameter: usize) -> Dimension<T> {
         Dimension::Parameter(self.parameters[parameter].clone())
     }
@@ -754,10 +1069,7 @@ impl Projection<'_> {
                     },
                     native_options: BTreeMap::from([(
                         cadmpeg_ir::codec_name!("alibre:step-data-attributes"),
-                        NativeOption::Text(Dimension::Literal(
-                            NonBlankString::new(format!("{attributes:?}"))
-                                .ok_or_else(|| invalid("chamfer attributes are empty"))?,
-                        )),
+                        attribute_text(attributes)?,
                     )]),
                     source_settings: BTreeMap::new(),
                 }))
@@ -824,93 +1136,81 @@ impl Projection<'_> {
                     source_settings: BTreeMap::new(),
                 }))
             }
-            Operation::Loft { sections } => FeatureOperation::Loft(Box::new(Loft {
-                start: None,
-                sections: sections
-                    .iter()
-                    .map(|sketch| {
-                        Ok(Section {
-                            form: SectionForm::Profile(self.sketch_pick(*sketch)?),
-                            flip: None,
-                            seam: None,
-                            condition: None,
-                            trim_support: None,
-                            spine_point: None,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, CodecError>>()?,
-                end: None,
-                cross: Vec::new(),
-                spine: None,
-                guides: Vec::new(),
-                correspondence: None,
-                shape: LoftShape {
-                    style: None,
-                    max_degree: None,
-                    rebuild: None,
-                    ruled: None,
-                    closed: None,
-                    relimit: None,
-                    merge_tangent_faces: None,
-                    smoothing: None,
-                    section_law: None,
-                },
-                output: SolidOutput {
+            Operation::Loft {
+                sections,
+                attributes,
+            } => FeatureOperation::Loft(Box::new(self.loft(
+                at,
+                sections,
+                attributes,
+                SolidOutput {
                     body: Some(BodyForm::Solid),
                     ..output()
                 },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            Operation::Sweep { profile, path } => FeatureOperation::Sweep(Box::new(Sweep {
-                section: SweepSection::Profile(self.sketch_pick(*profile)?),
-                path: named(
-                    path.iter()
-                        .map(|sketch| match &self.history.features[*sketch].operation {
-                            Operation::SpatialSketch(spatial) => spatial
-                                .entities
-                                .iter()
-                                .filter(|(_, curve)| {
-                                    matches!(curve, crate::history::SpatialCurve::Line { .. })
-                                })
-                                .map(|(record, _)| {
-                                    Ok(PickTarget::SpatialSketchEntity(mint(
-                                        "spatial-sketch-entity",
-                                        record,
-                                    )?))
-                                })
-                                .collect::<Result<Vec<_>, CodecError>>(),
-                            _ => self
-                                .sketches
-                                .get(sketch)
-                                .cloned()
-                                .map(|id| vec![PickTarget::Sketch(id)])
-                                .ok_or_else(|| {
-                                    invalid("an operation names a state that holds no sketch")
-                                }),
-                        })
-                        .collect::<Result<Vec<_>, CodecError>>()?
-                        .into_iter()
-                        .flatten()
-                        .collect(),
-                )?,
-                controls: SweepControls {
-                    orientation: None,
-                    twist: None,
-                    scaling: None,
-                },
-                guides: Vec::new(),
-                extent: None,
-                placement: None,
-                limits: SpineLimits {
-                    start: None,
-                    end: None,
-                },
-                transition: None,
-                output: output(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            )?)),
+            Operation::Sweep {
+                profile,
+                path,
+                attributes,
+                condition,
+            } => {
+                let (controls, extent, transition) = self.sweep_controls(at)?;
+                let mut native_options = NativeOptions::from([(
+                    cadmpeg_ir::codec_name!("alibre:step-data-attributes"),
+                    attribute_text(attributes)?,
+                )]);
+                if let Some(class) = condition.clone().and_then(NonBlankString::new) {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("alibre:path-condition"),
+                        NativeOption::Text(Dimension::Literal(class)),
+                    );
+                }
+                FeatureOperation::Sweep(Box::new(Sweep {
+                    section: SweepSection::Profile(self.sketch_pick(*profile)?),
+                    path: named(
+                        path.iter()
+                            .map(|sketch| match &self.history.features[*sketch].operation {
+                                Operation::SpatialSketch(spatial) => spatial
+                                    .entities
+                                    .iter()
+                                    .filter(|(_, curve)| {
+                                        matches!(curve, crate::history::SpatialCurve::Line { .. })
+                                    })
+                                    .map(|(record, _)| {
+                                        Ok(PickTarget::SpatialSketchEntity(mint(
+                                            "spatial-sketch-entity",
+                                            record,
+                                        )?))
+                                    })
+                                    .collect::<Result<Vec<_>, CodecError>>(),
+                                _ => self
+                                    .sketches
+                                    .get(sketch)
+                                    .cloned()
+                                    .map(|id| vec![PickTarget::Sketch(id)])
+                                    .ok_or_else(|| {
+                                        invalid("an operation names a state that holds no sketch")
+                                    }),
+                            })
+                            .collect::<Result<Vec<_>, CodecError>>()?
+                            .into_iter()
+                            .flatten()
+                            .collect(),
+                    )?,
+                    controls,
+                    guides: Vec::new(),
+                    extent,
+                    placement: None,
+                    limits: SpineLimits {
+                        start: None,
+                        end: None,
+                    },
+                    transition,
+                    output: output(),
+                    native_options,
+                    source_settings: BTreeMap::new(),
+                }))
+            }
             Operation::Unmapped(name) => FeatureOperation::Native {
                 kind: CodecName::new(&cadmpeg_ir::codec_id!("alibre"), &name.to_ascii_lowercase())
                     .ok_or_else(|| invalid("an operation record has no name"))?,
@@ -1263,7 +1563,9 @@ pub(crate) fn project(
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<(FeatureId, FieldName)>, CodecError> {
+    let stored = StoredShapes::read(ctx, ir, history)?;
     let mut notes = history.losses.clone();
+    notes.extend(stored.notes(history));
     for feature in &history.features {
         if let Operation::Hole { sketch, .. } = &feature.operation {
             let placed = matches!(
@@ -1323,6 +1625,7 @@ pub(crate) fn project(
         sketches: BTreeMap::new(),
         scope: definition.clone(),
         selections: None,
+        stored,
         radii: BTreeMap::new(),
     };
     for feature in &history.features {
@@ -1613,5 +1916,7 @@ pub(crate) fn project(
     ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(projection.derived_fields())
+    let mut derived = projection.stored.derived(&projection.features);
+    derived.extend(projection.derived_fields());
+    Ok(derived)
 }

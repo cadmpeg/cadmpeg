@@ -339,6 +339,9 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
                 super::COMPONENT_CONTEXT
             ))),
             container_owner: None,
+            root_component: Some(crate::record_ids::neutral_component_id(&super::guid(
+                super::ROOT_CONTEXT
+            ))),
         }
     );
     assert_eq!(
@@ -349,9 +352,20 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
                 super::ROOT_CONTEXT
             ))),
             container_owner: None,
+            root_component: Some(crate::record_ids::neutral_component_id(&super::guid(
+                super::ROOT_CONTEXT
+            ))),
         }
     );
-    assert_eq!(pair(5000), super::super::HistoryPairOwner::default());
+    assert_eq!(
+        pair(5000),
+        super::super::HistoryPairOwner {
+            root_component: Some(crate::record_ids::neutral_component_id(&super::guid(
+                super::ROOT_CONTEXT
+            ))),
+            ..Default::default()
+        }
+    );
 }
 
 /// A fallback-owned body and an owned body of the same ASM stream, with the
@@ -445,8 +459,36 @@ fn candidate_owners_at_different_poses_keep_the_stored_frame_placement() {
     ));
 }
 
+/// The only bound component is the root component unless the root instance
+/// names another component record.
+#[test]
+fn the_only_bound_component_is_the_root_component_where_no_root_instance_names_one() {
+    let root = |root_component: Option<u64>, only: Option<u64>| {
+        let mut components = two_component_stream(root_component);
+        for stream in components.values_mut() {
+            stream
+                .roots
+                .retain(|record, _| only.is_none_or(|only| only == *record));
+        }
+        let pair = [history_only(3000, COMPONENT_ROOT + 41)];
+        let owners = super::super::history_pair_owners(&pair, &components, None);
+        owners[pair[0].id()].root_component.clone()
+    };
+    let id = |context| {
+        Some(crate::record_ids::neutral_component_id(&super::guid(
+            context,
+        )))
+    };
+    assert_eq!(root(Some(276), None), id(super::ROOT_CONTEXT));
+    assert_eq!(root(None, None), None);
+    assert_eq!(root(None, Some(159)), id(super::COMPONENT_CONTEXT));
+    assert_eq!(root(Some(159), Some(159)), id(super::COMPONENT_CONTEXT));
+    assert_eq!(root(Some(276), Some(159)), None);
+}
+
 #[test]
 fn attach_history_container_owners_resolves_single_and_multi_component_streams() {
+    use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::products::{ProductDefinition, Storage};
     use std::collections::BTreeMap;
 
@@ -511,6 +553,58 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
         owners[&format!("{}:design-body-binding#2000", super::STREAM)].container_owner,
         None
     );
+
+    // A root component that the model does not hold keeps its identity; another
+    // component that the model does not hold is no owner.
+    let mut unheld = super::super::history_pair_owners(&bindings, &components, None);
+    let back_to_root = BTreeMap::from([
+        ((super::STREAM.to_owned(), COMPONENT_ROOT + 10), 276_u64),
+        ((super::STREAM.to_owned(), COMPONENT_ROOT + 15), 159_u64),
+    ]);
+    super::super::attach_history_container_owners(
+        &mut unheld,
+        &bindings,
+        &back_to_root,
+        &components,
+        &[],
+    );
+    assert_eq!(
+        unheld[&format!("{}:design-body-binding#1000", super::STREAM)].container_owner,
+        Some(crate::record_ids::neutral_component_id(&super::guid(
+            super::ROOT_CONTEXT
+        )))
+    );
+    assert_eq!(
+        unheld[&format!("{}:design-body-binding#1500", super::STREAM)].container_owner,
+        None
+    );
+
+    // The only component of a stream whose root instances name none is proven
+    // to be the root component only where the model states one definition.
+    let mut unnamed = two_component_stream(None);
+    for stream in unnamed.values_mut() {
+        stream.roots.retain(|record, _| *record == 159);
+    }
+    let root = ProductDefinitionId::mint("f3d:model:product-definition#root").unwrap();
+    let other = ProductDefinitionId::mint("f3d:model:product-definition#other").unwrap();
+    for (ids, expected) in [
+        (vec![root.clone()], Some(root.clone())),
+        (vec![root, other], None),
+    ] {
+        let definitions = ids
+            .into_iter()
+            .map(|id| ProductDefinition::new(id, Storage::Embedded))
+            .collect::<Vec<_>>();
+        let mut owners = super::super::history_pair_owners(&bindings[..1], &unnamed, None);
+        super::super::attach_history_container_owners(
+            &mut owners,
+            &bindings[..1],
+            &back,
+            &unnamed,
+            &definitions,
+        );
+        assert_eq!(owners[bindings[0].id()].container_owner, expected);
+    }
 
     // Single-component archive with no naming-space entry resolves to document root.
     let single_components = BTreeMap::from([(
