@@ -59,15 +59,21 @@ impl<'a> MaterialElement<'a> {
         self.packed("diffuseColor")
     }
 
-    /// The diffuse color with the opacity that `transparency` states. An error
-    /// is a color or a transparency outside its domain.
+    /// The diffuse color with the opacity that `transparency` states, and
+    /// opaque where the material stores none. The low byte of the packed color
+    /// states no opacity. An error is a transparency that does not read or is
+    /// outside its domain.
     pub(super) fn base_color(&self) -> Result<Option<Color>, CodecError> {
-        let transparency = self
-            .attribute("transparency")
-            .and_then(|value| value.parse::<f32>().ok());
-        self.diffuse()
-            .map(|packed| decode_color(packed, transparency))
-            .transpose()
+        let Some(packed) = self.diffuse() else {
+            return Ok(None);
+        };
+        let transparency = match self.attribute("transparency") {
+            None => 0.0,
+            Some(value) => value.parse::<f32>().map_err(|_| {
+                CodecError::Malformed("material transparency must be a number".into())
+            })?,
+        };
+        decode_color(packed, Some(transparency)).map(Some)
     }
 
     /// The scalars and the packed colors other than the diffuse color.
@@ -121,13 +127,15 @@ impl<'a> MaterialElement<'a> {
 }
 
 /// The color of a provider's lines or points: `color`, or, where the provider
-/// stores no such property, the diffuse color of `material`. The transparency
-/// of the material gives the opacity where it is in its domain.
+/// stores no such property, the diffuse color of `material`. A refused
+/// transparency of the material is a loss, and the color is then opaque.
 pub(super) fn primitive_color(
     values: &HashMap<&str, roxmltree::Node<'_, '_>>,
-    color: &str,
-    material: &str,
+    provider_name: &str,
+    [color, material]: [&str; 2],
     requires_alpha_conversion: bool,
+    losses: &mut Vec<LossNote>,
+    provenance: SourceProvenance,
 ) -> Result<Option<Color>, CodecError> {
     if let Some(node) = values.get(color) {
         return node
@@ -140,11 +148,20 @@ pub(super) fn primitive_color(
     let Some(node) = values.get(material) else {
         return Ok(None);
     };
-    let material = MaterialElement::new(*node, requires_alpha_conversion);
-    material.base_color().or_else(|_| {
-        material
+    let element = MaterialElement::new(*node, requires_alpha_conversion);
+    element.base_color().or_else(|_| {
+        push_gui_appearance_loss(
+            losses,
+            FreecadLossCode::AppearanceStateNotTransferred,
+            format_args!(
+                "FCStd provider {provider_name} {material} stores the transparency {:?}, which is not a number in [0, 1]; its color is taken as opaque",
+                element.attribute("transparency").unwrap_or_default()
+            ),
+            provenance,
+        );
+        element
             .diffuse()
-            .map(|packed| decode_color(packed, None))
+            .map(|packed| decode_color(packed, Some(0.0)))
             .transpose()
     })
 }

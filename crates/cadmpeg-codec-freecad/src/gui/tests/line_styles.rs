@@ -74,15 +74,17 @@ fn a_line_material_gives_the_color_where_no_line_color_is_stored() {
 }
 
 /// The opacity comes from `transparency`; the low byte of the packed color
-/// does not state it.
+/// does not state it, also where the transparency is refused.
 #[test]
 fn the_transparency_of_a_line_material_gives_its_opacity() {
     let stored = r#"diffuseColor="437918463" specularColor="255" emissiveColor="255" shininess="1.0000000000000000" transparency="0.0000000000000000""#;
-    for (packed, transparency, alpha) in [
-        ("437918208", "0.0000000000000000", 1.0),
-        ("437918463", "0.2500000000000000", 0.75),
-        // A transparency outside its domain leaves the opacity of the color.
-        ("437918463", "2.0000000000000000", 1.0),
+    for (packed, transparency, alpha, refused) in [
+        ("437918208", "0.0000000000000000", 1.0, false),
+        ("437918463", "0.2500000000000000", 0.75, false),
+        ("437918208", "2.0000000000000000", 1.0, true),
+        ("437918463", "2.0000000000000000", 1.0, true),
+        ("437918208", "-0.5", 1.0, true),
+        ("437918208", "none", 1.0, true),
     ] {
         let changed = stored
             .replace("437918463", packed)
@@ -93,7 +95,17 @@ fn the_transparency_of_a_line_material_gives_its_opacity() {
         ));
         assert_eq!(
             edge_appearance(&decoded).base_color,
-            Color::from_rgba8(0x1a, 0x1a, 0x1a, 0xff).with_alpha(alpha)
+            Color::from_rgba8(0x1a, 0x1a, 0x1a, 0xff).with_alpha(alpha),
+            "{packed} {transparency}"
+        );
+        let named = format!("LineMaterial stores the transparency \"{transparency}\"");
+        assert_eq!(
+            decoded.report().losses.iter().any(|loss| {
+                loss.code.local_code() == "appearance.state-not-transferred"
+                    && loss.message.contains(&named)
+            }),
+            refused,
+            "{packed} {transparency}"
         );
     }
 }

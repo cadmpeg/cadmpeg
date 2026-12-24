@@ -442,9 +442,11 @@ fn transfer_schema_one(
         }
         let line_color = material::primitive_color(
             &values,
-            "LineColor",
-            "LineMaterial",
+            name,
+            ["LineColor", "LineMaterial"],
             requires_alpha_conversion,
+            &mut losses,
+            property_provenance("LineMaterial", "App::PropertyMaterial"),
         )?;
         let line_width = PrimitiveSize::from_source(
             values
@@ -504,9 +506,11 @@ fn transfer_schema_one(
         }
         let point_color = material::primitive_color(
             &values,
-            "PointColor",
-            "PointMaterial",
+            name,
+            ["PointColor", "PointMaterial"],
             requires_alpha_conversion,
+            &mut losses,
+            property_provenance("PointMaterial", "App::PropertyMaterial"),
         )?;
         let point_size = PrimitiveSize::from_source(
             values

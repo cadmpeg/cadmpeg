@@ -2024,7 +2024,9 @@ value tag, or numeric type alone.
 `LineColor` with `LineWidth` and `PointColor` with `PointSize` are the default style of the edges
 and of the vertices. A provider can store `LineColor` or `PointColor` without a value and still
 store `LineMaterial` or `PointMaterial`. The `diffuseColor` of that material is then the default
-color, and its `transparency` gives the opacity. Where a file stores both, they are equal. A width or a size without a color is an appearance
+color, and its `transparency` gives the opacity. A `transparency` that is not a number in [0, 1]
+charges `appearance.state-not-transferred`, and the color is taken as opaque. Where a file stores
+both properties, they are equal. A width or a size without a color is an appearance
 without a base color, so that a one-record color array keeps the width or the size. Width and size
 are the stored numbers; the file states no unit. A negative or non-finite one stays native, with
 `appearance.primitive-size-not-transferred` and the stored value. A `DrawStyle` other than 0 stays
