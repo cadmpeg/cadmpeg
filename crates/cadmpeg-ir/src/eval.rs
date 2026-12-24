@@ -1724,6 +1724,9 @@ pub fn nurbs_pcurve_parameter_domain(
 // resource-cap: MAX_NURBS_SEARCH_INTERVALS = 4
 pub const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
 const MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS: usize = 12;
+/// The gap in millimeters that rounding leaves between a point and its place on a
+/// curve.
+const MODEL_CURVE_FOOT_ROUNDING: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 struct NurbsSearchWindow<'a> {
@@ -1733,8 +1736,9 @@ struct NurbsSearchWindow<'a> {
 
 /// The parameter of the foot of `point` on a NURBS curve where that foot lies
 /// within `tolerance`, the one that [`nurbs_curve_witness_near_point`] leads
-/// to. A witness at `seed` or at a knot is returned as it is, so that an end
-/// of the curve stays that end.
+/// to. A witness at an end of the domain is returned as it is, so that an end of
+/// the curve stays that end. So is a witness that only rounding holds off `point`,
+/// so that a vertex on a knot stays on it.
 pub fn nurbs_curve_parameter_near_point(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -1766,14 +1770,14 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
     ) else {
         return Ok(None);
     };
-    if witness == seed || curve.knots().contains(&witness.get()) {
+    if domain.endpoints().contains(&witness.get()) {
         return Ok(Some(witness));
     }
     let search = foot::FootSearch {
         axes: [foot::FootAxis::Within(domain.into())],
         steps: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
         trials: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
-        reach: 0.0,
+        reach: MODEL_CURVE_FOOT_ROUNDING,
     };
     let foot = foot::curve_foot(&search, point, witness, |parameter| {
         let position = decode::nurbs_curve_point_at(ctx, curve, parameter.get());
