@@ -2086,7 +2086,7 @@ fn binds_offset(scope: &Scope<'_>, object: &str) -> bool {
         })
 }
 
-/// The parameters that bind the components of an object's `AttachmentOffset`
+/// The parameters that hold the components of an object's `AttachmentOffset`
 /// (§5.9 After).
 #[derive(Debug, Default)]
 struct OffsetBindings {
@@ -2104,7 +2104,8 @@ struct OffsetBindings {
 /// `.z` bind the translations, `Rotation.Yaw`, `.Pitch`, and `.Roll` the
 /// rotations, and `Rotation.Angle` the rotation about the axis the property
 /// stores where that axis is X, Y, or Z and no other rotation component is
-/// bound. Every other bound component stays a literal, charged.
+/// bound. Every other bound component stays a literal, charged. A translation
+/// that no expression binds takes the parameter that holds it, if any.
 fn offset_bindings(
     scope: &Scope<'_>,
     attached: &Attached<'_>,
@@ -2185,6 +2186,12 @@ fn offset_bindings(
                 Some(expression) => format!("{path} = {expression}"),
                 None => (*path).to_owned(),
             }),
+        }
+    }
+    // A formula can name a component that no expression binds.
+    for (slot, component) in bindings.base.iter_mut().zip(["Base.x", "Base.y", "Base.z"]) {
+        if slot.is_none() {
+            *slot = parameter(component);
         }
     }
     bindings.about_axis = axis.is_some() && bindings.rotation.iter().any(Option::is_some);

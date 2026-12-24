@@ -83,6 +83,7 @@ mod helical_sweep;
 mod hole;
 pub(crate) use hole::freecad_program_version;
 mod loft;
+mod named_parameters;
 pub(crate) mod names;
 pub(crate) mod neutral;
 mod offset_parameters;
@@ -466,6 +467,7 @@ pub(crate) fn transfer(
     append_property_expression_parameters(&mut reads, objects, &properties_by_owner, &names)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     flag_parameters::append(ctx, &mut reads, objects, &properties_by_owner)?;
+    named_parameters::append(ctx, &mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
         sheets,

@@ -245,7 +245,7 @@ that identify the side of the travel.
 
 **Question.** Which record holds the value of a formula reference to a `VarSet` member, an indexed constraint, a component of a vector property, or a property of another document?
 
-**Known.** The formula text states the reference. The decoder keeps the text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. `Constraints[i]` occurs as the target path of a binding. The formula form of each of these references has no example.
+**Known.** The formula text states the reference. The decoder keeps the text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. `Constraints[i]` occurs as the target path of a binding. The formula form of each of these references has no example. A Boolean property and a `Base` component of an `AttachmentOffset` that a formula names have a parameter; no file stores the result of a formula that names one.
 
 **Need.** A saved document with an `App::VarSet` that has a length, an angle, an integer, and a Boolean property, and one bound feature property for each of them. Formulas that read `Sketch.Constraints[0]`, `.x` of a vector property, and `Document#Object.Property`, with the second document. Each file must hold the stored result.
 
