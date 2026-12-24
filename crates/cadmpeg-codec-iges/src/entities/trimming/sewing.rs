@@ -34,19 +34,17 @@ const EDGE_SNAP_LENGTH_FRACTION: f64 = 0.25;
 const EDGE_SAMPLES: usize = 12;
 const EDGE_SAMPLES_F64: f64 = 12.0;
 const SPLIT_SCAN_SAMPLES: usize = 32;
-const SPLIT_SCAN_SAMPLES_F64: f64 = 32.0;
 /// How far a curve can leave the chord between two scan samples, relative to
 /// the length of the chord.
 const SCAN_CHORD_BULGE: f64 = 0.25;
 const PCURVE_SCAN_SAMPLES: usize = 32;
-const PCURVE_SCAN_SAMPLES_F64: f64 = 32.0;
 
 fn count_to_f64(count: usize) -> Result<f64, CodecError> {
     u32::try_from(count)
         .map(f64::from)
         .map_err(|_| CodecError::malformed("sample count exceeds u32 precision range"))
 }
-const GOLDEN_REFINE_ITERS: usize = 24;
+const GOLDEN_REFINE_ITERS: usize = 40;
 const KINK_ANGLE_COS_THRESHOLD: f64 = 0.999_999; // ~0.08 deg turn marks a C0 corner.
 const MIN_SOLID_VOLUME_MM3: f64 = 1.0e-12 / 6.0;
 const EPS_POINT_DEDUP_MM: f64 = 1.0e-9;
@@ -631,10 +629,13 @@ fn split_edges_at_shared_vertices(
                 let [t0, t1] = range.get();
                 let is_line = matches!(curve.geometry.solved(), Some(SolvedCurveGeometry::Line(_)));
                 let scan_count = if is_line { 1 } else { SPLIT_SCAN_SAMPLES };
-                let scan_count_f64 = if is_line { 1.0 } else { SPLIT_SCAN_SAMPLES_F64 };
-                let mut samples = Vec::with_capacity(scan_count + 1);
-                for step in 0..=scan_count {
-                    let t = t0 + (t1 - t0) * count_to_f64(step)? / scan_count_f64;
+                let knots = match curve.geometry.solved().map(SolvedCurveGeometry::unplaced) {
+                    Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.knots(),
+                    _ => &[][..],
+                };
+                let parameters = scan_parameters([t0, t1], scan_count, knots)?;
+                let mut samples = Vec::with_capacity(parameters.len());
+                for t in parameters {
                     let Some(pt) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                         cadmpeg_ir::eval::decode::curve_point(ctx, &curve.geometry, t),
                     )?)?
@@ -646,7 +647,6 @@ fn split_edges_at_shared_vertices(
                 }
                 (Some((curve_id, curve)), t0, t1, is_line, samples)
             } else if matches!(edge.carrier, EdgeCarrier::Free) && !coedge.pcurves.is_empty() {
-                let mut samples = Vec::with_capacity(SPLIT_SCAN_SAMPLES + 1);
                 let eval_target = EdgeEvalTarget {
                     ws,
                     face_idx,
@@ -655,8 +655,10 @@ fn split_edges_at_shared_vertices(
                     surface_id: &surface_id,
                     carrier_index,
                 };
-                for step in 0..=SPLIT_SCAN_SAMPLES {
-                    let frac = count_to_f64(step)? / SPLIT_SCAN_SAMPLES_F64;
+                let turns = pcurve_turns(eval_target)?;
+                let parameters = scan_parameters([0.0, 1.0], SPLIT_SCAN_SAMPLES, &turns)?;
+                let mut samples = Vec::with_capacity(parameters.len());
+                for frac in parameters {
                     let Some(pt) = eval_edge_point(eval_target, frac, ctx)? else {
                         samples.clear();
                         break;
@@ -956,6 +958,59 @@ fn split_edges_at_shared_vertices(
     Ok(())
 }
 
+/// The parameters at which a scan samples a curve over `range`: the ends of
+/// `steps` equal steps, and the `knots` between them. A chord cuts off a corner
+/// of the curve that lies between two samples, and a spline has its corners at
+/// its knots.
+fn scan_parameters(range: [f64; 2], steps: usize, knots: &[f64]) -> Result<Vec<f64>, CodecError> {
+    let [start, end] = range;
+    let (low, high) = (start.min(end), start.max(end));
+    let margin = EPS_PCURVE_SPAN_COMPARE * (high - low);
+    let count = count_to_f64(steps)?;
+    let mut parameters = (0..=steps)
+        .map(|step| Ok(start + (end - start) * count_to_f64(step)? / count))
+        .collect::<Result<Vec<_>, CodecError>>()?;
+    parameters.extend(
+        knots
+            .iter()
+            .copied()
+            .filter(|&knot| knot > low + margin && knot < high - margin),
+    );
+    parameters.sort_by(f64::total_cmp);
+    parameters.dedup_by(|next, kept| *next - *kept <= margin);
+    if end < start {
+        parameters.reverse();
+    }
+    Ok(parameters)
+}
+
+/// The fractions of an edge without a curve at which its parameter curves may
+/// turn: where two of them meet, and at the knots of each.
+fn pcurve_turns(target: EdgeEvalTarget<'_, '_, '_>) -> Result<Vec<f64>, CodecError> {
+    let uses = &target.coedge.pcurves;
+    let count = count_to_f64(uses.len())?;
+    let mut turns = Vec::new();
+    for (index, pcurve_use) in uses.iter().enumerate() {
+        let before = count_to_f64(index)?;
+        turns.push(before / count);
+        let Some(pcurve) = target.ws.pcurves.get(&pcurve_use.pcurve) else {
+            continue;
+        };
+        let Some([start, end]) = pcurve_use_range(pcurve_use, pcurve) else {
+            continue;
+        };
+        let within = |knot: &f64| (0.0..=1.0).contains(&((knot - start) / (end - start)));
+        let knots = pcurve.geometry.breaks().iter().filter(|knot| within(knot));
+        turns.extend(knots.map(|knot| (before + (knot - start) / (end - start)) / count));
+    }
+    if target.coedge.sense == Sense::Reversed {
+        for turn in &mut turns {
+            *turn = 1.0 - *turn;
+        }
+    }
+    Ok(turns)
+}
+
 /// How far from a chord between two scan samples a point can lie that the curve
 /// between the samples passes within `tolerance`.
 fn near_chord(tolerance: f64, chord: f64) -> f64 {
@@ -1078,9 +1133,9 @@ fn partition_pcurves(
         let Some([u0, u1]) = pcurve_use_range(pcurve_use, pcurve) else {
             return Ok(None);
         };
-        let mut samples = Vec::with_capacity(PCURVE_SCAN_SAMPLES + 1);
-        for step in 0..=PCURVE_SCAN_SAMPLES {
-            let u = u0 + (u1 - u0) * count_to_f64(step)? / PCURVE_SCAN_SAMPLES_F64;
+        let parameters = scan_parameters([u0, u1], PCURVE_SCAN_SAMPLES, pcurve.geometry.breaks())?;
+        let mut samples = Vec::with_capacity(parameters.len());
+        for u in parameters {
             let Some(point) = eval_pcurve_pos(target_ctx, pcurve, u)? else {
                 return Ok(None);
             };

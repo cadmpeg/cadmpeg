@@ -120,22 +120,8 @@ impl Span<'_> {
     /// Breakpoints of the pcurve strictly inside the span.
     pub(crate) fn breaks(&self) -> Vec<f64> {
         let (low, high) = (self.t0.min(self.t1), self.t0.max(self.t1));
-        breaks(self.geometry)
-            .into_iter()
-            .filter(|t| *t > low && *t < high)
-            .collect()
-    }
-}
-
-/// Parameters where a pcurve's smoothness may break: the knots of a NURBS
-/// basis.
-fn breaks(geometry: &PcurveGeometry) -> Vec<f64> {
-    match geometry {
-        PcurveGeometry::Nurbs { nurbs } => nurbs.knots().as_slice().to_vec(),
-        PcurveGeometry::Transformed(placed) => breaks(placed.basis()),
-        PcurveGeometry::Offset(offset) => breaks(offset.basis()),
-        PcurveGeometry::Trimmed(trimmed) => breaks(trimmed.basis()),
-        _ => Vec::new(),
+        let breaks = self.geometry.breaks().iter().copied();
+        breaks.filter(|t| *t > low && *t < high).collect()
     }
 }
 

@@ -505,6 +505,44 @@ fn a_vertex_off_the_parameter_curve_leaves_the_other_splits_in_place() {
     );
 }
 
+/// One spline is the bottom and the right side of a square, with a corner between
+/// them. Another square lies at each of the two sides, and no scan step meets the
+/// corner.
+#[test]
+fn a_spline_with_a_corner_is_split_there() {
+    let config = BoxFaceConfig {
+        child_status: "00010000",
+        pcurve_status: "00010500",
+        use_126_curves: false,
+        pcurve_only: false,
+    };
+    let square = |x: f64, y: f64| {
+        [[x, y], [x + 1.0, y], [x + 1.0, y + 1.0], [x, y + 1.0]].map(|[x, y]| [x, y, 0.0])
+    };
+    let bent = |label, status| {
+        let parameters = "126,2,1,1,0,1,0,0.0,0.0,0.39,1.0,1.0,1.0,1.0,1.0,\
+             0.0,0.0,0.0,1.0,0.0,0.0,1.0,1.0,0.0,0.0,1.0,0.0,0.0,1.0;";
+        entity(126, 0, label, status, parameters.into())
+    };
+    let mut entities = Vec::new();
+    push_planar_128_trimmed_face(&mut entities, square(0.0, 0.0), config);
+    // The children are the surface, four parameter curves with their composite, and
+    // four model curves with theirs.
+    entities[1] = bent("PBENT", config.pcurve_status);
+    entities[5] = entity(102, 0, "PCMP", config.pcurve_status, "102,3,3,7,9;".into());
+    entities[6] = bent("MBENT", config.child_status);
+    entities[10] = entity(102, 0, "MCMP", "00010000", "102,3,13,17,19;".into());
+    for (x, y) in [(0.0, -1.0), (1.0, 0.0)] {
+        push_planar_128_trimmed_face(&mut entities, square(x, y), config);
+    }
+
+    let result = decode(owned_test_file(&entities));
+
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), 3, "{:#?}", result.report().losses);
+    assert_eq!(geometry.bodies.len(), 1);
+}
+
 #[test]
 fn open_trimmed_surfaces_remain_sheet_bodies() {
     // Case A: single trimmed face remains 1 open sheet body.

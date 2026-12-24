@@ -2308,6 +2308,29 @@ impl From<CodecError> for PcurveCoordinateScaleError {
 }
 
 impl PcurveGeometry {
+    /// The parameters where this carrier may turn: the knots of the spline that
+    /// it is, or that a placement, an offset or a trim stands on. They ascend,
+    /// repeat with their multiplicity, and can lie outside a trim.
+    #[must_use]
+    pub fn breaks(&self) -> &[f64] {
+        match self {
+            Self::Nurbs { nurbs } => nurbs.knots(),
+            Self::PolarNurbs { nurbs } => nurbs.knots(),
+            Self::Transformed(placed) => placed.basis().breaks(),
+            Self::Offset(offset) => offset.basis().breaks(),
+            Self::Trimmed(trimmed) => trimmed.basis().breaks(),
+            Self::Line(_)
+            | Self::PolarHarmonic(_)
+            | Self::SphericalGreatCircle(_)
+            | Self::Circle(_)
+            | Self::Ellipse(_)
+            | Self::Harmonic(_)
+            | Self::Parabola(_)
+            | Self::Hyperbola(_)
+            | Self::Hyperbolic(_) => &[],
+        }
+    }
+
     /// Nesting carriers enclosing the leaf of this carrier's inline chain.
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
