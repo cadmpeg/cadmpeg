@@ -27,6 +27,7 @@
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
 //! column vector, so its linear rows are the columns of `R`.
 
+mod attachments;
 pub(crate) mod collection;
 mod pattern;
 mod visibility;
@@ -52,7 +53,7 @@ use crate::layout::{
     occurrence_structure_node, occurrence_structure_property,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
+use crate::psm::{open_cluster_maps, Cluster, ClusterMapError, TypeTable, TYPE_TABLE_STREAM};
 
 mod relations;
 
@@ -82,6 +83,9 @@ const HIDDEN_FLAG: u32 = 0x2;
 /// The bit of a structure item's detail word that marks a property list after
 /// the item's head (§9.4).
 const PROPERTY_LIST_FLAG: u32 = 0x1_0000;
+/// The bit of a leaf structure entry's detail word that marks two trailing
+/// words after the 12-byte head (§9.4).
+const EXTRA_WORDS_FLAG: u32 = 0x0040_0000;
 /// The state word of a grounded occurrence (§9.2).
 const STATE_GROUNDED: u32 = 2;
 /// The state words of an occurrence that is not grounded (§9.2).
@@ -143,7 +147,7 @@ struct Stored {
 }
 
 /// Whether `r` is orthonormal with determinant +1.
-fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
+pub(super) fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
     for (i, row_i) in r.iter().enumerate() {
         for (j, row_j) in r.iter().enumerate() {
             let dot: f64 = row_i.iter().zip(row_j).map(|(a, b)| a * b).sum();
@@ -264,12 +268,23 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
 }
 
 /// The path of the file moniker at `at` in `bytes`, and the offset after it.
-fn moniker(bytes: &[u8], at: usize, up_level: u16) -> Option<(NonBlankString, usize)> {
+/// When `relative` is true, any up-level count at least `RELATIVE_UP_LEVEL`
+/// matches; otherwise it must be `ABSOLUTE_UP_LEVEL`. For UNC paths, the end
+/// word may be a byte offset strictly below the ANSI path byte count instead
+/// of `PATH_END`. Non-ASCII ANSI paths succeed when a valid UTF-16LE Unicode
+/// extension follows.
+pub(super) fn moniker(bytes: &[u8], at: usize, relative: bool) -> Option<(NonBlankString, usize)> {
     let end_of_clsid = at.checked_add(file_moniker::CLSID_VALUE.len())?;
     if bytes.get(at..end_of_clsid)? != file_moniker::CLSID_VALUE {
         return None;
     }
-    if View::u16_le_at(bytes, at.checked_add(file_moniker::UP_LEVEL)?)? != up_level {
+    let up = View::u16_le_at(bytes, at.checked_add(file_moniker::UP_LEVEL)?)?;
+    let up_ok = if relative {
+        up >= RELATIVE_UP_LEVEL
+    } else {
+        up == ABSOLUTE_UP_LEVEL
+    };
+    if !up_ok {
         return None;
     }
     let length = usize::try_from(View::u32_le_at(
@@ -280,17 +295,32 @@ fn moniker(bytes: &[u8], at: usize, up_level: u16) -> Option<(NonBlankString, us
     let start = at.checked_add(file_moniker::LEN)?;
     let end = start.checked_add(length)?;
     let (terminator, text) = bytes.get(start..end)?.split_last()?;
-    if *terminator != 0 || text.contains(&0) || !text.is_ascii() {
+    if *terminator != 0 || text.contains(&0) {
         return None;
     }
-    if View::u16_le_at(bytes, end)? != PATH_END {
+    let end_word = View::u16_le_at(bytes, end)?;
+    let unc_end_word = text.starts_with(b"\\\\") && end_word > 0 && usize::from(end_word) < length;
+    if end_word != PATH_END && !unc_end_word {
         return None;
     }
     let after = end.checked_add(2)?;
-    let ansi = String::from_utf8(text.to_vec()).ok()?;
-    if let Some((long, next)) = unicode_path(bytes, after) {
-        return Some((long, next));
+    if View::u16_le_at(bytes, after) == Some(MONIKER_VERSION) {
+        let base = after.checked_add(2)?;
+        let size = View::u32_le_at(bytes, base.checked_add(file_moniker_extension::SIZE)?)?;
+        if size == 0 {
+            let next = base.checked_add(file_moniker_extension::PATH_BYTES)?;
+            if next <= bytes.len() && text.is_ascii() {
+                let ansi = String::from_utf8(text.to_vec()).ok()?;
+                return Some((NonBlankString::new(ansi)?, next));
+            }
+            return None;
+        }
+        return unicode_path(bytes, after);
     }
+    if !text.is_ascii() {
+        return None;
+    }
+    let ansi = String::from_utf8(text.to_vec()).ok()?;
     Some((NonBlankString::new(ansi)?, after))
 }
 
@@ -336,7 +366,7 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
 /// the second's where the first does not read. The second moniker is the next
 /// occurrence of the moniker CLSID after the first one's end.
 pub(crate) fn link_path(bytes: &[u8]) -> Option<NonBlankString> {
-    let from = match moniker(bytes, link_stream_header::LEN, ABSOLUTE_UP_LEVEL) {
+    let from = match moniker(bytes, link_stream_header::LEN, false) {
         Some((path, _)) => return Some(path),
         None => link_stream_header::LEN.checked_add(file_moniker::CLSID_VALUE.len())?,
     };
@@ -344,7 +374,7 @@ pub(crate) fn link_path(bytes: &[u8]) -> Option<NonBlankString> {
         .get(from..)?
         .windows(file_moniker::CLSID_VALUE.len())
         .position(|window| window == file_moniker::CLSID_VALUE)?;
-    moniker(bytes, from.checked_add(found)?, RELATIVE_UP_LEVEL).map(|(path, _)| path)
+    moniker(bytes, from.checked_add(found)?, true).map(|(path, _)| path)
 }
 
 /// A structure item that states one object: the flags of a leaf entry, or
@@ -376,32 +406,38 @@ fn structure_item(
     let Some(first) = View::u32_le_at(bytes, at) else {
         return Ok(None);
     };
-    let head = if first == occurrence_structure_node::MARKER_VALUE {
+    let leaf = first != occurrence_structure_node::MARKER_VALUE;
+    let head = if leaf {
+        (
+            at.checked_add(occurrence_structure_entry::DETAIL),
+            at.checked_add(occurrence_structure_entry::OBJECT),
+            at.checked_add(occurrence_structure_node::LEN),
+        )
+    } else {
         (
             at.checked_add(occurrence_structure_node::DETAIL),
             at.checked_add(occurrence_structure_node::OBJECT),
             at.checked_add(occurrence_structure_node::LEN),
         )
-    } else {
-        (
-            at.checked_add(occurrence_structure_entry::DETAIL),
-            at.checked_add(occurrence_structure_entry::OBJECT),
-            at.checked_add(occurrence_structure_entry::LEN),
-        )
     };
     let (Some(detail), Some(object), Some(mut next)) = head else {
         return Ok(None);
     };
-    let leaf = first != occurrence_structure_node::MARKER_VALUE;
-    if leaf && next > bytes.len() {
-        return Ok(None);
-    }
     let (Some(detail), Some(object)) = (
         View::u32_le_at(bytes, detail),
         View::u32_le_at(bytes, object),
     ) else {
         return Ok(None);
     };
+    if leaf && detail & EXTRA_WORDS_FLAG != 0 {
+        let Some(end) = at.checked_add(occurrence_structure_entry::LEN) else {
+            return Ok(None);
+        };
+        if end > bytes.len() {
+            return Ok(None);
+        }
+        next = end;
+    }
     if detail & PROPERTY_LIST_FLAG != 0 {
         let Some(end) = property_list_end(bytes, next) else {
             return Ok(None);
@@ -536,34 +572,42 @@ pub(crate) fn project<'a>(
     let storage_sites = snapshot.site_storages();
     let unread =
         |losses: &mut Vec<LossNote>, reason: &str| cluster_unread(snapshot, reason, losses);
-    let Some(map) = snapshot.stream(SPACE_MAP_STREAM) else {
-        unread(losses, "the space map stream is absent");
-        return Ok(());
+    let maps = match open_cluster_maps(
+        |path| snapshot.stream(path),
+        |entry| snapshot.open(ctx, entry),
+    )? {
+        Ok(maps) => maps,
+        Err(ClusterMapError::Read(reason)) => {
+            losses.push(
+                SolidEdgeLossCode::AssemblyStorageUnread
+                    .note(format!("{reason}; occurrences are not transferred")),
+            );
+            return Ok(());
+        }
+        Err(ClusterMapError::Invalid(reason)) => {
+            unread(losses, &reason);
+            return Ok(());
+        }
     };
     let Some(types) = snapshot.stream(TYPE_TABLE_STREAM) else {
         unread(losses, "the type table stream is absent");
         return Ok(());
     };
-    let (map, types) = match (snapshot.open(ctx, map), snapshot.open(ctx, types)) {
-        (Ok(map), Ok(types)) => (map, types),
-        (Err(error @ CodecError::ResourceLimit(_)), _)
-        | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        (Err(error), _) | (_, Err(error)) => {
+    let types = match snapshot.open(ctx, types) {
+        Ok(types) => types,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => {
             losses.push(SolidEdgeLossCode::AssemblyStorageUnread.note(format!(
                 "the PSM space map or type table could not be read: {error}; occurrences are not transferred"
             )));
             return Ok(());
         }
     };
-    let Some(map) = SpaceMap::parse(map.window()) else {
-        unread(losses, "the space map does not parse");
-        return Ok(());
-    };
     let Some(types) = TypeTable::parse(types.window()) else {
         unread(losses, "the type table does not parse");
         return Ok(());
     };
-    let Some(cluster) = Cluster::parse(cluster.window(), &map) else {
+    let Some(cluster) = Cluster::parse_many(cluster.window(), &maps) else {
         unread(losses, "the cluster does not parse");
         return Ok(());
     };
@@ -575,8 +619,14 @@ pub(crate) fn project<'a>(
                 .is_some_and(|name| SITE_CLASSES.contains(&name))
         })
         .count();
+    let has_reference_objects = cluster.objects().any(|object| {
+        types
+            .class_name(object.form, object.flags)
+            .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
+    });
     let listing = listing(&cluster, &types);
     if (sites > 0 || storage_sites > 0)
+        && (listing.is_some() || has_reference_objects)
         && listing.as_ref().is_none_or(|listing| listing.declared == 0)
     {
         losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
@@ -631,6 +681,8 @@ pub(crate) fn project<'a>(
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
     let stale = pattern::stale_references(&cluster, &types);
+    let mut attachments: Option<attachments::Attachments> = None;
+    let mut attachments_loaded = false;
     let mut placements = relations::Placements::new();
     let mut occurrence_designs = BTreeMap::new();
     for id in ids.into_iter().filter(|id| snapshot.lists(*id)) {
@@ -681,10 +733,27 @@ pub(crate) fn project<'a>(
             Some(prototype) => prototype.clone(),
             None => {
                 ctx.charge_entities(1, "project Solid Edge referenced document")?;
-                let link = snapshot
+                let mut link = snapshot
                     .stream(&site_stream(stored.site))
                     .and_then(|entry| snapshot.open(ctx, entry).ok())
                     .and_then(|view| link_path(view.window()));
+                if link.is_none() {
+                    if !attachments_loaded {
+                        attachments_loaded = true;
+                        attachments = match snapshot.stream(attachments::STREAM) {
+                            Some(entry) => match snapshot.open(ctx, entry) {
+                                Ok(view) => attachments::read(view.window()),
+                                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                                Err(_) => None,
+                            },
+                            None => None,
+                        };
+                    }
+                    link = attachments
+                        .as_ref()
+                        .and_then(|table| table.path(stored.site))
+                        .cloned();
+                }
                 if link.is_none() {
                     losses.push(SolidEdgeLossCode::AssemblyReferenceUnread.note(format!(
                         "the link of site object {:#x} does not read; its occurrences are kept \

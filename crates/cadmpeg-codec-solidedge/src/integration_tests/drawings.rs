@@ -84,6 +84,7 @@ fn drawing_decode_binds_model_document_and_states_root_and_projection() {
     let bytes = test_support::document(&[
         ("PSMtypetable", types),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         ("PSMcluster0", cluster),
         ("JSite7/\x01Ole", link),
     ]);

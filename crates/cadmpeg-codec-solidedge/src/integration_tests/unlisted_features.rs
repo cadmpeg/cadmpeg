@@ -38,6 +38,7 @@ fn stored_parts(listed: &[u32]) -> Vec<u8> {
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }
@@ -129,6 +130,7 @@ fn named_group_results(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }
@@ -257,6 +259,7 @@ fn smart_pattern(function: &[u8], previous: &[u32]) -> Vec<u8> {
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }
@@ -340,22 +343,44 @@ fn hole_group_doc(previous: &[u32]) -> Vec<u8> {
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }
 
 #[test]
-fn chained_children_of_a_multi_hole_group_are_not_omitted_features() {
+fn chained_children_of_a_multi_hole_group_expand_as_a_folder_of_holes() {
+    use cadmpeg_ir::design::container::Container;
+    use cadmpeg_ir::design::feature::OperationFamily;
     let result = decode(hole_group_doc(&[10, 100]));
     assert!(messages(&result, "feature.unlisted").is_empty());
-    let unread = messages(&result, "feature.pattern-unread");
-    assert_eq!(unread.len(), 1);
-    assert!(unread[0].contains("2 child JMHoleFunction"));
+    assert!(messages(&result, "feature.pattern-unread").is_empty());
+    let features = &result.ir().design.features;
+    assert_eq!(features.len(), 3);
+    assert_eq!(features[1].id, crate::features::feature_id(100));
+    assert_eq!(features[2].id, crate::features::feature_id(101));
+    assert_eq!(
+        features[1].definition.operation,
+        cadmpeg_ir::design::feature::FeatureOperation::unresolved(OperationFamily::Hole)
+    );
+    assert_eq!(
+        features[2].definition.operation,
+        cadmpeg_ir::design::feature::FeatureOperation::unresolved(OperationFamily::Hole)
+    );
+    let Container::Ordered { folders, .. } = &result.ir().design.containers[0] else {
+        panic!("expected ordered timeline");
+    };
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].first, 1);
+    assert_eq!(folders[0].last, 2);
 
     let unchained = decode(hole_group_doc(&[10, 99]));
     let found = messages(&unchained, "feature.unlisted");
     assert_eq!(found.len(), 1);
     assert!(found[0].contains("(2 JMHoleFunction)"));
+    let unread = messages(&unchained, "feature.pattern-unread");
+    assert_eq!(unread.len(), 1);
+    assert!(unread[0].contains("2 child JMHoleFunction"));
 }
 
 #[test]
@@ -418,6 +443,7 @@ fn multi_seed_smart_pattern_copies_are_not_omitted_features() {
     let result = decode(document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ]));
     assert!(messages(&result, "feature.unlisted").is_empty());
@@ -455,6 +481,7 @@ fn a_procedure_owner_is_noted_when_charging_unlisted_objects() {
     let result = decode(document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ]));
     let found = messages(&result, "feature.unlisted");
@@ -507,9 +534,74 @@ fn consecutive_mirror_groups_chain_their_result_parts() {
     let result = decode(document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ]));
     assert!(messages(&result, "feature.unlisted").is_empty());
+}
+
+#[test]
+fn an_unowned_part_beside_a_smart_pattern_is_still_charged_unlisted() {
+    let object = |id, form, body| Object {
+        id,
+        form,
+        flags: 0,
+        body,
+    };
+    let counted = |body: &mut Vec<u8>, name: &[u8]| {
+        body.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+        body.extend_from_slice(name);
+    };
+    let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
+    objects.push(object(10, 1, chained("JMProtrusionFunction", 0)));
+    objects.push(object(30, 1, chained("JMCutoutFunction", 0)));
+    let mut group = vec![0; 48];
+    group[32..36].copy_from_slice(&2_u32.to_le_bytes());
+    group[36..40].copy_from_slice(&1_u32.to_le_bytes());
+    group[40..44].copy_from_slice(&0_u32.to_le_bytes());
+    group[44..48].copy_from_slice(&1_u32.to_le_bytes());
+    counted(&mut group, b"OccR0C0\0");
+    group.extend_from_slice(&1_u32.to_le_bytes());
+    group.extend_from_slice(&1_u32.to_le_bytes());
+    counted(&mut group, b"OccR1C0\0");
+    group.extend_from_slice(&0_u32.to_le_bytes());
+    group.extend_from_slice(&1_u32.to_le_bytes());
+    group.extend_from_slice(&10_u32.to_le_bytes());
+    group.extend_from_slice(&1_u32.to_le_bytes());
+    group.extend_from_slice(&named_list(&[(200, "OccR1C0")]));
+    group.extend_from_slice(&[0; 40]);
+    counted(&mut group, SMART);
+    objects.push(object(20, 2, group));
+
+    let mut result_group = vec![0; 48];
+    result_group[32..36].copy_from_slice(&1_u32.to_le_bytes());
+    for word in [36, 40, 44] {
+        result_group[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
+    }
+    counted(&mut result_group, b"Result 1\0");
+    result_group.extend_from_slice(&1_u32.to_le_bytes());
+    result_group.extend_from_slice(&named_list(&[(100, "")]));
+    objects.push(object(200, 2, result_group));
+    objects.push(object(100, 1, chained("JMProtrusionFunction", 10)));
+    objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10, 20])));
+    objects.sort_by_key(|object| object.id);
+    let (cluster, map) = cluster_and_map(&objects);
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "CLSID_JMGroup",
+        "FeatureNavigatorObject",
+    ];
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ]));
+    let found = messages(&result, "feature.unlisted");
+    assert_eq!(found.len(), 1);
+    assert!(found[0].contains("(1 JMCutoutFunction)"));
+    assert!(!found[0].contains("PROCEDURE"));
 }
 
 /// A document with one listed feature and a part owner of the name `name` that
@@ -548,6 +640,7 @@ fn named_owner(name: &[u8], held: &[u32]) -> Vec<u8> {
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }
@@ -599,6 +692,7 @@ fn sectioned(sections: &[NavigatorSection<'_>], bodies: u32) -> Vec<u8> {
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ])
 }

@@ -32,10 +32,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::parts_lite::DesignEntries;
-use crate::psm::{
-    cluster_zero_ids, space_map_stream, Cluster, Object, SpaceMap, TypeTable, CLUSTER_TABLE_STREAM,
-    SPACE_MAP_STREAM, TYPE_TABLE_STREAM,
-};
+use crate::psm::{open_cluster_maps, Cluster, Object, TypeTable, TYPE_TABLE_STREAM};
 
 /// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
@@ -205,7 +202,7 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         }
         damaged = true;
         if let Some(entries) = entries(object.bytes) {
-            if !valid_single_section(cluster, types, &entries) {
+            if !valid_entries(cluster, types, &entries) {
                 return Navigator::Unread;
             }
             let unread_tail = entries.unread_tail;
@@ -696,8 +693,8 @@ fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
     })
 }
 
-/// Verify single-section `link = 1` entries and duplicated profile-set tails.
-fn valid_single_section(cluster: &Cluster<'_>, types: &TypeTable, entries: &Entries) -> bool {
+/// Verify duplicated profile-set tails and single-section `link = 1` entries.
+fn valid_entries(cluster: &Cluster<'_>, types: &TypeTable, entries: &Entries) -> bool {
     if entries.tail_profile_set.is_some_and(|profile_set| {
         cluster
             .object(profile_set)
@@ -1498,107 +1495,131 @@ pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
     }
 }
 
+/// Expand each listed `JMUserDefinedPatternFunction` multi-hole group whose
+/// child `JMHoleFunction` parts are all distinct, unlisted, and reachable along
+/// the predecessor chain into a `Kind::Folder` followed by its child hole
+/// entries (§8.3). Returns the updated rollback target and feature list.
+fn expand_hole_groups(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    mut last: u32,
+    mut listed: Vec<Listed>,
+) -> (u32, Vec<Listed>) {
+    let mut listed_ids: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let mut chain: BTreeSet<u32> = listed_ids.clone();
+    for entry in &listed {
+        if entry.kind != Kind::Group {
+            continue;
+        }
+        if let Some(group) = cluster.object(entry.object) {
+            if let crate::patterns::DummyFastPattern::Slots { carrier, .. } =
+                crate::patterns::dummy_fast_pattern(&group)
+            {
+                if cluster
+                    .object(carrier)
+                    .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
+                {
+                    chain.insert(carrier);
+                }
+            }
+        }
+    }
+    let mut expanded_members: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    loop {
+        let mut changed = false;
+        let mut next = Vec::with_capacity(listed.len());
+        for entry in listed {
+            if entry.kind != Kind::Group {
+                next.push(entry);
+                continue;
+            }
+            let Some(group) = cluster.object(entry.object) else {
+                next.push(entry);
+                continue;
+            };
+            let Some(hole_ids) =
+                crate::patterns::user_defined_hole_group_parts(cluster, types, &group)
+            else {
+                next.push(entry);
+                continue;
+            };
+            let mut distinct = BTreeSet::new();
+            let mut parts_map = BTreeMap::new();
+            let ready = hole_ids.iter().all(|&hole_id| {
+                !listed_ids.contains(&hole_id)
+                    && distinct.insert(hole_id)
+                    && cluster
+                        .object(hole_id)
+                        .and_then(|part| unlisted::predecessor(&part))
+                        .is_some_and(|prev| {
+                            parts_map.insert(hole_id, prev);
+                            true
+                        })
+            });
+            if !ready || unlisted::reachable_atomic(&parts_map, &chain).is_none() {
+                next.push(entry);
+                continue;
+            }
+            changed = true;
+            if last == entry.object {
+                last = *hole_ids.last().unwrap_or(&entry.object);
+            }
+            listed_ids.extend(hole_ids.iter().copied());
+            chain.extend(hole_ids.iter().copied());
+            expanded_members.insert(entry.object, hole_ids.clone());
+            next.push(Listed {
+                object: entry.object,
+                kind: Kind::Folder(Some(hole_ids.clone())),
+                suppressed: None,
+            });
+            for hole_id in hole_ids {
+                let suppressed = if entry.suppressed == Some(true) {
+                    Some(true)
+                } else {
+                    cluster.object(hole_id).and_then(|part| {
+                        View::u32_le_at(part.bytes, function_object::STATE)
+                            .map(|state| state & SUPPRESSED_BIT != 0)
+                    })
+                };
+                next.push(Listed {
+                    object: hole_id,
+                    kind: Kind::Function(Some(crate::patterns::HOLE_FUNCTION.to_owned())),
+                    suppressed,
+                });
+            }
+        }
+        listed = next;
+        if !changed {
+            break;
+        }
+    }
+    if !expanded_members.is_empty() {
+        for entry in &mut listed {
+            if let Kind::Folder(Some(members)) = &mut entry.kind {
+                if !expanded_members.contains_key(&entry.object)
+                    && members.iter().any(|id| expanded_members.contains_key(id))
+                {
+                    let mut rewritten = Vec::with_capacity(members.len());
+                    for id in members.drain(..) {
+                        if let Some(children) = expanded_members.get(&id) {
+                            rewritten.extend(children.iter().copied());
+                        } else {
+                            rewritten.push(id);
+                        }
+                    }
+                    *members = rewritten;
+                }
+            }
+        }
+    }
+    (last, listed)
+}
+
 /// Read the feature order of the document and state it as one timeline on
 /// `definition`. A stream that does not parse adds `feature.storage-unread`.
 /// A document with feature objects and no navigator adds
 /// `feature.navigator-absent`; one with no feature objects, such as an
 /// assembly, adds nothing. Features state their family and no operands.
-/// Space maps opened for `PSMcluster0`: one stream when `PSMclustertable` is
-/// absent, or the table-assigned maps when it is present.
-enum ClusterMaps {
-    Single(SpaceMap),
-    Many(Vec<(u32, SpaceMap)>),
-}
-
-/// Open every space map assigned to `PSMcluster0` by `PSMclustertable`, or the
-/// single cluster-0 space map when `PSMclustertable` is absent.
-fn open_cluster_maps<'a>(
-    ctx: &DecodeContext<'a>,
-    snapshot: &DocStreams<'_, 'a>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Option<ClusterMaps>, CodecError> {
-    let Some(table) = snapshot.stream(CLUSTER_TABLE_STREAM) else {
-        let Some(entry) = snapshot.stream(SPACE_MAP_STREAM) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "the PSM space map or type table is absent; the feature order is not transferred",
-            ));
-            return Ok(None);
-        };
-        let stream = match snapshot.open(ctx, entry) {
-            Ok(stream) => stream,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                    "the PSM space map or type table could not be read: {error}; the feature \
-                     order is not transferred"
-                )));
-                return Ok(None);
-            }
-        };
-        let Some(map) = SpaceMap::parse(stream.window()) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "the PSM space map or type table does not parse; the feature order is not \
-                 transferred",
-            ));
-            return Ok(None);
-        };
-        return Ok(Some(ClusterMaps::Single(map)));
-    };
-    let table = match snapshot.open(ctx, table) {
-        Ok(table) => table,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                "the PSM cluster table could not be read: {error}; the feature order is not \
-                 transferred"
-            )));
-            return Ok(None);
-        }
-    };
-    let Some(ids) = cluster_zero_ids(table.window()) else {
-        losses
-            .push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "the PSM cluster table does not parse; the feature order is not transferred",
-            ));
-        return Ok(None);
-    };
-    let mut maps = Vec::new();
-    for id in ids {
-        let Some(path) = space_map_stream(id) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "a PSM cluster identifier overflows its space-map path; the feature order is not \
-                 transferred",
-            ));
-            return Ok(None);
-        };
-        let Some(entry) = snapshot.stream(&path) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                "PSM space map {path} is absent; the feature order is not transferred"
-            )));
-            return Ok(None);
-        };
-        let stream = match snapshot.open(ctx, entry) {
-            Ok(stream) => stream,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => {
-                losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                    "PSM space map {path} could not be read: {error}; the feature order is not \
-                     transferred"
-                )));
-                return Ok(None);
-            }
-        };
-        let Some(map) = SpaceMap::parse(stream.window()) else {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                "PSM space map {path} does not parse; the feature order is not transferred"
-            )));
-            return Ok(None);
-        };
-        maps.push((id, map));
-    }
-    Ok(Some(ClusterMaps::Many(maps)))
-}
-
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
@@ -1614,8 +1635,18 @@ pub(crate) fn project<'a>(
         ));
         return Ok(());
     };
-    let Some(maps) = open_cluster_maps(ctx, snapshot, losses)? else {
-        return Ok(());
+    let maps = match open_cluster_maps(
+        |path| snapshot.stream(path),
+        |entry| snapshot.open(ctx, entry),
+    )? {
+        Ok(maps) => maps,
+        Err(error) => {
+            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
+                "{}; the feature order is not transferred",
+                error.message()
+            )));
+            return Ok(());
+        }
     };
     let types = match snapshot.open(ctx, types_entry) {
         Ok(types) => types,
@@ -1641,11 +1672,7 @@ pub(crate) fn project<'a>(
             types.finite_relations()
         )));
     }
-    let cluster = match &maps {
-        ClusterMaps::Single(map) => Cluster::parse(cluster.window(), map),
-        ClusterMaps::Many(maps) => Cluster::parse_many(cluster.window(), maps),
-    };
-    let Some(cluster) = cluster else {
+    let Some(cluster) = Cluster::parse_many(cluster.window(), &maps) else {
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM cluster does not match its space map; the feature order is not transferred",
         ));
@@ -1677,6 +1704,7 @@ pub(crate) fn project<'a>(
                      the feature order is transferred"
                 )));
             }
+            let (last, listed) = expand_hole_groups(&cluster, &types, last, listed);
             (last, listed, sections.apart, sections.built)
         }
         Navigator::Absent => {

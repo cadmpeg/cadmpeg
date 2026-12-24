@@ -53,6 +53,9 @@ pub(crate) enum SolidEdgeLossCode {
     SettingsNotTransferred,
     UnitCodeUnknown,
     UnitNotNeutral,
+    ParametersUnread,
+    ParameterValueUnread,
+    ParameterExpressionUnread,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -78,6 +81,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchUnread,
     SketchStandaloneAssumed,
     SketchRelationsUnread,
+    SketchRelationDisagrees,
     SketchEmptyMemberAssumed,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
@@ -207,6 +211,13 @@ pub(crate) enum SolidEdgeLossCode {
     BodyNameAssumed,
     BodyDisplayAssumed,
     FeatureRoundRadiusAssumed,
+    DisplayStreamUnread,
+    DisplayPackedTrailerExtra,
+    DisplayBodyStyleAssumed,
+    DisplayFaceStyleAssumed,
+    DisplayMeshVertexColorUnread,
+    DisplayMeshFaceUnbound,
+    DisplayMeshSizeOverstated,
 }
 }
 
@@ -355,6 +366,15 @@ impl SolidEdgeLossCode {
             Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
             Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),
             Self::UnitNotNeutral => ("units.not-neutral", LossTaxonomy::MetadataNotTransferred),
+            Self::ParametersUnread => ("parameters.unread", LossTaxonomy::MetadataNotTransferred),
+            Self::ParameterValueUnread => (
+                "parameters.value-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::ParameterExpressionUnread => (
+                "parameters.expression-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -418,6 +438,9 @@ impl SolidEdgeLossCode {
             Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
             Self::SketchRelationsUnread => {
                 ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::SketchRelationDisagrees => {
+                ("sketch.relation-disagrees", LossTaxonomy::DecodeDiagnostic)
             }
             Self::FeatureFolderNameUnread => (
                 "feature.folder-name-unread",
@@ -863,6 +886,34 @@ impl SolidEdgeLossCode {
                 "feature.round-radius-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::DisplayStreamUnread => (
+                "display.stream-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayPackedTrailerExtra => (
+                "display.packed-trailer-extra",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DisplayBodyStyleAssumed => (
+                "display.body-style-assumed",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayFaceStyleAssumed => (
+                "display.face-style-assumed",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayMeshVertexColorUnread => (
+                "display.mesh-vertex-color-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayMeshFaceUnbound => (
+                "display.mesh-face-unbound",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DisplayMeshSizeOverstated => (
+                "display.mesh-size-overstated",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
         };
         LossNote::new(
             NamespacedLossKind::new(NAMESPACE, code, taxonomy)
@@ -900,8 +951,47 @@ mod tests {
             SolidEdgeLossCode::PartitionIncomplete,
             SolidEdgeLossCode::ChainTruncated,
             SolidEdgeLossCode::CurveUnsupported,
+            SolidEdgeLossCode::ParametersUnread,
+            SolidEdgeLossCode::ParameterValueUnread,
+            SolidEdgeLossCode::ParameterExpressionUnread,
+            SolidEdgeLossCode::SketchRelationDisagrees,
         ] {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
         }
+        assert_eq!(
+            SolidEdgeLossCode::ParametersUnread
+                .note("")
+                .code
+                .local_code(),
+            "parameters.unread"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::ParameterValueUnread
+                .note("")
+                .code
+                .local_code(),
+            "parameters.value-unread"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::ParameterExpressionUnread
+                .note("")
+                .code
+                .local_code(),
+            "parameters.expression-unread"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::SketchRelationDisagrees
+                .note("")
+                .code
+                .local_code(),
+            "sketch.relation-disagrees"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FeatureBodyPatternAssumed
+                .note("")
+                .code
+                .local_code(),
+            "feature.body-pattern-assumed"
+        );
     }
 }

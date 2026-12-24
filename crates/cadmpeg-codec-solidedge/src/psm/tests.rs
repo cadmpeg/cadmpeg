@@ -35,7 +35,8 @@ fn map_cluster_and_type_table_resolve_each_object() {
     assert_eq!(map.items().len(), 3);
     assert_eq!(map.items()[1].id, 2);
     assert_eq!(map.items()[1].flags, 0x2000);
-    let cluster = Cluster::parse(&cluster_bytes, &map).unwrap();
+    let maps = [(0, map.clone())];
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
     let all: Vec<_> = cluster.objects().collect();
     assert_eq!(all.len(), 3);
     assert_eq!(all[0].bytes.len(), 8 + 5);
@@ -170,22 +171,23 @@ fn space_map_skips_the_free_list_and_item_bodies() {
 fn cluster_must_match_its_map_and_a_bad_frame_loses_only_its_object() {
     let (cluster_bytes, map_bytes) = cluster_and_map(&objects());
     let map = SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, map.clone())];
     let mut wrong_count = cluster_bytes.clone();
     wrong_count[4] = 9;
-    assert!(Cluster::parse(&wrong_count, &map).is_none());
+    assert!(Cluster::parse_many(&wrong_count, &maps).is_none());
     let mut wrong_magic = cluster_bytes.clone();
     wrong_magic[0] ^= 1;
-    assert!(Cluster::parse(&wrong_magic, &map).is_none());
+    assert!(Cluster::parse_many(&wrong_magic, &maps).is_none());
     // The second object's frame carries another identifier.
     let second = map.items()[1].offset;
     let mut damaged = cluster_bytes.clone();
     damaged[second + 4] ^= 0xff;
-    let cluster = Cluster::parse(&damaged, &map).unwrap();
+    let cluster = Cluster::parse_many(&damaged, &maps).unwrap();
     assert!(cluster.object(2).is_none());
     assert_eq!(cluster.objects().count(), 2);
     assert!(cluster.object(3).is_some());
     // A truncated stream loses the objects past the cut.
-    let cut = Cluster::parse(&cluster_bytes[..second + 3], &map).unwrap();
+    let cut = Cluster::parse_many(&cluster_bytes[..second + 3], &maps).unwrap();
     assert_eq!(cut.objects().count(), 1);
 }
 
@@ -260,7 +262,8 @@ fn a_free_serial_of_another_cluster_is_not_a_deleted_object() {
     ];
     let (bytes, map) = cluster_and_map(&objects);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     assert!(cluster.is_freed(201));
     assert!(!cluster.is_freed(0x2000 + 201));
     assert!(!cluster.is_freed(200));
@@ -379,6 +382,12 @@ fn cluster_table_lists_assigned_clusters_and_rejects_malformed_tables() {
         super::space_map_stream(3).as_deref(),
         Some("PSMspacemap/0x00006000")
     );
+    assert_eq!(
+        super::space_map_stream((1 << 19) - 1).as_deref(),
+        Some("PSMspacemap/0xffffe000")
+    );
+    assert_eq!(super::space_map_stream(1 << 19), None);
+    assert_eq!(super::space_map_stream(u32::MAX), None);
 
     let mut bad_magic = valid.clone();
     bad_magic[0] = b'x';
@@ -434,7 +443,7 @@ fn cluster_parse_many_spans_multiple_space_maps_and_tracks_free_lists() {
     ))
     .unwrap();
     let map3 = SpaceMap::parse(&space_map_bytes(&[(off_c3, id_c3, 3, 0)], &[7])).unwrap();
-    assert!(Cluster::parse(&bytes, &map0).is_none());
+    assert!(Cluster::parse_many(&bytes, &[(0, map0.clone())]).is_none());
 
     let maps = vec![(0, map0.clone()), (3, map3.clone())];
     let cluster = Cluster::parse_many(&bytes, &maps).unwrap();

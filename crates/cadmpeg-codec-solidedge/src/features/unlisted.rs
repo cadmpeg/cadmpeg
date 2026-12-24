@@ -17,7 +17,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::{
     dummy_fast_pattern, mirror_copy_operands, smart_pattern_operands, smart_pattern_result_parts,
-    user_defined_hole_group_parts,
+    DummyFastPattern,
 };
 use crate::psm::{Cluster, Object, TypeTable};
 
@@ -25,7 +25,7 @@ use crate::psm::{Cluster, Object, TypeTable};
 const ENTRIES_PER_BLOCK_BYTE: usize = 8;
 
 /// The object that the predecessor slot of `part` names (§4.2).
-fn predecessor(part: &Object<'_>) -> Option<u32> {
+pub(super) fn predecessor(part: &Object<'_>) -> Option<u32> {
     let (_, end) = function_span(part)?;
     View::u32_le_at(part.bytes, end.checked_add(feature_predecessor::PREVIOUS)?)
 }
@@ -42,23 +42,6 @@ fn of_class<'a>(
         .filter(|object| types.class_name(object.form, object.flags) == Some(class))
 }
 
-/// The parts of `named` that follow an object of `chain` or another such part
-/// in the predecessor chain. `named` maps each part to its predecessor.
-fn following(named: &BTreeMap<u32, u32>, chain: &mut BTreeSet<u32>) -> BTreeSet<u32> {
-    let mut found = BTreeSet::new();
-    let mut remaining: BTreeMap<u32, u32> = named.clone();
-    while let Some(id) = remaining
-        .iter()
-        .find(|(_, previous)| chain.contains(previous))
-        .map(|(id, _)| *id)
-    {
-        remaining.remove(&id);
-        chain.insert(id);
-        found.insert(id);
-    }
-    found
-}
-
 /// An atomic group of child/result parts: either all belong to the predecessor
 /// chain (together with any result groups), or none do.
 struct AtomicGroup {
@@ -66,11 +49,45 @@ struct AtomicGroup {
     parts: BTreeMap<u32, u32>,
 }
 
+/// The parts of `named` reachable from `chain` along the predecessor chain,
+/// computed with a local BFS without cloning `chain`.
+pub(super) fn reachable_atomic(
+    named: &BTreeMap<u32, u32>,
+    chain: &BTreeSet<u32>,
+) -> Option<BTreeSet<u32>> {
+    if named.is_empty() {
+        return None;
+    }
+    let mut by_prev: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut reached = BTreeSet::new();
+    let mut queue = Vec::new();
+    for (&id, &prev) in named {
+        if chain.contains(&prev) {
+            if reached.insert(id) {
+                queue.push(id);
+            }
+        } else {
+            by_prev.entry(prev).or_default().push(id);
+        }
+    }
+    while let Some(id) = queue.pop() {
+        if let Some(nexts) = by_prev.remove(&id) {
+            for next in nexts {
+                if reached.insert(next) {
+                    queue.push(next);
+                }
+            }
+        }
+    }
+    (reached.len() == named.len()).then_some(reached)
+}
+
 /// Read the result parts of a mirror copy group (§8.3): its copy list and each
 /// unlisted `CLSID_JMPart` it names with its predecessor.
 fn mirror_candidates(
     cluster: &Cluster<'_>,
     types: &TypeTable,
+    listed_ids: &BTreeSet<u32>,
     group: &Object<'_>,
 ) -> Option<(u32, BTreeMap<u32, u32>)> {
     let (_, result_id) = mirror_copy_operands(group)?;
@@ -78,6 +95,9 @@ fn mirror_candidates(
     let named = (0..result.bytes.len())
         .filter_map(|at| {
             let id = View::u32_le_at(result.bytes, at)?;
+            if listed_ids.contains(&id) {
+                return None;
+            }
             let part = of_class(cluster, types, id, PART_CLASS)?;
             Some((part.id, predecessor(&part)?))
         })
@@ -101,24 +121,6 @@ fn smart_pattern_candidates(
     }
     Some(AtomicGroup {
         groups: smart.results,
-        parts,
-    })
-}
-
-/// Read the child hole parts of a listed multi-hole group (§8.3).
-fn hole_group_candidates(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    group: &Object<'_>,
-) -> Option<AtomicGroup> {
-    let hole_ids = user_defined_hole_group_parts(cluster, types, group)?;
-    let mut parts = BTreeMap::new();
-    for hole_id in hole_ids {
-        let part = of_class(cluster, types, hole_id, PART_CLASS)?;
-        parts.insert(part.id, predecessor(&part)?);
-    }
-    Some(AtomicGroup {
-        groups: Vec::new(),
         parts,
     })
 }
@@ -198,8 +200,9 @@ fn unlisted(
         .filter_map(|object| procedure_entries(&object))
         .flatten()
         .collect();
-    let mut chain: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
-    let mut mirror_parts = BTreeMap::new();
+    let listed_ids: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let mut chain: BTreeSet<u32> = listed_ids.clone();
+    let mut mirror_by_prev: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     let mut atomic_groups = Vec::new();
     for entry in listed {
         known.insert(entry.object);
@@ -210,40 +213,58 @@ fn unlisted(
             continue;
         };
         known.extend(carrier_candidates(cluster, types, &group));
-        if let Some((carrier, _)) = dummy_fast_pattern(&group) {
+        if let DummyFastPattern::Slots { carrier, .. } = dummy_fast_pattern(&group) {
             if of_class(cluster, types, carrier, PART_CLASS).is_some() {
                 known.insert(carrier);
                 chain.insert(carrier);
             }
         }
-        if let Some((result_group, parts)) = mirror_candidates(cluster, types, &group) {
-            known.insert(result_group);
-            mirror_parts.extend(parts);
-        } else if let Some(atomic) = smart_pattern_candidates(cluster, types, &group)
-            .or_else(|| hole_group_candidates(cluster, types, &group))
+        if let Some((result_group, parts)) = mirror_candidates(cluster, types, &listed_ids, &group)
         {
+            known.insert(result_group);
+            for (part_id, prev) in parts {
+                mirror_by_prev.entry(prev).or_default().push(part_id);
+            }
+        } else if let Some(atomic) = smart_pattern_candidates(cluster, types, &group) {
             atomic_groups.push(atomic);
         }
     }
-    let mut accepted: Vec<bool> = atomic_groups.iter().map(|_| false).collect();
-    loop {
-        let before = chain.len();
-        known.extend(following(&mirror_parts, &mut chain));
-        for (index, atomic) in atomic_groups.iter().enumerate() {
-            if accepted[index] {
-                continue;
-            }
-            let mut trial = chain.clone();
-            let reached = following(&atomic.parts, &mut trial);
-            if reached.len() == atomic.parts.len() {
-                accepted[index] = true;
-                chain = trial;
-                known.extend(atomic.groups.iter().copied());
-                known.extend(reached);
+    let mut atomics_by_prev: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (index, atomic) in atomic_groups.iter().enumerate() {
+        for &prev in atomic.parts.values() {
+            if !atomic.parts.contains_key(&prev) {
+                atomics_by_prev.entry(prev).or_default().push(index);
             }
         }
-        if chain.len() == before {
-            break;
+    }
+    let mut accepted: Vec<bool> = vec![false; atomic_groups.len()];
+    let mut frontier: Vec<u32> = chain.iter().copied().collect();
+    while let Some(id) = frontier.pop() {
+        if let Some(nexts) = mirror_by_prev.remove(&id) {
+            for next in nexts {
+                if chain.insert(next) {
+                    known.insert(next);
+                    frontier.push(next);
+                }
+            }
+        }
+        if let Some(indices) = atomics_by_prev.remove(&id) {
+            for index in indices {
+                if accepted[index] {
+                    continue;
+                }
+                let atomic = &atomic_groups[index];
+                if let Some(reached) = reachable_atomic(&atomic.parts, &chain) {
+                    accepted[index] = true;
+                    known.extend(atomic.groups.iter().copied());
+                    for part_id in reached {
+                        if chain.insert(part_id) {
+                            known.insert(part_id);
+                            frontier.push(part_id);
+                        }
+                    }
+                }
+            }
         }
     }
     let mut kinds = BTreeMap::new();
