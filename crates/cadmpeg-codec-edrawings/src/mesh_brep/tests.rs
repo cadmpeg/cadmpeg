@@ -1171,3 +1171,66 @@ fn fine_weld_is_skipped_when_extent_raises_it_above_requested() {
     assert_eq!(body_kind(&ir), BodyKind::Sheet);
     assert_valid(&ir);
 }
+
+#[test]
+fn nesting_ray_budget_stops_box_tree_and_uses_bbox_fallback() {
+    // Build a closed L-shaped voxel shell (> 128 triangles) spanning [0..4]^3
+    // with an empty corner pocket containing an inner cube at [2.2..2.8]^3.
+    let occupied = |x: i32, y: i32, z: i32| {
+        (0..4).contains(&x) && (0..4).contains(&y) && (0..4).contains(&z) && (x == 0 || y == 0)
+    };
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    let dirs: [([i32; 3], [[i32; 3]; 4]); 6] = [
+        ([1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]),
+        ([-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]),
+        ([0, 1, 0], [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]]),
+        ([0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]),
+        ([0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]),
+        ([0, 0, -1], [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]]),
+    ];
+    for x in 0..4 {
+        for y in 0..4 {
+            for z in 0..4 {
+                if !occupied(x, y, z) {
+                    continue;
+                }
+                for (d, quad) in dirs {
+                    if occupied(x + d[0], y + d[1], z + d[2]) {
+                        continue;
+                    }
+                    let base = index(positions.len());
+                    for corner in quad {
+                        positions.push([
+                            f64::from(x + corner[0]),
+                            f64::from(y + corner[1]),
+                            f64::from(z + corner[2]),
+                        ]);
+                    }
+                    triangles.push([base, base + 1, base + 2]);
+                    triangles.push([base, base + 2, base + 3]);
+                }
+            }
+        }
+    }
+    assert!(triangles.len() > 128, "triangles={}", triangles.len());
+    add_cube(&mut positions, &mut triangles, [2.2, 2.2, 1.5], 0.6, false);
+
+    let (mesh, mut generous) = nesting_of(&positions, &triangles);
+    generous.nest(&mesh).unwrap();
+    assert_eq!(generous.components.len(), 2);
+    let inner = generous
+        .components
+        .iter()
+        .position(|c| c.triangles == 12)
+        .unwrap();
+    assert_eq!(generous.components[inner].depth, 0);
+    assert_eq!(generous.components[inner].parent, None);
+
+    // A small budget must stop the tree traversal (counting visited nodes)
+    // and fall back to bounding-box plus larger-volume containment.
+    let (_, mut limited) = nesting_of(&positions, &triangles);
+    limited.nest_with_budget(&mesh, 5).unwrap();
+    assert_eq!(limited.components[inner].depth, 1);
+    assert!(limited.components[inner].parent.is_some());
+}

@@ -206,10 +206,30 @@ fn box_within(inner: [V3; 2], outer: [V3; 2]) -> bool {
             .all(|(i, o)| *i <= o + NESTING_BBOX_SLACK_MM)
 }
 
-/// The most components in a leaf of a [`BoxTree`].
+/// The most components in a leaf of a component [`BoxTree`].
 const BOX_TREE_LEAF: usize = 4;
+/// Triangle count above which ray parity tests build a [`BoxTree`].
+const TRI_TREE_THRESHOLD: usize = 128;
+/// Most triangles in a leaf of a triangle [`BoxTree`].
+const TRI_TREE_LEAF: usize = 8;
 
-/// A hierarchy of the bounding boxes of components.
+/// Computes the union bounding box of `items`.
+fn union_box(items: &[(usize, [V3; 2])]) -> [V3; 2] {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for &(_, [item_lo, item_hi]) in items {
+        for (dst, src) in lo.iter_mut().zip(item_lo) {
+            *dst = dst.min(src);
+        }
+        for (dst, src) in hi.iter_mut().zip(item_hi) {
+            *dst = dst.max(src);
+        }
+    }
+    [lo, hi]
+}
+
+/// Bounding-volume hierarchy over `(id, bbox)` entries, split at the median
+/// of the longest axis.
 struct BoxTree {
     order: Vec<usize>,
     nodes: Vec<BoxNode>,
@@ -218,20 +238,24 @@ struct BoxTree {
 struct BoxNode {
     /// The union of the boxes of the node.
     bbox: [V3; 2],
-    /// The components of the node, in `BoxTree::order`.
+    /// The entries of the node, in `BoxTree::order`.
     members: std::ops::Range<usize>,
     children: Option<[usize; 2]>,
 }
 
 impl BoxTree {
-    fn new(components: &[Component], mut order: Vec<usize>) -> Result<Self, MeshBrepError> {
-        let mut nodes = vec![BoxNode::of(components, &order, 0..order.len())?];
+    fn new(mut items: Vec<(usize, [V3; 2])>, leaf_size: usize) -> Result<Self, MeshBrepError> {
+        let mut nodes = vec![BoxNode {
+            bbox: union_box(&items),
+            members: 0..items.len(),
+            children: None,
+        }];
         let mut next = 0;
         while let Some(node) = nodes.get(next) {
             let members = node.members.clone();
             let [low, high] = node.bbox;
             next += 1;
-            if members.len() <= BOX_TREE_LEAF {
+            if members.len() <= leaf_size {
                 continue;
             }
             let extent = sub(high, low);
@@ -241,27 +265,60 @@ impl BoxTree {
                     length(*a).total_cmp(&length(*b))
                 })
                 .unwrap_or(0);
-            let center = |component: &usize| {
-                components
-                    .get(*component)
-                    .and_then(|component| {
-                        let [low, high] = component.bbox;
-                        Some(low.get(axis)? + high.get(axis)?)
-                    })
-                    .unwrap_or(0.0)
+            let center = |item: &(usize, [V3; 2])| {
+                item.1[0].get(axis).copied().unwrap_or(0.0)
+                    + item.1[1].get(axis).copied().unwrap_or(0.0)
             };
             let middle = members.start + members.len() / 2;
-            if let Some(slice) = order.get_mut(members.clone()) {
+            if let Some(slice) = items.get_mut(members.clone()) {
                 slice.sort_unstable_by(|a, b| {
-                    center(a).total_cmp(&center(b)).then_with(|| a.cmp(b))
+                    center(a).total_cmp(&center(b)).then_with(|| a.0.cmp(&b.0))
                 });
             }
             let children = [nodes.len(), nodes.len() + 1];
-            nodes.push(BoxNode::of(components, &order, members.start..middle)?);
-            nodes.push(BoxNode::of(components, &order, middle..members.end)?);
+            let left_box = union_box(items.get(members.start..middle).unwrap_or(&[]));
+            let right_box = union_box(items.get(middle..members.end).unwrap_or(&[]));
+            nodes.push(BoxNode {
+                bbox: left_box,
+                members: members.start..middle,
+                children: None,
+            });
+            nodes.push(BoxNode {
+                bbox: right_box,
+                members: middle..members.end,
+                children: None,
+            });
             nodes.slot_mut(next - 1)?.children = Some(children);
         }
+        let order = items.into_iter().map(|(id, _)| id).collect();
         Ok(Self { order, nodes })
+    }
+
+    fn of_components(components: &[Component], solids: &[usize]) -> Result<Self, MeshBrepError> {
+        let mut items = Vec::with_capacity(solids.len());
+        for &id in solids {
+            items.push((id, components.slot(id)?.bbox));
+        }
+        Self::new(items, BOX_TREE_LEAF)
+    }
+
+    fn of_triangles(mesh: &Mesh, triangles: &[usize]) -> Result<Self, MeshBrepError> {
+        let mut items = Vec::with_capacity(triangles.len());
+        for &t in triangles {
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for &v in mesh.tris.slot(t)? {
+                let p = *mesh.pos.slot(v)?;
+                for (dst, src) in lo.iter_mut().zip(p) {
+                    *dst = dst.min(src);
+                }
+                for (dst, src) in hi.iter_mut().zip(p) {
+                    *dst = dst.max(src);
+                }
+            }
+            items.push((t, [lo, hi]));
+        }
+        Self::new(items, TRI_TREE_LEAF)
     }
 
     /// Replaces `found` with the components whose box contains `bbox`.
@@ -290,29 +347,46 @@ impl BoxTree {
         }
         Ok(())
     }
-}
 
-impl BoxNode {
-    fn of(
-        components: &[Component],
-        order: &[usize],
-        members: std::ops::Range<usize>,
-    ) -> Result<Self, MeshBrepError> {
-        let mut bbox = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-        for &component in order.get(members.clone()).into_iter().flatten() {
-            let [low, high] = components.slot(component)?.bbox;
-            for (bound, value) in bbox[0].iter_mut().zip(low) {
-                *bound = bound.min(value);
+    /// Counts ray crossings against the indexed triangles, stopping and
+    /// returning `None` if `budget` runs out of visited nodes or triangle
+    /// tests.
+    fn crossings(
+        &self,
+        mesh: &Mesh,
+        probe: V3,
+        direction: V3,
+        budget: &mut usize,
+    ) -> Result<Option<usize>, MeshBrepError> {
+        let inv_dir = [1.0 / direction[0], 1.0 / direction[1], 1.0 / direction[2]];
+        let mut hits = 0_usize;
+        let mut stack = vec![0_usize];
+        while let Some(index) = stack.pop() {
+            if *budget == 0 {
+                return Ok(None);
             }
-            for (bound, value) in bbox[1].iter_mut().zip(high) {
-                *bound = bound.max(value);
+            *budget -= 1;
+            let node = self.nodes.slot(index)?;
+            if !ray_hits_box(probe, inv_dir, node.bbox) {
+                continue;
+            }
+            if let Some(children) = node.children {
+                stack.extend(children);
+                continue;
+            }
+            for &t in self.order.get(node.members.clone()).into_iter().flatten() {
+                if *budget == 0 {
+                    return Ok(None);
+                }
+                *budget -= 1;
+                let [a, b, c] = *mesh.tris.slot(t)?;
+                let tri = [*mesh.pos.slot(a)?, *mesh.pos.slot(b)?, *mesh.pos.slot(c)?];
+                if ray_hits(probe, direction, tri) {
+                    hits += 1;
+                }
             }
         }
-        Ok(Self {
-            bbox,
-            members,
-            children: None,
-        })
+        Ok(Some(hits))
     }
 }
 
@@ -334,141 +408,32 @@ fn ray_hits_box(origin: V3, inv_dir: V3, bbox: [V3; 2]) -> bool {
     true
 }
 
-/// Triangle count above which ray parity tests build a bounding-volume tree.
-const TRI_TREE_THRESHOLD: usize = 128;
-/// Most triangles in a leaf of a [`TriTree`].
-const TRI_TREE_LEAF: usize = 8;
-
-/// Bounding-volume hierarchy over the triangles of one closed component.
-struct TriTree {
-    order: Vec<usize>,
-    nodes: Vec<BoxNode>,
-}
-
-impl TriTree {
-    fn new(mesh: &Mesh, mut order: Vec<usize>) -> Result<Self, MeshBrepError> {
-        let tri_box = |t: usize| -> Result<[V3; 2], MeshBrepError> {
-            let mut bbox = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-            for &v in mesh.tris.slot(t)? {
-                let p = *mesh.pos.slot(v)?;
-                for k in 0..3 {
-                    *bbox[0].slot_mut(k)? = bbox[0][k].min(p[k]);
-                    *bbox[1].slot_mut(k)? = bbox[1][k].max(p[k]);
-                }
-            }
-            Ok(bbox)
-        };
-        let mut boxes = Vec::with_capacity(order.len());
-        let mut centers = Vec::with_capacity(order.len());
-        for &t in &order {
-            let b = tri_box(t)?;
-            centers.push([b[0][0] + b[1][0], b[0][1] + b[1][1], b[0][2] + b[1][2]]);
-            boxes.push(b);
-        }
-        let mut indices: Vec<usize> = (0..order.len()).collect();
-        let node_box =
-            |indices: &[usize], range: std::ops::Range<usize>| -> Result<[V3; 2], MeshBrepError> {
-                let mut bbox = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-                for &idx in indices.get(range).into_iter().flatten() {
-                    let b = *boxes.slot(idx)?;
-                    for k in 0..3 {
-                        *bbox[0].slot_mut(k)? = bbox[0][k].min(b[0][k]);
-                        *bbox[1].slot_mut(k)? = bbox[1][k].max(b[1][k]);
-                    }
-                }
-                Ok(bbox)
-            };
-        let mut nodes = vec![BoxNode {
-            bbox: node_box(&indices, 0..indices.len())?,
-            members: 0..indices.len(),
-            children: None,
-        }];
-        let mut next = 0;
-        while let Some(node) = nodes.get(next) {
-            let members = node.members.clone();
-            let [low, high] = node.bbox;
-            next += 1;
-            if members.len() <= TRI_TREE_LEAF {
-                continue;
-            }
-            let extent = sub(high, low);
-            let axis = (0..3)
-                .max_by(|&a, &b| extent[a].total_cmp(&extent[b]))
-                .unwrap_or(0);
-            let middle = members.start + members.len() / 2;
-            if let Some(slice) = indices.get_mut(members.clone()) {
-                slice.sort_unstable_by(|&a, &b| {
-                    centers
-                        .get(a)
-                        .zip(centers.get(b))
-                        .map_or(std::cmp::Ordering::Equal, |(ca, cb)| {
-                            ca[axis].total_cmp(&cb[axis])
-                        })
-                        .then_with(|| a.cmp(&b))
-                });
-            }
-            let children = [nodes.len(), nodes.len() + 1];
-            nodes.push(BoxNode {
-                bbox: node_box(&indices, members.start..middle)?,
-                members: members.start..middle,
-                children: None,
-            });
-            nodes.push(BoxNode {
-                bbox: node_box(&indices, middle..members.end)?,
-                members: middle..members.end,
-                children: None,
-            });
-            nodes.slot_mut(next - 1)?.children = Some(children);
-        }
-        order = indices.iter().map(|&i| order[i]).collect();
-        Ok(Self { order, nodes })
-    }
-
-    fn crossings(
-        &self,
-        mesh: &Mesh,
-        probe: V3,
-        direction: V3,
-        budget: &mut usize,
-    ) -> Result<usize, MeshBrepError> {
-        let inv_dir = [1.0 / direction[0], 1.0 / direction[1], 1.0 / direction[2]];
-        let mut hits = 0_usize;
-        let mut stack = vec![0_usize];
-        while let Some(index) = stack.pop() {
-            let node = self.nodes.slot(index)?;
-            if !ray_hits_box(probe, inv_dir, node.bbox) {
-                continue;
-            }
-            if let Some(children) = node.children {
-                stack.extend(children);
-                continue;
-            }
-            for &t in self.order.get(node.members.clone()).into_iter().flatten() {
-                let [a, b, c] = *mesh.tris.slot(t)?;
-                let tri = [*mesh.pos.slot(a)?, *mesh.pos.slot(b)?, *mesh.pos.slot(c)?];
-                if ray_hits(probe, direction, tri) {
-                    hits += 1;
-                }
-                *budget = budget.checked_sub(1).unwrap_or(0);
-            }
-        }
-        Ok(hits)
-    }
-}
-
 impl Nesting {
     /// Whether a point of `inner` lies inside the closed component `outer`.
+    /// Returns `None` when `budget` runs out.
     fn inside(
         mesh: &Mesh,
         probe: V3,
         triangles: &[usize],
-        tree: Option<&TriTree>,
+        tree: Option<&BoxTree>,
         budget: &mut usize,
-    ) -> Result<bool, MeshBrepError> {
+    ) -> Result<Option<bool>, MeshBrepError> {
+        if tree.is_none()
+            && triangles
+                .len()
+                .checked_mul(RAY_DIRECTIONS.len())
+                .is_none_or(|need| *budget < need)
+        {
+            *budget = 0;
+            return Ok(None);
+        }
         let mut votes = 0_usize;
         for direction in RAY_DIRECTIONS {
             let crossings = match tree {
-                Some(tree) => tree.crossings(mesh, probe, direction, budget)?,
+                Some(tree) => match tree.crossings(mesh, probe, direction, budget)? {
+                    Some(count) => count,
+                    None => return Ok(None),
+                },
                 None => {
                     let mut crossings = 0_usize;
                     for &t in triangles {
@@ -486,16 +451,24 @@ impl Nesting {
                 votes += 1;
             }
         }
-        Ok(votes * 2 > RAY_DIRECTIONS.len())
+        Ok(Some(votes * 2 > RAY_DIRECTIONS.len()))
     }
 
     /// Fill in depth and parent of every closed component.
     ///
     /// A component is inside another when its bounding box lies within the
     /// other's and a point of its largest triangle has an odd number of ray
-    /// crossings with the other. Past `MAX_NESTING_RAY_TESTS` triangle tests the
-    /// bounding box and a larger volume decide instead.
+    /// crossings with the other. Past `MAX_NESTING_RAY_TESTS` visited nodes and
+    /// triangle tests the bounding box and a larger volume decide instead.
     pub(super) fn nest(&mut self, mesh: &Mesh) -> Result<(), MeshBrepError> {
+        self.nest_with_budget(mesh, MAX_NESTING_RAY_TESTS)
+    }
+
+    pub(super) fn nest_with_budget(
+        &mut self,
+        mesh: &Mesh,
+        mut budget: usize,
+    ) -> Result<(), MeshBrepError> {
         let solids: Vec<usize> = (0..self.components.len())
             .filter(|&i| self.components.get(i).is_some_and(Component::solid))
             .collect();
@@ -511,9 +484,8 @@ impl Nesting {
                 *best = t;
             }
         }
-        let mut budget = MAX_NESTING_RAY_TESTS;
-        let boxes = BoxTree::new(&self.components, solids.clone())?;
-        let mut trees: Vec<Option<TriTree>> = (0..self.components.len()).map(|_| None).collect();
+        let boxes = BoxTree::of_components(&self.components, &solids)?;
+        let mut trees: Vec<Option<BoxTree>> = (0..self.components.len()).map(|_| None).collect();
         let mut outers = Vec::new();
         for &inner in &solids {
             let tri = *mesh.tris.slot(*largest.slot(inner)?)?;
@@ -537,16 +509,19 @@ impl Nesting {
                     continue;
                 }
                 let outer_tris = groups.slot(outer)?;
-                if outer_tris.len() > TRI_TREE_THRESHOLD && trees.slot(outer)?.is_none() {
-                    *trees.slot_mut(outer)? = Some(TriTree::new(mesh, outer_tris.clone())?);
+                if budget > 0
+                    && outer_tris.len() > TRI_TREE_THRESHOLD
+                    && trees.slot(outer)?.is_none()
+                {
+                    *trees.slot_mut(outer)? = Some(BoxTree::of_triangles(mesh, outer_tris)?);
                 }
                 let tree = trees.slot(outer)?.as_ref();
-                let exhausted = tree.is_none()
-                    && candidate
-                        .triangles
-                        .checked_mul(RAY_DIRECTIONS.len())
-                        .is_none_or(|need| budget < need);
-                if exhausted || Self::inside(mesh, probe, outer_tris, tree, &mut budget)? {
+                let enclosed = if budget == 0 {
+                    true
+                } else {
+                    Self::inside(mesh, probe, outer_tris, tree, &mut budget)?.unwrap_or(true)
+                };
+                if enclosed {
                     depth += 1;
                     if volume < parent_volume {
                         parent_volume = volume;

@@ -238,7 +238,7 @@ pub(super) fn close_cracks(
     tolerance: f64,
     open_he: &[usize],
 ) -> Result<Option<Repaired>, MeshBrepError> {
-    let mut boundary = (0..positions.len()).map(|_| false).collect::<Vec<_>>();
+    let mut boundary = vec![false; positions.len()];
     for &he in open_he {
         let tri = tris.slot(he / 3)?;
         for k in [he % 3, (he % 3 + 1) % 3] {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Shell and grid decoding into millimetres, with instance affines and
-//! optional vertex normals.
+//! Shell decoding into millimetres, with instance affines and optional vertex
+//! normals.
 //!
 //! A shell carries vertices in metres, a face list of unsigned triangle strips
 //! (8, 16, or 32 bits wide), and optional vertex normals. Strip triangle `i` is
@@ -12,11 +12,7 @@
 
 use cadmpeg_ir::unknown::part::Cause;
 
-#[cfg(test)]
-use super::mesh_decode::decode_grid;
 use super::mesh_decode::{decode_faces, decode_normals, decode_points, transform_normal};
-#[cfg(test)]
-use super::mesh_types::Grid;
 use super::mesh_types::{Faces, Points, Shell as DecodedShell};
 use super::scene::{Object, Scene};
 use super::walk::Shell;
@@ -35,11 +31,15 @@ pub(super) struct MeshData {
     /// Counter-clockwise triangles.
     pub(super) triangles: Vec<[u32; 3]>,
     /// Unit vertex normals aligned with `positions` when every appended shell
-    /// carries stored normals.
+    /// carries usable stored normals.
     pub(super) normals: Option<Vec<[f64; 3]>>,
+    /// Shells whose stored normals failed to decode and were discarded.
+    pub(super) dropped_normal_shells: usize,
+    /// First normal-decoding error recorded on this body.
+    pub(super) dropped_normals_error: Option<ShellError>,
 }
 
-/// Why a shell or grid could not be decoded.
+/// Why a shell could not be decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ShellError {
     /// The object id is not in the store.
@@ -62,9 +62,6 @@ pub(super) enum ShellError {
     Normals,
     /// The normal compression scheme or bit width is not supported.
     UnsupportedNormals,
-    /// The grid dimensions are invalid.
-    #[cfg(test)]
-    Grid,
     /// The mesh would exceed the caps.
     TooLarge,
 }
@@ -84,8 +81,6 @@ impl ShellError {
             Self::Index => "strip index lies outside the shell",
             Self::Normals => "vertex normal array is malformed",
             Self::UnsupportedNormals => "vertex normal encoding is not supported",
-            #[cfg(test)]
-            Self::Grid => "grid dimensions are invalid",
             Self::TooLarge => "mesh exceeds the size caps",
         }
     }
@@ -96,12 +91,12 @@ impl ShellError {
             Self::TooLarge | Self::UnsupportedNormals => Cause::Undecoded,
             #[cfg(test)]
             Self::QuantizedPoints | Self::ConnectivityStream => Cause::Undecoded,
-            Self::Missing | Self::NotShell | Self::Points | Self::FaceList | Self::Index => {
-                Cause::Unreadable
-            }
-            Self::Normals => Cause::Unreadable,
-            #[cfg(test)]
-            Self::Grid => Cause::Unreadable,
+            Self::Missing
+            | Self::NotShell
+            | Self::Points
+            | Self::FaceList
+            | Self::Index
+            | Self::Normals => Cause::Unreadable,
         }
     }
 }
@@ -194,8 +189,8 @@ fn append_decoded(
         mesh.positions
             .push(placed.map(|v| v * MILLIMETRES_PER_METRE));
     }
-    match normals {
-        Some(values) if was_empty || mesh.normals.is_some() => {
+    match (normals, mesh.dropped_normals_error) {
+        (Some(values), None) if was_empty || mesh.normals.is_some() => {
             let target = mesh.normals.get_or_insert_with(Vec::new);
             target.reserve(values.len());
             for normal in values {
@@ -236,34 +231,20 @@ pub(super) fn append_shell_data(
         .ok_or(ShellError::TooLarge)?;
     let triangles = decode_faces(shell.vertex_count, shell.faces, remaining_tris)?;
     let points = decode_points(shell.vertex_count, shell.points)?;
-    let normals = match shell.normals {
-        Some(record) => Some(decode_normals(shell.vertex_count, record)?),
-        None => None,
+    let (normals, dropped_normal) = match shell.normals {
+        Some(record) => match decode_normals(shell.vertex_count, record) {
+            Ok(values) => (Some(values), None),
+            Err(error) => (None, Some(error)),
+        },
+        None => (None, None),
     };
-    append_decoded(points, triangles, normals, affine, world, limits, mesh)
-}
-
-/// Appends a rectangular `grid` record to `mesh`. Grids carry no vertex
-/// normals, so `mesh.normals` is cleared.
-#[cfg(test)]
-pub(super) fn append_grid(
-    grid: &Grid<'_>,
-    world: Option<&[f32; 12]>,
-    limits: (usize, usize),
-    mesh: &mut MeshData,
-) -> Result<(), ShellError> {
-    let remaining = (
-        limits
-            .0
-            .checked_sub(mesh.positions.len())
-            .ok_or(ShellError::TooLarge)?,
-        limits
-            .1
-            .checked_sub(mesh.triangles.len())
-            .ok_or(ShellError::TooLarge)?,
-    );
-    let (points, triangles) = decode_grid(grid, remaining)?;
-    append_decoded(points, triangles, None, None, world, limits, mesh)
+    append_decoded(points, triangles, normals, affine, world, limits, mesh)?;
+    if let Some(error) = dropped_normal {
+        mesh.normals = None;
+        mesh.dropped_normal_shells += 1;
+        mesh.dropped_normals_error.get_or_insert(error);
+    }
+    Ok(())
 }
 
 /// Appends the shell of object `id` to `mesh`. `world` is applied after the

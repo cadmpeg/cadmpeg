@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Unit tests for shell and grid decoding.
+//! Unit tests for shell decoding.
 
 use std::f64::consts::PI;
 
-use super::{decode_faces, decode_grid, decode_normals, decode_points, transform_normal};
-use crate::hsf::mesh_types::{Faces, Grid, Normals, Points, Shell};
-use crate::hsf::shape::{
-    append_grid, append_shell_data, determinant, MeshData, ShellError, MILLIMETRES_PER_METRE,
-};
+use super::{decode_faces, decode_normals, decode_points, transform_normal};
+use crate::hsf::mesh_types::{Faces, Normals, Points, Shell};
+use crate::hsf::shape::{append_shell_data, determinant, MeshData, ShellError};
 
 fn f32_bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
@@ -310,41 +308,6 @@ fn normals_decode_raw_f32_and_quantized_polar() {
 }
 
 #[test]
-fn grid_decodes_row_major_triangles_and_checks_bounds() {
-    let raw = f32_bytes(&[
-        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 2.0, 1.0, 0.0,
-    ]);
-    let grid = Grid {
-        rows: 2,
-        columns: 3,
-        points: Points::Raw(&raw),
-    };
-    let (pts, tris) = decode_grid(&grid, (10, 10)).unwrap();
-    assert_eq!(pts.len(), 6);
-    assert_eq!(tris, [[0, 3, 1], [4, 1, 3], [1, 4, 2], [5, 2, 4]]);
-    assert_eq!(
-        decode_grid(
-            &Grid {
-                rows: 1,
-                columns: 3,
-                points: Points::Raw(&raw[..36]),
-            },
-            (10, 10)
-        ),
-        Err(ShellError::Grid)
-    );
-    assert_eq!(decode_grid(&grid, (5, 10)), Err(ShellError::TooLarge));
-    assert_eq!(decode_grid(&grid, (10, 3)), Err(ShellError::TooLarge));
-    let mut mesh = MeshData::default();
-    let mirror = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.5];
-    append_grid(&grid, Some(&mirror), (10, 10), &mut mesh).unwrap();
-    assert_eq!(mesh.positions.len(), 6);
-    assert!((mesh.positions[0][2] - 0.5 * MILLIMETRES_PER_METRE).abs() < 1e-6);
-    assert_eq!(mesh.triangles[0], [0, 1, 3]);
-    assert!(mesh.normals.is_none());
-}
-
-#[test]
 fn append_shell_data_transforms_normals_and_clears_when_missing() {
     let raw_pts = f32_bytes(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
     let raw_norms = f32_bytes(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
@@ -390,4 +353,63 @@ fn append_shell_data_transforms_normals_and_clears_when_missing() {
     append_shell_data(&without_normals, None, None, (100, 100), &mut mesh).unwrap();
     assert!(mesh.normals.is_none());
     assert_eq!(mesh.positions.len(), 6);
+}
+
+#[test]
+fn append_shell_data_keeps_geometry_when_normals_fail() {
+    let raw_pts = f32_bytes(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    let raw_norms = f32_bytes(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    let valid_normals = Shell {
+        vertex_count: 3,
+        points: Points::Raw(&raw_pts),
+        faces: Faces::List {
+            width: 8,
+            values: &[3, 0, 1, 2],
+        },
+        normals: Some(Normals {
+            scheme: 0,
+            bits: 0,
+            values: &raw_norms,
+        }),
+    };
+    let bad_scheme = Shell {
+        normals: Some(Normals {
+            scheme: 5,
+            bits: 8,
+            values: &[0; 4],
+        }),
+        ..valid_normals
+    };
+    let bad_length = Shell {
+        normals: Some(Normals {
+            scheme: 0,
+            bits: 0,
+            values: &[0; 8],
+        }),
+        ..valid_normals
+    };
+    let mut mesh = MeshData::default();
+    append_shell_data(&bad_scheme, None, None, (100, 100), &mut mesh).unwrap();
+    assert_eq!(mesh.positions.len(), 3);
+    assert_eq!(mesh.triangles, [[0, 1, 2]]);
+    assert!(mesh.normals.is_none());
+    assert_eq!(mesh.dropped_normal_shells, 1);
+    assert_eq!(
+        mesh.dropped_normals_error,
+        Some(ShellError::UnsupportedNormals)
+    );
+
+    // A later shell with valid normals must not restore stored normals on the body.
+    append_shell_data(&valid_normals, None, None, (100, 100), &mut mesh).unwrap();
+    assert!(mesh.normals.is_none());
+    assert_eq!(mesh.positions.len(), 6);
+
+    append_shell_data(&bad_length, None, None, (100, 100), &mut mesh).unwrap();
+    assert_eq!(mesh.positions.len(), 9);
+    assert!(mesh.normals.is_none());
+    assert_eq!(mesh.dropped_normal_shells, 2);
+    assert_eq!(
+        mesh.dropped_normals_error,
+        Some(ShellError::UnsupportedNormals)
+    );
 }

@@ -11,7 +11,7 @@ pub(super) struct Shell<'a> {
     pub normals: Option<Normals<'a>>,
 }
 
-/// Vertex positions carried by a shell or grid record.
+/// Vertex positions carried by a shell record.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Points<'a> {
     /// Raw little-endian `f32` XYZ triples in metres.
@@ -44,13 +44,4 @@ pub(super) struct Normals<'a> {
     /// Bits per sample for quantized schemes.
     pub bits: u8,
     pub values: &'a [u8],
-}
-
-/// A rectangular surface grid record (`rows * columns` vertices).
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Grid<'a> {
-    pub rows: u32,
-    pub columns: u32,
-    pub points: Points<'a>,
 }

@@ -414,6 +414,9 @@ pub(super) fn emit(
     let mut totals = Totals::default();
     let mut shell_failures: Vec<String> = Vec::new();
     let mut shell_failure_count = 0_usize;
+    let mut dropped_normal_shells = 0_usize;
+    let mut dropped_normal_bodies: Vec<String> = Vec::new();
+    let mut dropped_normal_reasons: BTreeSet<&'static str> = BTreeSet::new();
     let mut shell_parts: BTreeMap<u32, Option<UnknownId>> = BTreeMap::new();
     let shell_code = EdrawingsLossCode::ModelShellInvalid.kind();
     let mut admitted = u64_from_index(ir.entity_count());
@@ -475,6 +478,13 @@ pub(super) fn emit(
                 if failed_shell.is_none() {
                     failed_shell = part;
                 }
+            }
+        }
+        if mesh.dropped_normal_shells > 0 {
+            dropped_normal_shells += mesh.dropped_normal_shells;
+            dropped_normal_bodies.push(name.clone());
+            if let Some(error) = mesh.dropped_normals_error {
+                dropped_normal_reasons.insert(error.text());
             }
         }
         ctx.retain_bytes(
@@ -547,6 +557,16 @@ pub(super) fn emit(
             "{shell_failure_count} shells that the store does not hold were left out of their \
              bodies: {}",
             lead(&shell_failures)
+        )));
+    }
+    if dropped_normal_shells > 0 {
+        let reasons: Vec<&str> = dropped_normal_reasons.into_iter().collect();
+        losses.push(EdrawingsLossCode::ModelShellInvalid.note(format!(
+            "{dropped_normal_shells} shells of {} bodies had unusable vertex normals ({}); their \
+             points and triangles were kept without stored normals: {}",
+            dropped_normal_bodies.len(),
+            reasons.join(", "),
+            lead(&dropped_normal_bodies)
         )));
     }
     let code = EdrawingsLossCode::ModelObjectInvalid.kind();

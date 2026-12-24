@@ -167,8 +167,8 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-4901. Unobserved surface mesh encodings
 
-**Question.** Which eDrawings writers or versions emit quantized shell or grid points, connectivity-compressed shell streams, signed face lists (fans or holes), polygons with more than three corners, or vertex normal compression schemes other than raw `f32` triples (scheme 0) and quantized polar `(theta, phi)` pairs (scheme 7)?
+**Question.** Which eDrawings writers or versions emit quantized shell points, connectivity-compressed shell streams, signed face lists (fans or holes), polygons with more than three corners, or vertex normal compression schemes other than raw `f32` triples (scheme 0) and quantized polar `(theta, phi)` pairs (scheme 7)?
 
-**Known.** `edrawings.md` §3.6 defines raw `f32` points, unsigned 8-, 16-, and 32-bit triangle-strip face lists, raw `f32` normals (scheme 0), quantized polar normals (scheme 7), and rectangular grids with raw `f32` points. The decoder refuses quantized points, connectivity streams, and other normal schemes with `record.undecoded` errors that name the form.
+**Known.** `edrawings.md` §3.6 defines raw `f32` points, unsigned 8-, 16-, and 32-bit triangle-strip face lists, raw `f32` normals (scheme 0), and quantized polar normals (scheme 7). The decoder refuses quantized points and connectivity streams with `record.undecoded` errors that name the form. When a shell has an unsupported normal encoding or a malformed normal array, the decoder keeps its points and triangles, discards stored normals for the body, and reports a loss.
 
-**Need.** Save a part or assembly with a writer that emits one of those encodings, and inspect the shell or grid header flags, point compression fields, face-list encoding, and normal attribute header.
+**Need.** Save a part or assembly with a writer that emits one of those encodings, and inspect the shell header flags, point compression fields, face-list encoding, and normal attribute header.

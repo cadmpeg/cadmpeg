@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Decoding of shell points, face lists, vertex normals, and rectangular grids.
+//! Decoding of shell points, face lists, and vertex normals.
 
 use std::f64::consts::PI;
 
 use cadmpeg_core::decode::View;
 
-#[cfg(test)]
-use super::mesh_types::Grid;
 use super::mesh_types::{Faces, Normals, Points};
 use super::shape::{strip_triangles, ShellError};
-
-/// Decoded grid points (in metres) and row-major triangles.
-#[cfg(test)]
-pub(super) type GridMesh = (Vec<[f64; 3]>, Vec<[u32; 3]>);
 
 /// Size of one raw `f32` XYZ triple in bytes.
 const TRIPLE_BYTES: usize = 12;
@@ -230,40 +224,6 @@ fn decode_polar_normals(
         out.push([sin_phi * theta.cos(), phi.cos(), sin_phi * theta.sin()]);
     }
     Ok(out)
-}
-
-/// Decodes a rectangular grid into points in metres and counter-clockwise
-/// row-major triangles.
-#[cfg(test)]
-pub(super) fn decode_grid(grid: &Grid<'_>, limits: (usize, usize)) -> Result<GridMesh, ShellError> {
-    if grid.rows < 2 || grid.columns < 2 {
-        return Err(ShellError::Grid);
-    }
-    let vertex_count = grid
-        .rows
-        .checked_mul(grid.columns)
-        .ok_or(ShellError::TooLarge)?;
-    let cells = u64::from(grid.rows - 1)
-        .checked_mul(u64::from(grid.columns - 1))
-        .ok_or(ShellError::TooLarge)?;
-    let tri_count = cells.checked_mul(2).ok_or(ShellError::TooLarge)?;
-    let (max_positions, max_triangles) = limits;
-    let vertex_usize = usize::try_from(vertex_count).map_err(|_| ShellError::TooLarge)?;
-    let tri_usize = usize::try_from(tri_count).map_err(|_| ShellError::TooLarge)?;
-    if vertex_usize > max_positions || tri_usize > max_triangles {
-        return Err(ShellError::TooLarge);
-    }
-    let points = decode_points(vertex_count, grid.points)?;
-    let mut triangles = Vec::with_capacity(tri_usize);
-    for row in 0..grid.rows - 1 {
-        for col in 0..grid.columns - 1 {
-            let a = row * grid.columns + col;
-            let b = a + grid.columns;
-            triangles.push([a, b, a + 1]);
-            triangles.push([b + 1, a + 1, b]);
-        }
-    }
-    Ok((points, triangles))
 }
 
 /// Transforms a vertex normal through the cofactor matrix of `matrix`

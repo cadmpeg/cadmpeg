@@ -21,7 +21,7 @@ pub(super) fn weld(
     triangles: &[[u32; 3]],
     tolerance: f64,
 ) -> Result<Welded, MeshBrepError> {
-    let mut used = (0..positions.len()).map(|_| false).collect::<Vec<_>>();
+    let mut used = vec![false; positions.len()];
     for triangle in triangles {
         for &index in triangle {
             let slot = usize::try_from(index)
@@ -47,7 +47,7 @@ pub(super) fn weld_marked(
     let mut grid = SpatialGrid::with_capacity(used_count);
     let mut welded = Welded {
         positions: Vec::with_capacity(used_count),
-        map: (0..positions.len()).map(|_| NONE).collect(),
+        map: vec![NONE; positions.len()],
     };
     for (index, (&position, &is_used)) in positions.iter().zip(used).enumerate() {
         if !is_used {

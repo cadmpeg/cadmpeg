@@ -151,14 +151,14 @@ A shell placeholder is the bytes `S 90 02 00 00`. A shell is stored in the objec
 | `0x01`, L | 5 | Face list marker and length. |
 | Face list | L | One byte for the index width (8, 16, or 32), then strips. A strip is a count and that many indices, each of the index width. A zero-byte list holds zero triangles. |
 | `01 07 0C`, M | 7 | Normals marker and length. |
-| Normals | M | Stored vertex normals. Scheme 0 stores three `f32` values for each vertex. Scheme 7 stores quantized polar `(theta, phi)` pairs packed MSB-first in little-endian `u32` words (`4 * ceil(2 * N * bits / 32)` bytes), with `theta` in `[-pi, pi]`, `phi` in `[0, pi]`, and unit normal `(sin(phi) cos(theta), cos(phi), sin(phi) sin(theta))`. |
+| Normals | M | Stored vertex normals. Scheme 0 stores three `f32` values for each vertex. Scheme 7 stores quantized polar `(theta, phi)` pairs packed MSB-first in little-endian `u32` words (`4 * ceil(2 * N * bits / 32)` bytes), with `theta` in `[-pi, pi]`, `phi` in `[0, pi]`, and unit normal `(sin(phi) cos(theta), cos(phi), sin(phi) sin(theta))`. Normals are optional: if a shell has an unsupported normal encoding or a malformed normal array, the decoder keeps its points and triangles, leaves its body without stored normals, and reports one loss. |
 | Range block | 0 or 24 + K | Optional (§3.6.1). |
 | Face tag | 0 or more | Optional (§3.6.1). |
 | Zero | 1 | Terminator. |
 
 The width is 8 when every vertex index and every strip length is at most 255 (up to 256 vertices when no strip holds more than 255 indices), 16 when either exceeds 255 and both are at most 65535, and 32 when either exceeds 65535. A strip of n indices gives n - 2 triangles. Triangle i of a strip s is (s[i], s[i+1], s[i+2]) for even i and (s[i+1], s[i], s[i+2]) for odd i. Every triangle is counter-clockwise seen from outside, and each inner edge of a closed body is used once in each direction. A strip index outside the shell, a strip longer than the list, or another width makes the shell invalid. The decoder leaves an invalid shell out of its body and reports it.
 
-A rectangular grid record stores `rows`, `columns` (each at least 2), and `rows * columns` `f32` positions in row-major order. Cell `(r, c)` splits into triangles `(a, b, a + 1)` and `(b + 1, a + 1, b)`, where `a = r * columns + c` and `b = a + columns`.
+A rectangular grid record stores `rows`, `columns` (each at least 2), and `rows * columns` `f32` positions in row-major order. It carries image textures and is not decoded as a body surface.
 
 One shell is the display mesh of one surface patch. Shells do not share vertex indices, so the decoder welds points by position to rebuild the adjacency. Shells of neighbouring surface patches tessellate their common curved edge independently: a vertex of one shell can lie on an edge of the other shell instead of at one of its vertices (a T-junction). Copies of one point differ by about one single-precision step of the coordinate.
 
@@ -303,7 +303,7 @@ The cause of a give-up sets its code. The charge is the one loss of the given-up
 | A value is above a decoder bound: segment nesting above 256, an attribute mask longer than four words, a colour mask longer than four bytes, a shell vertex count above 16777216, a library body, tree node, display component, object slot, object, or text object count above its cap, or a shell instance id above 32 bits. | `record.undecoded` |
 | A shell mesh uses an unsupported encoding (quantized points, a connectivity stream, or an unsupported normal encoding), is above the mesh size caps, or a body has a coordinate too large for the weld grid or fails in the B-rep builder for a reason other than its triangles and points. | `record.undecoded` |
 | The zlib stream does not open, or a record of the model stream breaks its length rule or its fixed bytes. | `record.unreadable` |
-| A shell refers to an object that the store does not hold or that is not a shell, or its point array, face list, strip indices, normal array, or grid dimensions are invalid. | `record.unreadable` |
+| A shell refers to an object that the store does not hold or that is not a shell, or its point array, face list, or strip indices are invalid. | `record.unreadable` |
 | A body mesh has a triangle that names a point that does not exist, or a point that is not finite. Every triangle of a body mesh repeats a point index or has three collinear stored points. A body has no triangle because a shell slot of the body names an object that the store does not hold. | `record.unreadable` |
 | A body has no shell slot, or its shells hold no triangle. The weld and the repairs of the B-rep builder (§4) leave no triangle of a body mesh. | `record.undecoded` |
 | An object repeats an earlier id. | `record.unreadable` |
@@ -322,7 +322,7 @@ Detection reads the byte prefix only. A prefix that starts with the ZIP local he
 | `edrawings/stream.trailing-bytes` | Bytes other than one zero byte follow the zlib stream. |
 | `edrawings/model.no-geometry` | The model stream has no instance with a body that the decoder could build. |
 | `edrawings/model.object-invalid` | Shell slots outside every library body whose object is absent or is the source of a shell instance, or body references of instances that name no library body. The message counts them. The text of a given-up repeated object, object of a slot outside every library body, or instance node without a library body (§4.1) starts with this code. |
-| `edrawings/model.shell-invalid` | Body slots name objects that the store does not hold, and their shells were left out of their body (§3.6). The text of a given-up shell that does not decode (§4.1) starts with this code. |
+| `edrawings/model.shell-invalid` | Body slots name objects that the store does not hold and their shells were left out of their body, or shells had unusable vertex normals that were discarded while keeping their points and triangles (§3.6). The text of a given-up shell that does not decode (§4.1) starts with this code. |
 | `edrawings/geometry.reconstructed-from-mesh` | Bodies were rebuilt from display meshes as planar faces. It is present whenever a body is built. |
 | `edrawings/geometry.open-body` | Bodies are not watertight and became sheets. |
 | `edrawings/geometry.body-reversed` | Closed components whose signed volume had the wrong sign for their nesting had their triangles reversed. |
